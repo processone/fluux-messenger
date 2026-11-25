@@ -57,8 +57,10 @@ inventory in `scripts/fixtures/branch-pilot-projects.json`, identified by the
 configuration's source commit on main. A separate live-ownership check accepts
 every current owner, including new projects, and samples current registered test
 paths rather than historical filenames. Valid additions and renames do not require
-rewriting the policy fixture. This is a scoped pilot, not a complete application
-impact graph. It does not promise to detect combinations that exist only in a batch.
+rewriting the policy fixture. Recorder lifecycle tests use fixture-owned test files
+and captured project metadata, independently of current application-test filenames.
+The shared-helper check reads current registrations and imports. This is a scoped
+pilot, not a complete application impact graph. It does not promise to detect combinations that exist only in a batch.
 
 For local inspection, from a locked install with the SDK built:
 
@@ -94,7 +96,10 @@ or missing project with executed coverage. Each browser invocation writes its ow
 completion record (version, exit code, signal and spawn error) beside its report.
 Per-project results use that invocation's completion, not a sibling invocation's
 failure; the combined job still fails if either invocation fails. Missing or
-version-mismatched completion records leave project coverage incomplete.
+version-mismatched completion records leave project coverage incomplete. Before
+setup or execution begins, a rerun clears reports and completion records for every
+selected group, including groups that a setup or earlier spawn failure leaves
+unstarted.
 Setup failures, cancellations, timeouts and missing artifacts never count as passes.
 The separate jobs neither weaken nor depend on the light check; the delivery
 integration requirement above must also hold before activation.

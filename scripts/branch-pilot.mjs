@@ -158,14 +158,37 @@ export async function selectProjects(files, projects = discoverProjects(), confi
   return selected.sort()
 }
 
+function clearBrowserReports(groups) {
+  for (const group of groups) {
+    rmSync(group.report, { force: true })
+    rmSync(`${group.report}.completion.json`, { force: true })
+  }
+}
+
 export function runBrowserGroup(group, { stdio = 'inherit', env = process.env, timeout } = {}) {
-  rmSync(group.report, { force: true })
-  rmSync(`${group.report}.completion.json`, { force: true })
+  clearBrowserReports([group])
   const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--config', group.config, '--retries=0', '--reporter=github,html,json', ...group.projects.map(project => `--project=${project}`)], {
     stdio, timeout, encoding: 'utf8', env: { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: path.resolve(group.report), PLAYWRIGHT_HTML_OUTPUT_DIR: path.resolve(group.html), PLAYWRIGHT_HTML_OPEN: 'never' },
   })
   writeFileSync(`${group.report}.completion.json`, `${JSON.stringify({ head: checkoutHead(), exitCode: result.status, signal: result.signal, error: result.error?.message ?? null })}\n`)
   return result
+}
+
+export function runBrowserGroups(groups, options = {}) {
+  clearBrowserReports(groups)
+  if (!groups.some(group => group.config === invariantConfig) && groups.some(group => group.config === keyboardConfig)) {
+    // The standalone dev server consumes SDK exports but does not build them.
+    const build = spawnSync('npm', ['run', 'build:sdk'], { stdio: 'inherit', ...options })
+    if (build.error) throw build.error
+    if (build.status !== 0) return build.status ?? 1
+  }
+  let exitCode = 0
+  for (const group of groups) {
+    const result = runBrowserGroup(group, options)
+    if (result.error) throw result.error
+    if (result.status !== 0) exitCode = result.status ?? 1
+  }
+  return exitCode
 }
 
 async function main() {
@@ -185,18 +208,7 @@ async function main() {
     if (!plan.projects.length) return
     const groups = plan.runs
     if (!Array.isArray(groups) || groups.some(group => ![invariantConfig, keyboardConfig].includes(group.config) || !Array.isArray(group.projects) || !group.projects.length)) throw new Error('Missing saved execution metadata')
-    if (!groups.some(group => group.config === invariantConfig) && groups.some(group => group.config === keyboardConfig)) {
-      // The standalone dev server consumes SDK exports but does not build them.
-      const build = spawnSync('npm', ['run', 'build:sdk'], { stdio: 'inherit' })
-      if (build.error) throw build.error
-      if (build.status !== 0) { process.exitCode = build.status ?? 1; return }
-    }
-    for (const group of groups) {
-      if (!group.projects.length) continue
-      const result = runBrowserGroup(group)
-      if (result.error) throw result.error
-      if (result.status !== 0) process.exitCode = result.status ?? 1
-    }
+    process.exitCode = runBrowserGroups(groups)
     return
   }
   const files = readFileSync(0, 'utf8').split('\0').filter(Boolean)

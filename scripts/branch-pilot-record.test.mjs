@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { readDiscovery, discoverProjects, selectProjects, executionPlan, runBrowserGroup } from './branch-pilot.mjs'
+import { readDiscovery, discoverProjects, executionPlan, runBrowserGroup, runBrowserGroups } from './branch-pilot.mjs'
 
 const selector = fileURLToPath(new URL('./branch-pilot.mjs', import.meta.url))
 const recorder = fileURLToPath(new URL('./branch-pilot-record.mjs', import.meta.url))
 const discovery = readDiscovery()
-const projects = discoverProjects(discovery)
-// The real Linux skip is fixture data, not a request to run the macOS GPU-termination journey.
-const linuxReportFixture = { skip: process.platform !== 'linux' }
+const inventory = JSON.parse(readFileSync(new URL('./fixtures/branch-pilot-projects.json', import.meta.url), 'utf8'))
+const projects = discoverProjects(inventory)
 
 async function isolated(run) {
   const dir = mkdtempSync(path.join(tmpdir(), 'fluux-pilot-record-test-'))
@@ -36,13 +35,15 @@ test('missing and truncated discovery output retain an incomplete result without
   assert.ok(result.problems.length > 0)
 }))
 
-test('a real single-engine selection records the other engine and exact comparison base', () => isolated(dir => {
+test('a captured single-engine selection records the other engine and exact comparison base', () => isolated(dir => {
   const base = spawnSync('git', ['merge-base', 'origin/main', 'HEAD'], { encoding: 'utf8' })
   assert.equal(base.status, 0, base.stderr)
   const cached = path.join(dir, 'discovery.json')
-  writeFileSync(cached, JSON.stringify(discovery))
+  const singleEngine = inventory.projects.filter(project => project.id === 'scroll-native-pan-chromium')
+  assert.equal(singleEngine.length, 1)
+  writeFileSync(cached, JSON.stringify({ head: discovery.head, projects: singleEngine }))
   const result = spawnSync(process.execPath, [selector, '--engine=webkit', `--output=${path.join(dir, 'pilot-selection.json')}`], {
-    input: 'e2e/scroll-native-pan.ts\0', encoding: 'utf8', env: { ...process.env, PILOT_BASE: base.stdout.trim(), PILOT_DISCOVERY: cached },
+    input: singleEngine[0].roots[0] + '\0', encoding: 'utf8', env: { ...process.env, PILOT_BASE: base.stdout.trim(), PILOT_DISCOVERY: cached },
   })
   assert.equal(result.status, 0, result.stderr)
   const actual = record(dir, 'webkit')
@@ -52,7 +53,7 @@ test('a real single-engine selection records the other engine and exact comparis
 }))
 
 test('listing actual browser tests is not evidence that any test passed', () => isolated(async dir => {
-  const selected = await selectProjects(['e2e/webkit-gpu-termination.ts'], projects)
+  const selected = ['gpu-termination-webkit']
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(selected, projects, 'webkit') }))
   writeFileSync(path.join(dir, 'pilot-tests.json'), JSON.stringify(discovery.listings[0]))
   const actual = record(dir, 'webkit')
@@ -61,14 +62,15 @@ test('listing actual browser tests is not evidence that any test passed', () => 
 }))
 
 test('fatal worker startup is incomplete rather than an assertion failure', () => isolated(async dir => {
-  const selected = await selectProjects(['e2e/modal-keyboard.ts'], projects)
+  const selected = ['modal-keyboard-chromium', 'modal-keyboard-webkit']
   const plan = { status: 'complete', head: discovery.head, ...executionPlan(selected, projects, 'chromium') }
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify(plan))
+  engineFixture(dir, 'chromium')
   const inject = path.join(dir, 'worker-startup.mjs')
   writeFileSync(inject, `export default class { onBegin() { process.env.NODE_OPTIONS = ${JSON.stringify(`--require=${path.join(dir, 'missing-worker-preload.cjs')}`)} } }`)
   const config = path.join(dir, 'playwright.config.mjs')
   writeFileSync(config, `export default ${JSON.stringify({
-    outputDir: path.join(dir, 'test-results'), testDir: path.resolve('e2e'), testMatch: 'modal-keyboard.ts', workers: 1, retries: 0,
+    outputDir: path.join(dir, 'test-results'), testDir: dir, testMatch: 'engine.test.mjs', workers: 1, retries: 0,
     projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
     reporter: [['json', { outputFile: path.join(dir, 'pilot-modal-keyboard-tests.json') }], [inject]],
   })}`)
@@ -80,14 +82,15 @@ test('fatal worker startup is incomplete rather than an assertion failure', () =
   assert.equal(actual.counts.errors, true)
 }))
 
-test('all-skipped coverage requires a successful runner, including report publication', linuxReportFixture, () => isolated(async dir => {
-  const selected = await selectProjects(['e2e/webkit-gpu-termination.ts'], projects)
+test('all-skipped coverage requires a successful runner, including report publication', () => isolated(async dir => {
+  const selected = ['gpu-termination-webkit']
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(selected, projects, 'webkit') }))
+  skippedFixture(dir)
   const publisher = path.join(dir, 'publisher.mjs')
   writeFileSync(publisher, `export default class { onEnd() { if (process.env.PILOT_TEST_PUBLICATION_FAIL === '1') return { status: 'failed' } } }`)
   const config = path.join(dir, 'playwright.config.mjs')
   writeFileSync(config, `export default ${JSON.stringify({
-    outputDir: path.join(dir, 'test-results'), testDir: path.resolve('e2e'), testMatch: 'webkit-gpu-termination.ts', workers: 1, retries: 0,
+    outputDir: path.join(dir, 'test-results'), testDir: dir, testMatch: 'skipped.test.mjs', workers: 1, retries: 0,
     projects: [{ name: 'gpu-termination-webkit', use: { browserName: 'webkit' } }],
     reporter: [['json', { outputFile: path.join(dir, 'pilot-tests.json') }], [publisher]],
   })}`)
@@ -120,11 +123,21 @@ function engineFixture(dir, expected) {
   return { name: 'webkit', testDir: dir, testMatch: 'engine.test.mjs', use: { browserName: 'webkit' } }
 }
 
+function pageFixture(dir) {
+  writeFileSync(path.join(dir, 'page.test.mjs'), `import { test, expect } from ${JSON.stringify(pathToFileURL(path.resolve('node_modules/@playwright/test/index.mjs')).href)}; test('browser fixture', async ({ page }) => { expect(page.isClosed()).toBe(false) })`)
+  return { name: 'webkit', testDir: dir, testMatch: 'page.test.mjs' }
+}
+
+function skippedFixture(dir) {
+  writeFileSync(path.join(dir, 'skipped.test.mjs'), `import { test } from ${JSON.stringify(pathToFileURL(path.resolve('node_modules/@playwright/test/index.mjs')).href)}; test.skip('platform-inapplicable case', () => {})`)
+  return { name: 'gpu-termination-webkit', testDir: dir, testMatch: 'skipped.test.mjs', use: { browserName: 'webkit' } }
+}
+
 test('browser-launch failures are incomplete but executed assertion failures remain failures', () => isolated(async dir => {
-  const selected = await selectProjects(['e2e/modal-keyboard.ts'], projects)
+  const selected = ['modal-keyboard-chromium', 'modal-keyboard-webkit']
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(selected, projects, 'webkit') }))
   const launch = runReport(dir, 'pilot-modal-keyboard-tests.json', {
-    name: 'webkit', testDir: path.resolve('e2e'), testMatch: 'modal-keyboard.ts',
+    ...pageFixture(dir),
     use: { browserName: 'webkit', launchOptions: { executablePath: path.join(dir, 'absent-browser') } },
   })
   assert.equal(launch.status, 1, launch.stderr)
@@ -140,12 +153,10 @@ test('browser-launch failures are incomplete but executed assertion failures rem
   assert.equal(failed.projectOutcomes[0].outcome, 'failed')
 }))
 
-test('per-project reports preserve executed, failed and skipped coverage', linuxReportFixture, () => isolated(async dir => {
-  const selected = await selectProjects(['apps/fluux/src/hooks/useModalViewport.ts', 'e2e/webkit-gpu-termination.ts'], projects)
+test('per-project reports preserve executed, failed and skipped coverage', () => isolated(async dir => {
+  const selected = ['gpu-termination-webkit', 'modal-keyboard-webkit']
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(selected, projects, 'webkit') }))
-  const gpu = runReport(dir, 'pilot-tests.json', {
-    name: 'gpu-termination-webkit', testDir: path.resolve('e2e'), testMatch: 'webkit-gpu-termination.ts', use: { browserName: 'webkit' },
-  })
+  const gpu = runReport(dir, 'pilot-tests.json', skippedFixture(dir))
   assert.equal(gpu.status, 0, gpu.stderr)
   const keyboard = runReport(dir, 'pilot-modal-keyboard-tests.json', engineFixture(dir, 'webkit'))
   assert.equal(keyboard.status, 0, keyboard.stderr)
@@ -160,10 +171,10 @@ test('per-project reports preserve executed, failed and skipped coverage', linux
   assert.equal(executed.counts.passed, 1)
   assert.equal(executed.counts.skipped, 0)
 
-  const sharedReportSelection = await selectProjects(['e2e/harness-navigate-room.ts', 'e2e/webkit-gpu-termination.ts'], projects)
+  const sharedReportSelection = ['harness-navigate-room-webkit', 'gpu-termination-webkit']
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(sharedReportSelection, projects, 'webkit') }))
   const shared = runReport(dir, 'pilot-tests.json', [
-    { name: 'gpu-termination-webkit', testDir: path.resolve('e2e'), testMatch: 'webkit-gpu-termination.ts', use: { browserName: 'webkit' } },
+    skippedFixture(dir),
     { ...engineFixture(dir, 'webkit'), name: 'harness-navigate-room-webkit' },
   ])
   assert.equal(shared.status, 0, shared.stderr)
@@ -174,7 +185,7 @@ test('per-project reports preserve executed, failed and skipped coverage', linux
   assert.equal(sameReport.projectOutcomes.find(project => project.id === 'harness-navigate-room-webkit').outcome, 'passed')
   assert.equal(sameReport.projectOutcomes.find(project => project.id === 'harness-navigate-room-webkit').counts.passed, 1)
   const failed = runReport(dir, 'pilot-tests.json', [
-    { name: 'gpu-termination-webkit', testDir: path.resolve('e2e'), testMatch: 'webkit-gpu-termination.ts', use: { browserName: 'webkit' } },
+    skippedFixture(dir),
     { ...engineFixture(dir, 'chromium'), name: 'harness-navigate-room-webkit' },
   ])
   assert.equal(failed.status, 1, failed.stderr)
@@ -185,7 +196,7 @@ test('per-project reports preserve executed, failed and skipped coverage', linux
 }))
 
 test('each invocation retains its completed project results when its sibling fails', () => isolated(async dir => {
-  const selected = await selectProjects(['e2e/harness-navigate-room.ts', 'apps/fluux/src/hooks/useModalViewport.ts'], projects)
+  const selected = ['harness-navigate-room-webkit', 'modal-keyboard-webkit']
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(selected, projects, 'webkit') }))
   for (const failing of ['invariant', 'keyboard']) {
     const invariant = runReport(dir, 'pilot-tests.json', { ...engineFixture(dir, failing === 'invariant' ? 'chromium' : 'webkit'), name: 'harness-navigate-room-webkit' })
@@ -203,7 +214,7 @@ test('each invocation retains its completed project results when its sibling fai
   }
   const pair = [...projects.values()].filter(project => project.config === 'e2e/playwright.e2e.config.ts' && project.engine === 'webkit' && project.roots.length).slice(0, 2)
   assert.equal(pair.length, 2)
-  const sameInvocation = await selectProjects(pair.map(project => project.roots[0]), projects)
+  const sameInvocation = pair.map(project => project.id)
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(sameInvocation, projects, 'webkit') }))
   const failingDir = path.join(dir, 'failing')
   const passingDir = path.join(dir, 'passing')
@@ -224,4 +235,44 @@ test('each invocation retains its completed project results when its sibling fai
   const uncredited = record(dir, 'webkit', combined)
   assert.equal(uncredited.outcome, 'incomplete')
   assert.ok(uncredited.projectOutcomes.every(project => project.outcome === 'incomplete'))
+}))
+
+test('a rerun clears every selected group before setup or an earlier spawn can fail', () => isolated(async dir => {
+  const options = { stdio: 'pipe', timeout: 30_000, env: { ...process.env, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') } }
+  const plan = ids => ({ status: 'complete', head: discovery.head, ...executionPlan(ids, projects, 'webkit') })
+  const keyboardPlan = plan(['modal-keyboard-webkit'])
+  writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify(keyboardPlan))
+  const passed = runReport(dir, 'pilot-modal-keyboard-tests.json', engineFixture(dir, 'webkit'))
+  assert.equal(passed.status, 0, passed.stderr)
+  assert.equal(record(dir, 'webkit', passed).projectOutcomes[0].outcome, 'passed')
+  const bin = path.join(dir, 'bin')
+  mkdirSync(bin)
+  writeFileSync(path.join(bin, 'npm'), '#!/bin/sh\nexit 1\n')
+  chmodSync(path.join(bin, 'npm'), 0o755)
+  const localGroups = value => value.runs.map(group => ({ ...group, report: path.join(dir, group.report), html: path.join(dir, 'html') }))
+  const setup = runBrowserGroups(localGroups(keyboardPlan), { ...options, env: { ...options.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` } })
+  assert.equal(setup, 1)
+  assert.equal(existsSync(path.join(dir, 'pilot-modal-keyboard-tests.json')), false)
+  const incomplete = record(dir, 'webkit')
+  assert.equal(incomplete.outcome, 'incomplete')
+  assert.equal(incomplete.projectOutcomes[0].outcome, 'incomplete')
+  assert.equal(incomplete.projectOutcomes[0].completion, null)
+
+  const both = plan(['harness-navigate-room-webkit', 'modal-keyboard-webkit'])
+  writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify(both))
+  for (const group of both.runs) {
+    const seeded = runReport(dir, group.report, { ...engineFixture(dir, 'webkit'), name: group.projects[0] })
+    assert.equal(seeded.status, 0, seeded.stderr)
+  }
+  assert.ok(record(dir, 'webkit', passed).projectOutcomes.every(project => project.outcome === 'passed'))
+  const executable = process.execPath
+  // A missing executable exercises the OS failure without starting either application server.
+  try {
+    Object.defineProperty(process, 'execPath', { value: path.join(dir, 'absent-node') })
+    assert.throws(() => runBrowserGroups(localGroups(both), options), { code: 'ENOENT' })
+  } finally { Object.defineProperty(process, 'execPath', { value: executable }) }
+  const unstarted = record(dir, 'webkit')
+  assert.equal(unstarted.outcome, 'incomplete')
+  assert.ok(unstarted.projectOutcomes.every(project => project.outcome === 'incomplete'))
+  assert.equal(unstarted.projectOutcomes.find(project => project.id === 'modal-keyboard-webkit').completion, null)
 }))

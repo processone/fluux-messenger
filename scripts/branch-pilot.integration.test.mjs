@@ -14,7 +14,7 @@ test('changed invariant files select exactly their configured engines', async ()
 })
 
 test('shared browser helpers select their real importing projects', async () => {
-  const selected = await selectProjects(['e2e/harness/scrollHarness.ts'], projects)
+  const selected = await selectProjects(['e2e/harness/scrollHarness.ts'], discoverProjects())
   assert.ok(selected.includes('harness-navigate-room-chromium'))
   assert.ok(selected.includes('focus-ring-webkit'))
   assert.ok(selected.includes('anomaly-chromium'))
