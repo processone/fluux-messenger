@@ -1,0 +1,138 @@
+name: Branch pilot (advisory)
+
+on:
+  push:
+    branches: ['inf/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: branch-pilot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Pilot selection (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    continue-on-error: true
+    outputs:
+      omemo: ${{ steps.scope.outputs.omemo }}
+      browser: ${{ steps.scope.outputs.browser }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Test selection policy
+        run: node --test scripts/branch-pilot.test.mjs
+      - name: Select advisory scopes
+        id: scope
+        shell: bash
+        run: |
+          git fetch --no-tags origin main:refs/remotes/origin/main
+          git diff --no-renames --name-only -z origin/main...HEAD > pilot-files.bin
+          node scripts/branch-pilot.mjs --classify < pilot-files.bin >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pilot-inputs
+          path: pilot-files.bin
+          retention-days: 7
+
+  omemo:
+    name: OMEMO pilot (advisory)
+    needs: changes
+    if: needs.changes.outputs.omemo == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - name: Record start
+        run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      - name: Existing OMEMO workspace suite
+        id: tests
+        continue-on-error: true
+        run: npm run test:run --workspace=@fluux/omemo
+      - name: Record advisory outcome
+        if: always()
+        env:
+          PILOT_RESULT: ${{ steps.tests.outcome }}
+        run: |
+          node scripts/branch-pilot-record.mjs omemo
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pilot-omemo
+          path: pilot-result.json
+          retention-days: 7
+
+  browser:
+    name: Browser pilot (${{ matrix.engine }}, advisory)
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, webkit]
+    steps:
+      - name: Record start
+        run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          name: pilot-inputs
+      - run: npm run build:sdk
+      - name: Test actual project ownership
+        run: node --test scripts/branch-pilot.integration.test.mjs
+      - name: Resolve owning projects
+        id: selection
+        run: |
+          node scripts/branch-pilot.mjs --engine=${{ matrix.engine }} < pilot-files.bin | tee pilot-selection.json
+          node -e 'const s = JSON.parse(require("fs").readFileSync("pilot-selection.json")); console.log(`selected=${s.projects.length > 0}`)' >> "$GITHUB_OUTPUT"
+      - name: Restore browser cache
+        if: steps.selection.outputs.selected == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-${{ env.ImageOS }}-playwright-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ env.ImageOS }}-playwright-
+      - name: Install selected engine
+        if: steps.selection.outputs.selected == 'true'
+        run: npx playwright install --with-deps ${{ matrix.engine }}
+      - name: Run owning browser projects without retries
+        if: steps.selection.outputs.selected == 'true'
+        id: tests
+        continue-on-error: true
+        run: node scripts/branch-pilot.mjs --run --engine=${{ matrix.engine }} < pilot-files.bin
+      - name: Record advisory outcome
+        if: always()
+        env:
+          PILOT_RESULT: ${{ steps.tests.outcome }}
+        run: node scripts/branch-pilot-record.mjs ${{ matrix.engine }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pilot-${{ matrix.engine }}
+          path: |
+            pilot-result.json
+            pilot-selection.json
+            e2e/playwright-report/
+          retention-days: 7
