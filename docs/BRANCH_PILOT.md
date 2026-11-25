@@ -1,9 +1,14 @@
 # Advisory branch test pilot
 
-The pilot adds early information, not a merge requirement. `branch-check.yml`,
-`ci.yml` and `platform-native.yml` retain their current coverage and blocking
-behavior. A change sent back from a batch still needs both full workflows at its
-repaired version. Do not make pilot checks required without a separate decision.
+The pilot must add early information, not a merge requirement. `branch-check.yml`,
+`ci.yml` and `platform-native.yml` retain their current coverage and jobs. A change
+sent back from a batch still needs both full workflows at its repaired version.
+Do not make pilot checks required without a separate decision.
+
+Activation is held until the delivery integration proves that pending, failed
+and incomplete pilot work cannot hold merge readiness or batch admission. Tolerant
+GitHub conclusions alone do not establish that: a pending workflow still appears
+in the task version's checks.
 
 ## Selection
 
@@ -18,17 +23,31 @@ not an empty passing selection.
 - Browser tests: Playwright's actual invariant-project listing supplies file and
   engine ownership. A changed test selects its whole owning projects, not shards.
   Relative imports select callers of shared browser helpers transitively.
-  New top-level invariant test files without a configured owner fail discovery.
-  Live-account and screenshot configurations remain outside this Linux pilot.
+  Media fixtures select scroll-media-boxes. The install guard and its lock-check
+  dependency select all invariant projects as shared configuration inputs.
+  New top-level test files without a configured invariant or standalone keyboard
+  owner fail discovery. Live-account and screenshot configurations remain outside
+  this Linux pilot.
 - Shared production code has explicit UI contracts: navigation/history, keyboard
   navigation, Sidebar and ChatLayout select room navigation/activation/joining,
   command palette, saved messages and room-read markers. Focus/modal input selects
-  focus rings, account row, modal glass and command palette. Composer/message-input
+  focus rings, account row, modal glass and command palette, including AccountMenu,
+  ContactSelector and useCloseOnEscape. Composer/message-input
   code selects composer geometry/transitions, send, hover, reply and file-drop.
   Production unit-test-only edits do not select those UI contracts.
-- Invariant configuration changes select all projects it owns. Pilot infrastructure
+- Invariant configuration changes compare old and new registration lists at the
+  exact comparison base. Project additions or edits select their current owners;
+  shared defaults, engine mapping or unrecognized configuration shapes select all
+  invariant projects. The record retains that distinction and changed old/new
+  suite and project names. Pilot infrastructure
   changes select OMEMO and the small room-navigation projects to exercise both
   engines. Ordinary unrelated changes select neither family.
+- The existing standalone modal-keyboard configuration runs its Chromium and
+  WebKit projects for edits to its tests/configuration, ModalOverlay,
+  useModalViewport, JoinRoomModal or RoomMembersModal. Its dev-server path and
+  simulated VisualViewport events do not qualify a real phone keyboard. Shared
+  install-guard changes select these projects too. Each engine runs any selected
+  invariant and standalone groups sequentially, retaining both reports.
 
 The explicit production contracts are in `scripts/branch-pilot.mjs`. Keep them
 current when shared code moves. This is a scoped pilot, not a complete application
@@ -39,22 +58,38 @@ For local inspection, from a locked install with the SDK built:
 ```sh
 git diff --no-renames --name-only -z origin/main...HEAD | node scripts/branch-pilot.mjs --classify
 git diff --no-renames --name-only -z origin/main...HEAD | node scripts/branch-pilot.mjs
-node --test scripts/branch-pilot.test.mjs scripts/branch-pilot.integration.test.mjs
+node --test scripts/branch-pilot.test.mjs scripts/branch-pilot.integration.test.mjs scripts/branch-pilot-record.test.mjs
 ```
 
 ## Outcomes and time budget
 
 Each selected job has a 15-minute backstop and runs in parallel with the light
 check. Browser tests run without retries. Tests retain their existing assertions
-and reports. Job summaries and seven-day artifacts distinguish passed, failed
-and incomplete outcomes; setup failures, cancellations, timeouts and missing
-artifacts must never be counted as passes. The workflow is advisory even on setup
-or test failure. It neither weakens nor depends on the light check.
+and reports. Execution reuses the saved project plan at its exact version and the
+existing invariant server's SDK build, rather than discovering or building twice.
+The standalone keyboard configuration retains its own existing dev-server setup.
+Standalone-only runs build the SDK once because that dev server consumes compiled
+SDK exports; combined runs reuse the invariant server's build.
+Job summaries and seven-day artifacts distinguish executed passes, test failures,
+all-skipped tests, not-applicable engines and incomplete selection/setup. Structured
+browser and OMEMO reports supply actual test counts, not just command exits.
+Setup failures, cancellations, timeouts and missing artifacts never count as passes.
+The separate jobs neither weaken nor depend on the light check; the delivery
+integration requirement above must also hold before activation.
 
-The pilot result records the exact version, run/attempt, selected projects and
-job start/finish. GitHub's job timestamps are authoritative for queue and complete
+The pilot result records the exact tested version and comparison merge-base,
+run/attempt, selected projects, test counts and job start/finish. Classification
+retains its comparison base before testing, so a moving main cannot change what
+was compared. GitHub's job timestamps are authoritative for queue and complete
 job durations, including upload time; a timed-out job may have no result artifact.
 Do not infer success from the workflow's tolerant overall conclusion.
+
+The evaluation owner must collect each completed matching run and every attempt,
+including its upstream light run, job/check timestamps, scope/selection records,
+test reports and incomplete outcomes, at least daily and before seven-day artifact
+expiry. Keep those observations in the evaluation's retained evidence, outside the
+working copy. Do not wait for all 20 batches before collecting them. Preserve a
+missing-artifact record when collection is late; never reconstruct it as a pass.
 
 The acceptance budget is at most three minutes added wait at the 95th percentile
 of matching branch runs. A timeout is not a guarantee of that budget. Measure it,

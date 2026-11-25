@@ -21,6 +21,8 @@ jobs:
       omemo: ${{ steps.scope.outputs.omemo }}
       browser: ${{ steps.scope.outputs.browser }}
     steps:
+      - name: Record start
+        run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
@@ -34,12 +36,21 @@ jobs:
         shell: bash
         run: |
           git fetch --no-tags origin main:refs/remotes/origin/main
-          git diff --no-renames --name-only -z origin/main...HEAD > pilot-files.bin
-          node scripts/branch-pilot.mjs --classify < pilot-files.bin >> "$GITHUB_OUTPUT"
+          base=$(git merge-base origin/main HEAD)
+          echo "PILOT_BASE=$base" >> "$GITHUB_ENV"
+          git diff --no-renames --name-only -z "$base" HEAD > pilot-files.bin
+          PILOT_BASE="$base" node scripts/branch-pilot.mjs --classify --output=pilot-scope.json < pilot-files.bin >> "$GITHUB_OUTPUT"
+      - name: Record selection outcome
+        if: always()
+        run: node scripts/branch-pilot-record.mjs selection
       - uses: actions/upload-artifact@v7
+        if: always()
         with:
           name: pilot-inputs
-          path: pilot-files.bin
+          path: |
+            pilot-files.bin
+            pilot-scope.json
+            pilot-result.json
           retention-days: 7
 
   omemo:
@@ -57,11 +68,14 @@ jobs:
         with:
           node-version: '26'
           cache: npm
+      - uses: actions/download-artifact@v8
+        with:
+          name: pilot-inputs
       - run: npm ci
       - name: Existing OMEMO workspace suite
         id: tests
         continue-on-error: true
-        run: npm run test:run --workspace=@fluux/omemo
+        run: npm run test:run --workspace=@fluux/omemo -- --reporter=json --outputFile="$GITHUB_WORKSPACE/pilot-tests.json"
       - name: Record advisory outcome
         if: always()
         env:
@@ -72,7 +86,10 @@ jobs:
         if: always()
         with:
           name: pilot-omemo
-          path: pilot-result.json
+          path: |
+            pilot-result.json
+            pilot-scope.json
+            pilot-tests.json
           retention-days: 7
 
   browser:
@@ -90,21 +107,23 @@ jobs:
       - name: Record start
         run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
           cache: npm
-      - run: npm ci
       - uses: actions/download-artifact@v8
         with:
           name: pilot-inputs
-      - run: npm run build:sdk
+      - run: npm ci
       - name: Test actual project ownership
-        run: node --test scripts/branch-pilot.integration.test.mjs
+        run: node --test scripts/branch-pilot.integration.test.mjs scripts/branch-pilot-record.test.mjs
       - name: Resolve owning projects
         id: selection
         run: |
-          node scripts/branch-pilot.mjs --engine=${{ matrix.engine }} < pilot-files.bin | tee pilot-selection.json
+          export PILOT_BASE=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("pilot-scope.json")).mergeBase)')
+          node scripts/branch-pilot.mjs --engine=${{ matrix.engine }} --output=pilot-selection.json < pilot-files.bin
           node -e 'const s = JSON.parse(require("fs").readFileSync("pilot-selection.json")); console.log(`selected=${s.projects.length > 0}`)' >> "$GITHUB_OUTPUT"
       - name: Restore browser cache
         if: steps.selection.outputs.selected == 'true'
@@ -121,7 +140,7 @@ jobs:
         if: steps.selection.outputs.selected == 'true'
         id: tests
         continue-on-error: true
-        run: node scripts/branch-pilot.mjs --run --engine=${{ matrix.engine }} < pilot-files.bin
+        run: node scripts/branch-pilot.mjs --run --plan=pilot-selection.json
       - name: Record advisory outcome
         if: always()
         env:
@@ -134,5 +153,9 @@ jobs:
           path: |
             pilot-result.json
             pilot-selection.json
+            pilot-scope.json
+            pilot-tests.json
+            pilot-modal-keyboard-tests.json
             e2e/playwright-report/
+            e2e/playwright-modal-keyboard-report/
           retention-days: 7

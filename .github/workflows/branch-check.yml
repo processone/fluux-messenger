@@ -1,8 +1,9 @@
 name: Branch check
 
 # The light check for a task branch: build, typecheck, lint and unit tests,
-# plus Rust when native inputs changed. The browser suites run later, on the
-# batch pull request (ci.yml and platform-native.yml).
+# plus Rust when native inputs changed. The full browser suites run on the
+# batch pull request (ci.yml and platform-native.yml); selected advisory
+# browser coverage is defined separately in branch-pilot.yml.
 #
 # Only inf/** branches match. Batch branches (infinitary-batch/**) must not:
 # their pull request already runs the full suite.

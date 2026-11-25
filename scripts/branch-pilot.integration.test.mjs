@@ -15,11 +15,51 @@ test('shared browser helpers select their real importing projects', async () => 
   assert.ok(selected.includes('harness-navigate-room-chromium'))
   assert.ok(selected.includes('focus-ring-webkit'))
   assert.ok(selected.includes('anomaly-chromium'))
+  for (const unrelated of ['archiving-chromium', 'notification-settings-webkit', 'gpu-termination-webkit']) {
+    assert.ok(!selected.includes(unrelated), unrelated)
+  }
 })
 
 test('production composer code resolves only the explicit composer contracts', async () => {
   const selected = await selectProjects(['apps/fluux/src/components/MessageComposer.tsx'], projects)
-  assert.ok(selected.includes('composer-chromium'))
-  assert.ok(selected.includes('composer-webkit'))
-  assert.ok(!selected.includes('scroll-reading-webkit'))
+  assert.deepEqual(selected, [
+    'composer-chromium', 'composer-send-chromium', 'composer-send-webkit', 'composer-webkit',
+    'file-drop-conversation-chromium', 'file-drop-conversation-webkit',
+    'message-hover-chromium', 'message-hover-webkit', 'reply-quote-chromium', 'reply-quote-webkit',
+  ])
+})
+
+test('known account and Escape inputs select focus owners without unrelated projects', async () => {
+  const expected = ['account-row-chromium', 'account-row-webkit', 'command-palette-chromium', 'command-palette-webkit', 'focus-ring-chromium', 'focus-ring-webkit', 'modal-glass-chromium', 'modal-glass-webkit']
+  for (const file of ['apps/fluux/src/components/sidebar-components/AccountMenu.tsx', 'apps/fluux/src/components/ContactSelector.tsx', 'apps/fluux/src/hooks/useCloseOnEscape.ts']) {
+    assert.deepEqual(await selectProjects([file], projects), expected, file)
+  }
+})
+
+test('runtime media fixtures and shared install configuration select their owners', async () => {
+  assert.deepEqual(await selectProjects(['e2e/fixtures/media/landscape-1280x720.jpg'], projects), ['scroll-media-boxes-chromium', 'scroll-media-boxes-webkit'])
+  for (const file of ['e2e/harness/installGuard.ts', 'scripts/check-install-lock.mjs']) {
+    assert.deepEqual(await selectProjects([file], projects), [...projects.keys()].sort(), file)
+  }
+})
+
+test('a real project registration change selects its owners instead of shared defaults', async () => {
+  const { execFileSync } = await import('node:child_process')
+  const { configurationImpact } = await import('./branch-pilot-config.mjs')
+  const read = ref => execFileSync('git', ['show', `${ref}:e2e/playwright.e2e.config.ts`], { encoding: 'utf8' })
+  const impact = configurationImpact(read('80a2b940^'), read('80a2b940'))
+  assert.deepEqual(impact, { allBrowsers: false, suites: ['search-filters'], projects: [] })
+  assert.deepEqual(await selectProjects(['e2e/playwright.e2e.config.ts', 'e2e/search-filters.ts'], projects, impact), ['search-filters-chromium', 'search-filters-webkit'])
+  const shared = configurationImpact(read('254ec7b6^'), read('254ec7b6'))
+  assert.equal(shared.allBrowsers, true)
+  const selected = await selectProjects(['e2e/playwright.e2e.config.ts'], projects, shared)
+  assert.ok(selected.includes('archiving-chromium'))
+  assert.ok(selected.includes('focus-ring-webkit'))
+  assert.ok(!selected.includes('modal-keyboard-chromium'))
+})
+
+test('standalone keyboard inputs select their actual configured engines', async () => {
+  for (const file of ['e2e/modal-keyboard.ts', 'e2e/playwright.modal-keyboard.config.ts', 'apps/fluux/src/hooks/useModalViewport.ts']) {
+    assert.deepEqual(await selectProjects([file], projects), ['modal-keyboard-chromium', 'modal-keyboard-webkit'], file)
+  }
 })
