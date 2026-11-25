@@ -165,7 +165,9 @@ jobs:
             pilot-discovery.json
             pilot-scope.json
             pilot-tests.json
+            pilot-tests.json.completion.json
             pilot-modal-keyboard-tests.json
+            pilot-modal-keyboard-tests.json.completion.json
             e2e/playwright-report/
             e2e/playwright-modal-keyboard-report/
           retention-days: 7

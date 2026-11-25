@@ -53,6 +53,7 @@ export function makeRecord(scope, env = process.env) {
   const reportFiles = scope === 'selection' ? [] : scope === 'omemo' ? ['pilot-tests.json'] : (plan?.runs ?? []).map(run => run.report)
   const reports = reportFiles.map(readJson)
   const readings = reports.map(report => testCounts(report.value, scope))
+  const completions = scope === 'omemo' ? [] : reportFiles.map(file => readJson(`${file}.completion.json`))
   const counts = readings.length ? readings.reduce((total, reading) => ({
     passed: total.passed + (reading?.passed ?? 0), failed: total.failed + (reading?.failed ?? 0),
     skipped: total.skipped + (reading?.skipped ?? 0), errors: total.errors || !reading || reading.errors,
@@ -60,9 +61,16 @@ export function makeRecord(scope, env = process.env) {
   const projectOutcomes = projects.map(id => {
     const browser = (Array.isArray(plan?.browsers) ? plan.browsers : []).find(browser => browser.id === id) ?? { id }
     const run = plan.runs?.find(run => run.config === browser.config)
-    const report = reports[reportFiles.indexOf(run?.report)]
+    const index = reportFiles.indexOf(run?.report)
+    const report = reports[index]
+    const completion = completions[index]?.value
+    const finished = typeof completion?.head === 'string' && completion.head === plan.head && Number.isInteger(completion.exitCode) && !completion.signal && !completion.error
+    const status = finished && completion.exitCode === 0 ? 'success' : 'failure'
     const counts = typeof browser.name === 'string' && run ? testCounts(report?.value, scope, browser.name) : null
-    return { ...browser, counts, outcome: plan.status === 'complete' ? resultOutcome(counts, env.PILOT_RESULT) : 'incomplete' }
+    let outcome = plan.status === 'complete' && finished ? resultOutcome(counts, status) : 'incomplete'
+    // Assertion failures elsewhere in a completed invocation do not undo this project's executed passes.
+    if (finished && completion.exitCode === 1 && readings[index]?.failed > 0 && !readings[index]?.errors && counts?.passed > 0 && counts.failed === 0 && !counts.errors) outcome = 'passed'
+    return { ...browser, counts, completion: completion ?? null, outcome }
   })
   let outcome = 'incomplete'
   if (plan?.status === 'complete') {
@@ -80,7 +88,7 @@ export function makeRecord(scope, env = process.env) {
     finished: new Date().toISOString(),
     projects,
     files: plan?.files ?? inputs?.files ?? [],
-    problems: [selection.error, plan?.error, ...reports.map(report => report.error)].filter(Boolean),
+    problems: [selection.error, plan?.error, ...reports.map(report => report.error), ...completions.map(completion => completion.error)].filter(Boolean),
   }
 }
 

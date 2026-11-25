@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { readFileSync } from 'node:fs'
+import { readFileSync, copyFileSync, rmSync, constants } from 'node:fs'
 import path from 'node:path'
 import { readDiscovery, discoverProjects, selectProjects, executionPlan } from './branch-pilot.mjs'
 
@@ -81,7 +81,9 @@ test('live ownership includes every current owner without limiting new registrat
   const discovery = readDiscovery()
   const live = discoverProjects(discovery)
   const specs = suites => suites.flatMap(suite => [...(suite.specs ?? []), ...specs(suite.suites ?? [])])
-  for (const root of ['e2e/room-read-markers.ts', 'e2e/scroll-native-pan.ts', 'e2e/modal-keyboard.ts']) {
+  const roots = [...new Set(discovery.listings.flatMap(report => specs(report.suites).map(spec => path.relative(process.cwd(), path.join(report.config.rootDir, spec.file)))))].sort()
+  assert.ok(roots.length > 0)
+  for (const root of roots) {
     const owners = discovery.listings.flatMap(report => specs(report.suites)
       .filter(spec => path.relative(process.cwd(), path.join(report.config.rootDir, spec.file)) === root)
       .flatMap(spec => spec.tests.map(test => ({ config: path.relative(process.cwd(), report.config.configFile), name: test.projectName }))))
@@ -95,4 +97,14 @@ test('live ownership includes every current owner without limiting new registrat
       assert.ok(plan.projects.includes(project.id), project.id)
     }
   }
+})
+
+test('the fixed policy inventory still reports an unowned new browser test', async () => {
+  const live = discoverProjects()
+  const source = [...live.values()].flatMap(project => project.roots)[0]
+  const unowned = `e2e/pilot-unowned-${process.pid}.ts`
+  copyFileSync(source, unowned, constants.COPYFILE_EXCL)
+  try {
+    await assert.rejects(selectProjects([unowned], projects), /No invariant project owns changed browser files/)
+  } finally { rmSync(unowned, { force: true }) }
 })

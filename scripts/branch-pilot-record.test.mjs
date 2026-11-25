@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { readDiscovery, discoverProjects, selectProjects, executionPlan } from './branch-pilot.mjs'
+import { readDiscovery, discoverProjects, selectProjects, executionPlan, runBrowserGroup } from './branch-pilot.mjs'
 
 const selector = fileURLToPath(new URL('./branch-pilot.mjs', import.meta.url))
 const recorder = fileURLToPath(new URL('./branch-pilot-record.mjs', import.meta.url))
@@ -106,10 +106,12 @@ test('all-skipped coverage requires a successful runner, including report public
 function runReport(dir, report, project) {
   const config = path.join(dir, 'playwright.config.mjs')
   writeFileSync(config, `export default ${JSON.stringify({
-    outputDir: path.join(dir, 'test-results'), workers: 1, retries: 0, maxFailures: 1,
+    // Attribution fixtures must finish passing peers after a sibling assertion fails.
+    outputDir: path.join(dir, 'test-results'), workers: 1, retries: 0, maxFailures: 0,
     projects: Array.isArray(project) ? project : [project], reporter: [['json', { outputFile: path.join(dir, report) }]],
   })}`)
-  return spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--config', config], { encoding: 'utf8', timeout: 30_000 })
+  const selected = Array.isArray(project) ? project : [project]
+  return runBrowserGroup({ config, projects: selected.map(project => project.name), report: path.join(dir, report), html: path.join(dir, 'html') }, { stdio: 'pipe', timeout: 30_000, env: { ...process.env, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') } })
 }
 
 function engineFixture(dir, expected) {
@@ -138,7 +140,7 @@ test('browser-launch failures are incomplete but executed assertion failures rem
   assert.equal(failed.projectOutcomes[0].outcome, 'failed')
 }))
 
-test('a job pass retains the skipped and executed outcomes of its selected projects', linuxReportFixture, () => isolated(async dir => {
+test('per-project reports preserve executed, failed and skipped coverage', linuxReportFixture, () => isolated(async dir => {
   const selected = await selectProjects(['apps/fluux/src/hooks/useModalViewport.ts', 'e2e/webkit-gpu-termination.ts'], projects)
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(selected, projects, 'webkit') }))
   const gpu = runReport(dir, 'pilot-tests.json', {
@@ -171,4 +173,49 @@ test('a job pass retains the skipped and executed outcomes of its selected proje
   assert.equal(sameReport.projectOutcomes.find(project => project.id === 'gpu-termination-webkit').counts.passed, 0)
   assert.equal(sameReport.projectOutcomes.find(project => project.id === 'harness-navigate-room-webkit').outcome, 'passed')
   assert.equal(sameReport.projectOutcomes.find(project => project.id === 'harness-navigate-room-webkit').counts.passed, 1)
+  const failed = runReport(dir, 'pilot-tests.json', [
+    { name: 'gpu-termination-webkit', testDir: path.resolve('e2e'), testMatch: 'webkit-gpu-termination.ts', use: { browserName: 'webkit' } },
+    { ...engineFixture(dir, 'chromium'), name: 'harness-navigate-room-webkit' },
+  ])
+  assert.equal(failed.status, 1, failed.stderr)
+  const incomplete = record(dir, 'webkit', failed)
+  assert.equal(incomplete.outcome, 'failed')
+  assert.equal(incomplete.projectOutcomes.find(project => project.id === 'gpu-termination-webkit').outcome, 'incomplete')
+  assert.equal(incomplete.projectOutcomes.find(project => project.id === 'gpu-termination-webkit').counts.passed, 0)
+}))
+
+test('each invocation retains its completed project results when its sibling fails', () => isolated(async dir => {
+  const selected = await selectProjects(['e2e/harness-navigate-room.ts', 'apps/fluux/src/hooks/useModalViewport.ts'], projects)
+  writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(selected, projects, 'webkit') }))
+  for (const failing of ['invariant', 'keyboard']) {
+    const invariant = runReport(dir, 'pilot-tests.json', { ...engineFixture(dir, failing === 'invariant' ? 'chromium' : 'webkit'), name: 'harness-navigate-room-webkit' })
+    assert.equal(invariant.status, failing === 'invariant' ? 1 : 0, invariant.stderr)
+    const keyboard = runReport(dir, 'pilot-modal-keyboard-tests.json', engineFixture(dir, failing === 'keyboard' ? 'chromium' : 'webkit'))
+    assert.equal(keyboard.status, failing === 'keyboard' ? 1 : 0, keyboard.stderr)
+    const actual = record(dir, 'webkit', failing === 'invariant' ? invariant : keyboard)
+    assert.equal(actual.outcome, 'failed')
+    const first = actual.projectOutcomes.find(project => project.id === 'harness-navigate-room-webkit')
+    const second = actual.projectOutcomes.find(project => project.id === 'modal-keyboard-webkit')
+    assert.equal(first.outcome, failing === 'invariant' ? 'failed' : 'passed')
+    assert.equal(second.outcome, failing === 'keyboard' ? 'failed' : 'passed')
+    assert.equal(first.completion.exitCode, invariant.status)
+    assert.equal(second.completion.exitCode, keyboard.status)
+  }
+  const pair = [...projects.values()].filter(project => project.config === 'e2e/playwright.e2e.config.ts' && project.engine === 'webkit' && project.roots.length).slice(0, 2)
+  assert.equal(pair.length, 2)
+  const sameInvocation = await selectProjects(pair.map(project => project.roots[0]), projects)
+  writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(sameInvocation, projects, 'webkit') }))
+  const failingDir = path.join(dir, 'failing')
+  const passingDir = path.join(dir, 'passing')
+  mkdirSync(failingDir)
+  mkdirSync(passingDir)
+  const combined = runReport(dir, 'pilot-tests.json', [
+    { ...engineFixture(failingDir, 'chromium'), name: pair[0].name },
+    { ...engineFixture(passingDir, 'webkit'), name: pair[1].name },
+  ])
+  assert.equal(combined.status, 1, combined.stderr)
+  const actual = record(dir, 'webkit', combined)
+  assert.equal(actual.outcome, 'failed')
+  assert.equal(actual.projectOutcomes.find(project => project.id === pair[0].id).outcome, 'failed')
+  assert.equal(actual.projectOutcomes.find(project => project.id === pair[1].id).outcome, 'passed')
 }))

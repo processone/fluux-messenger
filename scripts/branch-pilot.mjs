@@ -158,6 +158,16 @@ export async function selectProjects(files, projects = discoverProjects(), confi
   return selected.sort()
 }
 
+export function runBrowserGroup(group, { stdio = 'inherit', env = process.env, timeout } = {}) {
+  rmSync(group.report, { force: true })
+  rmSync(`${group.report}.completion.json`, { force: true })
+  const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--config', group.config, '--retries=0', '--reporter=github,html,json', ...group.projects.map(project => `--project=${project}`)], {
+    stdio, timeout, encoding: 'utf8', env: { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: path.resolve(group.report), PLAYWRIGHT_HTML_OUTPUT_DIR: path.resolve(group.html), PLAYWRIGHT_HTML_OPEN: 'never' },
+  })
+  writeFileSync(`${group.report}.completion.json`, `${JSON.stringify({ head: checkoutHead(), exitCode: result.status, signal: result.signal, error: result.error?.message ?? null })}\n`)
+  return result
+}
+
 async function main() {
   const option = name => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
   if (process.argv.includes('--discover')) {
@@ -183,9 +193,7 @@ async function main() {
     }
     for (const group of groups) {
       if (!group.projects.length) continue
-      const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--config', group.config, '--retries=0', '--reporter=github,html,json', ...group.projects.map(project => `--project=${project}`)], {
-        stdio: 'inherit', env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: path.resolve(group.report), PLAYWRIGHT_HTML_OUTPUT_DIR: path.resolve(group.html) },
-      })
+      const result = runBrowserGroup(group)
       if (result.error) throw result.error
       if (result.status !== 0) process.exitCode = result.status ?? 1
     }

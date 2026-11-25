@@ -55,7 +55,8 @@ The explicit production contracts are in `scripts/branch-pilot.mjs`. Keep them
 current when shared code moves. Strict policy exclusions use a captured real
 inventory in `scripts/fixtures/branch-pilot-projects.json`, identified by the
 configuration's source commit on main. A separate live-ownership check accepts
-every current owner, including new projects; adding a valid owner does not require
+every current owner, including new projects, and samples current registered test
+paths rather than historical filenames. Valid additions and renames do not require
 rewriting the policy fixture. This is a scoped pilot, not a complete application
 impact graph. It does not promise to detect combinations that exist only in a batch.
 
@@ -89,7 +90,11 @@ test results, so an interrupted recorder cannot upload the upstream selection as
 coverage. Structured browser and OMEMO reports supply actual test counts, not just
 command exits. Browser records and summaries also retain each selected project's
 identity, outcome and counts. An aggregate job pass does not credit an all-skipped
-or missing project with executed coverage.
+or missing project with executed coverage. Each browser invocation writes its own
+completion record (version, exit code, signal and spawn error) beside its report.
+Per-project results use that invocation's completion, not a sibling invocation's
+failure; the combined job still fails if either invocation fails. Missing or
+version-mismatched completion records leave project coverage incomplete.
 Setup failures, cancellations, timeouts and missing artifacts never count as passes.
 The separate jobs neither weaken nor depend on the light check; the delivery
 integration requirement above must also hold before activation.
@@ -103,9 +108,9 @@ Do not infer success from the workflow's tolerant overall conclusion.
 
 The evaluation owner must collect each completed matching run and every attempt,
 including its upstream light run, job/check timestamps, scope/selection records,
-test reports and incomplete outcomes, at least daily and before seven-day artifact
-expiry. Keep those observations in the evaluation's retained evidence, outside the
-working copy. Do not wait for all 20 batches before collecting them. Preserve a
+test reports, invocation completions and incomplete outcomes, at least daily and
+before seven-day artifact expiry. Keep those observations in the evaluation's
+retained evidence, outside the working copy. Do not wait for all 20 batches before collecting them. Preserve a
 missing-artifact record when collection is late; never reconstruct it as a pass.
 
 The acceptance budget is at most three minutes added wait at the 95th percentile
