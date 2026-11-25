@@ -69,7 +69,7 @@ export function makeRecord(scope, env = process.env) {
     const counts = typeof browser.name === 'string' && run ? testCounts(report?.value, scope, browser.name) : null
     let outcome = plan.status === 'complete' && finished ? resultOutcome(counts, status) : 'incomplete'
     // Assertion failures elsewhere in a completed invocation do not undo this project's executed passes.
-    if (finished && completion.exitCode === 1 && readings[index]?.failed > 0 && !readings[index]?.errors && counts?.passed > 0 && counts.failed === 0 && !counts.errors) outcome = 'passed'
+    if (plan.status === 'complete' && finished && completion.exitCode === 1 && readings[index]?.failed > 0 && !readings[index]?.errors && counts?.passed > 0 && counts.failed === 0 && !counts.errors) outcome = 'passed'
     return { ...browser, counts, completion: completion ?? null, outcome }
   })
   let outcome = 'incomplete'

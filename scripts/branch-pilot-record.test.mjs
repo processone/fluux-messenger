@@ -218,4 +218,10 @@ test('each invocation retains its completed project results when its sibling fai
   assert.equal(actual.outcome, 'failed')
   assert.equal(actual.projectOutcomes.find(project => project.id === pair[0].id).outcome, 'failed')
   assert.equal(actual.projectOutcomes.find(project => project.id === pair[1].id).outcome, 'passed')
+  const incomplete = JSON.parse(readFileSync(path.join(dir, 'pilot-selection.json'), 'utf8'))
+  incomplete.status = 'incomplete'
+  writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify(incomplete))
+  const uncredited = record(dir, 'webkit', combined)
+  assert.equal(uncredited.outcome, 'incomplete')
+  assert.ok(uncredited.projectOutcomes.every(project => project.outcome === 'incomplete'))
 }))
