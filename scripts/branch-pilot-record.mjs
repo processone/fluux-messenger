@@ -10,7 +10,7 @@ function readJson(file) {
   }
 }
 
-export function testCounts(report, scope) {
+export function testCounts(report, scope, projectName) {
   if (!report) return null
   if (scope === 'omemo') {
     if (!Number.isInteger(report.numPassedTests) || !Number.isInteger(report.numFailedTests) || !Number.isInteger(report.numPendingTests)) return null
@@ -20,9 +20,12 @@ export function testCounts(report, scope) {
   function visit(suite) {
     for (const spec of suite.specs ?? []) {
       for (const test of spec.tests ?? []) {
+        if (projectName !== undefined && test.projectName !== projectName) continue
         const result = test.results?.at(-1)
+        // Playwright assigns a worker before browser fixtures; launch failure does not mean the test body ran.
+        const launchFailure = [result?.error, ...(result?.errors ?? [])].some(error => /^(?:Error:\s*)?browserType\.launch(?:PersistentContext)?:/.test(error?.message ?? ''))
         if (result?.status === 'passed') counts.passed++
-        else if (['failed', 'timedOut'].includes(result?.status) && result.workerIndex >= 0) counts.failed++
+        else if (['failed', 'timedOut'].includes(result?.status) && result.workerIndex >= 0 && !launchFailure) counts.failed++
         else if (result?.status === 'skipped') counts.skipped++
         else counts.errors = true
       }
@@ -32,6 +35,13 @@ export function testCounts(report, scope) {
   if (!Array.isArray(report.suites)) return null
   report.suites.forEach(visit)
   return counts
+}
+
+function resultOutcome(counts, status) {
+  if (counts && !counts.errors && status === 'success' && counts.passed > 0 && counts.failed === 0) return 'passed'
+  if (counts?.failed > 0) return 'failed'
+  if (counts && !counts.errors && status === 'success' && counts.passed === 0 && counts.failed === 0 && counts.skipped > 0) return 'all-skipped'
+  return 'incomplete'
 }
 
 export function makeRecord(scope, env = process.env) {
@@ -47,20 +57,25 @@ export function makeRecord(scope, env = process.env) {
     passed: total.passed + (reading?.passed ?? 0), failed: total.failed + (reading?.failed ?? 0),
     skipped: total.skipped + (reading?.skipped ?? 0), errors: total.errors || !reading || reading.errors,
   }), { passed: 0, failed: 0, skipped: 0, errors: false }) : null
+  const projectOutcomes = projects.map(id => {
+    const browser = (Array.isArray(plan?.browsers) ? plan.browsers : []).find(browser => browser.id === id) ?? { id }
+    const run = plan.runs?.find(run => run.config === browser.config)
+    const report = reports[reportFiles.indexOf(run?.report)]
+    const counts = typeof browser.name === 'string' && run ? testCounts(report?.value, scope, browser.name) : null
+    return { ...browser, counts, outcome: plan.status === 'complete' ? resultOutcome(counts, env.PILOT_RESULT) : 'incomplete' }
+  })
   let outcome = 'incomplete'
   if (plan?.status === 'complete') {
     if (scope === 'selection') outcome = 'selected'
     else if (scope !== 'omemo' && Array.isArray(plan.projects) && plan.projects.length === 0) outcome = 'not-applicable'
-    else if (counts && !counts.errors && env.PILOT_RESULT === 'success' && counts.passed > 0 && counts.failed === 0) outcome = 'passed'
-    else if (counts?.failed > 0) outcome = 'failed'
-    else if (counts && !counts.errors && env.PILOT_RESULT === 'success' && counts.passed === 0 && counts.failed === 0 && counts.skipped > 0) outcome = 'all-skipped'
+    else outcome = resultOutcome(counts, env.PILOT_RESULT)
   }
   return {
     version: plan?.head ?? inputs?.head ?? env.GITHUB_SHA ?? null,
     mergeBase: plan?.mergeBase ?? inputs?.mergeBase ?? env.PILOT_BASE ?? null,
     run: env.GITHUB_RUN_ID ?? null,
     attempt: env.GITHUB_RUN_ATTEMPT ?? null,
-    scope, outcome, counts,
+    scope, outcome, counts, projectOutcomes,
     started: env.PILOT_STARTED ?? null,
     finished: new Date().toISOString(),
     projects,
@@ -74,7 +89,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   const output = record.scope === 'selection' ? 'pilot-selection-result.json' : 'pilot-result.json'
   writeFileSync(output, `${JSON.stringify(record, null, 2)}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Branch pilot: ${record.scope}\n\nResult: **${record.outcome}**. Only an executed test pass counts as passing coverage.\n\nThe pilot artifact retains selection, comparison base and test counts. Missing artifacts or timed-out jobs count as incomplete.\n`)
+    const coverage = record.projectOutcomes.map(project => `| ${project.id} | ${project.outcome} | ${project.counts?.passed ?? 0} | ${project.counts?.failed ?? 0} | ${project.counts?.skipped ?? 0} |`).join('\n')
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Branch pilot: ${record.scope}\n\nResult: **${record.outcome}**. Only an executed test pass counts as passing coverage.\n\nThe pilot artifact retains selection, comparison base and test counts. Missing artifacts or timed-out jobs count as incomplete.\n${coverage ? `\n| Selected project | Outcome | Passed | Failed | Skipped |\n| --- | --- | --- | --- | --- |\n${coverage}\n` : ''}`)
   }
   console.log(JSON.stringify(record))
 }

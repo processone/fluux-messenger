@@ -31,4 +31,7 @@ test('changed browser files request ownership discovery instead of full shards',
   const scope = classify(['e2e/room-read-markers.ts'])
   assert.equal(scope.browser, true)
   assert.equal(scope.allBrowsers, false)
+  const policyFixture = classify(['scripts/fixtures/branch-pilot-projects.json'])
+  assert.equal(policyFixture.browser, true)
+  assert.equal(policyFixture.allBrowsers, false)
 })

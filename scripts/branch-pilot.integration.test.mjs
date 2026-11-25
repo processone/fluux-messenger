@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { discoverProjects, selectProjects, executionPlan } from './branch-pilot.mjs'
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { readDiscovery, discoverProjects, selectProjects, executionPlan } from './branch-pilot.mjs'
 
-const projects = discoverProjects()
+const inventory = JSON.parse(readFileSync(new URL('./fixtures/branch-pilot-projects.json', import.meta.url), 'utf8'))
+const projects = discoverProjects(inventory)
 
-// Ownership comes from the real invariant configuration, including its single-engine exceptions.
+// A captured real inventory keeps policy exclusions strict without rejecting future valid owners.
 test('changed invariant files select exactly their configured engines', async () => {
   assert.deepEqual(await selectProjects(['e2e/room-read-markers.ts'], projects), ['room-read-markers-chromium', 'room-read-markers-webkit'])
   assert.deepEqual(await selectProjects(['e2e/scroll-native-pan.ts'], projects), ['scroll-native-pan-chromium'])
@@ -68,8 +71,28 @@ test('routing uses the configured engine of actual unsuffixed project names', ()
   const registry = new Map([...projects.values()].map(project => [project.name, project]))
   const selected = executionPlan(['chromium'], registry, 'chromium')
   assert.deepEqual(selected.projects, ['chromium'])
-  assert.deepEqual(selected.browsers, [{ id: 'chromium', engine: 'chromium' }])
+  assert.deepEqual(selected.browsers, [{ id: 'chromium', name: 'chromium', engine: 'chromium', config: 'e2e/playwright.modal-keyboard.config.ts' }])
   assert.equal(selected.runs[0].config, 'e2e/playwright.modal-keyboard.config.ts')
   assert.deepEqual(selected.runs[0].projects, ['chromium'])
   assert.deepEqual(executionPlan(['chromium'], registry, 'webkit').projects, [])
+})
+
+test('live ownership includes every current owner without limiting new registrations', async () => {
+  const discovery = readDiscovery()
+  const live = discoverProjects(discovery)
+  const specs = suites => suites.flatMap(suite => [...(suite.specs ?? []), ...specs(suite.suites ?? [])])
+  for (const root of ['e2e/room-read-markers.ts', 'e2e/scroll-native-pan.ts', 'e2e/modal-keyboard.ts']) {
+    const owners = discovery.listings.flatMap(report => specs(report.suites)
+      .filter(spec => path.relative(process.cwd(), path.join(report.config.rootDir, spec.file)) === root)
+      .flatMap(spec => spec.tests.map(test => ({ config: path.relative(process.cwd(), report.config.configFile), name: test.projectName }))))
+    assert.ok(owners.length > 0, root)
+    const selected = await selectProjects([root], live)
+    const plan = executionPlan(selected, live)
+    for (const owner of owners) {
+      const project = [...live.values()].find(project => project.config === owner.config && project.name === owner.name)
+      assert.ok(project, JSON.stringify(owner))
+      assert.ok(selected.includes(project.id), project.id)
+      assert.ok(plan.projects.includes(project.id), project.id)
+    }
+  }
 })

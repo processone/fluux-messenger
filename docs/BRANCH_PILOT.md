@@ -52,7 +52,11 @@ not an empty passing selection.
   invariant and standalone groups sequentially, retaining both reports.
 
 The explicit production contracts are in `scripts/branch-pilot.mjs`. Keep them
-current when shared code moves. This is a scoped pilot, not a complete application
+current when shared code moves. Strict policy exclusions use a captured real
+inventory in `scripts/fixtures/branch-pilot-projects.json`, identified by the
+configuration's source commit on main. A separate live-ownership check accepts
+every current owner, including new projects; adding a valid owner does not require
+rewriting the policy fixture. This is a scoped pilot, not a complete application
 impact graph. It does not promise to detect combinations that exist only in a batch.
 
 For local inspection, from a locked install with the SDK built:
@@ -78,11 +82,14 @@ Standalone-only runs build the SDK once because that dev server consumes compile
 SDK exports; combined runs reuse the invariant server's build.
 Job summaries and seven-day artifacts distinguish executed passes, test failures,
 all-skipped successful runs, not-applicable engines and incomplete selection/setup.
-Fatal worker startup results have no executing worker and remain incomplete, not
-assertion failures. Selection records have a different filename from downstream
+Fatal worker startup and confirmed browser-launch failures remain incomplete, not
+assertion failures, even when Playwright has already assigned a worker index.
+Selection records have a different filename from downstream
 test results, so an interrupted recorder cannot upload the upstream selection as
 coverage. Structured browser and OMEMO reports supply actual test counts, not just
-command exits.
+command exits. Browser records and summaries also retain each selected project's
+identity, outcome and counts. An aggregate job pass does not credit an all-skipped
+or missing project with executed coverage.
 Setup failures, cancellations, timeouts and missing artifacts never count as passes.
 The separate jobs neither weaken nor depend on the light check; the delivery
 integration requirement above must also hold before activation.

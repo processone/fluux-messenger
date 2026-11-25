@@ -16,12 +16,12 @@ export function classify(files) {
   let modal = false
   for (const file of files) {
     if (/^packages\/(omemo|omemo-plugin|fluux-sdk)\//.test(file) ||
-        /^(package(-lock)?\.json|tsconfig[^/]*\.json|patches\/|scripts\/branch-pilot|\.github\/workflows\/branch-pilot)/.test(file)) omemo = true
+        /^(package(-lock)?\.json|tsconfig[^/]*\.json|patches\/|scripts\/branch-pilot|scripts\/fixtures\/branch-pilot-projects\.json|\.github\/workflows\/branch-pilot)/.test(file)) omemo = true
     if (file === 'e2e/playwright.e2e.config.ts') configurationChanged = true
     if (['e2e/harness/installGuard.ts', 'scripts/check-install-lock.mjs'].includes(file)) { allBrowsers = true; modal = true }
     if (['e2e/modal-keyboard.ts', 'e2e/playwright.modal-keyboard.config.ts'].includes(file)) modal = true
     if (file.startsWith('e2e/fixtures/media/')) suites.add('scroll-media-boxes')
-    if (/^(scripts\/branch-pilot|\.github\/workflows\/branch-pilot)/.test(file)) suites.add('harness-navigate-room')
+    if (/^(scripts\/branch-pilot|scripts\/fixtures\/branch-pilot-projects\.json|\.github\/workflows\/branch-pilot)/.test(file)) suites.add('harness-navigate-room')
     if (!file.startsWith('apps/fluux/src/') || /\.test\.[cm]?[jt]sx?$/.test(file)) continue
     if (/navigat|useKeyboardShortcuts|useListKeyboardNav|Sidebar\.|ChatLayout\./i.test(file)) navigation.forEach(suite => suites.add(suite))
     if (/focus|useModalInput|ModalOverlay\.|AccountMenu\.|ContactSelector\.|useCloseOnEscape\./i.test(file)) focus.forEach(suite => suites.add(suite))
@@ -99,7 +99,10 @@ export function executionPlan(selected, projects, engine) {
     run.projects.push(project.name)
   }
   runs.sort((left, right) => Number(left.config === keyboardConfig) - Number(right.config === keyboardConfig))
-  return { projects: ids, browsers: ids.map(id => ({ id, engine: projects.get(id).engine })), runs }
+  return { projects: ids, browsers: ids.map(id => {
+    const { name, engine, config } = projects.get(id)
+    return { id, name, engine, config }
+  }), runs }
 }
 
 async function readConfigurationImpact() {
