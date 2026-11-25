@@ -26,40 +26,80 @@ export function classify(files) {
     if (/navigat|useKeyboardShortcuts|useListKeyboardNav|Sidebar\.|ChatLayout\./i.test(file)) navigation.forEach(suite => suites.add(suite))
     if (/focus|useModalInput|ModalOverlay\.|AccountMenu\.|ContactSelector\.|useCloseOnEscape\./i.test(file)) focus.forEach(suite => suites.add(suite))
     if (/composer|MessageInput|useModalInput/i.test(file)) composer.forEach(suite => suites.add(suite))
-    if (/ModalOverlay\.|useModalViewport\.|JoinRoomModal\.|RoomMembersModal\./.test(file)) modal = true
+    if (/ModalOverlay\.|ModalShell\.|useModalViewport\.|JoinRoomModal\.|RoomMembersModal\.|^apps\/fluux\/src\/index\.css$/.test(file)) modal = true
   }
   return { omemo, browser: allBrowsers || configurationChanged || modal || suites.size > 0 || files.some(file => file.startsWith('e2e/')), allBrowsers, configurationChanged, modal, suites: [...suites].sort() }
+}
+
+const invariantConfig = 'e2e/playwright.e2e.config.ts'
+const keyboardConfig = 'e2e/playwright.modal-keyboard.config.ts'
+const checkoutHead = () => {
+  const result = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' })
+  if (result.status !== 0) throw new Error('Could not identify the checkout version')
+  return result.stdout.trim()
 }
 
 function discoverConfig(config, prefix = '') {
   const dir = mkdtempSync(path.join(tmpdir(), 'fluux-pilot-list-'))
   try {
     const output = path.join(dir, 'list.json')
-    const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--config', config, '--list', '--reporter=json'], {
-      env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: output }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+    const metadata = path.join(dir, 'projects.json')
+    const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--config', config, '--list', '--reporter=json,./scripts/branch-pilot-reporter.mjs'], {
+      env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: output, PILOT_PROJECT_METADATA: metadata }, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
     })
     if (result.status !== 0) throw new Error(`Browser discovery failed: ${result.stderr}\n${result.stdout}`)
-    const report = JSON.parse(readFileSync(output, 'utf8'))
-    if (report.errors?.length) throw new Error(JSON.stringify(report.errors))
-    const projects = new Map(report.config.projects.map(project => [project.name, new Set()]))
+    const listing = JSON.parse(readFileSync(output, 'utf8'))
+    if (listing.errors?.length) throw new Error(JSON.stringify(listing.errors))
+    const engines = JSON.parse(readFileSync(metadata, 'utf8'))
+    const projects = new Map(listing.config.projects.map(project => [project.name, {
+      id: `${prefix}${project.name}`, name: project.name, config,
+      engine: engines.find(entry => entry.name === project.name)?.engine,
+      roots: [],
+    }]))
     function visit(suite) {
       for (const spec of suite.specs ?? []) {
-        for (const test of spec.tests) projects.get(test.projectName).add(`e2e/${spec.file}`)
+        for (const test of spec.tests) projects.get(test.projectName).roots.push(`e2e/${spec.file}`)
       }
       for (const child of suite.suites ?? []) visit(child)
     }
-    report.suites.forEach(visit)
-    return new Map([...projects].map(([name, roots]) => [`${prefix}${name}`, roots]))
-  } finally {
-    rmSync(dir, { recursive: true, force: true })
-  }
+    listing.suites.forEach(visit)
+    return { projects: [...projects.values()].map(project => ({ ...project, roots: [...new Set(project.roots)] })), listing }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
-export function discoverProjects() {
-  return new Map([
-    ...discoverConfig('e2e/playwright.e2e.config.ts'),
-    ...discoverConfig('e2e/playwright.modal-keyboard.config.ts', 'modal-keyboard-'),
-  ])
+export function readDiscovery() {
+  if (process.env.PILOT_DISCOVERY) {
+    const saved = JSON.parse(readFileSync(process.env.PILOT_DISCOVERY, 'utf8'))
+    if (saved.head !== checkoutHead()) throw new Error('Discovery belongs to another version')
+    return saved
+  }
+  const groups = [discoverConfig(invariantConfig), discoverConfig(keyboardConfig, 'modal-keyboard-')]
+  return { head: checkoutHead(), projects: groups.flatMap(group => group.projects), listings: groups.map(group => group.listing) }
+}
+
+export function discoverProjects(discovery = readDiscovery()) {
+  return new Map(discovery.projects.map(project => [project.id, project]))
+}
+
+export function executionPlan(selected, projects, engine) {
+  const runs = []
+  const ids = []
+  for (const id of selected) {
+    const project = projects.get(id)
+    if (!project || !['chromium', 'webkit'].includes(project.engine)) throw new Error(`Unresolved or unsupported browser engine for ${id}`)
+    if (engine && project.engine !== engine) continue
+    ids.push(id)
+    let run = runs.find(run => run.config === project.config)
+    if (!run) {
+      if (![invariantConfig, keyboardConfig].includes(project.config)) throw new Error('Unknown browser configuration')
+      const keyboard = project.config === keyboardConfig
+      run = { config: project.config, projects: [], report: keyboard ? 'pilot-modal-keyboard-tests.json' : 'pilot-tests.json', html: keyboard ? 'e2e/playwright-modal-keyboard-report' : 'e2e/playwright-report' }
+      runs.push(run)
+    }
+    run.projects.push(project.name)
+  }
+  runs.sort((left, right) => Number(left.config === keyboardConfig) - Number(right.config === keyboardConfig))
+  return { projects: ids, browsers: ids.map(id => ({ id, engine: projects.get(id).engine })), runs }
 }
 
 async function readConfigurationImpact() {
@@ -99,9 +139,10 @@ export async function selectProjects(files, projects = discoverProjects(), confi
   }
   const selected = []
   const covered = new Set()
-  for (const [name, roots] of projects) {
+  for (const [name, project] of projects) {
+    const roots = project.roots
     for (const root of roots) covered.add(root)
-    const standalone = name.startsWith('modal-keyboard-')
+    const standalone = project.config === keyboardConfig
     const suites = [...scope.suites, ...(configuration?.suites ?? [])]
     if ((!standalone && (scope.allBrowsers || configuration?.allBrowsers || configuration?.projects.includes(name))) ||
         (standalone && scope.modal) ||
@@ -116,6 +157,11 @@ export async function selectProjects(files, projects = discoverProjects(), confi
 
 async function main() {
   const option = name => process.argv.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3)
+  if (process.argv.includes('--discover')) {
+    if (!option('output')) throw new Error('Expected --output=<discovery file>')
+    writeFileSync(option('output'), `${JSON.stringify(readDiscovery())}\n`)
+    return
+  }
   const saved = option('plan')
   if (process.argv.includes('--run')) {
     if (!saved) throw new Error('Expected --plan=<saved selection>')
@@ -124,11 +170,9 @@ async function main() {
     if (head.status !== 0 || plan.head !== head.stdout.trim() || plan.status !== 'complete' ||
         !Array.isArray(plan.projects) || !plan.projects.every(project => typeof project === 'string')) throw new Error('The saved selection is incomplete or belongs to another version')
     if (!plan.projects.length) return
-    const groups = [
-      { config: 'e2e/playwright.e2e.config.ts', projects: plan.projects.filter(project => !project.startsWith('modal-keyboard-')), report: 'pilot-tests.json', html: 'e2e/playwright-report' },
-      { config: 'e2e/playwright.modal-keyboard.config.ts', projects: plan.projects.filter(project => project.startsWith('modal-keyboard-')).map(project => project.slice('modal-keyboard-'.length)), report: 'pilot-modal-keyboard-tests.json', html: 'e2e/playwright-modal-keyboard-report' },
-    ]
-    if (!groups[0].projects.length && groups[1].projects.length) {
+    const groups = plan.runs
+    if (!Array.isArray(groups) || groups.some(group => ![invariantConfig, keyboardConfig].includes(group.config) || !Array.isArray(group.projects) || !group.projects.length)) throw new Error('Missing saved execution metadata')
+    if (!groups.some(group => group.config === invariantConfig) && groups.some(group => group.config === keyboardConfig)) {
       // The standalone dev server consumes SDK exports but does not build them.
       const build = spawnSync('npm', ['run', 'build:sdk'], { stdio: 'inherit' })
       if (build.error) throw build.error
@@ -156,8 +200,9 @@ async function main() {
       const engine = option('engine')
       if (engine && !['chromium', 'webkit'].includes(engine)) throw new Error('Expected --engine=chromium or --engine=webkit')
       if (plan.configurationChanged) plan.configuration = await readConfigurationImpact()
-      const selected = await selectProjects(files, undefined, plan.configuration)
-      plan.projects = engine ? selected.filter(project => project.endsWith(`-${engine}`)) : selected
+      const projects = discoverProjects()
+      const selected = await selectProjects(files, projects, plan.configuration)
+      Object.assign(plan, executionPlan(selected, projects, engine))
       plan.status = 'complete'
       console.log(JSON.stringify(plan, null, 2))
     }

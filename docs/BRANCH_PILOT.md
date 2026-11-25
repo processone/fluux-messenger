@@ -44,7 +44,9 @@ not an empty passing selection.
   engines. Ordinary unrelated changes select neither family.
 - The existing standalone modal-keyboard configuration runs its Chromium and
   WebKit projects for edits to its tests/configuration, ModalOverlay,
-  useModalViewport, JoinRoomModal or RoomMembersModal. Its dev-server path and
+  useModalViewport, ModalShell, the shared application stylesheet (including its
+  keyboard panel bounds/scrolling rules), JoinRoomModal or RoomMembersModal.
+  Its dev-server path and
   simulated VisualViewport events do not qualify a real phone keyboard. Shared
   install-guard changes select these projects too. Each engine runs any selected
   invariant and standalone groups sequentially, retaining both reports.
@@ -65,14 +67,22 @@ node --test scripts/branch-pilot.test.mjs scripts/branch-pilot.integration.test.
 
 Each selected job has a 15-minute backstop and runs in parallel with the light
 check. Browser tests run without retries. Tests retain their existing assertions
-and reports. Execution reuses the saved project plan at its exact version and the
+and reports. One actual discovery reading per configuration supplies both the
+focused policy checks and selection in each engine job. The saved plan carries
+browser identity from the configured browser options, not project-name spelling;
+unresolved or unsupported engines stop selection as incomplete.
+Execution reuses the saved project plan at its exact version and the
 existing invariant server's SDK build, rather than discovering or building twice.
 The standalone keyboard configuration retains its own existing dev-server setup.
 Standalone-only runs build the SDK once because that dev server consumes compiled
 SDK exports; combined runs reuse the invariant server's build.
 Job summaries and seven-day artifacts distinguish executed passes, test failures,
-all-skipped tests, not-applicable engines and incomplete selection/setup. Structured
-browser and OMEMO reports supply actual test counts, not just command exits.
+all-skipped successful runs, not-applicable engines and incomplete selection/setup.
+Fatal worker startup results have no executing worker and remain incomplete, not
+assertion failures. Selection records have a different filename from downstream
+test results, so an interrupted recorder cannot upload the upstream selection as
+coverage. Structured browser and OMEMO reports supply actual test counts, not just
+command exits.
 Setup failures, cancellations, timeouts and missing artifacts never count as passes.
 The separate jobs neither weaken nor depend on the light check; the delivery
 integration requirement above must also hold before activation.
@@ -95,17 +105,27 @@ The acceptance budget is at most three minutes added wait at the 95th percentile
 of matching branch runs. A timeout is not a guarantee of that budget. Measure it,
 including setup and queue delay, rather than comparing unrelated run medians.
 For each exact branch version with selected pilot work, pair its light and pilot
-runs. Compute added wait as `max(0, last pilot completion - light completion)`.
+runs and attempts. Light completion is the latest completion of the applicable
+blocking JavaScript and Rust light jobs, never the informational test-change report.
+Mixed-scope branches use whichever blocking light job finishes last.
+
+Compute added feedback wait as `max(0, last pilot completion - light completion)`.
+This measures when all advisory results become available, not actual merge delay.
+Record observed merge-card readiness and batch admission separately: the host
+integration must make pending, failed and incomplete pilot work add no gate delay.
+Keep the three-minute p95 budget on feedback wait visible when recommending any
+future blocking transition; do not claim an unmeasured merge saving.
 Exclude superseded/cancelled versions from completed latency statistics but list
 them and incomplete selections separately. Versions with no applicable light job
 form a separate cohort, not zero-delay observations. Keep all attempts and do not
 silently omit failing or timed-out pilot jobs. Report sample counts and use the
-nearest-rank p95 (`ceil(0.95 * n)` in the sorted added waits).
+nearest-rank p95 (`ceil(0.95 * n)` in the sorted added feedback waits).
 
 After merge, evaluate the next 20 batch pull requests, recording:
 
 1. Matching branch run identities, selections, outcomes, complete job durations,
-   queue delay, added wait, missing records and sample counts.
+   queue delay, added feedback wait, observed gate delay, missing records and
+   sample counts.
 2. Each batch's first-version results for both full workflows, same-version
    reruns, replacement versions and documented send-back reasons.
 3. Which failures the pilot actually detected, whether each also fails on its

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { discoverProjects, selectProjects } from './branch-pilot.mjs'
+import { discoverProjects, selectProjects, executionPlan } from './branch-pilot.mjs'
 
 const projects = discoverProjects()
 
@@ -59,7 +59,17 @@ test('a real project registration change selects its owners instead of shared de
 })
 
 test('standalone keyboard inputs select their actual configured engines', async () => {
-  for (const file of ['e2e/modal-keyboard.ts', 'e2e/playwright.modal-keyboard.config.ts', 'apps/fluux/src/hooks/useModalViewport.ts']) {
+  for (const file of ['e2e/modal-keyboard.ts', 'e2e/playwright.modal-keyboard.config.ts', 'apps/fluux/src/hooks/useModalViewport.ts', 'apps/fluux/src/components/ModalShell.tsx', 'apps/fluux/src/index.css']) {
     assert.deepEqual(await selectProjects([file], projects), ['modal-keyboard-chromium', 'modal-keyboard-webkit'], file)
   }
+})
+
+test('routing uses the configured engine of actual unsuffixed project names', () => {
+  const registry = new Map([...projects.values()].map(project => [project.name, project]))
+  const selected = executionPlan(['chromium'], registry, 'chromium')
+  assert.deepEqual(selected.projects, ['chromium'])
+  assert.deepEqual(selected.browsers, [{ id: 'chromium', engine: 'chromium' }])
+  assert.equal(selected.runs[0].config, 'e2e/playwright.modal-keyboard.config.ts')
+  assert.deepEqual(selected.runs[0].projects, ['chromium'])
+  assert.deepEqual(executionPlan(['chromium'], registry, 'webkit').projects, [])
 })

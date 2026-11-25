@@ -50,7 +50,7 @@ jobs:
           path: |
             pilot-files.bin
             pilot-scope.json
-            pilot-result.json
+            pilot-selection-result.json
           retention-days: 7
 
   omemo:
@@ -117,22 +117,31 @@ jobs:
         with:
           name: pilot-inputs
       - run: npm ci
+      - name: Discover configured projects once
+        run: node scripts/branch-pilot.mjs --discover --output=pilot-discovery.json
       - name: Test actual project ownership
+        env:
+          PILOT_DISCOVERY: ${{ github.workspace }}/pilot-discovery.json
         run: node --test scripts/branch-pilot.integration.test.mjs scripts/branch-pilot-record.test.mjs
       - name: Resolve owning projects
         id: selection
+        env:
+          PILOT_DISCOVERY: ${{ github.workspace }}/pilot-discovery.json
         run: |
           export PILOT_BASE=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("pilot-scope.json")).mergeBase)')
           node scripts/branch-pilot.mjs --engine=${{ matrix.engine }} --output=pilot-selection.json < pilot-files.bin
           node -e 'const s = JSON.parse(require("fs").readFileSync("pilot-selection.json")); console.log(`selected=${s.projects.length > 0}`)' >> "$GITHUB_OUTPUT"
+      - name: Compute browser cache prefix
+        id: browser-cache-key
+        run: echo "prefix=$RUNNER_OS-$ImageOS-playwright-" >> "$GITHUB_OUTPUT"
       - name: Restore browser cache
         if: steps.selection.outputs.selected == 'true'
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/ms-playwright
-          key: ${{ runner.os }}-${{ env.ImageOS }}-playwright-${{ hashFiles('package-lock.json') }}
+          key: ${{ steps.browser-cache-key.outputs.prefix }}${{ hashFiles('package-lock.json') }}
           restore-keys: |
-            ${{ runner.os }}-${{ env.ImageOS }}-playwright-
+            ${{ steps.browser-cache-key.outputs.prefix }}
       - name: Install selected engine
         if: steps.selection.outputs.selected == 'true'
         run: npx playwright install --with-deps ${{ matrix.engine }}
@@ -153,6 +162,7 @@ jobs:
           path: |
             pilot-result.json
             pilot-selection.json
+            pilot-discovery.json
             pilot-scope.json
             pilot-tests.json
             pilot-modal-keyboard-tests.json

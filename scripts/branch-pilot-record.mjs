@@ -22,7 +22,7 @@ export function testCounts(report, scope) {
       for (const test of spec.tests ?? []) {
         const result = test.results?.at(-1)
         if (result?.status === 'passed') counts.passed++
-        else if (['failed', 'timedOut'].includes(result?.status)) counts.failed++
+        else if (['failed', 'timedOut'].includes(result?.status) && result.workerIndex >= 0) counts.failed++
         else if (result?.status === 'skipped') counts.skipped++
         else counts.errors = true
       }
@@ -40,10 +40,7 @@ export function makeRecord(scope, env = process.env) {
   const plan = selection.value
   const inputs = selectionFile === 'pilot-scope.json' ? plan : readJson('pilot-scope.json').value
   const projects = Array.isArray(plan?.projects) && plan.projects.every(project => typeof project === 'string') ? plan.projects : []
-  const reportFiles = scope === 'selection' ? [] : scope === 'omemo' ? ['pilot-tests.json'] : [
-    ...(projects.some(project => !project.startsWith('modal-keyboard-')) ? ['pilot-tests.json'] : []),
-    ...(projects.some(project => project.startsWith('modal-keyboard-')) ? ['pilot-modal-keyboard-tests.json'] : []),
-  ]
+  const reportFiles = scope === 'selection' ? [] : scope === 'omemo' ? ['pilot-tests.json'] : (plan?.runs ?? []).map(run => run.report)
   const reports = reportFiles.map(readJson)
   const readings = reports.map(report => testCounts(report.value, scope))
   const counts = readings.length ? readings.reduce((total, reading) => ({
@@ -56,7 +53,7 @@ export function makeRecord(scope, env = process.env) {
     else if (scope !== 'omemo' && Array.isArray(plan.projects) && plan.projects.length === 0) outcome = 'not-applicable'
     else if (counts && !counts.errors && env.PILOT_RESULT === 'success' && counts.passed > 0 && counts.failed === 0) outcome = 'passed'
     else if (counts?.failed > 0) outcome = 'failed'
-    else if (counts && !counts.errors && counts.skipped > 0) outcome = 'all-skipped'
+    else if (counts && !counts.errors && env.PILOT_RESULT === 'success' && counts.passed === 0 && counts.failed === 0 && counts.skipped > 0) outcome = 'all-skipped'
   }
   return {
     version: plan?.head ?? inputs?.head ?? env.GITHUB_SHA ?? null,
@@ -74,7 +71,8 @@ export function makeRecord(scope, env = process.env) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   const record = makeRecord(process.argv[2])
-  writeFileSync('pilot-result.json', `${JSON.stringify(record, null, 2)}\n`)
+  const output = record.scope === 'selection' ? 'pilot-selection-result.json' : 'pilot-result.json'
+  writeFileSync(output, `${JSON.stringify(record, null, 2)}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Branch pilot: ${record.scope}\n\nResult: **${record.outcome}**. Only an executed test pass counts as passing coverage.\n\nThe pilot artifact retains selection, comparison base and test counts. Missing artifacts or timed-out jobs count as incomplete.\n`)
   }
