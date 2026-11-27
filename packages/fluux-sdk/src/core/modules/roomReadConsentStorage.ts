@@ -21,4 +21,3 @@ export async function withConsentStorage<T>(action: () => T, onTransactionStart?
     })
   } finally { db.close() }
 }
-
