@@ -169,3 +169,73 @@ it('reattaches the same marker facade when provider bindings restart', async () 
     expect(mockXmppClientInstance.send.mock.calls.filter(([stanza]) => stanza.name === 'message' && stanza.getChild('displayed'))).toHaveLength(1)
   } finally { stop?.(); await cleanup() }
 })
+
+// Intent: a revocation notice expires permission even after confirmation, before dispatch.
+it('rejects a confirmed marker while the notice read is still held', async () => {
+  const storage = await import('./modules/roomReadConsentStorage')
+  const coordinate = storage.withConsentStorage
+  const { markers, row, watermark, server, mockXmppClientInstance, holdNextConfirmation, cleanup } = await setupTransport()
+  let stop: (() => void) | undefined, viewing: Promise<void> | undefined
+  let release!: () => void, reached!: () => void
+  const blocked = new Promise<void>(resolve => { reached = resolve })
+  const gate = new Promise<void>(resolve => { release = resolve })
+  let holdTransaction = false, arm = true
+  const request = mockXmppClientInstance.iqCaller.request.getMockImplementation()!
+  let noticeRead: ReturnType<typeof holdNextConfirmation> | undefined
+  try {
+    expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
+    expect(await markers.ensureEligible(roomFixture.room)).toBe(true)
+    stop = markers.watchConsent(roomFixture.room)
+    await markers.refreshSession(false)
+    vi.spyOn(storage, 'withConsentStorage').mockImplementation(async <T>(action: () => T, started?: () => void): Promise<T> => {
+      if (holdTransaction) { holdTransaction = false; reached(); await gate }
+      return coordinate(action, started)
+    })
+    mockXmppClientInstance.iqCaller.request.mockImplementation(async (iq: Element) => {
+      const response = await request(iq)
+      if (arm && iq.getChild('pubsub', PUBSUB)?.getChild('items', PUBSUB)) { arm = false; holdTransaction = true }
+      return response
+    })
+    mockXmppClientInstance.send.mockClear()
+    viewing = markers.viewed(roomFixture.room, row)
+    await blocked
+    server.respond(xml('iq', { type: 'set' }, xml('pubsub', { xmlns: PUBSUB },
+      xml('publish', { node: OTHER_NODE }, xml('item', { id: JSON.stringify([roomFixture.room, 'read-position']) },
+        xml('setting', { xmlns: ROOM_READ_PREFERENCE_NS, room: roomFixture.room, key: 'read-position', value: 'off' }))))))
+    noticeRead = holdNextConfirmation()
+    markers.observe(xml('message', { from: 'user@example.com' }, xml('event', { xmlns: `${PUBSUB}#event` }, xml('items', { node: OTHER_NODE }))))
+    await noticeRead.started
+    release()
+    await viewing
+    expect(mockXmppClientInstance.send.mock.calls.filter(([stanza]) => stanza.name === 'message' && stanza.getChild('displayed'))).toHaveLength(0)
+    expect(localStorage.getItem(watermark)).toBeNull()
+  } finally { release(); noticeRead?.release(); await viewing; stop?.(); await cleanup() }
+})
+
+// Intent: optional room permission reads cannot hold up a healthy connection or force fallback.
+it('finishes connecting while a watched room preference reply is held', async () => {
+  const transport = createMockXmppClient()
+  factory.mockReturnValue(transport)
+  const client = new XMPPClient({ debug: false })
+  bindStoresForTesting(client, createMockStores())
+  const server = isolatedStorageFixture(false, 'user@example.com')
+  let release!: () => void, reached!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const started = new Promise<void>(resolve => { reached = resolve })
+  transport.iqCaller.request.mockImplementation(async (iq: Element) => {
+    if (!iq.getChild('pubsub')) return parse(roomFixture.disco)
+    const command = iq.getChild('pubsub')!.children.find((child): child is Element => typeof child !== 'string')
+    if (command?.attrs.node?.startsWith(ROOM_READ_PREFERENCE_NS + ':')) { reached(); await held }
+    return server.respond(iq)
+  })
+  const stop = client.roomReadMarkers.watchConsent(roomFixture.room)
+  let connected = false
+  const attempts = factory.mock.calls.length
+  const connecting = client.connect({ jid: 'user@example.com', password: 'fixture', server: 'wss://example.com/ws' }).then(() => { connected = true })
+  transport._emit('online')
+  try {
+    await started
+    await vi.waitFor(() => expect(connected).toBe(true))
+    expect(factory.mock.calls.length - attempts).toBe(1)
+  } finally { release(); await connecting; stop(); await client.disconnect(); client.destroy() }
+})

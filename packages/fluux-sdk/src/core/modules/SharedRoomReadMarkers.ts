@@ -53,6 +53,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   private attachLifecycle() {
     this.consent.subscribe(() => this.consentChanged())
     this.stopClear = onRoomReadMarkersLocalClear(async (account, allAccounts) => {
+      this.consent.clearSuppression(account, allAccounts)
       if (allAccounts || account === getBareJid(this.deps.getCurrentJid() ?? '')) await this.invalidateSession(true)
     })
     if (typeof window !== 'undefined') window.addEventListener('storage', this.onProfileClear)
@@ -213,7 +214,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
           if (lost) this.subscriptions.delete(child.attrs.node)
           for (const interest of this.interests.values()) if (interest.node === child.attrs.node) {
             if (lost) { interest.active = false; void this.connectInterest(interest) }
-            void this.refreshConsent(interest.room)
+            this.consent.notice(interest.room)
           }
         }
       }

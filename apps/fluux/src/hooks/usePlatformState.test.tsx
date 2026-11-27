@@ -12,6 +12,7 @@ const {
   mockPresenceConnect,
   mockPresenceDisconnect,
   mockClientNotifySystemState,
+  mockRefreshRoomConsent,
   mockClientSetClientState,
   mockClientNudgeReconnect,
   mockClientVerifyConnectionHealth,
@@ -83,6 +84,7 @@ const {
     mockPresenceConnect: vi.fn(),
     mockPresenceDisconnect: vi.fn(),
     mockClientNotifySystemState: vi.fn().mockResolvedValue(undefined),
+    mockRefreshRoomConsent: vi.fn().mockResolvedValue(undefined),
     mockClientSetClientState: vi.fn(),
     mockClientNudgeReconnect: vi.fn(),
     mockClientVerifyConnectionHealth: vi.fn().mockResolvedValue(undefined),
@@ -130,6 +132,7 @@ vi.mock('@fluux/sdk', () => ({
   useXMPP: () => ({
     client: {
       notifySystemState: mockClientNotifySystemState,
+      roomReadMarkers: { refreshSession: mockRefreshRoomConsent },
       setClientState: mockClientSetClientState,
       nudgeReconnect: mockClientNudgeReconnect,
       verifyConnectionHealth: mockClientVerifyConnectionHealth,
@@ -369,7 +372,7 @@ describe('usePlatformState', () => {
         await Promise.resolve()
       })
 
-      // Should not call notifySystemState('visible') from the focus handler
+      expect(mockRefreshRoomConsent).toHaveBeenCalled()
       expect(mockClientNotifySystemState).not.toHaveBeenCalledWith('visible')
     })
 
@@ -695,8 +698,9 @@ describe('usePlatformState', () => {
       expect(mockClientNotifySystemState).toHaveBeenCalledWith('foreground', 20_000)
     })
 
-    it('leaves a short hide of a desktop window alone', async () => {
-      restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'macos' })
+    // Intent: brief foreground returns refresh room permission without reconnect heuristics.
+    it.each([{ shell: 'desktop', os: 'macos' }, { shell: 'web' }] as const)('refreshes consent after a brief hide on $shell without waking the connection', async host => {
+      restorePlatform = setPlatformForTesting(host)
       const start = Date.now()
       renderHook(() => usePlatformState())
 
@@ -704,6 +708,7 @@ describe('usePlatformState', () => {
       vi.setSystemTime(new Date(start + 20_000))
       await setHidden(false)
 
+      expect(mockRefreshRoomConsent).toHaveBeenCalled()
       expect(mockClientNotifySystemState).not.toHaveBeenCalledWith('foreground', expect.any(Number))
       expect(mockClientNotifySystemState).not.toHaveBeenCalledWith('visible')
     })

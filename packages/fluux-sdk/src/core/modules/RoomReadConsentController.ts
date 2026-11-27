@@ -64,7 +64,7 @@ export class RoomReadConsentController {
   }
 
   private onStorage = (event: StorageEvent) => {
-    if (event.key === null) { this.invalidate(); void this.refreshAll(); return }
+    if (event.key === null) { this.clearSuppression(null, true); this.invalidate(); void this.refreshAll(); return }
     if (!event.key.startsWith(ROOM_READ_SUPPRESSION_PREFIX)) return
     let affected: unknown
     try { affected = JSON.parse(event.key.slice(ROOM_READ_SUPPRESSION_PREFIX.length)) } catch { return }
@@ -79,10 +79,22 @@ export class RoomReadConsentController {
     const slot = this.slots.get(room)
     // Another tab's denial is not a cancellation of this explicit save.
     if (!slot) return
+    this.notice(room)
+  }
+  notice(roomAddress: string) {
+    this.syncSession()
+    const room = canonicalRoomPreferenceJid(roomAddress)
+    if (!room) return
+    const slot = this.slots.get(room)
+    if (!slot) return
     if (slot.state.saving) { slot.noticeRevision++; return }
-    slot.revision++; slot.state = initial()
-    for (const listener of this.listeners) listener()
+    slot.revision++
+    this.update(slot, initial())
     void this.refresh(room)
+  }
+  clearSuppression(account: string | null, allAccounts = false) {
+    const prefix = ROOM_READ_SUPPRESSION_PREFIX + JSON.stringify([account]).slice(0, -1) + ','
+    for (const key of this.denied.keys()) if (allAccounts || account && key.startsWith(prefix)) this.denied.delete(key)
   }
   private syncSession() {
     const identity = this.deps.getCurrentJid()
@@ -358,8 +370,7 @@ export class RoomReadConsentController {
     this.epoch++; this.retirement = undefined
     const released = this.cancelExpiredSaves()
     if (clearSuppression) {
-      const prefix = ROOM_READ_SUPPRESSION_PREFIX + JSON.stringify([account]).slice(0, -1) + ','
-      for (const key of this.denied.keys()) if (key.startsWith(prefix)) this.denied.delete(key)
+      this.clearSuppression(account)
     }
     for (const slot of this.slots.values()) { slot.revision++; slot.state = initial() }
     for (const listener of this.listeners) listener()

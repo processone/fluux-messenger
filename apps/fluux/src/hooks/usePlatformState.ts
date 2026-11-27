@@ -635,6 +635,11 @@ export function usePlatformState() {
   useEffect(() => {
     if (status !== 'online' && status !== 'reconnecting') return
 
+    const refreshRoomConsent = () => {
+      void client.roomReadMarkers.refreshSession().catch(err => {
+        console.error('[PlatformState] Error refreshing room consent:', err)
+      })
+    }
     const handleVisibilityChange = async () => {
       if (document.hidden) {
         hiddenAtRef.current = Date.now()
@@ -646,7 +651,8 @@ export function usePlatformState() {
         return
       }
 
-      // Page became visible
+      // Consent freshness cannot depend on connection wake thresholds or debouncing.
+      refreshRoomConsent()
       const now = Date.now()
       const hiddenDuration = hiddenAtRef.current ? now - hiddenAtRef.current : 0
       hiddenAtRef.current = null
@@ -702,6 +708,7 @@ export function usePlatformState() {
     // are frozen by the OS, gaining focus unfreezes JS and this handler
     // immediately triggers the stalled reconnect.
     const handleWindowFocus = () => {
+      if (!document.hidden) refreshRoomConsent()
       if (statusRef.current !== 'reconnecting') return
       // Reconnect is display-gated: if the last keepalive tick reported the
       // primary display off, a focus event must not nudge a reconnect.

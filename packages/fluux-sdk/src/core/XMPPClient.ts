@@ -838,7 +838,7 @@ export class XMPPClient {
     // Set up post-connection handler
     this.connection.setConnectionSuccessHandler(async (isResumption, previouslyJoinedRooms, disconnectDurationMs) => {
       await this.sessionLifecycle.handleConnectionSuccess(isResumption, previouslyJoinedRooms, disconnectDurationMs)
-      await this.roomReadMarkers.refreshSession(false)
+      void this.roomReadMarkers.refreshSession(false).catch(error => console.warn('[SDK] Room consent refresh failed:', error))
     })
 
     // Set up disconnect handler to transition presence machine

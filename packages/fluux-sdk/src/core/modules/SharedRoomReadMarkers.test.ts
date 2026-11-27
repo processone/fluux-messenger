@@ -6,6 +6,7 @@ import { parse } from 'ltx'
 import type { ModuleDependencies } from './BaseModule'
 import { createPresenceReader } from '../presenceReader'
 import { SharedRoomReadMarkers } from './SharedRoomReadMarkers'
+import { ROOM_READ_PREFERENCE_NS } from './RoomReadPreference'
 import { RoomReadMarkers, ROOM_READ_MARKERS_STORAGE_KEY, clearRoomReadMarkersLocalData, retireRoomReadMarkersConsent } from './RoomReadMarkers'
 import { ROOM_READ_SUPPRESSION_PREFIX } from './RoomReadConsentController'
 import { PUBSUB, NODE, isolatedStorageFixture, room } from './fixtures/roomReadPreferenceServer'
@@ -18,11 +19,11 @@ beforeEach(() => { localStorage.clear(); vi.stubGlobal('crypto', webcrypto) })
 afterEach(() => { for (const instance of instances.splice(0)) instance.cancelPending(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const key = (account: string, kind: string) => ROOM_READ_MARKERS_STORAGE_KEY + ':' + JSON.stringify([account, kind])
 const denial = (account: string) => ROOM_READ_SUPPRESSION_PREFIX + JSON.stringify([account, room])
-function setup(resource = 'first', respond: (iq: Element) => Promise<Element> | Element = () => { throw new Error('Unavailable transport') }, account = 'alice@localhost') {
+function setup(resource = 'first', respond: (iq: Element) => Promise<Element> | Element = () => { throw new Error('Unavailable transport') }, account: string | (() => string | null) = 'alice@localhost') {
   const wire: Element[] = []
   const transport = client({ service: 'ws://127.0.0.1:5287/ws', domain: 'localhost', username: 'alice' })
   const deps: ModuleDependencies = {
-    stores: null, presence: createPresenceReader(), getCurrentJid: () => account + '/' + resource, getXmpp: () => transport,
+    stores: null, presence: createPresenceReader(), getCurrentJid: () => typeof account === 'function' ? account() : account + '/' + resource, getXmpp: () => transport,
     emit: () => {}, emitSDK: () => {}, sendStanza: async () => {},
     sendIQ: async iq => { wire.push(iq); return respond(iq) },
   }
@@ -259,6 +260,87 @@ describe('shared marker integration', () => {
     await b.markers.refreshConsent(room)
     expect(b.markers.isEnabledFor(room)).toBe(false)
     expect(b.markers.sharingState(room)).toMatchObject({ server: 'unknown', error: 'remote' })
+  })
+
+  // Intent: erasure uses its named scope after logout; ordinary disconnect retains unsaved Off.
+  it.each(['scoped', 'all', 'storage all'] as const)('clears %s inactive memory denials after disconnect', async scope => {
+    const alice = isolatedStorageFixture(), bob = isolatedStorageFixture(false, 'bob@localhost')
+    let identity: string | null = 'alice@localhost/first', respond = alice.respond, unavailable = false
+    const { markers } = setup('first', iq => {
+      if (unavailable) throw new Error('Unavailable transport')
+      return respond(iq)
+    }, () => identity)
+    const write = localStorage.setItem.bind(localStorage)
+    const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key.startsWith(ROOM_READ_SUPPRESSION_PREFIX)) throw new DOMException('Storage refused', 'QuotaExceededError')
+      write(key, value)
+    })
+    try {
+      for (const account of ['alice', 'bob']) {
+        identity = account + '@localhost/first'; respond = account === 'alice' ? alice.respond : bob.respond
+        expect(await markers.setRoomEnabled(room, true)).toBe(true)
+        unavailable = true
+        expect(await markers.setRoomEnabled(room, false)).toBe(false)
+        unavailable = false
+      }
+      identity = null
+      await markers.invalidateSession()
+      identity = 'alice@localhost/first'; respond = alice.respond
+      await markers.refreshConsent(room)
+      expect(markers.isEnabledFor(room)).toBe(false)
+      expect(markers.sharingState(room).error).toBe('local')
+      identity = null
+      await markers.invalidateSession()
+      if (scope === 'storage all') {
+        localStorage.clear()
+        window.dispatchEvent(new StorageEvent('storage', { key: null }))
+      } else expect(await clearRoomReadMarkersLocalData('alice@localhost', scope === 'all')).toBe(true)
+      identity = 'alice@localhost/first'
+      await markers.refreshConsent(room)
+      expect(markers.isEnabledFor(room)).toBe(true)
+      identity = 'bob@localhost/first'; respond = bob.respond
+      await markers.refreshConsent(room)
+      expect(markers.isEnabledFor(room)).toBe(scope !== 'scoped')
+    } finally { refused.mockRestore() }
+  })
+
+  // Intent: recreating a room node must not reuse an observation from its deleted generation.
+  it('renews observation when Off recreates a missing room node', async () => {
+    const server = isolatedStorageFixture()
+    const { markers, wire } = setup('first', server.respond)
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    const subscriptions = () => wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('subscribe', PUBSUB)).length
+    const before = subscriptions()
+    server.nodes.delete(NODE)
+    expect(await markers.setRoomEnabled(room, false)).toBe(true)
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    expect(subscriptions()).toBeGreaterThan(before)
+  })
+
+  // Intent: a hung observation request cannot delay explicit Off on existing private storage.
+  it('publishes Off while the previous subscription reply is held', async () => {
+    const server = isolatedStorageFixture()
+    let hold = false, release!: () => void, reached!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { reached = resolve })
+    const { markers, wire } = setup('first', async iq => {
+      const result = server.respond(iq)
+      if (hold && iq.getChild('pubsub', PUBSUB)?.getChild('subscribe', PUBSUB)) { reached(); await held }
+      return result
+    })
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    await markers.invalidateSession()
+    hold = true
+    const stop = markers.watchConsent(room)
+    let saving: Promise<boolean> | undefined
+    try {
+      await started
+      saving = markers.setRoomEnabled(room, false)
+      await vi.waitFor(() => expect(wire.some(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)
+        ?.getChild('item', PUBSUB)?.getChild('setting', ROOM_READ_PREFERENCE_NS)?.attrs.value === 'off')).toBe(true))
+      expect(await saving).toBe(true)
+      expect(markers.isEnabledFor(room)).toBe(false)
+    } finally { release(); await saving; stop() }
   })
 
   it('does not publish On when subscriptions are refused, but still publishes Off', async () => {

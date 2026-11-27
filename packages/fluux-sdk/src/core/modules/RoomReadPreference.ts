@@ -150,8 +150,10 @@ export class RoomReadPreference {
       state = await this.inspect(node.node, current)
       if (!current() || state !== 'ready') return finish({ status: 'unavailable' })
     }
-    const subscribed = await this.subscriptionReady(node.node, current, newNode)
-    if (!current() || enabled && !subscribed) return finish({ status: 'unavailable' })
+    // Re-creation expires old observation even when Off cannot wait for its replacement.
+    const observation = this.subscriptionReady(node.node, current, newNode)
+    if (enabled && !await observation) return finish({ status: 'unavailable' })
+    if (!current()) return finish({ status: 'unavailable' })
     confirmable = true
     try {
       await node.publish(itemId(room), { room, enabled })
