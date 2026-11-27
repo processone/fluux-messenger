@@ -6,6 +6,7 @@ import type { ModuleDependencies } from './BaseModule'
 import { createPresenceReader } from '../presenceReader'
 import { RoomReadConsentController } from './RoomReadConsentController'
 import { RoomReadMarkers } from './RoomReadMarkers'
+import { consentAttemptIdle, holdConsentAttempt } from './roomReadConsentStorage'
 import { RoomReadPreference, ROOM_READ_PREFERENCE_NS } from './RoomReadPreference'
 import fixture from './fixtures/roomReadMarkers.json'
 import replayFixture from './fixtures/roomReadReplay.json'
@@ -106,6 +107,13 @@ function observeConsentTransactions(observer: (db: IDBDatabase, transaction: IDB
     const transaction = create.apply(this, args)
     observer(this, transaction, args[1])
     return transaction
+  })
+}
+function openWitness(name: string): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(name)
+    request.onsuccess = () => resolve(request.result)
+    request.onerror = () => reject(request.error)
   })
 }
 function observeDatabases() {
@@ -824,11 +832,7 @@ describe('RoomReadConsentController', () => {
     const original = opened.find(db => pending !== null && db.name.endsWith(pending.slice(2)))
     if (!original) throw new Error('Expected an attempt ownership connection')
     await h.controller.dispose()
-    const owner = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(original.name)
-      request.onsuccess = () => resolve(request.result)
-      request.onerror = () => reject(request.error)
-    })
+    const owner = await openWitness(original.name)
     try {
       const reopened = h.reopen()
       expect(await reopened.refresh(room)).toBe(false)
@@ -926,6 +930,94 @@ describe('RoomReadConsentController', () => {
     expect(await h.reopen().refresh(room)).toBe(true)
     expect(localStorage.getItem(key)).toBeNull()
     expect(h.publications()).toHaveLength(2)
+  })
+
+  it('does not adopt a failed Off committed during notice capture', async () => {
+    const h = setup(); h.seed('off'); const held = h.holdRead()
+    const saving = h.controller.setRoomEnabled(room, true); await held.reading
+    h.writes('refuse'); expect(await h.peer().setRoomEnabled(room, false)).toBe(false)
+    const failed = localStorage.getItem(key)
+    if (failed === null) throw new Error('Expected the peer failed-Off record')
+    expect(failed).toMatch(/^f:/)
+    localStorage.removeItem(key)
+    let armed = true
+    observeStorage({ read: name => {
+      if (name !== key || !armed) return
+      armed = false
+      queueMicrotask(() => {
+        localStorage.setItem(key, failed)
+        window.dispatchEvent(new StorageEvent('storage', { key, oldValue: null, newValue: failed }))
+      })
+    } })
+    expect(await h.controller.refresh(room)).toBe(false)
+    held.release(); expect(await saving).toBe(false)
+    expect(armed).toBe(false)
+    expect(localStorage.getItem(key)).toBe(failed)
+    expect(await h.reopen().refresh(room)).toBe(false)
+    expect(h.publications()).toHaveLength(2)
+  })
+  it.each(['saved', 'refused'] as const)('reports the local Off accurately when witness opening fails: %s', async storage => {
+    const open = indexedDB.open.bind(indexedDB)
+    vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+      if (name.startsWith('fluux-room-read-attempt:')) throw new DOMException('Witness refused', 'SecurityError')
+      return open(name, version)
+    })
+    if (storage === 'refused') failStorage('setItem')
+    const h = setup(); h.seed('on')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    expect(h.controller.state(room)).toMatchObject({ enabled: false, saving: false,
+      server: 'unknown', suppressionSaved: storage === 'saved', error: storage === 'saved' ? 'remote' : 'local' })
+    if (storage === 'saved') {
+      expect(localStorage.getItem(key) ?? '').toMatch(/^f:/)
+      expect(await h.reopen().refresh(room)).toBe(false)
+    }
+    expect(h.publications()).toHaveLength(0)
+  })
+  it('bounds a second native probe behind an independently held connection', async () => {
+    const name = 'fixture-room-consent:' + room, owner = await openWitness(name)
+    let second: Promise<boolean> | undefined
+    try {
+      expect(await consentAttemptIdle(name)).toBe(false)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const observations: boolean[] = []
+      second = consentAttemptIdle(name)
+      void second.then(idle => observations.push(idle))
+      await vi.runOnlyPendingTimersAsync()
+      expect(observations).toEqual([false])
+      owner.close(); await second
+      const removed = await new Promise<boolean>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name)
+        request.onsuccess = () => resolve(true)
+        request.onblocked = () => resolve(false)
+        request.onerror = () => reject(request.error)
+      })
+      expect(removed).toBe(true)
+      expect(observations).toEqual([false])
+    } finally { owner.close(); vi.useRealTimers(); await second }
+  })
+  it('bounds ownership opening and closes a connection delivered after timeout', async () => {
+    const name = 'fixture-room-consent:' + room, owner = await openWitness(name), opened = observeDatabases()
+    let release: (() => Promise<boolean>) | undefined
+    let opening: Promise<void> | undefined
+    try {
+      expect(await consentAttemptIdle(name)).toBe(false)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      let refused = false
+      opening = holdConsentAttempt(name, () => {}).then(value => { release = value }, () => { refused = true })
+      await vi.runOnlyPendingTimersAsync()
+      expect(refused).toBe(true)
+      owner.close(); await opening
+      const removed = await new Promise<boolean>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(name)
+        request.onsuccess = () => resolve(true)
+        request.onblocked = () => resolve(false)
+        request.onerror = () => reject(request.error)
+      })
+      expect(removed).toBe(true)
+    } finally {
+      owner.close(); vi.useRealTimers(); await opening; await release?.()
+      for (const db of opened) db.close()
+    }
   })
 
 })

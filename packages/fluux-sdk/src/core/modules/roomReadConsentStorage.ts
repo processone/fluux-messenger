@@ -23,19 +23,30 @@ export async function withConsentStorage<T>(action: () => T, onTransactionStart?
 }
 
 const activeAttempts = new Set<string>()
+const ATTEMPT_WAIT_MS = 1000
 
 // An open connection is a native lifetime witness, including in webviews without
 // Web Locks. A probe must not close it on versionchange: only its owner ends it.
 export function holdConsentAttempt(name: string, onLost: () => void): Promise<() => Promise<boolean>> {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(name)
-    request.onerror = () => reject(request.error)
-    request.onsuccess = () => {
-      const db = request.result
-      activeAttempts.add(name)
-      db.onclose = () => { activeAttempts.delete(name); onLost() }
-      resolve(() => { activeAttempts.delete(name); db.close(); return consentAttemptIdle(name) })
-    }
+    let waiting = true
+    const timeout = setTimeout(() => {
+      waiting = false
+      reject(new Error('Room consent ownership unavailable'))
+    }, ATTEMPT_WAIT_MS)
+    try {
+      const request = indexedDB.open(name)
+      request.onerror = () => { waiting = false; clearTimeout(timeout); reject(request.error) }
+      request.onsuccess = () => {
+        clearTimeout(timeout)
+        const db = request.result
+        if (!waiting) { db.close(); return }
+        waiting = false
+        activeAttempts.add(name)
+        db.onclose = () => { activeAttempts.delete(name); onLost() }
+        resolve(() => { activeAttempts.delete(name); db.close(); return consentAttemptIdle(name) })
+      }
+    } catch (error) { waiting = false; clearTimeout(timeout); reject(error) }
   })
 }
 
@@ -44,11 +55,15 @@ export function consentAttemptIdle(name: string): Promise<boolean> {
   // a connection this realm already knows is live.
   if (activeAttempts.has(name)) return Promise.resolve(false)
   return new Promise(resolve => {
+    // Another context's blocked deletion can hide every callback for this request.
+    // A deadline is uncertainty, never evidence that its owner has gone.
+    const timeout = setTimeout(() => resolve(false), ATTEMPT_WAIT_MS)
+    const finish = (idle: boolean) => { clearTimeout(timeout); resolve(idle) }
     try {
       const request = indexedDB.deleteDatabase(name)
-      request.onblocked = () => resolve(false)
-      request.onerror = () => resolve(false)
-      request.onsuccess = () => resolve(true)
-    } catch { resolve(false) }
+      request.onblocked = () => finish(false)
+      request.onerror = () => finish(false)
+      request.onsuccess = () => finish(true)
+    } catch { finish(false) }
   })
 }

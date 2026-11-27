@@ -324,8 +324,8 @@ export class RoomReadConsentController {
         while (current()) {
           if (observed !== slot.noticeRevision) {
             observed = slot.noticeRevision
-            const latest = this.snapshot(key)
-            if (latest.stored === null || acceptedOff(latest.stored)) ({ snapshot, canRetire } = await this.captureDenial(key, current, pending))
+            const captured = await this.captureDenial(key, current, pending)
+            if (captured.snapshot.stored === null || acceptedOff(captured.snapshot.stored)) ({ snapshot, canRetire } = captured)
             // Adopting a pending Off would let this older On erase it; replaying the write could overwrite the peer's newer choice.
             result = await this.preference.read(room, current)
             continue
@@ -343,7 +343,8 @@ export class RoomReadConsentController {
         return false
       })
       if (!started && current()) {
-        if (current()) this.apply(account, room, slot, { status: 'unavailable' }, false, false, false)
+        const { saved } = this.suppresses(account, room)
+        this.update(slot, { ...initial(), suppressionSaved: saved, error: saved ? 'remote' : 'local' })
       }
       return result
     } finally {
