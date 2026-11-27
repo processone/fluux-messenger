@@ -2040,6 +2040,8 @@
         "readerCount_few": "{{count}} cititori",
         "readThrough": "Citit până la acest mesaj",
         "readers": "Citit până la acest mesaj: {{names}}",
-        "saveFailed": "Alegerea nu a putut fi salvată. Partajarea rămâne oprită. Verifică accesul la stocare înainte de reactivare."
+        "saveFailed": "Alegerea nu a putut fi salvată pe acest dispozitiv. Partajarea este oprită aici, dar poate reîncepe la redeschiderea aplicației. Verifică accesul la stocare.",
+        "sharedChoice": "Această alegere se sincronizează cu celelalte aplicații actualizate ale contului. Aplicațiile mai vechi pot folosi în continuare setarea lor locală.",
+        "syncFailed": "Partajarea este oprită pe acest dispozitiv. Alegerea contului sau ultima modificare nu a putut fi confirmată. Alte dispozitive pot partaja în continuare."
     }
 }

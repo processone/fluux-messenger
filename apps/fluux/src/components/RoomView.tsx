@@ -837,6 +837,7 @@ export const RoomMessageList = memo(function RoomMessageList({
   const loadedMessageCount = suppliedLoadedMessageCount === undefined ? messages.length : suppliedLoadedMessageCount
   const sharingSnapshot = useCallback(() => peerReadMarkers?.isEnabledFor(room.jid) ?? false, [peerReadMarkers, room.jid])
   const collectViews = useSyncExternalStore(peerReadMarkers?.subscribe ?? noPeerMarkerSubscription, sharingSnapshot)
+  useEffect(() => peerReadMarkers?.watchConsent(room.jid), [peerReadMarkers, room.jid])
   const { t } = useTranslation()
   const { formatTime, effectiveTimeFormat } = useTimeFormat()
 

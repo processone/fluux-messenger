@@ -369,6 +369,12 @@ export class RoomReadConsentController {
     this.syncSession()
     await Promise.all([...this.slots.keys()].map(room => this.refresh(room)))
   }
+  // Provider bindings resume the same instance after development-mode effect cleanup.
+  resumeLifecycle() {
+    if (!this.disposed) return
+    this.disposed = false
+    if (typeof window !== 'undefined') window.addEventListener('storage', this.onStorage)
+  }
   dispose() {
     this.disposed = true
     const released = this.invalidate()

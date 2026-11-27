@@ -8,32 +8,37 @@ import { SettingsRow } from './ui/SettingsRow'
 import { Toggle } from './ui/Toggle'
 import { RowLayoutContext } from './conversation/rowLayoutContext'
 
-export function RoomReadSharing({ markers, roomJid }: { markers: Pick<RoomReadMarkers, 'subscribe' | 'isEnabledFor' | 'setRoomEnabled'>; roomJid: string }) {
+type SharingPort = Pick<RoomReadMarkers, 'subscribe' | 'isEnabledFor' | 'setRoomEnabled' | 'sharingState' | 'watchConsent'>
+export function RoomReadSharing({ markers, roomJid }: { markers: SharingPort; roomJid: string }) {
   const { t } = useTranslation()
   const read = useCallback(() => markers.isEnabledFor(roomJid), [markers, roomJid])
   const checked = useSyncExternalStore(markers.subscribe, read)
-  const [saveFailed, setSaveFailed] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const pendingSave = useRef(false)
+  const readError = useCallback(() => markers.sharingState(roomJid).error, [markers, roomJid])
+  const readSaving = useCallback(() => markers.sharingState(roomJid).saving, [markers, roomJid])
+  const error = useSyncExternalStore(markers.subscribe, readError)
+  const remoteSaving = useSyncExternalStore(markers.subscribe, readSaving)
+  const [pending, setPending] = useState<{ markers: SharingPort; room: string } | null>(null)
+  const pendingSave = useRef<typeof pending>(null)
+  const saving = remoteSaving || pending?.markers === markers && pending.room === roomJid
+  useEffect(() => markers.watchConsent(roomJid), [markers, roomJid])
   const label = t('readMarkers.shareInRoom')
   return (
     <div className="space-y-2">
       <SettingsRow label={label} description={t('readMarkers.roomDescription')}>
         <Toggle checked={checked} aria-label={label} loading={saving} preserveFocusWhileLoading
           onChange={async enabled => {
-            if (pendingSave.current) return
-            pendingSave.current = true
-            setSaving(true)
-            try {
-              const saved = await markers.setRoomEnabled(roomJid, enabled)
-              setSaveFailed(saved === false)
-            } finally {
-              pendingSave.current = false
-              setSaving(false)
+            if (pendingSave.current?.markers === markers && pendingSave.current.room === roomJid) return
+            const choice = { markers, room: roomJid }
+            pendingSave.current = choice
+            setPending(choice)
+            try { await markers.setRoomEnabled(roomJid, enabled) }
+            finally {
+              if (pendingSave.current === choice) { pendingSave.current = null; setPending(null) }
             }
           }} />
       </SettingsRow>
-      {saveFailed && <p role="alert" className="px-4 text-xs text-fluux-error">{t('readMarkers.saveFailed')}</p>}
+      <p className="px-4 text-xs text-fluux-muted">{t('readMarkers.sharedChoice')}</p>
+      {error && <p role="alert" className="px-4 text-xs text-fluux-error">{t(error === 'remote' ? 'readMarkers.syncFailed' : 'readMarkers.saveFailed')}</p>}
       <p className="px-4 text-xs text-fluux-muted">{t('readMarkers.offHidesReaders')}</p>
       <p className="px-4 text-xs text-fluux-muted">{t('readMarkers.metadata')}</p>
     </div>
@@ -42,12 +47,14 @@ export function RoomReadSharing({ markers, roomJid }: { markers: Pick<RoomReadMa
 
 /** Per-row subscriptions keep peer advances out of the message-body render path. */
 export const RoomReadBadge = memo(function RoomReadBadge({ markers, roomJid, row }: {
-  markers: Pick<RoomReadMarkers, 'subscribe' | 'readers'>; roomJid: string; row: MessageRowRef
+  markers: Pick<RoomReadMarkers, 'subscribe' | 'readers' | 'isEnabledFor'>; roomJid: string; row: MessageRowRef
 }) {
   const { t, i18n } = useTranslation()
   const read = useCallback(() => markers.readers(roomJid, row), [markers, roomJid, row])
   const reconcileRowLayout = useContext(RowLayoutContext)
   const snapshot = useSyncExternalStore(markers.subscribe, read)
+  const readSharing = useCallback(() => markers.isEnabledFor(roomJid), [markers, roomJid])
+  const sharing = useSyncExternalStore(markers.subscribe, readSharing)
   const hadLine = useRef(false)
   useLayoutEffect(() => {
     if (snapshot.length || hadLine.current) reconcileRowLayout?.()
@@ -60,6 +67,7 @@ export const RoomReadBadge = memo(function RoomReadBadge({ markers, roomJid, row
   }, [reconcileRowLayout])
   const readers = useMemo(() => [...snapshot].sort((a, b) => (a.occupantId < b.occupantId ? -1 : a.occupantId > b.occupantId ? 1 : 0)), [snapshot])
   const [openReaders, setOpenReaders] = useState<readonly RoomReader[] | null>(null)
+  useLayoutEffect(() => { if (!sharing) setOpenReaders(null) }, [sharing])
   const container = useRef<HTMLDivElement>(null)
   const probes = useRef<HTMLDivElement>(null)
   const [fitting, setFitting] = useState(3)
@@ -111,7 +119,7 @@ export const RoomReadBadge = memo(function RoomReadBadge({ markers, roomJid, row
     })
   }, [openReaders])
 
-  if (!readers.length && !openReaders) return null
+  if (!sharing || !readers.length && !openReaders) return null
   return (
     <>
       <div ref={container} className="relative min-w-0 text-xs text-fluux-muted" dir={i18n.dir(language)}>

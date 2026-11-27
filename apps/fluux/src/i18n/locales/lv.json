@@ -2039,6 +2039,8 @@
         "readerCount_zero": "{{count}} lasītāji",
         "readThrough": "Izlasīts līdz šim ziņojumam",
         "readers": "Izlasīts līdz šim ziņojumam: {{names}}",
-        "saveFailed": "Neizdevās saglabāt izvēli. Kopīgošana paliek izslēgta. Pirms atkārtotas ieslēgšanas pārbaudiet piekļuvi krātuvei."
+        "saveFailed": "Neizdevās saglabāt izvēli šajā ierīcē. Kopīgošana šeit ir izslēgta, taču pēc lietotnes atkārtotas atvēršanas tā var atsākties. Pārbaudiet piekļuvi krātuvei.",
+        "sharedChoice": "Šī izvēle tiek sinhronizēta ar citām atjauninātajām šī konta lietotnēm. Vecākas lietotnes joprojām var izmantot savu lokālo iestatījumu.",
+        "syncFailed": "Kopīgošana šajā ierīcē ir izslēgta. Konta izvēli vai pēdējās izmaiņas neizdevās apstiprināt. Citas ierīces joprojām var kopīgot."
     }
 }

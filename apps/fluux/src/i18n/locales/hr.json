@@ -2038,6 +2038,8 @@
         "readerCount_few": "{{count}} čitatelja",
         "readThrough": "Pročitano do ove poruke",
         "readers": "Pročitano do ove poruke: {{names}}",
-        "saveFailed": "Odabir nije spremljen. Dijeljenje ostaje isključeno. Provjerite pristup pohrani prije ponovnog uključivanja."
+        "saveFailed": "Odabir nije moguće spremiti na ovom uređaju. Dijeljenje je ovdje isključeno, ali se može nastaviti nakon ponovnog otvaranja aplikacije. Provjerite pristup pohrani.",
+        "sharedChoice": "Ovaj se odabir sinkronizira s drugim ažuriranim aplikacijama na ovom računu. Starije aplikacije možda još koriste svoju lokalnu postavku.",
+        "syncFailed": "Dijeljenje je isključeno na ovom uređaju. Nije moguće potvrditi odabir računa ili posljednju promjenu. Drugi uređaji možda još dijele."
     }
 }

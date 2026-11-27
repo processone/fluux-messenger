@@ -1,0 +1,280 @@
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { webcrypto } from 'node:crypto'
+import { client, xml, type Element } from '@xmpp/client'
+import { parse } from 'ltx'
+import type { ModuleDependencies } from './BaseModule'
+import { createPresenceReader } from '../presenceReader'
+import { SharedRoomReadMarkers } from './SharedRoomReadMarkers'
+import { RoomReadMarkers, ROOM_READ_MARKERS_STORAGE_KEY, clearRoomReadMarkersLocalData, retireRoomReadMarkersConsent } from './RoomReadMarkers'
+import { ROOM_READ_SUPPRESSION_PREFIX } from './RoomReadConsentController'
+import { PUBSUB, NODE, isolatedStorageFixture, room } from './fixtures/roomReadPreferenceServer'
+import replay from './fixtures/roomReadReplay.json'
+
+// Intent: shared account consent replaces local grants without erasing sent
+// positions; actual marker sends and first publication require fresh authority.
+const instances: RoomReadMarkers[] = []
+beforeEach(() => { localStorage.clear(); vi.stubGlobal('crypto', webcrypto) })
+afterEach(() => { for (const instance of instances.splice(0)) instance.cancelPending(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+const key = (account: string, kind: string) => ROOM_READ_MARKERS_STORAGE_KEY + ':' + JSON.stringify([account, kind])
+const denial = (account: string) => ROOM_READ_SUPPRESSION_PREFIX + JSON.stringify([account, room])
+function setup(resource = 'first', respond: (iq: Element) => Promise<Element> | Element = () => { throw new Error('Unavailable transport') }, account = 'alice@localhost') {
+  const wire: Element[] = []
+  const transport = client({ service: 'ws://127.0.0.1:5287/ws', domain: 'localhost', username: 'alice' })
+  const deps: ModuleDependencies = {
+    stores: null, presence: createPresenceReader(), getCurrentJid: () => account + '/' + resource, getXmpp: () => transport,
+    emit: () => {}, emitSDK: () => {}, sendStanza: async () => {},
+    sendIQ: async iq => { wire.push(iq); return respond(iq) },
+  }
+  const markers = new SharedRoomReadMarkers(deps)
+  instances.push(markers)
+  return { markers, deps, wire }
+}
+
+function replayWatermark() {
+  const message = parse(replay.message)
+  const archiveId = message.getChild('stanza-id', 'urn:xmpp:sid:0')!.attrs.id
+  return JSON.stringify({ sent: { [replay.room]: { row: { id: message.attrs.id, stanzaId: archiveId }, archiveId } } })
+}
+function profileSnapshot() {
+  const values = new Map<string, string | null>()
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i)
+    if (key !== null) values.set(key, localStorage.getItem(key))
+  }
+  return values
+}
+function store(key: string, value: string | null) {
+  if (value === null) localStorage.removeItem(key)
+  else localStorage.setItem(key, value)
+}
+
+describe('shared marker integration', () => {
+  it('does not import a real legacy local grant and retires it without changing the sent position', async () => {
+    const { markers, deps } = setup()
+    const legacy = new RoomReadMarkers(deps); instances.push(legacy)
+    expect(await legacy.setRoomEnabled(room, true)).toBe(true)
+    expect(legacy.isEnabledFor(room)).toBe(true)
+    const saved = replayWatermark()
+    localStorage.setItem(key('alice@localhost', 'watermarks'), saved)
+    expect(markers.isEnabledFor(room)).toBe(false)
+    await markers.refreshSession()
+    expect(legacy.isEnabledFor(room)).toBe(false)
+    expect(localStorage.getItem(key('alice@localhost', 'consent'))).toBeNull()
+    expect(localStorage.getItem(key('alice@localhost', 'watermarks'))).toBe(saved)
+    expect(markers.getConsent()).toEqual({ enabled: false, rooms: [] })
+    const retired = localStorage.getItem(key('alice@localhost', 'migration'))
+    await markers.refreshSession(false)
+    expect(localStorage.getItem(key('alice@localhost', 'migration'))).toBe(retired)
+  })
+
+  it('does not retire legacy consent after its queued lifecycle guard expires', async () => {
+    const { deps } = setup()
+    const legacy = new RoomReadMarkers(deps); instances.push(legacy)
+    expect(await legacy.setRoomEnabled(room, true)).toBe(true)
+    const saved = localStorage.getItem(key('alice@localhost', 'consent'))
+    let current = true
+    const retiring = retireRoomReadMarkersConsent('alice@localhost', () => current)
+    current = false
+    expect(await retiring).toBe(false)
+    expect(localStorage.getItem(key('alice@localhost', 'consent'))).toBe(saved)
+    expect(legacy.isEnabledFor(room)).toBe(true)
+  })
+
+  it('clears only the selected account’s durable failed Off, including its live memory suppression', async () => {
+    const a = setup(), b = setup('first', undefined, 'bob@localhost')
+    expect(await a.markers.setRoomEnabled(room, false)).toBe(false)
+    expect(await b.markers.setRoomEnabled(room, false)).toBe(false)
+    expect(localStorage.getItem(denial('alice@localhost'))).not.toBeNull()
+    const other = localStorage.getItem(denial('bob@localhost'))
+    expect(other).not.toBeNull()
+    expect(await clearRoomReadMarkersLocalData('alice@localhost')).toBe(true)
+    expect(localStorage.getItem(denial('alice@localhost'))).toBeNull()
+    expect(localStorage.getItem(denial('bob@localhost'))).toBe(other)
+    expect(a.markers.sharingState(room).error).toBeUndefined()
+    expect(b.markers.sharingState(room).error).toBe('remote')
+  })
+
+  it('subscribes the private account before first publication and refreshes a watching own resource from the event', async () => {
+    const server = isolatedStorageFixture()
+    let attempted!: () => void
+    const beforeCreation = new Promise<void>(resolve => { attempted = resolve })
+    const a = setup('first', server.respond)
+    const b = setup('second', iq => {
+      if (iq.getChild('pubsub', PUBSUB)?.getChild('subscribe', PUBSUB)) attempted()
+      return server.respond(iq)
+    })
+    const stopEvents = server.listen(event => { a.markers.observe(event); b.markers.observe(event) })
+    const stopWatching = b.markers.watchConsent(room)
+    let sawOn!: () => void
+    const remoteOn = new Promise<void>(resolve => { sawOn = resolve })
+    const stopState = b.markers.subscribe(() => { if (b.markers.isEnabledFor(room)) sawOn() })
+    try {
+      await beforeCreation
+      expect(server.nodes.size).toBe(0)
+      expect(await a.markers.setRoomEnabled(room, true)).toBe(true)
+      const commands = a.wire.map(iq => iq.getChild('pubsub')?.children.find(child => typeof child !== 'string'))
+      const subscribe = commands.findIndex(command => command?.name === 'subscribe')
+      expect(subscribe).toBeGreaterThan(commands.findIndex(command => command?.name === 'create'))
+      expect(subscribe).toBeLessThan(commands.findIndex(command => command?.name === 'publish'))
+      expect(server.events).toHaveLength(1)
+      await remoteOn
+      expect(b.markers.isEnabledFor(room)).toBe(true)
+      expect(b.wire.some(iq => iq.getChild('pubsub', PUBSUB)?.getChild('items', PUBSUB))).toBe(true)
+    } finally { stopState(); stopWatching(); stopEvents() }
+  })
+
+  it.each(['authentication completion', 'watermark update', 'another account clear'] as const)(
+    'preserves a fresh explicit choice through %s', async change => {
+      const server = isolatedStorageFixture()
+      let published!: () => void, release!: () => void
+      const reached = new Promise<void>(resolve => { published = resolve })
+      const reply = new Promise<void>(resolve => { release = resolve })
+      const { markers } = setup('first', async iq => {
+        const result = server.respond(iq)
+        if (iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)) { published(); await reply }
+        return result
+      })
+      const changes: { key: string; oldValue: string | null; newValue: string | null }[] = []
+      if (change === 'another account clear') {
+        const { deps } = setup('first', undefined, 'bob@localhost')
+        const legacy = new RoomReadMarkers(deps); instances.push(legacy)
+        expect(await legacy.setRoomEnabled(room, true)).toBe(true)
+        const before = profileSnapshot()
+        expect(await clearRoomReadMarkersLocalData('bob@localhost')).toBe(true)
+        const after = profileSnapshot()
+        for (const key of new Set([...before.keys(), ...after.keys()])) {
+          const oldValue = before.get(key) ?? null, newValue = after.get(key) ?? null
+          if (oldValue !== newValue) changes.push({ key, oldValue, newValue })
+        }
+        // Replay real clearing writes as another tab's events, not this realm's clearing callback.
+        for (const { key, oldValue } of changes) store(key, oldValue)
+      }
+      const stop = markers.subscribe(() => {})
+      const saving = markers.setRoomEnabled(room, true)
+      try {
+        await reached
+        if (change === 'authentication completion') await markers.refreshSession(false)
+        else if (change === 'watermark update') {
+          const target = key('alice@localhost', 'watermarks'), oldValue = localStorage.getItem(target), newValue = replayWatermark()
+          localStorage.setItem(target, newValue)
+          window.dispatchEvent(new StorageEvent('storage', { key: target, oldValue, newValue }))
+        } else for (const event of changes) {
+          store(event.key, event.newValue)
+          window.dispatchEvent(new StorageEvent('storage', event))
+        }
+        release()
+        expect(await saving).toBe(true)
+        expect(markers.isEnabledFor(room)).toBe(true)
+      } finally { release(); await saving; stop() }
+    })
+
+  it('expires an in-flight subscription reply when its private node is deleted', async () => {
+    const server = isolatedStorageFixture()
+    let subscribed!: () => void, release!: () => void
+    const reached = new Promise<void>(resolve => { subscribed = resolve })
+    const reply = new Promise<void>(resolve => { release = resolve })
+    const { markers, wire } = setup('first', async iq => {
+      const result = server.respond(iq)
+      if (iq.getChild('pubsub', PUBSUB)?.getChild('subscribe', PUBSUB)) { subscribed(); await reply }
+      return result
+    })
+    const saving = markers.setRoomEnabled(room, true)
+    try {
+      await reached
+      server.nodes.delete(NODE)
+      markers.observe(xml('message', { from: 'alice@localhost' },
+        xml('event', { xmlns: `${PUBSUB}#event` }, xml('delete', { node: NODE }))))
+      release()
+      expect(await saving).toBe(false)
+      expect(wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB))).toHaveLength(0)
+      expect(markers.isEnabledFor(room)).toBe(false)
+    } finally { release(); await saving }
+  })
+
+  it.each(['wrong account', 'wrong node', 'wrong reply ID', 'refusal', 'foreign sender', 'duplicate'] as const)(
+    'rejects a subscription reply with %s before publishing On', async fault => {
+      const server = isolatedStorageFixture()
+      const { markers, wire } = setup('first', iq => {
+        const result = server.respond(iq)
+        if (iq.getChild('pubsub', PUBSUB)?.getChild('subscribe', PUBSUB)) {
+          const pubsub = result.getChild('pubsub', PUBSUB)!, subscription = pubsub.getChild('subscription', PUBSUB)!
+          if (fault === 'wrong account') subscription.attrs.jid = 'bob@localhost'
+          if (fault === 'wrong node') subscription.attrs.node = NODE + ':other'
+          if (fault === 'wrong reply ID') result.attrs.id = 'unrelated-subscription'
+          if (fault === 'refusal') result.attrs.type = 'error'
+          if (fault === 'foreign sender') result.attrs.from = 'bob@localhost'
+          if (fault === 'duplicate') pubsub.children.push(parse(subscription.toString()))
+        }
+        return result
+      })
+      expect(await markers.setRoomEnabled(room, true)).toBe(false)
+      expect(markers.isEnabledFor(room)).toBe(false)
+      expect(wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB))).toHaveLength(0)
+    })
+
+  it('retains unsaved Off and storage observation across provider cleanup and reattachment', async () => {
+    const server = isolatedStorageFixture()
+    let unavailable = false
+    const { markers } = setup('first', iq => {
+      if (unavailable) throw new Error('Unavailable transport')
+      return server.respond(iq)
+    })
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    const write = localStorage.setItem.bind(localStorage)
+    const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key.startsWith(ROOM_READ_SUPPRESSION_PREFIX)) throw new DOMException('Storage refused', 'QuotaExceededError')
+      write(key, value)
+    })
+    unavailable = true
+    const changed = vi.fn(), unsubscribe = markers.subscribe(changed)
+    try {
+      expect(await markers.setRoomEnabled(room, false)).toBe(false)
+      expect(markers.sharingState(room).error).toBe('local')
+      markers.cancelPending()
+      const stop = markers.watchConsent(room)
+      unavailable = false
+      markers.resumeLifecycle()
+      await markers.refreshSession(false)
+      expect(markers.isEnabledFor(room)).toBe(false)
+      expect(markers.sharingState(room).error).toBe('local')
+      changed.mockClear()
+      const target = key('alice@localhost', 'watermarks'), oldValue = localStorage.getItem(target), newValue = replayWatermark()
+      localStorage.setItem(target, newValue)
+      window.dispatchEvent(new StorageEvent('storage', { key: target, oldValue, newValue }))
+      expect(changed).toHaveBeenCalled()
+      stop()
+    } finally { unsubscribe(); refused.mockRestore() }
+  })
+
+  it('does not trust a stored On when its account subscription cannot be confirmed', async () => {
+    const server = isolatedStorageFixture()
+    const a = setup('first', server.respond)
+    expect(await a.markers.setRoomEnabled(room, true)).toBe(true)
+    const b = setup('second', iq => {
+      if (iq.getChild('pubsub', PUBSUB)?.getChild('subscribe', PUBSUB))
+        throw Object.assign(new Error('Subscriptions refused'), { condition: 'forbidden' })
+      return server.respond(iq)
+    })
+    await b.markers.refreshConsent(room)
+    expect(b.markers.isEnabledFor(room)).toBe(false)
+    expect(b.markers.sharingState(room)).toMatchObject({ server: 'unknown', error: 'remote' })
+  })
+
+  it('does not publish On when subscriptions are refused, but still publishes Off', async () => {
+    const server = isolatedStorageFixture()
+    const { markers, wire } = setup('first', iq => {
+      if (iq.getChild('pubsub', PUBSUB)?.getChild('subscribe', PUBSUB))
+        throw Object.assign(new Error('Subscriptions refused'), { condition: 'forbidden' })
+      return server.respond(iq)
+    })
+    expect(await markers.setRoomEnabled(room, true)).toBe(false)
+    expect(markers.isEnabledFor(room)).toBe(false)
+    expect(wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB))).toHaveLength(0)
+    expect(await markers.setRoomEnabled(room, false)).toBe(true)
+    const published = wire.flatMap(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB) ?? [])
+    expect(published).toHaveLength(1)
+    expect(published[0].getChild('item', PUBSUB)!.getChild('setting')!.attrs.value).toBe('off')
+    expect(markers.sharingState(room).error).toBeUndefined()
+  })
+})

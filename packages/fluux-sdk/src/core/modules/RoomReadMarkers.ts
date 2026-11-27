@@ -10,6 +10,7 @@ import { exactPosition, isAfterBoundary } from '../../stores/shared/readState'
 import { getRoomModerationId, messageRowRef } from '../../utils/roomStanzaId'
 import { roomSelf, isOwnRoomMessage } from '../../utils/roomSelf'
 import { withConsentStorage } from './roomReadConsentStorage'
+import { ROOM_READ_SUPPRESSION_PREFIX } from './RoomReadConsentController'
 
 export interface RoomReadConsent {
   /** @deprecated Compatibility summary only: true when at least one room is selected, not a master consent. */
@@ -38,10 +39,28 @@ function clearFence() {
   return '!' + btoa(bytes).slice(0, -2)
 }
 let storageRevision = 0
+const localClearListeners = new Set<(account: string | null, allAccounts: boolean) => Promise<void>>()
+export function onRoomReadMarkersLocalClear(listener: (account: string | null, allAccounts: boolean) => Promise<void>) {
+  localClearListeners.add(listener)
+  return () => { localClearListeners.delete(listener) }
+}
+
+export async function retireRoomReadMarkersConsent(account: string, current: () => boolean): Promise<boolean> {
+  try {
+    return await withConsentStorage(() => {
+      if (!current()) return false
+      if (localStorage.getItem(storageKey(account, 'consent')) === null
+        && readConsentFence(localStorage.getItem(storageKey(account, 'migration')))) return true
+      const fence = clearFence()
+      removeConsentWithBarrier(account, fence)
+      return localStorage.getItem(storageKey(account, 'consent')) === null
+        && localStorage.getItem(storageKey(account, 'migration')) === fence
+    })
+  } catch { return false }
+}
 interface LegacyPermission { choice: string; generation?: string; local?: string; revoked?: string[]; edits?: Record<string, string>; epoch?: string }
 interface ClearGuard { generation: string | null; legacy: Record<string, LegacyPermission>; open: boolean }
-function readClearGuard(): ClearGuard {
-  const raw = localStorage.getItem(CLEAR_GENERATION_KEY)
+function readClearGuard(raw = localStorage.getItem(CLEAR_GENERATION_KEY)): ClearGuard {
   if (raw === null) return { generation: null, legacy: {}, open: true }
   try {
     const value = JSON.parse(raw) as { generation?: unknown; legacy?: unknown }
@@ -353,8 +372,12 @@ export async function clearRoomReadMarkersLocalData(account: string | null, allA
   const scoped = account ? getBareJid(account) : null
   if (!allAccounts && !scoped) return true
   storageRevision++
-  let mutated = false
   let erased = true
+  if (localClearListeners.size) {
+    const stopped = await Promise.allSettled([...localClearListeners].map(listener => listener(scoped, allAccounts)))
+    erased = stopped.every(result => result.status === 'fulfilled')
+  }
+  let mutated = false
   const removedConsents = new Set<string>()
   const erase = (key: string) => {
     try { localStorage.removeItem(key); mutated = true; return true } catch { erased = false; return false }
@@ -413,6 +436,19 @@ export async function clearRoomReadMarkersLocalData(account: string | null, allA
   let needsRecovery = false
   let fullGuard: ClearGuard | undefined
   const remove = (coordinated = true, retrying = false) => {
+    if (!retrying) {
+      const denials: string[] = []
+      try {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i)
+          if (!key?.startsWith(ROOM_READ_SUPPRESSION_PREFIX)) continue
+          let owner: unknown
+          try { owner = JSON.parse(key.slice(ROOM_READ_SUPPRESSION_PREFIX.length)) } catch { owner = null }
+          if (allAccounts || Array.isArray(owner) && owner.length === 2 && owner[0] === scoped) denials.push(key)
+        }
+      } catch { erased = false }
+      for (const key of denials) erase(key)
+    }
     if (!allAccounts) {
       const boundary = captureBoundary(scoped!)
       const retainedRestriction = readEmptyConsentRestriction(scoped!)
@@ -715,7 +751,15 @@ export class RoomReadMarkers extends BaseModule {
 
   constructor(deps: ModuleDependencies, private focused = () => typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus()) { super(deps) }
   private onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === CLEAR_GENERATION_KEY || event.key === this.storageKey('continuity') || event.key === this.storageKey('restriction') || event.key === this.storageKey('consent') || event.key === this.storageKey('watermarks') || event.key === this.storageKey('migration')) this.reload()
+    if (event.key === null || event.key === CLEAR_GENERATION_KEY || event.key === this.storageKey('continuity') || event.key === this.storageKey('restriction') || event.key === this.storageKey('consent') || event.key === this.storageKey('watermarks') || event.key === this.storageKey('migration')) this.storageChanged(event)
+  }
+  protected storageChanged(_event: StorageEvent) { void this.reload() }
+  protected consentStorageChanged(event: StorageEvent): boolean {
+    if (event.key === this.storageKey('watermarks') && event.newValue !== null) return false
+    if (event.key !== CLEAR_GENERATION_KEY) return true
+    const before = readClearGuard(event.oldValue), after = readClearGuard(event.newValue), account = this.account()
+    return before.generation !== after.generation
+      || JSON.stringify(before.legacy[account]) !== JSON.stringify(after.legacy[account])
   }
 
   private capture() {
@@ -927,7 +971,39 @@ export class RoomReadMarkers extends BaseModule {
       if (!this.listeners.size && typeof window !== 'undefined') window.removeEventListener('storage', this.onStorage)
     }
   }
-  private notify() { for (const listener of this.listeners) listener() }
+  protected notify() { for (const listener of this.listeners) listener() }
+  protected consentChanged() {
+    this.consentRevision++; this.queued.clear(); this.notify()
+  }
+  protected resetConsentData() { this.accounts.clear(); this.consentChanged() }
+  protected captureConsentBoundary() { return this.capture().isCurrent }
+  protected confirmRoomConsent(roomJid: string, current: () => boolean): Promise<boolean> {
+    return Promise.resolve(current() && this.isEnabledFor(roomJid))
+  }
+  invalidateSession(clearSuppression = false): Promise<void> {
+    this.lifecycle++
+    if (clearSuppression) {
+      this.positions.clear(); this.orders.clear(); this.badges.clear(); this.badgeRooms.clear()
+    }
+    for (const request of this.discovery.values()) clearTimeout(request.retryTimer)
+    this.queued.clear(); this.pending.clear(); this.proofs.clear(); this.discovery.clear(); this.probes.clear(); this.orderPending.clear()
+    this.resetConsentData()
+    return Promise.resolve()
+  }
+  resumeLifecycle(): void {
+    if (this.listeners.size && typeof window !== 'undefined') window.addEventListener('storage', this.onStorage)
+  }
+  async refreshSession(invalidate = true): Promise<void> { if (invalidate) await this.invalidateSession(); await this.reload() }
+  refreshConsent(_roomJid: string): Promise<void> { return Promise.resolve() }
+  watchConsent(roomJid: string): () => void {
+    void this.refreshConsent(roomJid)
+    return () => {}
+  }
+  sharingState(roomJid: string): { enabled: boolean; saving: boolean; error?: 'remote' | 'local' | 'upgrade' } {
+    return { enabled: this.isEnabledFor(roomJid), saving: false,
+      ...(this.refusedConsent.has(this.account()) ? { error: 'local' as const } : {}),
+    }
+  }
   getConsent = (): RoomReadConsent => {
     const state = this.state()
     if (this.refusedConsent.has(this.account())) {
@@ -1452,7 +1528,7 @@ export class RoomReadMarkers extends BaseModule {
         const reflected = this.positions.get(key)?.get(roomSelf(room).occupantId ?? '')
         if (reflected && !await this.forward(roomJid, reflected.archiveId, position.archiveId, true)) continue
         if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, true)) continue
-        if (!current()) continue
+        if (!current() || !await this.confirmRoomConsent(roomJid, current) || !current()) continue
         const withinReadBoundary = () => {
           const latest = this.getRoomWithOccupants(roomJid)?.readPointer
           return !!latest && !isAfterBoundary(exactPosition(confirmed, 'room'), latest.order)

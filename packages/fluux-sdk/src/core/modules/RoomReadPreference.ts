@@ -71,6 +71,12 @@ export class RoomReadPreference {
     } catch { return undefined }
   }
 
+  async nodeName(address: string, current: () => boolean): Promise<string | undefined> {
+    const room = canonicalRoomPreferenceJid(address)
+    if (!room || !current()) return undefined
+    return (await this.forRoom(room, current))?.node
+  }
+
   private capture(isCurrent: () => boolean) {
     const account = this.deps.getCurrentJid()
     const connection = this.deps.getXmpp()
@@ -87,7 +93,16 @@ export class RoomReadPreference {
     const state = await this.inspect(node.node, current)
     if (!current() || state === 'unavailable') return { status: 'unavailable' }
     if (state === 'absent') return { status: 'absent' }
-    return this.readItem(room, node.node, current)
+    const result = await this.readItem(room, node.node, current)
+    if (result.status === 'confirmed' && result.enabled && !await this.subscriptionReady(node.node, current))
+      return { status: 'unavailable' }
+    return current() ? result : { status: 'unavailable' }
+  }
+
+  private async subscriptionReady(node: string, current: () => boolean, newNode = false): Promise<boolean> {
+    if (!current()) return false
+    try { return await this.deps.ensureRoomReadSubscription?.(node, current, newNode) ?? true }
+    catch { return false }
   }
 
   private async readItem(room: string, node: string, current: () => boolean): Promise<RoomReadPreferenceResult> {
@@ -128,12 +143,15 @@ export class RoomReadPreference {
     if (!node || !current()) return finish({ status: 'unavailable' })
     let state = await this.inspect(node.node, current)
     if (!current() || state === 'unavailable') return finish({ status: 'unavailable' })
-    if (state === 'absent') {
+    const newNode = state === 'absent'
+    if (newNode) {
       try { await this.create(node.node) } catch { /* Creation carries no consent; read its possibly accepted configuration. */ }
       if (!current()) return finish({ status: 'unavailable' })
       state = await this.inspect(node.node, current)
       if (!current() || state !== 'ready') return finish({ status: 'unavailable' })
     }
+    const subscribed = await this.subscriptionReady(node.node, current, newNode)
+    if (!current() || enabled && !subscribed) return finish({ status: 'unavailable' })
     confirmable = true
     try {
       await node.publish(itemId(room), { room, enabled })

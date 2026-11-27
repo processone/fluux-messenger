@@ -1,10 +1,13 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { parse } from 'ltx'
+import { xml, type Element } from '@xmpp/client'
+import { ROOM_READ_PREFERENCE_NS } from './modules/RoomReadPreference'
 import { XMPPClient, bindStoresForTesting } from './XMPPClient'
 import { createMockXmppClient, createMockStores, createMockRoom } from './test-utils'
 import roomFixture from './modules/fixtures/roomReadReplay.json'
-import { ROOM_READ_MARKERS_STORAGE_KEY } from './modules/RoomReadMarkers'
+import { ROOM_READ_MARKERS_STORAGE_KEY, clearRoomReadMarkersLocalData } from './modules/RoomReadMarkers'
+import { PUBSUB, OTHER_NODE, isolatedStorageFixture } from './modules/fixtures/roomReadPreferenceServer'
 import { getResource } from './jid'
 import { parseMessageContent } from './modules/messagingUtils'
 import { makeReadPointer } from '../stores/shared/readPointer'
@@ -18,7 +21,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); _resetStorageScopeFo
 // Intent: approved no-unsent-anchor and no-replay contract. The real client factory
 // and preflight own classification; captured frames, a wire and store boundary are
 // the fixtures. This file runs with the client transport family.
-it('does not consume a position before transport starts, but retains uncertain attempted delivery', async () => {
+async function setupTransport() {
   const mockXmppClientInstance = createMockXmppClient()
   factory.mockReturnValue(mockXmppClientInstance)
   const mockStores = createMockStores()
@@ -51,17 +54,45 @@ it('does not consume a position before transport starts, but retains uncertain a
   mockStores.room.getRoom.mockReturnValue(room)
   mockStores.room.getAllRoomMessages.mockReturnValue([{ jid: roomFixture.room, messages: [row] }])
   mockStores.room.getMessageByArchiveId.mockResolvedValue(row)
-  mockXmppClientInstance.iqCaller.request.mockResolvedValue(parse(roomFixture.disco))
+  const server = isolatedStorageFixture(false, 'user@example.com')
+  let loseSocketAfterConsentRead = false
+  let heldRead: { reached: () => void; reply: Promise<void> } | undefined
+  const holdNextConfirmation = () => {
+    let release!: () => void, reached!: () => void
+    const started = new Promise<void>(resolve => { reached = resolve })
+    heldRead = { reached, reply: new Promise<void>(resolve => { release = resolve }) }
+    return { started, release }
+  }
+  mockXmppClientInstance.iqCaller.request.mockImplementation(async (iq: Element) => {
+    if (!iq.getChild('pubsub')) return parse(roomFixture.disco)
+    const response = server.respond(iq)
+    if (heldRead && iq.getChild('pubsub', PUBSUB)?.getChild('items', PUBSUB)) {
+      const held = heldRead; heldRead = undefined; held.reached(); await held.reply
+    }
+    if (loseSocketAfterConsentRead && iq.getChild('pubsub', PUBSUB)?.getChild('items', PUBSUB))
+      Object.assign(mockXmppClientInstance, { socket: null })
+    return response
+  })
   const markers = client.roomReadMarkers
   const watermark = `${ROOM_READ_MARKERS_STORAGE_KEY}:${JSON.stringify(['user@example.com', 'watermarks'])}`
+  return { client, markers, row, watermark, parsed, server, mockXmppClientInstance,
+    holdNextConfirmation,
+    loseSocket: (value: boolean) => { loseSocketAfterConsentRead = value },
+    cleanup: async () => { markers.cancelPending(); await client.disconnect(); client.destroy() },
+  }
+}
+
+it('does not consume a position before transport starts, but retains uncertain attempted delivery', async () => {
+  const { markers, row, watermark, parsed, mockXmppClientInstance, loseSocket, cleanup } = await setupTransport()
   try {
     expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
     expect(await markers.ensureEligible(roomFixture.room)).toBe(true)
     mockXmppClientInstance.send.mockClear()
-    Object.assign(mockXmppClientInstance, { socket: null })
+    loseSocket(true)
     await expect(markers.viewed(roomFixture.room, row)).rejects.toThrow('Socket not available')
     expect(mockXmppClientInstance.send).not.toHaveBeenCalled()
     expect(localStorage.getItem(watermark)).toBeNull()
+    loseSocket(false)
     Object.assign(mockXmppClientInstance, { socket: {} })
     const uncertain = new Error('uncertain delivery')
     mockXmppClientInstance.send.mockRejectedValueOnce(uncertain)
@@ -70,5 +101,71 @@ it('does not consume a position before transport starts, but retains uncertain a
     expect(JSON.parse(localStorage.getItem(watermark) ?? 'null')?.sent?.[roomFixture.room]?.archiveId).toBe(parsed.stanzaId)
     await markers.viewed(roomFixture.room, row)
     expect(mockXmppClientInstance.send).toHaveBeenCalledTimes(1)
-  } finally { markers.cancelPending(); await client.disconnect() }
+  } finally { await cleanup() }
+})
+
+// Intent: each coalesced send checks current server consent even when an Off notice was missed.
+it('blocks a new marker after server Off despite a retained local On and a missed event', async () => {
+  const { markers, row, watermark, server, mockXmppClientInstance, cleanup } = await setupTransport()
+  try {
+    expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
+    expect(await markers.ensureEligible(roomFixture.room)).toBe(true)
+    mockXmppClientInstance.send.mockClear()
+    server.respond(xml('iq', { type: 'set' }, xml('pubsub', { xmlns: PUBSUB },
+      xml('publish', { node: OTHER_NODE }, xml('item', { id: JSON.stringify([roomFixture.room, 'read-position']) },
+        xml('setting', { xmlns: ROOM_READ_PREFERENCE_NS, room: roomFixture.room, key: 'read-position', value: 'off' }))))))
+    expect(markers.isEnabledFor(roomFixture.room)).toBe(true)
+    await markers.viewed(roomFixture.room, row)
+    expect(mockXmppClientInstance.send).not.toHaveBeenCalled()
+    expect(localStorage.getItem(watermark)).toBeNull()
+    expect(markers.isEnabledFor(roomFixture.room)).toBe(false)
+  } finally { await cleanup() }
+})
+
+// Intent: a held confirmation cannot outlive Off, local erasure or a hidden-window boundary.
+it.each(['off', 'hidden', 'clear'] as const)('rejects a held On confirmation after %s and requires a fresh view after return', async boundary => {
+  const { client, markers, row, watermark, holdNextConfirmation, mockXmppClientInstance, cleanup } = await setupTransport()
+  let held: ReturnType<typeof holdNextConfirmation> | undefined
+  let viewing: Promise<void> | undefined
+  const displayed = () => mockXmppClientInstance.send.mock.calls.filter(([stanza]) => stanza.name === 'message' && stanza.getChild('displayed'))
+  try {
+    expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
+    expect(await markers.ensureEligible(roomFixture.room)).toBe(true)
+    mockXmppClientInstance.send.mockClear()
+    held = holdNextConfirmation()
+    viewing = markers.viewed(roomFixture.room, row)
+    await held.started
+    if (boundary === 'off') expect(await markers.setRoomEnabled(roomFixture.room, false)).toBe(true)
+    else if (boundary === 'clear') expect(await clearRoomReadMarkersLocalData('user@example.com')).toBe(true)
+    else await client.notifySystemState('hidden')
+    held.release()
+    await viewing
+    expect(displayed()).toHaveLength(0)
+    expect(localStorage.getItem(watermark)).toBeNull()
+    if (boundary !== 'hidden') expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
+    else await client.notifySystemState('visible')
+    expect(markers.isEnabledFor(roomFixture.room)).toBe(true)
+    expect(displayed()).toHaveLength(0)
+    expect(localStorage.getItem(watermark)).toBeNull()
+    await markers.viewed(roomFixture.room, row)
+    expect(displayed()).toHaveLength(1)
+  } finally { held?.release(); await viewing; await cleanup() }
+})
+
+// Intent: provider effect cleanup must not permanently dispose shared room consent.
+it('reattaches the same marker facade when provider bindings restart', async () => {
+  const { client, markers, row, mockXmppClientInstance, cleanup } = await setupTransport()
+  let stop: (() => void) | undefined
+  try {
+    expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
+    client.destroy()
+    stop = markers.watchConsent(roomFixture.room)
+    client.setupBindings()
+    expect(client.roomReadMarkers).toBe(markers)
+    expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
+    expect(await markers.ensureEligible(roomFixture.room)).toBe(true)
+    mockXmppClientInstance.send.mockClear()
+    await markers.viewed(roomFixture.room, row)
+    expect(mockXmppClientInstance.send.mock.calls.filter(([stanza]) => stanza.name === 'message' && stanza.getChild('displayed'))).toHaveLength(1)
+  } finally { stop?.(); await cleanup() }
 })

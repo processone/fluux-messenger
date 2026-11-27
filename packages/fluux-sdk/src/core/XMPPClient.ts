@@ -112,7 +112,8 @@ import { StateSnapshot } from './modules/stateSnapshot'
 import { Chat } from './modules/Chat'
 import { Roster } from './modules/Roster'
 import { MUC } from './modules/MUC'
-import { RoomReadMarkers } from './modules/RoomReadMarkers'
+import type { RoomReadMarkers } from './modules/RoomReadMarkers'
+import { SharedRoomReadMarkers } from './modules/SharedRoomReadMarkers'
 import { Admin } from './modules/Admin'
 import { Profile } from './modules/Profile'
 import { Discovery } from './modules/Discovery'
@@ -321,6 +322,7 @@ export class XMPPClient {
 
   /** Opt-in room peer read positions, separate from private XEP-0490 sync. */
   public roomReadMarkers!: RoomReadMarkers
+  private stopRoomReadReconnect?: () => void
 
   /**
    * Server administration module (XEP-0133).
@@ -636,6 +638,8 @@ export class XMPPClient {
       try { cleanup() } catch { /* ignore */ }
     }
     this.cleanupFunctions = []
+    this.roomReadMarkers?.resumeLifecycle()
+    if (!this.stopRoomReadReconnect) this.stopRoomReadReconnect = this.subscribeToBus('reconnecting', () => { void this.roomReadMarkers.invalidateSession() })
 
     // Subscribe to persist presence state changes to sessionStorage
     const presencePersistSubscription = this.presenceActor.subscribe(() => {
@@ -779,7 +783,9 @@ export class XMPPClient {
     this.connectionActor = this.connection.getConnectionActor()
     const pubsub = new PubSub(moduleDeps)
     this.roomReadMarkers?.cancelPending()
-    this.roomReadMarkers = new RoomReadMarkers(moduleDeps)
+    this.roomReadMarkers = new SharedRoomReadMarkers(moduleDeps)
+    this.stopRoomReadReconnect?.()
+    this.stopRoomReadReconnect = this.subscribeToBus('reconnecting', () => { void this.roomReadMarkers.invalidateSession() })
     const mam = new MAM(moduleDeps)
     this.messages = new Chat(moduleDeps, mam)
     this.poll = new Poll(moduleDeps, this.messages)
@@ -832,10 +838,12 @@ export class XMPPClient {
     // Set up post-connection handler
     this.connection.setConnectionSuccessHandler(async (isResumption, previouslyJoinedRooms, disconnectDurationMs) => {
       await this.sessionLifecycle.handleConnectionSuccess(isResumption, previouslyJoinedRooms, disconnectDurationMs)
+      await this.roomReadMarkers.refreshSession(false)
     })
 
     // Set up disconnect handler to transition presence machine
     this.connection.setDisconnectHandler(() => {
+      void this.roomReadMarkers.invalidateSession()
       this.avatarState.cancel()
       this.presenceActor.send({ type: 'DISCONNECT' })
     })
@@ -848,6 +856,7 @@ export class XMPPClient {
     // arrival. ensureE2EEManager rebuilds it if the next session is for
     // another identity.
     this.connection.setSessionEndedHandler(() => {
+      void this.roomReadMarkers.invalidateSession()
       void this.tearDownE2EEManager()
     })
 
@@ -857,6 +866,7 @@ export class XMPPClient {
     // refreshed may be out of date. A manager for another account is left
     // alone; ensureE2EEManager replaces it.
     this.connection.setSessionStartedHandler((isResumption) => {
+      void this.roomReadMarkers.invalidateSession()
       const manager = this.e2ee
       if (!manager || !this.currentJid || manager.getAccountJid() !== getBareJid(this.currentJid)) return
       manager.notifyReconnected({ resumed: isResumption })
@@ -1416,8 +1426,8 @@ export class XMPPClient {
         this.presenceActor.send({ type: 'SLEEP_DETECTED' })
         break
     }
-    // Delegate to connection module for connection-level handling
-    return this.connection.notifySystemState(state, sleepDurationMs)
+    await Promise.all([this.roomReadMarkers.invalidateSession(), this.connection.notifySystemState(state, sleepDurationMs)])
+    if (state === 'visible' || state === 'foreground' || state === 'awake') await this.roomReadMarkers.refreshSession(false)
   }
 
   /**
@@ -1489,6 +1499,8 @@ export class XMPPClient {
    * ```
    */
   destroy(): void {
+    this.stopRoomReadReconnect?.()
+    this.stopRoomReadReconnect = undefined
     this.roomReadMarkers?.cancelPending()
     this.avatarState.cancel()
     // Unload all event hooks

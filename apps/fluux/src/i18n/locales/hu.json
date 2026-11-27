@@ -2034,6 +2034,8 @@
         "exactPosition": "A későbbi olvasási pozícióval rendelkezők nem szerepelnek ezen a listán.",
         "readThrough": "Eddig az üzenetig olvasva",
         "readers": "Eddig az üzenetig olvasva: {{names}}",
-        "saveFailed": "A választás nem menthető. A megosztás kikapcsolva marad. Újbóli bekapcsolás előtt ellenőrizze a tárhely elérhetőségét."
+        "saveFailed": "A választást nem sikerült menteni ezen az eszközön. A megosztás itt ki van kapcsolva, de az alkalmazás újbóli megnyitásakor folytatódhat. Ellenőrizze a tárhelyhez való hozzáférést.",
+        "sharedChoice": "Ez a választás szinkronizálódik a fiók többi frissített alkalmazásával. A régebbi alkalmazások továbbra is a helyi beállításukat használhatják.",
+        "syncFailed": "A megosztás ezen az eszközön ki van kapcsolva. A fiók választását vagy a legutóbbi módosítást nem sikerült megerősíteni. Más eszközök továbbra is megoszthatnak."
     }
 }

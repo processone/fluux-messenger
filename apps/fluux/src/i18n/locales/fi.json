@@ -2034,6 +2034,8 @@
         "exactPosition": "Myöhempään kohtaan lukeneita ei näytetä tässä luettelossa.",
         "readThrough": "Luettu tähän viestiin asti",
         "readers": "Luettu tähän viestiin asti: {{names}}",
-        "saveFailed": "Valintaa ei voitu tallentaa. Jakaminen pysyy pois käytöstä. Tarkista tallennustilan käyttöoikeus ennen uudelleen käyttöönottoa."
+        "saveFailed": "Valintaa ei voitu tallentaa tälle laitteelle. Jakaminen on tässä pois käytöstä, mutta voi jatkua sovelluksen uudelleenavaamisen jälkeen. Tarkista tallennustilan käyttöoikeus.",
+        "sharedChoice": "Tämä valinta synkronoidaan tilin muiden päivitettyjen sovellusten kanssa. Vanhemmat sovellukset voivat yhä käyttää paikallista asetustaan.",
+        "syncFailed": "Jakaminen on tällä laitteella pois käytöstä. Tilin valintaa tai viimeisintä muutosta ei voitu vahvistaa. Muut laitteet saattavat yhä jakaa."
     }
 }

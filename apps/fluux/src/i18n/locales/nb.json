@@ -2034,6 +2034,8 @@
         "exactPosition": "Personer med senere leseposisjoner er ikke med i denne listen.",
         "readThrough": "Lest til og med denne meldingen",
         "readers": "Lest til og med denne meldingen: {{names}}",
-        "saveFailed": "Kunne ikke lagre valget. Deling forblir av. Kontroller tilgangen til lagring før du slår det på igjen."
+        "saveFailed": "Valget kunne ikke lagres på denne enheten. Deling er av her, men kan gjenopptas når appen åpnes igjen. Kontroller tilgangen til lagringen.",
+        "sharedChoice": "Dette valget synkroniseres med de andre oppdaterte appene dine på denne kontoen. Eldre apper kan fortsatt bruke sin lokale innstilling.",
+        "syncFailed": "Deling er av på denne enheten. Kontoens valg eller den siste endringen kunne ikke bekreftes. Andre enheter kan fortsatt dele."
     }
 }
