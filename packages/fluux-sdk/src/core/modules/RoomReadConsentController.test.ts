@@ -884,4 +884,48 @@ describe('RoomReadConsentController', () => {
     }
   })
 
+  it.each(['failed', 'pending'] as const)('does not use an older receipt to resolve a newer unconfirmed Off: %s', async point => {
+    const h = setup(); h.seed('on'); h.reads('refuse')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    const receipt = localStorage.getItem(key)
+    expect(receipt ?? '').toMatch(/^a:/)
+    h.reads('accept'); h.seed('on')
+    const peer = h.peer()
+    if (point === 'failed') {
+      h.writes('refuse'); expect(await peer.setRoomEnabled(room, false)).toBe(false)
+    } else {
+      const reply = h.holdPublishReply(), off = peer.setRoomEnabled(room, false)
+      await reply.reading; await peer.dispose(); reply.release(); expect(await off).toBe(false)
+      h.seed('on')
+    }
+    const pending = localStorage.getItem(key)
+    expect(JSON.parse(pending ?? '[]')).toEqual([receipt, expect.stringMatching(point === 'failed' ? /^f:/ : /^p:/)])
+    expect(await h.controller.refresh(room)).toBe(false)
+    expect(localStorage.getItem(key)).toBe(pending)
+    expect(await h.reopen().refresh(room)).toBe(false)
+    h.writes('accept'); expect(await h.controller.setRoomEnabled(room, true)).toBe(true)
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue: pending, newValue: null }))
+    if (point === 'failed') expect(await peer.refresh(room)).toBe(true)
+    expect(await h.reopen().refresh(room)).toBe(true)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(h.publications()).toHaveLength(3)
+  })
+
+  it('does not accept a nested receipt as a confirmed denial record', async () => {
+    const h = setup(); h.seed('on'); h.reads('refuse')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    const receipt = localStorage.getItem(key)
+    expect(receipt ?? '').toMatch(/^a:/)
+    const malformed = JSON.stringify([receipt, JSON.stringify([receipt])])
+    localStorage.setItem(key, malformed)
+    h.reads('accept'); h.seed('on')
+    expect(await h.controller.refresh(room)).toBe(false)
+    expect(localStorage.getItem(key)).toBe(malformed)
+    expect(await h.reopen().refresh(room)).toBe(false)
+    expect(await h.controller.setRoomEnabled(room, true)).toBe(true)
+    expect(await h.reopen().refresh(room)).toBe(true)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(h.publications()).toHaveLength(2)
+  })
+
 })

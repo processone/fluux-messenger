@@ -27,8 +27,8 @@ function records(raw: string | null | undefined): string[] {
   } catch { /* Legacy single-attempt records are not JSON. */ }
   return [raw]
 }
-const acceptedOff = (raw: string | null | undefined) => records(raw).length > 0
-  && records(raw).every(value => value.startsWith('a:') && denialId(value) !== undefined)
+const acceptedRecord = (raw: string | null | undefined) => raw?.startsWith('a:') === true && denialId(raw) !== undefined
+const acceptedOff = (raw: string | null | undefined) => records(raw).length > 0 && records(raw).every(acceptedRecord)
 function storeRecords(key: string, values: string[]) {
   if (!values.length) localStorage.removeItem(key)
   else localStorage.setItem(key, values.length === 1 ? values[0] : JSON.stringify(values))
@@ -109,11 +109,12 @@ export class RoomReadConsentController {
   }
   private suppresses(account: string, room: string) {
     const { stored, memory } = this.snapshot(this.key(account, room))
-    const sameChoice = memory !== undefined && stored !== undefined && (stored === null || records(stored).some(raw => sameDenial(raw, memory)))
+    const values = records(stored)
     return {
       denied: memory !== undefined || stored !== null,
-      saved: stored !== undefined && (memory === undefined || records(stored).includes(memory)),
-      accepted: memory === undefined ? acceptedOff(stored) : acceptedOff(memory) && (sameChoice || acceptedOff(stored)),
+      saved: stored !== undefined && (memory === undefined || values.includes(memory)),
+      accepted: memory === undefined ? acceptedOff(stored) : acceptedRecord(memory) && stored !== undefined
+        && values.every(raw => sameDenial(raw, memory) || acceptedRecord(raw)),
     }
   }
   private async storeDenial(key: string, raw: string, current: () => boolean): Promise<boolean> {
