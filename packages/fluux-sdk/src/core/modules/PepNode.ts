@@ -105,7 +105,6 @@ export interface PepGetOptions {
 export class PepNode<T, TWrite = T> {
   constructor(
     private readonly deps: ModuleDependencies,
-    /** The node name, which is also its payload namespace for our own nodes. */
     readonly node: string,
     private readonly codec: PepCodec<T, TWrite>,
     /** Applied to every publish, so a node cannot be created two ways. */

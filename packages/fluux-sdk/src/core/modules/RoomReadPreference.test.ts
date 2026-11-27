@@ -1,34 +1,40 @@
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { webcrypto } from 'node:crypto'
 import { client, xml, type Element } from '@xmpp/client'
 import { createPresenceReader } from '../presenceReader'
 import type { ModuleDependencies } from './BaseModule'
-import { RoomReadPreference, ROOM_READ_PREFERENCE_NODE } from './RoomReadPreference'
+import { RoomReadPreference, ROOM_READ_PREFERENCE_NS } from './RoomReadPreference'
 import fixture from './fixtures/roomReadMarkers.json'
+import replayFixture from './fixtures/roomReadReplay.json'
 
 // Intent: the approved shared-room-switch plan requires independent private
 // items, confirmed saves, no On replay, and rejection of stale session results.
 const PUBSUB = 'http://jabber.org/protocol/pubsub'
 const OWNER = `${PUBSUB}#owner`
 const DATA = 'jabber:x:data'
+const NODE = 'urn:fluux:room-preferences:0:4df6fef4791e67be3d4ad3d02c24ef8556a642abf3af5897371049099d619ebc'
+const OTHER_NODE = 'urn:fluux:room-preferences:0:8265bbef7b46a210dadda940b749115871def8e3a929e4f809c3725d915f7aef'
 const room = fixture.room
+beforeAll(() => { vi.stubGlobal('crypto', webcrypto) })
+afterAll(() => { vi.unstubAllGlobals() })
 const id = JSON.stringify([room, 'read-position'])
 const field = (name: string, value: string) => xml('field', { var: name }, xml('value', {}, value))
 const item = (value: string, itemRoom = room) => xml('item', { id: JSON.stringify([itemRoom, 'read-position']) },
-  xml('setting', { xmlns: ROOM_READ_PREFERENCE_NODE, room: itemRoom, key: 'read-position', value }))
+  xml('setting', { xmlns: ROOM_READ_PREFERENCE_NS, room: itemRoom, key: 'read-position', value }))
 const result = (iq: Element, child: Element) => xml('iq', { type: 'result', id: iq.attrs.id }, child)
-function configuration(iq: Element, options: Record<string, string> = {}) {
-  return result(iq, xml('pubsub', { xmlns: OWNER }, xml('configure', { node: ROOM_READ_PREFERENCE_NODE },
+function configuration(iq: Element, options: Record<string, string> = {}, node = NODE) {
+  return result(iq, xml('pubsub', { xmlns: OWNER }, xml('configure', { node },
     xml('x', { xmlns: DATA, type: 'form' }, ...Object.entries({
       FORM_TYPE: `${PUBSUB}#node_config`, 'pubsub#persist_items': '1',
-      'pubsub#access_model': 'whitelist', 'pubsub#publish_model': 'publishers', 'pubsub#max_items': '1000',
+      'pubsub#access_model': 'whitelist', 'pubsub#publish_model': 'publishers', 'pubsub#max_items': '1',
       'pubsub#send_last_published_item': 'never', 'pubsub#deliver_payloads': 'true', ...options,
     }).map(([key, value]) => field(key, value))))))
 }
-const creation = () => xml('pubsub', { xmlns: PUBSUB }, xml('create', { node: 'urn:fluux:room-preferences:0' }),
+const creation = (node = NODE) => xml('pubsub', { xmlns: PUBSUB }, xml('create', { node }),
   xml('configure', {}, xml('x', { xmlns: DATA, type: 'submit' },
     ...Object.entries({
       FORM_TYPE: `${PUBSUB}#node_config`, 'pubsub#persist_items': 'true', 'pubsub#access_model': 'whitelist',
-      'pubsub#publish_model': 'publishers', 'pubsub#max_items': 'max',
+      'pubsub#publish_model': 'publishers', 'pubsub#max_items': '1',
       'pubsub#send_last_published_item': 'never', 'pubsub#deliver_payloads': 'true',
     }).map(([key, value]) => field(key, value)))))
 
@@ -46,15 +52,15 @@ function createFixture(options: Record<string, string> = {}) {
     if (iq.getChild('pubsub', OWNER)) return configuration(iq, options)
     const publish = pubsub?.getChild('publish', PUBSUB)
     if (publish) {
-      enabled = publish.getChild('item', PUBSUB)!.getChild('setting', ROOM_READ_PREFERENCE_NODE)!.attrs.value === 'on'
+      enabled = publish.getChild('item', PUBSUB)!.getChild('setting', ROOM_READ_PREFERENCE_NS)!.attrs.value === 'on'
       return xml('iq', { type: 'result' })
     }
     return items(iq, ...(enabled === undefined ? [] : [item(enabled ? 'on' : 'off')]))
   }
 }
 
-function ownerAffiliations(iq: Element) {
-  return result(iq, xml('pubsub', { xmlns: OWNER }, xml('affiliations', { node: ROOM_READ_PREFERENCE_NODE },
+function ownerAffiliations(iq: Element, node = NODE) {
+  return result(iq, xml('pubsub', { xmlns: OWNER }, xml('affiliations', { node },
     xml('affiliation', { jid: 'alice@localhost', affiliation: 'owner' }))))
 }
 function setup(respond: (iq: Element) => Promise<Element> | Element,
@@ -73,17 +79,51 @@ function setup(respond: (iq: Element) => Promise<Element> | Element,
   }
 }
 function items(iq: Element, ...entries: Element[]) {
-  return result(iq, xml('pubsub', { xmlns: PUBSUB }, xml('items', { node: ROOM_READ_PREFERENCE_NODE }, ...entries)))
+  return itemsForNode(iq, NODE, ...entries)
+}
+function itemsForNode(iq: Element, node: string, ...entries: Element[]) {
+  return result(iq, xml('pubsub', { xmlns: PUBSUB }, xml('items', { node }, ...entries)))
+}
+
+function isolatedStorageFixture(refuseOtherCreation = false) {
+  const nodes = new Set<string>()
+  const retained = new Map<string, Element>()
+  const respond = (iq: Element): Element => {
+    const pubsub = iq.getChild('pubsub')!
+    const command = pubsub.children.find((child): child is Element => typeof child !== 'string')!
+    const node = command.attrs.node
+    if (command.is('create', PUBSUB)) {
+      if ((node !== NODE && node !== OTHER_NODE) || pubsub.toString() !== creation(node).toString())
+        throw Object.assign(new Error('Invalid room-node creation'), { condition: 'bad-request' })
+      if (refuseOtherCreation && node === OTHER_NODE)
+        throw Object.assign(new Error('Creation refused'), { condition: 'resource-constraint' })
+      nodes.add(node)
+      return xml('iq', { type: 'result' })
+    }
+    if (!nodes.has(node)) throw Object.assign(new Error('Absent'), { condition: 'item-not-found' })
+    if (command.is('configure', OWNER)) return configuration(iq, {}, node)
+    if (command.is('affiliations', OWNER)) return ownerAffiliations(iq, node)
+    if (command.is('publish', PUBSUB)) {
+      retained.set(node, command.getChild('item', PUBSUB)!)
+      return xml('iq', { type: 'result' })
+    }
+    if (command.is('items', PUBSUB)) {
+      const entry = retained.get(node)
+      return itemsForNode(iq, node, ...(entry && entry.attrs.id === command.getChild('item', PUBSUB)?.attrs.id ? [entry] : []))
+    }
+    throw Object.assign(new Error('Unsupported request'), { condition: 'feature-not-implemented' })
+  }
+  return { respond, nodes }
 }
 
 describe('RoomReadPreference', () => {
-  it('owns the wire contract: one room/key item, private persistent max-capacity publication, no position data', async () => {
+  it('owns the wire contract: one room/key item, private persistent per-room publication, no position data', async () => {
     const { preference, sent } = setup(iq => iq.attrs.type === 'set' ? xml('iq', { type: 'result' })
       : iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item('on')))
-    expect(await preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1000 })
+    expect(await preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
     const publish = sent.find(iq => iq.attrs.type === 'set')!.getChild('pubsub', PUBSUB)!
     const published = publish.getChild('publish')!
-    expect(published.attrs.node).toBe('urn:fluux:room-preferences:0')
+    expect(published.attrs.node).toBe(NODE)
     expect(published.getChildren('item').map(entry => entry.toString())).toEqual([
       xml('item', { id: JSON.stringify([room, 'read-position']) }, xml('setting', {
         xmlns: 'urn:fluux:room-preferences:0', room, key: 'read-position', value: 'on',
@@ -101,7 +141,7 @@ describe('RoomReadPreference', () => {
 
   it.each(['on', 'off'])('confirms the server value %s independently of any requested value', async value => {
     const { preference } = setup(iq => iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item(value)))
-    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: value === 'on', capacity: 1000 })
+    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: value === 'on', capacity: 1 })
   })
 
   const incompatibleConfigurations: Record<string, string>[] = [
@@ -139,7 +179,7 @@ describe('RoomReadPreference', () => {
 
   it.each([
     () => [], () => [item('true')], () => [item('on', 'another@conference.localhost')],
-    () => [xml('item', { id }, xml('setting', { xmlns: ROOM_READ_PREFERENCE_NODE, room, key: 'notification', value: 'on' }))],
+    () => [xml('item', { id }, xml('setting', { xmlns: ROOM_READ_PREFERENCE_NS, room, key: 'notification', value: 'on' }))],
     () => [xml('item', { id: 'wrong-key' }, item('on').getChild('setting')!)],
     () => [xml('item', { id }, xml('setting', { xmlns: 'urn:fluux:room-preferences:1', room, key: 'read-position', value: 'on' }))],
   ])('never trusts missing, malformed or unrelated settings', async entries => {
@@ -153,7 +193,7 @@ describe('RoomReadPreference', () => {
       if (iq.attrs.type === 'set') throw new Error('Connection lost after write')
       return iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item('on'))
     })
-    expect(await preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1000 })
+    expect(await preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
     expect(sent.map(iq => iq.attrs.type)).toEqual(['get', 'get', 'set', 'get', 'get', 'get'])
   })
 
@@ -162,7 +202,7 @@ describe('RoomReadPreference', () => {
       if (iq.attrs.type === 'set') throw Object.assign(new Error('Forbidden'), { condition: 'forbidden' })
       return iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item('on'))
     })
-    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1000 })
+    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
     expect(sent.filter(iq => iq.attrs.type === 'set')).toHaveLength(1)
   })
 
@@ -191,7 +231,7 @@ describe('RoomReadPreference', () => {
   it.each(['read', 'write'] as const)('verifies owner-only affiliations before %s', async operation => {
     const { preference, sent } = setup(iq => iq.getChild('pubsub', OWNER) ? configuration(iq)
       : iq.attrs.type === 'set' ? xml('iq', { type: 'result' }) : items(iq, item('on')), iq => result(iq,
-      xml('pubsub', { xmlns: OWNER }, xml('affiliations', { node: ROOM_READ_PREFERENCE_NODE },
+      xml('pubsub', { xmlns: OWNER }, xml('affiliations', { node: NODE },
         xml('affiliation', { jid: 'alice@localhost', affiliation: 'owner' }),
         xml('affiliation', { jid: 'bob@localhost', affiliation: 'member' })))))
     expect(await (operation === 'read' ? preference.read(room, () => true) : preference.write(room, true, () => true)))
@@ -204,7 +244,7 @@ describe('RoomReadPreference', () => {
       : iq.attrs.type === 'set' ? xml('iq', { type: 'result' }) : items(iq, item('on')), iq => {
       if (failure === 'unreadable') throw Object.assign(new Error('Denied'), { condition: 'forbidden' })
       return result(iq, xml('pubsub', { xmlns: OWNER }, xml('affiliations', {
-        node: failure === 'wrong-node' ? 'urn:fluux:another-node:0' : ROOM_READ_PREFERENCE_NODE,
+        node: failure === 'wrong-node' ? 'urn:fluux:another-node:0' : NODE,
       }, ...(failure === 'missing' ? [] : [xml('affiliation', {
         jid: failure === 'foreign-owner' ? 'bob@localhost' : 'alice@localhost', affiliation: 'owner',
       })]))))
@@ -224,10 +264,63 @@ describe('RoomReadPreference', () => {
       }
       return iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, ...stored.values())
     })
-    expect(await preference.write(room.toUpperCase(), true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1000 })
-    expect(await preference.write(room.replace('localhost', 'LOCALHOST.'), false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1000 })
-    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1000 })
+    expect(await preference.write(room.toUpperCase(), true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await preference.write(room.replace('localhost', 'LOCALHOST.'), false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
+    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
     expect([...stored.keys()]).toEqual([JSON.stringify([room, 'read-position'])])
+  })
+
+  it('preserves different rooms when resources save concurrently at a one-item node limit', async () => {
+    const server = isolatedStorageFixture()
+    const first = setup(server.respond, server.respond)
+    const second = setup(server.respond, server.respond)
+    second.setJid('alice@localhost/second')
+    expect(await first.preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await Promise.all([
+      second.preference.write(replayFixture.room, true, () => true),
+      first.preference.write(room, false, () => true),
+    ])).toEqual([
+      { status: 'confirmed', enabled: true, capacity: 1 },
+      { status: 'confirmed', enabled: false, capacity: 1 },
+    ])
+    expect(await second.preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
+    expect(await first.preference.read(replayFixture.room, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect([...server.nodes].sort()).toEqual([NODE, OTHER_NODE].sort())
+  })
+
+  it('leaves earlier room choices readable and replaceable when another room cannot create its node', async () => {
+    const server = isolatedStorageFixture(true)
+    const first = setup(server.respond, server.respond)
+    const second = setup(server.respond, server.respond)
+    second.setJid('alice@localhost/second')
+    expect(await first.preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await second.preference.write(replayFixture.room, true, () => true)).toEqual({ status: 'unavailable' })
+    expect(second.sent.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB))).toEqual([])
+    expect(await first.preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await first.preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
+    expect([...server.nodes]).toEqual([NODE])
+  })
+
+  it('does not request storage when the room-node identity cannot be computed', async () => {
+    const provider = globalThis.crypto
+    vi.stubGlobal('crypto', undefined)
+    try {
+      const { preference, sent } = setup(iq => iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item('on')))
+      expect(await preference.read(room, () => true)).toEqual({ status: 'unavailable' })
+      expect(await preference.write(room, true, () => true)).toEqual({ status: 'unavailable' })
+      expect(sent).toEqual([])
+    } finally { vi.stubGlobal('crypto', provider) }
+  })
+
+  it.each(['account', 'caller guard', 'connection'])('does not start storage requests after its %s expires during room-node hashing', async boundary => {
+    const { preference, sent, setJid, replaceConnection } = setup(iq => configuration(iq))
+    let current = true
+    const pending = preference.read(room, () => current)
+    if (boundary === 'account') setJid('bob@localhost/second')
+    else if (boundary === 'connection') replaceConnection()
+    else current = false
+    expect(await pending).toEqual({ status: 'unavailable' })
+    expect(sent).toEqual([])
   })
 
   const ambiguousReplies: { name: string; reply: (iq: Element) => Element }[] = [
@@ -235,11 +328,11 @@ describe('RoomReadPreference', () => {
     { name: 'valid On plus malformed item', reply: iq => items(iq, item('on'), xml('item', { id: 'broken' })) },
     { name: 'duplicate valid item', reply: iq => items(iq, item('on'), item('on')) },
     { name: 'two item lists', reply: iq => result(iq, xml('pubsub', { xmlns: PUBSUB },
-      xml('items', { node: ROOM_READ_PREFERENCE_NODE }, item('on')), xml('items', { node: ROOM_READ_PREFERENCE_NODE }))) },
+      xml('items', { node: NODE }, item('on')), xml('items', { node: NODE }))) },
     { name: 'two pubsub results', reply: () => xml('iq', { type: 'result' },
-      xml('pubsub', { xmlns: PUBSUB }, xml('items', { node: ROOM_READ_PREFERENCE_NODE }, item('on'))), xml('pubsub', { xmlns: PUBSUB })) },
+      xml('pubsub', { xmlns: PUBSUB }, xml('items', { node: NODE }, item('on'))), xml('pubsub', { xmlns: PUBSUB })) },
     { name: 'nested metadata', reply: iq => items(iq, xml('item', { id }, xml('setting', {
-      xmlns: ROOM_READ_PREFERENCE_NODE, room, key: 'read-position', value: 'on',
+      xmlns: ROOM_READ_PREFERENCE_NS, room, key: 'read-position', value: 'on',
     }, xml('displayed', { xmlns: 'urn:xmpp:chat-markers:0', id: fixture.marker.match(/<displayed[^>]* id="([^"]+)"/)![1] })))) },
   ]
   for (const operation of ['read', 'write'] as const) it.each(ambiguousReplies)(`rejects $name during ${operation}`, async ({ reply }) => {
@@ -249,9 +342,9 @@ describe('RoomReadPreference', () => {
       .toEqual({ status: 'unavailable' })
   })
 
-  it('sets the item limit only on explicit empty-node creation and checks access before its first preference', async () => {
+  it('sets the single-item limit only on explicit room-node creation and checks access before its first preference', async () => {
     const { preference, sent } = setup(createFixture())
-    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1000 })
+    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
     const request = sent.find(iq => iq.getChild('pubsub', PUBSUB)?.getChild('create'))!
     expect(request.getChild('pubsub', PUBSUB)!.toString()).toBe(creation().toString())
     const types = sent.map(iq => iq.getChild('pubsub', PUBSUB)?.getChild('create') ? 'create'
@@ -310,12 +403,12 @@ describe('RoomReadPreference', () => {
           if (configured !== undefined && entry.getChildText('value') !== configured)
             throw Object.assign(new Error('Conflicting precondition'), { condition: 'conflict' })
         }
-        enabled = publish.getChild('item', PUBSUB)!.getChild('setting', ROOM_READ_PREFERENCE_NODE)!.attrs.value === 'on'
+        enabled = publish.getChild('item', PUBSUB)!.getChild('setting', ROOM_READ_PREFERENCE_NS)!.attrs.value === 'on'
         return xml('iq', { type: 'result' })
       }
       return items(iq, item(enabled ? 'on' : 'off'))
     })
-    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1000 })
+    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
     expect(enabled).toBe(false)
   })
 
