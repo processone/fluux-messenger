@@ -1,4 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import 'fake-indexeddb/auto'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, webcrypto } from 'node:crypto'
 import { client, xml, type Element } from '@xmpp/client'
 import type { ModuleDependencies } from './BaseModule'
@@ -6,6 +7,7 @@ import { createPresenceReader } from '../presenceReader'
 import { RoomReadConsentController } from './RoomReadConsentController'
 import { RoomReadPreference, ROOM_READ_PREFERENCE_NS } from './RoomReadPreference'
 import fixture from './fixtures/roomReadMarkers.json'
+import replayFixture from './fixtures/roomReadReplay.json'
 
 // Intent: the shared-room consent contract requires confirmed grants, durable
 // failed-Off suppression, no On replay, and isolation from expired operations.
@@ -24,13 +26,14 @@ function gate() {
   releaseGates.push(() => release())
   return { held, reading: new Promise<void>(resolve => { reached = resolve }), release: () => release(), reached: () => reached() }
 }
-function harness(retire: (account: string) => Promise<boolean> = async () => true) {
+function harness(retire: (account: string, isCurrent: () => boolean) => Promise<boolean> = async () => true) {
   let jid: string | null = 'alice@localhost/first'
   let connection: ReturnType<ModuleDependencies['getXmpp']> = null
   let entry: Element | undefined
   let held: ReturnType<typeof gate> | undefined
   let heldPublish: ReturnType<typeof gate> | undefined
   let writes: 'accept' | 'refuse' | 'lose-accepted' = 'accept'
+  let reads: 'accept' | 'refuse' | 'absent' = 'accept'
   const sent: Element[] = []
   const deps: ModuleDependencies = {
     stores: null, presence: createPresenceReader(), getCurrentJid: () => jid, getXmpp: () => connection,
@@ -55,8 +58,10 @@ function harness(retire: (account: string) => Promise<boolean> = async () => tru
         return result()
       }
       if (command.is('items', PUBSUB)) {
+        if (reads === 'absent') entry = undefined
         const response = result(xml('pubsub', { xmlns: PUBSUB }, xml('items', { node: NODE }, ...(entry ? [entry] : []))))
         if (held) { const pending = held; held = undefined; pending.reached(); await pending.held }
+        if (reads === 'refuse') throw Object.assign(new Error('Read lost'), { condition: 'service-unavailable' })
         return response
       }
       throw Object.assign(new Error('Unsupported request'), { condition: 'feature-not-implemented' })
@@ -68,13 +73,14 @@ function harness(retire: (account: string) => Promise<boolean> = async () => tru
     seed: (value?: string) => { entry = value === undefined ? undefined : xml('item', { id: JSON.stringify([room, 'read-position']) },
       xml('setting', { xmlns: NS, room, key: 'read-position', value })) },
     writes: (value: typeof writes) => { writes = value },
+    reads: (value: typeof reads) => { reads = value },
     holdRead: () => { held = gate(); return held },
     holdPublishReply: () => { heldPublish = gate(); return heldPublish },
     setJid: (value: string | null) => { jid = value },
     replaceConnection: () => { connection = client({ service: 'ws://127.0.0.1:5287/ws', domain: 'localhost', username: 'alice' }) },
     reopen: () => { const next = new RoomReadConsentController(deps, retire); controllers.push(next); return next },
-    peer: () => {
-      const next = new RoomReadConsentController({ ...deps, getCurrentJid: () => 'alice@localhost/second' }, retire)
+    peer: (peerRetire = retire) => {
+      const next = new RoomReadConsentController({ ...deps, getCurrentJid: () => 'alice@localhost/second' }, peerRetire)
       controllers.push(next); return next
     },
     publications: () => sent.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)),
@@ -82,15 +88,33 @@ function harness(retire: (account: string) => Promise<boolean> = async () => tru
   }
 }
 
+function observeConsentTransactions(observer: (db: IDBDatabase, transaction: IDBTransaction, mode?: IDBTransactionMode) => void) {
+  const create = IDBDatabase.prototype.transaction
+  return vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
+    const transaction = create.apply(this, args)
+    observer(this, transaction, args[1])
+    return transaction
+  })
+}
+function failStorage(method: 'setItem' | 'removeItem') {
+  const storage = localStorage
+  const fail = () => { throw new Error('Storage refused') }
+  const guarded: Storage = {
+    get length() { return storage.length }, key: storage.key.bind(storage), clear: storage.clear.bind(storage),
+    getItem: storage.getItem.bind(storage),
+    setItem: method === 'setItem' ? fail : storage.setItem.bind(storage),
+    removeItem: method === 'removeItem' ? fail : storage.removeItem.bind(storage),
+  }
+  vi.stubGlobal('localStorage', guarded)
+}
 const active: ReturnType<typeof harness>[] = []
-function setup(retire?: (account: string) => Promise<boolean>) { const result = harness(retire); active.push(result); return result }
-beforeAll(() => { vi.stubGlobal('crypto', webcrypto) })
-afterAll(() => { vi.unstubAllGlobals() })
-beforeEach(() => { localStorage.clear() })
+function setup(retire?: (account: string, isCurrent: () => boolean) => Promise<boolean>) { const result = harness(retire); active.push(result); return result }
+beforeEach(() => { vi.stubGlobal('crypto', webcrypto); localStorage.clear() })
 afterEach(() => {
   active.splice(0).forEach(value => value.dispose())
   releaseGates.splice(0).forEach(release => release())
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('RoomReadConsentController', () => {
@@ -122,18 +146,18 @@ describe('RoomReadConsentController', () => {
     const h = setup(); h.seed('on'); await h.controller.refresh(room); h.writes('refuse')
     const saving = h.controller.setRoomEnabled(room, false)
     expect(h.controller.state(room)).toMatchObject({ enabled: false, saving: true })
-    expect(localStorage.getItem(key)).toBe('off')
     expect(await saving).toBe(false)
+    expect(localStorage.getItem(key) ?? '').toMatch(/^p:/)
     expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'on', suppressionSaved: true, error: 'remote' })
     const reopened = h.reopen()
     expect(reopened.state(room)).toMatchObject({ enabled: false, error: 'remote' })
     expect(await reopened.refresh(room)).toBe(false)
-    expect(localStorage.getItem(key)).toBe('off')
+    expect(localStorage.getItem(key) ?? '').toMatch(/^p:/)
     expect(h.publications()).toHaveLength(1)
   })
   it('reports unsaved suppression and keeps memory Off when local saving also fails', async () => {
     const h = setup(); h.seed('on'); await h.controller.refresh(room); h.writes('refuse')
-    vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('Storage full') })
+    failStorage('setItem')
     expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
     expect(h.controller.state(room)).toMatchObject({ enabled: false, suppressionSaved: false, error: 'local' })
     expect(await h.controller.refresh(room)).toBe(false)
@@ -183,22 +207,40 @@ describe('RoomReadConsentController', () => {
     expect(h.publications()).toHaveLength(1)
     expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'off', legacyRetired: false, error: 'upgrade' })
   })
-  it.each([false, true])('converges on the later accepted opposite choice after its own %s write was accepted', async first => {
+  it.each(([false, true] as const).flatMap(first =>
+    (['peer completes first', 'own completes first', 'own read held'] as const).map(order => [first, order] as const)))('converges on the later accepted opposite choice with own %s and %s', async (first, order) => {
     const h = setup(); h.seed(first ? 'off' : 'on')
+    const firstReply = h.holdPublishReply()
+    const firstSaving = h.controller.setRoomEnabled(room, first)
+    await firstReply.reading
     const peer = h.peer()
-    const held = h.holdPublishReply()
-    const saving = h.controller.setRoomEnabled(room, first)
-    await held.reading
-    expect(await peer.setRoomEnabled(room, !first)).toBe(true)
-    held.release()
-    const saved = await saving
+    if (order === 'peer completes first') {
+      expect(await peer.setRoomEnabled(room, !first)).toBe(true)
+      firstReply.release()
+    } else {
+      const secondReply = h.holdPublishReply()
+      const secondSaving = peer.setRoomEnabled(room, !first)
+      await secondReply.reading
+      const peerDenial = localStorage.getItem(key)
+      const firstRead = order === 'own read held' ? h.holdRead() : undefined
+      firstReply.release()
+      if (firstRead) await firstRead.reading
+      else {
+        expect(await firstSaving).toBe(true)
+        if (first) expect(localStorage.getItem(key)).toBe(peerDenial)
+      }
+      secondReply.release()
+      expect(await secondSaving).toBe(true)
+      firstRead?.release()
+    }
+    expect(await firstSaving).toBe(true)
     expect(h.controller.isEnabledFor(room)).toBe(!first)
     expect(peer.isEnabledFor(room)).toBe(!first)
-    expect(saved).toBe(true)
-    expect(h.publications().map(iq => iq.getChild('pubsub', PUBSUB)!.getChild('publish', PUBSUB)!
-      .getChild('item', PUBSUB)!.getChild('setting', NS)!.attrs.value)).toEqual([first ? 'on' : 'off', first ? 'off' : 'on'])
+    expect(h.controller.state(room).error).toBeUndefined()
+    expect(peer.state(room).error).toBeUndefined()
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(h.publications()).toHaveLength(2)
   })
-
   it('does not restore a held On response after a newer explicit Off', async () => {
     const h = setup(); h.seed('on'); const held = h.holdRead()
     const pending = h.controller.refresh(room); await held.reading
@@ -243,4 +285,225 @@ describe('RoomReadConsentController', () => {
     expect(h.sent).toEqual([])
     expect(h.controller.state(room)).toBe(h.controller.state(room))
   })
+
+  it('emits only the final failed-save state when a local cleanup fails after server On', async () => {
+    const h = setup(); h.seed('on'); h.writes('refuse')
+    const observed: { enabled: boolean; saving: boolean; error: string | undefined }[] = []
+    h.controller.subscribe(() => {
+      const state = h.controller.state(room)
+      observed.push({ enabled: state.enabled, saving: state.saving, error: state.error })
+    })
+    failStorage('removeItem')
+    expect(await h.controller.setRoomEnabled(room, true)).toBe(false)
+    expect(observed).toEqual([
+      { enabled: false, saving: true, error: undefined },
+      { enabled: false, saving: false, error: 'local' },
+    ])
+  })
+  it('retains an accepted Off receipt before readback and resolves later confirmed On after reopen', async () => {
+    const h = setup(); h.seed('on'); const held = h.holdRead()
+    const saving = h.controller.setRoomEnabled(room, false)
+    await held.reading
+    expect(localStorage.getItem(key) ?? '').toMatch(/^a:/)
+    h.reads('refuse'); held.release()
+    expect(await saving).toBe(false)
+    expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'unknown', error: 'remote' })
+    expect(localStorage.getItem(key) ?? '').toMatch(/^a:/)
+    h.controller.dispose()
+    h.reads('accept'); h.seed('on')
+    const reopened = h.reopen()
+    expect(await reopened.refresh(room)).toBe(true)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(h.publications()).toHaveLength(1)
+  })
+  it('does not report acknowledged On settled when its item is missing', async () => {
+    const h = setup(); h.seed('off'); h.reads('absent')
+    expect(await h.controller.setRoomEnabled(room, true)).toBe(false)
+    expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'off', error: 'remote' })
+    expect(h.publications()).toHaveLength(1)
+  })
+  it.each(['other room', 'other account'] as const)('keeps a pending Off alive across a storage event for %s', async affected => {
+    const retirement = gate()
+    const h = setup(async () => { retirement.reached(); await retirement.held; return true }); h.seed('on')
+    const saving = h.controller.setRoomEnabled(room, false)
+    await retirement.reading
+    const otherKey = 'fluux-room-read-suppression:' + JSON.stringify(affected === 'other room'
+      ? ['alice@localhost', replayFixture.room] : ['bob@localhost', room])
+    localStorage.setItem(otherKey, 'off')
+    window.dispatchEvent(new StorageEvent('storage', { key: otherKey, newValue: 'off' }))
+    expect(h.controller.state(room).saving).toBe(true)
+    retirement.release()
+    expect(await saving).toBe(true)
+    expect(h.publications()).toHaveLength(1)
+  })
+  it('preserves an explicit Off across same-room storage events without removing a newer denial', async () => {
+    const firstRetirement = gate(), secondRetirement = gate()
+    const h = setup(async () => { firstRetirement.reached(); await firstRetirement.held; return true }); h.seed('on')
+    const first = h.controller.setRoomEnabled(room, false)
+    await firstRetirement.reading
+    const peer = h.peer(async () => { secondRetirement.reached(); await secondRetirement.held; return true })
+    const second = peer.setRoomEnabled(room, false)
+    await secondRetirement.reading
+    const newer = localStorage.getItem(key)
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: newer }))
+    expect(h.controller.state(room).saving).toBe(true)
+    firstRetirement.release(); await first
+    expect(h.publications()).toHaveLength(1)
+    expect(localStorage.getItem(key)).toBe(newer)
+    secondRetirement.release()
+    expect(await second).toBe(true)
+    expect(h.publications()).toHaveLength(2)
+  })
+  it('does not remove a newer denial using a held older Off read', async () => {
+    const h = setup(); h.seed('off'); const held = h.holdRead()
+    const reading = h.controller.refresh(room)
+    await held.reading
+    const retirement = gate()
+    const peer = h.peer(async () => { retirement.reached(); await retirement.held; return true })
+    const saving = peer.setRoomEnabled(room, false)
+    await retirement.reading
+    const newer = localStorage.getItem(key)
+    held.release()
+    expect(await reading).toBe(false)
+    expect(localStorage.getItem(key)).toBe(newer)
+    retirement.release(); expect(await saving).toBe(true)
+  })
+  it.each((['refresh', 'On', 'Off'] as const).flatMap(operation =>
+    (['account', 'connection', 'lifecycle', 'dispose'] as const).map(boundary => [operation, boundary] as const)))('does not start deferred retirement for %s after %s expiry', async (operation, boundary) => {
+    let invoked = 0
+    const h = setup(async () => { invoked++; return true }); h.seed('on')
+    const reading = operation === 'refresh' ? h.controller.refresh(room) : h.controller.setRoomEnabled(room, operation === 'On')
+    if (boundary === 'account') h.setJid('bob@localhost/second')
+    else if (boundary === 'connection') h.replaceConnection()
+    else if (boundary === 'dispose') h.controller.dispose()
+    else h.controller.invalidate()
+    expect(await reading).toBe(false)
+    expect(invoked).toBe(0)
+    expect(h.sent).toEqual([])
+  })
+  it('passes a live retirement guard through a delayed local mutation', async () => {
+    const retirement = gate()
+    let guard: (() => boolean) | undefined
+    const h = setup(async (account, current) => {
+      guard = current; retirement.reached(); await retirement.held
+      if (current?.()) localStorage.setItem('retired-account', account)
+      return current?.() ?? false
+    }); h.seed('on')
+    const reading = h.controller.refresh(room)
+    await retirement.reading
+    expect(guard).toBeTypeOf('function')
+    h.controller.invalidate()
+    expect(guard?.()).toBe(false)
+    retirement.release()
+    expect(await reading).toBe(false)
+    expect(localStorage.getItem('retired-account')).toBeNull()
+  })
+
+
+  it('resolves accepted Off after another accepted Off replaced its durable receipt', async () => {
+    const h = setup(); h.seed('on'); h.reads('refuse')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    const firstReceipt = localStorage.getItem(key)
+    const peer = h.peer()
+    expect(await peer.setRoomEnabled(room, false)).toBe(false)
+    expect(localStorage.getItem(key)).not.toBe(firstReceipt)
+    expect(localStorage.getItem(key) ?? '').toMatch(/^a:/)
+    h.reads('accept'); h.seed('on')
+    expect(await h.controller.refresh(room)).toBe(true)
+    expect(localStorage.getItem(key)).toBeNull()
+  })
+  it('orders controller denial writes behind the existing consent transaction', async () => {
+    const opens = vi.spyOn(indexedDB, 'open')
+    const h = setup(); h.seed('on')
+    expect(await h.controller.setRoomEnabled(room, true)).toBe(true)
+    const name = opens.mock.calls[0]?.[0]
+    expect(name).toBeTypeOf('string')
+    if (typeof name !== 'string') throw new Error('Expected the existing coordinator database')
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(name)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    const transaction = db.transaction(db.objectStoreNames[0], 'readwrite')
+    const store = transaction.objectStore(db.objectStoreNames[0])
+    let release = false
+    const started = gate()
+    const done = new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve()
+      transaction.onabort = () => reject(transaction.error)
+    })
+    const hold = () => { store.get('turn').onsuccess = () => { started.reached(); if (!release) hold() } }
+    hold(); await started.reading
+    let queued!: () => void
+    const waiting = new Promise<void>(resolve => { queued = resolve })
+    const spy = observeConsentTransactions((db, _transaction, mode) => {
+      if (db.name === name && mode === 'readwrite') queued()
+    })
+    try {
+      const publication = h.holdPublishReply()
+      const saving = h.controller.setRoomEnabled(room, false)
+      expect(await Promise.race([waiting.then(() => 'queued'), publication.reading.then(() => 'published')])).toBe('queued')
+      expect(h.controller.isEnabledFor(room)).toBe(false)
+      expect(localStorage.getItem(key)).toBeNull()
+      release = true; await done
+      await publication.reading
+      expect(localStorage.getItem(key) ?? '').toMatch(/^p:/)
+      publication.release()
+      expect(await saving).toBe(true)
+    } finally { release = true; await done; spy.mockRestore(); db.close() }
+  })
+
+
+  it.each(([false, true] as const).flatMap(first =>
+    (['storage', 'refresh'] as const).map(channel => [first, channel] as const)))('settles a pending %s save after %s notices', async (first, channel) => {
+    const h = setup(); h.seed(first ? 'off' : 'on'); const held = h.holdRead()
+    const notify = async () => {
+      if (channel === 'storage') window.dispatchEvent(new StorageEvent('storage', { key, newValue: localStorage.getItem(key) }))
+      else expect(await h.controller.refresh(room)).toBe(false)
+    }
+    const saving = h.controller.setRoomEnabled(room, first)
+    await held.reading
+    if (first) {
+      const retirement = gate()
+      const peer = h.peer(async () => { retirement.reached(); await retirement.held; return true })
+      const changing = peer.setRoomEnabled(room, false)
+      await retirement.reading
+      await notify()
+      expect(h.controller.state(room).saving).toBe(true)
+      retirement.release(); expect(await changing).toBe(true)
+    } else expect(await h.peer().setRoomEnabled(room, true)).toBe(true)
+    await notify()
+    expect(h.controller.state(room).saving).toBe(true)
+    const fresh = h.holdRead()
+    held.release()
+    expect(await Promise.race([fresh.reading.then(() => 'fresh'), saving.then(() => 'settled')])).toBe('fresh')
+    expect(h.controller.state(room)).toMatchObject({ enabled: false, saving: true })
+    fresh.release()
+    expect(await saving).toBe(true)
+    expect(h.controller.isEnabledFor(room)).toBe(!first)
+    expect(h.controller.state(room).error).toBeUndefined()
+    expect(h.publications()).toHaveLength(2)
+  })
+
+
+  it('waits for a new reading when a matching notice arrives at consent commit', async () => {
+    const h = setup(); h.seed('off'); const held = h.holdRead()
+    const saving = h.controller.setRoomEnabled(room, true)
+    await held.reading
+    let noticed = false
+    observeConsentTransactions((_db, transaction) => {
+      if (noticed) return
+      noticed = true
+      transaction.addEventListener('complete', () => window.dispatchEvent(new StorageEvent('storage', { key, newValue: null })), { once: true })
+    })
+    const fresh = h.holdRead()
+    held.release()
+    expect(await Promise.race([fresh.reading.then(() => 'fresh'), saving.then(() => 'settled')])).toBe('fresh')
+    expect(h.controller.state(room)).toMatchObject({ enabled: false, saving: true })
+    fresh.release()
+    expect(await saving).toBe(true)
+    expect(h.controller.isEnabledFor(room)).toBe(true)
+    expect(h.publications()).toHaveLength(1)
+  })
+
 })

@@ -114,7 +114,7 @@ export class RoomReadPreference {
 
   // An accepted Off can already have been superseded by another resource.
   // Keep its receipt so the caller does not mistake that later On for a failed Off.
-  async writeWithReceipt(address: string, enabled: boolean, isCurrent: () => boolean): Promise<RoomReadPreferenceWriteReceipt> {
+  async writeWithReceipt(address: string, enabled: boolean, isCurrent: () => boolean, onAccepted?: () => Promise<void>): Promise<RoomReadPreferenceWriteReceipt> {
     let accepted = false
     const finish = (result: RoomReadPreferenceResult): RoomReadPreferenceWriteReceipt => ({ result, accepted })
     const room = canonicalRoomPreferenceJid(address)
@@ -137,6 +137,8 @@ export class RoomReadPreference {
       // A timeout can follow an accepted write. Resolve by reading, never by
       // replaying On; the server's latest accepted explicit choice wins.
     }
+    if (!current()) return finish({ status: 'unavailable' })
+    if (accepted) await onAccepted?.()
     if (!current()) return finish({ status: 'unavailable' })
     return finish(await this.read(room, current))
   }
