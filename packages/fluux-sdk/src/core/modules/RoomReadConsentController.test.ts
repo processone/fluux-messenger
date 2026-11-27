@@ -1,6 +1,8 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, webcrypto } from 'node:crypto'
+import { locks, Worker } from 'node:worker_threads'
+import { once } from 'node:events'
 import { client, xml, type Element } from '@xmpp/client'
 import type { ModuleDependencies } from './BaseModule'
 import { createPresenceReader } from '../presenceReader'
@@ -96,7 +98,7 @@ function harness(retire: (account: string, isCurrent: () => boolean) => Promise<
       controllers.push(next); return next
     },
     publications: () => sent.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)),
-    dispose: () => controllers.forEach(value => value.dispose()),
+    dispose: () => Promise.all(controllers.map(value => value.dispose())),
   }
 }
 
@@ -121,10 +123,15 @@ function failStorage(method: 'setItem' | 'removeItem') {
 }
 const active: ReturnType<typeof harness>[] = []
 function setup(retire?: (account: string, isCurrent: () => boolean) => Promise<boolean>) { const result = harness(retire); active.push(result); return result }
-beforeEach(() => { vi.stubGlobal('crypto', webcrypto); localStorage.clear() })
-afterEach(() => {
-  active.splice(0).forEach(value => value.dispose())
+beforeEach(() => {
+  vi.stubGlobal('crypto', webcrypto)
+  vi.stubGlobal('navigator', Object.defineProperty(Object.create(navigator), 'locks', { value: locks }))
+  localStorage.clear()
+})
+afterEach(async () => {
+  const disposed = active.splice(0).map(value => value.dispose())
   releaseGates.splice(0).forEach(release => release())
+  await Promise.all(disposed)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
@@ -220,34 +227,24 @@ describe('RoomReadConsentController', () => {
     expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'off', legacyRetired: false, error: 'upgrade' })
   })
   it.each(([false, true] as const).flatMap(first =>
-    (['peer completes first', 'own completes first', 'own read held'] as const).map(order => [first, order] as const)))('converges on the later accepted opposite choice with own %s and %s', async (first, order) => {
+    (['publication', 'readback', 'settled'] as const).map(point => [first, point] as const)))('converges on the later accepted opposite choice with own %s and peer queued at %s', async (first, point) => {
     const h = setup(); h.seed(first ? 'off' : 'on')
     const firstReply = h.holdPublishReply()
     const firstSaving = h.controller.setRoomEnabled(room, first)
     await firstReply.reading
+    const firstRead = point === 'readback' ? h.holdRead() : undefined
+    if (firstRead) { firstReply.release(); await firstRead.reading }
+    if (point === 'settled') { firstReply.release(); expect(await firstSaving).toBe(true) }
+    const secondReply = h.holdPublishReply()
     const peer = h.peer()
-    if (order === 'peer completes first') {
-      expect(await peer.setRoomEnabled(room, !first)).toBe(true)
-      firstReply.release()
-    } else {
-      const secondReply = h.holdPublishReply()
-      const secondSaving = peer.setRoomEnabled(room, !first)
-      await secondReply.reading
-      const peerDenial = localStorage.getItem(key)
-      const firstRead = order === 'own read held' ? h.holdRead() : undefined
-      firstReply.release()
-      if (firstRead) await firstRead.reading
-      else {
-        expect(await firstSaving).toBe(true)
-        if (first) expect(localStorage.getItem(key)).toBe(peerDenial)
-      }
-      secondReply.release()
-      expect(await secondSaving).toBe(true)
-      firstRead?.release()
-    }
+    const secondSaving = peer.setRoomEnabled(room, !first)
+    if (point !== 'settled') expect((await locks.query()).pending.some(lock => lock.name === key)).toBe(true)
+    firstReply.release(); firstRead?.release()
     expect(await firstSaving).toBe(true)
-    expect(h.controller.isEnabledFor(room)).toBe(!first)
-    expect(peer.isEnabledFor(room)).toBe(!first)
+    await secondReply.reading
+    secondReply.release(); expect(await secondSaving).toBe(true)
+    expect(await h.controller.refresh(room)).toBe(!first)
+    expect(await peer.refresh(room)).toBe(!first)
     expect(h.controller.state(room).error).toBeUndefined()
     expect(peer.state(room).error).toBeUndefined()
     expect(localStorage.getItem(key)).toBeNull()
@@ -348,23 +345,30 @@ describe('RoomReadConsentController', () => {
     expect(await saving).toBe(true)
     expect(h.publications()).toHaveLength(1)
   })
-  it('preserves an explicit Off across same-room storage events without removing a newer denial', async () => {
+  it('preserves an explicit Off across same-room delayed storage events and queued Off', async () => {
     const firstRetirement = gate(), secondRetirement = gate()
     const h = setup(async () => { firstRetirement.reached(); await firstRetirement.held; return true }); h.seed('on')
+    h.writes('refuse')
+    const refusal = h.holdRefusal(), previous = h.peer(async () => true).setRoomEnabled(room, false)
+    await refusal.reading
+    const priorPending = localStorage.getItem(key)
+    refusal.release(); expect(await previous).toBe(false)
+    const priorSettled = localStorage.getItem(key)
+    h.writes('accept')
     const first = h.controller.setRoomEnabled(room, false)
     await firstRetirement.reading
     const peer = h.peer(async () => { secondRetirement.reached(); await secondRetirement.held; return true })
     const second = peer.setRoomEnabled(room, false)
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue: priorPending, newValue: priorSettled }))
+    expect(h.controller.state(room).saving).toBe(true)
+    firstRetirement.release(); expect(await first).toBe(true)
     await secondRetirement.reading
     const newer = localStorage.getItem(key)
-    window.dispatchEvent(new StorageEvent('storage', { key, newValue: newer }))
-    expect(h.controller.state(room).saving).toBe(true)
-    firstRetirement.release(); await first
-    expect(h.publications()).toHaveLength(1)
-    expect(localStorage.getItem(key)).toBe(newer)
+    expect(h.publications()).toHaveLength(2)
+    expect(newer).toMatch(/^p:/)
     secondRetirement.release()
     expect(await second).toBe(true)
-    expect(h.publications()).toHaveLength(2)
+    expect(h.publications()).toHaveLength(3)
   })
   it('does not remove a newer denial using a held older Off read', async () => {
     const h = setup(); h.seed('off'); const held = h.holdRead()
@@ -480,15 +484,7 @@ describe('RoomReadConsentController', () => {
     }
     const saving = h.controller.setRoomEnabled(room, first)
     await held.reading
-    if (first) {
-      const retirement = gate()
-      const peer = h.peer(async () => { retirement.reached(); await retirement.held; return true })
-      const changing = peer.setRoomEnabled(room, false)
-      await retirement.reading
-      await notify()
-      expect(h.controller.state(room).saving).toBe(true)
-      retirement.release(); expect(await changing).toBe(true)
-    } else expect(await h.peer().setRoomEnabled(room, true)).toBe(true)
+    h.seed(first ? 'off' : 'on')
     await notify()
     expect(h.controller.state(room).saving).toBe(true)
     const fresh = h.holdRead()
@@ -499,7 +495,7 @@ describe('RoomReadConsentController', () => {
     expect(await saving).toBe(true)
     expect(h.controller.isEnabledFor(room)).toBe(!first)
     expect(h.controller.state(room).error).toBeUndefined()
-    expect(h.publications()).toHaveLength(2)
+    expect(h.publications()).toHaveLength(1)
   })
 
 
@@ -554,16 +550,17 @@ describe('RoomReadConsentController', () => {
     expect(await saving).toBe(false)
     if (order === 'after') { held.release(); expect(await reading).toBe(false) }
     expect(h.controller.state(room)).toMatchObject({ enabled: false, suppressionSaved: true, error: 'remote' })
-    h.controller.dispose()
+    await h.controller.dispose()
     expect(await h.reopen().refresh(room)).toBe(false)
     expect(h.publications()).toHaveLength(1)
   })
-  it('settles a refused Off without replacing another tab’s newer active denial', async () => {
+  it('does not let an abandoned Off replace another tab’s newer active denial', async () => {
     const firstRetirement = gate(), secondRetirement = gate()
     const h = setup(async () => { firstRetirement.reached(); await firstRetirement.held; return true }); h.seed('off')
     const first = h.controller.setRoomEnabled(room, false)
     await firstRetirement.reading
     expect(await h.peer(async () => true).refresh(room)).toBe(false)
+    await h.controller.invalidate()
     const peer = h.peer(async () => { secondRetirement.reached(); await secondRetirement.held; return true })
     const second = peer.setRoomEnabled(room, false)
     await secondRetirement.reading
@@ -574,7 +571,7 @@ describe('RoomReadConsentController', () => {
     expect(await h.reopen().refresh(room)).toBe(false)
     secondRetirement.release(); expect(await second).toBe(false)
     expect(await h.reopen().refresh(room)).toBe(false)
-    expect(h.publications()).toHaveLength(2)
+    expect(h.publications()).toHaveLength(1)
   })
 
 
@@ -592,6 +589,163 @@ describe('RoomReadConsentController', () => {
     expect(h.controller.isEnabledFor(room)).toBe(false)
     expect(localStorage.getItem(key)).toBe(before)
     expect(h.publications()).toHaveLength(1)
+  })
+
+  it('defers peer On until active Off settles and preserves the denial through reopen', async () => {
+    const h = setup(); h.seed('on'); h.writes('refuse')
+    const refusal = h.holdRefusal(), retirement = gate()
+    const off = h.controller.setRoomEnabled(room, false)
+    await refusal.reading
+    const denial = localStorage.getItem(key)
+    h.writes('accept')
+    const peer = h.peer(async () => { retirement.reached(); await retirement.held; return true })
+    const on = peer.setRoomEnabled(room, true)
+    expect((await locks.query()).pending.some(lock => lock.name === key)).toBe(true)
+    expect(localStorage.getItem(key)).toBe(denial)
+    expect(h.publications()).toHaveLength(1)
+    refusal.release(); expect(await off).toBe(false)
+    await retirement.reading
+    expect(await h.reopen().refresh(room)).toBe(false)
+    const settled = localStorage.getItem(key)
+    retirement.release(); expect(await on).toBe(true)
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue: settled, newValue: null }))
+    expect(await h.controller.refresh(room)).toBe(true)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(h.publications()).toHaveLength(2)
+  })
+  it.each(['connection', 'restart', 'unawaited restart', 'caller'] as const)('retires only abandoned Off after fresh confirmation across %s', async boundary => {
+    const h = setup(); h.seed('on'); const reply = h.holdPublishReply(); let current = true
+    const saving = h.controller.setRoomEnabled(room, false, () => current)
+    await reply.reading
+    const pending = localStorage.getItem(key)
+    expect(pending).toMatch(/^p:/)
+    if (boundary === 'connection') { h.replaceConnection(); h.controller.state(room) }
+    else if (boundary === 'restart') await h.controller.dispose()
+    else if (boundary === 'unawaited restart') void h.controller.dispose()
+    else { current = false; await h.controller.invalidate() }
+    const reopened = h.reopen()
+    expect(await reopened.refresh(room)).toBe(false)
+    expect(localStorage.getItem(key)).toBeNull()
+    h.seed('on')
+    expect(await reopened.refresh(room)).toBe(true)
+    reply.release(); expect(await saving).toBe(false)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(h.publications()).toHaveLength(1)
+  })
+
+  it('does not publish a queued On after its lifecycle expires', async () => {
+    const h = setup(); h.seed('on'); h.writes('refuse')
+    const held = h.holdRefusal()
+    const off = h.controller.setRoomEnabled(room, false); await held.reading
+    h.writes('accept')
+    const peer = h.peer(), on = peer.setRoomEnabled(room, true)
+    expect((await locks.query()).pending.some(lock => lock.name === key)).toBe(true)
+    await peer.invalidate()
+    expect(await on).toBe(false)
+    expect(h.publications()).toHaveLength(1)
+    held.release(); expect(await off).toBe(false)
+    expect(await h.reopen().refresh(room)).toBe(false)
+    expect(h.publications()).toHaveLength(1)
+  })
+  it.each(['missing', 'refused'] as const)('keeps a durable failed Off without publishing when lifetime coordination is %s', async mode => {
+    const unavailable = mode === 'missing' ? undefined : { request: () => Promise.reject(new DOMException('Coordination denied', 'SecurityError')) }
+    vi.stubGlobal('navigator', Object.defineProperty(Object.create(navigator), 'locks', { value: unavailable }))
+    const h = setup(); h.seed('on')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    expect(localStorage.getItem(key) ?? '').toMatch(/^f:/)
+    expect(h.controller.state(room)).toMatchObject({ enabled: false, error: 'local' })
+    expect(await h.reopen().refresh(room)).toBe(false)
+    expect(await h.controller.setRoomEnabled(room, true)).toBe(false)
+    expect(h.publications()).toHaveLength(0)
+  })
+
+  it('keeps an abandoned pending Off through restart when the server is On or unavailable', async () => {
+    const h = setup(); h.seed('on'); const reply = h.holdPublishReply()
+    const saving = h.controller.setRoomEnabled(room, false); await reply.reading
+    await h.controller.dispose()
+    const pending = localStorage.getItem(key)
+    h.seed('on')
+    const reopened = h.reopen()
+    expect(await reopened.refresh(room)).toBe(false)
+    h.reads('refuse'); expect(await reopened.refresh(room)).toBe(false)
+    expect(localStorage.getItem(key)).toBe(pending)
+    reply.release(); expect(await saving).toBe(false)
+    expect(h.publications()).toHaveLength(1)
+  })
+  it('recovers a pending generation after its native owner exits without releasing it', async () => {
+    const h = setup(); h.seed('on'); const reply = h.holdPublishReply()
+    const saving = h.controller.setRoomEnabled(room, false); await reply.reading
+    await h.controller.dispose()
+    const pending = localStorage.getItem(key)
+    const owner = new Worker(`
+      const { locks, parentPort, workerData } = require('node:worker_threads');
+      // A pending promise alone does not keep a worker alive.
+      parentPort.on('message', () => {});
+      locks.request(workerData, () => {
+        parentPort.postMessage('owned');
+        return new Promise(() => {});
+      });
+    `, { eval: true, workerData: key })
+    try {
+      expect((await once(owner, 'message'))[0]).toBe('owned')
+      const reopened = h.reopen()
+      expect(await reopened.refresh(room)).toBe(false)
+      expect(localStorage.getItem(key)).toBe(pending)
+      await owner.terminate()
+      expect(await reopened.refresh(room)).toBe(false)
+      expect(localStorage.getItem(key)).toBeNull()
+      h.seed('on'); expect(await reopened.refresh(room)).toBe(true)
+      reply.release(); expect(await saving).toBe(false)
+    } finally { await owner.terminate() }
+  })
+
+  it.each(['room', 'account'] as const)('keeps save ownership independent for another %s', async scope => {
+    const held = gate(), h = setup(); h.seed('off')
+    const other = new RoomReadConsentController({ ...h.deps,
+      getCurrentJid: () => scope === 'account' ? 'bob@localhost/second' : 'alice@localhost/second',
+    }, async () => { held.reached(); await held.held; return false })
+    const saving = other.setRoomEnabled(scope === 'room' ? replayFixture.room : room, true)
+    try {
+      await held.reading
+      const own = h.controller.setRoomEnabled(room, true)
+      expect((await locks.query()).pending).toHaveLength(0)
+      expect(await own).toBe(true)
+      held.release(); expect(await saving).toBe(false)
+      expect(h.publications()).toHaveLength(1)
+    } finally { held.release(); await other.dispose() }
+  })
+
+  it('follows a confirmed successor Off without retaining the original failed denial in memory', async () => {
+    const h = setup(); h.seed('on'); h.writes('refuse')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    const failed = localStorage.getItem(key), retirement = gate(), peer = h.peer(async () => {
+      retirement.reached(); await retirement.held; return true
+    })
+    h.writes('accept')
+    const saving = peer.setRoomEnabled(room, false); await retirement.reading
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue: failed, newValue: localStorage.getItem(key) }))
+    const held = h.holdRead(); retirement.release(); await held.reading
+    const accepted = localStorage.getItem(key)
+    held.release(); expect(await saving).toBe(true)
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue: accepted, newValue: null }))
+    h.seed('on')
+    expect(await h.controller.refresh(room)).toBe(true)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(h.publications()).toHaveLength(2)
+  })
+
+  it('follows retirement of its settled denial while another account is active', async () => {
+    const h = setup(); h.seed('on'); h.writes('refuse')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    const failed = localStorage.getItem(key)
+    h.setJid('bob@localhost/second'); h.controller.state(room)
+    h.writes('accept')
+    expect(await h.peer().setRoomEnabled(room, true)).toBe(true)
+    window.dispatchEvent(new StorageEvent('storage', { key, oldValue: failed, newValue: null }))
+    h.setJid('alice@localhost/first')
+    expect(await h.controller.refresh(room)).toBe(true)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(h.publications()).toHaveLength(2)
   })
 
 })
