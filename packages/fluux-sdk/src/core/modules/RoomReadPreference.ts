@@ -30,7 +30,7 @@ export function canonicalRoomPreferenceJid(address: string): string | undefined 
 }
 
 const elements = (parent: Element) => parent.children.filter((child): child is Element => typeof child !== 'string')
-function onlyChild(parent: Element, name: string, namespace?: string): Element | undefined {
+function onlyChild(parent: Element, name: string, namespace: string): Element | undefined {
   const children = elements(parent)
   return children.length === 1 && children[0].is(name, namespace) ? children[0] : undefined
 }
@@ -55,8 +55,7 @@ export class RoomReadPreference {
 
   constructor(private readonly deps: ModuleDependencies) {
     this.node = new PepNode(deps, ROOM_READ_PREFERENCE_NODE, codec, {
-      persistItems: true, accessModel: 'whitelist',
-      sendLastPublishedItem: 'never', deliverPayloads: true,
+      persistItems: true, accessModel: 'whitelist', publishModel: 'publishers',
     })
   }
 
@@ -88,11 +87,11 @@ export class RoomReadPreference {
     // PepNode's general read filters malformed items; consent must instead
     // reject the whole ambiguous response before interpreting any On value.
     const pubsub = onlyChild(result, 'pubsub', PUBSUB)
-    const items = pubsub && onlyChild(pubsub, 'items')
+    const items = pubsub && onlyChild(pubsub, 'items', PUBSUB)
     if (!items || items.attrs.node !== ROOM_READ_PREFERENCE_NODE) return { status: 'unavailable' }
     const entries = elements(items)
     if (!entries.length) return { status: 'absent' }
-    if (entries.length !== 1 || !entries[0].is('item') || entries[0].attrs.id !== itemId(room)) return { status: 'unavailable' }
+    if (entries.length !== 1 || !entries[0].is('item', PUBSUB) || entries[0].attrs.id !== itemId(room)) return { status: 'unavailable' }
     const preference = codec.decode(entries[0])
     return preference?.room === room ? { status: 'confirmed', enabled: preference.enabled, capacity } : { status: 'unavailable' }
   }
@@ -128,7 +127,7 @@ export class RoomReadPreference {
   private async create(): Promise<void> {
     const fields = {
       FORM_TYPE: `${PUBSUB}#node_config`, 'pubsub#persist_items': 'true',
-      'pubsub#access_model': 'whitelist', 'pubsub#max_items': 'max',
+      'pubsub#access_model': 'whitelist', 'pubsub#publish_model': 'publishers', 'pubsub#max_items': 'max',
       'pubsub#send_last_published_item': 'never', 'pubsub#deliver_payloads': 'true',
     }
     await this.deps.sendIQ(xml('iq', { type: 'set', id: `room_pref_create_${generateUUID()}` },
@@ -146,18 +145,21 @@ export class RoomReadPreference {
     }
     if (!current()) return 'unavailable'
     const pubsub = onlyChild(result, 'pubsub', OWNER)
-    const configure = pubsub && onlyChild(pubsub, 'configure')
+    const configure = pubsub && onlyChild(pubsub, 'configure', OWNER)
     const form = configure && onlyChild(configure, 'x', DATA)
     if (configure?.attrs.node !== ROOM_READ_PREFERENCE_NODE || form?.attrs.type !== 'form') return 'unavailable'
     const fields = form.getChildren('field')
+    if (fields.some(field => !field.is('field', DATA))) return 'unavailable'
     const value = (name: string) => {
       const matches = fields.filter(field => field.attrs.var === name)
       const values = matches[0]?.getChildren('value')
-      return matches.length === 1 && values?.length === 1 ? values[0].getText() : undefined
+      return matches.length === 1 && values?.length === 1 && values[0].is('value', DATA)
+        && !elements(values[0]).length ? values[0].getText() : undefined
     }
     if (value('FORM_TYPE') !== `${PUBSUB}#node_config`
       || !['1', 'true'].includes(value('pubsub#persist_items') ?? '')
-      || value('pubsub#access_model') !== 'whitelist') return 'unavailable'
+      || value('pubsub#access_model') !== 'whitelist'
+      || value('pubsub#publish_model') !== 'publishers') return 'unavailable'
     const max = value('pubsub#max_items')
     if (max !== 'max' && (!max || !/^[1-9][0-9]*$/.test(max) || !Number.isSafeInteger(Number(max)))) return 'unavailable'
     // Whitelist also permits explicitly affiliated outsiders. Configuration
@@ -168,11 +170,11 @@ export class RoomReadPreference {
     } catch { return 'unavailable' }
     if (!current()) return 'unavailable'
     const owner = onlyChild(affiliations, 'pubsub', OWNER)
-    const list = owner && onlyChild(owner, 'affiliations')
+    const list = owner && onlyChild(owner, 'affiliations', OWNER)
     if (!list || list.attrs.node !== ROOM_READ_PREFERENCE_NODE) return 'unavailable'
     const entries = elements(list)
     const account = canonicalRoomPreferenceJid(getBareJid(this.deps.getCurrentJid() ?? ''))
-    if (!account || entries.length !== 1 || !entries[0].is('affiliation')
+    if (!account || entries.length !== 1 || !entries[0].is('affiliation', OWNER)
       || canonicalRoomPreferenceJid(entries[0].attrs.jid) !== account || entries[0].attrs.affiliation !== 'owner') return 'unavailable'
     return { capacity: max === 'max' ? 'max' : Number(max) }
   }

@@ -20,9 +20,39 @@ function configuration(iq: Element, options: Record<string, string> = {}) {
   return result(iq, xml('pubsub', { xmlns: OWNER }, xml('configure', { node: ROOM_READ_PREFERENCE_NODE },
     xml('x', { xmlns: DATA, type: 'form' }, ...Object.entries({
       FORM_TYPE: `${PUBSUB}#node_config`, 'pubsub#persist_items': '1',
-      'pubsub#access_model': 'whitelist', 'pubsub#max_items': '1000', ...options,
+      'pubsub#access_model': 'whitelist', 'pubsub#publish_model': 'publishers', 'pubsub#max_items': '1000',
+      'pubsub#send_last_published_item': 'never', 'pubsub#deliver_payloads': 'true', ...options,
     }).map(([key, value]) => field(key, value))))))
 }
+const creation = () => xml('pubsub', { xmlns: PUBSUB }, xml('create', { node: 'urn:fluux:room-preferences:0' }),
+  xml('configure', {}, xml('x', { xmlns: DATA, type: 'submit' },
+    ...Object.entries({
+      FORM_TYPE: `${PUBSUB}#node_config`, 'pubsub#persist_items': 'true', 'pubsub#access_model': 'whitelist',
+      'pubsub#publish_model': 'publishers', 'pubsub#max_items': 'max',
+      'pubsub#send_last_published_item': 'never', 'pubsub#deliver_payloads': 'true',
+    }).map(([key, value]) => field(key, value)))))
+
+function createFixture(options: Record<string, string> = {}) {
+  let exists = false
+  let enabled: boolean | undefined
+  return (iq: Element) => {
+    const pubsub = iq.getChild('pubsub', PUBSUB)
+    if (iq.attrs.type === 'set' && pubsub?.getChild('create', PUBSUB)) {
+      if ((iq.attrs.to !== undefined && iq.attrs.to !== 'alice@localhost') || pubsub.toString() !== creation().toString()) throw Object.assign(new Error('Invalid creation request'), { condition: 'bad-request' })
+      exists = true
+      return xml('iq', { type: 'result' })
+    }
+    if (!exists) throw Object.assign(new Error('Absent'), { condition: 'item-not-found' })
+    if (iq.getChild('pubsub', OWNER)) return configuration(iq, options)
+    const publish = pubsub?.getChild('publish', PUBSUB)
+    if (publish) {
+      enabled = publish.getChild('item', PUBSUB)!.getChild('setting', ROOM_READ_PREFERENCE_NODE)!.attrs.value === 'on'
+      return xml('iq', { type: 'result' })
+    }
+    return items(iq, ...(enabled === undefined ? [] : [item(enabled ? 'on' : 'off')]))
+  }
+}
+
 function ownerAffiliations(iq: Element) {
   return result(iq, xml('pubsub', { xmlns: OWNER }, xml('affiliations', { node: ROOM_READ_PREFERENCE_NODE },
     xml('affiliation', { jid: 'alice@localhost', affiliation: 'owner' }))))
@@ -62,8 +92,7 @@ describe('RoomReadPreference', () => {
     const options = Object.fromEntries(publish.getChild('publish-options')!.getChild('x', DATA)!.getChildren('field')
       .map(entry => [entry.attrs.var, entry.getChildText('value')]))
     expect(options).toEqual({ FORM_TYPE: `${PUBSUB}#publish-options`, 'pubsub#persist_items': 'true',
-      'pubsub#access_model': 'whitelist',
-      'pubsub#send_last_published_item': 'never', 'pubsub#deliver_payloads': 'true' })
+      'pubsub#access_model': 'whitelist', 'pubsub#publish_model': 'publishers' })
     expect(sent[0].attrs.to).toBe('alice@localhost')
     const request = sent.at(-1)!
     expect(request.attrs.to).toBe('alice@localhost')
@@ -79,6 +108,7 @@ describe('RoomReadPreference', () => {
     { 'pubsub#access_model': 'open' }, { 'pubsub#persist_items': '0' },
     { 'pubsub#max_items': '0' }, { 'pubsub#max_items': 'unlimited' },
     { 'pubsub#max_items': '9007199254740992' }, { FORM_TYPE: 'unrelated' },
+    { 'pubsub#publish_model': 'open' }, { 'pubsub#publish_model': 'subscribers' },
   ]
   it.each(incompatibleConfigurations)('fails closed on incompatible node configuration %j', async options => {
     const { preference, sent } = setup(iq => iq.getChild('pubsub', OWNER) ? configuration(iq, options) : items(iq, item('on')))
@@ -220,23 +250,10 @@ describe('RoomReadPreference', () => {
   })
 
   it('sets the item limit only on explicit empty-node creation and checks access before its first preference', async () => {
-    let exists = false
-    const { preference, sent } = setup(iq => {
-      const pubsub = iq.getChild('pubsub', PUBSUB)
-      if (pubsub?.getChild('create')) { exists = true; return xml('iq', { type: 'result' }) }
-      if (iq.getChild('pubsub', OWNER)) {
-        if (!exists) throw Object.assign(new Error('Absent'), { condition: 'item-not-found' })
-        return configuration(iq)
-      }
-      return iq.attrs.type === 'set' ? xml('iq', { type: 'result' }) : items(iq, item('off'))
-    })
+    const { preference, sent } = setup(createFixture())
     expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1000 })
-    const creation = sent.find(iq => iq.getChild('pubsub', PUBSUB)?.getChild('create'))!
-    const form = creation.getChild('pubsub', PUBSUB)!.getChild('configure')!.getChild('x', DATA)!
-    expect(Object.fromEntries(form.getChildren('field').map(entry => [entry.attrs.var, entry.getChildText('value')]))).toEqual({
-      FORM_TYPE: `${PUBSUB}#node_config`, 'pubsub#persist_items': 'true', 'pubsub#access_model': 'whitelist',
-      'pubsub#max_items': 'max', 'pubsub#send_last_published_item': 'never', 'pubsub#deliver_payloads': 'true',
-    })
+    const request = sent.find(iq => iq.getChild('pubsub', PUBSUB)?.getChild('create'))!
+    expect(request.getChild('pubsub', PUBSUB)!.toString()).toBe(creation().toString())
     const types = sent.map(iq => iq.getChild('pubsub', PUBSUB)?.getChild('create') ? 'create'
       : iq.getChild('pubsub', PUBSUB)?.getChild('publish') ? 'publish'
         : iq.getChild('pubsub', OWNER)?.getChild('affiliations') ? 'affiliations' : 'read')
@@ -247,15 +264,86 @@ describe('RoomReadPreference', () => {
   })
 
   it('verifies access after creation before publishing any preference', async () => {
-    let created = false
-    const { preference, sent } = setup(iq => {
-      if (iq.getChild('pubsub', PUBSUB)?.getChild('create')) { created = true; return xml('iq', { type: 'result' }) }
-      if (!created) throw Object.assign(new Error('Absent'), { condition: 'item-not-found' })
-      return configuration(iq, { 'pubsub#access_model': 'open' })
-    })
+    const { preference, sent } = setup(createFixture({ 'pubsub#access_model': 'open' }))
     expect(await preference.write(room, true, () => true)).toEqual({ status: 'unavailable' })
     expect(sent.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish'))).toEqual([])
   })
+
+  for (const operation of ['read', 'write', 'first-save'] as const)
+    it.each(['open', 'subscribers'])(`${operation} refuses outside publication policy %s`, async model => {
+      const options = { 'pubsub#publish_model': model }
+      const respond = operation === 'first-save' ? createFixture(options) : (iq: Element) => iq.getChild('pubsub', OWNER)
+        ? configuration(iq, options) : iq.attrs.type === 'set' ? xml('iq', { type: 'result' }) : items(iq, item('on'))
+      const { preference, sent } = setup(respond)
+      expect(await (operation === 'read' ? preference.read(room, () => true) : preference.write(room, true, () => true)))
+        .toEqual({ status: 'unavailable' })
+      expect(sent.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB))).toEqual([])
+    })
+
+  it('rejects missing publication policy before accepting On', async () => {
+    const { preference, sent } = setup(iq => {
+      if (!iq.getChild('pubsub', OWNER)) return items(iq, item('on'))
+      const reply = configuration(iq)
+      const form = reply.getChild('pubsub', OWNER)!.getChild('configure', OWNER)!.getChild('x', DATA)!
+      form.children = form.children.filter(child => typeof child === 'string' || child.attrs.var !== 'pubsub#publish_model')
+      return reply
+    })
+    expect(await preference.read(room, () => true)).toEqual({ status: 'unavailable' })
+    expect(sent).toHaveLength(1)
+  })
+
+  const deliveryConfigurations: Record<string, string>[] = [
+    { 'pubsub#send_last_published_item': 'on_sub' },
+    { 'pubsub#deliver_payloads': 'false' },
+    { 'pubsub#send_last_published_item': 'on_sub_and_presence', 'pubsub#deliver_payloads': 'false' },
+  ]
+  it.each(deliveryConfigurations)('can save Off despite compatible delivery configuration %j', async options => {
+    let enabled = true
+    const { preference } = setup(iq => {
+      if (iq.getChild('pubsub', OWNER)) return configuration(iq, options)
+      const pubsub = iq.getChild('pubsub', PUBSUB)!
+      const publish = pubsub.getChild('publish', PUBSUB)
+      if (publish) {
+        const preconditions = pubsub.getChild('publish-options', PUBSUB)!.getChild('x', DATA)!.getChildren('field', DATA)
+        for (const entry of preconditions) {
+          const configured = options[entry.attrs.var]
+          if (configured !== undefined && entry.getChildText('value') !== configured)
+            throw Object.assign(new Error('Conflicting precondition'), { condition: 'conflict' })
+        }
+        enabled = publish.getChild('item', PUBSUB)!.getChild('setting', ROOM_READ_PREFERENCE_NODE)!.attrs.value === 'on'
+        return xml('iq', { type: 'result' })
+      }
+      return items(iq, item(enabled ? 'on' : 'off'))
+    })
+    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1000 })
+    expect(enabled).toBe(false)
+  })
+
+  const wrongNamespaceTargets = ['items', 'item', 'configure', 'field', 'value', 'affiliations', 'affiliation'] as const
+  function wrongNamespace(reply: Element, name: typeof wrongNamespaceTargets[number]): Element {
+    const pubsub = reply.getChild('pubsub')
+    const form = pubsub?.getChild('configure')?.getChild('x', DATA)
+    const target = name === 'item' ? pubsub?.getChild('items')?.getChild('item')
+      : name === 'field' ? form?.getChildren('field').find(entry => entry.attrs.var === 'pubsub#access_model')
+        : name === 'value' ? form?.getChildren('field').find(entry => entry.attrs.var === 'pubsub#access_model')?.getChild('value')
+          : name === 'affiliation' ? pubsub?.getChild('affiliations')?.getChild('affiliation')
+            : pubsub?.getChild(name)
+    if (target) {
+      if (name === 'items') for (const entry of target.getChildren('item')) entry.attrs.xmlns = PUBSUB
+      if (name === 'field') for (const entry of target.getChildren('value')) entry.attrs.xmlns = DATA
+      if (name === 'affiliations') for (const entry of target.getChildren('affiliation')) entry.attrs.xmlns = OWNER
+      target.attrs.xmlns = 'urn:fluux:unexpected-protocol:0'
+    }
+    return reply
+  }
+  for (const operation of ['read', 'write', 'first-save'] as const)
+    it.each(wrongNamespaceTargets)(`${operation} rejects wrong namespace on %s`, async name => {
+      const respond = operation === 'first-save' ? createFixture() : (iq: Element) => iq.getChild('pubsub', OWNER)
+        ? configuration(iq) : iq.attrs.type === 'set' ? xml('iq', { type: 'result' }) : items(iq, item('on'))
+      const { preference } = setup(iq => wrongNamespace(respond(iq), name), iq => wrongNamespace(ownerAffiliations(iq), name))
+      expect(await (operation === 'read' ? preference.read(room, () => true) : preference.write(room, true, () => true)))
+        .toEqual({ status: 'unavailable' })
+    })
 
   it('does not send without a signed-in account or for a room resource', async () => {
     const { preference, sent, setJid } = setup(() => { throw new Error('Unexpected IQ') })

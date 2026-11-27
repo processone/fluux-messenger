@@ -192,6 +192,14 @@ describe('PepNode.publish', () => {
     expect(byVar.get('pubsub#max_items')).toBe('max')
   })
 
+  it('carries the publication policy required by the approved private room-consent contract', async () => {
+    const captured: Element[] = []
+    const deps = makeDeps(async iq => { captured.push(iq); return xml('iq', { type: 'result', id: iq.attrs.id }) })
+    await new PepNode(deps, NODE, codec, { publishModel: 'publishers' }).publish('current', { id: 'current', name: 'Ada' })
+    const fields = captured[0]?.getChild('pubsub')?.getChild('publish-options')?.getChild('x')?.getChildren('field') ?? []
+    expect(fields.find(field => field.attrs.var === 'pubsub#publish_model')?.getChildText('value')).toBe('publishers')
+  })
+
   it('omits publish-options when the node declares none', async () => {
     let captured: Element | null = null
     const deps = makeDeps(async (iq) => { captured = iq; return xml('iq', { type: 'result', id: iq.attrs.id }) })
