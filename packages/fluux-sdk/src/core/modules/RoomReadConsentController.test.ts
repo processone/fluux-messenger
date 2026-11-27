@@ -116,11 +116,23 @@ function openWitness(name: string): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error)
   })
 }
-function observeDatabases() {
+function deleteWitnessVersion(name: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(name)
+    const observe = (event: Event) => {
+      if (event instanceof IDBVersionChangeEvent) resolve(event.oldVersion)
+      else reject(new Error('Expected a versioned deletion result'))
+    }
+    request.onsuccess = observe
+    request.onblocked = observe
+    request.onerror = () => reject(request.error)
+  })
+}
+function observeDatabases(beforeSuccess?: () => void) {
   const opened: IDBDatabase[] = [], open = indexedDB.open.bind(indexedDB)
   vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
     const request = open(name, version)
-    request.addEventListener('success', () => opened.push(request.result))
+    request.addEventListener('success', () => { opened.push(request.result); beforeSuccess?.() })
     return request
   })
   return opened
@@ -1007,16 +1019,45 @@ describe('RoomReadConsentController', () => {
       await vi.runOnlyPendingTimersAsync()
       expect(refused).toBe(true)
       owner.close(); await opening
-      const removed = await new Promise<boolean>((resolve, reject) => {
-        const request = indexedDB.deleteDatabase(name)
-        request.onsuccess = () => resolve(true)
-        request.onblocked = () => resolve(false)
-        request.onerror = () => reject(request.error)
-      })
-      expect(removed).toBe(true)
+      expect(await deleteWitnessVersion(name)).toBe(0)
     } finally {
       owner.close(); vi.useRealTimers(); await opening; await release?.()
       for (const db of opened) db.close()
+    }
+  })
+
+  it('removes a new witness whose upgrade starts before expiry but succeeds late', async () => {
+    const name = 'fixture-room-consent-created:' + room
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const opened = observeDatabases(() => vi.runOnlyPendingTimers())
+    let release: (() => Promise<boolean>) | undefined
+    try {
+      let refused = false
+      await holdConsentAttempt(name, () => {}).then(value => { release = value }, () => { refused = true })
+      expect(refused).toBe(true)
+      expect(await deleteWitnessVersion(name)).toBe(0)
+    } finally {
+      vi.useRealTimers(); await release?.()
+      for (const db of opened) db.close()
+      await deleteWitnessVersion(name)
+    }
+  })
+  it('does not delete an existing live witness when its own open expires', async () => {
+    const name = 'fixture-room-consent-existing:' + room, owner = await openWitness(name)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const opened = observeDatabases(() => vi.runOnlyPendingTimers())
+    const deletions = vi.spyOn(indexedDB, 'deleteDatabase')
+    let release: (() => Promise<boolean>) | undefined
+    try {
+      let refused = false
+      await holdConsentAttempt(name, () => {}).then(value => { release = value }, () => { refused = true })
+      expect(refused).toBe(true)
+      expect(deletions).not.toHaveBeenCalled()
+      expect(await deleteWitnessVersion(name)).toBe(1)
+    } finally {
+      owner.close(); vi.useRealTimers(); await release?.()
+      for (const db of opened) db.close()
+      await deleteWitnessVersion(name)
     }
   })
 

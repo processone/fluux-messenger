@@ -30,17 +30,28 @@ const ATTEMPT_WAIT_MS = 1000
 export function holdConsentAttempt(name: string, onLost: () => void): Promise<() => Promise<boolean>> {
   return new Promise((resolve, reject) => {
     let waiting = true
+    let created = false
     const timeout = setTimeout(() => {
       waiting = false
       reject(new Error('Room consent ownership unavailable'))
     }, ATTEMPT_WAIT_MS)
     try {
       const request = indexedDB.open(name)
+      request.onupgradeneeded = event => {
+        if (!waiting) request.transaction?.abort()
+        else created = event.oldVersion === 0
+      }
       request.onerror = () => { waiting = false; clearTimeout(timeout); reject(request.error) }
       request.onsuccess = () => {
         clearTimeout(timeout)
         const db = request.result
-        if (!waiting) { db.close(); return }
+        if (!waiting) {
+          db.close()
+          // A new database may have committed before its success callback reached
+          // this expired opener; an existing witness can still have a live owner.
+          if (created) void consentAttemptIdle(name)
+          return
+        }
         waiting = false
         activeAttempts.add(name)
         db.onclose = () => { activeAttempts.delete(name); onLost() }
