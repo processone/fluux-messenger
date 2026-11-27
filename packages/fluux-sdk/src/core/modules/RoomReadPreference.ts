@@ -12,9 +12,8 @@ const DATA = 'jabber:x:data'
 const SETTING = 'read-position'
 const itemId = (room: string) => JSON.stringify([room, SETTING])
 interface Preference { room: string; enabled: boolean }
-interface NodeState { capacity: number | 'max' }
 export type RoomReadPreferenceResult =
-  | { status: 'confirmed'; enabled: boolean; capacity: number | 'max' }
+  | { status: 'confirmed'; enabled: boolean }
   | { status: 'absent' | 'unavailable' }
 
 export function canonicalRoomPreferenceJid(address: string): string | undefined {
@@ -77,14 +76,14 @@ export class RoomReadPreference {
     const current = this.capture(isCurrent)
     if (!room || !current()) return { status: 'unavailable' }
     const node = await this.forRoom(room, current)
-    if (!node) return { status: 'unavailable' }
+    if (!node || !current()) return { status: 'unavailable' }
     const state = await this.inspect(node.node, current)
     if (!current() || state === 'unavailable') return { status: 'unavailable' }
     if (state === 'absent') return { status: 'absent' }
-    return this.readItem(room, node.node, state.capacity, current)
+    return this.readItem(room, node.node, current)
   }
 
-  private async readItem(room: string, node: string, capacity: NodeState['capacity'], current: () => boolean): Promise<RoomReadPreferenceResult> {
+  private async readItem(room: string, node: string, current: () => boolean): Promise<RoomReadPreferenceResult> {
     let result: Element
     try {
       result = await this.deps.sendIQ(this.request(PUBSUB, xml('items', { node }, xml('item', { id: itemId(room) }))))
@@ -101,7 +100,7 @@ export class RoomReadPreference {
     if (!entries.length) return { status: 'absent' }
     if (entries.length !== 1 || !entries[0].is('item', PUBSUB) || entries[0].attrs.id !== itemId(room)) return { status: 'unavailable' }
     const preference = codec.decode(entries[0])
-    return preference?.room === room ? { status: 'confirmed', enabled: preference.enabled, capacity } : { status: 'unavailable' }
+    return preference?.room === room ? { status: 'confirmed', enabled: preference.enabled } : { status: 'unavailable' }
   }
 
   async write(address: string, enabled: boolean, isCurrent: () => boolean): Promise<RoomReadPreferenceResult> {
@@ -109,14 +108,14 @@ export class RoomReadPreference {
     const current = this.capture(isCurrent)
     if (!room || !current()) return { status: 'unavailable' }
     const node = await this.forRoom(room, current)
-    if (!node) return { status: 'unavailable' }
+    if (!node || !current()) return { status: 'unavailable' }
     let state = await this.inspect(node.node, current)
     if (!current() || state === 'unavailable') return { status: 'unavailable' }
     if (state === 'absent') {
       try { await this.create(node.node) } catch { /* Creation carries no consent; read its possibly accepted configuration. */ }
       if (!current()) return { status: 'unavailable' }
       state = await this.inspect(node.node, current)
-      if (!current() || typeof state === 'string') return { status: 'unavailable' }
+      if (!current() || state !== 'ready') return { status: 'unavailable' }
     }
     try {
       await node.publish(itemId(room), { room, enabled })
@@ -143,10 +142,10 @@ export class RoomReadPreference {
     await this.deps.sendIQ(xml('iq', { type: 'set', id: `room_pref_create_${generateUUID()}` },
       xml('pubsub', { xmlns: PUBSUB }, xml('create', { node }),
         xml('configure', {}, xml('x', { xmlns: DATA, type: 'submit' },
-          ...Object.entries(fields).map(([key, value]) => xml('field', { var: key }, xml('value', {}, value))))))))
+          ...Object.entries(fields).map(([key, value]) => xml('field', { var: key, ...(key === 'FORM_TYPE' ? { type: 'hidden' } : {}) }, xml('value', {}, value))))))))
   }
 
-  private async inspect(node: string, current: () => boolean): Promise<NodeState | 'absent' | 'unavailable'> {
+  private async inspect(node: string, current: () => boolean): Promise<'ready' | 'absent' | 'unavailable'> {
     let result: Element
     try {
       result = await this.deps.sendIQ(this.request(OWNER, xml('configure', { node })))
@@ -186,6 +185,6 @@ export class RoomReadPreference {
     const account = canonicalRoomPreferenceJid(getBareJid(this.deps.getCurrentJid() ?? ''))
     if (!account || entries.length !== 1 || !entries[0].is('affiliation', OWNER)
       || canonicalRoomPreferenceJid(entries[0].attrs.jid) !== account || entries[0].attrs.affiliation !== 'owner') return 'unavailable'
-    return { capacity: max === 'max' ? 'max' : Number(max) }
+    return 'ready'
   }
 }

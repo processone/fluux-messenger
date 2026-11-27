@@ -18,7 +18,7 @@ const room = fixture.room
 beforeAll(() => { vi.stubGlobal('crypto', webcrypto) })
 afterAll(() => { vi.unstubAllGlobals() })
 const id = JSON.stringify([room, 'read-position'])
-const field = (name: string, value: string) => xml('field', { var: name }, xml('value', {}, value))
+const field = (name: string, value: string) => xml('field', { var: name, ...(name === 'FORM_TYPE' ? { type: 'hidden' } : {}) }, xml('value', {}, value))
 const item = (value: string, itemRoom = room) => xml('item', { id: JSON.stringify([itemRoom, 'read-position']) },
   xml('setting', { xmlns: ROOM_READ_PREFERENCE_NS, room: itemRoom, key: 'read-position', value }))
 const result = (iq: Element, child: Element) => xml('iq', { type: 'result', id: iq.attrs.id }, child)
@@ -120,7 +120,7 @@ describe('RoomReadPreference', () => {
   it('owns the wire contract: one room/key item, private persistent per-room publication, no position data', async () => {
     const { preference, sent } = setup(iq => iq.attrs.type === 'set' ? xml('iq', { type: 'result' })
       : iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item('on')))
-    expect(await preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true })
     const publish = sent.find(iq => iq.attrs.type === 'set')!.getChild('pubsub', PUBSUB)!
     const published = publish.getChild('publish')!
     expect(published.attrs.node).toBe(NODE)
@@ -141,7 +141,7 @@ describe('RoomReadPreference', () => {
 
   it.each(['on', 'off'])('confirms the server value %s independently of any requested value', async value => {
     const { preference } = setup(iq => iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item(value)))
-    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: value === 'on', capacity: 1 })
+    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: value === 'on' })
   })
 
   const incompatibleConfigurations: Record<string, string>[] = [
@@ -156,10 +156,10 @@ describe('RoomReadPreference', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('accepts a server-reported maximum without inventing a numerical ceiling', async () => {
+  it('accepts a per-room node reporting the server maximum', async () => {
     const { preference } = setup(iq => iq.getChild('pubsub', OWNER)
       ? configuration(iq, { 'pubsub#max_items': 'max' }) : items(iq, item('on')))
-    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 'max' })
+    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: true })
   })
 
   it.each(['item-not-found', 'forbidden', 'timeout'])('does not create storage when a read returns %s', async condition => {
@@ -193,7 +193,7 @@ describe('RoomReadPreference', () => {
       if (iq.attrs.type === 'set') throw new Error('Connection lost after write')
       return iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item('on'))
     })
-    expect(await preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true })
     expect(sent.map(iq => iq.attrs.type)).toEqual(['get', 'get', 'set', 'get', 'get', 'get'])
   })
 
@@ -202,7 +202,7 @@ describe('RoomReadPreference', () => {
       if (iq.attrs.type === 'set') throw Object.assign(new Error('Forbidden'), { condition: 'forbidden' })
       return iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item('on'))
     })
-    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: true })
     expect(sent.filter(iq => iq.attrs.type === 'set')).toHaveLength(1)
   })
 
@@ -264,9 +264,9 @@ describe('RoomReadPreference', () => {
       }
       return iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, ...stored.values())
     })
-    expect(await preference.write(room.toUpperCase(), true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
-    expect(await preference.write(room.replace('localhost', 'LOCALHOST.'), false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
-    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
+    expect(await preference.write(room.toUpperCase(), true, () => true)).toEqual({ status: 'confirmed', enabled: true })
+    expect(await preference.write(room.replace('localhost', 'LOCALHOST.'), false, () => true)).toEqual({ status: 'confirmed', enabled: false })
+    expect(await preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: false })
     expect([...stored.keys()]).toEqual([JSON.stringify([room, 'read-position'])])
   })
 
@@ -275,16 +275,16 @@ describe('RoomReadPreference', () => {
     const first = setup(server.respond, server.respond)
     const second = setup(server.respond, server.respond)
     second.setJid('alice@localhost/second')
-    expect(await first.preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await first.preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true })
     expect(await Promise.all([
       second.preference.write(replayFixture.room, true, () => true),
       first.preference.write(room, false, () => true),
     ])).toEqual([
-      { status: 'confirmed', enabled: true, capacity: 1 },
-      { status: 'confirmed', enabled: false, capacity: 1 },
+      { status: 'confirmed', enabled: true },
+      { status: 'confirmed', enabled: false },
     ])
-    expect(await second.preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
-    expect(await first.preference.read(replayFixture.room, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await second.preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: false })
+    expect(await first.preference.read(replayFixture.room, () => true)).toEqual({ status: 'confirmed', enabled: true })
     expect([...server.nodes].sort()).toEqual([NODE, OTHER_NODE].sort())
   })
 
@@ -293,11 +293,11 @@ describe('RoomReadPreference', () => {
     const first = setup(server.respond, server.respond)
     const second = setup(server.respond, server.respond)
     second.setJid('alice@localhost/second')
-    expect(await first.preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
+    expect(await first.preference.write(room, true, () => true)).toEqual({ status: 'confirmed', enabled: true })
     expect(await second.preference.write(replayFixture.room, true, () => true)).toEqual({ status: 'unavailable' })
     expect(second.sent.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB))).toEqual([])
-    expect(await first.preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: true, capacity: 1 })
-    expect(await first.preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
+    expect(await first.preference.read(room, () => true)).toEqual({ status: 'confirmed', enabled: true })
+    expect(await first.preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false })
     expect([...server.nodes]).toEqual([NODE])
   })
 
@@ -323,6 +323,30 @@ describe('RoomReadPreference', () => {
     expect(sent).toEqual([])
   })
 
+  for (const operation of ['read', 'write', 'save readback'] as const)
+    it.each(['account', 'caller guard', 'connection'])(`${operation} rechecks its %s after the hashing continuation returns`, async boundary => {
+      const { preference, sent, setJid, replaceConnection } = setup(iq => iq.getChild('pubsub', OWNER)
+        ? configuration(iq) : iq.attrs.type === 'set' ? xml('iq', { type: 'result' }) : items(iq, item('on')))
+      let current = true
+      let hashes = 0
+      const digest = webcrypto.subtle.digest.bind(webcrypto.subtle)
+      const expire = () => {
+        if (boundary === 'account') setJid('bob@localhost/second')
+        else if (boundary === 'connection') replaceConnection()
+        else current = false
+      }
+      const spy = vi.spyOn(webcrypto.subtle, 'digest').mockImplementation((algorithm, bytes) => digest(algorithm, bytes).then(buffer => {
+        // Expire after forRoom’s guard but before its caller resumes, using the real digest.
+        if (++hashes === (operation === 'save readback' ? 2 : 1)) queueMicrotask(() => queueMicrotask(expire))
+        return buffer
+      }))
+      try {
+        const result = operation === 'read' ? await preference.read(room, () => current) : await preference.write(room, true, () => current)
+        expect(result).toEqual({ status: 'unavailable' })
+        expect(sent.map(iq => iq.attrs.type)).toEqual(operation === 'save readback' ? ['get', 'get', 'set'] : [])
+      } finally { spy.mockRestore() }
+    })
+
   const ambiguousReplies: { name: string; reply: (iq: Element) => Element }[] = [
     { name: 'wrong node', reply: iq => result(iq, xml('pubsub', { xmlns: PUBSUB }, xml('items', { node: 'another-node' }, item('on')))) },
     { name: 'valid On plus malformed item', reply: iq => items(iq, item('on'), xml('item', { id: 'broken' })) },
@@ -344,9 +368,11 @@ describe('RoomReadPreference', () => {
 
   it('sets the single-item limit only on explicit room-node creation and checks access before its first preference', async () => {
     const { preference, sent } = setup(createFixture())
-    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
+    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false })
     const request = sent.find(iq => iq.getChild('pubsub', PUBSUB)?.getChild('create'))!
     expect(request.getChild('pubsub', PUBSUB)!.toString()).toBe(creation().toString())
+    const form = request.getChild('pubsub', PUBSUB)!.getChild('configure', PUBSUB)!.getChild('x', DATA)!
+    expect(form.getChildren('field', DATA).find(entry => entry.attrs.var === 'FORM_TYPE')?.attrs.type).toBe('hidden')
     const types = sent.map(iq => iq.getChild('pubsub', PUBSUB)?.getChild('create') ? 'create'
       : iq.getChild('pubsub', PUBSUB)?.getChild('publish') ? 'publish'
         : iq.getChild('pubsub', OWNER)?.getChild('affiliations') ? 'affiliations' : 'read')
@@ -408,7 +434,7 @@ describe('RoomReadPreference', () => {
       }
       return items(iq, item(enabled ? 'on' : 'off'))
     })
-    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false, capacity: 1 })
+    expect(await preference.write(room, false, () => true)).toEqual({ status: 'confirmed', enabled: false })
     expect(enabled).toBe(false)
   })
 
