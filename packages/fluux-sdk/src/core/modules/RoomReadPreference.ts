@@ -1,4 +1,4 @@
-import { xml, type Element } from '@xmpp/client'
+import { jid, xml, type Element } from '@xmpp/client'
 import type { ModuleDependencies } from './BaseModule'
 import { PepNode, type PepCodec } from './PepNode'
 import { getBareJid } from '../jid'
@@ -6,24 +6,44 @@ import { generateUUID } from '../../utils/uuid'
 import { hasErrorCondition } from '../../utils/xmppError'
 
 export const ROOM_READ_PREFERENCE_NODE = 'urn:fluux:room-preferences:0'
-const OWNER = 'http://jabber.org/protocol/pubsub#owner'
+const PUBSUB = 'http://jabber.org/protocol/pubsub'
+const OWNER = `${PUBSUB}#owner`
 const DATA = 'jabber:x:data'
 const SETTING = 'read-position'
 const itemId = (room: string) => JSON.stringify([room, SETTING])
 interface Preference { room: string; enabled: boolean }
+interface NodeState { capacity: number | 'max' }
 export type RoomReadPreferenceResult =
   | { status: 'confirmed'; enabled: boolean; capacity: number | 'max' }
   | { status: 'absent' | 'unavailable' }
+
+export function canonicalRoomPreferenceJid(address: string): string | undefined {
+  if (!address || address.trim() !== address || address.includes('/')) return undefined
+  try {
+    const prepared = String(jid(address.normalize('NFC')))
+    const at = prepared.indexOf('@')
+    if (at <= 0) return undefined
+    const domain = new URL(`https://${prepared.slice(at + 1)}`)
+    if (domain.username || domain.password || domain.port || domain.pathname !== '/' || domain.search || domain.hash) return undefined
+    return `${prepared.slice(0, at)}@${domain.hostname.replace(/\.$/, '')}`
+  } catch { return undefined }
+}
+
+const elements = (parent: Element) => parent.children.filter((child): child is Element => typeof child !== 'string')
+function onlyChild(parent: Element, name: string, namespace?: string): Element | undefined {
+  const children = elements(parent)
+  return children.length === 1 && children[0].is(name, namespace) ? children[0] : undefined
+}
 
 const codec: PepCodec<Preference> = {
   encode: ({ room, enabled }) => xml('setting', {
     xmlns: ROOM_READ_PREFERENCE_NODE, room, key: SETTING, value: enabled ? 'on' : 'off',
   }),
   decode: item => {
-    const payload = item.getChild('setting', ROOM_READ_PREFERENCE_NODE)
-    if (!payload || item.children.filter(child => typeof child !== 'string').length !== 1 || payload.children.length !== 0) return undefined
+    const payload = onlyChild(item, 'setting', ROOM_READ_PREFERENCE_NODE)
+    if (!payload || payload.children.length !== 0) return undefined
     const { room, key, value } = payload.attrs
-    if (!room || getBareJid(room) !== room || key !== SETTING || item.attrs.id !== itemId(room)
+    if (!room || canonicalRoomPreferenceJid(room) !== room || key !== SETTING || item.attrs.id !== itemId(room)
       || (value !== 'on' && value !== 'off')) return undefined
     return { room, enabled: value === 'on' }
   },
@@ -35,7 +55,7 @@ export class RoomReadPreference {
 
   constructor(private readonly deps: ModuleDependencies) {
     this.node = new PepNode(deps, ROOM_READ_PREFERENCE_NODE, codec, {
-      persistItems: true, accessModel: 'whitelist', maxItems: 'max',
+      persistItems: true, accessModel: 'whitelist',
       sendLastPublishedItem: 'never', deliverPayloads: true,
     })
   }
@@ -47,29 +67,48 @@ export class RoomReadPreference {
       && connection === this.deps.getXmpp() && isCurrent()
   }
 
-  async read(room: string, isCurrent: () => boolean): Promise<RoomReadPreferenceResult> {
-    if (!room || getBareJid(room) !== room) return { status: 'unavailable' }
+  async read(address: string, isCurrent: () => boolean): Promise<RoomReadPreferenceResult> {
+    const room = canonicalRoomPreferenceJid(address)
     const current = this.capture(isCurrent)
-    if (!current()) return { status: 'unavailable' }
-    // Configuration must be confirmed too: an old or externally-created public
-    // node must never become trusted just because its payload says On.
-    const capacity = await this.capacity()
-    if (!current()) return { status: 'unavailable' }
-    if (capacity === 'absent') return { status: 'absent' }
-    if (capacity === undefined) return { status: 'unavailable' }
-    const result = await this.node.get({ itemId: itemId(room) })
-    if (!current()) return { status: 'unavailable' }
-    if (result.status === 'absent') return { status: 'absent' }
-    if (result.status !== 'ok') return { status: 'unavailable' }
-    if (result.items.length === 0) return { status: 'absent' }
-    if (result.items.length !== 1 || result.items[0].room !== room) return { status: 'unavailable' }
-    return { status: 'confirmed', enabled: result.items[0].enabled, capacity }
+    if (!room || !current()) return { status: 'unavailable' }
+    const state = await this.inspect(current)
+    if (!current() || state === 'unavailable') return { status: 'unavailable' }
+    if (state === 'absent') return { status: 'absent' }
+    return this.readItem(room, state.capacity, current)
   }
 
-  async write(room: string, enabled: boolean, isCurrent: () => boolean): Promise<RoomReadPreferenceResult> {
-    if (!room || getBareJid(room) !== room) return { status: 'unavailable' }
-    const current = this.capture(isCurrent)
+  private async readItem(room: string, capacity: NodeState['capacity'], current: () => boolean): Promise<RoomReadPreferenceResult> {
+    let result: Element
+    try {
+      result = await this.deps.sendIQ(this.request(PUBSUB, xml('items', { node: ROOM_READ_PREFERENCE_NODE }, xml('item', { id: itemId(room) }))))
+    } catch (error) {
+      return current() && hasErrorCondition(error, 'item-not-found') ? { status: 'absent' } : { status: 'unavailable' }
+    }
     if (!current()) return { status: 'unavailable' }
+    // PepNode's general read filters malformed items; consent must instead
+    // reject the whole ambiguous response before interpreting any On value.
+    const pubsub = onlyChild(result, 'pubsub', PUBSUB)
+    const items = pubsub && onlyChild(pubsub, 'items')
+    if (!items || items.attrs.node !== ROOM_READ_PREFERENCE_NODE) return { status: 'unavailable' }
+    const entries = elements(items)
+    if (!entries.length) return { status: 'absent' }
+    if (entries.length !== 1 || !entries[0].is('item') || entries[0].attrs.id !== itemId(room)) return { status: 'unavailable' }
+    const preference = codec.decode(entries[0])
+    return preference?.room === room ? { status: 'confirmed', enabled: preference.enabled, capacity } : { status: 'unavailable' }
+  }
+
+  async write(address: string, enabled: boolean, isCurrent: () => boolean): Promise<RoomReadPreferenceResult> {
+    const room = canonicalRoomPreferenceJid(address)
+    const current = this.capture(isCurrent)
+    if (!room || !current()) return { status: 'unavailable' }
+    let state = await this.inspect(current)
+    if (!current() || state === 'unavailable') return { status: 'unavailable' }
+    if (state === 'absent') {
+      try { await this.create() } catch { /* Creation carries no consent; read its possibly accepted configuration. */ }
+      if (!current()) return { status: 'unavailable' }
+      state = await this.inspect(current)
+      if (!current() || typeof state === 'string') return { status: 'unavailable' }
+    }
     try {
       await this.node.publish(itemId(room), { room, enabled })
     } catch {
@@ -80,34 +119,61 @@ export class RoomReadPreference {
     return this.read(room, current)
   }
 
-  private async capacity(): Promise<number | 'max' | 'absent' | undefined> {
-    const jid = this.deps.getCurrentJid()
-    if (!jid) return undefined
+  private request(namespace: string, child: Element): Element {
+    return xml('iq', {
+      type: 'get', to: getBareJid(this.deps.getCurrentJid() ?? ''), id: `room_pref_${generateUUID()}`,
+    }, xml('pubsub', { xmlns: namespace }, child))
+  }
+
+  private async create(): Promise<void> {
+    const fields = {
+      FORM_TYPE: `${PUBSUB}#node_config`, 'pubsub#persist_items': 'true',
+      'pubsub#access_model': 'whitelist', 'pubsub#max_items': 'max',
+      'pubsub#send_last_published_item': 'never', 'pubsub#deliver_payloads': 'true',
+    }
+    await this.deps.sendIQ(xml('iq', { type: 'set', id: `room_pref_create_${generateUUID()}` },
+      xml('pubsub', { xmlns: PUBSUB }, xml('create', { node: ROOM_READ_PREFERENCE_NODE }),
+        xml('configure', {}, xml('x', { xmlns: DATA, type: 'submit' },
+          ...Object.entries(fields).map(([key, value]) => xml('field', { var: key }, xml('value', {}, value))))))))
+  }
+
+  private async inspect(current: () => boolean): Promise<NodeState | 'absent' | 'unavailable'> {
     let result: Element
     try {
-      result = await this.deps.sendIQ(xml('iq', {
-        type: 'get', to: getBareJid(jid), id: `room_pref_config_${generateUUID()}`,
-      }, xml('pubsub', { xmlns: OWNER }, xml('configure', { node: ROOM_READ_PREFERENCE_NODE }))))
+      result = await this.deps.sendIQ(this.request(OWNER, xml('configure', { node: ROOM_READ_PREFERENCE_NODE })))
     } catch (error) {
-      // A missing node is Off, never permission to create storage or import a
-      // previous device-local grant.
-      return hasErrorCondition(error, 'item-not-found') ? 'absent' : undefined
+      return current() && hasErrorCondition(error, 'item-not-found') ? 'absent' : 'unavailable'
     }
-    const configure = result.getChild('pubsub', OWNER)?.getChild('configure')
-    const form = configure?.getChild('x', DATA)
-    if (configure?.attrs.node !== ROOM_READ_PREFERENCE_NODE || form?.attrs.type !== 'form') return undefined
+    if (!current()) return 'unavailable'
+    const pubsub = onlyChild(result, 'pubsub', OWNER)
+    const configure = pubsub && onlyChild(pubsub, 'configure')
+    const form = configure && onlyChild(configure, 'x', DATA)
+    if (configure?.attrs.node !== ROOM_READ_PREFERENCE_NODE || form?.attrs.type !== 'form') return 'unavailable'
     const fields = form.getChildren('field')
     const value = (name: string) => {
       const matches = fields.filter(field => field.attrs.var === name)
       const values = matches[0]?.getChildren('value')
       return matches.length === 1 && values?.length === 1 ? values[0].getText() : undefined
     }
-    if (value('FORM_TYPE') !== 'http://jabber.org/protocol/pubsub#node_config'
+    if (value('FORM_TYPE') !== `${PUBSUB}#node_config`
       || !['1', 'true'].includes(value('pubsub#persist_items') ?? '')
-      || value('pubsub#access_model') !== 'whitelist') return undefined
+      || value('pubsub#access_model') !== 'whitelist') return 'unavailable'
     const max = value('pubsub#max_items')
-    if (max === 'max') return max
-    if (!max || !/^[1-9][0-9]*$/.test(max) || !Number.isSafeInteger(Number(max))) return undefined
-    return Number(max)
+    if (max !== 'max' && (!max || !/^[1-9][0-9]*$/.test(max) || !Number.isSafeInteger(Number(max)))) return 'unavailable'
+    // Whitelist also permits explicitly affiliated outsiders. Configuration
+    // alone does not establish that only this account can read its choice.
+    let affiliations: Element
+    try {
+      affiliations = await this.deps.sendIQ(this.request(OWNER, xml('affiliations', { node: ROOM_READ_PREFERENCE_NODE })))
+    } catch { return 'unavailable' }
+    if (!current()) return 'unavailable'
+    const owner = onlyChild(affiliations, 'pubsub', OWNER)
+    const list = owner && onlyChild(owner, 'affiliations')
+    if (!list || list.attrs.node !== ROOM_READ_PREFERENCE_NODE) return 'unavailable'
+    const entries = elements(list)
+    const account = canonicalRoomPreferenceJid(getBareJid(this.deps.getCurrentJid() ?? ''))
+    if (!account || entries.length !== 1 || !entries[0].is('affiliation')
+      || canonicalRoomPreferenceJid(entries[0].attrs.jid) !== account || entries[0].attrs.affiliation !== 'owner') return 'unavailable'
+    return { capacity: max === 'max' ? 'max' : Number(max) }
   }
 }
