@@ -16,6 +16,11 @@ export type RoomReadPreferenceResult =
   | { status: 'confirmed'; enabled: boolean }
   | { status: 'absent' | 'unavailable' }
 
+export interface RoomReadPreferenceWriteReceipt {
+  result: RoomReadPreferenceResult
+  accepted: boolean
+}
+
 export function canonicalRoomPreferenceJid(address: string): string | undefined {
   if (!address || address.trim() !== address || address.includes('/')) return undefined
   try {
@@ -104,27 +109,36 @@ export class RoomReadPreference {
   }
 
   async write(address: string, enabled: boolean, isCurrent: () => boolean): Promise<RoomReadPreferenceResult> {
+    return (await this.writeWithReceipt(address, enabled, isCurrent)).result
+  }
+
+  // An accepted Off can already have been superseded by another resource.
+  // Keep its receipt so the caller does not mistake that later On for a failed Off.
+  async writeWithReceipt(address: string, enabled: boolean, isCurrent: () => boolean): Promise<RoomReadPreferenceWriteReceipt> {
+    let accepted = false
+    const finish = (result: RoomReadPreferenceResult): RoomReadPreferenceWriteReceipt => ({ result, accepted })
     const room = canonicalRoomPreferenceJid(address)
     const current = this.capture(isCurrent)
-    if (!room || !current()) return { status: 'unavailable' }
+    if (!room || !current()) return finish({ status: 'unavailable' })
     const node = await this.forRoom(room, current)
-    if (!node || !current()) return { status: 'unavailable' }
+    if (!node || !current()) return finish({ status: 'unavailable' })
     let state = await this.inspect(node.node, current)
-    if (!current() || state === 'unavailable') return { status: 'unavailable' }
+    if (!current() || state === 'unavailable') return finish({ status: 'unavailable' })
     if (state === 'absent') {
       try { await this.create(node.node) } catch { /* Creation carries no consent; read its possibly accepted configuration. */ }
-      if (!current()) return { status: 'unavailable' }
+      if (!current()) return finish({ status: 'unavailable' })
       state = await this.inspect(node.node, current)
-      if (!current() || state !== 'ready') return { status: 'unavailable' }
+      if (!current() || state !== 'ready') return finish({ status: 'unavailable' })
     }
     try {
       await node.publish(itemId(room), { room, enabled })
+      accepted = true
     } catch {
       // A timeout can follow an accepted write. Resolve by reading, never by
       // replaying On; the server's latest accepted explicit choice wins.
     }
-    if (!current()) return { status: 'unavailable' }
-    return this.read(room, current)
+    if (!current()) return finish({ status: 'unavailable' })
+    return finish(await this.read(room, current))
   }
 
   private request(namespace: string, child: Element): Element {
