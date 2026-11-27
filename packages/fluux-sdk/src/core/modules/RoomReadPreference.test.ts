@@ -472,4 +472,14 @@ describe('RoomReadPreference', () => {
     expect(await preference.write(room, true, () => true)).toEqual({ status: 'unavailable' })
     expect(sent).toEqual([])
   })
+
+  it.each(['forbidden', 'not-allowed', 'resource-constraint'])('does not confirm On from the earlier value after a definite %s refusal', async condition => {
+    const { preference, sent } = setup(iq => {
+      if (iq.attrs.type === 'set') throw Object.assign(new Error('Publication refused'), { condition })
+      return iq.getChild('pubsub', OWNER) ? configuration(iq) : items(iq, item('on'))
+    })
+    expect(await preference.write(room, true, () => true)).toEqual({ status: 'unavailable' })
+    expect(sent.filter(iq => iq.attrs.type === 'set')).toHaveLength(1)
+  })
+
 })

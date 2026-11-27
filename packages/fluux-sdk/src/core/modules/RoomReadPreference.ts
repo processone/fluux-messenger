@@ -19,6 +19,8 @@ export type RoomReadPreferenceResult =
 export interface RoomReadPreferenceWriteReceipt {
   result: RoomReadPreferenceResult
   accepted: boolean
+  /** An older On cannot confirm a refused or unattempted publication. */
+  confirmable: boolean
 }
 
 export function canonicalRoomPreferenceJid(address: string): string | undefined {
@@ -109,14 +111,16 @@ export class RoomReadPreference {
   }
 
   async write(address: string, enabled: boolean, isCurrent: () => boolean): Promise<RoomReadPreferenceResult> {
-    return (await this.writeWithReceipt(address, enabled, isCurrent)).result
+    const receipt = await this.writeWithReceipt(address, enabled, isCurrent)
+    return enabled && !receipt.confirmable ? { status: 'unavailable' } : receipt.result
   }
 
   // An accepted Off can already have been superseded by another resource.
   // Keep its receipt so the caller does not mistake that later On for a failed Off.
   async writeWithReceipt(address: string, enabled: boolean, isCurrent: () => boolean, onAccepted?: () => Promise<void>): Promise<RoomReadPreferenceWriteReceipt> {
     let accepted = false
-    const finish = (result: RoomReadPreferenceResult): RoomReadPreferenceWriteReceipt => ({ result, accepted })
+    let confirmable = false
+    const finish = (result: RoomReadPreferenceResult): RoomReadPreferenceWriteReceipt => ({ result, accepted, confirmable })
     const room = canonicalRoomPreferenceJid(address)
     const current = this.capture(isCurrent)
     if (!room || !current()) return finish({ status: 'unavailable' })
@@ -130,10 +134,13 @@ export class RoomReadPreference {
       state = await this.inspect(node.node, current)
       if (!current() || state !== 'ready') return finish({ status: 'unavailable' })
     }
+    confirmable = true
     try {
       await node.publish(itemId(room), { room, enabled })
       accepted = true
-    } catch {
+    } catch (error) {
+      // IQ stanza errors are refusals; transport loss leaves delivery uncertain.
+      confirmable = typeof (error as { condition?: unknown } | null)?.condition !== 'string'
       // A timeout can follow an accepted write. Resolve by reading, never by
       // replaying On; the server's latest accepted explicit choice wins.
     }

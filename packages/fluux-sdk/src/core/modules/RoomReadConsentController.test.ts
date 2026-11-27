@@ -5,6 +5,7 @@ import { client, xml, type Element } from '@xmpp/client'
 import type { ModuleDependencies } from './BaseModule'
 import { createPresenceReader } from '../presenceReader'
 import { RoomReadConsentController } from './RoomReadConsentController'
+import { RoomReadMarkers } from './RoomReadMarkers'
 import { RoomReadPreference, ROOM_READ_PREFERENCE_NS } from './RoomReadPreference'
 import fixture from './fixtures/roomReadMarkers.json'
 import replayFixture from './fixtures/roomReadReplay.json'
@@ -32,6 +33,8 @@ function harness(retire: (account: string, isCurrent: () => boolean) => Promise<
   let entry: Element | undefined
   let held: ReturnType<typeof gate> | undefined
   let heldPublish: ReturnType<typeof gate> | undefined
+  let heldRefusal: ReturnType<typeof gate> | undefined
+  let heldInspection: ReturnType<typeof gate> | undefined
   let writes: 'accept' | 'refuse' | 'lose-accepted' = 'accept'
   let reads: 'accept' | 'refuse' | 'absent' = 'accept'
   const sent: Element[] = []
@@ -44,6 +47,10 @@ function harness(retire: (account: string, isCurrent: () => boolean) => Promise<
       const command = pubsub.children.find((child): child is Element => typeof child !== 'string')!
       if (command.attrs.node !== NODE) throw Object.assign(new Error('Absent'), { condition: 'item-not-found' })
       const result = (child?: Element) => xml('iq', { type: 'result', id: iq.attrs.id }, ...(child ? [child] : []))
+      if (command.is('configure', OWNER) && heldInspection) {
+        const pending = heldInspection; heldInspection = undefined; pending.reached(); await pending.held
+        throw Object.assign(new Error('Inspection refused'), { condition: 'forbidden' })
+      }
       if (command.is('configure', OWNER)) return result(xml('pubsub', { xmlns: OWNER }, xml('configure', { node: NODE },
         xml('x', { xmlns: DATA, type: 'form' }, ...Object.entries({ FORM_TYPE: `${PUBSUB}#node_config`,
           'pubsub#persist_items': '1', 'pubsub#access_model': 'whitelist', 'pubsub#publish_model': 'publishers', 'pubsub#max_items': '1',
@@ -51,7 +58,10 @@ function harness(retire: (account: string, isCurrent: () => boolean) => Promise<
       if (command.is('affiliations', OWNER)) return result(xml('pubsub', { xmlns: OWNER }, xml('affiliations', { node: NODE },
         xml('affiliation', { jid: 'alice@localhost', affiliation: 'owner' }))))
       if (command.is('publish', PUBSUB)) {
-        if (writes === 'refuse') throw Object.assign(new Error('Refused'), { condition: 'forbidden' })
+        if (writes === 'refuse') {
+          if (heldRefusal) { const pending = heldRefusal; heldRefusal = undefined; pending.reached(); await pending.held }
+          throw Object.assign(new Error('Refused'), { condition: 'forbidden' })
+        }
         entry = command.getChild('item', PUBSUB)
         if (heldPublish) { const pending = heldPublish; heldPublish = undefined; pending.reached(); await pending.held }
         if (writes === 'lose-accepted') throw new Error('Reply lost after acceptance')
@@ -69,13 +79,15 @@ function harness(retire: (account: string, isCurrent: () => boolean) => Promise<
   }
   const controller = new RoomReadConsentController(deps, retire)
   const controllers = [controller]
-  return { controller, sent,
+  return { controller, sent, deps,
     seed: (value?: string) => { entry = value === undefined ? undefined : xml('item', { id: JSON.stringify([room, 'read-position']) },
       xml('setting', { xmlns: NS, room, key: 'read-position', value })) },
     writes: (value: typeof writes) => { writes = value },
     reads: (value: typeof reads) => { reads = value },
     holdRead: () => { held = gate(); return held },
     holdPublishReply: () => { heldPublish = gate(); return heldPublish },
+    holdRefusal: () => { heldRefusal = gate(); return heldRefusal },
+    refuseInspection: () => { heldInspection = gate(); return heldInspection },
     setJid: (value: string | null) => { jid = value },
     replaceConnection: () => { connection = client({ service: 'ws://127.0.0.1:5287/ws', domain: 'localhost', username: 'alice' }) },
     reopen: () => { const next = new RoomReadConsentController(deps, retire); controllers.push(next); return next },
@@ -147,12 +159,12 @@ describe('RoomReadConsentController', () => {
     const saving = h.controller.setRoomEnabled(room, false)
     expect(h.controller.state(room)).toMatchObject({ enabled: false, saving: true })
     expect(await saving).toBe(false)
-    expect(localStorage.getItem(key) ?? '').toMatch(/^p:/)
+    expect(localStorage.getItem(key) ?? '').toMatch(/^f:/)
     expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'on', suppressionSaved: true, error: 'remote' })
     const reopened = h.reopen()
     expect(reopened.state(room)).toMatchObject({ enabled: false, error: 'remote' })
     expect(await reopened.refresh(room)).toBe(false)
-    expect(localStorage.getItem(key) ?? '').toMatch(/^p:/)
+    expect(localStorage.getItem(key) ?? '').toMatch(/^f:/)
     expect(h.publications()).toHaveLength(1)
   })
   it('reports unsaved suppression and keeps memory Off when local saving also fails', async () => {
@@ -287,7 +299,7 @@ describe('RoomReadConsentController', () => {
   })
 
   it('emits only the final failed-save state when a local cleanup fails after server On', async () => {
-    const h = setup(); h.seed('on'); h.writes('refuse')
+    const h = setup(); h.seed('on')
     const observed: { enabled: boolean; saving: boolean; error: string | undefined }[] = []
     h.controller.subscribe(() => {
       const state = h.controller.state(room)
@@ -413,19 +425,24 @@ describe('RoomReadConsentController', () => {
     expect(localStorage.getItem(key)).toBeNull()
   })
   it('orders controller denial writes behind the existing consent transaction', async () => {
-    const opens = vi.spyOn(indexedDB, 'open')
     const h = setup(); h.seed('on')
-    expect(await h.controller.setRoomEnabled(room, true)).toBe(true)
-    const name = opens.mock.calls[0]?.[0]
-    expect(name).toBeTypeOf('string')
-    if (typeof name !== 'string') throw new Error('Expected the existing coordinator database')
+    const legacy = new RoomReadMarkers(h.deps)
+    const scopes: { name: string; stores: string[] }[] = []
+    const observed = observeConsentTransactions((db, transaction, mode) => {
+      if (mode === 'readwrite') scopes.push({ name: db.name, stores: Array.from(transaction.objectStoreNames) })
+    })
+    try { expect(await legacy.setEnabled(false)).toBe(true) }
+    finally { observed.mockRestore(); legacy.cancelPending() }
+    const scope = scopes[0]
+    expect(scope).toBeDefined()
+    if (!scope) throw new Error('Expected the legacy writer’s consent transaction')
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open(name)
+      const request = indexedDB.open(scope.name)
       request.onsuccess = () => resolve(request.result)
       request.onerror = () => reject(request.error)
     })
-    const transaction = db.transaction(db.objectStoreNames[0], 'readwrite')
-    const store = transaction.objectStore(db.objectStoreNames[0])
+    const transaction = db.transaction(scope.stores, 'readwrite')
+    const store = transaction.objectStore(scope.stores[0])
     let release = false
     const started = gate()
     const done = new Promise<void>((resolve, reject) => {
@@ -434,15 +451,16 @@ describe('RoomReadConsentController', () => {
     })
     const hold = () => { store.get('turn').onsuccess = () => { started.reached(); if (!release) hold() } }
     hold(); await started.reading
-    let queued!: () => void
-    const waiting = new Promise<void>(resolve => { queued = resolve })
-    const spy = observeConsentTransactions((db, _transaction, mode) => {
-      if (db.name === name && mode === 'readwrite') queued()
+    let queued!: (mode?: IDBTransactionMode) => void
+    const waiting = new Promise<IDBTransactionMode | undefined>(resolve => { queued = resolve })
+    const spy = observeConsentTransactions((db, transaction, mode) => {
+      if (db.name === scope.name && Array.from(transaction.objectStoreNames).some(name => scope.stores.includes(name))) queued(mode)
     })
     try {
       const publication = h.holdPublishReply()
       const saving = h.controller.setRoomEnabled(room, false)
-      expect(await Promise.race([waiting.then(() => 'queued'), publication.reading.then(() => 'published')])).toBe('queued')
+      expect(await Promise.race([waiting.then(mode => ({ kind: 'queued', mode })), publication.reading.then(() => ({ kind: 'published' }))]))
+        .toEqual({ kind: 'queued', mode: 'readwrite' })
       expect(h.controller.isEnabledFor(room)).toBe(false)
       expect(localStorage.getItem(key)).toBeNull()
       release = true; await done
@@ -452,7 +470,6 @@ describe('RoomReadConsentController', () => {
       expect(await saving).toBe(true)
     } finally { release = true; await done; spy.mockRestore(); db.close() }
   })
-
 
   it.each(([false, true] as const).flatMap(first =>
     (['storage', 'refresh'] as const).map(channel => [first, channel] as const)))('settles a pending %s save after %s notices', async (first, channel) => {
@@ -503,6 +520,77 @@ describe('RoomReadConsentController', () => {
     fresh.release()
     expect(await saving).toBe(true)
     expect(h.controller.isEnabledFor(room)).toBe(true)
+    expect(h.publications()).toHaveLength(1)
+  })
+
+  it.each(([false, true] as const).flatMap(blocked => [false, true].map(notice => [blocked, notice] as const)))('rejects a definite On refusal with prior block %s and notice %s', async (blocked, notice) => {
+    const h = setup(); h.seed('on'); h.writes('refuse')
+    if (blocked) expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    const before = localStorage.getItem(key)
+    const observed: boolean[] = []
+    h.controller.subscribe(() => observed.push(h.controller.isEnabledFor(room)))
+    const refusal = h.holdRefusal()
+    const saving = h.controller.setRoomEnabled(room, true)
+    await refusal.reading
+    if (notice) expect(await h.controller.refresh(room)).toBe(false)
+    refusal.release()
+    expect(await saving).toBe(false)
+    expect(observed).toEqual([false, false])
+    expect(localStorage.getItem(key)).toBe(before)
+    if (blocked) expect(await h.reopen().refresh(room)).toBe(false)
+    expect(h.publications()).toHaveLength(blocked ? 2 : 1)
+  })
+  it.each(['before', 'after'] as const)('retains an unconfirmed Off across restart when the peer read finishes %s refusal', async order => {
+    const retirement = gate()
+    const h = setup(async () => { retirement.reached(); await retirement.held; return true }); h.seed('off')
+    const saving = h.controller.setRoomEnabled(room, false)
+    await retirement.reading
+    const held = h.holdRead()
+    const reading = h.peer(async () => true).refresh(room)
+    await held.reading
+    h.seed('on'); h.writes('refuse')
+    if (order === 'before') { held.release(); expect(await reading).toBe(false) }
+    retirement.release()
+    expect(await saving).toBe(false)
+    if (order === 'after') { held.release(); expect(await reading).toBe(false) }
+    expect(h.controller.state(room)).toMatchObject({ enabled: false, suppressionSaved: true, error: 'remote' })
+    h.controller.dispose()
+    expect(await h.reopen().refresh(room)).toBe(false)
+    expect(h.publications()).toHaveLength(1)
+  })
+  it('settles a refused Off without replacing another tab’s newer active denial', async () => {
+    const firstRetirement = gate(), secondRetirement = gate()
+    const h = setup(async () => { firstRetirement.reached(); await firstRetirement.held; return true }); h.seed('off')
+    const first = h.controller.setRoomEnabled(room, false)
+    await firstRetirement.reading
+    expect(await h.peer(async () => true).refresh(room)).toBe(false)
+    const peer = h.peer(async () => { secondRetirement.reached(); await secondRetirement.held; return true })
+    const second = peer.setRoomEnabled(room, false)
+    await secondRetirement.reading
+    const newer = localStorage.getItem(key)
+    h.seed('on'); h.writes('refuse'); firstRetirement.release()
+    expect(await first).toBe(false)
+    expect(localStorage.getItem(key)).toBe(newer)
+    expect(await h.reopen().refresh(room)).toBe(false)
+    secondRetirement.release(); expect(await second).toBe(false)
+    expect(await h.reopen().refresh(room)).toBe(false)
+    expect(h.publications()).toHaveLength(2)
+  })
+
+
+  it('does not confirm an unattempted On from a later notice after refused inspection', async () => {
+    const h = setup(); h.seed('on'); h.writes('refuse')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    const before = localStorage.getItem(key)
+    h.writes('accept')
+    const inspection = h.refuseInspection()
+    const saving = h.controller.setRoomEnabled(room, true)
+    await inspection.reading
+    expect(await h.controller.refresh(room)).toBe(false)
+    inspection.release()
+    expect(await saving).toBe(false)
+    expect(h.controller.isEnabledFor(room)).toBe(false)
+    expect(localStorage.getItem(key)).toBe(before)
     expect(h.publications()).toHaveLength(1)
   })
 

@@ -16,8 +16,9 @@ export interface SharedRoomReadConsentState {
 interface Slot { revision: number; noticeRevision: number; state: SharedRoomReadConsentState }
 interface DenialSnapshot { stored: string | null | undefined; memory: string | undefined }
 type DenialClear = 'cleared' | 'changed' | 'failed'
-const denialId = (raw: string | null | undefined) => /^[pa]:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(raw ?? '') ? raw?.slice(2) : undefined
+const denialId = (raw: string | null | undefined) => /^[pfa]:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(raw ?? '') ? raw?.slice(2) : undefined
 const acceptedOff = (raw: string | null | undefined) => raw?.startsWith('a:') === true && denialId(raw) !== undefined
+const pendingOff = (raw: string | null | undefined) => raw?.startsWith('p:') === true
 function sameDenial(left: string | null | undefined, right: string | null | undefined) {
   const id = denialId(left)
   // A receipt advances the same Off; only another token represents a newer choice.
@@ -100,23 +101,26 @@ export class RoomReadConsentController {
       })
     } catch { return false }
   }
-  private async acknowledgeOff(key: string, pending: string, current: () => boolean) {
+  private async settleOff(key: string, pending: string, phase: 'a' | 'f', current: () => boolean) {
     if (!current() || this.denied.get(key) !== pending) return
-    const acknowledged = 'a:' + pending.slice(2)
-    this.denied.set(key, acknowledged)
+    const settled = phase + ':' + pending.slice(2)
+    this.denied.set(key, settled)
     try {
       await withConsentStorage(() => {
-        if (!current() || this.denied.get(key) !== acknowledged || localStorage.getItem(key) !== pending) return
-        localStorage.setItem(key, acknowledged)
+        if (!current() || this.denied.get(key) !== settled || localStorage.getItem(key) !== pending) return
+        localStorage.setItem(key, settled)
       })
-    } catch { /* The memory receipt stays fail-closed until a confirmed value can resolve it. */ }
+    } catch { /* Memory stays fail-closed when its settled denial cannot be saved. */ }
   }
-  private async clearDenial(key: string, snapshot: DenialSnapshot, current: () => boolean): Promise<DenialClear> {
+  private async clearDenial(key: string, snapshot: DenialSnapshot, current: () => boolean, explicitSave = false): Promise<DenialClear> {
     try {
       return await withConsentStorage<DenialClear>(() => {
         // The same lock orders every denial write, so compare/remove cannot erase a newer tab's Off.
         if (!current() || snapshot.stored === undefined || !sameDenial(this.denied.get(key), snapshot.memory)) return 'changed'
         const stored = localStorage.getItem(key)
+        // A passive read taken during a write cannot confirm that write's outcome.
+        if (!explicitSave && (pendingOff(snapshot.stored) || pendingOff(snapshot.memory)
+          || pendingOff(stored) || pendingOff(this.denied.get(key)))) return 'changed'
         if (stored !== null && !sameDenial(stored, snapshot.stored)) return 'changed'
         localStorage.removeItem(key)
         if (localStorage.getItem(key) !== null) return 'failed'
@@ -216,16 +220,17 @@ export class RoomReadConsentController {
       const legacyRetired = await this.retire(account)
       if (!current()) return false
       if (enabled && !legacyRetired) { this.apply(account, room, slot, { status: 'unavailable' }, false); return false }
+      const receipt = async (phase: 'a' | 'f') => {
+        if (!pending) return
+        await this.settleOff(key, pending, phase, current)
+        const latest = this.snapshot(key)
+        // A different denial is newer; only this attempt's settlement or a removed row can advance its snapshot.
+        if (latest.stored === null || sameDenial(latest.stored, pending)) snapshot.stored = latest.stored
+        snapshot.memory = latest.memory
+      }
       let observed = slot.noticeRevision
-      const { result: savedResult, accepted } = await this.preference.writeWithReceipt(room, enabled, current, async () => {
-        if (pending) {
-          await this.acknowledgeOff(key, pending, current)
-          const latest = this.snapshot(key)
-          // A different denial is newer; only this receipt or a removed row can replace the original snapshot.
-          if (latest.stored === null || latest.stored === pending || latest.stored === 'a:' + pending.slice(2)) snapshot.stored = latest.stored
-          snapshot.memory = latest.memory
-        }
-      })
+      const { result: savedResult, accepted, confirmable } = await this.preference.writeWithReceipt(room, enabled, current, () => receipt('a'))
+      if (pending && !accepted) await receipt('f')
       if (!current()) return false
       let result = savedResult
       while (current()) {
@@ -238,8 +243,8 @@ export class RoomReadConsentController {
           continue
         }
         const matches = result.status === 'confirmed' && result.enabled === enabled || !enabled && result.status === 'absent'
-        const settled = matches || accepted && result.status === 'confirmed'
-        const cleared = settled ? await this.clearDenial(key, snapshot, current) : 'cleared'
+        const settled = (!enabled || confirmable) && (matches || accepted && result.status === 'confirmed')
+        const cleared = settled ? await this.clearDenial(key, snapshot, current, true) : 'cleared'
         if (!current()) return false
         if (observed !== slot.noticeRevision) continue
         this.apply(account, room, slot, result, legacyRetired, settled, cleared !== 'failed')
