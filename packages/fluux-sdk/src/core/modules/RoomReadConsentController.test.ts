@@ -1,8 +1,6 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash, webcrypto } from 'node:crypto'
-import { locks, Worker } from 'node:worker_threads'
-import { once } from 'node:events'
 import { client, xml, type Element } from '@xmpp/client'
 import type { ModuleDependencies } from './BaseModule'
 import { createPresenceReader } from '../presenceReader'
@@ -110,22 +108,34 @@ function observeConsentTransactions(observer: (db: IDBDatabase, transaction: IDB
     return transaction
   })
 }
-function failStorage(method: 'setItem' | 'removeItem') {
+function observeDatabases() {
+  const opened: IDBDatabase[] = [], open = indexedDB.open.bind(indexedDB)
+  vi.spyOn(indexedDB, 'open').mockImplementation((name, version) => {
+    const request = open(name, version)
+    request.addEventListener('success', () => opened.push(request.result))
+    return request
+  })
+  return opened
+}
+function observeStorage(observer: { read?: (key: string) => void; write?: (key: string, value: string) => void; remove?: () => void }) {
   const storage = localStorage
-  const fail = () => { throw new Error('Storage refused') }
   const guarded: Storage = {
     get length() { return storage.length }, key: storage.key.bind(storage), clear: storage.clear.bind(storage),
-    getItem: storage.getItem.bind(storage),
-    setItem: method === 'setItem' ? fail : storage.setItem.bind(storage),
-    removeItem: method === 'removeItem' ? fail : storage.removeItem.bind(storage),
+    getItem: key => { observer.read?.(key); return storage.getItem(key) },
+    setItem: (key, value) => { observer.write?.(key, value); storage.setItem(key, value) },
+    removeItem: key => { observer.remove?.(); storage.removeItem(key) },
   }
   vi.stubGlobal('localStorage', guarded)
+}
+function failStorage(method: 'setItem' | 'removeItem') {
+  const fail = () => { throw new Error('Storage refused') }
+  observeStorage(method === 'setItem' ? { write: fail } : { remove: fail })
 }
 const active: ReturnType<typeof harness>[] = []
 function setup(retire?: (account: string, isCurrent: () => boolean) => Promise<boolean>) { const result = harness(retire); active.push(result); return result }
 beforeEach(() => {
   vi.stubGlobal('crypto', webcrypto)
-  vi.stubGlobal('navigator', Object.defineProperty(Object.create(navigator), 'locks', { value: locks }))
+  vi.stubGlobal('navigator', Object.defineProperty(Object.create(navigator), 'locks', { value: undefined }))
   localStorage.clear()
 })
 afterEach(async () => {
@@ -227,7 +237,7 @@ describe('RoomReadConsentController', () => {
     expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'off', legacyRetired: false, error: 'upgrade' })
   })
   it.each(([false, true] as const).flatMap(first =>
-    (['publication', 'readback', 'settled'] as const).map(point => [first, point] as const)))('converges on the later accepted opposite choice with own %s and peer queued at %s', async (first, point) => {
+    (['publication', 'readback', 'settled'] as const).map(point => [first, point] as const)))('converges on the later accepted opposite choice with own %s and peer starts at %s', async (first, point) => {
     const h = setup(); h.seed(first ? 'off' : 'on')
     const firstReply = h.holdPublishReply()
     const firstSaving = h.controller.setRoomEnabled(room, first)
@@ -238,7 +248,6 @@ describe('RoomReadConsentController', () => {
     const secondReply = h.holdPublishReply()
     const peer = h.peer()
     const secondSaving = peer.setRoomEnabled(room, !first)
-    if (point !== 'settled') expect((await locks.query()).pending.some(lock => lock.name === key)).toBe(true)
     firstReply.release(); firstRead?.release()
     expect(await firstSaving).toBe(true)
     await secondReply.reading
@@ -416,14 +425,14 @@ describe('RoomReadConsentController', () => {
   })
 
 
-  it('resolves accepted Off after another accepted Off replaced its durable receipt', async () => {
+  it('resolves accepted Off after another accepted Off joins its durable receipts', async () => {
     const h = setup(); h.seed('on'); h.reads('refuse')
     expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
     const firstReceipt = localStorage.getItem(key)
     const peer = h.peer()
     expect(await peer.setRoomEnabled(room, false)).toBe(false)
     expect(localStorage.getItem(key)).not.toBe(firstReceipt)
-    expect(localStorage.getItem(key) ?? '').toMatch(/^a:/)
+    expect(JSON.parse(localStorage.getItem(key) ?? '[]')).toEqual([firstReceipt, expect.stringMatching(/^a:/)])
     h.reads('accept'); h.seed('on')
     expect(await h.controller.refresh(room)).toBe(true)
     expect(localStorage.getItem(key)).toBeNull()
@@ -591,27 +600,24 @@ describe('RoomReadConsentController', () => {
     expect(h.publications()).toHaveLength(1)
   })
 
-  it('defers peer On until active Off settles and preserves the denial through reopen', async () => {
+  it('keeps live Off through overlapping peer On and a confirmed retry', async () => {
     const h = setup(); h.seed('on'); h.writes('refuse')
     const refusal = h.holdRefusal(), retirement = gate()
-    const off = h.controller.setRoomEnabled(room, false)
-    await refusal.reading
+    const off = h.controller.setRoomEnabled(room, false); await refusal.reading
     const denial = localStorage.getItem(key)
     h.writes('accept')
     const peer = h.peer(async () => { retirement.reached(); await retirement.held; return true })
-    const on = peer.setRoomEnabled(room, true)
-    expect((await locks.query()).pending.some(lock => lock.name === key)).toBe(true)
+    const on = peer.setRoomEnabled(room, true); await retirement.reading
     expect(localStorage.getItem(key)).toBe(denial)
-    expect(h.publications()).toHaveLength(1)
+    retirement.release(); expect(await on).toBe(false)
     refusal.release(); expect(await off).toBe(false)
-    await retirement.reading
     expect(await h.reopen().refresh(room)).toBe(false)
     const settled = localStorage.getItem(key)
-    retirement.release(); expect(await on).toBe(true)
+    expect(await peer.setRoomEnabled(room, true)).toBe(true)
     window.dispatchEvent(new StorageEvent('storage', { key, oldValue: settled, newValue: null }))
     expect(await h.controller.refresh(room)).toBe(true)
     expect(localStorage.getItem(key)).toBeNull()
-    expect(h.publications()).toHaveLength(2)
+    expect(h.publications()).toHaveLength(3)
   })
   it.each(['connection', 'restart', 'unawaited restart', 'caller'] as const)('retires only abandoned Off after fresh confirmation across %s', async boundary => {
     const h = setup(); h.seed('on'); const reply = h.holdPublishReply(); let current = true
@@ -633,30 +639,31 @@ describe('RoomReadConsentController', () => {
     expect(h.publications()).toHaveLength(1)
   })
 
-  it('does not publish a queued On after its lifecycle expires', async () => {
+  it('does not publish an unstarted On after its lifecycle expires', async () => {
     const h = setup(); h.seed('on'); h.writes('refuse')
     const held = h.holdRefusal()
     const off = h.controller.setRoomEnabled(room, false); await held.reading
     h.writes('accept')
-    const peer = h.peer(), on = peer.setRoomEnabled(room, true)
-    expect((await locks.query()).pending.some(lock => lock.name === key)).toBe(true)
-    await peer.invalidate()
-    expect(await on).toBe(false)
+    const retirement = gate(), peer = h.peer(async () => {
+      retirement.reached(); await retirement.held; return true
+    })
+    const on = peer.setRoomEnabled(room, true); await retirement.reading
+    const invalidated = peer.invalidate(); retirement.release()
+    await invalidated; expect(await on).toBe(false)
     expect(h.publications()).toHaveLength(1)
     held.release(); expect(await off).toBe(false)
     expect(await h.reopen().refresh(room)).toBe(false)
     expect(h.publications()).toHaveLength(1)
   })
-  it.each(['missing', 'refused'] as const)('keeps a durable failed Off without publishing when lifetime coordination is %s', async mode => {
+  it.each(['missing', 'refused'] as const)('saves both choices when optional Web Locks are %s', async mode => {
     const unavailable = mode === 'missing' ? undefined : { request: () => Promise.reject(new DOMException('Coordination denied', 'SecurityError')) }
     vi.stubGlobal('navigator', Object.defineProperty(Object.create(navigator), 'locks', { value: unavailable }))
     const h = setup(); h.seed('on')
-    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
-    expect(localStorage.getItem(key) ?? '').toMatch(/^f:/)
-    expect(h.controller.state(room)).toMatchObject({ enabled: false, error: 'local' })
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(true)
     expect(await h.reopen().refresh(room)).toBe(false)
-    expect(await h.controller.setRoomEnabled(room, true)).toBe(false)
-    expect(h.publications()).toHaveLength(0)
+    expect(await h.controller.setRoomEnabled(room, true)).toBe(true)
+    expect(await h.reopen().refresh(room)).toBe(true)
+    expect(h.publications()).toHaveLength(2)
   })
 
   it('keeps an abandoned pending Off through restart when the server is On or unavailable', async () => {
@@ -672,44 +679,38 @@ describe('RoomReadConsentController', () => {
     reply.release(); expect(await saving).toBe(false)
     expect(h.publications()).toHaveLength(1)
   })
-  it('recovers a pending generation after its native owner exits without releasing it', async () => {
+  it('recovers a pending generation after its ownership connection closes', async () => {
+    const opened = observeDatabases()
     const h = setup(); h.seed('on'); const reply = h.holdPublishReply()
     const saving = h.controller.setRoomEnabled(room, false); await reply.reading
-    await h.controller.dispose()
     const pending = localStorage.getItem(key)
-    const owner = new Worker(`
-      const { locks, parentPort, workerData } = require('node:worker_threads');
-      // A pending promise alone does not keep a worker alive.
-      parentPort.on('message', () => {});
-      locks.request(workerData, () => {
-        parentPort.postMessage('owned');
-        return new Promise(() => {});
-      });
-    `, { eval: true, workerData: key })
+    const owner = opened.find(db => pending !== null && db.name.endsWith(pending.slice(2)))
+    if (!owner) throw new Error('Expected an attempt ownership connection')
     try {
-      expect((await once(owner, 'message'))[0]).toBe('owned')
       const reopened = h.reopen()
       expect(await reopened.refresh(room)).toBe(false)
       expect(localStorage.getItem(key)).toBe(pending)
-      await owner.terminate()
+      owner.close(); await h.controller.invalidate()
       expect(await reopened.refresh(room)).toBe(false)
       expect(localStorage.getItem(key)).toBeNull()
       h.seed('on'); expect(await reopened.refresh(room)).toBe(true)
       reply.release(); expect(await saving).toBe(false)
-    } finally { await owner.terminate() }
+    } finally { owner.close() }
   })
 
   it.each(['room', 'account'] as const)('keeps save ownership independent for another %s', async scope => {
-    const held = gate(), h = setup(); h.seed('off')
+    const held = gate(), h = setup(); h.seed('on'); h.writes('refuse')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(false)
+    h.writes('accept'); h.seed('off')
     const other = new RoomReadConsentController({ ...h.deps,
       getCurrentJid: () => scope === 'account' ? 'bob@localhost/second' : 'alice@localhost/second',
     }, async () => { held.reached(); await held.held; return false })
-    const saving = other.setRoomEnabled(scope === 'room' ? replayFixture.room : room, true)
+    const saving = other.setRoomEnabled(scope === 'room' ? replayFixture.room : room, false)
     try {
       await held.reading
-      const own = h.controller.setRoomEnabled(room, true)
-      expect((await locks.query()).pending).toHaveLength(0)
-      expect(await own).toBe(true)
+      expect(await h.controller.refresh(room)).toBe(false)
+      expect(localStorage.getItem(key)).toBeNull()
+      h.seed('on'); expect(await h.controller.refresh(room)).toBe(true)
       held.release(); expect(await saving).toBe(false)
       expect(h.publications()).toHaveLength(1)
     } finally { held.release(); await other.dispose() }
@@ -746,6 +747,141 @@ describe('RoomReadConsentController', () => {
     expect(await h.controller.refresh(room)).toBe(true)
     expect(localStorage.getItem(key)).toBeNull()
     expect(h.publications()).toHaveLength(2)
+  })
+
+  it.each(['persisted', 'reopened'] as const)('preserves overlapping Off before a held peer finishes: %s', async point => {
+    const h = setup(); h.seed('off'); const reply = h.holdPublishReply()
+    const first = h.controller.setRoomEnabled(room, true); await reply.reading
+    const peerRetirement = gate(), peer = h.peer(async () => {
+      peerRetirement.reached(); await peerRetirement.held; return true
+    })
+    const off = peer.setRoomEnabled(room, false)
+    await peer.dispose()
+    if (point === 'persisted') {
+      expect(localStorage.getItem(key)).not.toBeNull()
+    } else {
+      expect(await h.reopen().refresh(room)).toBe(false)
+    }
+    peerRetirement.release(); reply.release()
+    await Promise.all([first, off])
+  })
+  it.each([true, false])('saves compatible private consent %s without Web Locks', async enabled => {
+    vi.stubGlobal('navigator', Object.defineProperty(Object.create(navigator), 'locks', { value: undefined }))
+    const h = setup(); h.seed(enabled ? 'off' : 'on')
+    expect(await h.controller.setRoomEnabled(room, enabled)).toBe(true)
+    expect(await h.reopen().refresh(room)).toBe(enabled)
+    expect(h.publications()).toHaveLength(1)
+  })
+
+  it('persists each overlapping Off without replacing its live peer generation', async () => {
+    const h = setup(); h.seed('on'); const reply = h.holdPublishReply()
+    const first = h.controller.setRoomEnabled(room, false); await reply.reading
+    const original = localStorage.getItem(key), retirement = gate()
+    const peer = h.peer(async () => { retirement.reached(); await retirement.held; return true })
+    const second = peer.setRoomEnabled(room, false); await retirement.reading
+    const stored = localStorage.getItem(key)
+    const both: string[] = stored?.startsWith('[') ? JSON.parse(stored) : stored === null ? [] : [stored]
+    expect(both).toHaveLength(2); expect(both[0]).toBe(original)
+    await peer.dispose(); expect(await second).toBe(false)
+    h.seed('on'); expect(await h.reopen().refresh(room)).toBe(false)
+    reply.release(); await first
+    expect(localStorage.getItem(key)).toBe(both[1])
+    expect(await h.reopen().refresh(room)).toBe(false)
+    retirement.release()
+    expect(h.publications()).toHaveLength(1)
+  })
+
+  it('does not inspect a peer denial after its read is invalidated', async () => {
+    const h = setup(); h.seed('on'); const reply = h.holdPublishReply()
+    const saving = h.controller.setRoomEnabled(room, false); await reply.reading
+    const reads: string[] = [], peer = h.peer()
+    observeStorage({ read: key => reads.push(key) })
+    const reading = peer.refresh(room)
+    await peer.invalidate(); expect(await reading).toBe(false)
+    expect(reads).toEqual([])
+    reply.release(); await saving
+  })
+
+  it('does not publish after an unexpected ownership close event', async () => {
+    const opened = observeDatabases(), retirement = gate()
+    const h = setup(async () => { retirement.reached(); await retirement.held; return true }); h.seed('on')
+    const saving = h.controller.setRoomEnabled(room, false); await retirement.reading
+    const pending = localStorage.getItem(key)
+    const owner = opened.find(db => pending !== null && db.name.endsWith(pending.slice(2)))
+    if (!owner) throw new Error('Expected an attempt ownership connection')
+    owner.close(); owner.dispatchEvent(new IDBVersionChangeEvent('close'))
+    retirement.release()
+    expect(await saving).toBe(false)
+    expect(await h.reopen().refresh(room)).toBe(false)
+    expect(localStorage.getItem(key)).toBe(pending)
+    expect(h.publications()).toHaveLength(0)
+  })
+
+  it('observes an independently held native witness before retiring its denial', async () => {
+    const opened = observeDatabases(), h = setup(); h.seed('on'); const reply = h.holdPublishReply()
+    const saving = h.controller.setRoomEnabled(room, false); await reply.reading
+    const pending = localStorage.getItem(key)
+    const original = opened.find(db => pending !== null && db.name.endsWith(pending.slice(2)))
+    if (!original) throw new Error('Expected an attempt ownership connection')
+    await h.controller.dispose()
+    const owner = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open(original.name)
+      request.onsuccess = () => resolve(request.result)
+      request.onerror = () => reject(request.error)
+    })
+    try {
+      const reopened = h.reopen()
+      expect(await reopened.refresh(room)).toBe(false)
+      expect(localStorage.getItem(key)).toBe(pending)
+      owner.close()
+      expect(await reopened.refresh(room)).toBe(false)
+      expect(localStorage.getItem(key)).toBeNull()
+      h.seed('on'); expect(await reopened.refresh(room)).toBe(true)
+      reply.release(); expect(await saving).toBe(false)
+    } finally { owner.close() }
+  })
+  it('does not adopt a newer failed Off from a notice during an On readback', async () => {
+    const h = setup(); h.seed('off'); const held = h.holdRead()
+    const saving = h.controller.setRoomEnabled(room, true); await held.reading
+    h.writes('refuse'); expect(await h.peer().setRoomEnabled(room, false)).toBe(false)
+    const failed = localStorage.getItem(key)
+    expect(failed ?? '').toMatch(/^f:/)
+    expect(await h.controller.refresh(room)).toBe(false)
+    held.release(); expect(await saving).toBe(false)
+    expect(localStorage.getItem(key)).toBe(failed)
+    expect(await h.reopen().refresh(room)).toBe(false)
+    expect(h.publications()).toHaveLength(2)
+  })
+
+  it('establishes ownership before publishing its durable pending intent', async () => {
+    const opened = observeDatabases(), states: boolean[] = []
+    observeStorage({ write: (name, value) => {
+      if (name === key && value.startsWith('p:')) states.push(opened.some(db => db.name.endsWith(value.slice(2))))
+    } })
+    const h = setup(); h.seed('on')
+    expect(await h.controller.setRoomEnabled(room, false)).toBe(true)
+    expect(states).toEqual([true])
+    expect(h.publications()).toHaveLength(1)
+  })
+
+  it('does not surrender live ownership to a deletion probe', async () => {
+    const opened = observeDatabases(), h = setup(); h.seed('on'); const reply = h.holdPublishReply()
+    const saving = h.controller.setRoomEnabled(room, false); await reply.reading
+    const pending = localStorage.getItem(key)
+    const owner = opened.find(db => pending !== null && db.name.endsWith(pending.slice(2)))
+    if (!owner) throw new Error('Expected an attempt ownership connection')
+    try {
+      const observation = await new Promise<'blocked' | 'removed'>((resolve, reject) => {
+        const request = indexedDB.deleteDatabase(owner.name)
+        request.onblocked = () => resolve('blocked')
+        request.onsuccess = () => resolve('removed')
+        request.onerror = () => reject(request.error)
+      })
+      expect(observation).toBe('blocked')
+      expect(localStorage.getItem(key)).toBe(pending)
+    } finally {
+      await h.controller.invalidate(); reply.release(); await saving
+    }
   })
 
 })
