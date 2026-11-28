@@ -55,7 +55,7 @@ export class RoomReadConsentController {
   private connection: ReturnType<ModuleDependencies['getXmpp']> | undefined
   private epoch = 0
   private disposed = false
-  private retirement?: { account: string; task: Promise<boolean> }
+  private retirement?: { account: string; current: () => boolean; task: Promise<boolean> }
 
   constructor(private readonly deps: ModuleDependencies,
     private readonly retireLegacy: (account: string, isCurrent: () => boolean) => Promise<boolean>,
@@ -269,12 +269,12 @@ export class RoomReadConsentController {
     slot.current = current
     return current
   }
-  private async retire(account: string): Promise<boolean> {
-    if (this.retirement?.account === account) return this.retirement.task
+  private async retire(account: string, erased: () => boolean): Promise<boolean> {
+    if (this.retirement?.account === account && this.retirement.current()) return this.retirement.task
     const identity = this.identity, connection = this.connection, epoch = this.epoch
     const current = () => !this.disposed && identity === this.deps.getCurrentJid() && connection === this.deps.getXmpp()
-      && epoch === this.epoch && account === getBareJid(this.deps.getCurrentJid() ?? '')
-    const entry = { account, task: Promise.resolve(false) }
+      && epoch === this.epoch && account === getBareJid(this.deps.getCurrentJid() ?? '') && !erased()
+    const entry = { account, current, task: Promise.resolve(false) }
     // The retiree must recheck this guard inside its commit, after any coordination await.
     entry.task = Promise.resolve().then(() => current() ? this.retireLegacy(account, current) : false).catch(() => false).finally(() => {
       if (this.retirement === entry) this.retirement = undefined
@@ -317,11 +317,12 @@ export class RoomReadConsentController {
     if (!account || !room || this.disposed || !isCurrent()) return false
     const slot = this.slot(room)
     if (slot.state.saving) { slot.noticeRevision++; return false }
-    const current = this.boundary(room, slot, isCurrent), key = this.key(account, room)
+    const erased = this.captureErasure(account)
+    const current = this.boundary(room, slot, isCurrent, erased), key = this.key(account, room)
     const { snapshot, canRetire } = await this.captureDenial(key, current)
     if (!current()) return false
     const suppression = this.suppresses(account, room)
-    const legacyRetired = await this.retire(account)
+    const legacyRetired = await this.retire(account, erased)
     if (!current()) return false
     if (!legacyRetired) { this.apply(account, room, slot, { status: 'unavailable' }, false); return false }
     const result = await this.preference.read(room, current)
@@ -348,7 +349,7 @@ export class RoomReadConsentController {
         started = true
         let { snapshot, canRetire } = await this.captureDenial(key, current, pending)
         if (!current()) return false
-        const legacyRetired = await this.retire(account)
+        const legacyRetired = await this.retire(account, erased)
         if (!current()) return false
         if (enabled && !legacyRetired) { this.apply(account, room, slot, { status: 'unavailable' }, false); return false }
         const receipt = async (phase: 'a' | 'f') => {

@@ -275,3 +275,52 @@ it.each(['hidden', 'visible', 'foreground', 'awake'] as const)('preserves Off pu
       ?.getChild('item')?.getChild('setting', ROOM_READ_PREFERENCE_NS)?.attrs.value).toBe('off')
   } finally { release(); await saving; await cleanup() }
 })
+
+// Intent: local erasure drops reader snapshots without changing server consent or replaying traffic.
+it('does not restore pre-clear reader snapshots after reconfirming server On', async () => {
+  const { markers, row, mockXmppClientInstance, cleanup } = await setupTransport()
+  try {
+    expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
+    expect(await markers.ensureEligible(roomFixture.room)).toBe(true)
+    if (!row.stanzaId || !row.occupantId) throw new Error('Replay fixture lacks marker identity')
+    await markers.receive(roomFixture.room, xml('message', { type: 'groupchat', from: row.from },
+      xml('displayed', { xmlns: 'urn:xmpp:chat-markers:0', id: row.stanzaId }),
+      xml('occupant-id', { xmlns: 'urn:xmpp:occupant-id:0', id: row.occupantId })))
+    expect(markers.readers(roomFixture.room, row)).toEqual([{ occupantId: row.occupantId, nick: row.nick, avatar: undefined }])
+    mockXmppClientInstance.send.mockClear()
+    localStorage.clear()
+    window.dispatchEvent(new StorageEvent('storage', { key: null }))
+    await markers.refreshForegroundConsent()
+    expect(markers.isEnabledFor(roomFixture.room)).toBe(true)
+    expect(await markers.ensureEligible(roomFixture.room)).toBe(true)
+    markers.roomChanged(roomFixture.room)
+    expect(markers.readers(roomFixture.room, row)).toEqual([])
+    expect(mockXmppClientInstance.send.mock.calls.filter(([stanza]) => stanza.name === 'message' && stanza.getChild('displayed'))).toHaveLength(0)
+  } finally { await cleanup() }
+})
+
+// Intent: distinct hidden/sleep return boundaries require fresh confirmation on the same transport.
+it.each(['hidden', 'sleeping'] as const)('starts fresh consent after %s while the earlier return reply is held', async leave => {
+  const { client, markers, server, holdNextConfirmation, mockXmppClientInstance, cleanup } = await setupTransport()
+  let held: ReturnType<typeof holdNextConfirmation> | undefined
+  let first: Promise<void> | undefined, second: Promise<void> | undefined
+  try {
+    expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
+    vi.spyOn(client.connection, 'notifySystemState').mockResolvedValue(undefined)
+    const reads = () => mockXmppClientInstance.iqCaller.request.mock.calls.filter(([iq]) => iq.getChild('pubsub', PUBSUB)?.getChild('items', PUBSUB)).length
+    const before = reads()
+    held = holdNextConfirmation()
+    first = client.notifySystemState('visible')
+    await held.started
+    await client.notifySystemState(leave)
+    server.respond(xml('iq', { type: 'set' }, xml('pubsub', { xmlns: PUBSUB },
+      xml('publish', { node: OTHER_NODE }, xml('item', { id: JSON.stringify([roomFixture.room, 'read-position']) },
+        xml('setting', { xmlns: ROOM_READ_PREFERENCE_NS, room: roomFixture.room, key: 'read-position', value: 'off' }))))))
+    second = client.notifySystemState(leave === 'hidden' ? 'visible' : 'awake')
+    await vi.waitFor(() => expect(reads()).toBe(before + 2))
+    await second
+    expect(markers.sharingState(roomFixture.room)).toMatchObject({ enabled: false, server: 'off' })
+    held.release(); await first
+    expect(markers.sharingState(roomFixture.room)).toMatchObject({ enabled: false, server: 'off' })
+  } finally { held?.release(); await first; await second; await cleanup() }
+})

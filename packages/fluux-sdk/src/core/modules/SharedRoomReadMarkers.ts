@@ -65,7 +65,10 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   private onProfileClear = (event: StorageEvent) => {
     if (event.key === null || event.key === ROOM_READ_MARKERS_CLEAR_GENERATION_KEY) {
       void this.consent.retireErased()
-      if (event.key === null || this.consentStorageChanged(event)) void this.refreshForegroundConsent()
+      if (event.key === null || this.consentStorageChanged(event)) {
+        void super.invalidateSession(true)
+        void this.refreshForegroundConsent()
+      }
     }
   }
   override getConsent = (): RoomReadConsent => {
@@ -189,6 +192,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
     return () => !this.stopped && session === this.session && current()
   }
   override async suspendViewing(): Promise<void> {
+    this.foreground = undefined
     const released = this.consent.expirePermissions()
     await super.invalidateSession()
     await released

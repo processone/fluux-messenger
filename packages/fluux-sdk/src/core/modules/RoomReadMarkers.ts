@@ -50,6 +50,12 @@ export async function retireRoomReadMarkersConsent(account: string, current: () 
   try {
     return await withConsentStorage(() => {
       if (!current()) return false
+      const guard = readClearGuard()
+      // Keep the existing account erasure identity across legacy edits, not across profile recreation.
+      if (guard.legacy[account]?.choice !== '' || !guard.legacy[account]?.generation) {
+        guard.legacy[account] = { choice: '', generation: generateUUID() }
+        localStorage.setItem(CLEAR_GENERATION_KEY, JSON.stringify({ generation: guard.generation, legacy: guard.legacy }))
+      }
       if (localStorage.getItem(storageKey(account, 'consent')) === null
         && readConsentFence(localStorage.getItem(storageKey(account, 'migration')))) return true
       const fence = clearFence()
@@ -64,16 +70,20 @@ export function captureRoomReadErasure(account: string): () => boolean {
   try {
     const stamp = () => {
       const guard = readClearGuard()
-      return JSON.stringify([guard.generation, guard.legacy[account]?.choice === '' ? guard.legacy[account]?.generation : null])
+      return [guard.generation, guard.legacy[account]?.choice === '' ? guard.legacy[account]?.generation ?? null : null] as const
     }
-    const opening = stamp()
+    const [profile, opening] = stamp()
+    let generation = opening
     let fence = localStorage.getItem(storageKey(account, 'migration')), erased = false
     return () => {
       if (erased) return true
       try {
         const latestFence = localStorage.getItem(storageKey(account, 'migration'))
-        erased = opening !== stamp() || fence !== null && latestFence === null
-        // First retirement can establish the profile fence after this operation starts.
+        const [latestProfile, latestGeneration] = stamp()
+        erased = profile !== latestProfile || generation !== null && generation !== latestGeneration
+          || fence !== null && latestFence === null
+        // First retirement establishes the account identity and fence for a cold profile.
+        generation ??= latestGeneration
         fence ??= latestFence
         return erased
       } catch { return false }

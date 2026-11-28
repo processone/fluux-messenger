@@ -13,6 +13,7 @@ const {
   mockPresenceDisconnect,
   mockClientNotifySystemState,
   mockRefreshRoomConsent,
+  mockSuspendRoomViewing,
   mockClientSetClientState,
   mockClientNudgeReconnect,
   mockClientVerifyConnectionHealth,
@@ -85,6 +86,7 @@ const {
     mockPresenceDisconnect: vi.fn(),
     mockClientNotifySystemState: vi.fn().mockResolvedValue(undefined),
     mockRefreshRoomConsent: vi.fn().mockResolvedValue(undefined),
+    mockSuspendRoomViewing: vi.fn().mockResolvedValue(undefined),
     mockClientSetClientState: vi.fn(),
     mockClientNudgeReconnect: vi.fn(),
     mockClientVerifyConnectionHealth: vi.fn().mockResolvedValue(undefined),
@@ -132,7 +134,7 @@ vi.mock('@fluux/sdk', () => ({
   useXMPP: () => ({
     client: {
       notifySystemState: mockClientNotifySystemState,
-      roomReadMarkers: { refreshForegroundConsent: mockRefreshRoomConsent },
+      roomReadMarkers: { refreshForegroundConsent: mockRefreshRoomConsent, suspendViewing: mockSuspendRoomViewing },
       setClientState: mockClientSetClientState,
       nudgeReconnect: mockClientNudgeReconnect,
       verifyConnectionHealth: mockClientVerifyConnectionHealth,
@@ -344,6 +346,22 @@ describe('usePlatformState', () => {
   })
 
   describe('window focus reconnect trigger', () => {
+    // Intent: a distinct window return must not reuse permission work from before its blur.
+    it('ends the room return boundary on blur and removes that listener on cleanup', async () => {
+      mockConnectionStatus.current = 'online'
+      const { unmount } = renderHook(() => usePlatformState())
+      vi.clearAllMocks()
+      await act(async () => {
+        window.dispatchEvent(new Event('blur'))
+        window.dispatchEvent(new Event('focus'))
+      })
+      expect(mockSuspendRoomViewing).toHaveBeenCalledTimes(1)
+      expect(mockRefreshRoomConsent).toHaveBeenCalledTimes(1)
+      unmount()
+      window.dispatchEvent(new Event('blur'))
+      expect(mockSuspendRoomViewing).toHaveBeenCalledTimes(1)
+    })
+
     it('should trigger reconnect when window gains focus while reconnecting', async () => {
       mockConnectionStatus.current = 'reconnecting'
       renderHook(() => usePlatformState())

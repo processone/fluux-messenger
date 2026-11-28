@@ -721,12 +721,19 @@ export function usePlatformState() {
       })
     }
 
+    const handleWindowBlur = () => {
+      void client.roomReadMarkers.suspendViewing().catch(err => {
+        console.error('[PlatformState] Error suspending room viewing:', err)
+      })
+    }
     document.addEventListener('visibilitychange', handleVisibilityChange)
     window.addEventListener('focus', handleWindowFocus)
+    window.addEventListener('blur', handleWindowBlur)
 
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityChange)
       window.removeEventListener('focus', handleWindowFocus)
+      window.removeEventListener('blur', handleWindowBlur)
     }
   }, [status, client, shouldHandleWake, maybeReloadOnLongWake, logEvent])
 
