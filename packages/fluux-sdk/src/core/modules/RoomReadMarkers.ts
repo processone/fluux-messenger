@@ -82,9 +82,9 @@ function accountFenceBoundary(account: string): string | null {
       const generation: unknown = JSON.parse(history.generation ?? 'null')
       if (!Array.isArray(generation) || generation.length !== 3 || typeof generation[2] !== 'string') return null
       const stored = readConsentContinuity(account, 'restriction')
-      // Committed generations preserve a verified restriction after a legacy edit consumes its original input.
+      // The recorded clear survives legacy edits, including all-Off rotating the ordering epoch.
       if (guard.legacy[account]?.choice === '' && generation[0] === guard.legacy[account]?.generation
-        && typeof generation[1] === 'string' && generation[1] === stored?.generation && generation[2] === history.epoch)
+        && typeof generation[1] === 'string' && generation[1] === stored?.generation)
         return '!' + generation[1]
       epoch = generation[2]
     } catch { return null }
