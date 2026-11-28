@@ -1,0 +1,12 @@
+{
+  "source": "Disposable stock-server bind and resume readings; opaque identifiers are SHA-256 hashes, not reusable tokens. differentSession is the distinct observed bind IQ identifier used as an invalid resume reference.",
+  "account": "alice@localhost",
+  "boundJid": "alice@localhost/fluux-wmsb7e",
+  "reopenedEntity": "alice@localhost",
+  "session": "740e139799e8a6cd1ccac98eb151317ed1e29151020e08b60fe52d064077e392",
+  "differentSession": "84393030d30818ccfe875b8ff37ca7a0ddca99d6aae2eab731b9c7e8fc5aedc4",
+  "otherResource": "alice@localhost/fluux-w8v23h",
+  "inbound": 12,
+  "outbound": 12,
+  "foreignBoundJid": "bob@localhost/proof-5b4bfd5a-1e14-4d5b-9f63-05c49b486f6e"
+}

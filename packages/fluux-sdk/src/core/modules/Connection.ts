@@ -1,7 +1,7 @@
 import type { DiscoveryDiagnostics } from '../../utils/websocketDiscovery'
 import { installOrderTolerantErrors } from '../../utils/xmppError'
 import type { DiscoveryFailure, SmResumptionState } from '../types/connection'
-import { client, Client, Element, xml } from '@xmpp/client'
+import { client, Client, Element, xml, jid as parseJid } from '@xmpp/client'
 import { getMechanism } from '@xmpp/client/lib/createOnAuthenticate.js'
 import { createActor } from 'xstate'
 import { BaseModule, type ModuleDependencies } from './BaseModule'
@@ -2210,7 +2210,7 @@ export class Connection extends BaseModule {
    */
   private recordSmEnabled(id: string, advertisedMax: unknown): void {
     this.smBegunId = id
-    this.smPersistence.beginSession(id, 0, advertisedMax)
+    this.smPersistence.beginSession(id, 0, advertisedMax, this.xmpp?.jid?.toString())
     this.syncSmWindow()
     if (this.credentials?.jid) {
       void this.smPersistence.persist(this.credentials.jid, this.credentials.resource || '')
@@ -2300,6 +2300,9 @@ export class Connection extends BaseModule {
     if (!this.xmpp) return () => {}
 
     let resolved = false
+    const clientAtStart = this.xmpp
+    // A confirmed resume may finish after its local retry window; retain the attempted session's binding.
+    const previous = this.smPersistence.getCache()
 
     const handleResult = (isResumption: boolean) => {
       if (resolved) return
@@ -2373,6 +2376,16 @@ export class Connection extends BaseModule {
         // SM session successfully resumed
         const previd = nonza.attrs.previd as string
         const smLive = this.xmpp?.streamManagement
+        const account = this.credentials?.jid && getBareJid(this.credentials.jid)
+        const address = previous?.boundJid
+        // Traditional SM resume skips binding and leaves a newly created entity bare.
+        // Only the matching authenticated session may restore its original bind result.
+        if (clientAtStart === this.xmpp && previous?.id === previd && smLive?.id === previd
+          && account && address && getBareJid(address) === account && getResource(address)
+          && clientAtStart.jid && getBareJid(clientAtStart.jid.toString()) === account
+          && !getResource(clientAtStart.jid.toString())) {
+          clientAtStart.jid = parseJid(address)
+        }
         const inbound = smLive ? smLive.inbound : 0
         // patchSmResumeQueue already applied h and left only the messages to resend,
         // so sm.outbound + sm.outbound_q.length reflects the new total sent count.

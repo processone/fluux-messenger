@@ -65,7 +65,11 @@ other clients. Active room views observe their node and retry observation of a
 missing node without creating it. A known room notification expires permission
 before a fresh validated read, even when no room watch is attached. Its payload
 never authorizes sharing. A client that cannot confirm the subscription cannot
-enable On; it can still attempt Off.
+enable On; it can still attempt Off. Full-resource replies must match the active
+connection's authenticated binding. Traditional stream resumption restores that
+binding only from the same account's matching saved session, never from a requested
+resource or the subscription reply itself. Older session records without a saved
+binding do not gain one from their requested resource.
 
 Local clearing stops old work and removes the selected account's local failed-Off
 records and watermarks. It does not delete the server's choice. Opening the room

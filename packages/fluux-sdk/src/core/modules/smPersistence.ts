@@ -11,15 +11,16 @@ import type { StorageAdapter, JoinedRoomInfo, SmResumptionState } from '../types
 import type { ResolutionLogger } from './serverResolution'
 import { DEFAULT_SM_MAX_SECONDS, isWithinSmWindow, resolveSmWindowMs } from './smResumptionPolicy'
 import { NS_STANZA_ID } from '../namespaces'
+import { getResource } from '../jid'
 
 /**
  * The slice of the live xmpp.js client that SM capture reads.
  *
- * Deliberately narrower than `Client`: `getState` only ever reads the four
- * Stream Management counters, so callers (and test doubles) need not stand up
- * a whole client to be typed correctly.
+ * Captures the authenticated address along with the counters, without requiring
+ * callers to supply unrelated client capabilities.
  */
 export interface SmStateSource {
+  jid?: { toString(): string } | null
   streamManagement?: {
     id?: string | null
     /** Whether the stream currently counts what is sent, which also queues it until acknowledged. */
@@ -35,6 +36,8 @@ export interface SmStateSource {
 /** Cached SM state: lives in memory, survives socket death. */
 export interface SmStateCache {
   id: string
+  /** Actual bind result; a requested resource is not evidence of the server's binding. */
+  boundJid?: string
   inbound: number
   /**
    * Total outbound stanzas the server is expected to know about on resume
@@ -166,10 +169,11 @@ export class SmPersistence {
    * omits `max`, so a window never leaks from one session to the next.
    * @returns the window (ms) now in force
    */
-  beginSession(id: string, inbound: number, advertisedMax: unknown): number {
+  beginSession(id: string, inbound: number, advertisedMax: unknown, boundJid?: string): number {
     const windowMs = resolveSmWindowMs(this.requestSeconds, advertisedMax)
     this.settleNewSession()
-    this.cache = { id, inbound, outbound: 0, timestamp: Date.now(), windowMs }
+    this.cache = { id, inbound, outbound: 0, timestamp: Date.now(), windowMs,
+      ...(boundJid && getResource(boundJid) ? { boundJid } : {}) }
     return windowMs
   }
 
@@ -323,6 +327,7 @@ export class SmPersistence {
     const timestamp = typeof state.timestamp === 'number' ? state.timestamp : Date.now()
     const entry: SmStateCache = {
       id: state.id,
+      ...(typeof state.boundJid === 'string' && getResource(state.boundJid) ? { boundJid: state.boundJid } : {}),
       inbound: state.inbound,
       outbound: state.outbound,
       timestamp,
@@ -344,7 +349,8 @@ export class SmPersistence {
     const windowMs = this.cache?.id === id
       ? this.cache.windowMs
       : resolveSmWindowMs(this.requestSeconds, undefined)
-    this.cache = { id, inbound, outbound, timestamp: Date.now(), windowMs }
+    const boundJid = this.cache?.id === id ? this.cache.boundJid : undefined
+    this.cache = { id, inbound, outbound, timestamp: Date.now(), windowMs, ...(boundJid ? { boundJid } : {}) }
     // The resumed client holds whatever is still unacknowledged from here on.
     this.unacknowledged = null
   }
@@ -408,8 +414,11 @@ export class SmPersistence {
       // at disconnect and the crash path would re-open.
       const pendingOutbound = Array.isArray(sm.outbound_q) ? sm.outbound_q.length : 0
       const previous = this.cache?.id === sm.id ? this.cache : null
+      const address = xmpp?.jid?.toString()
+      const boundJid = address && getResource(address) ? address : previous?.boundJid
       this.cache = {
         id: sm.id,
+        ...(boundJid ? { boundJid } : {}),
         inbound: sm.inbound || 0,
         outbound: (sm.outbound || 0) + pendingOutbound,
         // A frozen live object read after the interruption is not a fresh capture.
@@ -447,6 +456,7 @@ export class SmPersistence {
 
       await this.deps.storageAdapter.setSessionState(jid, {
         smId: this.cache.id,
+        ...(this.cache.boundJid ? { boundJid: this.cache.boundJid } : {}),
         smInbound: this.cache.inbound,
         smOutbound: this.cache.outbound,
         smWindowMs: this.cache.windowMs,
@@ -478,6 +488,7 @@ export class SmPersistence {
 
     const state = {
       smId: this.cache.id,
+      ...(this.cache.boundJid ? { boundJid: this.cache.boundJid } : {}),
       smInbound: this.cache.inbound,
       smOutbound: this.cache.outbound,
       smWindowMs: this.cache.windowMs,
@@ -517,6 +528,7 @@ export class SmPersistence {
         // resume. Keep the rooms for rejoin.
         const loaded = this.restore({
           id: state.smId,
+          boundJid: state.boundJid,
           inbound: state.smInbound,
           outbound: state.smOutbound,
           timestamp: state.timestamp,

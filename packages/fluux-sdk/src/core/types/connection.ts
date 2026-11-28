@@ -78,6 +78,8 @@ export type ClientState = 'active' | 'inactive'
 export interface SmResumptionState {
   /** Stream Management session ID */
   id: string
+  /** Address received from authenticated binding, never the requested resource. */
+  boundJid?: string
   /** Number of stanzas received (for acknowledgment) */
   inbound: number
   /**
