@@ -56,18 +56,19 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   private attachLifecycle() {
     this.consent.subscribe(() => this.consentChanged())
     this.stopClear = onRoomReadMarkersLocalClear(async (account, allAccounts) => {
+      this.eraseAccountSnapshots(allAccounts ? null : account)
       this.consent.clearSuppression(account, allAccounts)
-      if (allAccounts || account === getBareJid(this.deps.getCurrentJid() ?? '')) await this.invalidateSession(true)
+      if (allAccounts || account === getBareJid(this.deps.getCurrentJid() ?? '')) await this.invalidateSession()
     })
     if (typeof window !== 'undefined') window.addEventListener('storage', this.onProfileClear)
   }
 
   private onProfileClear = (event: StorageEvent) => {
     if (event.key === null || event.key === ROOM_READ_MARKERS_CLEAR_GENERATION_KEY) {
+      this.eraseStorageSnapshots(event)
       void this.consent.retireErased()
       if (event.key === null || this.consentStorageChanged(event)) {
-        void super.invalidateSession(true)
-        void this.refreshForegroundConsent()
+        void this.reload()
       }
     }
   }
@@ -85,10 +86,12 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   protected override storageChanged(event: StorageEvent) {
     this.resetConsentData()
     if (event.key !== null && event.key !== ROOM_READ_MARKERS_CLEAR_GENERATION_KEY && this.consentStorageChanged(event))
-      void this.refreshForegroundConsent()
+      void this.reload()
   }
   override async reload(): Promise<boolean> {
-    await this.refreshForegroundConsent()
+    const suspended = this.suspendViewing(), viewing = this.captureViewingBoundary(), boundary = this.captureConsentBoundary()
+    await suspended
+    await this.refreshPermissions(() => viewing() && boundary())
     return !this.stopped
   }
   override async setRoomEnabled(room: string, enabled: boolean): Promise<boolean> {
@@ -199,8 +202,9 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   }
   override refreshForegroundConsent(): Promise<void> {
     if (this.foreground?.current()) return this.foreground.task
-    const current = this.captureConsentBoundary()
-    const task = this.suspendViewing().then(() => { if (current()) return this.refreshSession(false) })
+    const suspended = this.suspendViewing(), viewing = this.captureViewingBoundary(), boundary = this.captureConsentBoundary()
+    const current = () => viewing() && boundary()
+    const task = suspended.then(() => this.refreshPermissions(current))
     const pending = { task, current }
     this.foreground = pending
     const clear = () => { if (this.foreground === pending) this.foreground = undefined }
@@ -211,7 +215,12 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   override async refreshSession(invalidate = true): Promise<void> {
     if (invalidate) await this.invalidateSession()
     if (this.stopped) return
-    const account = getBareJid(this.deps.getCurrentJid() ?? ''), current = this.captureConsentBoundary()
+    const viewing = this.captureViewingBoundary(), boundary = this.captureConsentBoundary()
+    await this.refreshPermissions(() => viewing() && boundary())
+  }
+  private async refreshPermissions(current: () => boolean): Promise<void> {
+    if (this.stopped || !current()) return
+    const account = getBareJid(this.deps.getCurrentJid() ?? '')
     if (account) await retireRoomReadMarkersConsent(account, current)
     if (!current() || this.stopped) return
     await this.consent.refreshAll()

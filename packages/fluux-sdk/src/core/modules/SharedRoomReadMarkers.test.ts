@@ -13,6 +13,10 @@ import { RoomReadMarkers, ROOM_READ_MARKERS_STORAGE_KEY, clearRoomReadMarkersLoc
 import { ROOM_READ_SUPPRESSION_PREFIX } from './RoomReadConsentController'
 import { PUBSUB, NODE, creation, isolatedStorageFixture, room } from './fixtures/roomReadPreferenceServer'
 import replay from './fixtures/roomReadReplay.json'
+import { createMockStores, createMockRoom } from '../test-utils'
+import { parseMessageContent } from './messagingUtils'
+import { getResource } from '../jid'
+import type { RoomMessage } from '../types'
 
 // Intent: shared account consent replaces local grants without erasing sent
 // positions; actual marker sends and first publication require fresh authority.
@@ -21,11 +25,11 @@ beforeEach(() => { localStorage.clear(); vi.stubGlobal('crypto', webcrypto) })
 afterEach(() => { for (const instance of instances.splice(0)) instance.cancelPending(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 const key = (account: string, kind: string) => ROOM_READ_MARKERS_STORAGE_KEY + ':' + JSON.stringify([account, kind])
 const denial = (account: string) => ROOM_READ_SUPPRESSION_PREFIX + JSON.stringify([account, room])
-function setup(resource = 'first', respond: (iq: Element) => Promise<Element> | Element = () => { throw new Error('Unavailable transport') }, account: string | (() => string | null) = 'alice@localhost') {
+function setup(resource = 'first', respond: (iq: Element) => Promise<Element> | Element = () => { throw new Error('Unavailable transport') }, account: string | (() => string | null) = 'alice@localhost', stores: ModuleDependencies['stores'] = null) {
   const wire: Element[] = []
   const transport = client({ service: 'ws://127.0.0.1:5287/ws', domain: 'localhost', username: 'alice' })
   const deps: ModuleDependencies = {
-    stores: null, presence: createPresenceReader(), getCurrentJid: () => typeof account === 'function' ? account() : account + '/' + resource, getXmpp: () => transport,
+    stores, presence: createPresenceReader(), getCurrentJid: () => typeof account === 'function' ? account() : account + '/' + resource, getXmpp: () => transport,
     emit: () => {}, emitSDK: () => {}, sendStanza: async () => {},
     sendIQ: async iq => { wire.push(iq); return respond(iq) },
   }
@@ -53,6 +57,197 @@ function store(key: string, value: string | null) {
 }
 
 describe('shared marker integration', () => {
+  // Intent: the local-erasure rule expires pre-clear work even before first upgrade retirement establishes an identity.
+  it.each(['refresh', 'on', 'off'] as const)('binds first queued %s retirement to its original profile', async mode => {
+    const server = isolatedStorageFixture()
+    let unavailable = false
+    const retire = legacyConsent.retireRoomReadMarkersConsent, coordinate = coordination.withConsentStorage
+    let armed = true, retiring = false, reached!: () => void, release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { reached = resolve })
+    vi.spyOn(legacyConsent, 'retireRoomReadMarkersConsent').mockImplementation((account, current) => {
+      retiring = true
+      return retire(account, current)
+    })
+    vi.spyOn(coordination, 'withConsentStorage').mockImplementation(async <T>(action: () => T, onStarted?: () => void): Promise<T> => {
+      if (armed && retiring) { armed = false; reached(); await held }
+      return coordinate(action, onStarted)
+    })
+    const { markers, deps, wire } = setup('first', iq => {
+      if (unavailable) throw new Error('Unavailable transport')
+      return server.respond(iq)
+    })
+    const legacy = new RoomReadMarkers(deps); instances.push(legacy)
+    expect(await legacy.setRoomEnabled(room, true)).toBe(true)
+    const older = mode === 'refresh' ? markers.refreshConsent(room) : markers.setRoomEnabled(room, mode === 'on')
+    let newer: Promise<boolean> | undefined
+    try {
+      await started
+      localStorage.clear()
+      await retire('alice@localhost', () => true)
+      const recreated = new RoomReadMarkers(deps); instances.push(recreated)
+      expect(await recreated.setRoomEnabled(room, false)).toBe(true)
+      if (mode === 'off') {
+        const write = localStorage.setItem.bind(localStorage)
+        vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+          if (key.startsWith(ROOM_READ_SUPPRESSION_PREFIX)) throw new DOMException('Storage refused', 'QuotaExceededError')
+          write(key, value)
+        })
+        unavailable = true
+        newer = markers.setRoomEnabled(room, false)
+      }
+      const after = profileSnapshot(), requests = wire.length
+      release(); await older; await newer
+      if (mode !== 'off') {
+        expect(profileSnapshot()).toEqual(after)
+        expect(wire).toHaveLength(requests)
+      }
+      expect(wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)
+        ?.getChild('item')?.getChild('setting')?.attrs.value === 'on')).toHaveLength(0)
+      if (mode === 'off') {
+        unavailable = false
+        expect(await setup('later', server.respond).markers.setRoomEnabled(room, true)).toBe(true)
+        await markers.refreshConsent(room)
+        expect(markers.sharingState(room)).toMatchObject({ enabled: false, error: 'local' })
+      }
+    } finally { release(); await older; await newer }
+  })
+
+  // Intent: the fresh-return rule cannot borrow a background read begun after blur.
+  it.each(['storage', 'reload'] as const)('keeps held %s refresh separate from a real return', async trigger => {
+    const server = isolatedStorageFixture()
+    let reads = 0, hold = false, reached!: () => void, release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { reached = resolve })
+    const { markers } = setup('first', async iq => {
+      const response = server.respond(iq)
+      if (iq.getChild('pubsub', PUBSUB)?.getChild('items', PUBSUB)) {
+        reads++
+        if (hold) { hold = false; reached(); await held }
+      }
+      return response
+    })
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    const unsubscribe = markers.subscribe(() => {})
+    await markers.suspendViewing()
+    reads = 0; hold = true
+    let background: Promise<boolean> | undefined, returning: Promise<void> | undefined
+    try {
+      if (trigger === 'reload') background = markers.reload()
+      else window.dispatchEvent(new StorageEvent('storage', { key: key('alice@localhost', 'consent') }))
+      await started
+      server.respond(xml('iq', { type: 'set' }, xml('pubsub', { xmlns: PUBSUB },
+        xml('publish', { node: NODE }, xml('item', { id: JSON.stringify([room, 'read-position']) },
+          xml('setting', { xmlns: ROOM_READ_PREFERENCE_NS, room, key: 'read-position', value: 'off' }))))))
+      returning = markers.refreshForegroundConsent()
+      await vi.waitFor(() => expect(reads).toBe(2))
+      await returning
+      expect(markers.sharingState(room)).toMatchObject({ enabled: false, server: 'off' })
+      release(); await background
+      expect(markers.isEnabledFor(room)).toBe(false)
+    } finally { release(); await background; await returning; unsubscribe() }
+  })
+
+  // Intent: the fresh-return rule expires background work that has not reached its read before an actual return.
+  it('does not resume a background retirement in the next return lifetime', async () => {
+    const server = isolatedStorageFixture()
+    let reads = 0
+    const { markers } = setup('first', iq => {
+      if (iq.getChild('pubsub', PUBSUB)?.getChild('items', PUBSUB)) reads++
+      return server.respond(iq)
+    })
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    await markers.suspendViewing()
+    let armed = true, reached!: () => void, release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { reached = resolve })
+    const coordinate = coordination.withConsentStorage
+    vi.spyOn(coordination, 'withConsentStorage').mockImplementation(async <T>(action: () => T, onStarted?: () => void): Promise<T> => {
+      if (armed) { armed = false; reached(); await held }
+      return coordinate(action, onStarted)
+    })
+    reads = 0
+    const background = markers.reload()
+    try {
+      await started
+      server.respond(xml('iq', { type: 'set' }, xml('pubsub', { xmlns: PUBSUB },
+        xml('publish', { node: NODE }, xml('item', { id: JSON.stringify([room, 'read-position']) },
+          xml('setting', { xmlns: ROOM_READ_PREFERENCE_NS, room, key: 'read-position', value: 'off' }))))))
+      await markers.refreshForegroundConsent()
+      release(); await background
+      expect(reads).toBe(1)
+      expect(markers.sharingState(room)).toMatchObject({ enabled: false, server: 'off' })
+    } finally { release(); await background }
+  })
+
+  // Intent: the local-erasure rule drops the named inactive account's readers/order, not another account's snapshots or server choice.
+  it.each(['inactive', 'signed out', 'local inactive'] as const)('purges scoped sibling snapshots while %s', async state => {
+    const stores = createMockStores(), packet = parse(replay.message), reflected = parse(replay.marker)
+    const parsed = parseMessageContent({ messageEl: packet, body: packet.getChildText('body')!, expectedStanzaIdBy: replay.room })
+    const ownNick = getResource(reflected.attrs.from)!, author = packet.getChild('occupant-id', 'urn:xmpp:occupant-id:0')!.attrs.id
+    const row: RoomMessage = { type: 'groupchat', roomJid: replay.room, id: packet.attrs.id, stanzaId: parsed.stanzaId, originId: parsed.originId,
+      from: packet.attrs.from, nick: getResource(packet.attrs.from)!, occupantId: author,
+      body: parsed.processedBody, timestamp: parsed.timestamp, isOutgoing: false }
+    if (!row.stanzaId) throw new Error('Replay fixture requires its archive identity')
+    stores.room.getRoom.mockReturnValue(createMockRoom(replay.room, { nickname: ownNick, joined: true,
+      isPrivate: true, isNonAnonymous: true, occupants: new Map([
+        [ownNick, { nick: ownNick, occupantId: reflected.getChild('occupant-id', 'urn:xmpp:occupant-id:0')!.attrs.id, role: 'participant', affiliation: 'member' }],
+        [row.nick, { nick: row.nick, occupantId: author, role: 'participant', affiliation: 'member' }],
+      ]) }))
+    stores.room.getMessageByArchiveId.mockResolvedValue(row)
+    stores.room.getAllRoomMessages.mockReturnValue([{ jid: replay.room, messages: [row] }])
+    let identity: string | null = 'alice@localhost/first'
+    const servers = { alice: isolatedStorageFixture(), bob: isolatedStorageFixture(false, 'bob@localhost') }
+    const { markers, wire } = setup('first', iq => iq.getChild('pubsub')
+      ? (identity?.startsWith('bob@') ? servers.bob : servers.alice).respond(iq) : parse(replay.disco), () => identity, stores)
+    const latest = parse(replay.newest), latestContent = parseMessageContent({ messageEl: latest, body: latest.getChildText('body')!, expectedStanzaIdBy: replay.room })
+    const newest: RoomMessage = { ...row, id: latest.attrs.id, stanzaId: latestContent.stanzaId, originId: latestContent.originId, body: latestContent.processedBody, timestamp: latestContent.timestamp }
+    if (!newest.stanzaId) throw new Error('Replay fixture requires the newer archive identity')
+    stores.room.getMessageByArchiveId.mockImplementation(async (_room, id) => id === newest.stanzaId ? newest : row)
+    const peer = (target = row) => xml('message', { from: row.from, type: 'groupchat' },
+      xml('displayed', { xmlns: 'urn:xmpp:chat-markers:0', id: target.stanzaId! }),
+      xml('occupant-id', { xmlns: 'urn:xmpp:occupant-id:0', id: author }))
+    const fill = async () => {
+      expect(await markers.setRoomEnabled(replay.room, true)).toBe(true)
+      expect(await markers.ensureEligible(replay.room)).toBe(true)
+      markers.recordArchiveOrder(replay.room, replay.archive.map(raw => parse(raw).getChild('result', 'urn:xmpp:mam:2')!.attrs.id))
+      await markers.receive(replay.room, peer(), [row, newest], false)
+      expect(markers.readers(replay.room, row)).toHaveLength(1)
+    }
+    await fill()
+    identity = 'bob@localhost/first'; await fill()
+    const published = () => wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)).length
+    const publications = published()
+    const bob = markers.readers(replay.room, row), before = localStorage.getItem(legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)!
+    if (state === 'signed out') identity = null
+    if (state === 'local inactive') expect(await clearRoomReadMarkersLocalData('alice@localhost')).toBe(true)
+    else {
+      // A separate module instance supplies the sibling's real clear without this realm's local callbacks.
+      vi.resetModules()
+      const sibling = await import('./RoomReadMarkers')
+      expect(await sibling.clearRoomReadMarkersLocalData('alice@localhost')).toBe(true)
+    }
+    const encoded = localStorage.getItem(legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)
+    if (state !== 'local inactive') window.dispatchEvent(new StorageEvent('storage', { key: legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY, oldValue: before, newValue: encoded }))
+    identity = 'bob@localhost/first'
+    expect(markers.readers(replay.room, row)).toEqual(bob)
+    identity = 'alice@localhost/first'
+    await markers.refreshConsent(replay.room)
+    expect(markers.isEnabledFor(replay.room)).toBe(true)
+    expect(await markers.ensureEligible(replay.room)).toBe(true)
+    expect(markers.readers(replay.room, row)).toEqual([])
+    await markers.receive(replay.room, peer(), [row, newest], false)
+    await markers.receive(replay.room, peer(newest), [row, newest], false)
+    expect(markers.readers(replay.room, row)).toHaveLength(1)
+    expect(markers.readers(replay.room, newest)).toEqual([])
+    identity = 'bob@localhost/first'
+    await markers.refreshConsent(replay.room)
+    expect(await markers.ensureEligible(replay.room)).toBe(true)
+    await markers.receive(replay.room, peer(newest), [row, newest], false)
+    expect(markers.readers(replay.room, newest)).toHaveLength(1)
+    expect(published()).toBe(publications)
+  })
+
   // Intent: each actual return requires new confirmation, even while the previous return is unfinished.
   it('starts fresh confirmation on a second return while the first reply is held', async () => {
     const server = isolatedStorageFixture()
@@ -388,7 +583,9 @@ describe('shared marker integration', () => {
       for (const change of changes) store(change.key, change.newValue)
       for (const change of changes) window.dispatchEvent(new StorageEvent('storage', change))
       identity = 'alice@localhost/first'; respond = alice.respond
-      await markers.refreshConsent(room)
+      const close = markers.watchConsent(room)
+      await markers.refreshForegroundConsent()
+      close()
       expect(markers.isEnabledFor(room)).toBe(true)
       identity = 'bob@localhost/first'; respond = bob.respond
       await markers.refreshConsent(room)
@@ -640,7 +837,9 @@ describe('shared marker integration', () => {
         window.dispatchEvent(new StorageEvent('storage', { key: null }))
       } else expect(await clearRoomReadMarkersLocalData('alice@localhost', scope === 'all')).toBe(true)
       identity = 'alice@localhost/first'
-      await markers.refreshConsent(room)
+      const close = markers.watchConsent(room)
+      await markers.refreshForegroundConsent()
+      close()
       expect(markers.isEnabledFor(room)).toBe(true)
       identity = 'bob@localhost/first'; respond = bob.respond
       await markers.refreshConsent(room)

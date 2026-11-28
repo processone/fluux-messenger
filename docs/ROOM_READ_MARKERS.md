@@ -42,7 +42,9 @@ cannot substitute an earlier On for that check. Reconnect, stream resume, accoun
 changes and local clearing invalidate outdated operations. Foreground returns
 expire viewing evidence and cached permission, but preserve explicit saves on an
 unchanged session. Duplicate signals for one return share a refresh; leaving the
-window expires that refresh. Refreshing permission never creates a viewed event.
+window expires that refresh. Background storage reloads do not occupy the return
+refresh; a later return invalidates their viewing lifetime. Refreshing permission
+never creates a viewed event.
 Saving keeps keyboard focus and shows the room switch as busy. Saving and account clearing are asynchronous.
 Web Locks support is not required.
 
@@ -69,11 +71,13 @@ Local clearing stops old work and removes the selected account's local failed-Of
 records and watermarks. It does not delete the server's choice. Opening the room
 afterward requires a new server confirmation and fresh focused viewing. Delayed
 clearing notifications must not cancel newer saves or erase newer unsaved Off.
-Clearing also drops cached reader positions and ordering; confirming server On
-cannot restore those snapshots. Retirement preserves the existing account erasure
-identity across ordinary legacy edits, but recreating cleared storage gets a new
-identity. The existing legacy-format erasure protections remain in place for older
-profiles.
+Clearing also drops the named account’s cached reader positions and ordering,
+even while signed out or viewing another account. Other accounts retain their
+snapshots; confirming server On cannot restore erased snapshots. Retirement
+preserves the existing account erasure identity across ordinary legacy edits, carrying forward the older local profile’s
+opaque continuity identity before its first upgrade retirement. Recreating cleared
+storage gets a new identity. The existing legacy-format erasure protections remain
+in place for older profiles.
 
 <details>
 <summary>Legacy local-format coordination and erasure</summary>

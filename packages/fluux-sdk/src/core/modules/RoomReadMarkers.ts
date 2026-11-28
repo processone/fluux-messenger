@@ -53,9 +53,11 @@ export async function retireRoomReadMarkersConsent(account: string, current: () 
       const guard = readClearGuard()
       // Keep the existing account erasure identity across legacy edits, not across profile recreation.
       if (guard.legacy[account]?.choice !== '' || !guard.legacy[account]?.generation) {
-        guard.legacy[account] = { choice: '', generation: generateUUID() }
+        guard.legacy[account] = { choice: '', generation: accountErasureIdentity(account, guard) ?? generateUUID() }
         localStorage.setItem(CLEAR_GENERATION_KEY, JSON.stringify({ generation: guard.generation, legacy: guard.legacy }))
       }
+      // Let the captured guard recognize this transaction's identity before it changes the fence.
+      if (!current()) return false
       if (localStorage.getItem(storageKey(account, 'consent')) === null
         && readConsentFence(localStorage.getItem(storageKey(account, 'migration')))) return true
       const fence = clearFence()
@@ -70,7 +72,7 @@ export function captureRoomReadErasure(account: string): () => boolean {
   try {
     const stamp = () => {
       const guard = readClearGuard()
-      return [guard.generation, guard.legacy[account]?.choice === '' ? guard.legacy[account]?.generation ?? null : null] as const
+      return [guard.generation, accountErasureIdentity(account, guard)] as const
     }
     const [profile, opening] = stamp()
     let generation = opening
@@ -82,13 +84,18 @@ export function captureRoomReadErasure(account: string): () => boolean {
         const [latestProfile, latestGeneration] = stamp()
         erased = profile !== latestProfile || generation !== null && generation !== latestGeneration
           || fence !== null && latestFence === null
-        // First retirement establishes the account identity and fence for a cold profile.
+        // An empty profile may learn its first identity; an existing identity is never replaced.
         generation ??= latestGeneration
         fence ??= latestFence
         return erased
       } catch { return false }
     }
   } catch { return () => false }
+}
+// Upgrade carries the existing opaque profile identity into the shared-consent tombstone.
+function accountErasureIdentity(account: string, guard: ClearGuard): string | null {
+  return (guard.legacy[account]?.choice === '' ? guard.legacy[account]?.generation : undefined)
+    ?? readConsentContinuity(account)?.id ?? (readConsentFence(localStorage.getItem(storageKey(account, 'migration')))?.epoch || null)
 }
 interface LegacyPermission { choice: string; generation?: string; local?: string; revoked?: string[]; edits?: Record<string, string>; epoch?: string }
 interface ClearGuard { generation: string | null; legacy: Record<string, LegacyPermission>; open: boolean }
@@ -794,6 +801,40 @@ export class RoomReadMarkers extends BaseModule {
       || JSON.stringify(before.legacy[account]) !== JSON.stringify(after.legacy[account])
   }
 
+  protected eraseAccountSnapshots(account: string | null) {
+    this.seenStorageRevision = storageRevision
+    const collections = [this.positions, this.orders, this.badges, this.badgeRooms, this.proofs,
+      this.discovery, this.pending, this.queued]
+    // Probe keys wrap the room key; its epoch also invalidates late ordering lookups.
+    const edges = [this.probes, this.orderPending]
+    const keys = new Set([...this.epochs.keys(), ...collections.flatMap(values => [...values.keys()]),
+      ...edges.flatMap(values => [...values.keys()].map(key => JSON.parse(key)[0] as string))])
+    for (const key of keys) {
+      if (account !== null && JSON.parse(key)[0] !== account) continue
+      clearTimeout(this.discovery.get(key)?.retryTimer)
+      // A late lookup must not restore the erased account's ordering or readers.
+      this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1)
+      for (const values of collections) values.delete(key)
+    }
+    for (const values of edges) for (const key of values.keys()) {
+      const roomKey = JSON.parse(key)[0] as string
+      if (account === null || JSON.parse(roomKey)[0] === account) values.delete(key)
+    }
+    if (account === null) this.accounts.clear()
+    else this.accounts.delete(account)
+    this.notify()
+  }
+  protected eraseStorageSnapshots(event: StorageEvent) {
+    if (event.key === null) { this.eraseAccountSnapshots(null); return }
+    const before = readClearGuard(event.oldValue), after = readClearGuard(event.newValue)
+    if (before.generation !== after.generation) { this.eraseAccountSnapshots(null); return }
+    for (const account of new Set([...Object.keys(before.legacy), ...Object.keys(after.legacy)])) {
+      const previous = before.legacy[account], next = after.legacy[account]
+      if ((previous?.choice === '' || next?.choice === '')
+        && (previous?.generation !== next?.generation || previous?.choice !== next?.choice)) this.eraseAccountSnapshots(account)
+    }
+  }
+
   private capture() {
     const session = super.captureQuery()
     const lifecycle = this.lifecycle
@@ -1024,6 +1065,10 @@ export class RoomReadMarkers extends BaseModule {
     this.queued.clear(); this.pending.clear(); this.proofs.clear(); this.discovery.clear(); this.probes.clear(); this.orderPending.clear()
     this.resetConsentData()
     return Promise.resolve()
+  }
+  protected captureViewingBoundary() {
+    const lifecycle = this.lifecycle
+    return () => lifecycle === this.lifecycle
   }
   suspendViewing(): Promise<void> { return this.invalidateSession() }
   async refreshForegroundConsent(): Promise<void> { await this.suspendViewing(); await this.refreshSession(false) }
