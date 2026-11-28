@@ -38,7 +38,7 @@ afterEach(async () => { for (const client of clients.splice(0)) await client.dis
 
 // Intent: approved recovery accepts explicit On after reopen only for the authenticated account/session's exact bound resource.
 describe('room consent after traditional stream resumption', () => {
-  it.each(['matching', 'other-resource', 'other-session', 'other-account', 'legacy-request-only', 'stale-session'] as const)('binds the resumed On publication to %s', async mode => {
+  it.each(['matching', 'other-resource', 'other-session', 'other-account', 'legacy-request-only', 'stale-session', 'deadline-after-admission'] as const)('binds the resumed On publication to %s', async mode => {
     const wire: Element[] = [], server = isolatedStorageFixture()
     let reached!: () => void, release!: () => void
     const started = new Promise<void>(resolve => { reached = resolve })
@@ -61,6 +61,20 @@ describe('room consent after traditional stream resumption', () => {
       timestamp: Date.now(), windowMs: DEFAULT_SM_MAX_SECONDS * 1000,
       ...(mode === 'legacy-request-only' ? {} : { boundJid: mode === 'other-account' ? capture.foreignBoundJid : capture.boundJid }),
     }
+    let admissionDeadlinePassed = false
+    if (mode === 'deadline-after-admission') {
+      let now = Date.now(), admissions = 0
+      const restore = SmPersistence.prototype.restore
+      vi.spyOn(Date, 'now').mockImplementation(() => now)
+      vi.spyOn(SmPersistence.prototype, 'restore').mockImplementation(function (this: SmPersistence, state) {
+        const accepted = restore.call(this, state)
+        if (accepted && ++admissions === 2) {
+          now = accepted.timestamp + accepted.windowMs + 1
+          admissionDeadlinePassed = true
+        }
+        return accepted
+      })
+    }
     let bareAtHandshake = ''
     transport.start = connection => {
       connection.jid = jid(capture.reopenedEntity)
@@ -82,9 +96,11 @@ describe('room consent after traditional stream resumption', () => {
     const saved = await saving
     expect(wire.some(iq => iq.getChild('pubsub', PUBSUB)?.getChild('subscribe', PUBSUB))).toBe(true)
     const publications = wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)?.getChild('item', PUBSUB)?.getChild('setting', 'urn:fluux:room-preferences:0')?.attrs.value === 'on')
-    expect(saved).toBe(mode === 'matching')
-    expect(publications).toHaveLength(mode === 'matching' ? 1 : 0)
-    expect(transport.clients.at(-1)?.jid?.toString()).toBe(['matching', 'other-resource', 'stale-session'].includes(mode) ? capture.boundJid : capture.reopenedEntity)
+    const accepted = mode === 'matching' || mode === 'deadline-after-admission'
+    if (mode === 'deadline-after-admission') expect(admissionDeadlinePassed).toBe(true)
+    expect(saved).toBe(accepted)
+    expect(publications).toHaveLength(accepted ? 1 : 0)
+    expect(transport.clients.at(-1)?.jid?.toString()).toBe(['matching', 'other-resource', 'stale-session', 'deadline-after-admission'].includes(mode) ? capture.boundJid : capture.reopenedEntity)
   })
 
   it('captures the authenticated bind rather than the requested resource at session enablement', async () => {

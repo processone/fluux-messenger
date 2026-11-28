@@ -830,7 +830,7 @@ export class Connection extends BaseModule {
       this.credentials = requestCredentials
       this.installXmppClient({ jid, password: requestCredentials.password, server: resolvedServer, resource, lang, rememberSession })
       attemptAuthentication = this.xmpp ? this.authentications.get(this.xmpp) : undefined
-      this.hydrateStreamManagement(restoredSmState ?? undefined)
+      const attemptedSmState = this.hydrateStreamManagement(restoredSmState ?? undefined)
       this.setupHandlers()
 
       await this.runTimedConnectionAttempt(
@@ -839,7 +839,8 @@ export class Connection extends BaseModule {
           // Signal machine: initial connection succeeded
           this.signalConnectionSuccess(isResumption, 'connect:connection-success')
           await this.handleConnectionSuccess(isResumption, `Connected as ${jid}`, effectiveJoinedRooms)
-        }
+        },
+        attemptedSmState
       )
     }
 
@@ -2249,7 +2250,7 @@ export class Connection extends BaseModule {
     }
   }
 
-  private hydrateStreamManagement(requested?: SmResumptionState): void {
+  private hydrateStreamManagement(requested?: SmResumptionState): SmResumptionState | undefined {
     // Reset resume tracking - we're starting a new resume attempt
     // This ensures 'fail' events during resume are properly logged as resume failures
     this.smResumeCompleted = false
@@ -2282,6 +2283,7 @@ export class Connection extends BaseModule {
       `Attempting SM session resumption (id: ${smState.id.slice(0, 8)}..., h_in: ${smState.inbound}, h_out: ${smState.outbound})`,
       'sm'
     )
+    return smState
   }
 
   /**
@@ -2295,14 +2297,14 @@ export class Connection extends BaseModule {
    */
   private setupConnectionHandlers(
     onConnected: (isResumption: boolean) => void | Promise<void>,
-    onError: (err: Error) => void
+    onError: (err: Error) => void,
+    previous?: SmResumptionState
   ): () => void {
     if (!this.xmpp) return () => {}
 
     let resolved = false
     const clientAtStart = this.xmpp
-    // A confirmed resume may finish after its local retry window; retain the attempted session's binding.
-    const previous = this.smPersistence.getCache()
+    // Hydration admitted this exact attempt; elapsed retry time cannot revoke a confirmed resume's binding.
 
     const handleResult = (isResumption: boolean) => {
       if (resolved) return
@@ -2480,7 +2482,8 @@ export class Connection extends BaseModule {
    */
   private runTimedConnectionAttempt(
     timeoutLabel: string,
-    onConnected: (isResumption: boolean) => void | Promise<void>
+    onConnected: (isResumption: boolean) => void | Promise<void>,
+    attemptedSmState?: SmResumptionState
   ): Promise<void> {
     if (!this.xmpp) {
       return Promise.reject(new Error(`${timeoutLabel} setup failed: no client`))
@@ -2548,7 +2551,8 @@ export class Connection extends BaseModule {
         (err) => {
           clearTimeout(timeoutId)
           reject(err)
-        }
+        },
+        attemptedSmState
       )
     })
   }
@@ -3097,7 +3101,7 @@ export class Connection extends BaseModule {
         this.deadSocketRecoveryInProgress = false
         this.installXmppClient(options)
         clientCreatedByThisAttempt = this.xmpp
-        this.hydrateStreamManagement(smState ?? undefined)
+        const attemptedSmState = this.hydrateStreamManagement(smState ?? undefined)
         this.setupHandlers()
         logInfo(`attemptReconnect: new client created, calling start() (${options.server})`)
 
@@ -3111,7 +3115,8 @@ export class Connection extends BaseModule {
               'Reconnected',
               previouslyJoinedRooms
             )
-          }
+          },
+          attemptedSmState
         )
       }
 
