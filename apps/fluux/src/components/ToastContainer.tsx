@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import { X, CheckCircle2, AlertCircle, Info } from 'lucide-react'
@@ -31,11 +31,10 @@ interface StackBox {
  * its notices do not fit. Both are null when no pane header / composer is on
  * screen (settings, empty state), which falls back to a fixed top offset.
  */
-function measureStack(): StackBox {
+function measureStack(find: Element | null): StackBox {
   const header = document.querySelector('main header')
   if (!header) return { top: null, maxHeight: null }
   let bottom = header.getBoundingClientRect().bottom
-  const find = document.querySelector('[data-find-on-page-bar]')
   if (find) bottom = Math.max(bottom, find.getBoundingClientRect().bottom + 8)
   // Follow the visible area when a mobile keyboard moves the visual viewport.
   const vv = window.visualViewport
@@ -52,24 +51,47 @@ export function ToastContainer() {
   const toasts = useToastStore((s) => s.toasts)
   const removeToast = useToastStore((s) => s.removeToast)
 
-  const [box, setBox] = useState<StackBox>({ top: null, maxHeight: null })
+  const stackRef = useRef<HTMLDivElement>(null)
   const hasToasts = toasts.length > 0
 
-  // Notices live a few seconds, so re-measure every frame while one is shown:
-  // the pane, the Find bar, the composer height and the viewport all change
-  // without any event this component could subscribe to.
   useLayoutEffect(() => {
-    if (!hasToasts) return
+    const stack = stackRef.current
+    if (!hasToasts || !stack) return
     let frame = 0
+    let find: Element | null = null
+    let lastBox: StackBox = { top: null, maxHeight: null }
+
+    // Apply placement in the same rendering update as a Find wrap, without waiting for a React commit.
+    // The stack disables transitions because reduced motion still sets a nonzero duration.
+    const place = () => {
+      const next = measureStack(find)
+      if (next.top !== lastBox.top) stack.style.top = next.top === null ? '' : `${next.top}px`
+      if (next.maxHeight !== lastBox.maxHeight) {
+        stack.style.maxHeight = next.maxHeight === null ? '' : next.maxHeight === 0 ? '0' : `${next.maxHeight}px`
+      }
+      lastBox = next
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+
+    // The header and visual viewport can move without Find ever changing size.
     const tick = () => {
-      const next = measureStack()
-      setBox((prev) => (prev.top === next.top && prev.maxHeight === next.maxHeight ? prev : next))
+      const nextFind = document.querySelector('[data-find-on-page-bar]')
+      if (nextFind !== find) {
+        if (find) observer?.unobserve(find)
+        find = nextFind
+        if (find) observer?.observe(find, { box: 'border-box' })
+      }
+      place()
       frame = requestAnimationFrame(tick)
     }
     tick()
-    return () => cancelAnimationFrame(frame)
+    return () => {
+      cancelAnimationFrame(frame)
+      observer?.disconnect()
+      stack.style.top = ''
+      stack.style.maxHeight = ''
+    }
   }, [hasToasts])
-  const { top, maxHeight } = box
 
   // Arrival banners are announced politely; focus never moves.
   const announced = [...toasts].reverse().find((toast) => toast.onClick)?.message ?? ''
@@ -77,9 +99,9 @@ export function ToastContainer() {
   return createPortal(
     <>
     <div aria-live="polite" className="sr-only">{announced}</div>
-    {toasts.length > 0 && <div
-      className={`fixed end-4 z-[9999] flex flex-col gap-2 overflow-y-auto overscroll-contain pointer-events-none ${top === null ? 'top-[calc(env(safe-area-inset-top)+4.5rem)]' : ''}`}
-      style={top === null ? undefined : { top, maxHeight: maxHeight ?? undefined }}
+    {hasToasts && <div
+      ref={stackRef}
+      className="fixed top-[calc(env(safe-area-inset-top)+4.5rem)] end-4 z-[9999] flex flex-col gap-2 overflow-y-auto overscroll-contain pointer-events-none transition-none"
       data-toast-stack
     >
       {toasts.map((toast) => {

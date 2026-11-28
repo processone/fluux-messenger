@@ -31,8 +31,6 @@ async function capture(page: Page, name: string) {
 async function findGeometry(input: Locator, singleRow = false) {
   await expect(input).toBeFocused()
   await syncEngineGeometry(input.page())
-  // Notices follow a grown bar a few frames later, and WebKit still lays them out at the old place,
-  // over the bar, after their style has changed (the reduced-motion rule keeps a short transition).
   await expect.poll(() => input.evaluate(el => {
     const notices = document.querySelector('[data-toast-stack]')
     return !notices || notices.getBoundingClientRect().top >= el.closest('[data-find-on-page-bar]')!.getBoundingClientRect().bottom
