@@ -94,14 +94,14 @@ export class RoomReadPreference {
     if (!current() || state === 'unavailable') return { status: 'unavailable' }
     if (state === 'absent') return { status: 'absent' }
     const result = await this.readItem(room, node.node, current)
-    if (result.status === 'confirmed' && result.enabled && !await this.subscriptionReady(node.node, current))
+    if (result.status === 'confirmed' && result.enabled && !await this.subscriptionReady(room, node.node, current))
       return { status: 'unavailable' }
     return current() ? result : { status: 'unavailable' }
   }
 
-  private async subscriptionReady(node: string, current: () => boolean, newNode = false): Promise<boolean> {
+  private async subscriptionReady(room: string, node: string, current: () => boolean, newNode = false): Promise<boolean> {
     if (!current()) return false
-    try { return await this.deps.ensureRoomReadSubscription?.(node, current, newNode) ?? true }
+    try { return await this.deps.ensureRoomReadSubscription?.(node, current, newNode, room) ?? true }
     catch { return false }
   }
 
@@ -151,7 +151,7 @@ export class RoomReadPreference {
       if (!current() || state !== 'ready') return finish({ status: 'unavailable' })
     }
     // Re-creation expires old observation even when Off cannot wait for its replacement.
-    const observation = this.subscriptionReady(node.node, current, newNode)
+    const observation = this.subscriptionReady(room, node.node, current, newNode)
     if (enabled && !await observation) return finish({ status: 'unavailable' })
     if (!current()) return finish({ status: 'unavailable' })
     confirmable = true

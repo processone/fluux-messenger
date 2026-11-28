@@ -2,7 +2,7 @@ import { xml, type Element } from '@xmpp/client'
 import type { ModuleDependencies } from './BaseModule'
 import { getBareJid } from '../jid'
 import { generateUUID } from '../../utils/uuid'
-import { RoomReadMarkers, onRoomReadMarkersLocalClear, retireRoomReadMarkersConsent, type RoomReadConsent } from './RoomReadMarkers'
+import { RoomReadMarkers, captureRoomReadErasure, ROOM_READ_MARKERS_CLEAR_GENERATION_KEY, onRoomReadMarkersLocalClear, retireRoomReadMarkersConsent, type RoomReadConsent } from './RoomReadMarkers'
 import { RoomReadConsentController } from './RoomReadConsentController'
 import { RoomReadPreference, canonicalRoomPreferenceJid, ROOM_READ_PREFERENCE_NS } from './RoomReadPreference'
 
@@ -24,6 +24,8 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   private readonly preference: RoomReadPreference
   private readonly interests = new Map<string, Interest>()
   private readonly subscriptions = new Map<string, { current: () => boolean; task: Promise<boolean> }>()
+  private readonly knownNodes = new Map<string, string>()
+  private foreground?: { task: Promise<void>; current: () => boolean }
   private stopClear?: () => void
   private stopped = false
   private session = 0
@@ -31,14 +33,15 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
 
   constructor(deps: ModuleDependencies) {
     super(deps)
-    const sharedDeps = { ...deps, ensureRoomReadSubscription: async (node: string, current: () => boolean, newNode = false) => {
+    const sharedDeps = { ...deps, ensureRoomReadSubscription: async (node: string, current: () => boolean, newNode = false, room?: string) => {
       if (!current()) return false
+      if (room) this.knownNodes.set(node, room)
       if (newNode) this.subscriptions.delete(node)
       const ready = await this.subscribeNode(node)
       return current() && ready
     } }
     this.preference = new RoomReadPreference(sharedDeps)
-    this.consent = new RoomReadConsentController(sharedDeps, retireRoomReadMarkersConsent)
+    this.consent = new RoomReadConsentController(sharedDeps, retireRoomReadMarkersConsent, captureRoomReadErasure)
     this.attachLifecycle()
   }
 
@@ -60,7 +63,10 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   }
 
   private onProfileClear = (event: StorageEvent) => {
-    if (event.key === null) void this.invalidateSession(true)
+    if (event.key === null || event.key === ROOM_READ_MARKERS_CLEAR_GENERATION_KEY) {
+      void this.consent.retireErased()
+      if (event.key === null || this.consentStorageChanged(event)) void this.refreshForegroundConsent()
+    }
   }
   override getConsent = (): RoomReadConsent => {
     const rooms = this.consent.rooms().sort()
@@ -74,14 +80,12 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
     await this.consent.refresh(room, this.captureConsentBoundary())
   }
   protected override storageChanged(event: StorageEvent) {
-    // Marker progress and another account's clear cannot cancel an explicit room choice.
-    if (!this.consentStorageChanged(event)) this.resetConsentData()
-    else void this.reload()
+    this.resetConsentData()
+    if (event.key !== null && event.key !== ROOM_READ_MARKERS_CLEAR_GENERATION_KEY && this.consentStorageChanged(event))
+      void this.refreshForegroundConsent()
   }
   override async reload(): Promise<boolean> {
-    this.resetConsentData()
-    await this.consent.invalidate()
-    await this.consent.refreshAll()
+    await this.refreshForegroundConsent()
     return !this.stopped
   }
   override async setRoomEnabled(room: string, enabled: boolean): Promise<boolean> {
@@ -166,6 +170,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
         const node = await this.preference.nodeName(interest.room, current)
         if (!node || !current()) return
         interest.node = node
+        this.knownNodes.set(node, interest.room)
         const ready = await this.subscribeNode(node)
         if (!current()) return
         interest.active = ready
@@ -179,6 +184,25 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
     return task
   }
 
+  protected override captureConsentBoundary() {
+    const current = super.captureConsentBoundary(), session = this.session
+    return () => !this.stopped && session === this.session && current()
+  }
+  override async suspendViewing(): Promise<void> {
+    const released = this.consent.expirePermissions()
+    await super.invalidateSession()
+    await released
+  }
+  override refreshForegroundConsent(): Promise<void> {
+    if (this.foreground?.current()) return this.foreground.task
+    const current = this.captureConsentBoundary()
+    const task = this.suspendViewing().then(() => { if (current()) return this.refreshSession(false) })
+    const pending = { task, current }
+    this.foreground = pending
+    const clear = () => { if (this.foreground === pending) this.foreground = undefined }
+    void task.then(clear, clear)
+    return task
+  }
   /** New transport and foreground boundaries never create viewport evidence. */
   override async refreshSession(invalidate = true): Promise<void> {
     if (invalidate) await this.invalidateSession()
@@ -212,9 +236,10 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
           const lost = child.is('delete', EVENT) || child.is('subscription', EVENT)
             && child.attrs.jid === getBareJid(this.deps.getCurrentJid() ?? '') && child.attrs.subscription !== 'subscribed'
           if (lost) this.subscriptions.delete(child.attrs.node)
+          const room = this.knownNodes.get(child.attrs.node)
+          if (room) this.consent.notice(room)
           for (const interest of this.interests.values()) if (interest.node === child.attrs.node) {
             if (lost) { interest.active = false; void this.connectInterest(interest) }
-            this.consent.notice(interest.room)
           }
         }
       }
@@ -226,7 +251,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
     if (this.stopped) return
     this.stopped = true
     for (const interest of this.interests.values()) clearTimeout(interest.timer)
-    this.interests.clear(); this.subscriptions.clear()
+    this.interests.clear(); this.subscriptions.clear(); this.knownNodes.clear()
     this.stopClear?.()
     this.stopClear = undefined
     if (typeof window !== 'undefined') window.removeEventListener('storage', this.onProfileClear)

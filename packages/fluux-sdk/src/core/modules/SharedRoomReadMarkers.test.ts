@@ -6,10 +6,11 @@ import { parse } from 'ltx'
 import type { ModuleDependencies } from './BaseModule'
 import { createPresenceReader } from '../presenceReader'
 import { SharedRoomReadMarkers } from './SharedRoomReadMarkers'
+import * as coordination from './roomReadConsentStorage'
 import { ROOM_READ_PREFERENCE_NS } from './RoomReadPreference'
-import { RoomReadMarkers, ROOM_READ_MARKERS_STORAGE_KEY, clearRoomReadMarkersLocalData, retireRoomReadMarkersConsent } from './RoomReadMarkers'
+import { RoomReadMarkers, ROOM_READ_MARKERS_STORAGE_KEY, clearRoomReadMarkersLocalData, retireRoomReadMarkersConsent, captureRoomReadErasure } from './RoomReadMarkers'
 import { ROOM_READ_SUPPRESSION_PREFIX } from './RoomReadConsentController'
-import { PUBSUB, NODE, isolatedStorageFixture, room } from './fixtures/roomReadPreferenceServer'
+import { PUBSUB, NODE, creation, isolatedStorageFixture, room } from './fixtures/roomReadPreferenceServer'
 import replay from './fixtures/roomReadReplay.json'
 
 // Intent: shared account consent replaces local grants without erasing sent
@@ -51,6 +52,197 @@ function store(key: string, value: string | null) {
 }
 
 describe('shared marker integration', () => {
+  // Intent: protecting newer Off must not let an older cold-profile On outlive clearing.
+  it('cancels cold-profile On before publication when the profile is cleared', async () => {
+    const server = isolatedStorageFixture()
+    server.respond(xml('iq', { type: 'set' }, creation()))
+    let release!: () => void, reached!: () => void, hold = true
+    const held = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { reached = resolve })
+    const { markers } = setup('first', async iq => {
+      const result = server.respond(iq)
+      if (hold && iq.getChild('pubsub', `${PUBSUB}#owner`)?.getChild('configure', `${PUBSUB}#owner`)) {
+        hold = false; reached(); await held
+      }
+      return result
+    })
+    const saving = markers.setRoomEnabled(room, true)
+    try {
+      await started
+      localStorage.clear()
+      window.dispatchEvent(new StorageEvent('storage', { key: null }))
+      await markers.refreshForegroundConsent()
+      release()
+      expect(await saving).toBe(false)
+      expect(server.events).toHaveLength(0)
+      expect(markers.isEnabledFor(room)).toBe(false)
+    } finally { release(); await saving }
+  })
+
+  // Intent: local clearing permanently expires already-observed work, even if the profile is restored.
+  it('keeps retirement expired after profile rollback', async () => {
+    const { deps } = setup()
+    const legacy = new RoomReadMarkers(deps); instances.push(legacy)
+    expect(await legacy.setRoomEnabled(room, true)).toBe(true)
+    const before = profileSnapshot()
+    const erased = captureRoomReadErasure('alice@localhost')
+    expect(erased()).toBe(false)
+    expect(await clearRoomReadMarkersLocalData('alice@localhost', true)).toBe(true)
+    expect(erased()).toBe(true)
+    for (const target of new Set([...before.keys(), ...profileSnapshot().keys()])) store(target, before.get(target) ?? null)
+    expect(await retireRoomReadMarkersConsent('alice@localhost', () => !erased())).toBe(false)
+    expect(localStorage.getItem(key('alice@localhost', 'consent'))).toBe(before.get(key('alice@localhost', 'consent')))
+  })
+
+  // Intent: view-only refresh must still reject retirement after provider teardown.
+  it('rejects queued retirement from a stopped foreground refresh', async () => {
+    const { markers, deps } = setup()
+    const coordinate = coordination.withConsentStorage
+    let release!: () => void, reached!: () => void, hold = true
+    const held = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { reached = resolve })
+    vi.spyOn(coordination, 'withConsentStorage').mockImplementation(async <T>(action: () => T, onStarted?: () => void): Promise<T> => {
+      if (hold) { hold = false; reached(); await held }
+      return coordinate(action, onStarted)
+    })
+    const refreshing = markers.refreshForegroundConsent()
+    try {
+      await started
+      markers.cancelPending()
+      const legacy = new RoomReadMarkers(deps); instances.push(legacy)
+      expect(await legacy.setRoomEnabled(room, true)).toBe(true)
+      const saved = localStorage.getItem(key('alice@localhost', 'consent'))
+      release()
+      await refreshing
+      expect(localStorage.getItem(key('alice@localhost', 'consent'))).toBe(saved)
+      expect(legacy.isEnabledFor(room)).toBe(true)
+    } finally { release(); await refreshing }
+  })
+
+  // Intent: ordinary returns expire viewing permission, not an explicit Off on the same stream.
+  it('coalesces return refreshes and publishes the Off held before publication', async () => {
+    const server = isolatedStorageFixture()
+    let hold = false, reached!: () => void, release!: () => void
+    const started = new Promise<void>(resolve => { reached = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    const { markers } = setup('first', async iq => {
+      const result = server.respond(iq)
+      if (hold && iq.getChild('pubsub', `${PUBSUB}#owner`)?.getChild('configure', `${PUBSUB}#owner`)) {
+        hold = false; reached(); await held
+      }
+      return result
+    })
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    hold = true
+    const saving = markers.setRoomEnabled(room, false)
+    try {
+      await started
+      const expire = vi.spyOn(markers, 'suspendViewing')
+      await Promise.all([markers.refreshForegroundConsent(), markers.refreshForegroundConsent()])
+      expect(expire).toHaveBeenCalledTimes(1)
+      expect(markers.sharingState(room).saving).toBe(true)
+      release()
+      expect(await saving).toBe(true)
+      expect(server.events.at(-1)?.getChild('event', `${PUBSUB}#event`)?.getChild('items', `${PUBSUB}#event`)
+        ?.getChild('item')?.getChild('setting', ROOM_READ_PREFERENCE_NS)?.attrs.value).toBe('off')
+    } finally { release(); await saving }
+  })
+
+  // Intent: a delayed full-clear event cannot erase or cancel an Off born after that clear.
+  it.each([
+    ['storage all', 'accepted'], ['storage all', 'refused'],
+    ['profile all', 'accepted'], ['profile all', 'refused'],
+  ] as const)('preserves newer unsaved Off through delayed %s events (%s publication)', async (scope, outcome) => {
+    const server = isolatedStorageFixture()
+    let hold = false, reached!: () => void, release!: () => void
+    const started = new Promise<void>(resolve => { reached = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    const { markers } = setup('first', async iq => {
+      if (outcome === 'refused' && iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)
+        ?.getChild('item', PUBSUB)?.getChild('setting', ROOM_READ_PREFERENCE_NS)?.attrs.value === 'off')
+        throw Object.assign(new Error('Publication refused'), { condition: 'forbidden' })
+      const result = server.respond(iq)
+      if (hold && iq.getChild('pubsub', `${PUBSUB}#owner`)?.getChild('configure', `${PUBSUB}#owner`)) {
+        hold = false; reached(); await held
+      }
+      return result
+    })
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    const before = profileSnapshot()
+    if (scope === 'storage all') localStorage.clear()
+    else expect(await clearRoomReadMarkersLocalData('alice@localhost', true)).toBe(true)
+    const after = profileSnapshot()
+    const changes = [...new Set([...before.keys(), ...after.keys()])].map(key => ({
+      key, oldValue: before.get(key) ?? null, newValue: after.get(key) ?? null,
+    })).filter(change => change.oldValue !== change.newValue)
+    const write = localStorage.setItem.bind(localStorage)
+    const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key.startsWith(ROOM_READ_SUPPRESSION_PREFIX)) throw new DOMException('Storage refused', 'QuotaExceededError')
+      write(key, value)
+    })
+    hold = true
+    const saving = markers.setRoomEnabled(room, false)
+    try {
+      await started
+      expect(localStorage.getItem(denial('alice@localhost'))).toBeNull()
+      if (scope === 'storage all') window.dispatchEvent(new StorageEvent('storage', { key: null }))
+      else for (const change of changes) window.dispatchEvent(new StorageEvent('storage', change))
+      await markers.refreshForegroundConsent()
+      expect(markers.sharingState(room).saving).toBe(true)
+      expect(markers.isEnabledFor(room)).toBe(false)
+      release()
+      expect(await saving).toBe(outcome === 'accepted')
+      await markers.refreshConsent(room)
+      expect(markers.isEnabledFor(room)).toBe(false)
+      expect(server.events.at(-1)?.getChild('event', `${PUBSUB}#event`)?.getChild('items', `${PUBSUB}#event`)
+        ?.getChild('item')?.getChild('setting', ROOM_READ_PREFERENCE_NS)?.attrs.value).toBe(outcome === 'accepted' ? 'off' : 'on')
+    } finally { release(); await saving; refused.mockRestore() }
+  })
+
+  // Intent: cross-tab erasure retires older memory denials in its named scope, even for inactive accounts.
+  it.each(['scoped', 'all'] as const)('applies cross-tab %s erasure to inactive memory without losing other accounts', async scope => {
+    const alice = isolatedStorageFixture(), bob = isolatedStorageFixture(false, 'bob@localhost')
+    let identity: string | null = 'alice@localhost/first', respond = alice.respond, unavailable = false
+    const { markers } = setup('first', iq => {
+      if (unavailable) throw new Error('Unavailable transport')
+      return respond(iq)
+    }, () => identity)
+    for (const account of ['alice', 'bob']) {
+      identity = account + '@localhost/first'; respond = account === 'alice' ? alice.respond : bob.respond
+      expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    }
+    const before = profileSnapshot()
+    expect(await clearRoomReadMarkersLocalData('alice@localhost', scope === 'all')).toBe(true)
+    const after = profileSnapshot()
+    const changes = [...new Set([...before.keys(), ...after.keys()])].map(key => ({
+      key, oldValue: before.get(key) ?? null, newValue: after.get(key) ?? null,
+    })).filter(change => change.oldValue !== change.newValue)
+    for (const change of changes) store(change.key, change.oldValue)
+    const write = localStorage.setItem.bind(localStorage)
+    const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key.startsWith(ROOM_READ_SUPPRESSION_PREFIX)) throw new DOMException('Storage refused', 'QuotaExceededError')
+      write(key, value)
+    })
+    const stop = markers.subscribe(() => {})
+    try {
+      for (const account of ['alice', 'bob']) {
+        identity = account + '@localhost/first'; respond = account === 'alice' ? alice.respond : bob.respond
+        unavailable = true
+        expect(await markers.setRoomEnabled(room, false)).toBe(false)
+        unavailable = false
+        expect(localStorage.getItem(denial(account + '@localhost'))).toBeNull()
+      }
+      for (const change of changes) store(change.key, change.newValue)
+      for (const change of changes) window.dispatchEvent(new StorageEvent('storage', change))
+      identity = 'alice@localhost/first'; respond = alice.respond
+      await markers.refreshConsent(room)
+      expect(markers.isEnabledFor(room)).toBe(true)
+      identity = 'bob@localhost/first'; respond = bob.respond
+      await markers.refreshConsent(room)
+      expect(markers.isEnabledFor(room)).toBe(scope === 'all')
+    } finally { stop(); refused.mockRestore() }
+  })
+
   it('does not import a real legacy local grant and retires it without changing the sent position', async () => {
     const { markers, deps } = setup()
     const legacy = new RoomReadMarkers(deps); instances.push(legacy)
@@ -125,7 +317,7 @@ describe('shared marker integration', () => {
     } finally { stopState(); stopWatching(); stopEvents() }
   })
 
-  it.each(['authentication completion', 'watermark update', 'another account clear'] as const)(
+  it.each(['authentication completion', 'watermark update', 'another account clear', 'same-profile other account clear'] as const)(
     'preserves a fresh explicit choice through %s', async change => {
       const server = isolatedStorageFixture()
       let published!: () => void, release!: () => void
@@ -137,25 +329,28 @@ describe('shared marker integration', () => {
         return result
       })
       const changes: { key: string; oldValue: string | null; newValue: string | null }[] = []
-      if (change === 'another account clear') {
+      if (change === 'another account clear' || change === 'same-profile other account clear') {
         const { deps } = setup('first', undefined, 'bob@localhost')
         const legacy = new RoomReadMarkers(deps); instances.push(legacy)
         expect(await legacy.setRoomEnabled(room, true)).toBe(true)
-        const before = profileSnapshot()
-        expect(await clearRoomReadMarkersLocalData('bob@localhost')).toBe(true)
-        const after = profileSnapshot()
-        for (const key of new Set([...before.keys(), ...after.keys()])) {
-          const oldValue = before.get(key) ?? null, newValue = after.get(key) ?? null
-          if (oldValue !== newValue) changes.push({ key, oldValue, newValue })
+        if (change === 'another account clear') {
+          const before = profileSnapshot()
+          expect(await clearRoomReadMarkersLocalData('bob@localhost')).toBe(true)
+          const after = profileSnapshot()
+          for (const key of new Set([...before.keys(), ...after.keys()])) {
+            const oldValue = before.get(key) ?? null, newValue = after.get(key) ?? null
+            if (oldValue !== newValue) changes.push({ key, oldValue, newValue })
+          }
+          // Replay real clearing writes as another tab's events, not this realm's clearing callback.
+          for (const { key, oldValue } of changes) store(key, oldValue)
         }
-        // Replay real clearing writes as another tab's events, not this realm's clearing callback.
-        for (const { key, oldValue } of changes) store(key, oldValue)
       }
       const stop = markers.subscribe(() => {})
       const saving = markers.setRoomEnabled(room, true)
       try {
         await reached
         if (change === 'authentication completion') await markers.refreshSession(false)
+        else if (change === 'same-profile other account clear') expect(await clearRoomReadMarkersLocalData('bob@localhost')).toBe(true)
         else if (change === 'watermark update') {
           const target = key('alice@localhost', 'watermarks'), oldValue = localStorage.getItem(target), newValue = replayWatermark()
           localStorage.setItem(target, newValue)

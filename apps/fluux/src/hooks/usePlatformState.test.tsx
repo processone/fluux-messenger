@@ -132,7 +132,7 @@ vi.mock('@fluux/sdk', () => ({
   useXMPP: () => ({
     client: {
       notifySystemState: mockClientNotifySystemState,
-      roomReadMarkers: { refreshSession: mockRefreshRoomConsent },
+      roomReadMarkers: { refreshForegroundConsent: mockRefreshRoomConsent },
       setClientState: mockClientSetClientState,
       nudgeReconnect: mockClientNudgeReconnect,
       verifyConnectionHealth: mockClientVerifyConnectionHealth,

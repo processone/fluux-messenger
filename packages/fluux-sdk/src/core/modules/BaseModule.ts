@@ -91,7 +91,7 @@ export interface ModuleDependencies {
    */
   getE2EEManager?: () => E2EEManager | null
   /** Bare-account observation must be confirmed before trusting or publishing On. */
-  ensureRoomReadSubscription?: (node: string, current: () => boolean, newNode?: boolean) => Promise<boolean>
+  ensureRoomReadSubscription?: (node: string, current: () => boolean, newNode?: boolean, room?: string) => Promise<boolean>
   recoverCorrection?: DeferredDecryptEngine['recoverCorrection']
   /**
    * Pull-based predicate: "is automatic reconnection currently allowed?"

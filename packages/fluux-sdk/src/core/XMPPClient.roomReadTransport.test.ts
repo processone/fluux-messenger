@@ -171,7 +171,7 @@ it('reattaches the same marker facade when provider bindings restart', async () 
 })
 
 // Intent: a revocation notice expires permission even after confirmation, before dispatch.
-it('rejects a confirmed marker while the notice read is still held', async () => {
+it.each(['established', 'reattaching', 'absent'] as const)('rejects a confirmed marker before notice refresh completes with %s watch', async watch => {
   const storage = await import('./modules/roomReadConsentStorage')
   const coordinate = storage.withConsentStorage
   const { markers, row, watermark, server, mockXmppClientInstance, holdNextConfirmation, cleanup } = await setupTransport()
@@ -179,6 +179,7 @@ it('rejects a confirmed marker while the notice read is still held', async () =>
   let release!: () => void, reached!: () => void
   const blocked = new Promise<void>(resolve => { reached = resolve })
   const gate = new Promise<void>(resolve => { release = resolve })
+  let releaseHash: (() => void) | undefined
   let holdTransaction = false, arm = true
   const request = mockXmppClientInstance.iqCaller.request.getMockImplementation()!
   let noticeRead: ReturnType<typeof holdNextConfirmation> | undefined
@@ -203,13 +204,19 @@ it('rejects a confirmed marker while the notice read is still held', async () =>
       xml('publish', { node: OTHER_NODE }, xml('item', { id: JSON.stringify([roomFixture.room, 'read-position']) },
         xml('setting', { xmlns: ROOM_READ_PREFERENCE_NS, room: roomFixture.room, key: 'read-position', value: 'off' }))))))
     noticeRead = holdNextConfirmation()
+    if (watch !== 'established') { stop?.(); stop = undefined }
+    if (watch === 'reattaching') {
+      const digest = crypto.subtle.digest.bind(crypto.subtle)
+      const hashing = new Promise<void>(resolve => { releaseHash = resolve })
+      vi.spyOn(crypto.subtle, 'digest').mockImplementation(async (algorithm, data) => { await hashing; return digest(algorithm, data) })
+      stop = markers.watchConsent(roomFixture.room)
+    }
     markers.observe(xml('message', { from: 'user@example.com' }, xml('event', { xmlns: `${PUBSUB}#event` }, xml('items', { node: OTHER_NODE }))))
-    await noticeRead.started
     release()
     await viewing
     expect(mockXmppClientInstance.send.mock.calls.filter(([stanza]) => stanza.name === 'message' && stanza.getChild('displayed'))).toHaveLength(0)
     expect(localStorage.getItem(watermark)).toBeNull()
-  } finally { release(); noticeRead?.release(); await viewing; stop?.(); await cleanup() }
+  } finally { releaseHash?.(); release(); noticeRead?.release(); await viewing; stop?.(); await cleanup() }
 })
 
 // Intent: optional room permission reads cannot hold up a healthy connection or force fallback.
@@ -238,4 +245,33 @@ it('finishes connecting while a watched room preference reply is held', async ()
     await vi.waitFor(() => expect(connected).toBe(true))
     expect(factory.mock.calls.length - attempts).toBe(1)
   } finally { release(); await connecting; stop(); await client.disconnect(); client.destroy() }
+})
+
+// Intent: system-state signals on an unchanged transport expire views without cancelling explicit Off.
+it.each(['hidden', 'visible', 'foreground', 'awake'] as const)('preserves Off publication during same-stream %s', async state => {
+  const { client, markers, server, mockXmppClientInstance, cleanup } = await setupTransport()
+  let release!: () => void, reached!: () => void
+  const held = new Promise<void>(resolve => { release = resolve })
+  const started = new Promise<void>(resolve => { reached = resolve })
+  const request = mockXmppClientInstance.iqCaller.request.getMockImplementation()!
+  let saving: Promise<boolean> | undefined
+  try {
+    expect(await markers.setRoomEnabled(roomFixture.room, true)).toBe(true)
+    vi.spyOn(client.connection, 'notifySystemState').mockResolvedValue(undefined)
+    let hold = true
+    mockXmppClientInstance.iqCaller.request.mockImplementation(async (iq: Element) => {
+      const response = await request(iq)
+      if (hold && iq.getChild('pubsub', `${PUBSUB}#owner`)?.getChild('configure', `${PUBSUB}#owner`)) {
+        hold = false; reached(); await held
+      }
+      return response
+    })
+    saving = markers.setRoomEnabled(roomFixture.room, false)
+    await started
+    await client.notifySystemState(state)
+    release()
+    expect(await saving).toBe(true)
+    expect(server.events.at(-1)?.getChild('event', `${PUBSUB}#event`)?.getChild('items', `${PUBSUB}#event`)
+      ?.getChild('item')?.getChild('setting', ROOM_READ_PREFERENCE_NS)?.attrs.value).toBe('off')
+  } finally { release(); await saving; await cleanup() }
 })

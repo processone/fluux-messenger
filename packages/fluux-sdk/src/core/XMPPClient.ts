@@ -1426,8 +1426,9 @@ export class XMPPClient {
         this.presenceActor.send({ type: 'SLEEP_DETECTED' })
         break
     }
-    await Promise.all([this.roomReadMarkers.invalidateSession(), this.connection.notifySystemState(state, sleepDurationMs)])
-    if (state === 'visible' || state === 'foreground' || state === 'awake') await this.roomReadMarkers.refreshSession(false)
+    const consent = state === 'visible' || state === 'foreground' || state === 'awake'
+      ? this.roomReadMarkers.refreshForegroundConsent() : this.roomReadMarkers.suspendViewing()
+    await Promise.all([consent, this.connection.notifySystemState(state, sleepDurationMs)])
   }
 
   /**

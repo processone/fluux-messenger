@@ -13,7 +13,7 @@ export interface SharedRoomReadConsentState {
   legacyRetired: boolean
   error?: 'remote' | 'local' | 'upgrade'
 }
-interface Slot { revision: number; noticeRevision: number; state: SharedRoomReadConsentState }
+interface Slot { revision: number; noticeRevision: number; state: SharedRoomReadConsentState; current?: () => boolean }
 interface DenialSnapshot { stored: string | null | undefined; memory: string | undefined }
 type DenialClear = 'cleared' | 'changed' | 'failed'
 const denialId = (raw: string | null | undefined) => /^[pfa]:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(raw ?? '') ? raw?.slice(2) : undefined
@@ -48,7 +48,7 @@ let releasingSaves: Promise<void> = Promise.resolve()
 export class RoomReadConsentController {
   private readonly preference: RoomReadPreference
   private slots = new Map<string, Slot>()
-  private denied = new Map<string, string>()
+  private denied = new Map<string, { raw: string; erased: () => boolean }>()
   private saves = new Set<{ current: () => boolean; stop: () => void; done: () => Promise<boolean> }>()
   private listeners = new Set<() => void>()
   private identity: string | null | undefined
@@ -58,13 +58,14 @@ export class RoomReadConsentController {
   private retirement?: { account: string; task: Promise<boolean> }
 
   constructor(private readonly deps: ModuleDependencies,
-    private readonly retireLegacy: (account: string, isCurrent: () => boolean) => Promise<boolean>) {
+    private readonly retireLegacy: (account: string, isCurrent: () => boolean) => Promise<boolean>,
+    private readonly captureErasure: (account: string) => () => boolean = () => () => false) {
     this.preference = new RoomReadPreference(deps)
     if (typeof window !== 'undefined') window.addEventListener('storage', this.onStorage)
   }
 
   private onStorage = (event: StorageEvent) => {
-    if (event.key === null) { this.clearSuppression(null, true); this.invalidate(); void this.refreshAll(); return }
+    if (event.key === null) { void this.retireErased(); return }
     if (!event.key.startsWith(ROOM_READ_SUPPRESSION_PREFIX)) return
     let affected: unknown
     try { affected = JSON.parse(event.key.slice(ROOM_READ_SUPPRESSION_PREFIX.length)) } catch { return }
@@ -72,7 +73,7 @@ export class RoomReadConsentController {
     if (!Array.isArray(affected) || affected.length !== 2 || typeof affected[0] !== 'string' || typeof affected[1] !== 'string') return
     const room = canonicalRoomPreferenceJid(affected[1])
     if (!room) return
-    const memory = this.denied.get(event.key)
+    const memory = this.memory(event.key)
     if (memory !== undefined && records(event.oldValue).some(raw => sameDenial(memory, raw))
       && !records(event.newValue).some(raw => sameDenial(memory, raw))) this.denied.delete(event.key)
     if (affected[0] !== account) return
@@ -96,6 +97,33 @@ export class RoomReadConsentController {
     const prefix = ROOM_READ_SUPPRESSION_PREFIX + JSON.stringify([account]).slice(0, -1) + ','
     for (const key of this.denied.keys()) if (allAccounts || account && key.startsWith(prefix)) this.denied.delete(key)
   }
+  private memory(key: string): string | undefined {
+    const entry = this.denied.get(key)
+    if (entry?.erased()) { this.denied.delete(key); return undefined }
+    return entry?.raw
+  }
+  private remember(key: string, raw: string) {
+    const entry = this.denied.get(key)
+    if (entry && !entry.erased()) entry.raw = raw
+  }
+  expirePermissions() {
+    this.syncSession()
+    for (const slot of this.slots.values()) {
+      if (slot.state.saving && slot.current?.()) continue
+      slot.revision++
+      this.update(slot, initial())
+    }
+    return this.cancelExpiredSaves()
+  }
+  retireErased() {
+    for (const key of this.denied.keys()) this.memory(key)
+    this.syncSession()
+    for (const slot of this.slots.values()) if (slot.current && !slot.current()) {
+      slot.revision++
+      this.update(slot, initial())
+    }
+    return this.cancelExpiredSaves()
+  }
   private syncSession() {
     const identity = this.deps.getCurrentJid()
     const connection = this.deps.getXmpp()
@@ -117,7 +145,7 @@ export class RoomReadConsentController {
   private snapshot(key: string): DenialSnapshot {
     let stored: string | null | undefined
     try { stored = localStorage.getItem(key) } catch { /* Unreadable denial cannot be retired. */ }
-    return { stored, memory: this.denied.get(key) }
+    return { stored, memory: this.memory(key) }
   }
   private suppresses(account: string, room: string) {
     const { stored, memory } = this.snapshot(this.key(account, room))
@@ -132,7 +160,7 @@ export class RoomReadConsentController {
   private async storeDenial(key: string, raw: string, current: () => boolean): Promise<boolean> {
     try {
       return await withConsentStorage(() => {
-        if (!current() || this.denied.get(key) !== raw) return false
+        if (!current() || this.memory(key) !== raw) return false
         const values = records(localStorage.getItem(key)).filter(value => !sameDenial(value, raw))
         storeRecords(key, [...values, raw])
         return records(localStorage.getItem(key)).includes(raw)
@@ -140,12 +168,12 @@ export class RoomReadConsentController {
     } catch { return false }
   }
   private async settleOff(key: string, pending: string, phase: 'a' | 'f', current: () => boolean) {
-    if (!current() || this.denied.get(key) !== pending) return
+    if (!current() || this.memory(key) !== pending) return
     const settled = phase + ':' + pending.slice(2)
-    this.denied.set(key, settled)
+    this.remember(key, settled)
     try {
       await withConsentStorage(() => {
-        if (!current() || this.denied.get(key) !== settled) return
+        if (!current() || this.memory(key) !== settled) return
         const values = records(localStorage.getItem(key))
         if (!values.includes(pending)) return
         storeRecords(key, values.map(raw => raw === pending ? settled : raw))
@@ -170,11 +198,11 @@ export class RoomReadConsentController {
       let release: (() => Promise<boolean>) | undefined
       let started = false
       const preserve = async (raw: string) => {
-        if (pending && this.denied.get(key) === pending) {
-          this.denied.set(key, raw)
+        if (pending && this.memory(key) === pending) {
+          this.remember(key, raw)
           // Cancellation cannot discard an Off intent; an explicit clear or
           // superseding choice still removes its memory generation first.
-          await this.storeDenial(key, raw, () => this.denied.get(key) === raw)
+          await this.storeDenial(key, raw, () => this.memory(key) === raw)
         }
       }
       try {
@@ -213,7 +241,7 @@ export class RoomReadConsentController {
     try {
       return await withConsentStorage<DenialClear>(() => {
         // The same lock orders every denial write, so compare/remove cannot erase a newer tab's Off.
-        if (!current() || snapshot.stored === undefined || !sameDenial(this.denied.get(key), snapshot.memory)) return 'changed'
+        if (!current() || snapshot.stored === undefined || !sameDenial(this.memory(key), snapshot.memory)) return 'changed'
         const captured = records(snapshot.stored)
         const stored = records(localStorage.getItem(key))
         const remaining = stored.filter(raw => !captured.some(old => sameDenial(raw, old) && canRetire.has(token(old))))
@@ -230,14 +258,16 @@ export class RoomReadConsentController {
     slot.state = state
     for (const listener of this.listeners) listener()
   }
-  private boundary(room: string, slot: Slot, isCurrent: () => boolean) {
+  private boundary(room: string, slot: Slot, isCurrent: () => boolean, erased = this.captureErasure(getBareJid(this.identity ?? ''))) {
     const identity = this.identity
     const connection = this.connection
     const epoch = this.epoch
     const revision = ++slot.revision
     this.cancelExpiredSaves()
-    return () => !this.disposed && identity === this.deps.getCurrentJid() && connection === this.deps.getXmpp()
-      && epoch === this.epoch && this.slots.get(room) === slot && revision === slot.revision && isCurrent()
+    const current = () => !this.disposed && identity === this.deps.getCurrentJid() && connection === this.deps.getXmpp()
+      && epoch === this.epoch && this.slots.get(room) === slot && revision === slot.revision && isCurrent() && !erased()
+    slot.current = current
+    return current
   }
   private async retire(account: string): Promise<boolean> {
     if (this.retirement?.account === account) return this.retirement.task
@@ -307,9 +337,10 @@ export class RoomReadConsentController {
     const account = this.syncSession(), room = canonicalRoomPreferenceJid(roomAddress)
     if (!account || !room || this.disposed || !isCurrent()) return false
     const slot = this.slot(room), key = this.key(account, room)
-    const current = this.boundary(room, slot, isCurrent), revision = slot.revision
+    const erased = this.captureErasure(account)
+    const current = this.boundary(room, slot, isCurrent, erased), revision = slot.revision
     const pending = enabled ? undefined : 'p:' + generateUUID()
-    if (pending) this.denied.set(key, pending)
+    if (pending) this.denied.set(key, { raw: pending, erased })
     this.update(slot, { ...slot.state, enabled: false, saving: true, error: undefined })
     try {
       let started = false

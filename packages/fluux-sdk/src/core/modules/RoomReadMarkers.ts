@@ -30,7 +30,8 @@ const REQUEST_RETRY_MS = ROOM_MARKER_DISCOVERY_RETRY_DELAYS[0]
 export const ROOM_MARKER_ORDER_PAGE_LIMIT = 20
 export const ROOM_READ_MARKERS_STORAGE_KEY = 'fluux-room-read-markers'
 const STORAGE_PREFIX = ROOM_READ_MARKERS_STORAGE_KEY + ':'
-const CLEAR_GENERATION_KEY = STORAGE_PREFIX + 'clear-generation'
+export const ROOM_READ_MARKERS_CLEAR_GENERATION_KEY = STORAGE_PREFIX + 'clear-generation'
+const CLEAR_GENERATION_KEY = ROOM_READ_MARKERS_CLEAR_GENERATION_KEY
 const storageKey = (account: string, kind: 'consent' | 'watermarks' | 'migration' | 'continuity' | 'restriction') => STORAGE_PREFIX + JSON.stringify([account, kind])
 // A compact 128-bit epoch fits in the space freed by even an empty legacy choice.
 function clearFence() {
@@ -57,6 +58,27 @@ export async function retireRoomReadMarkersConsent(account: string, current: () 
         && localStorage.getItem(storageKey(account, 'migration')) === fence
     })
   } catch { return false }
+}
+// Unknown profile boundaries cannot authorize erasing memory-only Off.
+export function captureRoomReadErasure(account: string): () => boolean {
+  try {
+    const stamp = () => {
+      const guard = readClearGuard()
+      return JSON.stringify([guard.generation, guard.legacy[account]?.choice === '' ? guard.legacy[account]?.generation : null])
+    }
+    const opening = stamp()
+    let fence = localStorage.getItem(storageKey(account, 'migration')), erased = false
+    return () => {
+      if (erased) return true
+      try {
+        const latestFence = localStorage.getItem(storageKey(account, 'migration'))
+        erased = opening !== stamp() || fence !== null && latestFence === null
+        // First retirement can establish the profile fence after this operation starts.
+        fence ??= latestFence
+        return erased
+      } catch { return false }
+    }
+  } catch { return () => false }
 }
 interface LegacyPermission { choice: string; generation?: string; local?: string; revoked?: string[]; edits?: Record<string, string>; epoch?: string }
 interface ClearGuard { generation: string | null; legacy: Record<string, LegacyPermission>; open: boolean }
@@ -976,7 +998,10 @@ export class RoomReadMarkers extends BaseModule {
     this.consentRevision++; this.queued.clear(); this.notify()
   }
   protected resetConsentData() { this.accounts.clear(); this.consentChanged() }
-  protected captureConsentBoundary() { return this.capture().isCurrent }
+  protected captureConsentBoundary() {
+    const session = super.captureQuery(), erased = captureRoomReadErasure(this.account())
+    return () => session.isCurrent() && !erased()
+  }
   protected confirmRoomConsent(roomJid: string, current: () => boolean): Promise<boolean> {
     return Promise.resolve(current() && this.isEnabledFor(roomJid))
   }
@@ -990,6 +1015,8 @@ export class RoomReadMarkers extends BaseModule {
     this.resetConsentData()
     return Promise.resolve()
   }
+  suspendViewing(): Promise<void> { return this.invalidateSession() }
+  async refreshForegroundConsent(): Promise<void> { await this.suspendViewing(); await this.refreshSession(false) }
   resumeLifecycle(): void {
     if (this.listeners.size && typeof window !== 'undefined') window.addEventListener('storage', this.onStorage)
   }

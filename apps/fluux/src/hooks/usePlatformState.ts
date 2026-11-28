@@ -636,7 +636,7 @@ export function usePlatformState() {
     if (status !== 'online' && status !== 'reconnecting') return
 
     const refreshRoomConsent = () => {
-      void client.roomReadMarkers.refreshSession().catch(err => {
+      void client.roomReadMarkers.refreshForegroundConsent().catch(err => {
         console.error('[PlatformState] Error refreshing room consent:', err)
       })
     }
