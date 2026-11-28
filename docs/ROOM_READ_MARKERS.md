@@ -38,10 +38,12 @@ warning explains that other devices may still share. Confirmed replacement
 choices converge without a permanent device-local override.
 
 Every coalesced marker send freshly checks server consent. A missed change notice
-cannot substitute an earlier On for that check. Reconnect, stream resume,
-foreground return, account changes and local clearing invalidate old operations;
-refreshing permission never creates a viewed event. Saving keeps keyboard focus
-and shows the room switch as busy. Saving and account clearing are asynchronous.
+cannot substitute an earlier On for that check. Reconnect, stream resume, account
+changes and local clearing invalidate outdated operations. Foreground returns
+expire viewing evidence and cached permission, but preserve explicit saves on an
+unchanged session. Duplicate returns share one refresh; refreshing permission never
+creates a viewed event. Saving keeps keyboard focus and shows the room switch as
+busy. Saving and account clearing are asynchronous.
 Web Locks support is not required.
 
 ### Private account storage
@@ -58,14 +60,16 @@ private node so explicit notifications can reach its other available resources. 
 hashes are not added to public capability advertisements. This account-wide
 subscription remains with the node; closing one client must not unsubscribe
 other clients. Active room views observe their node and retry observation of a
-missing node without creating it. A notification only triggers a fresh validated
-read and never authorizes sharing from its payload. A client that cannot confirm
-the subscription cannot enable On; it can still attempt Off.
+missing node without creating it. A known room notification expires permission
+before a fresh validated read, even when no room watch is attached. Its payload
+never authorizes sharing. A client that cannot confirm the subscription cannot
+enable On; it can still attempt Off.
 
 Local clearing stops old work and removes the selected account's local failed-Off
 records and watermarks. It does not delete the server's choice. Opening the room
-afterward requires a new server confirmation and fresh focused viewing. The
-existing legacy-format erasure protections remain in place for older profiles.
+afterward requires a new server confirmation and fresh focused viewing. Delayed
+clearing notifications must not cancel newer saves or erase newer unsaved Off.
+The existing legacy-format erasure protections remain in place for older profiles.
 
 <details>
 <summary>Legacy local-format coordination and erasure</summary>
