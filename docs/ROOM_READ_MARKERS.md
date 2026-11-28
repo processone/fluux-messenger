@@ -84,7 +84,10 @@ ones left by an interrupted startup. Unconfirmed birth storage cannot authorize
 On or retirement, but cannot erase memory-only Off. An attempted On that cannot
 confirm its birth storage reports the existing local save warning. Verified
 account-local clearing also expires older saves, retirements and memory-only
-Off when the shared stamp cannot be written. Ordinary barriers carry the last
+Off when the shared stamp cannot be written. If both that stamp and the compact
+fence are refused, the existing verified account-local restriction supplies the
+erasure boundary; ordinary legacy edits and retirement retain that verified
+lineage. A failed write alone supplies none. Ordinary barriers carry the last
 local erasure identity separately from their legacy-ordering epoch, so normal
 retirement and legacy edits do not count as another clear. Post-clear Off keeps
 its own boundary through delayed events. The existing legacy-format erasure
@@ -320,8 +323,10 @@ including both cache reads in normal room activation. Shared clients apply the
 captured boundary to reader positions and archive ordering as well as their own
 watermark, including when writing the shared clear stamp failed. Ordinary history
 delivery and fresh post-clear replay continue. Ordering probes carry that same
-boundary into edge/cursor writes and pending or cached-probe reuse; local-only
-clients retain their existing peer-replay behavior.
+boundary into edge/cursor writes and pending or cached-probe reuse. Outbound
+ordering retains its account, room and erasure lifetime across viewport
+remeasurement, while final publication still requires fresh viewport evidence.
+Local-only clients retain their existing peer-replay behavior.
 Foreground and fresh-session callers capture before loading their cache.
 Generic chat archive work does not capture room consent. Discovery retry drains
 the original observation after refreshing consent; it never creates a new view.

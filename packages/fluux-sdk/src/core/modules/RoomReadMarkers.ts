@@ -73,12 +73,19 @@ export async function retireRoomReadMarkersConsent(account: string, current: () 
 // Ordinary barriers retain the last local clear independently of their new legacy-ordering epoch.
 function accountFenceBoundary(account: string): string | null {
   const raw = localStorage.getItem(storageKey(account, 'migration')), history = readConsentFence(raw)
+  const guard = readClearGuard(), restriction = readClearRestriction(account, raw, guard)
+  if (restriction) return '!' + restriction.generation
   if (!history) return null
   let epoch = history.epoch
   if (!raw?.startsWith('!')) {
     try {
       const generation: unknown = JSON.parse(history.generation ?? 'null')
       if (!Array.isArray(generation) || generation.length !== 3 || typeof generation[2] !== 'string') return null
+      const stored = readConsentContinuity(account, 'restriction')
+      // Committed generations preserve a verified restriction after a legacy edit consumes its original input.
+      if (guard.legacy[account]?.choice === '' && generation[0] === guard.legacy[account]?.generation
+        && typeof generation[1] === 'string' && generation[1] === stored?.generation && generation[2] === history.epoch)
+        return '!' + generation[1]
       epoch = generation[2]
     } catch { return null }
   }
@@ -893,7 +900,14 @@ export class RoomReadMarkers extends BaseModule {
       const removed = ['consent', 'watermarks', 'continuity', 'restriction', 'migration'].includes(kind)
         && event.oldValue !== null && event.newValue === null
       const advanced = kind === 'migration' && event.newValue?.startsWith('!') && event.newValue !== event.oldValue
-      if (!removed && !advanced) return
+      let restricted = false
+      if (kind === 'restriction' && event.newValue !== null && event.newValue !== event.oldValue) {
+        try {
+          const proof = readConsentContinuity(account, 'restriction')
+          restricted = proof?.raw === event.newValue && accountFenceBoundary(account) === '!' + proof.generation
+        } catch { return }
+      }
+      if (!removed && !advanced && !restricted) return
       this.eraseAccountSnapshots(account)
       return account === getBareJid(this.deps.getCurrentJid() ?? '')
     }
@@ -1689,8 +1703,9 @@ export class RoomReadMarkers extends BaseModule {
         const position = { row: messageRowRef(confirmed), archiveId: confirmed.stanzaId! }
         const previous = this.state().sent[roomJid]
         const reflected = this.positions.get(key)?.get(roomSelf(room).occupantId ?? '')
-        if (reflected && !await this.forward(roomJid, reflected.archiveId, position.archiveId, true, true, current)) continue
-        if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, true, true, current)) continue
+        const orderCurrent = () => candidate.sessionCurrent() && candidate.watermarkCurrent()
+        if (reflected && !await this.forward(roomJid, reflected.archiveId, position.archiveId, true, true, orderCurrent)) continue
+        if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, true, true, orderCurrent)) continue
         if (!current() || !await this.confirmRoomConsent(roomJid, current) || !current()) continue
         const withinReadBoundary = () => {
           const latest = this.getRoomWithOccupants(roomJid)?.readPointer

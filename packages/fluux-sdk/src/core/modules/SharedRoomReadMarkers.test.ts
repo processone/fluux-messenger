@@ -186,7 +186,7 @@ describe('shared marker integration', () => {
   })
 
   // Intent: a verified account-local clear expires publication even without a shared stamp or delivered event.
-  it.each(['direct', 'retired replacement'] as const)('rejects On held before publication across a refused-stamp scoped clear (%s)', async replacement => {
+  it.each(['direct', 'retired replacement', 'restriction', 'restriction replacement', 'restriction interim replacement', 'unverified'] as const)('keeps held publication tied to verified scoped erasure (%s)', async replacement => {
     const server = isolatedStorageFixture()
     let hold = false, reached!: () => void, release!: () => void
     const started = new Promise<void>(resolve => { reached = resolve })
@@ -206,28 +206,41 @@ describe('shared marker integration', () => {
     const saving = markers.setRoomEnabled(room, true)
     try {
       await started
+      let refuseFence = true
+      const keyForFence = key('alice@localhost', 'migration'), keyForRestriction = key('alice@localhost', 'restriction')
+      const other = captureRoomReadErasure('bob@localhost')
       const write = localStorage.setItem.bind(localStorage)
       const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-        if (key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY) throw new DOMException('Storage refused', 'QuotaExceededError')
+        if (key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY
+          || refuseFence && (replacement.startsWith('restriction') || replacement === 'unverified') && key === keyForFence
+          || replacement === 'unverified' && key === keyForRestriction) throw new DOMException('Storage refused', 'QuotaExceededError')
         write(key, value)
       })
       try {
         vi.resetModules()
         const sibling = await import('./RoomReadMarkers')
+        if (replacement.includes('interim')) {
+          refuseFence = false
+          const native = new sibling.RoomReadMarkers(deps); instances.push(native)
+          expect(await native.setRoomEnabled(room, true)).toBe(true)
+          refuseFence = true
+        }
         expect(await sibling.clearRoomReadMarkersLocalData('alice@localhost')).toBe(false)
-        if (replacement === 'retired replacement') {
+        if (replacement.endsWith('replacement')) {
+          refuseFence = false
           const legacy = new sibling.RoomReadMarkers(deps); instances.push(legacy)
           expect(await legacy.setRoomEnabled(room, true)).toBe(true)
           expect(await sibling.retireRoomReadMarkersConsent('alice@localhost', () => true)).toBe(true)
         }
       } finally { refused.mockRestore() }
       release(); await saving
-      expect(publications()).toBe(before)
+      expect(publications()).toBe(before + (replacement === 'unverified' ? 1 : 0))
+      expect(other()).toBe(false)
     } finally { release(); await saving }
   })
 
   // Intent: fallback erasure retires old memory Off, not an Off born after that erasure.
-  it.each(['old', 'new'] as const)('handles %s memory Off through delayed refused-stamp clear events', async age => {
+  it.each(['old', 'new'].flatMap(age => ['fence', 'restriction'].map(boundary => [age, boundary] as const)))('handles %s memory Off through delayed refused-stamp clear events (%s)', async (age, boundary) => {
     const server = isolatedStorageFixture()
     let unavailable = false, refuseStamp = false
     const { markers } = setup('first', iq => {
@@ -237,7 +250,7 @@ describe('shared marker integration', () => {
     expect(await markers.setRoomEnabled(room, true)).toBe(true)
     const write = localStorage.setItem.bind(localStorage)
     const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-      if (key.startsWith(ROOM_READ_SUPPRESSION_PREFIX) || refuseStamp && key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)
+      if (key.startsWith(ROOM_READ_SUPPRESSION_PREFIX) || refuseStamp && (key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY || boundary === 'restriction' && key === ROOM_READ_MARKERS_STORAGE_KEY + ':' + JSON.stringify(['alice@localhost', 'migration'])))
         throw new DOMException('Storage refused', 'QuotaExceededError')
       write(key, value)
     })
@@ -259,6 +272,34 @@ describe('shared marker integration', () => {
       expect(markers.isEnabledFor(room)).toBe(age === 'old')
       if (age === 'new') expect(markers.sharingState(room).error).toBe('local')
     } finally { refused.mockRestore() }
+  })
+
+  // Intent: a restriction already present at a newer Off boundary cannot become another erasure when its fence is restored.
+  it('does not reclassify an existing restriction when an ordinary fence recovery makes it valid again', async () => {
+    const isolated = isolatedStorageFixture()
+    const { markers, deps } = setup('first', iq => isolated.respond(iq))
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    const older = captureRoomReadErasure('alice@localhost'), other = captureRoomReadErasure('bob@localhost')
+    const write = localStorage.setItem.bind(localStorage)
+    const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((name, value) => {
+      if (name === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY || name === key('alice@localhost', 'migration'))
+        throw new DOMException('Storage refused', 'QuotaExceededError')
+      write(name, value)
+    })
+    try {
+      vi.resetModules()
+      const sibling = await import('./RoomReadMarkers')
+      expect(await sibling.clearRoomReadMarkersLocalData('alice@localhost')).toBe(false)
+    } finally { refused.mockRestore() }
+    const clearedFence = localStorage.getItem(key('alice@localhost', 'migration'))
+    expect(clearedFence).not.toBeNull()
+    const native = new RoomReadMarkers(deps); instances.push(native)
+    expect(await native.setRoomEnabled(room, true)).toBe(true)
+    const newer = captureRoomReadErasure('alice@localhost')
+    store(key('alice@localhost', 'migration'), clearedFence)
+    expect(newer()).toBe(false)
+    expect(older()).toBe(true)
+    expect(other()).toBe(false)
   })
 
   // Intent: the fresh-return rule cannot borrow a background read begun after blur.
@@ -329,7 +370,7 @@ describe('shared marker integration', () => {
   })
 
   // Intent: the local-erasure rule drops the named inactive account's readers/order, not another account's snapshots or server choice.
-  it.each(['inactive', 'signed out', 'local inactive', 'fallback inactive', 'fallback signed out'] as const)('purges scoped sibling snapshots while %s', async state => {
+  it.each(['inactive', 'signed out', 'local inactive', 'fallback inactive', 'fallback signed out', 'restriction inactive', 'restriction signed out', 'restriction retired inactive'] as const)('purges scoped sibling snapshots while %s', async state => {
     const stores = createMockStores(), packet = parse(replay.message), reflected = parse(replay.marker)
     const parsed = parseMessageContent({ messageEl: packet, body: packet.getChildText('body')!, expectedStanzaIdBy: replay.room })
     const ownNick = getResource(reflected.attrs.from)!, author = packet.getChild('occupant-id', 'urn:xmpp:occupant-id:0')!.attrs.id
@@ -346,7 +387,7 @@ describe('shared marker integration', () => {
     stores.room.getAllRoomMessages.mockReturnValue([{ jid: replay.room, messages: [row] }])
     let identity: string | null = 'alice@localhost/first'
     const servers = { alice: isolatedStorageFixture(), bob: isolatedStorageFixture(false, 'bob@localhost') }
-    const { markers, wire } = setup('first', iq => iq.getChild('pubsub')
+    const { markers, wire, deps } = setup('first', iq => iq.getChild('pubsub')
       ? (identity?.startsWith('bob@') ? servers.bob : servers.alice).respond(iq) : parse(replay.disco), () => identity, stores)
     const latest = parse(replay.newest), latestContent = parseMessageContent({ messageEl: latest, body: latest.getChildText('body')!, expectedStanzaIdBy: replay.room })
     const newest: RoomMessage = { ...row, id: latest.attrs.id, stanzaId: latestContent.stanzaId, originId: latestContent.originId, body: latestContent.processedBody, timestamp: latestContent.timestamp }
@@ -372,7 +413,8 @@ describe('shared marker integration', () => {
     const prior = profileSnapshot()
     const originalWrite = localStorage.setItem.bind(localStorage)
     const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-      if (state.startsWith('fallback') && key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)
+      if ((state.startsWith('fallback') || state.startsWith('restriction')) && key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY
+        || state.startsWith('restriction') && key === ROOM_READ_MARKERS_STORAGE_KEY + ':' + JSON.stringify(['alice@localhost', 'migration']))
         throw new DOMException('Storage refused', 'QuotaExceededError')
       originalWrite(key, value)
     })
@@ -382,13 +424,21 @@ describe('shared marker integration', () => {
         // Separate module state models the sibling without this realm's clear callbacks.
         vi.resetModules()
         const sibling = await import('./RoomReadMarkers')
-        expect(await sibling.clearRoomReadMarkersLocalData('alice@localhost')).toBe(!state.startsWith('fallback'))
+        expect(await sibling.clearRoomReadMarkersLocalData('alice@localhost')).toBe(!state.startsWith('fallback') && !state.startsWith('restriction'))
       }
     } finally { refused.mockRestore() }
     const next = profileSnapshot()
     for (const key of new Set([...prior.keys(), ...next.keys()])) {
       const oldValue = prior.get(key) ?? null, newValue = next.get(key) ?? null
       if (oldValue !== newValue) changes.push({ key, oldValue, newValue })
+    }
+    if (state.startsWith('restriction')) expect(changes.every(change => change.key === key('alice@localhost', 'restriction'))).toBe(true)
+    if (state.includes('retired')) {
+      identity = 'alice@localhost/first'
+      const native = new RoomReadMarkers(deps); instances.push(native)
+      expect(await native.setRoomEnabled(replay.room, true)).toBe(true)
+      expect(await legacyConsent.retireRoomReadMarkersConsent('alice@localhost', () => true)).toBe(true)
+      identity = 'bob@localhost/first'
     }
     if (state.startsWith('fallback')) expect(changes.some(change => change.key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)).toBe(false)
     if (state !== 'local inactive') for (const change of changes) window.dispatchEvent(new StorageEvent('storage', change))
@@ -530,7 +580,7 @@ describe('shared marker integration', () => {
   })
 
   // Intent: neither controller caller may mutate new local data from a retirement queued before erasure.
-  it.each(['refresh', 'save'].flatMap(mode => ['full', 'fallback'].map(scope => [mode, scope] as const)))('rejects controller %s retirement after %s erasure', async (mode, scope) => {
+  it.each(['refresh', 'save'].flatMap(mode => ['full', 'fallback', 'restriction'].map(scope => [mode, scope] as const)))('rejects controller %s retirement after %s erasure', async (mode, scope) => {
     const server = isolatedStorageFixture()
     const retire = legacyConsent.retireRoomReadMarkersConsent, coordinate = coordination.withConsentStorage
     let armed = false, retiring = false, release!: () => void, reached!: () => void
@@ -554,7 +604,7 @@ describe('shared marker integration', () => {
       else {
         const write = localStorage.setItem.bind(localStorage)
         const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-          if (key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY) throw new DOMException('Storage refused', 'QuotaExceededError')
+          if (key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY || scope === 'restriction' && key === ROOM_READ_MARKERS_STORAGE_KEY + ':' + JSON.stringify(['alice@localhost', 'migration'])) throw new DOMException('Storage refused', 'QuotaExceededError')
           write(key, value)
         })
         try {

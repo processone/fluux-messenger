@@ -37,7 +37,7 @@ const PEER_NICK = getResource(parse(fixture.marker).attrs.from)!
 // peer marker, then the newest cached row; forward catch-up misses the marker.
 // Only transport and store boundaries are stand-ins. The real resolver owns
 // the badge. Focused deterministic coverage runs with the archive checks.
-function harness(block?: 'discovery' | 'archive' | 'probe', self = false, shared = false) {
+function harness(block?: 'discovery' | 'archive' | 'probe' | 'cursor', self = false, shared = false) {
   setStorageScopeJid(self ? 'alice@localhost' : 'bob@localhost')
   const owner = parse(self ? fixture.marker : fixture.newest).getChild('occupant-id', ACTOR_NS)!.attrs.id
   let release!: () => void
@@ -76,7 +76,7 @@ function harness(block?: 'discovery' | 'archive' | 'probe', self = false, shared
   const collectors = new Map<string, (stanza: Element) => void>()
   const createTransport = () => client({ service: 'ws://127.0.0.1:5287/ws', domain: 'localhost' })
   let connection = createTransport()
-  let heldProbe = block === 'probe'
+  let heldProbe = block === 'probe', cursorPages = 0
   const server = isolatedStorageFixture(false, self ? 'alice@localhost' : 'bob@localhost')
   const sendIQ = vi.fn<ModuleDependencies['sendIQ']>(async iq => {
     if (iq.getChild('pubsub')) return server.respond(iq)
@@ -86,6 +86,23 @@ function harness(block?: 'discovery' | 'archive' | 'probe', self = false, shared
     }
     const query = iq.getChild('query', MAM_NS)!
     const after = query.getChild('set', RSM_NS)!.getChildText('after')
+    // Split captured payloads into pages; only RSM bounds reflect the known remaining history.
+    if (after && block === 'cursor') {
+      cursorPages++
+      if (cursorPages === 2) { entered(); await held; throw new Error('Interrupted archive transport') }
+      const page = cursorPages === 1 ? fixture.archive.slice(1, 2) : fixture.archive.slice(2)
+      const ids = page.map(raw => {
+        const stanza = parse(raw), result = stanza.getChild('result', MAM_NS)!
+        result.attrs.queryid = query.attrs.queryid
+        collectors.get(query.attrs.queryid)!(stanza)
+        return result.attrs.id
+      })
+      const reply = parse(fixture.fin), fin = reply.getChild('fin', MAM_NS)!, rsm = fin.getChild('set', RSM_NS)!
+      fin.attrs.complete = cursorPages === 1 ? 'false' : 'true'
+      rsm.getChild('first')!.children = [ids[0]]
+      rsm.getChild('last')!.children = [ids.at(-1)!]
+      return reply
+    }
     if (after && heldProbe) {
       heldProbe = false; entered(); await held
       for (const raw of fixture.archive) {
@@ -218,6 +235,73 @@ describe('room read positions after cached reconnect', () => {
       expect(h.archiveRequests()).toHaveLength(before + 1)
       expect(h.markers.readers(fixture.room, h.target)).toHaveLength(1)
     } finally { h.markers.cancelPending() }
+  })
+
+  // Intent: separating viewport freshness must retain the original outbound probe's erasure boundary.
+  it('does not restore ordering from an outbound probe held across sibling erasure', async () => {
+    const h = harness('probe', true, true)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    let old: Promise<void> | undefined
+    try {
+      expect(await h.markers.setRoomEnabled(fixture.room, true)).toBe(true)
+      await h.markers.viewed(fixture.room, h.target)
+      old = h.markers.viewed(fixture.room, h.newest)
+      await h.waiting
+      vi.resetModules()
+      const sibling = await import('./RoomReadMarkers')
+      expect(await sibling.clearRoomReadMarkersLocalData('alice@localhost')).toBe(true)
+      await h.markers.refreshConsent(fixture.room)
+      h.release(); await old
+      const peer = parse(fixture.marker)
+      peer.attrs.from = h.newest.from
+      peer.getChild('occupant-id', ACTOR_NS)!.attrs.id = h.newest.occupantId!
+      await h.markers.receive(fixture.room, peer, h.rows)
+      peer.getChild('displayed', 'urn:xmpp:chat-markers:0')!.attrs.id = h.newest.stanzaId!
+      await h.markers.receive(fixture.room, peer, h.rows)
+      expect(h.markers.readers(fixture.room, h.target)).toHaveLength(1)
+      expect(h.markers.readers(fixture.room, h.newest)).toEqual([])
+      expect(h.deps.sendStanza).toHaveBeenCalledTimes(1)
+    } finally { h.release(); await old; h.markers.cancelPending() }
+  })
+
+  // Intent: remeasurement expires publication evidence, not reusable archive cursor progress.
+  it.each([false, true])('resumes the saved order cursor after a distinct view (reflected anchor %s)', async reflected => {
+    const h = harness('cursor', true, true)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    let oldView = true, old: Promise<void> | undefined
+    try {
+      expect(await h.markers.setRoomEnabled(fixture.room, true)).toBe(true)
+      await h.markers.viewed(fixture.room, h.target)
+      if (reflected) await h.markers.receive(fixture.room, parse(fixture.marker), h.rows)
+      expect(h.deps.sendStanza).toHaveBeenCalledTimes(1)
+      old = h.markers.viewed(fixture.room, h.newest, () => oldView)
+      await h.waiting
+      oldView = false; h.release(); await old
+      expect(h.deps.sendStanza).toHaveBeenCalledTimes(1)
+      vi.useFakeTimers({ toFake: ['Date'] })
+      vi.setSystemTime(Date.now() + 60_000)
+      await h.markers.viewed(fixture.room, h.newest)
+      const last = h.archiveRequests().at(-1)!.getChild('query', MAM_NS)!.getChild('set', RSM_NS)!.getChildText('after')
+      expect(last).toBe(parse(fixture.archive[1]).getChild('result', MAM_NS)!.attrs.id)
+      expect(h.deps.sendStanza).toHaveBeenCalledTimes(2)
+    } finally { h.release(); await old; h.markers.cancelPending() }
+  })
+
+  // Intent: completed ordering cannot authorize a view invalidated while that ordering was pending.
+  it('keeps fresh publication authorization when a remeasured order probe completes', async () => {
+    const h = harness('probe', true, true)
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    let oldView = true, old: Promise<void> | undefined
+    try {
+      expect(await h.markers.setRoomEnabled(fixture.room, true)).toBe(true)
+      await h.markers.viewed(fixture.room, h.target)
+      old = h.markers.viewed(fixture.room, h.newest, () => oldView)
+      await h.waiting
+      oldView = false; h.release(); await old
+      expect(h.deps.sendStanza).toHaveBeenCalledTimes(1)
+      await h.markers.viewed(fixture.room, h.newest)
+      expect(h.deps.sendStanza).toHaveBeenCalledTimes(2)
+    } finally { h.release(); await old; h.markers.cancelPending() }
   })
 
   it.each(['cached preview', 'refresh preview', 'by ID', 'locate', 'cached catch-up', 'partial clear'] as const)('does not restore a self watermark from pre-clear %s work', async path => {
