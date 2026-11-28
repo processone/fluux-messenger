@@ -32,6 +32,9 @@ export const ROOM_READ_MARKERS_STORAGE_KEY = 'fluux-room-read-markers'
 const STORAGE_PREFIX = ROOM_READ_MARKERS_STORAGE_KEY + ':'
 export const ROOM_READ_MARKERS_CLEAR_GENERATION_KEY = STORAGE_PREFIX + 'clear-generation'
 const CLEAR_GENERATION_KEY = ROOM_READ_MARKERS_CLEAR_GENERATION_KEY
+const BIRTH_PREFIX = STORAGE_PREFIX + 'birth:'
+interface ProfileBirth { key: string; generation?: string }
+const profileBirths = new Map<string, ProfileBirth>()
 const storageKey = (account: string, kind: 'consent' | 'watermarks' | 'migration' | 'continuity' | 'restriction') => STORAGE_PREFIX + JSON.stringify([account, kind])
 // A compact 128-bit epoch fits in the space freed by even an empty legacy choice.
 function clearFence() {
@@ -68,7 +71,7 @@ export async function retireRoomReadMarkersConsent(account: string, current: () 
   } catch { return false }
 }
 // Unknown profile boundaries cannot authorize erasing memory-only Off.
-export function captureRoomReadErasure(account: string): () => boolean {
+export function captureRoomReadErasure(account: string): (() => boolean) & { bound?: () => boolean } {
   try {
     const stamp = () => {
       const guard = readClearGuard()
@@ -76,21 +79,45 @@ export function captureRoomReadErasure(account: string): () => boolean {
     }
     const [profile, opening] = stamp()
     let generation = opening
-    let fence = localStorage.getItem(storageKey(account, 'migration')), erased = false
-    return () => {
+    let birth: ProfileBirth | undefined
+    if (opening === null) {
+      const previous = profileBirths.get(account)
+      if (previous && previous.generation === undefined && localStorage.getItem(previous.key) === '1') birth = previous
+      else {
+        birth = { key: BIRTH_PREFIX + JSON.stringify([account, generateUUID()]) }
+        // Independent keys cannot overwrite another client's first-operation witness.
+        localStorage.setItem(birth.key, '1')
+        if (localStorage.getItem(birth.key) !== '1') throw new Error('Unconfirmed profile birth')
+        profileBirths.set(account, birth)
+      }
+    }
+    let fence = localStorage.getItem(storageKey(account, 'migration')), erased = false, readable = true
+    const captured = () => {
       if (erased) return true
       try {
         const latestFence = localStorage.getItem(storageKey(account, 'migration'))
         const [latestProfile, latestGeneration] = stamp()
         erased = profile !== latestProfile || generation !== null && generation !== latestGeneration
           || fence !== null && latestFence === null
-        // An empty profile may learn its first identity; an existing identity is never replaced.
+        if (generation === null && birth) {
+          if (birth.generation !== undefined) generation = birth.generation
+          else if (localStorage.getItem(birth.key) !== '1') erased = true
+          else if (latestGeneration !== null) {
+            generation = birth.generation = latestGeneration
+            if (profileBirths.get(account) === birth) profileBirths.delete(account)
+            try { localStorage.removeItem(birth.key) } catch { /* Captured guards already hold the generation; deletion is not authority. */ }
+          }
+          if (generation !== null && generation !== latestGeneration) erased = true
+          if (erased && profileBirths.get(account) === birth) profileBirths.delete(account)
+        }
         generation ??= latestGeneration
         fence ??= latestFence
+        readable = true
         return erased
-      } catch { return false }
+      } catch { readable = false; return false }
     }
-  } catch { return () => false }
+    return Object.assign(captured, { bound: () => readable })
+  } catch { return Object.assign(() => false, { bound: () => false }) }
 }
 // Upgrade carries the existing opaque profile identity into the shared-consent tombstone.
 function accountErasureIdentity(account: string, guard: ClearGuard): string | null {
@@ -478,11 +505,13 @@ export async function clearRoomReadMarkersLocalData(account: string | null, allA
     if (!retrying) {
       const denials: string[] = []
       try {
-        for (let i = 0; i < localStorage.length; i++) {
-          const key = localStorage.key(i)
-          if (!key?.startsWith(ROOM_READ_SUPPRESSION_PREFIX)) continue
+        // Concurrent witness cleanup must not shift an unvisited key out of the scan.
+        for (const key of Object.keys(localStorage)) {
+          const prefix = key?.startsWith(ROOM_READ_SUPPRESSION_PREFIX) ? ROOM_READ_SUPPRESSION_PREFIX
+            : key?.startsWith(BIRTH_PREFIX) ? BIRTH_PREFIX : undefined
+          if (!key || !prefix) continue
           let owner: unknown
-          try { owner = JSON.parse(key.slice(ROOM_READ_SUPPRESSION_PREFIX.length)) } catch { owner = null }
+          try { owner = JSON.parse(key.slice(prefix.length)) } catch { owner = null }
           if (allAccounts || Array.isArray(owner) && owner.length === 2 && owner[0] === scoped) denials.push(key)
         }
       } catch { erased = false }
@@ -824,15 +853,29 @@ export class RoomReadMarkers extends BaseModule {
     else this.accounts.delete(account)
     this.notify()
   }
-  protected eraseStorageSnapshots(event: StorageEvent) {
-    if (event.key === null) { this.eraseAccountSnapshots(null); return }
+  protected eraseStorageSnapshots(event: StorageEvent): boolean | undefined {
+    if (event.key === null) { this.eraseAccountSnapshots(null); return true }
+    if (event.key !== CLEAR_GENERATION_KEY) {
+      if (!event.key.startsWith(STORAGE_PREFIX)) return
+      let parts: unknown
+      try { parts = JSON.parse(event.key.slice(STORAGE_PREFIX.length)) } catch { return }
+      if (!Array.isArray(parts) || parts.length !== 2 || typeof parts[0] !== 'string') return
+      const [account, kind] = parts
+      const removed = ['consent', 'watermarks', 'continuity', 'restriction', 'migration'].includes(kind)
+        && event.oldValue !== null && event.newValue === null
+      const advanced = kind === 'migration' && event.newValue?.startsWith('!') && event.newValue !== event.oldValue
+      if (!removed && !advanced) return
+      this.eraseAccountSnapshots(account)
+      return account === getBareJid(this.deps.getCurrentJid() ?? '')
+    }
     const before = readClearGuard(event.oldValue), after = readClearGuard(event.newValue)
-    if (before.generation !== after.generation) { this.eraseAccountSnapshots(null); return }
+    if (before.generation !== after.generation) { this.eraseAccountSnapshots(null); return true }
     for (const account of new Set([...Object.keys(before.legacy), ...Object.keys(after.legacy)])) {
       const previous = before.legacy[account], next = after.legacy[account]
       if ((previous?.choice === '' || next?.choice === '')
         && (previous?.generation !== next?.generation || previous?.choice !== next?.choice)) this.eraseAccountSnapshots(account)
     }
+    return this.consentStorageChanged(event)
   }
 
   private capture() {
@@ -1049,9 +1092,9 @@ export class RoomReadMarkers extends BaseModule {
     this.consentRevision++; this.queued.clear(); this.notify()
   }
   protected resetConsentData() { this.accounts.clear(); this.consentChanged() }
-  protected captureConsentBoundary() {
+  protected captureConsentBoundary(allowUnbound = false) {
     const session = super.captureQuery(), erased = captureRoomReadErasure(this.account())
-    return () => session.isCurrent() && !erased()
+    return () => session.isCurrent() && !erased() && (allowUnbound || erased.bound?.() !== false)
   }
   protected confirmRoomConsent(roomJid: string, current: () => boolean): Promise<boolean> {
     return Promise.resolve(current() && this.isEnabledFor(roomJid))
@@ -1316,8 +1359,11 @@ export class RoomReadMarkers extends BaseModule {
     if (!order) { order = new RoomMarkerOrder(); this.orders.set(key, order) }
     return order
   }
+  // Local-only consumers retain peer replay; shared consumers require the captured erasure boundary.
+  protected acceptsArchiveReplay(_current: () => boolean): boolean { return true }
   /** The archive supplies page order and its RSM cursor, independently of row timestamps. */
-  recordArchiveOrder(roomJid: string, ids: readonly string[], cursor?: { before?: string; after?: string }) {
+  recordArchiveOrder(roomJid: string, ids: readonly string[], cursor?: { before?: string; after?: string }, replayCurrent?: () => boolean) {
+    if (replayCurrent && !this.acceptsArchiveReplay(replayCurrent)) return
     this.order(roomJid).page(ids, cursor)
   }
   private async forward(roomJid: string, previous: string, candidate: string, allowPurged = false, resumeCapped = true): Promise<boolean> {
@@ -1455,11 +1501,13 @@ export class RoomReadMarkers extends BaseModule {
       || stanza.getChild('body') || displays.length !== 1 || !displays[0].attrs.id || actors.length !== 1 || !actors[0].attrs.id) return
     const query = this.capture()
     const watermarkCurrent = replayCurrent ?? this.captureReplayBoundary()
+    const replayAllowed = () => !archived || this.acceptsArchiveReplay(watermarkCurrent)
+    if (!replayAllowed()) return
     const key = this.roomKey(roomJid)
-    if ((!this.eligible(roomJid) && !await this.discover(roomJid)) || !query.isCurrent()) return
+    if ((!this.eligible(roomJid) && !await this.discover(roomJid)) || !query.isCurrent() || !replayAllowed()) return
     const epoch = this.epochs.get(key) ?? 0
     const row = await this.target(roomJid, displays[0].attrs.id, additional)
-    if (!row || !query.isCurrent() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
+    if (!row || !query.isCurrent() || !replayAllowed() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
     const room = this.getRoomWithOccupants(roomJid)!
     const occupantId = actors[0].attrs.id
     const nick = getResource(stanza.attrs.from) ?? ''
@@ -1468,7 +1516,7 @@ export class RoomReadMarkers extends BaseModule {
     const positions = this.positions.get(key) ?? new Map<string, Position>()
     const previous = positions.get(occupantId)
     if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, false, !archived)) return
-    if (!query.isCurrent() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
+    if (!query.isCurrent() || !replayAllowed() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
     // Another live/archive resolver can finish during the order probe.
     const latest = positions.get(occupantId)
     if (latest && latest !== previous && !this.order(roomJid).after(position.archiveId, latest.archiveId)) return

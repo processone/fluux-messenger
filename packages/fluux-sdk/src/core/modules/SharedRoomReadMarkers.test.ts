@@ -58,7 +58,7 @@ function store(key: string, value: string | null) {
 
 describe('shared marker integration', () => {
   // Intent: the local-erasure rule expires pre-clear work even before first upgrade retirement establishes an identity.
-  it.each(['refresh', 'on', 'off'] as const)('binds first queued %s retirement to its original profile', async mode => {
+  it.each(['native', 'v1', 'v2', 'cold'].flatMap(profile => ['refresh', 'on', 'off'].map(mode => [mode, profile] as const)))('binds first queued %s retirement to its original profile (%s)', async (mode, profile) => {
     const server = isolatedStorageFixture()
     let unavailable = false
     const retire = legacyConsent.retireRoomReadMarkersConsent, coordinate = coordination.withConsentStorage
@@ -77,8 +77,11 @@ describe('shared marker integration', () => {
       if (unavailable) throw new Error('Unavailable transport')
       return server.respond(iq)
     })
-    const legacy = new RoomReadMarkers(deps); instances.push(legacy)
-    expect(await legacy.setRoomEnabled(room, true)).toBe(true)
+    if (profile === 'native') {
+      const legacy = new RoomReadMarkers(deps); instances.push(legacy)
+      expect(await legacy.setRoomEnabled(room, true)).toBe(true)
+    } else if (profile !== 'cold') localStorage.setItem(key('alice@localhost', 'consent'),
+      JSON.stringify(profile === 'v1' ? { enabled: true, rooms: [room] } : { version: 2, rooms: [room] }))
     const older = mode === 'refresh' ? markers.refreshConsent(room) : markers.setRoomEnabled(room, mode === 'on')
     let newer: Promise<boolean> | undefined
     try {
@@ -111,6 +114,75 @@ describe('shared marker integration', () => {
         expect(markers.sharingState(room)).toMatchObject({ enabled: false, error: 'local' })
       }
     } finally { release(); await older; await newer }
+  })
+
+  // Intent: identity-less erasure must prevent On publication independently of local snapshot equality.
+  it.each(['v1', 'v2', 'cold'] as const)('does not publish older On after erasing an identity-less %s profile', async profile => {
+    if (profile !== 'cold') localStorage.setItem(key('alice@localhost', 'consent'),
+      JSON.stringify(profile === 'v1' ? { enabled: true, rooms: [room] } : { version: 2, rooms: [room] }))
+    const server = isolatedStorageFixture(), coordinate = coordination.withConsentStorage
+    let armed = true, reached!: () => void, release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const started = new Promise<void>(resolve => { reached = resolve })
+    vi.spyOn(coordination, 'withConsentStorage').mockImplementation(async <T>(action: () => T, onStarted?: () => void): Promise<T> => {
+      if (armed) { armed = false; reached(); await held }
+      return coordinate(action, onStarted)
+    })
+    const { markers, wire } = setup('first', server.respond)
+    const older = markers.setRoomEnabled(room, true)
+    try {
+      await started
+      localStorage.clear()
+      await retireRoomReadMarkersConsent('alice@localhost', () => true)
+      release(); await older
+      expect(wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)
+        ?.getChild('item')?.getChild('setting')?.attrs.value === 'on')).toHaveLength(0)
+    } finally { release(); await older }
+  })
+
+  // Intent: binding the first profile must preserve fresh On for every supported legacy input.
+  it.each(['v1', 'v2', 'cold'] as const)('preserves a fresh On from identity-less %s input', async profile => {
+    if (profile !== 'cold') localStorage.setItem(key('alice@localhost', 'consent'),
+      JSON.stringify(profile === 'v1' ? { enabled: true, rooms: [room] } : { version: 2, rooms: [room] }))
+    const server = isolatedStorageFixture(), { markers, wire } = setup('first', server.respond)
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    expect(wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)
+      ?.getChild('item')?.getChild('setting')?.attrs.value === 'on')).toHaveLength(1)
+  })
+
+  // Intent: inability to bind cold work cannot erase a newer memory-only Off or authorize On.
+  it('retains a failed cold Off when its birth witness cannot be stored', async () => {
+    const server = isolatedStorageFixture()
+    let unavailable = true
+    const { markers } = setup('first', iq => {
+      if (unavailable) throw new Error('Unavailable transport')
+      return server.respond(iq)
+    })
+    const writes = vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new DOMException('Storage refused', 'QuotaExceededError') })
+    try {
+      expect(await markers.setRoomEnabled(room, false)).toBe(false)
+      expect(markers.sharingState(room)).toMatchObject({ enabled: false, error: 'local', saving: false })
+      expect(await markers.setRoomEnabled(room, true)).toBe(false)
+    } finally { writes.mockRestore() }
+    unavailable = false
+    expect(await setup('later', server.respond).markers.setRoomEnabled(room, true)).toBe(true)
+    await markers.refreshConsent(room)
+    expect(markers.sharingState(room)).toMatchObject({ enabled: false, error: 'local' })
+  })
+
+  // Intent: clearing a previously identity-less account invalidates its birth witness even when the shared stamp is refused.
+  it('erases cold birth ownership by account without erasing another account', async () => {
+    const alice = captureRoomReadErasure('alice@localhost'), bob = captureRoomReadErasure('bob@localhost')
+    expect(alice()).toBe(false)
+    expect(bob()).toBe(false)
+    const write = localStorage.setItem.bind(localStorage)
+    const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY) throw new DOMException('Storage refused', 'QuotaExceededError')
+      write(key, value)
+    })
+    try { expect(await clearRoomReadMarkersLocalData('alice@localhost')).toBe(false) } finally { refused.mockRestore() }
+    expect(alice()).toBe(true)
+    expect(bob()).toBe(false)
   })
 
   // Intent: the fresh-return rule cannot borrow a background read begun after blur.
@@ -181,7 +253,7 @@ describe('shared marker integration', () => {
   })
 
   // Intent: the local-erasure rule drops the named inactive account's readers/order, not another account's snapshots or server choice.
-  it.each(['inactive', 'signed out', 'local inactive'] as const)('purges scoped sibling snapshots while %s', async state => {
+  it.each(['inactive', 'signed out', 'local inactive', 'fallback inactive', 'fallback signed out'] as const)('purges scoped sibling snapshots while %s', async state => {
     const stores = createMockStores(), packet = parse(replay.message), reflected = parse(replay.marker)
     const parsed = parseMessageContent({ messageEl: packet, body: packet.getChildText('body')!, expectedStanzaIdBy: replay.room })
     const ownNick = getResource(reflected.attrs.from)!, author = packet.getChild('occupant-id', 'urn:xmpp:occupant-id:0')!.attrs.id
@@ -218,17 +290,32 @@ describe('shared marker integration', () => {
     identity = 'bob@localhost/first'; await fill()
     const published = () => wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB)).length
     const publications = published()
-    const bob = markers.readers(replay.room, row), before = localStorage.getItem(legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)!
-    if (state === 'signed out') identity = null
-    if (state === 'local inactive') expect(await clearRoomReadMarkersLocalData('alice@localhost')).toBe(true)
-    else {
-      // A separate module instance supplies the sibling's real clear without this realm's local callbacks.
-      vi.resetModules()
-      const sibling = await import('./RoomReadMarkers')
-      expect(await sibling.clearRoomReadMarkersLocalData('alice@localhost')).toBe(true)
+    const bob = markers.readers(replay.room, row)
+    if (state.endsWith('signed out')) identity = null
+    const changes: { key: string; oldValue: string | null; newValue: string | null }[] = []
+    const prior = profileSnapshot()
+    const originalWrite = localStorage.setItem.bind(localStorage)
+    const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (state.startsWith('fallback') && key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)
+        throw new DOMException('Storage refused', 'QuotaExceededError')
+      originalWrite(key, value)
+    })
+    try {
+      if (state === 'local inactive') expect(await clearRoomReadMarkersLocalData('alice@localhost')).toBe(true)
+      else {
+        // Separate module state models the sibling without this realm's clear callbacks.
+        vi.resetModules()
+        const sibling = await import('./RoomReadMarkers')
+        expect(await sibling.clearRoomReadMarkersLocalData('alice@localhost')).toBe(!state.startsWith('fallback'))
+      }
+    } finally { refused.mockRestore() }
+    const next = profileSnapshot()
+    for (const key of new Set([...prior.keys(), ...next.keys()])) {
+      const oldValue = prior.get(key) ?? null, newValue = next.get(key) ?? null
+      if (oldValue !== newValue) changes.push({ key, oldValue, newValue })
     }
-    const encoded = localStorage.getItem(legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)
-    if (state !== 'local inactive') window.dispatchEvent(new StorageEvent('storage', { key: legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY, oldValue: before, newValue: encoded }))
+    if (state.startsWith('fallback')) expect(changes.some(change => change.key === legacyConsent.ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)).toBe(false)
+    if (state !== 'local inactive') for (const change of changes) window.dispatchEvent(new StorageEvent('storage', change))
     identity = 'bob@localhost/first'
     expect(markers.readers(replay.room, row)).toEqual(bob)
     identity = 'alice@localhost/first'

@@ -25,7 +25,7 @@ export interface ModuleDependencies {
     captureReplayBoundary?(): () => boolean
     mayQualify(roomJid: string): boolean
     ensureEligible(roomJid: string): Promise<boolean>
-    recordArchiveOrder(roomJid: string, ids: readonly string[], cursor?: { before?: string; after?: string }): void
+    recordArchiveOrder(roomJid: string, ids: readonly string[], cursor?: { before?: string; after?: string }, replayCurrent?: () => boolean): void
     receive(roomJid: string, stanza: Element, additional?: readonly RoomMessage[], archived?: boolean, replayCurrent?: () => boolean): Promise<void>
   }
   /** Reuse the archive's existing positive purged-anchor classification. */

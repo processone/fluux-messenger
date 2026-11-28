@@ -59,7 +59,7 @@ export class RoomReadConsentController {
 
   constructor(private readonly deps: ModuleDependencies,
     private readonly retireLegacy: (account: string, isCurrent: () => boolean) => Promise<boolean>,
-    private readonly captureErasure: (account: string) => () => boolean = () => () => false) {
+    private readonly captureErasure: (account: string) => (() => boolean) & { bound?: () => boolean } = () => () => false) {
     this.preference = new RoomReadPreference(deps)
     if (typeof window !== 'undefined') window.addEventListener('storage', this.onStorage)
   }
@@ -269,11 +269,11 @@ export class RoomReadConsentController {
     slot.current = current
     return current
   }
-  private async retire(account: string, erased: () => boolean): Promise<boolean> {
+  private async retire(account: string, erased: (() => boolean) & { bound?: () => boolean }): Promise<boolean> {
     if (this.retirement?.account === account && this.retirement.current()) return this.retirement.task
     const identity = this.identity, connection = this.connection, epoch = this.epoch
     const current = () => !this.disposed && identity === this.deps.getCurrentJid() && connection === this.deps.getXmpp()
-      && epoch === this.epoch && account === getBareJid(this.deps.getCurrentJid() ?? '') && !erased()
+      && epoch === this.epoch && account === getBareJid(this.deps.getCurrentJid() ?? '') && !erased() && erased.bound?.() !== false
     const entry = { account, current, task: Promise.resolve(false) }
     // The retiree must recheck this guard inside its commit, after any coordination await.
     entry.task = Promise.resolve().then(() => current() ? this.retireLegacy(account, current) : false).catch(() => false).finally(() => {

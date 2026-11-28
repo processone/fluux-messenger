@@ -64,14 +64,12 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   }
 
   private onProfileClear = (event: StorageEvent) => {
-    if (event.key === null || event.key === ROOM_READ_MARKERS_CLEAR_GENERATION_KEY) {
-      this.eraseStorageSnapshots(event)
-      void this.consent.retireErased()
-      if (event.key === null || this.consentStorageChanged(event)) {
-        void this.reload()
-      }
-    }
+    const active = this.eraseStorageSnapshots(event)
+    if (active === undefined) return
+    void this.consent.retireErased()
+    if (active) void this.reload()
   }
+  protected override acceptsArchiveReplay(current: () => boolean) { return current() }
   override getConsent = (): RoomReadConsent => {
     const rooms = this.consent.rooms().sort()
     if (JSON.stringify(rooms) !== JSON.stringify(this.permission.rooms))
@@ -95,7 +93,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
     return !this.stopped
   }
   override async setRoomEnabled(room: string, enabled: boolean): Promise<boolean> {
-    const current = this.captureConsentBoundary()
+    const current = this.captureConsentBoundary(!enabled)
     const saved = await this.consent.setRoomEnabled(room, enabled, current)
     const interest = this.interests.get(canonicalRoomPreferenceJid(room) ?? '')
     if (current() && interest && !interest.active) void this.connectInterest(interest)
@@ -190,8 +188,8 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
     return task
   }
 
-  protected override captureConsentBoundary() {
-    const current = super.captureConsentBoundary(), session = this.session
+  protected override captureConsentBoundary(allowUnbound = false) {
+    const current = super.captureConsentBoundary(allowUnbound), session = this.session
     return () => !this.stopped && session === this.session && current()
   }
   override async suspendViewing(): Promise<void> {

@@ -73,10 +73,15 @@ afterward requires a new server confirmation and fresh focused viewing. Delayed
 clearing notifications must not cancel newer saves or erase newer unsaved Off.
 Clearing also drops the named account’s cached reader positions and ordering,
 even while signed out or viewing another account. Other accounts retain their
-snapshots; confirming server On cannot restore erased snapshots. Retirement
+snapshots; confirming server On cannot restore erased snapshots. Account-local fence changes or record removal also purge snapshots when the shared clear stamp cannot be written. Retirement
 preserves the existing account erasure identity across ordinary legacy edits, carrying forward the older local profile’s
 opaque continuity identity before its first upgrade retirement. Recreating cleared
-storage gets a new identity. The existing legacy-format erasure protections remain
+storage gets a new identity. A profile with no continuity identity or fence first
+stores an independent opaque birth witness before queueing any upgrade work.
+It learns its established identity only while that witness survives, then removes
+the witness. Local clearing removes uncollected witnesses by account, including
+ones left by an interrupted startup. Unconfirmed birth storage cannot authorize
+On or retirement, but cannot erase memory-only Off. The existing legacy-format erasure protections remain
 in place for older profiles.
 
 <details>
@@ -305,7 +310,10 @@ The empty coordination database contains no account data.
 Watermark writes share the clearing transaction and merge the durable map rather
 than a cached copy. Room archive operations capture their erasure boundary once
 and carry it through cursor fallbacks, hydration, paging and queued catch-up,
-including both cache reads in normal room activation.
+including both cache reads in normal room activation. Shared clients apply the
+captured boundary to reader positions and archive ordering as well as their own
+watermark, including when writing the shared clear stamp failed. Ordinary history
+delivery and fresh post-clear replay continue; local-only clients retain their existing peer-replay behavior.
 Foreground and fresh-session callers capture before loading their cache.
 Generic chat archive work does not capture room consent. Discovery retry drains
 the original observation after refreshing consent; it never creates a new view.

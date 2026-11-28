@@ -3,13 +3,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'ltx'
 import type { Element } from '@xmpp/client'
 import { MAM } from './MAM'
+import { SharedRoomReadMarkers } from './SharedRoomReadMarkers'
+import { isolatedStorageFixture } from './fixtures/roomReadPreferenceServer'
 import { setupRoomSideEffects } from '../roomSideEffects'
 import { setupBackgroundSyncSideEffects } from '../backgroundSync'
 import { createMockClient, simulateFreshSession } from '../sideEffects.testHelpers'
 import { roomStore } from '../../stores/roomStore'
 import { connectionStore } from '../../stores/connectionStore'
 import { MAM_ROOM_CATCHUP_DELAY_MS } from '../../utils/mamCatchUpUtils'
-import { RoomReadMarkers, clearRoomReadMarkersLocalData, ROOM_READ_MARKERS_STORAGE_KEY, ROOM_MARKER_OCCUPANT_LIMIT } from './RoomReadMarkers'
+import { RoomReadMarkers, clearRoomReadMarkersLocalData, ROOM_READ_MARKERS_STORAGE_KEY, ROOM_READ_MARKERS_CLEAR_GENERATION_KEY, ROOM_MARKER_OCCUPANT_LIMIT } from './RoomReadMarkers'
 import fixture from './fixtures/roomReadReplay.json'
 import otherRoom from './fixtures/roomReadMarkers.json'
 import { createMockPresenceReader, createMockRoom, createMockStores } from '../test-utils'
@@ -35,7 +37,7 @@ const PEER_NICK = getResource(parse(fixture.marker).attrs.from)!
 // peer marker, then the newest cached row; forward catch-up misses the marker.
 // Only transport and store boundaries are stand-ins. The real resolver owns
 // the badge. Focused deterministic coverage runs with the archive checks.
-function harness(block?: 'discovery' | 'archive', self = false) {
+function harness(block?: 'discovery' | 'archive', self = false, shared = false) {
   setStorageScopeJid(self ? 'alice@localhost' : 'bob@localhost')
   const owner = parse(self ? fixture.marker : fixture.newest).getChild('occupant-id', ACTOR_NS)!.attrs.id
   let release!: () => void
@@ -73,7 +75,9 @@ function harness(block?: 'discovery' | 'archive', self = false) {
   stores.room.getMessageByArchiveId = vi.fn(async (_jid, id) => rows.find(row => row.stanzaId === id) ?? null)
   const collectors = new Map<string, (stanza: Element) => void>()
   let connection = {} as ReturnType<ModuleDependencies['getXmpp']>
+  const server = isolatedStorageFixture(false, self ? 'alice@localhost' : 'bob@localhost')
   const sendIQ = vi.fn<ModuleDependencies['sendIQ']>(async iq => {
+    if (iq.getChild('pubsub')) return server.respond(iq)
     if (iq.getChild('query', 'http://jabber.org/protocol/disco#info')) {
       if (block === 'discovery') { entered(); await held }
       return parse(fixture.disco)
@@ -93,7 +97,7 @@ function harness(block?: 'discovery' | 'archive', self = false) {
     sendStanza: vi.fn<ModuleDependencies['sendStanza']>(async (_stanza, beforeWrite) => { beforeWrite?.() }), emit: vi.fn(), emitSDK: vi.fn(),
     registerMAMCollector: (id, collector) => { collectors.set(id, collector); return () => { collectors.delete(id) } },
   }
-  const markers = new RoomReadMarkers(deps)
+  const markers = shared ? new SharedRoomReadMarkers(deps) : new RoomReadMarkers(deps)
   deps.getRoomReadMarkers = () => markers
   const completions: Array<{ resolve: () => void; reject: (error: unknown) => void }> = []
   const receive = markers.receive.bind(markers)
@@ -111,6 +115,42 @@ beforeEach(() => { localStorage.clear(); setStorageScopeJid('bob@localhost') })
 afterEach(() => { setStorageScopeJid(null); vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); roomStore.getState().reset(); connectionStore.getState().reset() })
 
 describe('room read positions after cached reconnect', () => {
+  // Intent: shared local erasure rejects old marker metadata, not normal history or fresh replay.
+  it.each(['confirmed', 'refused shared stamp'] as const)('does not restore shared readers or ordering from an archive held across %s clear', async clear => {
+    const h = harness('archive', false, true)
+    try {
+      expect(await h.markers.setRoomEnabled(fixture.room, true)).toBe(true)
+      const replayed = h.nextReplay()
+      const pending = h.mam.fetchRoomMessageById(fixture.room, h.newest.stanzaId!)
+      await h.waiting
+      const write = localStorage.setItem.bind(localStorage)
+      const refused = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (clear === 'refused shared stamp' && key === ROOM_READ_MARKERS_CLEAR_GENERATION_KEY)
+          throw new DOMException('Storage refused', 'QuotaExceededError')
+        write(key, value)
+      })
+      try { expect(await clearRoomReadMarkersLocalData('bob@localhost')).toBe(clear === 'confirmed') } finally { refused.mockRestore() }
+      await h.markers.refreshConsent(fixture.room)
+      expect(h.markers.isEnabledFor(fixture.room)).toBe(true)
+      h.release()
+      expect((await pending)?.stanzaId).toBe(h.newest.stanzaId)
+      await replayed
+      expect(h.markers.readers(fixture.room, h.target)).toEqual([])
+      const marker = parse(fixture.marker)
+      await h.markers.receive(fixture.room, marker, h.rows)
+      marker.getChild('displayed', 'urn:xmpp:chat-markers:0')!.attrs.id = h.newest.stanzaId!
+      await h.markers.receive(fixture.room, marker, h.rows)
+      expect(h.markers.readers(fixture.room, h.target)).toHaveLength(1)
+      expect(h.markers.readers(fixture.room, h.newest)).toEqual([])
+      const freshReplay = h.nextReplay()
+      await new MAM(h.deps).fetchRoomMessageById(fixture.room, h.newest.stanzaId!)
+      await freshReplay
+      await h.markers.receive(fixture.room, marker, h.rows)
+      expect(h.markers.readers(fixture.room, h.newest)).toHaveLength(1)
+      expect(h.deps.sendStanza).not.toHaveBeenCalled()
+    } finally { h.release(); h.markers.cancelPending() }
+  })
+
   it.each(['cached preview', 'refresh preview', 'by ID', 'locate', 'cached catch-up', 'partial clear'] as const)('does not restore a self watermark from pre-clear %s work', async path => {
     setStorageScopeJid('alice@localhost')
     const h = harness('archive', true)
