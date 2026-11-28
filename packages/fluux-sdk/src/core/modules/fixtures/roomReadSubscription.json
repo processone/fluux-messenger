@@ -1,0 +1,7 @@
+{
+  "source": "Successful stock ejabberd 24.12 subscription reply and actual client addresses from disposable browser resources.",
+  "inputJid": "alice@localhost",
+  "otherResourceJid": "alice@localhost/fluux-wfe1hd",
+  "outsideAccount": "bob@localhost",
+  "reply": "<iq xmlns='jabber:client' xml:lang='en' to='alice@localhost/fluux-wyhrwg' from='alice@localhost' type='result' id='room_pref_subscribe_4828ab84-1d4f-4eaf-880b-e2baf7f2df93'><pubsub xmlns='http://jabber.org/protocol/pubsub'><subscription subscription='subscribed' subid='703D1A4C800E3' node='urn:fluux:room-preferences:0:874a3ae0b0f5a684b60b0802c78681e2e9cf385c0174ea7c41d1687afe049545' jid='alice@localhost'/></pubsub></iq>"
+}

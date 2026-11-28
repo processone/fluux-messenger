@@ -126,9 +126,8 @@ describe.skipIf(!accountsPath)(`resume replay against a live server (${mode}${en
       await aliceOther.send(xml('presence', {}, xml('priority', {}, '-1')))
     }
     // The server picks the resource it binds: a message to any other resource
-    // would reach Alice as a direct message, not as a carbon. The library sets
-    // `jid` once bound; the SDK's declaration of its client leaves it out.
-    const aliceOtherJid = (aliceOther as unknown as { jid?: { toString(): string } } | null)?.jid?.toString()
+    // would reach Alice as a direct message, not as a carbon.
+    const aliceOtherJid = aliceOther?.jid?.toString()
 
     globalThis.WebSocket = AliceWebSocket as typeof WebSocket
     const { XMPPClient } = await import('./XMPPClient')

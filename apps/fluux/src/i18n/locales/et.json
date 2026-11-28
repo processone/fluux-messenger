@@ -2036,6 +2036,8 @@
         "exactPosition": "Hilisema lugemiskohaga inimesi selles loendis ei ole.",
         "readThrough": "Loetud selle sõnumini",
         "readers": "Loetud selle sõnumini: {{names}}",
-        "saveFailed": "Valikut ei saanud salvestada. Jagamine jääb välja lülitatuks. Enne uuesti sisselülitamist kontrolli ligipääsu salvestusruumile."
+        "saveFailed": "Valikut ei saanud sellesse seadmesse salvestada. Jagamine on siin väljas, kuid võib pärast rakenduse taasavamist jätkuda. Kontrolli juurdepääsu salvestusruumile.",
+        "sharedChoice": "See valik sünkroonitakse selle konto teiste uuendatud rakendustega. Vanemad rakendused võivad endiselt kasutada oma kohalikku seadistust.",
+        "syncFailed": "Jagamine on selles seadmes väljas. Konto valikut või viimast muudatust ei saanud kinnitada. Teised seadmed võivad endiselt jagada."
     }
 }

@@ -2038,6 +2038,8 @@
         "exactPosition": "Esta lista no incluye a quienes tienen una posición de lectura posterior.",
         "readThrough": "Leído hasta este mensaje",
         "readers": "Leído hasta este mensaje: {{names}}",
-        "saveFailed": "No se pudo guardar la elección. El uso compartido sigue desactivado. Comprueba el acceso al almacenamiento antes de volver a activarlo."
+        "saveFailed": "No se pudo guardar esta elección en este dispositivo. Aquí no se comparte, pero podría volver a compartirse al abrir la aplicación de nuevo. Comprueba el acceso al almacenamiento.",
+        "sharedChoice": "Esta elección se sincroniza con las demás aplicaciones actualizadas de esta cuenta. Las aplicaciones antiguas pueden seguir usando su ajuste local.",
+        "syncFailed": "Aquí no se comparte. No se pudo confirmar la elección de tu cuenta o el último cambio. Otros dispositivos podrían seguir compartiendo."
     }
 }

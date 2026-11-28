@@ -36,6 +36,8 @@ export interface JoinedRoomInfo {
 export interface SessionState {
   /** Stream Management session ID */
   smId: string
+  /** Authenticated bind result; legacy `resource` records only the requested resource. */
+  boundJid?: string
   /** Last acknowledged inbound stanza count */
   smInbound: number
   /**
@@ -50,7 +52,7 @@ export interface SessionState {
   smWindowMs?: number
   /** When the session was interrupted (ms since epoch); the window runs from here when set. */
   smInterruptedAt?: number
-  /** XMPP resource for this session */
+  /** Requested XMPP resource; not proof of the server's bound address. */
   resource: string
   /** When live session state was last captured (ms since epoch); not renewed by saving */
   timestamp: number

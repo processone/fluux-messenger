@@ -191,6 +191,7 @@ export class DemoClient extends XMPPClient {
     // Demo-only transport boundary. The actual marker validator and row-local
     // subscriptions run unchanged, but no XMPP traffic leaves this client.
     const connection = {} as Client
+    this.roomReadMarkers.cancelPending()
     this.roomReadMarkers = new RoomReadMarkers({
       stores: createDefaultStoreBindings(), presence: createPresenceReader(),
       getCurrentJid: () => this.currentJid, getXmpp: () => connection,

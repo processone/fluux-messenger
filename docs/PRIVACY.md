@@ -30,8 +30,10 @@ encrypted before it is uploaded to your XMPP server.
 
 ## Optional room read positions
 
-Room read-position sharing starts off for each account on this device. Choose
-each room separately in its details; no additional Privacy switch is needed.
+Room read-position sharing starts off until a private server choice is confirmed.
+Choose each room separately in its details; no additional Privacy switch is needed.
+That account-wide choice follows your updated clients. Old device-local grants
+are not uploaded. Older apps may still use their own local choices.
 Only focused viewing of incoming unencrypted messages in verified, unlisted,
 members-only, non-anonymous rooms with fewer than 20 occupants can share a
 position. Direct chats and private messages to a room occupant do not share
@@ -41,8 +43,12 @@ A marker identifies your room occupant and the message you have read through.
 The room and its occupants can see this metadata, and the room archive may retain
 it. Turning sharing off stops future updates; it does not remove markers already
 stored by the server or other participants. Fluux hides other people’s markers while
-your own sharing is off in that room. This is separate from private read-position
-synchronization between your own devices. See [room read positions](ROOM_READ_MARKERS.md).
+your own sharing is off in that room. A failed server save keeps Off suppressed
+locally and warns that other devices may still share; a failed local save warns
+that reopening may lose that suppression. The server stores only the private
+room/key/On-Off choice, never message positions in that preference item.
+Private read-position synchronization between your own devices remains separate.
+See [room read positions](ROOM_READ_MARKERS.md).
 
 ## Optional iOS push notifications
 

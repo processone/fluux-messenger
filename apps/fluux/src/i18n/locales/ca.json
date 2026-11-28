@@ -2038,6 +2038,8 @@
         "exactPosition": "Les persones amb posicions de lectura posteriors no s’inclouen en aquesta llista.",
         "readThrough": "Llegit fins a aquest missatge",
         "readers": "Llegit fins a aquest missatge: {{names}}",
-        "saveFailed": "No s'ha pogut desar la tria. La compartició continua desactivada. Comprova l'accés a l'emmagatzematge abans de tornar-la a activar."
+        "saveFailed": "No s’ha pogut desar aquesta elecció en aquest dispositiu. Aquí no es comparteix, però es podria reprendre en tornar a obrir l’aplicació. Comprova l’accés a l’emmagatzematge.",
+        "sharedChoice": "Aquesta elecció se sincronitza amb les altres aplicacions actualitzades d’aquest compte. Les aplicacions antigues poden continuar fent servir el seu ajust local.",
+        "syncFailed": "Aquí no es comparteix. No s’ha pogut confirmar l’elecció del compte o l’últim canvi. Altres dispositius podrien continuar compartint."
     }
 }

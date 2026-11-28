@@ -3409,7 +3409,7 @@ export class MAM extends BaseModule {
     const markers = this.deps.getRoomReadMarkers?.()
     if (!markers) return
     const session = this.captureQuery()
-    markers.recordArchiveOrder(roomJid, entries.map(entry => entry.archiveId).filter((id): id is string => !!id), cursor)
+    markers.recordArchiveOrder(roomJid, entries.map(entry => entry.archiveId).filter((id): id is string => !!id), cursor, watermarkCurrent)
     for (const { messageEl } of entries) {
       if (!messageEl.getChild('displayed', NS_CHAT_MARKERS) || messageEl.getChild('body')) continue
       await markers.receive(roomJid, messageEl, messages, true, watermarkCurrent)

@@ -2034,6 +2034,8 @@
         "exactPosition": "Personer med senere læsepositioner er ikke med på denne liste.",
         "readThrough": "Læst til og med denne besked",
         "readers": "Læst til og med denne besked: {{names}}",
-        "saveFailed": "Valget kunne ikke gemmes. Deling forbliver slået fra. Kontrollér adgangen til lageret, før du slår det til igen."
+        "saveFailed": "Valget kunne ikke gemmes på denne enhed. Deling er slået fra her, men kan genoptages, når appen åbnes igen. Kontrollér adgangen til lageret.",
+        "sharedChoice": "Dette valg synkroniseres med dine andre opdaterede apps på denne konto. Ældre apps kan stadig bruge deres lokale indstilling.",
+        "syncFailed": "Deling er slået fra på denne enhed. Kontoens valg eller den seneste ændring kunne ikke bekræftes. Andre enheder kan stadig dele."
     }
 }

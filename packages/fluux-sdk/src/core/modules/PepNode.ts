@@ -27,6 +27,8 @@ export interface PublishOptions {
   persistItems?: boolean
   /** `pubsub#access_model` — who may read the node. */
   accessModel?: 'open' | 'whitelist' | 'presence' | 'roster' | 'authorize'
+  /** Private reads alone do not restrict which accounts may publish. */
+  publishModel?: 'publishers' | 'subscribers' | 'open'
   /**
    * `pubsub#max_items` — maximum retained items. `1` gives current-value
    * semantics; `'max'` asks the server for its ceiling, which is what a
@@ -103,7 +105,6 @@ export interface PepGetOptions {
 export class PepNode<T, TWrite = T> {
   constructor(
     private readonly deps: ModuleDependencies,
-    /** The node name, which is also its payload namespace for our own nodes. */
     readonly node: string,
     private readonly codec: PepCodec<T, TWrite>,
     /** Applied to every publish, so a node cannot be created two ways. */
@@ -214,6 +215,9 @@ export function buildPublishOptions(options?: PublishOptions): Element | null {
   }
   if (options.accessModel !== undefined) {
     fields.push(formField('pubsub#access_model', options.accessModel))
+  }
+  if (options.publishModel !== undefined) {
+    fields.push(formField('pubsub#publish_model', options.publishModel))
   }
   if (options.maxItems !== undefined) {
     fields.push(formField('pubsub#max_items', String(options.maxItems)))

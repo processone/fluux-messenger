@@ -2034,6 +2034,8 @@
         "exactPosition": "Fólk með síðari lestrarstöðu er ekki á þessum lista.",
         "readThrough": "Lesið að þessum skilaboðum",
         "readers": "Lesið að þessum skilaboðum: {{names}}",
-        "saveFailed": "Ekki tókst að vista valið. Slökkt verður áfram á deilingu. Athugaðu aðgang að geymslu áður en þú kveikir aftur."
+        "saveFailed": "Ekki tókst að vista valið á þessu tæki. Slökkt er á deilingu hér, en hún gæti hafist aftur þegar forritið er opnað á ný. Athugaðu aðgang að geymslu.",
+        "sharedChoice": "Þetta val samstillist við önnur uppfærð forrit á þessum reikningi. Eldri forrit kunna enn að nota staðbundna stillingu sína.",
+        "syncFailed": "Slökkt er á deilingu á þessu tæki. Ekki tókst að staðfesta val reikningsins eða síðustu breytingu. Önnur tæki gætu enn deilt."
     }
 }
