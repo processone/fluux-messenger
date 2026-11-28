@@ -81,8 +81,14 @@ stores an independent opaque birth witness before queueing any upgrade work.
 It learns its established identity only while that witness survives, then removes
 the witness. Local clearing removes uncollected witnesses by account, including
 ones left by an interrupted startup. Unconfirmed birth storage cannot authorize
-On or retirement, but cannot erase memory-only Off. The existing legacy-format erasure protections remain
-in place for older profiles.
+On or retirement, but cannot erase memory-only Off. An attempted On that cannot
+confirm its birth storage reports the existing local save warning. Verified
+account-local clearing also expires older saves, retirements and memory-only
+Off when the shared stamp cannot be written. Ordinary barriers carry the last
+local erasure identity separately from their legacy-ordering epoch, so normal
+retirement and legacy edits do not count as another clear. Post-clear Off keeps
+its own boundary through delayed events. The existing legacy-format erasure
+protections remain in place for older profiles.
 
 <details>
 <summary>Legacy local-format coordination and erasure</summary>
@@ -313,7 +319,9 @@ and carry it through cursor fallbacks, hydration, paging and queued catch-up,
 including both cache reads in normal room activation. Shared clients apply the
 captured boundary to reader positions and archive ordering as well as their own
 watermark, including when writing the shared clear stamp failed. Ordinary history
-delivery and fresh post-clear replay continue; local-only clients retain their existing peer-replay behavior.
+delivery and fresh post-clear replay continue. Ordering probes carry that same
+boundary into edge/cursor writes and pending or cached-probe reuse; local-only
+clients retain their existing peer-replay behavior.
 Foreground and fresh-session callers capture before loading their cache.
 Generic chat archive work does not capture room consent. Discovery retry drains
 the original observation after refreshing consent; it never creates a new view.

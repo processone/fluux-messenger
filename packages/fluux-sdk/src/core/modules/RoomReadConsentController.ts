@@ -334,16 +334,20 @@ export class RoomReadConsentController {
     this.apply(account, room, slot, result, true, true, cleared !== 'failed')
     return this.isEnabledFor(room)
   }
-  async setRoomEnabled(roomAddress: string, enabled: boolean, isCurrent: () => boolean = () => true): Promise<boolean> {
+  async setRoomEnabled(roomAddress: string, enabled: boolean, isCurrent: (() => boolean) & { bound?: () => boolean } = () => true): Promise<boolean> {
     const account = this.syncSession(), room = canonicalRoomPreferenceJid(roomAddress)
     if (!account || !room || this.disposed || !isCurrent()) return false
     const slot = this.slot(room), key = this.key(account, room)
     const erased = this.captureErasure(account)
-    const current = this.boundary(room, slot, isCurrent, erased), revision = slot.revision
+    const current = this.boundary(room, slot, () => isCurrent() && (!enabled || isCurrent.bound?.() !== false), erased), revision = slot.revision
     const pending = enabled ? undefined : 'p:' + generateUUID()
     if (pending) this.denied.set(key, { raw: pending, erased })
     this.update(slot, { ...slot.state, enabled: false, saving: true, error: undefined })
     try {
+      if (enabled && isCurrent.bound?.() === false) {
+        if (isCurrent() && !erased()) this.apply(account, room, slot, { status: 'unavailable' }, false)
+        return false
+      }
       let started = false
       const result = await this.saveOwned(key, pending, current, async current => {
         started = true

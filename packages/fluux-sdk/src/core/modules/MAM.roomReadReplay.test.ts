@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parse } from 'ltx'
-import type { Element } from '@xmpp/client'
+import { client, type Element } from '@xmpp/client'
 import { MAM } from './MAM'
 import { SharedRoomReadMarkers } from './SharedRoomReadMarkers'
 import { isolatedStorageFixture } from './fixtures/roomReadPreferenceServer'
@@ -37,7 +37,7 @@ const PEER_NICK = getResource(parse(fixture.marker).attrs.from)!
 // peer marker, then the newest cached row; forward catch-up misses the marker.
 // Only transport and store boundaries are stand-ins. The real resolver owns
 // the badge. Focused deterministic coverage runs with the archive checks.
-function harness(block?: 'discovery' | 'archive', self = false, shared = false) {
+function harness(block?: 'discovery' | 'archive' | 'probe', self = false, shared = false) {
   setStorageScopeJid(self ? 'alice@localhost' : 'bob@localhost')
   const owner = parse(self ? fixture.marker : fixture.newest).getChild('occupant-id', ACTOR_NS)!.attrs.id
   let release!: () => void
@@ -74,7 +74,9 @@ function harness(block?: 'discovery' | 'archive', self = false, shared = false) 
   stores.room.getAllRoomMessages = vi.fn(() => [])
   stores.room.getMessageByArchiveId = vi.fn(async (_jid, id) => rows.find(row => row.stanzaId === id) ?? null)
   const collectors = new Map<string, (stanza: Element) => void>()
-  let connection = {} as ReturnType<ModuleDependencies['getXmpp']>
+  const createTransport = () => client({ service: 'ws://127.0.0.1:5287/ws', domain: 'localhost' })
+  let connection = createTransport()
+  let heldProbe = block === 'probe'
   const server = isolatedStorageFixture(false, self ? 'alice@localhost' : 'bob@localhost')
   const sendIQ = vi.fn<ModuleDependencies['sendIQ']>(async iq => {
     if (iq.getChild('pubsub')) return server.respond(iq)
@@ -83,7 +85,18 @@ function harness(block?: 'discovery' | 'archive', self = false, shared = false) 
       return parse(fixture.disco)
     }
     const query = iq.getChild('query', MAM_NS)!
-    if (query.getChild('set', RSM_NS)!.getChild('after')) return parse(fixture.afterFin)
+    const after = query.getChild('set', RSM_NS)!.getChildText('after')
+    if (after && heldProbe) {
+      heldProbe = false; entered(); await held
+      for (const raw of fixture.archive) {
+        const stanza = parse(raw), result = stanza.getChild('result', MAM_NS)!
+        if (result.attrs.id === after) continue
+        result.attrs.queryid = query.attrs.queryid
+        collectors.get(query.attrs.queryid)!(stanza)
+      }
+      return parse(fixture.fin)
+    }
+    if (after) return parse(fixture.afterFin)
     if (block === 'archive') { entered(); await held }
     for (const raw of fixture.archive) {
       const stanza = parse(raw)
@@ -108,7 +121,7 @@ function harness(block?: 'discovery' | 'archive', self = false, shared = false) 
   return { release, waiting, nextReplay: () => new Promise<void>((resolve, reject) => { completions.push({ resolve, reject }) }),
     mam: new MAM(deps), markers, deps, room, rows, target, newest, stores, sendIQ,
     archiveRequests: () => sendIQ.mock.calls.map(([iq]) => iq).filter(iq => iq.getChild('query', MAM_NS)),
-    freshSession: () => { connection = {} as typeof connection } }
+    freshSession: () => { connection = createTransport() } }
 }
 
 beforeEach(() => { localStorage.clear(); setStorageScopeJid('bob@localhost') })
@@ -149,6 +162,62 @@ describe('room read positions after cached reconnect', () => {
       expect(h.markers.readers(fixture.room, h.newest)).toHaveLength(1)
       expect(h.deps.sendStanza).not.toHaveBeenCalled()
     } finally { h.release(); h.markers.cancelPending() }
+  })
+
+  // Intent: shared archive probes retain their original erasure guard before cache writes and pending-work reuse.
+  it.each([['peer', 'completed'], ['peer', 'held reuse'], ['self', 'completed']] as const)('does not restore ordering from a pre-clear %s probe (%s)', async (actor, schedule) => {
+    const h = harness('probe', actor === 'self', true)
+    let old: Promise<void> | undefined, fresh: Promise<void> | undefined
+    try {
+      if (actor === 'self') localStorage.setItem(`${ROOM_READ_MARKERS_STORAGE_KEY}:${JSON.stringify(['alice@localhost', 'watermarks'])}`,
+        JSON.stringify({ sent: { [fixture.room]: { row: { id: h.target.id, stanzaId: h.target.stanzaId }, archiveId: h.target.stanzaId } } }))
+      expect(await h.markers.setRoomEnabled(fixture.room, true)).toBe(true)
+      if (actor === 'peer') await h.markers.receive(fixture.room, parse(fixture.marker), h.rows)
+      const candidate = parse(fixture.marker)
+      candidate.getChild('displayed', 'urn:xmpp:chat-markers:0')!.attrs.id = h.newest.stanzaId!
+      old = h.markers.receive(fixture.room, candidate, h.rows, true, h.markers.captureReplayBoundary())
+      await h.waiting
+      vi.resetModules()
+      const sibling = await import('./RoomReadMarkers')
+      expect(await sibling.clearRoomReadMarkersLocalData(actor === 'self' ? 'alice@localhost' : 'bob@localhost')).toBe(true)
+      await h.markers.refreshConsent(fixture.room)
+      expect(h.markers.isEnabledFor(fixture.room)).toBe(true)
+      if (schedule === 'completed') { h.release(); await old }
+      const peer = parse(fixture.marker)
+      if (actor === 'self') {
+        peer.attrs.from = h.newest.from
+        peer.getChild('occupant-id', ACTOR_NS)!.attrs.id = h.newest.occupantId!
+      }
+      await h.markers.receive(fixture.room, peer, h.rows)
+      peer.getChild('displayed', 'urn:xmpp:chat-markers:0')!.attrs.id = h.newest.stanzaId!
+      fresh = h.markers.receive(fixture.room, peer, h.rows)
+      if (schedule === 'held reuse') await vi.waitFor(() => expect(h.archiveRequests()).toHaveLength(2))
+      await fresh
+      h.release(); await old
+      expect(h.markers.readers(fixture.room, h.target)).toHaveLength(1)
+      expect(h.markers.readers(fixture.room, h.newest)).toEqual([])
+      expect(h.deps.sendStanza).not.toHaveBeenCalled()
+    } finally { h.release(); await old; await fresh; h.markers.cancelPending() }
+  })
+
+  // Intent: a cached completion from an erased archive lifetime cannot suppress a fresh ordering lookup.
+  it('restarts an order probe whose cached completion belongs to erased replay', async () => {
+    const h = harness(undefined, false, true)
+    try {
+      expect(await h.markers.setRoomEnabled(fixture.room, true)).toBe(true)
+      await h.markers.receive(fixture.room, parse(fixture.marker), h.rows)
+      const marker = parse(fixture.marker)
+      marker.getChild('displayed', 'urn:xmpp:chat-markers:0')!.attrs.id = h.newest.stanzaId!
+      await h.markers.receive(fixture.room, marker, h.rows, true, h.markers.captureReplayBoundary())
+      const before = h.archiveRequests().length
+      vi.resetModules()
+      const sibling = await import('./RoomReadMarkers')
+      expect(await sibling.clearRoomReadMarkersLocalData('bob@localhost')).toBe(true)
+      await h.markers.refreshConsent(fixture.room)
+      await h.markers.receive(fixture.room, marker, h.rows)
+      expect(h.archiveRequests()).toHaveLength(before + 1)
+      expect(h.markers.readers(fixture.room, h.target)).toHaveLength(1)
+    } finally { h.markers.cancelPending() }
   })
 
   it.each(['cached preview', 'refresh preview', 'by ID', 'locate', 'cached catch-up', 'partial clear'] as const)('does not restore a self watermark from pre-clear %s work', async path => {

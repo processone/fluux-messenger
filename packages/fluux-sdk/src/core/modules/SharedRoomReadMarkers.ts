@@ -93,7 +93,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
     return !this.stopped
   }
   override async setRoomEnabled(room: string, enabled: boolean): Promise<boolean> {
-    const current = this.captureConsentBoundary(!enabled)
+    const current = this.captureConsentBoundary(true)
     const saved = await this.consent.setRoomEnabled(room, enabled, current)
     const interest = this.interests.get(canonicalRoomPreferenceJid(room) ?? '')
     if (current() && interest && !interest.active) void this.connectInterest(interest)
@@ -190,7 +190,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
 
   protected override captureConsentBoundary(allowUnbound = false) {
     const current = super.captureConsentBoundary(allowUnbound), session = this.session
-    return () => !this.stopped && session === this.session && current()
+    return Object.assign(() => !this.stopped && session === this.session && current(), { bound: current.bound })
   }
   override async suspendViewing(): Promise<void> {
     this.foreground = undefined
