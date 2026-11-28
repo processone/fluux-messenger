@@ -87,7 +87,7 @@ const SUITES = [
   { name: 'composer', testMatch: ['composer-geometry.ts', 'composer-transition.ts'] },
   { name: 'composer-send', testMatch: 'composer-send.ts' },
   { name: 'file-drop-conversation', testMatch: 'file-drop-conversation.ts' },
-  { name: 'toast-placement', testMatch: 'toast-placement.ts' },
+  { name: 'toast-placement', testMatch: ['toast-placement.ts', 'find-notice-wrap.ts'] },
   { name: 'popover', testMatch: ['popover-geometry.ts', 'message-more-placement.ts'] },
   { name: 'history-loading', testMatch: 'history-loading.ts' },
   { name: 'room-joining', testMatch: 'room-joining.ts' },
