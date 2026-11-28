@@ -2,12 +2,12 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 import type { useToastStore } from '../apps/fluux/src/stores/toastStore'
 
-const NOTICE = 'Mia Thompson: The release notes are ready for review.'
+const NOTICE = 'Mia: Ready to review.'
 const NO_MATCH = 'quartzbadger'
 
 interface Frame {
   phase: 'resize' | 'after-render'
-  twoRows: boolean
+  rows: number
   findBottom: number
   stackTop: number
   noticeVisible: boolean
@@ -34,14 +34,32 @@ async function watchFindWrap(notice: Locator) {
       // Input can commit another layout before a previous frame's timer runs. The resize
       // delivery, not that timer, owns the first observation of a new height.
       else if (rect.height !== deliveredHeight) return
+      const rows: number[] = []
+      for (const group of bar.children) {
+        const { top, height } = group.getBoundingClientRect()
+        const center = top + height / 2
+        if (!rows.some(y => Math.abs(y - center) < 1)) rows.push(center)
+      }
       const toast = stack.getBoundingClientRect()
       const banner = message.getBoundingClientRect()
+      const viewport = window.visualViewport
+      const within = (left: number, top: number, width: number, height: number) =>
+        banner.left >= left - 1 && banner.top >= top - 1 &&
+        banner.right <= left + width + 1 && banner.bottom <= top + height + 1
+      const visible = [message, stack].every(element => {
+        const style = getComputedStyle(element)
+        return style.visibility === 'visible' && Number(style.opacity) > 0
+      })
       frames.push({
         phase,
-        twoRows: buttons[0].getBoundingClientRect().top >= input.getBoundingClientRect().bottom,
+        rows: rows.length,
         findBottom: rect.bottom,
         stackTop: toast.top,
-        noticeVisible: message.isConnected && banner.height > 0 && toast.height > 0,
+        noticeVisible: message.isConnected && visible && banner.width > 0 && banner.height > 0 &&
+          within(toast.left + stack.clientLeft, toast.top + stack.clientTop, stack.clientWidth, stack.clientHeight) &&
+          within(viewport?.offsetLeft ?? 0, viewport?.offsetTop ?? 0,
+            viewport?.width ?? document.documentElement.clientWidth,
+            viewport?.height ?? document.documentElement.clientHeight),
         coveredControls: [input, ...buttons].flatMap(control => {
           const r = control.getBoundingClientRect()
           const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
@@ -74,12 +92,12 @@ async function watchFindWrap(notice: Locator) {
   })
 }
 
-async function waitForRows(page: Page, twoRows: boolean, from = 0, count = 1) {
-  const seen = await page.waitForFunction(({ twoRows, from, count }) => {
+async function waitForRows(page: Page, rows: 1 | 2, from = 0, count = 1) {
+  const seen = await page.waitForFunction(({ rows, from, count }) => {
     const { frames } = (window as unknown as DemoWindow).findWrapProbe
-    return frames.slice(from).filter(frame => frame.phase === 'after-render' && frame.twoRows === twoRows).length >= count
+    return frames.slice(from).filter(frame => frame.phase === 'after-render' && frame.rows === rows).length >= count
       ? frames.length : false
-  }, { twoRows, from, count })
+  }, { rows, from, count })
   const frameCount = await seen.jsonValue()
   await seen.dispose()
   return Number(frameCount)
@@ -87,7 +105,7 @@ async function waitForRows(page: Page, twoRows: boolean, from = 0, count = 1) {
 
 for (const reducedMotion of ['no-preference', 'reduce'] as const) {
   test.describe(`Find wrap with ${reducedMotion === 'reduce' ? 'reduced' : 'full'} motion`, () => {
-    test.use({ reducedMotion, viewport: { width: 320, height: 812 } })
+    test.use({ reducedMotion, viewport: { width: 375, height: 812 } })
 
     for (const view of ['chat', 'room'] as const) {
       // FLM-858: an active notice must clear Find throughout the wrap, not only once it settles.
@@ -123,17 +141,19 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
         await watchFindWrap(notice)
         let frames: Frame[]
         try {
-          const start = await waitForRows(page, false)
+          const start = await waitForRows(page, 1)
           await input.fill(NO_MATCH)
           await expect(bar.getByText('Aucun message trouvé', { exact: true })).toBeVisible()
-          const wrapped = await waitForRows(page, true, start, 4)
+          const wrapped = await waitForRows(page, 2, start, 4)
           await input.clear()
-          await waitForRows(page, false, wrapped, 4)
+          await waitForRows(page, 1, wrapped, 4)
         } finally {
           frames = await page.evaluate(() => (window as unknown as DemoWindow).findWrapProbe.stop())
           await testInfo.attach('find-wrap-frames', { body: JSON.stringify(frames, null, 2), contentType: 'application/json' })
         }
-        expect(frames.some(frame => frame.phase === 'resize' && frame.twoRows), 'the resize observer saw the actual wrap').toBe(true)
+        expect(frames.map(frame => frame.rows).filter((rows, i, counts) => i === 0 || rows !== counts[i - 1]),
+          'the input, result label and buttons wrap from one row to exactly two and back').toEqual([1, 2, 1])
+        expect(frames.find(frame => frame.rows === 2)?.phase, 'the probe saw the initial wrap before paint').toBe('resize')
         expect(frames.filter(frame => !frame.noticeVisible || frame.stackTop < frame.findBottom || frame.coveredControls.length > 0),
           'the same notice must stay visible below Find without covering controls in any sampled frame').toEqual([])
       })
