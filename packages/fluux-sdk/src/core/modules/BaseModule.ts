@@ -25,7 +25,7 @@ export interface ModuleDependencies {
     captureReplayBoundary?(): () => boolean
     mayQualify(roomJid: string): boolean
     ensureEligible(roomJid: string): Promise<boolean>
-    recordArchiveOrder(roomJid: string, ids: readonly string[], cursor?: { before?: string; after?: string }): void
+    recordArchiveOrder(roomJid: string, ids: readonly string[], cursor?: { before?: string; after?: string }, replayCurrent?: () => boolean): void
     receive(roomJid: string, stanza: Element, additional?: readonly RoomMessage[], archived?: boolean, replayCurrent?: () => boolean): Promise<void>
   }
   /** Reuse the archive's existing positive purged-anchor classification. */
@@ -90,6 +90,8 @@ export interface ModuleDependencies {
    * callbacks are ready for plugin registration.
    */
   getE2EEManager?: () => E2EEManager | null
+  /** Bare-account observation must be confirmed before trusting or publishing On. */
+  ensureRoomReadSubscription?: (node: string, current: () => boolean, newNode?: boolean, room?: string) => Promise<boolean>
   recoverCorrection?: DeferredDecryptEngine['recoverCorrection']
   /**
    * Pull-based predicate: "is automatic reconnection currently allowed?"

@@ -2037,6 +2037,8 @@
         "exactPosition": "Les personnes ayant une position de lecture plus avancée ne figurent pas dans cette liste.",
         "readThrough": "Lu jusqu’à ce message",
         "readers": "Lu jusqu’à ce message : {{names}}",
-        "saveFailed": "Impossible d’enregistrer ce choix. Le partage reste désactivé. Vérifiez l’accès au stockage avant de le réactiver."
+        "saveFailed": "Impossible d’enregistrer ce choix sur cet appareil. Le partage y est désactivé, mais peut reprendre après la réouverture de l’application. Vérifiez l’accès au stockage.",
+        "sharedChoice": "Ce choix est synchronisé avec vos autres applications à jour sur ce compte. Les anciennes applications peuvent encore utiliser leur réglage local.",
+        "syncFailed": "Le partage est désactivé sur cet appareil. Le choix de votre compte ou votre dernière modification n’a pas pu être confirmé. D’autres appareils peuvent encore partager."
     }
 }

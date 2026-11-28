@@ -2043,6 +2043,8 @@
         "readerCount_many": "{{count}} čitateľov",
         "readThrough": "Prečítané po túto správu",
         "readers": "Prečítané po túto správu: {{names}}",
-        "saveFailed": "Voľbu sa nepodarilo uložiť. Zdieľanie zostáva vypnuté. Pred opätovným zapnutím skontrolujte prístup k úložisku."
+        "saveFailed": "Voľbu sa na tomto zariadení nepodarilo uložiť. Zdieľanie je tu vypnuté, ale po opätovnom otvorení aplikácie môže pokračovať. Skontrolujte prístup k úložisku.",
+        "sharedChoice": "Táto voľba sa synchronizuje s ostatnými aktualizovanými aplikáciami tohto účtu. Staršie aplikácie môžu naďalej používať svoje miestne nastavenie.",
+        "syncFailed": "Zdieľanie je na tomto zariadení vypnuté. Voľbu účtu alebo poslednú zmenu sa nepodarilo potvrdiť. Iné zariadenia môžu naďalej zdieľať."
     }
 }

@@ -1,7 +1,7 @@
 import { Profiler } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { MessageRowRef, RoomReader } from '@fluux/sdk'
+import type { MessageRowRef, RoomReader, RoomReadMarkers } from '@fluux/sdk'
 import { RoomReadBadge, RoomReadSharing } from './RoomReadMarkers'
 import { RowLayoutContext } from './conversation/rowLayoutContext'
 
@@ -12,13 +12,17 @@ const empty: readonly RoomReader[] = []
 function source(sharing = true) {
   const listeners = new Set<() => void>()
   let rooms = sharing ? [room] : []
+  let error: ReturnType<RoomReadMarkers['sharingState']>['error']
   const badges = new Map<string, readonly RoomReader[]>()
   const notify = () => { for (const listener of listeners) listener() }
   return {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     isEnabledFor: (jid: string) => rooms.includes(jid),
+    sharingState: (jid: string) => ({ enabled: rooms.includes(jid), saving: false, error }),
+    watchConsent: (_jid: string) => () => {},
+    setError: (value: typeof error) => { error = value; notify() },
     setRoomEnabled: async (jid: string, enabled: boolean) => {
-      rooms = [...rooms.filter(value => value !== jid), ...(enabled ? [jid] : [])]; notify(); return true
+      rooms = [...rooms.filter(value => value !== jid), ...(enabled ? [jid] : [])]; error = undefined; notify(); return true
     },
     readers: (_room: string, row: MessageRowRef) => badges.get(row.id) ?? empty,
     setReaders: (rows: Record<string, readonly RoomReader[]>) => { for (const [row, readers] of Object.entries(rows)) badges.set(row, readers); notify() },
@@ -34,7 +38,9 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'en
   const labels: Record<string, string> = {
     'readMarkers.shareInRoom': 'Share my read position in this room',
     'readMarkers.readThrough': 'Read through this message',
-    'readMarkers.saveFailed': 'Could not save this choice. Sharing stays off.',
+    'readMarkers.saveFailed': 'Could not save this choice on this device. Sharing is off here, but may resume after reopening the app. Check storage access.',
+    'readMarkers.sharedChoice': 'This choice syncs with your other updated apps on this account. Older apps may still use their local setting.',
+    'readMarkers.syncFailed': 'Sharing is off on this device. Your account choice or latest change could not be confirmed. Other devices may still share.',
     'readMarkers.readers': `Read through this message: ${values?.names ?? ''}`,
     'readMarkers.readThroughHere': 'Read through here:',
     'readMarkers.others': `+${values?.count} ${values?.count === 1 ? 'other' : 'others'}`,
@@ -58,10 +64,24 @@ describe('room read-marker controls', () => {
   })
 
   it('reports a failed room consent save instead of suggesting sharing is enabled', async () => {
-    const markers = { ...source(false), setRoomEnabled: async () => false }
+    const markers = source(false)
+    markers.setRoomEnabled = async () => { markers.setError('local'); return false }
     render(<RoomReadSharing markers={markers} roomJid={room} />)
     fireEvent.click(screen.getByRole('switch', { name: 'Share my read position in this room' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save this choice. Sharing stays off.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('may resume after reopening the app')
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+  })
+
+  // Intent: reopening after an uncertain Off must show that other devices may still share.
+  it('shows a saved local Off warning without requiring another save and clears it after confirmation', () => {
+    const markers = source(false)
+    markers.setError('remote')
+    render(<RoomReadSharing markers={markers} roomJid={room} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('Other devices may still share')
+    expect(screen.getByRole('alert')).not.toHaveTextContent('Check storage access')
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+    act(() => markers.setError(undefined))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
   })
 
@@ -123,6 +143,21 @@ describe('room read-marker controls', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     await waitFor(() => expect(opener).toHaveFocus())
+  })
+
+  // Intent: turning Off hides peer positions and closes an already-open reader list.
+  it('closes an open reader list on Off and never restores that list on later On', async () => {
+    const markers = source()
+    markers.setReaders({ first: people })
+    render(<RoomReadBadge markers={markers} roomJid={room} row={{ id: 'first' }} />)
+    fireEvent.click(screen.getByRole('button', { name: '+1 other: Read through this message: Jules, Maya, Noor, Sam' }))
+    expect(screen.getByRole('dialog')).toBeVisible()
+    await act(async () => { await markers.setRoomEnabled(room, false) })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    await act(async () => { await markers.setRoomEnabled(room, true) })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(screen.getByRole('button')).toBeVisible()
   })
 
   it('keeps an open list until explicit close and never reopens it when badges return', async () => {

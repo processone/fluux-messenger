@@ -2042,6 +2042,8 @@
         "readerCount_many": "{{count}} skaitytojų",
         "readThrough": "Perskaityta iki šio pranešimo",
         "readers": "Perskaityta iki šio pranešimo: {{names}}",
-        "saveFailed": "Nepavyko išsaugoti pasirinkimo. Bendrinimas lieka išjungtas. Prieš įjungdami vėl patikrinkite prieigą prie saugyklos."
+        "saveFailed": "Nepavyko išsaugoti pasirinkimo šiame įrenginyje. Bendrinimas čia išjungtas, bet gali būti tęsiamas vėl atidarius programėlę. Patikrinkite prieigą prie saugyklos.",
+        "sharedChoice": "Šis pasirinkimas sinchronizuojamas su kitomis atnaujintomis šios paskyros programėlėmis. Senesnės programėlės vis dar gali naudoti vietinį nustatymą.",
+        "syncFailed": "Bendrinimas šiame įrenginyje išjungtas. Nepavyko patvirtinti paskyros pasirinkimo arba paskutinio pakeitimo. Kiti įrenginiai vis dar gali bendrinti."
     }
 }

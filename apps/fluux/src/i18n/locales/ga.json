@@ -2042,6 +2042,8 @@
         "readerCount_two": "{{count}} léitheoir",
         "readThrough": "Léite go dtí an teachtaireacht seo",
         "readers": "Léite go dtí an teachtaireacht seo: {{names}}",
-        "saveFailed": "Níor sábháladh an rogha. Fanann an roinnt múchta. Seiceáil rochtain ar an stóras sula gcumasaíonn tú arís í."
+        "saveFailed": "Níorbh fhéidir an rogha seo a shábháil ar an ngléas seo. Tá comhroinnt múchta anseo, ach d’fhéadfadh sí tosú arís nuair a athosclaítear an aip. Seiceáil rochtain ar an stóras.",
+        "sharedChoice": "Sioncronaítear an rogha seo le d’aipeanna nuashonraithe eile ar an gcuntas seo. Seans go n-úsáidfidh aipeanna níos sine a socrú áitiúil fós.",
+        "syncFailed": "Tá comhroinnt múchta ar an ngléas seo. Níorbh fhéidir rogha an chuntais nó an t-athrú is déanaí a dheimhniú. D’fhéadfadh gléasanna eile a bheith ag comhroinnt fós."
     }
 }

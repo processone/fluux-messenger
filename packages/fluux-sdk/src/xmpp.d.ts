@@ -111,7 +111,12 @@ declare module '@xmpp/client' {
     create(mechanisms: string[]): unknown
   }
 
+  export interface JID {
+    toString(): string
+  }
+
   export interface Client {
+    jid?: JID | null
     on<K extends keyof ClientEventMap>(event: K, handler: ClientEventMap[K]): void
     off<K extends keyof ClientEventMap>(event: K, handler: ClientEventMap[K]): void
     removeListener<K extends keyof ClientEventMap>(event: K, handler: ClientEventMap[K]): void
@@ -168,7 +173,7 @@ declare module '@xmpp/client' {
   export function client(options: ClientOptions): Client
   export function xml(name: string, attrs?: Record<string, string>, ...children: unknown[]): Element
   /** Parse an XMPP address. Throws on one with no domain, such as `@`. */
-  export function jid(address: string): unknown
+  export function jid(address: string): JID
 }
 
 declare module '@xmpp/client/lib/createOnAuthenticate.js' {

@@ -2044,6 +2044,8 @@
         "readerCount_two": "{{count}} bralca",
         "readThrough": "Prebrano do tega sporočila",
         "readers": "Prebrano do tega sporočila: {{names}}",
-        "saveFailed": "Izbire ni bilo mogoče shraniti. Deljenje ostaja izklopljeno. Pred ponovnim vklopom preverite dostop do shrambe."
+        "saveFailed": "Izbire ni bilo mogoče shraniti v tej napravi. Skupna raba je tukaj izklopljena, vendar se lahko po ponovnem odprtju aplikacije nadaljuje. Preverite dostop do shrambe.",
+        "sharedChoice": "Ta izbira se sinhronizira z drugimi posodobljenimi aplikacijami tega računa. Starejše aplikacije lahko še vedno uporabljajo svojo lokalno nastavitev.",
+        "syncFailed": "Skupna raba je v tej napravi izklopljena. Izbire računa ali zadnje spremembe ni bilo mogoče potrditi. Druge naprave lahko še vedno delijo."
     }
 }

@@ -2036,6 +2036,8 @@
         "exactPosition": "Personen mit späteren Lesepositionen sind in dieser Liste nicht enthalten.",
         "readThrough": "Bis zu dieser Nachricht gelesen",
         "readers": "Bis zu dieser Nachricht gelesen: {{names}}",
-        "saveFailed": "Die Auswahl konnte nicht gespeichert werden. Das Teilen bleibt ausgeschaltet. Prüfe vor dem erneuten Einschalten den Speicherzugriff."
+        "saveFailed": "Diese Auswahl konnte auf diesem Gerät nicht gespeichert werden. Die Freigabe ist hier aus, kann nach erneutem Öffnen der App aber wieder aktiv sein. Prüfen Sie den Speicherzugriff.",
+        "sharedChoice": "Diese Auswahl wird mit Ihren anderen aktuellen Apps für dieses Konto synchronisiert. Ältere Apps verwenden möglicherweise weiterhin ihre lokale Einstellung.",
+        "syncFailed": "Die Freigabe ist auf diesem Gerät aus. Die Kontoeinstellung oder die letzte Änderung konnte nicht bestätigt werden. Andere Geräte geben möglicherweise weiterhin Daten frei."
     }
 }

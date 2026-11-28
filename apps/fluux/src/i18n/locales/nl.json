@@ -2034,6 +2034,8 @@
         "exactPosition": "Mensen met latere leesposities staan niet in deze lijst.",
         "readThrough": "Gelezen tot en met dit bericht",
         "readers": "Gelezen tot en met dit bericht: {{names}}",
-        "saveFailed": "De keuze kon niet worden opgeslagen. Delen blijft uitgeschakeld. Controleer de toegang tot opslag voordat je het opnieuw inschakelt."
+        "saveFailed": "Deze keuze kon niet op dit apparaat worden opgeslagen. Delen staat hier uit, maar kan na het opnieuw openen van de app hervatten. Controleer de toegang tot de opslag.",
+        "sharedChoice": "Deze keuze wordt gesynchroniseerd met je andere bijgewerkte apps voor dit account. Oudere apps kunnen hun lokale instelling blijven gebruiken.",
+        "syncFailed": "Delen staat op dit apparaat uit. Je accountkeuze of laatste wijziging kon niet worden bevestigd. Andere apparaten kunnen nog delen."
     }
 }

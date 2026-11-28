@@ -8,8 +8,10 @@ receipts and not proof that someone understood a message.
 
 Sharing starts off. Enable **Share my read position in this room** in the room's
 details. This is the only consent needed for sharing and showing room positions.
-Each room choice is saved for the account on this device. Enabling one room never
-enables another. There is no room read-position control in Privacy.
+Each room choice is saved privately on the account's server and follows the
+account's updated clients. Enabling one room never enables another. There is no
+room read-position control in Privacy. Notifications, bookmark names and autojoin
+remain independent of this choice.
 
 The room and its occupants can see this metadata, and the room archive may retain
 it. Opting out stops future updates; it cannot retract previously stored markers.
@@ -19,25 +21,88 @@ what the room has already stored.
 
 ### Upgrading and older clients
 
-An upgrade preserves sharing only where both the old Privacy switch and the old
-room choice were on. Rooms paused by Privacy Off remain off until you choose each
-one again. Missing, invalid or unreadable preferences remain off. Conversion does
-not publish a marker or reset the last-sent positions.
+Old device-local On choices are not account-wide consent and are never uploaded.
+The updated client removes the account's old local sharing record behind its
+compatibility fence before trusting server consent. Last-sent positions are kept.
+An older executable reopening that updated profile sees Off; an already-running
+or separately installed older app can still use its own local choice. Updated
+clients cannot enforce revocation inside older code.
 
-Consent stays under the same account-scoped local storage key, in a versioned
-format without a master flag. Account generations and per-room edit revisions
-reject an older On that arrives after a newer Off without discarding another
-room's choices. The existing migration fence also retains the epoch and per-room
-edit revisions and account identity, so an older client's preference overwrite cannot hide a newer Off
-from a waiting updated client or cancel an independent converted edit. Browser storage transactions serialize the actual
-commits; they do not by themselves establish the order in which people made choices. Web Locks
-support is not required.
+Missing, malformed, refused or unconfirmed server consent stays Off. Confirmed
+On is kept only in memory. Choosing Off immediately hides peer positions and
+cancels queued viewing work, before local persistence or server publication.
+Pending or failed Off choices are saved independently on this device and survive
+reopening. If local saving fails, the warning explains that sharing may resume
+after reopening. If local Off is saved but the server change is unconfirmed, the
+warning explains that other devices may still share. Confirmed replacement
+choices converge without a permanent device-local override.
 
-Pending sends recheck durable consent. Choosing Off stops publication in this tab
-while saving waits, including through a reconnect. The room switch shows its busy
-state and keeps keyboard focus until saving finishes; repeated input does not
-start another save. Saving and account clearing are asynchronous. Conversion
-never reuses a pending view; a fresh focused observation is required afterward.
+Every coalesced marker send freshly checks server consent. A missed change notice
+cannot substitute an earlier On for that check. Reconnect, stream resume, account
+changes and local clearing invalidate outdated operations. Foreground returns
+expire viewing evidence and cached permission, but preserve explicit saves on an
+unchanged session. Duplicate signals for one return share a refresh; leaving the
+window expires that refresh. Background storage reloads do not occupy the return
+refresh; a later return invalidates their viewing lifetime. Refreshing permission
+never creates a viewed event.
+Saving keeps keyboard focus and shows the room switch as busy. Saving and account clearing are asynchronous.
+Web Locks support is not required.
+
+### Private account storage
+
+A versioned private PEP node stores one current read-position choice per canonical
+room. The node suffix is SHA-256 of the room/setting identity; hashing is not
+encryption. The single item contains only the room, setting key and On/Off value,
+never a message position. Reads and writes require the account as sole owner,
+whitelist access and owner-only publishing. Different room nodes cannot evict
+one another's choices. Refused new-node creation leaves earlier choices intact.
+
+Before publishing On, the client confirms a bare-account subscription to that
+private node so explicit notifications can reach its other available resources. Room
+hashes are not added to public capability advertisements. This account-wide
+subscription remains with the node; closing one client must not unsubscribe
+other clients. Active room views observe their node and retry observation of a
+missing node without creating it. A known room notification expires permission
+before a fresh validated read, even when no room watch is attached. Its payload
+never authorizes sharing. A client that cannot confirm the subscription cannot
+enable On; it can still attempt Off. Full-resource replies must match the active
+connection's authenticated binding. Traditional stream resumption restores that
+binding only from the same account's matching saved session, never from a requested
+resource or the subscription reply itself. Older session records without a saved
+binding do not gain one from their requested resource.
+
+Local clearing stops old work and removes the selected account's local failed-Off
+records and watermarks. It does not delete the server's choice. Opening the room
+afterward requires a new server confirmation and fresh focused viewing. Delayed
+clearing notifications must not cancel newer saves or erase newer unsaved Off.
+Clearing also drops the named account’s cached reader positions and ordering,
+even while signed out or viewing another account. Other accounts retain their
+snapshots; confirming server On cannot restore erased snapshots. Account-local fence changes or record removal also purge snapshots when the shared clear stamp cannot be written. Retirement
+preserves the existing account erasure identity across ordinary legacy edits, carrying forward the older local profile’s
+opaque continuity identity before its first upgrade retirement. Recreating cleared
+storage gets a new identity. A profile with no continuity identity or fence first
+stores an independent opaque birth witness before queueing any upgrade work.
+It learns its established identity only while that witness survives, then removes
+the witness. Local clearing removes uncollected witnesses by account, including
+ones left by an interrupted startup. Unconfirmed birth storage cannot authorize
+On or retirement, but cannot erase memory-only Off. An attempted On that cannot
+confirm its birth storage reports the existing local save warning. Verified
+account-local clearing also expires older saves, retirements and memory-only
+Off when the shared stamp cannot be written. If both that stamp and the compact
+fence are refused, the existing verified account-local restriction supplies the
+erasure boundary; ordinary legacy edits and retirement retain that verified
+lineage. A failed write alone supplies none. Ordinary barriers carry the last
+local erasure identity separately from their legacy-ordering epoch, so normal
+retirement and legacy edits do not count as another clear. Post-clear Off keeps
+its own boundary through delayed events. The existing legacy-format erasure
+protections remain in place for older profiles.
+
+<details>
+<summary>Legacy local-format coordination and erasure</summary>
+
+The following rules describe the retained local-only compatibility engine and
+profile-erasure implementation. They are not permission to share in updated
+clients; only the confirmed private server choice can provide that permission.
 
 Scoped clearing removes target consent and watermarks before attempting to convert
 unaffected preferences. It retains a verified denial-only restriction until an
@@ -258,7 +323,14 @@ The empty coordination database contains no account data.
 Watermark writes share the clearing transaction and merge the durable map rather
 than a cached copy. Room archive operations capture their erasure boundary once
 and carry it through cursor fallbacks, hydration, paging and queued catch-up,
-including both cache reads in normal room activation.
+including both cache reads in normal room activation. Shared clients apply the
+captured boundary to reader positions and archive ordering as well as their own
+watermark, including when writing the shared clear stamp failed. Ordinary history
+delivery and fresh post-clear replay continue. Ordering probes carry that same
+boundary into edge/cursor writes and pending or cached-probe reuse. Outbound
+ordering retains its account, room and erasure lifetime across viewport
+remeasurement, while final publication still requires fresh viewport evidence.
+Local-only clients retain their existing peer-replay behavior.
 Foreground and fresh-session callers capture before loading their cache.
 Generic chat archive work does not capture room consent. Discovery retry drains
 the original observation after refreshing consent; it never creates a new view.
@@ -268,10 +340,12 @@ transport runs preflight before synchronously saving the anchor and starting its
 write. A definitely unstarted send leaves no anchor; uncertain attempted delivery
 retains it. A background read failure does not discard saved room choices.
 
-An older client reads the new format as off. A still-open older tab can write and
-use its cached choices, including choices revoked in the new app. The new app
-cannot enforce its revocations in older code. Failed saves stop sharing and
-report the failure.
+The legacy engine's compatibility fences keep an older executable reopening a
+retired profile Off. A still-open older tab can write and use its cached choices,
+including choices revoked in the updated app. Failed local saves stop sharing
+and report the failure.
+
+</details>
 
 Direct-chat read positions remain separate planned work in issue #5. They will
 need their own Privacy preference and fresh consent, never copied from rooms.
@@ -302,8 +376,9 @@ Local read events alone never do. Hydration, mark-all-read,
 background catch-up, private XEP-0490 updates, previews and own outgoing rows are
 not viewing evidence. Encrypted and undecryptable rows are excluded.
 
-A pending advance rechecks the account, session, focus, consent, room evidence and
-confirmed local read pointer. Fluux sends a bodyless groupchat stanza to the room's
+A pending advance rechecks the account, session, focus, room evidence and confirmed
+local read pointer, then freshly confirms private server consent before the final
+transport preflight. Fluux sends a bodyless groupchat stanza to the room's
 bare address, containing a displayed marker with the verified room-assigned
 stanza ID and an XEP-0334 `store` hint. A persistent account/room watermark prevents
 backwards sends and deduplicates in-flight or restarted work. The watermark is

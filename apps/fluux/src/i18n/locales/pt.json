@@ -2038,6 +2038,8 @@
         "exactPosition": "As pessoas com posições de leitura posteriores não estão incluídas nesta lista.",
         "readThrough": "Lido até esta mensagem",
         "readers": "Lido até esta mensagem: {{names}}",
-        "saveFailed": "Não foi possível guardar a escolha. A partilha permanece desativada. Verifique o acesso ao armazenamento antes de a reativar."
+        "saveFailed": "Não foi possível guardar esta escolha neste dispositivo. A partilha está desativada aqui, mas pode ser retomada ao reabrir a aplicação. Verifique o acesso ao armazenamento.",
+        "sharedChoice": "Esta escolha é sincronizada com as outras aplicações atualizadas desta conta. As aplicações antigas podem continuar a usar a sua definição local.",
+        "syncFailed": "A partilha está desativada neste dispositivo. Não foi possível confirmar a escolha da conta ou a última alteração. Outros dispositivos podem continuar a partilhar."
     }
 }

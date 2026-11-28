@@ -9,7 +9,8 @@ import type { MessageRowRef } from '../types/messageRow'
 import { exactPosition, isAfterBoundary } from '../../stores/shared/readState'
 import { getRoomModerationId, messageRowRef } from '../../utils/roomStanzaId'
 import { roomSelf, isOwnRoomMessage } from '../../utils/roomSelf'
-import { openIndexedDB } from '../../utils/idbConnection'
+import { withConsentStorage } from './roomReadConsentStorage'
+import { ROOM_READ_SUPPRESSION_PREFIX } from './RoomReadConsentController'
 
 export interface RoomReadConsent {
   /** @deprecated Compatibility summary only: true when at least one room is selected, not a master consent. */
@@ -29,7 +30,11 @@ const REQUEST_RETRY_MS = ROOM_MARKER_DISCOVERY_RETRY_DELAYS[0]
 export const ROOM_MARKER_ORDER_PAGE_LIMIT = 20
 export const ROOM_READ_MARKERS_STORAGE_KEY = 'fluux-room-read-markers'
 const STORAGE_PREFIX = ROOM_READ_MARKERS_STORAGE_KEY + ':'
-const CLEAR_GENERATION_KEY = STORAGE_PREFIX + 'clear-generation'
+export const ROOM_READ_MARKERS_CLEAR_GENERATION_KEY = STORAGE_PREFIX + 'clear-generation'
+const CLEAR_GENERATION_KEY = ROOM_READ_MARKERS_CLEAR_GENERATION_KEY
+const BIRTH_PREFIX = STORAGE_PREFIX + 'birth:'
+interface ProfileBirth { key: string; generation?: string }
+const profileBirths = new Map<string, ProfileBirth>()
 const storageKey = (account: string, kind: 'consent' | 'watermarks' | 'migration' | 'continuity' | 'restriction') => STORAGE_PREFIX + JSON.stringify([account, kind])
 // A compact 128-bit epoch fits in the space freed by even an empty legacy choice.
 function clearFence() {
@@ -38,10 +43,122 @@ function clearFence() {
   return '!' + btoa(bytes).slice(0, -2)
 }
 let storageRevision = 0
+const localClearListeners = new Set<(account: string | null, allAccounts: boolean) => Promise<void>>()
+export function onRoomReadMarkersLocalClear(listener: (account: string | null, allAccounts: boolean) => Promise<void>) {
+  localClearListeners.add(listener)
+  return () => { localClearListeners.delete(listener) }
+}
+
+export async function retireRoomReadMarkersConsent(account: string, current: () => boolean): Promise<boolean> {
+  try {
+    return await withConsentStorage(() => {
+      if (!current()) return false
+      const guard = readClearGuard()
+      // Keep the existing account erasure identity across legacy edits, not across profile recreation.
+      if (guard.legacy[account]?.choice !== '' || !guard.legacy[account]?.generation) {
+        guard.legacy[account] = { choice: '', generation: accountErasureIdentity(account, guard) ?? generateUUID() }
+        localStorage.setItem(CLEAR_GENERATION_KEY, JSON.stringify({ generation: guard.generation, legacy: guard.legacy }))
+      }
+      // Let the captured guard recognize this transaction's identity before it changes the fence.
+      if (!current()) return false
+      if (localStorage.getItem(storageKey(account, 'consent')) === null
+        && readConsentFence(localStorage.getItem(storageKey(account, 'migration')))) return true
+      const fence = retirementFence(account)
+      removeConsentWithBarrier(account, fence)
+      return localStorage.getItem(storageKey(account, 'consent')) === null
+        && localStorage.getItem(storageKey(account, 'migration')) === fence
+    })
+  } catch { return false }
+}
+// Ordinary barriers retain the last local clear independently of their new legacy-ordering epoch.
+function accountFenceBoundary(account: string): string | null {
+  const raw = localStorage.getItem(storageKey(account, 'migration')), history = readConsentFence(raw)
+  const guard = readClearGuard(), restriction = readClearRestriction(account, raw, guard)
+  if (restriction) return '!' + restriction.generation
+  if (!history) return null
+  let epoch = history.epoch
+  if (!raw?.startsWith('!')) {
+    try {
+      const generation: unknown = JSON.parse(history.generation ?? 'null')
+      if (!Array.isArray(generation) || generation.length !== 3 || typeof generation[2] !== 'string') return null
+      const stored = readConsentContinuity(account, 'restriction')
+      // The recorded clear survives legacy edits, including all-Off rotating the ordering epoch.
+      if (guard.legacy[account]?.choice === '' && generation[0] === guard.legacy[account]?.generation
+        && typeof generation[1] === 'string' && generation[1] === stored?.generation)
+        return '!' + generation[1]
+      epoch = generation[2]
+    } catch { return null }
+  }
+  if (epoch.startsWith('!r:')) {
+    const separator = epoch.indexOf(':', 3)
+    const boundary = separator < 0 ? '' : epoch.slice(separator + 1)
+    return boundary.startsWith('!') && !boundary.startsWith('!r:') ? boundary : null
+  }
+  return epoch.startsWith('!') ? epoch : null
+}
+function retirementFence(account: string, epoch = clearFence()): string {
+  return '!r:' + epoch.slice(1) + ':' + (accountFenceBoundary(account) ?? '')
+}
+// Unknown profile boundaries cannot authorize erasing memory-only Off.
+export function captureRoomReadErasure(account: string): (() => boolean) & { bound?: () => boolean } {
+  try {
+    const stamp = () => {
+      const guard = readClearGuard()
+      return [guard.generation, accountErasureIdentity(account, guard)] as const
+    }
+    const [profile, opening] = stamp()
+    let generation = opening
+    let birth: ProfileBirth | undefined
+    if (opening === null) {
+      const previous = profileBirths.get(account)
+      if (previous && previous.generation === undefined && localStorage.getItem(previous.key) === '1') birth = previous
+      else {
+        birth = { key: BIRTH_PREFIX + JSON.stringify([account, generateUUID()]) }
+        // Independent keys cannot overwrite another client's first-operation witness.
+        localStorage.setItem(birth.key, '1')
+        if (localStorage.getItem(birth.key) !== '1') throw new Error('Unconfirmed profile birth')
+        profileBirths.set(account, birth)
+      }
+    }
+    const localBoundary = accountFenceBoundary(account)
+    let fence = localStorage.getItem(storageKey(account, 'migration')), erased = false, readable = true
+    const captured = () => {
+      if (erased) return true
+      try {
+        const latestFence = localStorage.getItem(storageKey(account, 'migration'))
+        const [latestProfile, latestGeneration] = stamp()
+        const latestBoundary = accountFenceBoundary(account)
+        erased = profile !== latestProfile || generation !== null && generation !== latestGeneration
+          || fence !== null && latestFence === null
+          || latestBoundary !== null && localBoundary !== latestBoundary
+        if (generation === null && birth) {
+          if (birth.generation !== undefined) generation = birth.generation
+          else if (localStorage.getItem(birth.key) !== '1') erased = true
+          else if (latestGeneration !== null) {
+            generation = birth.generation = latestGeneration
+            if (profileBirths.get(account) === birth) profileBirths.delete(account)
+            try { localStorage.removeItem(birth.key) } catch { /* Captured guards already hold the generation; deletion is not authority. */ }
+          }
+          if (generation !== null && generation !== latestGeneration) erased = true
+          if (erased && profileBirths.get(account) === birth) profileBirths.delete(account)
+        }
+        generation ??= latestGeneration
+        fence ??= latestFence
+        readable = true
+        return erased
+      } catch { readable = false; return false }
+    }
+    return Object.assign(captured, { bound: () => readable })
+  } catch { return Object.assign(() => false, { bound: () => false }) }
+}
+// Upgrade carries the existing opaque profile identity into the shared-consent tombstone.
+function accountErasureIdentity(account: string, guard: ClearGuard): string | null {
+  return (guard.legacy[account]?.choice === '' ? guard.legacy[account]?.generation : undefined)
+    ?? readConsentContinuity(account)?.id ?? (readConsentFence(localStorage.getItem(storageKey(account, 'migration')))?.epoch || null)
+}
 interface LegacyPermission { choice: string; generation?: string; local?: string; revoked?: string[]; edits?: Record<string, string>; epoch?: string }
 interface ClearGuard { generation: string | null; legacy: Record<string, LegacyPermission>; open: boolean }
-function readClearGuard(): ClearGuard {
-  const raw = localStorage.getItem(CLEAR_GENERATION_KEY)
+function readClearGuard(raw = localStorage.getItem(CLEAR_GENERATION_KEY)): ClearGuard {
   if (raw === null) return { generation: null, legacy: {}, open: true }
   try {
     const value = JSON.parse(raw) as { generation?: unknown; legacy?: unknown }
@@ -319,11 +436,15 @@ function persistRoomConsent(account: string, saved: SavedConsent, rooms: string[
   return !retireInput || completed
 }
 function removeConsentWithBarrier(account: string, epoch = clearFence()) {
-  let removeProof = false
-  try { removeProof = readConsentContinuity(account)?.input === undefined || readConsentFence(localStorage.getItem(storageKey(account, 'migration'))) !== undefined } catch { /* An unverified barrier cannot replace a possible input restriction. */ }
+  let removeProof = false, barrier: string | undefined
+  try {
+    barrier = epoch.startsWith('!r:') ? epoch : retirementFence(account, epoch)
+    removeProof = readConsentContinuity(account)?.input === undefined || readConsentFence(localStorage.getItem(storageKey(account, 'migration'))) !== undefined
+  } catch { /* An unverified barrier cannot replace a possible input restriction. */ }
   try { localStorage.removeItem(storageKey(account, 'consent')); if (removeProof) localStorage.removeItem(storageKey(account, 'continuity')) } catch { /* Local guards cover denied removal. */ }
   try {
-    localStorage.setItem(storageKey(account, 'migration'), epoch)
+    if (barrier === undefined) return
+    localStorage.setItem(storageKey(account, 'migration'), barrier)
     if (!removeProof) localStorage.removeItem(storageKey(account, 'continuity'))
   } catch { /* A sole input restriction survives a refused replacement. */ }
 }
@@ -348,35 +469,17 @@ function readRoomWatermarks(account: string): Record<string, Position> {
   return sent
 }
 
-async function withConsentStorage<T>(action: () => T, onTransactionStart?: () => void): Promise<T> {
-  const db = await openIndexedDB('fluux-room-read-coordination', 1, {
-    upgrade: db => { db.createObjectStore('consent') },
-    onClosed: () => {},
-  })
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      // Transactions order commits, not the user's earlier choice. Room edit
-      // revisions reject superseded opt-ins before this synchronous commit.
-      const transaction = db.transaction('consent', 'readwrite')
-      onTransactionStart?.()
-      let result: T
-      let failure: unknown
-      transaction.objectStore('consent').get('turn').onsuccess = () => {
-        try { result = action() } catch (error) { failure = error; transaction.abort() }
-      }
-      transaction.oncomplete = () => resolve(result)
-      transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('Room consent transaction aborted'))
-    })
-  } finally { db.close() }
-}
-
 /** Remove consent and published-position references after earlier queued writes. */
 export async function clearRoomReadMarkersLocalData(account: string | null, allAccounts = false): Promise<boolean> {
   const scoped = account ? getBareJid(account) : null
   if (!allAccounts && !scoped) return true
   storageRevision++
-  let mutated = false
   let erased = true
+  if (localClearListeners.size) {
+    const stopped = await Promise.allSettled([...localClearListeners].map(listener => listener(scoped, allAccounts)))
+    erased = stopped.every(result => result.status === 'fulfilled')
+  }
+  let mutated = false
   const removedConsents = new Set<string>()
   const erase = (key: string) => {
     try { localStorage.removeItem(key); mutated = true; return true } catch { erased = false; return false }
@@ -435,6 +538,21 @@ export async function clearRoomReadMarkersLocalData(account: string | null, allA
   let needsRecovery = false
   let fullGuard: ClearGuard | undefined
   const remove = (coordinated = true, retrying = false) => {
+    if (!retrying) {
+      const denials: string[] = []
+      try {
+        // Concurrent witness cleanup must not shift an unvisited key out of the scan.
+        for (const key of Object.keys(localStorage)) {
+          const prefix = key?.startsWith(ROOM_READ_SUPPRESSION_PREFIX) ? ROOM_READ_SUPPRESSION_PREFIX
+            : key?.startsWith(BIRTH_PREFIX) ? BIRTH_PREFIX : undefined
+          if (!key || !prefix) continue
+          let owner: unknown
+          try { owner = JSON.parse(key.slice(prefix.length)) } catch { owner = null }
+          if (allAccounts || Array.isArray(owner) && owner.length === 2 && owner[0] === scoped) denials.push(key)
+        }
+      } catch { erased = false }
+      for (const key of denials) erase(key)
+    }
     if (!allAccounts) {
       const boundary = captureBoundary(scoped!)
       const retainedRestriction = readEmptyConsentRestriction(scoped!)
@@ -723,7 +841,7 @@ export class RoomReadMarkers extends BaseModule {
   private orders = new Map<string, RoomMarkerOrder>()
   private proofs = new Map<string, DiscoveryProof>()
   private discovery = new Map<string, DiscoveryRequest>()
-  private probes = new Map<string, { revision: number; cursor: string; complete: boolean; retryAt?: number }>()
+  private probes = new Map<string, { revision: number; cursor: string; complete: boolean; retryAt?: number; isCurrent: () => boolean }>()
   private orderPending = new Map<string, { task: Promise<boolean>; isCurrent: () => boolean }>()
   private epochs = new Map<string, number>()
   private positions = new Map<string, Map<string, Position>>()
@@ -737,7 +855,70 @@ export class RoomReadMarkers extends BaseModule {
 
   constructor(deps: ModuleDependencies, private focused = () => typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus()) { super(deps) }
   private onStorage = (event: StorageEvent) => {
-    if (event.key === null || event.key === CLEAR_GENERATION_KEY || event.key === this.storageKey('continuity') || event.key === this.storageKey('restriction') || event.key === this.storageKey('consent') || event.key === this.storageKey('watermarks') || event.key === this.storageKey('migration')) this.reload()
+    if (event.key === null || event.key === CLEAR_GENERATION_KEY || event.key === this.storageKey('continuity') || event.key === this.storageKey('restriction') || event.key === this.storageKey('consent') || event.key === this.storageKey('watermarks') || event.key === this.storageKey('migration')) this.storageChanged(event)
+  }
+  protected storageChanged(_event: StorageEvent) { void this.reload() }
+  protected consentStorageChanged(event: StorageEvent): boolean {
+    if (event.key === this.storageKey('watermarks') && event.newValue !== null) return false
+    if (event.key !== CLEAR_GENERATION_KEY) return true
+    const before = readClearGuard(event.oldValue), after = readClearGuard(event.newValue), account = this.account()
+    return before.generation !== after.generation
+      || JSON.stringify(before.legacy[account]) !== JSON.stringify(after.legacy[account])
+  }
+
+  protected eraseAccountSnapshots(account: string | null) {
+    this.seenStorageRevision = storageRevision
+    const collections = [this.positions, this.orders, this.badges, this.badgeRooms, this.proofs,
+      this.discovery, this.pending, this.queued]
+    // Probe keys wrap the room key; its epoch also invalidates late ordering lookups.
+    const edges = [this.probes, this.orderPending]
+    const keys = new Set([...this.epochs.keys(), ...collections.flatMap(values => [...values.keys()]),
+      ...edges.flatMap(values => [...values.keys()].map(key => JSON.parse(key)[0] as string))])
+    for (const key of keys) {
+      if (account !== null && JSON.parse(key)[0] !== account) continue
+      clearTimeout(this.discovery.get(key)?.retryTimer)
+      // A late lookup must not restore the erased account's ordering or readers.
+      this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1)
+      for (const values of collections) values.delete(key)
+    }
+    for (const values of edges) for (const key of values.keys()) {
+      const roomKey = JSON.parse(key)[0] as string
+      if (account === null || JSON.parse(roomKey)[0] === account) values.delete(key)
+    }
+    if (account === null) this.accounts.clear()
+    else this.accounts.delete(account)
+    this.notify()
+  }
+  protected eraseStorageSnapshots(event: StorageEvent): boolean | undefined {
+    if (event.key === null) { this.eraseAccountSnapshots(null); return true }
+    if (event.key !== CLEAR_GENERATION_KEY) {
+      if (!event.key.startsWith(STORAGE_PREFIX)) return
+      let parts: unknown
+      try { parts = JSON.parse(event.key.slice(STORAGE_PREFIX.length)) } catch { return }
+      if (!Array.isArray(parts) || parts.length !== 2 || typeof parts[0] !== 'string') return
+      const [account, kind] = parts
+      const removed = ['consent', 'watermarks', 'continuity', 'restriction', 'migration'].includes(kind)
+        && event.oldValue !== null && event.newValue === null
+      const advanced = kind === 'migration' && event.newValue?.startsWith('!') && event.newValue !== event.oldValue
+      let restricted = false
+      if (kind === 'restriction' && event.newValue !== null && event.newValue !== event.oldValue) {
+        try {
+          const proof = readConsentContinuity(account, 'restriction')
+          restricted = proof?.raw === event.newValue && accountFenceBoundary(account) === '!' + proof.generation
+        } catch { return }
+      }
+      if (!removed && !advanced && !restricted) return
+      this.eraseAccountSnapshots(account)
+      return account === getBareJid(this.deps.getCurrentJid() ?? '')
+    }
+    const before = readClearGuard(event.oldValue), after = readClearGuard(event.newValue)
+    if (before.generation !== after.generation) { this.eraseAccountSnapshots(null); return true }
+    for (const account of new Set([...Object.keys(before.legacy), ...Object.keys(after.legacy)])) {
+      const previous = before.legacy[account], next = after.legacy[account]
+      if ((previous?.choice === '' || next?.choice === '')
+        && (previous?.generation !== next?.generation || previous?.choice !== next?.choice)) this.eraseAccountSnapshots(account)
+    }
+    return this.consentStorageChanged(event)
   }
 
   private capture() {
@@ -949,7 +1130,49 @@ export class RoomReadMarkers extends BaseModule {
       if (!this.listeners.size && typeof window !== 'undefined') window.removeEventListener('storage', this.onStorage)
     }
   }
-  private notify() { for (const listener of this.listeners) listener() }
+  protected notify() { for (const listener of this.listeners) listener() }
+  protected consentChanged() {
+    this.consentRevision++; this.queued.clear(); this.notify()
+  }
+  protected resetConsentData() { this.accounts.clear(); this.consentChanged() }
+  protected captureConsentBoundary(allowUnbound = false) {
+    const session = super.captureQuery(), erased = captureRoomReadErasure(this.account())
+    return Object.assign(() => session.isCurrent() && !erased() && (allowUnbound || erased.bound?.() !== false),
+      { bound: () => erased.bound?.() !== false })
+  }
+  protected confirmRoomConsent(roomJid: string, current: () => boolean): Promise<boolean> {
+    return Promise.resolve(current() && this.isEnabledFor(roomJid))
+  }
+  invalidateSession(clearSuppression = false): Promise<void> {
+    this.lifecycle++
+    if (clearSuppression) {
+      this.positions.clear(); this.orders.clear(); this.badges.clear(); this.badgeRooms.clear()
+    }
+    for (const request of this.discovery.values()) clearTimeout(request.retryTimer)
+    this.queued.clear(); this.pending.clear(); this.proofs.clear(); this.discovery.clear(); this.probes.clear(); this.orderPending.clear()
+    this.resetConsentData()
+    return Promise.resolve()
+  }
+  protected captureViewingBoundary() {
+    const lifecycle = this.lifecycle
+    return () => lifecycle === this.lifecycle
+  }
+  suspendViewing(): Promise<void> { return this.invalidateSession() }
+  async refreshForegroundConsent(): Promise<void> { await this.suspendViewing(); await this.refreshSession(false) }
+  resumeLifecycle(): void {
+    if (this.listeners.size && typeof window !== 'undefined') window.addEventListener('storage', this.onStorage)
+  }
+  async refreshSession(invalidate = true): Promise<void> { if (invalidate) await this.invalidateSession(); await this.reload() }
+  refreshConsent(_roomJid: string): Promise<void> { return Promise.resolve() }
+  watchConsent(roomJid: string): () => void {
+    void this.refreshConsent(roomJid)
+    return () => {}
+  }
+  sharingState(roomJid: string): { enabled: boolean; saving: boolean; error?: 'remote' | 'local' | 'upgrade' } {
+    return { enabled: this.isEnabledFor(roomJid), saving: false,
+      ...(this.refusedConsent.has(this.account()) ? { error: 'local' as const } : {}),
+    }
+  }
   getConsent = (): RoomReadConsent => {
     const state = this.state()
     if (this.refusedConsent.has(this.account())) {
@@ -1180,11 +1403,15 @@ export class RoomReadMarkers extends BaseModule {
     if (!order) { order = new RoomMarkerOrder(); this.orders.set(key, order) }
     return order
   }
+  // Local-only consumers retain peer replay; shared consumers require the captured erasure boundary.
+  protected acceptsArchiveReplay(_current: () => boolean): boolean { return true }
   /** The archive supplies page order and its RSM cursor, independently of row timestamps. */
-  recordArchiveOrder(roomJid: string, ids: readonly string[], cursor?: { before?: string; after?: string }) {
+  recordArchiveOrder(roomJid: string, ids: readonly string[], cursor?: { before?: string; after?: string }, replayCurrent?: () => boolean) {
+    if (replayCurrent && !this.acceptsArchiveReplay(replayCurrent)) return
     this.order(roomJid).page(ids, cursor)
   }
-  private async forward(roomJid: string, previous: string, candidate: string, allowPurged = false, resumeCapped = true): Promise<boolean> {
+  private async forward(roomJid: string, previous: string, candidate: string, allowPurged = false, resumeCapped = true, current: () => boolean = () => true): Promise<boolean> {
+    if (!current()) return false
     const order = this.order(roomJid)
     if (previous === candidate || order.after(previous, candidate)) return false
     if (order.after(candidate, previous)) return true
@@ -1192,21 +1419,21 @@ export class RoomReadMarkers extends BaseModule {
     const pending = this.orderPending.get(key)
     if (pending?.isCurrent()) {
       await pending.task
-      return this.order(roomJid).after(candidate, previous)
+      return current() && this.order(roomJid).after(candidate, previous)
     }
     const session = this.capture()
     const roomKey = this.roomKey(roomJid)
     const epoch = this.epochs.get(roomKey) ?? 0
     const entry = {
-      task: this.probeForward(roomJid, previous, candidate, allowPurged, resumeCapped, key),
-      isCurrent: () => session.isCurrent() && epoch === (this.epochs.get(roomKey) ?? 0),
+      task: this.probeForward(roomJid, previous, candidate, allowPurged, resumeCapped, key, current),
+      isCurrent: () => current() && session.isCurrent() && epoch === (this.epochs.get(roomKey) ?? 0),
     }
     this.orderPending.set(key, entry)
     try { return await entry.task }
     finally { if (this.orderPending.get(key) === entry) this.orderPending.delete(key) }
   }
 
-  private async probeForward(roomJid: string, previous: string, candidate: string, allowPurged: boolean, resumeCapped: boolean, probeKey: string): Promise<boolean> {
+  private async probeForward(roomJid: string, previous: string, candidate: string, allowPurged: boolean, resumeCapped: boolean, probeKey: string, current: () => boolean): Promise<boolean> {
     const order = this.order(roomJid)
     // A restart or a nonresident target can leave no common page. Read server
     // order without putting probe messages in the timeline or touching coverage.
@@ -1214,8 +1441,9 @@ export class RoomReadMarkers extends BaseModule {
     const session = this.capture()
     const roomKey = this.roomKey(roomJid)
     const epoch = this.epochs.get(roomKey) ?? 0
-    const isCurrent = () => session.isCurrent() && epoch === (this.epochs.get(roomKey) ?? 0)
-    const held = this.probes.get(probeKey)
+    const isCurrent = () => current() && session.isCurrent() && epoch === (this.epochs.get(roomKey) ?? 0)
+    const cached = this.probes.get(probeKey)
+    const held = cached?.isCurrent() ? cached : undefined
     if (held?.retryAt && Date.now() < held.retryAt) return false
     if (held && held.revision === order.revision && (held.complete || !resumeCapped)) return false
     if (allowPurged && (!held || held.retryAt !== undefined) && this.deps.lookUpRoomArchiveAnchor) {
@@ -1228,8 +1456,9 @@ export class RoomReadMarkers extends BaseModule {
     if (!this.deps.registerMAMCollector) return false
     let after = held?.cursor ?? previous
     const remember = (complete: boolean, failed = false) => {
+      if (!isCurrent()) return
       if (this.probes.size >= 4096) this.probes.clear()
-      this.probes.set(probeKey, { revision: order.revision, cursor: after, complete,
+      this.probes.set(probeKey, { revision: order.revision, cursor: after, complete, isCurrent,
         retryAt: failed ? Date.now() + REQUEST_RETRY_MS : undefined })
     }
     for (let page = 0; page < ROOM_MARKER_ORDER_PAGE_LIMIT; page++) {
@@ -1319,11 +1548,13 @@ export class RoomReadMarkers extends BaseModule {
       || stanza.getChild('body') || displays.length !== 1 || !displays[0].attrs.id || actors.length !== 1 || !actors[0].attrs.id) return
     const query = this.capture()
     const watermarkCurrent = replayCurrent ?? this.captureReplayBoundary()
+    const replayAllowed = () => !archived || this.acceptsArchiveReplay(watermarkCurrent)
+    if (!replayAllowed()) return
     const key = this.roomKey(roomJid)
-    if ((!this.eligible(roomJid) && !await this.discover(roomJid)) || !query.isCurrent()) return
+    if ((!this.eligible(roomJid) && !await this.discover(roomJid)) || !query.isCurrent() || !replayAllowed()) return
     const epoch = this.epochs.get(key) ?? 0
     const row = await this.target(roomJid, displays[0].attrs.id, additional)
-    if (!row || !query.isCurrent() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
+    if (!row || !query.isCurrent() || !replayAllowed() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
     const room = this.getRoomWithOccupants(roomJid)!
     const occupantId = actors[0].attrs.id
     const nick = getResource(stanza.attrs.from) ?? ''
@@ -1331,8 +1562,8 @@ export class RoomReadMarkers extends BaseModule {
     const position = { row: messageRowRef(row), archiveId: row.stanzaId! }
     const positions = this.positions.get(key) ?? new Map<string, Position>()
     const previous = positions.get(occupantId)
-    if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, false, !archived)) return
-    if (!query.isCurrent() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
+    if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, false, !archived, replayAllowed)) return
+    if (!query.isCurrent() || !replayAllowed() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
     // Another live/archive resolver can finish during the order probe.
     const latest = positions.get(occupantId)
     if (latest && latest !== previous && !this.order(roomJid).after(position.archiveId, latest.archiveId)) return
@@ -1340,7 +1571,7 @@ export class RoomReadMarkers extends BaseModule {
     this.positions.set(key, positions)
     if (occupantId === roomSelf(room).occupantId) {
       const sent = this.state().sent[roomJid]
-      const advances = !sent || await this.forward(roomJid, sent.archiveId, position.archiveId, true, !archived)
+      const advances = !sent || await this.forward(roomJid, sent.archiveId, position.archiveId, true, !archived, replayAllowed)
       if (advances && query.isCurrent() && epoch === (this.epochs.get(key) ?? 0) && this.eligible(roomJid)) {
         await this.rememberSent(roomJid, position, () => watermarkCurrent() && query.isCurrent()
           && epoch === (this.epochs.get(key) ?? 0) && this.eligible(roomJid))
@@ -1472,9 +1703,10 @@ export class RoomReadMarkers extends BaseModule {
         const position = { row: messageRowRef(confirmed), archiveId: confirmed.stanzaId! }
         const previous = this.state().sent[roomJid]
         const reflected = this.positions.get(key)?.get(roomSelf(room).occupantId ?? '')
-        if (reflected && !await this.forward(roomJid, reflected.archiveId, position.archiveId, true)) continue
-        if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, true)) continue
-        if (!current()) continue
+        const orderCurrent = () => candidate.sessionCurrent() && candidate.watermarkCurrent()
+        if (reflected && !await this.forward(roomJid, reflected.archiveId, position.archiveId, true, true, orderCurrent)) continue
+        if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, true, true, orderCurrent)) continue
+        if (!current() || !await this.confirmRoomConsent(roomJid, current) || !current()) continue
         const withinReadBoundary = () => {
           const latest = this.getRoomWithOccupants(roomJid)?.readPointer
           return !!latest && !isAfterBoundary(exactPosition(confirmed, 'room'), latest.order)

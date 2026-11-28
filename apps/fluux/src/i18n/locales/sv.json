@@ -2034,6 +2034,8 @@
         "exactPosition": "Personer med senare läspositioner ingår inte i den här listan.",
         "readThrough": "Läst till och med detta meddelande",
         "readers": "Läst till och med detta meddelande: {{names}}",
-        "saveFailed": "Valet kunde inte sparas. Delning förblir av. Kontrollera åtkomsten till lagringen innan du aktiverar igen."
+        "saveFailed": "Valet kunde inte sparas på enheten. Delning är av här, men kan återupptas när appen öppnas igen. Kontrollera åtkomsten till lagringen.",
+        "sharedChoice": "Det här valet synkroniseras med dina andra uppdaterade appar för kontot. Äldre appar kan fortfarande använda sin lokala inställning.",
+        "syncFailed": "Delning är av på den här enheten. Kontots val eller den senaste ändringen kunde inte bekräftas. Andra enheter kan fortfarande dela."
     }
 }

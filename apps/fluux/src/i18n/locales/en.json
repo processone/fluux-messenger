@@ -2034,6 +2034,8 @@
         "exactPosition": "People with later read positions are not included in this list.",
         "readThrough": "Read through this message",
         "readers": "Read through this message: {{names}}",
-        "saveFailed": "Could not save this choice. Sharing stays off. Check storage access before enabling it again."
+        "saveFailed": "Could not save this choice on this device. Sharing is off here, but may resume after reopening the app. Check storage access.",
+        "sharedChoice": "This choice syncs with your other updated apps on this account. Older apps may still use their local setting.",
+        "syncFailed": "Sharing is off on this device. Your account choice or latest change could not be confirmed. Other devices may still share."
     }
 }

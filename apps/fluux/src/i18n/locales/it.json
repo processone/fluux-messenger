@@ -2038,6 +2038,8 @@
         "exactPosition": "Le persone con posizioni di lettura successive non sono incluse in questo elenco.",
         "readThrough": "Letto fino a questo messaggio",
         "readers": "Letto fino a questo messaggio: {{names}}",
-        "saveFailed": "Impossibile salvare la scelta. La condivisione resta disattivata. Controlla l'accesso all'archiviazione prima di riattivarla."
+        "saveFailed": "Impossibile salvare questa scelta sul dispositivo. La condivisione è disattivata qui, ma potrebbe riprendere riaprendo l’app. Controlla l’accesso alla memoria.",
+        "sharedChoice": "Questa scelta si sincronizza con le altre app aggiornate di questo account. Le app meno recenti potrebbero ancora usare la propria impostazione locale.",
+        "syncFailed": "La condivisione è disattivata su questo dispositivo. Non è stato possibile confermare la scelta dell’account o l’ultima modifica. Altri dispositivi potrebbero ancora condividere."
     }
 }
