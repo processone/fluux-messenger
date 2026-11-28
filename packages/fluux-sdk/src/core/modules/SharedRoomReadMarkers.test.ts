@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { webcrypto } from 'node:crypto'
-import { client, xml, type Element } from '@xmpp/client'
+import { client, jid, xml, type Element } from '@xmpp/client'
 import { parse } from 'ltx'
 import type { ModuleDependencies } from './BaseModule'
 import { createPresenceReader } from '../presenceReader'
@@ -13,6 +13,7 @@ import { RoomReadMarkers, ROOM_READ_MARKERS_STORAGE_KEY, clearRoomReadMarkersLoc
 import { ROOM_READ_SUPPRESSION_PREFIX } from './RoomReadConsentController'
 import { PUBSUB, NODE, creation, isolatedStorageFixture, room } from './fixtures/roomReadPreferenceServer'
 import replay from './fixtures/roomReadReplay.json'
+import subscriptionCapture from './fixtures/roomReadSubscription.json'
 import { createMockStores, createMockRoom } from '../test-utils'
 import { parseMessageContent } from './messagingUtils'
 import { getResource } from '../jid'
@@ -974,6 +975,29 @@ describe('shared marker integration', () => {
       expect(wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB))).toHaveLength(0)
       expect(markers.isEnabledFor(room)).toBe(false)
     } finally { release(); await saving }
+  })
+
+  // Intent: the live first-On regression requires the bound recipient, not the bare login address, without admitting another resource.
+  it.each([
+    ['the bound resource', parse(subscriptionCapture.reply).attrs.to, true],
+    ['another own resource', subscriptionCapture.otherResourceJid, false],
+    ['another account', subscriptionCapture.outsideAccount, false],
+  ] as const)('checks the captured subscription recipient for %s before publishing On', async (_target, recipient, accepted) => {
+    const server = isolatedStorageFixture()
+    const { markers, deps, wire } = setup('first', iq => {
+      if (!iq.getChild('pubsub', PUBSUB)?.getChild('subscribe', PUBSUB)) return server.respond(iq)
+      server.respond(iq)
+      const reply = parse(subscriptionCapture.reply)
+      // Replay the captured recipient contract against this operation's correlation ID and fixture room node.
+      reply.attrs.id = iq.attrs.id
+      reply.attrs.to = recipient
+      reply.getChild('pubsub', PUBSUB)!.getChild('subscription', PUBSUB)!.attrs.node = NODE
+      return reply
+    }, () => subscriptionCapture.inputJid)
+    deps.getXmpp()!.jid = jid(parse(subscriptionCapture.reply).attrs.to)
+    expect(await markers.setRoomEnabled(room, true)).toBe(accepted)
+    expect(markers.isEnabledFor(room)).toBe(accepted)
+    expect(wire.filter(iq => iq.getChild('pubsub', PUBSUB)?.getChild('publish', PUBSUB))).toHaveLength(accepted ? 1 : 0)
   })
 
   it.each(['wrong account', 'wrong node', 'wrong reply ID', 'refusal', 'foreign sender', 'duplicate'] as const)(

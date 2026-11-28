@@ -134,7 +134,8 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
     if (existing?.current()) return existing.task
     const jid = this.deps.getCurrentJid(), connection = this.deps.getXmpp(), session = this.session
     if (!jid || !connection || this.stopped) return Promise.resolve(false)
-    const account = getBareJid(jid)
+    // The login address may be bare; replies target the resource bound on this connection.
+    const account = getBareJid(jid), recipient = connection.jid?.toString() ?? jid
     const current = (): boolean => !this.stopped && session === this.session && jid === this.deps.getCurrentJid()
       && connection === this.deps.getXmpp() && this.subscriptions.get(node) === subscription
     // Install the cache entry before checking its identity; deletion must expire an in-flight reply too.
@@ -148,7 +149,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
         const reply = await this.deps.sendIQ(iq)
         if (!current() || !reply.is('iq') || reply.attrs.type !== 'result' || reply.attrs.id !== iq.attrs.id
           || reply.attrs.from && getBareJid(reply.attrs.from) !== account
-          || reply.attrs.to && reply.attrs.to !== jid && reply.attrs.to !== account) return false
+          || reply.attrs.to && reply.attrs.to !== recipient && reply.attrs.to !== account) return false
         const pubsubs = reply.getChildren('pubsub', PUBSUB), pubsub = pubsubs[0]
         if (pubsubs.length !== 1 || reply.children.some(child => typeof child !== 'string' && child !== pubsub)) return false
         const subscriptions = pubsub.getChildren('subscription', PUBSUB), subscription = subscriptions[0]
