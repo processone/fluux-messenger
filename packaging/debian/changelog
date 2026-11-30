@@ -27,6 +27,7 @@ fluux-messenger (0.19.0-1) unstable; urgency=medium
   * Saving a room bookmark no longer restores old data, resets notifications, changes your nickname or erases another app's settings
   * A failure in one part of the window no longer takes down the whole app, and Fluux no longer hangs when another tab holds an older local cache
   * Search on server now works with servers that advertise archive full-text search, such as ejabberd with a MySQL archive, and deleted conversations no longer appear in search
+  * You can now reply to the latest message in a chat or room, where the Reply action used to be missing
   * Messages keep following while you hover, and scrolling to the latest message now reaches the very bottom
   * Large contact lists open and filter faster, with exact matches first
   * Keyboard and screen reader use is fixed in dialogs and contact pickers
