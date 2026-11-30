@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { test, expect } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import { bootDemo } from './harness/demoBoot'
+import { activateChat, navigateToStressRoom, setScrollTop, settle } from './harness/scrollHarness'
 
 interface WireReply {
   xml: string
@@ -36,6 +37,8 @@ for (const kind of ['chat', 'room'] as const) {
           await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
           await bootDemo(page, '/demo.html?tutorial=false')
           const jid = kind === 'chat' ? 'emma@fluux.chat' : 'team@conference.fluux.chat'
+          if (kind === 'chat') await activateChat(page, jid)
+          else await navigateToStressRoom(page, true, jid)
           const id = `reply-target-${kind}`
           const originalBody = 'The draft is ready for review.'
           const targetFrom = kind === 'chat'
@@ -75,8 +78,12 @@ for (const kind of ['chat', 'room'] as const) {
                 nick: outgoing ? 'Mickael' : 'Adrien', occupantId: outgoing ? 'mickael' : 'adrien' },
               isLiveArrival: !mode.startsWith('history'), incrementUnread: false,
             })
-            location.hash = `#/${kind === 'chat' ? 'messages' : 'rooms'}/${encodeURIComponent(jid)}`
           }, { kind, jid, id, originalBody, outgoing, targetFrom, mode })
+          await settle(page)
+          if (mode.startsWith('history')) {
+            await setScrollTop(page, 0)
+            await settle(page)
+          }
 
           const row = page.locator(`[data-message-id="${id}"][data-message-body]`)
           await row.getByText(originalBody, { exact: true }).scrollIntoViewIfNeeded()
