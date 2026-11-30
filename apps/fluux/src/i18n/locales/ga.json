@@ -2028,10 +2028,11 @@
         "reload": "Athlódáil"
     },
     "readMarkers": {
-        "shareInRoom": "Roinn mo shuíomh léitheoireachta sa seomra seo",
+        "sharingRequirements": "Coinníollacha comhroinnte",
+        "shareInRoom": "Roinn mo shuíomh léitheoireachta",
         "roomDescription": "Seol i seomraí fíoraithe, neamhliostaithe do bhaill amháin, ina nochtar céannacht na ndaoine, ina bhfuil níos lú ná 20 duine agus aitheantais sheasmhacha seomra. Ní áirítear teachtaireachtaí criptithe.",
-        "offHidesReaders": "Má mhúchann tú an comhroinnt, cuirtear suíomhanna léitheoireachta daoine eile sa seomra seo i bhfolach freisin.",
-        "metadata": "Is féidir leis an seomra agus na daoine ann do ghníomhaíocht léitheoireachta a fheiceáil. Féadfaidh an chartlann na meiteashonraí seo a choinneáil. Stopann múchadh nuashonruithe amach anseo, ach ní bhaineann sé marcóirí sábháilte.",
+        "offHidesReaders": "Má mhúchann tú an comhroinnt, cuirtear suíomhanna daoine eile i bhfolach agus stopann nuashonruithe. Ní scriostar suíomhanna sa chartlann.",
+        "metadata": "Faigheann an seomra do shuíomh léitheoireachta agus féadfaidh sé é a chur sa chartlann. Is féidir le daoine sa seomra é a fheiceáil.",
         "readThroughHere": "Léite go dtí seo:",
         "others_one": "+{{count}} duine eile",
         "others_other": "+{{count}} duine eile",
@@ -2043,7 +2044,7 @@
         "readThrough": "Léite go dtí an teachtaireacht seo",
         "readers": "Léite go dtí an teachtaireacht seo: {{names}}",
         "saveFailed": "Níorbh fhéidir an rogha seo a shábháil ar an ngléas seo. Tá comhroinnt múchta anseo, ach d’fhéadfadh sí tosú arís nuair a athosclaítear an aip. Seiceáil rochtain ar an stóras.",
-        "sharedChoice": "Sioncronaítear an rogha seo le d’aipeanna nuashonraithe eile ar an gcuntas seo. Seans go n-úsáidfidh aipeanna níos sine a socrú áitiúil fós.",
+        "sharedChoice": "Sioncronaítear an socrú idir aipeanna nuashonraithe an chuntais seo. Seans go n-úsáidfidh aipeanna níos sine a socrú áitiúil féin.",
         "syncFailed": "Tá comhroinnt múchta ar an ngléas seo. Níorbh fhéidir rogha an chuntais nó an t-athrú is déanaí a dheimhniú. D’fhéadfadh gléasanna eile a bheith ag comhroinnt fós."
     }
 }

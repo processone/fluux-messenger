@@ -179,7 +179,7 @@ async function privacy(client: App) {
 }
 async function roomConsent(client: App, enabled: boolean, captureName = enabled ? 'room-details' : 'room-details-disabled') {
   await client.page.getByTestId('room-info-area').getByRole('button').click()
-  const control = client.page.getByRole('switch', { name: 'Share my read position in this room', exact: true })
+  const control = client.page.getByRole('switch', { name: 'Share my read position', exact: true })
   await expect(control).toHaveAttribute('aria-checked', String(!enabled))
   await control.click()
   await expect(control).toHaveAttribute('aria-checked', String(enabled))
@@ -360,7 +360,7 @@ test('two real clients share only opted-in focused reading, keep identity and re
     await expect(alice.page.locator('[data-message-body]').filter({ hasText: 'This private room was not chosen' })).toBeInViewport()
     await noPublication(alice, otherBefore, 'unchosen-room')
     await alice.page.getByTestId('room-info-area').getByRole('button').click()
-    await expect(alice.page.getByRole('switch', { name: 'Share my read position in this room', exact: true })).toHaveAttribute('aria-checked', 'false')
+    await expect(alice.page.getByRole('switch', { name: 'Share my read position', exact: true })).toHaveAttribute('aria-checked', 'false')
     await alice.page.keyboard.press('Escape')
 
     const archiveId = async (needle: string) => {

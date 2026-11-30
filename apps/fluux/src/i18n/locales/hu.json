@@ -2022,10 +2022,11 @@
         "reload": "Újratöltés"
     },
     "readMarkers": {
-        "shareInRoom": "Olvasási pozícióm megosztása ebben a szobában",
+        "sharingRequirements": "A megosztás feltételei",
+        "shareInRoom": "Olvasási pozícióm megosztása",
         "roomDescription": "Küldés csak ellenőrzött, nem listázott, nem névtelen, kizárólag tagoknak fenntartott szobákban, 20-nál kevesebb jelenlévővel és állandó szobaazonosítókkal. A titkosított üzenetek kizárva.",
-        "offHidesReaders": "A megosztás kikapcsolása mások olvasási pozícióját is elrejti ebben a szobában.",
-        "metadata": "A szoba és a jelenlévők láthatják olvasási tevékenységét. Az archívum megőrizheti ezeket a metaadatokat. A kikapcsolás a jövőbeli frissítéseket állítja le, a tárolt jelölőket nem törli.",
+        "offHidesReaders": "A megosztás kikapcsolása elrejti mások pozícióit és leállítja a frissítéseket, de nem törli az archivált pozíciókat.",
+        "metadata": "A szoba megkapja és archiválhatja az olvasási pozíciódat. A szobában lévők láthatják.",
         "readThroughHere": "Eddig olvasta:",
         "others_one": "+{{count}} további személy",
         "others_other": "+{{count}} további személy",
@@ -2035,7 +2036,7 @@
         "readThrough": "Eddig az üzenetig olvasva",
         "readers": "Eddig az üzenetig olvasva: {{names}}",
         "saveFailed": "A választást nem sikerült menteni ezen az eszközön. A megosztás itt ki van kapcsolva, de az alkalmazás újbóli megnyitásakor folytatódhat. Ellenőrizze a tárhelyhez való hozzáférést.",
-        "sharedChoice": "Ez a választás szinkronizálódik a fiók többi frissített alkalmazásával. A régebbi alkalmazások továbbra is a helyi beállításukat használhatják.",
+        "sharedChoice": "A beállítás szinkronizálódik a fiók frissített alkalmazásai között. A régebbi alkalmazások a helyi beállításukat használhatják.",
         "syncFailed": "A megosztás ezen az eszközön ki van kapcsolva. A fiók választását vagy a legutóbbi módosítást nem sikerült megerősíteni. Más eszközök továbbra is megoszthatnak."
     }
 }

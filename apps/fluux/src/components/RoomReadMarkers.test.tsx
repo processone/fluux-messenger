@@ -1,6 +1,8 @@
 import { Profiler } from 'react'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import i18n from 'i18next'
+import en from '../i18n/locales/en.json'
 import type { MessageRowRef, RoomReader, RoomReadMarkers } from '@fluux/sdk'
 import { RoomReadBadge, RoomReadSharing } from './RoomReadMarkers'
 import { RowLayoutContext } from './conversation/rowLayoutContext'
@@ -34,28 +36,40 @@ const people: readonly RoomReader[] = [
   { occupantId: 'noor-id', nick: 'Noor' }, { occupantId: 'sam-id', nick: 'Sam' },
 ]
 
-vi.mock('react-i18next', () => ({ useTranslation: () => ({ i18n: { language: 'en', dir: () => 'ltr' }, t: (key: string, values?: { names?: string; count?: number }) => {
-  const labels: Record<string, string> = {
-    'readMarkers.shareInRoom': 'Share my read position in this room',
-    'readMarkers.readThrough': 'Read through this message',
-    'readMarkers.saveFailed': 'Could not save this choice on this device. Sharing is off here, but may resume after reopening the app. Check storage access.',
-    'readMarkers.sharedChoice': 'This choice syncs with your other updated apps on this account. Older apps may still use their local setting.',
-    'readMarkers.syncFailed': 'Sharing is off on this device. Your account choice or latest change could not be confirmed. Other devices may still share.',
-    'readMarkers.readers': `Read through this message: ${values?.names ?? ''}`,
-    'readMarkers.readThroughHere': 'Read through here:',
-    'readMarkers.others': `+${values?.count} ${values?.count === 1 ? 'other' : 'others'}`,
-    'readMarkers.readerCount': `${values?.count} readers`,
-  }
-  return labels[key] ?? key
-} }) }))
+beforeAll(async () => {
+  i18n.addResourceBundle('en', 'translation', { readMarkers: en.readMarkers }, true, true)
+  await i18n.changeLanguage('en')
+})
 
 describe('room read-marker controls', () => {
+  // Source: the accepted shorter-panel plan. This owns the help association and
+  // disclosure's initial/reset state; native keyboard behavior belongs to e2e.
+  it('keeps privacy and Off help on the switch while requirements start collapsed for each room', () => {
+    const markers = source(false)
+    const view = render(<RoomReadSharing markers={markers} roomJid={room} />)
+    const toggle = screen.getByRole('switch', { name: en.readMarkers.shareInRoom })
+    expect(toggle).toHaveAccessibleDescription(`${en.readMarkers.metadata} ${en.readMarkers.offHidesReaders}`)
+    for (const text of [en.readMarkers.metadata, en.readMarkers.offHidesReaders, en.readMarkers.sharedChoice]) {
+      expect(screen.getByText(text).closest('details')).toBeNull()
+    }
+    const summary = screen.getByText(en.readMarkers.sharingRequirements)
+    const details = summary.closest('details')!
+    expect(details).not.toHaveAttribute('open')
+    expect(within(details).getByText(en.readMarkers.roomDescription)).toBeInTheDocument()
+    details.open = true
+    view.rerender(<RoomReadSharing markers={markers} roomJid="other@conference.localhost" />)
+    expect(screen.getByText(en.readMarkers.sharingRequirements).closest('details')).not.toHaveAttribute('open')
+    expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
+  })
+
   // Source: the approved one-switch contract. SDK tests own persistence and migration.
   it('uses one off-by-default room switch to opt in and out', async () => {
     const markers = source(false)
     render(<RoomReadSharing markers={markers} roomJid={room} />)
-    const picked = screen.getByRole('switch', { name: 'Share my read position in this room' })
+    const picked = screen.getByRole('switch', { name: 'Share my read position' })
     expect(screen.getAllByRole('switch')).toHaveLength(1)
+    expect(picked).toHaveAttribute('aria-checked', 'false')
+    await act(async () => { fireEvent.click(screen.getByText(en.readMarkers.shareInRoom)) })
     expect(picked).toHaveAttribute('aria-checked', 'false')
     await act(async () => { fireEvent.click(picked) })
     expect(picked).toHaveAttribute('aria-checked', 'true')
@@ -67,8 +81,9 @@ describe('room read-marker controls', () => {
     const markers = source(false)
     markers.setRoomEnabled = async () => { markers.setError('local'); return false }
     render(<RoomReadSharing markers={markers} roomJid={room} />)
-    fireEvent.click(screen.getByRole('switch', { name: 'Share my read position in this room' }))
+    fireEvent.click(screen.getByRole('switch', { name: 'Share my read position' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('may resume after reopening the app')
+    expect(screen.getByRole('alert').closest('details')).toBeNull()
     expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
   })
 
@@ -78,6 +93,7 @@ describe('room read-marker controls', () => {
     markers.setError('remote')
     render(<RoomReadSharing markers={markers} roomJid={room} />)
     expect(screen.getByRole('alert')).toHaveTextContent('Other devices may still share')
+    expect(screen.getByRole('alert').closest('details')).toBeNull()
     expect(screen.getByRole('alert')).not.toHaveTextContent('Check storage access')
     expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
     act(() => markers.setError(undefined))
@@ -91,7 +107,7 @@ describe('room read-marker controls', () => {
     const held = new Promise<void>(resolve => { release = resolve })
     const save = vi.fn(async (jid: string, enabled: boolean) => { await held; return markers.setRoomEnabled(jid, enabled) })
     render(<RoomReadSharing markers={{ ...markers, setRoomEnabled: save }} roomJid={room} />)
-    const toggle = screen.getByRole('switch', { name: 'Share my read position in this room' })
+    const toggle = screen.getByRole('switch', { name: 'Share my read position' })
     toggle.focus()
     try {
       fireEvent.click(toggle)

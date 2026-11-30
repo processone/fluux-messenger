@@ -2028,10 +2028,11 @@
         "reload": "Načíst znovu"
     },
     "readMarkers": {
-        "shareInRoom": "Sdílet mou pozici přečtení v této místnosti",
+        "sharingRequirements": "Podmínky sdílení",
+        "shareInRoom": "Sdílet mou pozici přečtení",
         "roomDescription": "Odesílat jen v ověřených, neveřejně uvedených, neanonymních místnostech pouze pro členy s méně než 20 přítomnými se stálými identitami v místnosti. Šifrované zprávy jsou vyloučeny.",
-        "offHidesReaders": "Vypnutí sdílení také skryje pozice přečtení ostatních v této místnosti.",
-        "metadata": "Místnost a její přítomní vidí vaši aktivitu čtení. Archiv může tato metadata uchovat. Vypnutí zastaví budoucí aktualizace, nikoli již uložené značky.",
+        "offHidesReaders": "Vypnutí sdílení skryje pozice ostatních a zastaví další aktualizace, ale nesmaže archivované pozice.",
+        "metadata": "Místnost dostává vaši pozici přečtení a může ji archivovat. Přítomní ji mohou vidět.",
         "readThroughHere": "Přečteno až sem:",
         "others_one": "+{{count}} další osoba",
         "others_other": "+{{count}} dalších osob",
@@ -2045,7 +2046,7 @@
         "readThrough": "Přečteno po tuto zprávu",
         "readers": "Přečteno po tuto zprávu: {{names}}",
         "saveFailed": "Volbu se na tomto zařízení nepodařilo uložit. Sdílení je zde vypnuté, ale po opětovném otevření aplikace může pokračovat. Zkontrolujte přístup k úložišti.",
-        "sharedChoice": "Tato volba se synchronizuje s ostatními aktualizovanými aplikacemi tohoto účtu. Starší aplikace mohou dál používat své místní nastavení.",
+        "sharedChoice": "Nastavení se synchronizuje mezi aktualizovanými aplikacemi tohoto účtu. Starší aplikace mohou používat vlastní místní nastavení.",
         "syncFailed": "Sdílení je na tomto zařízení vypnuté. Volbu účtu nebo poslední změnu se nepodařilo potvrdit. Jiná zařízení mohou dál sdílet."
     }
 }

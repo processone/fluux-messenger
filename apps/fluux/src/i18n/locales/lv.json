@@ -2025,10 +2025,11 @@
         "reload": "Pārlādēt"
     },
     "readMarkers": {
-        "shareInRoom": "Kopīgot manu lasīšanas pozīciju šajā istabā",
+        "sharingRequirements": "Kopīgošanas nosacījumi",
+        "shareInRoom": "Kopīgot manu lasīšanas pozīciju",
         "roomDescription": "Sūtīt tikai pārbaudītās, sarakstā neiekļautās, neanonīmās istabās tikai biedriem, kur ir mazāk par 20 klātesošajiem ar pastāvīgām istabas identitātēm. Šifrēti ziņojumi netiek iekļauti.",
-        "offHidesReaders": "Izslēdzot kopīgošanu, tiek paslēptas arī citu dalībnieku lasīšanas pozīcijas šajā istabā.",
-        "metadata": "Istaba un klātesošie redz jūsu lasīšanas darbības. Arhīvs var saglabāt šos metadatus. Izslēgšana aptur turpmākos atjauninājumus, bet neizdzēš saglabātās atzīmes.",
+        "offHidesReaders": "Izslēdzot kopīgošanu, citu pozīcijas tiek paslēptas un atjauninājumi tiek apturēti, bet arhivētās pozīcijas netiek dzēstas.",
+        "metadata": "Istaba saņem jūsu lasīšanas pozīciju un var to arhivēt. Istabā esošie cilvēki to var redzēt.",
         "readThroughHere": "Izlasīts līdz šejienei:",
         "others_one": "+{{count}} cits",
         "others_other": "+{{count}} citi",
@@ -2040,7 +2041,7 @@
         "readThrough": "Izlasīts līdz šim ziņojumam",
         "readers": "Izlasīts līdz šim ziņojumam: {{names}}",
         "saveFailed": "Neizdevās saglabāt izvēli šajā ierīcē. Kopīgošana šeit ir izslēgta, taču pēc lietotnes atkārtotas atvēršanas tā var atsākties. Pārbaudiet piekļuvi krātuvei.",
-        "sharedChoice": "Šī izvēle tiek sinhronizēta ar citām atjauninātajām šī konta lietotnēm. Vecākas lietotnes joprojām var izmantot savu lokālo iestatījumu.",
+        "sharedChoice": "Iestatījums tiek sinhronizēts starp šī konta atjauninātajām lietotnēm. Vecākas lietotnes var izmantot savu lokālo iestatījumu.",
         "syncFailed": "Kopīgošana šajā ierīcē ir izslēgta. Konta izvēli vai pēdējās izmaiņas neizdevās apstiprināt. Citas ierīces joprojām var kopīgot."
     }
 }

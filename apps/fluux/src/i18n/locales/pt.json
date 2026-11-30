@@ -2026,10 +2026,11 @@
         "reload": "Recarregar"
     },
     "readMarkers": {
-        "shareInRoom": "Partilhar a minha posição de leitura nesta sala",
+        "sharingRequirements": "Condições de partilha",
+        "shareInRoom": "Partilhar a minha posição de leitura",
         "roomDescription": "Enviar apenas em salas verificadas, não listadas, não anónimas e só para membros, com menos de 20 ocupantes com identidades estáveis na sala. As mensagens encriptadas são excluídas.",
-        "offHidesReaders": "Desativar a partilha também oculta as posições de leitura das outras pessoas nesta sala.",
-        "metadata": "A sala e os seus ocupantes podem ver a sua atividade de leitura. O arquivo pode guardar estes metadados. Desativar interrompe as atualizações futuras, mas não elimina os marcadores guardados.",
+        "offHidesReaders": "Desativar a partilha oculta as posições das outras pessoas e interrompe as atualizações, mas não apaga as posições arquivadas.",
+        "metadata": "A sala recebe a sua posição de leitura e pode arquivá-la. As pessoas na sala podem vê-la.",
         "readThroughHere": "Lido até aqui:",
         "others_one": "+{{count}} outra pessoa",
         "others_other": "+{{count}} outras pessoas",
@@ -2039,7 +2040,7 @@
         "readThrough": "Lido até esta mensagem",
         "readers": "Lido até esta mensagem: {{names}}",
         "saveFailed": "Não foi possível guardar esta escolha neste dispositivo. A partilha está desativada aqui, mas pode ser retomada ao reabrir a aplicação. Verifique o acesso ao armazenamento.",
-        "sharedChoice": "Esta escolha é sincronizada com as outras aplicações atualizadas desta conta. As aplicações antigas podem continuar a usar a sua definição local.",
+        "sharedChoice": "A definição é sincronizada entre as aplicações atualizadas desta conta. As aplicações antigas podem usar a sua definição local.",
         "syncFailed": "A partilha está desativada neste dispositivo. Não foi possível confirmar a escolha da conta ou a última alteração. Outros dispositivos podem continuar a partilhar."
     }
 }

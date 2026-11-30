@@ -2026,10 +2026,11 @@
         "reload": "Recargar"
     },
     "readMarkers": {
-        "shareInRoom": "Compartir mi posición de lectura en esta sala",
+        "sharingRequirements": "Requisitos para compartir",
+        "shareInRoom": "Compartir mi posición de lectura",
         "roomDescription": "Enviar solo en salas verificadas, no listadas, no anónimas y solo para miembros, con menos de 20 ocupantes con identidades estables en la sala. Se excluyen los mensajes cifrados.",
-        "offHidesReaders": "Desactivar el uso compartido también oculta las posiciones de lectura de los demás en esta sala.",
-        "metadata": "La sala y sus ocupantes pueden ver tu actividad de lectura. El archivo puede conservar estos metadatos. Desactivarlo detiene las actualizaciones futuras, pero no elimina los marcadores guardados.",
+        "offHidesReaders": "Desactivar el uso compartido oculta las posiciones de los demás y detiene los nuevos envíos, pero no borra las posiciones archivadas.",
+        "metadata": "La sala recibe tu posición de lectura y puede archivarla. Las personas presentes pueden verla.",
         "readThroughHere": "Leído hasta aquí:",
         "others_one": "+{{count}} más",
         "others_other": "+{{count}} más",
@@ -2039,7 +2040,7 @@
         "readThrough": "Leído hasta este mensaje",
         "readers": "Leído hasta este mensaje: {{names}}",
         "saveFailed": "No se pudo guardar esta elección en este dispositivo. Aquí no se comparte, pero podría volver a compartirse al abrir la aplicación de nuevo. Comprueba el acceso al almacenamiento.",
-        "sharedChoice": "Esta elección se sincroniza con las demás aplicaciones actualizadas de esta cuenta. Las aplicaciones antiguas pueden seguir usando su ajuste local.",
+        "sharedChoice": "El ajuste se sincroniza entre las aplicaciones actualizadas de esta cuenta. Las antiguas pueden usar su propio ajuste local.",
         "syncFailed": "Aquí no se comparte. No se pudo confirmar la elección de tu cuenta o el último cambio. Otros dispositivos podrían seguir compartiendo."
     }
 }

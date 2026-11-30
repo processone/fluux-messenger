@@ -2022,10 +2022,11 @@
         "reload": "Endurhlaða"
     },
     "readMarkers": {
-        "shareInRoom": "Deila lestrarstöðu minni í þessu herbergi",
+        "sharingRequirements": "Skilyrði fyrir deilingu",
+        "shareInRoom": "Deila lestrarstöðu minni",
         "roomDescription": "Senda aðeins í staðfestum, óskráðum, ónafnlausum herbergjum sem eru eingöngu fyrir meðlimi, með færri en 20 viðstöddum með stöðug auðkenni í herberginu. Dulkóðuð skilaboð eru undanskilin.",
-        "offHidesReaders": "Þegar slökkt er á deilingu eru lestrarstöður annarra í þessu herbergi einnig faldar.",
-        "metadata": "Herbergið og viðstaddir geta séð lestrarvirkni þína. Safnið kann að geyma þessi lýsigögn. Slökkt er á framtíðaruppfærslum, en vistuð merki eru ekki fjarlægð.",
+        "offHidesReaders": "Ef slökkt er á deilingu felur það stöðu annarra og stöðvar nýjar uppfærslur en eyðir ekki vistuðum lestrarstöðum úr safninu.",
+        "metadata": "Herbergið fær lestrarstöðuna þína og getur vistað hana í safninu. Fólk í herberginu getur séð hana.",
         "readThroughHere": "Lesið hingað:",
         "others_one": "+{{count}} annar",
         "others_other": "+{{count}} aðrir",
@@ -2035,7 +2036,7 @@
         "readThrough": "Lesið að þessum skilaboðum",
         "readers": "Lesið að þessum skilaboðum: {{names}}",
         "saveFailed": "Ekki tókst að vista valið á þessu tæki. Slökkt er á deilingu hér, en hún gæti hafist aftur þegar forritið er opnað á ný. Athugaðu aðgang að geymslu.",
-        "sharedChoice": "Þetta val samstillist við önnur uppfærð forrit á þessum reikningi. Eldri forrit kunna enn að nota staðbundna stillingu sína.",
+        "sharedChoice": "Stillingin samstillist milli uppfærðra forrita á þessum reikningi. Eldri forrit kunna að nota eigin staðbundna stillingu.",
         "syncFailed": "Slökkt er á deilingu á þessu tæki. Ekki tókst að staðfesta val reikningsins eða síðustu breytingu. Önnur tæki gætu enn deilt."
     }
 }

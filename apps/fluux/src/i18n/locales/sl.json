@@ -2028,10 +2028,11 @@
         "reload": "Znova naloži"
     },
     "readMarkers": {
-        "shareInRoom": "Deli moj položaj branja v tej sobi",
+        "sharingRequirements": "Pogoji za deljenje",
+        "shareInRoom": "Deli moj položaj branja",
         "roomDescription": "Pošiljaj le v preverjenih, neobjavljenih, neanonimnih sobah samo za člane, z manj kot 20 prisotnimi s stalnimi identitetami v sobi. Šifrirana sporočila so izključena.",
-        "offHidesReaders": "Izklop deljenja skrije tudi položaje branja drugih v tej sobi.",
-        "metadata": "Soba in prisotni vidijo vašo dejavnost branja. Arhiv lahko te metapodatke ohrani. Izklop ustavi prihodnje posodobitve, ne odstrani pa shranjenih oznak.",
+        "offHidesReaders": "Izklop deljenja skrije položaje drugih in ustavi posodobitve, ne izbriše pa položajev iz arhiva.",
+        "metadata": "Soba prejme tvoj položaj branja in ga lahko shrani v arhiv. Ljudje v sobi ga lahko vidijo.",
         "readThroughHere": "Prebrano do tu:",
         "others_one": "+{{count}} druga oseba",
         "others_other": "+{{count}} drugih oseb",
@@ -2045,7 +2046,7 @@
         "readThrough": "Prebrano do tega sporočila",
         "readers": "Prebrano do tega sporočila: {{names}}",
         "saveFailed": "Izbire ni bilo mogoče shraniti v tej napravi. Skupna raba je tukaj izklopljena, vendar se lahko po ponovnem odprtju aplikacije nadaljuje. Preverite dostop do shrambe.",
-        "sharedChoice": "Ta izbira se sinhronizira z drugimi posodobljenimi aplikacijami tega računa. Starejše aplikacije lahko še vedno uporabljajo svojo lokalno nastavitev.",
+        "sharedChoice": "Nastavitev se sinhronizira med posodobljenimi aplikacijami tega računa. Starejše aplikacije lahko uporabljajo svojo lokalno nastavitev.",
         "syncFailed": "Skupna raba je v tej napravi izklopljena. Izbire računa ali zadnje spremembe ni bilo mogoče potrditi. Druge naprave lahko še vedno delijo."
     }
 }

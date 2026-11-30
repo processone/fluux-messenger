@@ -2022,10 +2022,11 @@
         "reload": "Genindlæs"
     },
     "readMarkers": {
-        "shareInRoom": "Del min læseposition i dette rum",
+        "sharingRequirements": "Betingelser for deling",
+        "shareInRoom": "Del min læseposition",
         "roomDescription": "Send kun i bekræftede, ikke-opførte, ikke-anonyme rum kun for medlemmer med færre end 20 tilstedeværende med stabile rumidentiteter. Krypterede beskeder er udelukket.",
-        "offHidesReaders": "Når deling slås fra, skjules også andres læsepositioner i dette rum.",
-        "metadata": "Rummet og de tilstedeværende kan se din læseaktivitet. Arkivet kan gemme disse metadata. Deaktivering stopper fremtidige opdateringer, men fjerner ikke gemte markører.",
+        "offHidesReaders": "Når deling slås fra, skjules andres positioner, og nye opdateringer stopper. Arkiverede positioner slettes ikke.",
+        "metadata": "Rummet modtager din læseposition og kan gemme den i arkivet. Personerne i rummet kan se den.",
         "readThroughHere": "Læst hertil:",
         "others_one": "+{{count}} anden",
         "others_other": "+{{count}} andre",
@@ -2035,7 +2036,7 @@
         "readThrough": "Læst til og med denne besked",
         "readers": "Læst til og med denne besked: {{names}}",
         "saveFailed": "Valget kunne ikke gemmes på denne enhed. Deling er slået fra her, men kan genoptages, når appen åbnes igen. Kontrollér adgangen til lageret.",
-        "sharedChoice": "Dette valg synkroniseres med dine andre opdaterede apps på denne konto. Ældre apps kan stadig bruge deres lokale indstilling.",
+        "sharedChoice": "Indstillingen synkroniseres mellem opdaterede apps på denne konto. Ældre apps kan bruge deres lokale indstilling.",
         "syncFailed": "Deling er slået fra på denne enhed. Kontoens valg eller den seneste ændring kunne ikke bekræftes. Andre enheder kan stadig dele."
     }
 }

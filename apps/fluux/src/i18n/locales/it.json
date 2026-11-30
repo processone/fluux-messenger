@@ -2026,10 +2026,11 @@
         "reload": "Ricarica"
     },
     "readMarkers": {
-        "shareInRoom": "Condividi la mia posizione di lettura in questa stanza",
+        "sharingRequirements": "Requisiti per la condivisione",
+        "shareInRoom": "Condividi la mia posizione di lettura",
         "roomDescription": "Invia solo in stanze verificate, non elencate, non anonime e riservate ai membri, con meno di 20 presenti con identità stabili nella stanza. I messaggi cifrati sono esclusi.",
-        "offHidesReaders": "Disattivare la condivisione nasconde anche le posizioni di lettura degli altri in questa stanza.",
-        "metadata": "La stanza e i presenti possono vedere la tua attività di lettura. L'archivio può conservare questi metadati. Disattivare la condivisione interrompe gli aggiornamenti futuri, ma non rimuove i marcatori salvati.",
+        "offHidesReaders": "Disattivare la condivisione nasconde le posizioni altrui e interrompe gli aggiornamenti, ma non cancella le posizioni archiviate.",
+        "metadata": "La stanza riceve la tua posizione di lettura e può archiviarla. Le persone nella stanza possono vederla.",
         "readThroughHere": "Letto fino a qui:",
         "others_one": "+{{count}} altra persona",
         "others_other": "+{{count}} altre persone",
@@ -2039,7 +2040,7 @@
         "readThrough": "Letto fino a questo messaggio",
         "readers": "Letto fino a questo messaggio: {{names}}",
         "saveFailed": "Impossibile salvare questa scelta sul dispositivo. La condivisione è disattivata qui, ma potrebbe riprendere riaprendo l’app. Controlla l’accesso alla memoria.",
-        "sharedChoice": "Questa scelta si sincronizza con le altre app aggiornate di questo account. Le app meno recenti potrebbero ancora usare la propria impostazione locale.",
+        "sharedChoice": "L’impostazione si sincronizza tra le app aggiornate di questo account. Le app meno recenti possono usare la propria impostazione locale.",
         "syncFailed": "La condivisione è disattivata su questo dispositivo. Non è stato possibile confermare la scelta dell’account o l’ultima modifica. Altri dispositivi potrebbero ancora condividere."
     }
 }
