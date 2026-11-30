@@ -132,17 +132,19 @@ for (const entry of cases) {
         await testInfo.attach('one-pixel-control', { path: controlPath, contentType: 'image/png' })
         const controlReadingPath = testInfo.outputPath('control-reading.json')
         // Fractional clipping can leave the nominal first row empty; calibrate against painted ink.
-        const edge = controlRows.findIndex((delta, index) => index >= first && delta > 25)
-        expect(edge, 'one-pixel control must expose ink at the clipping edge').toBeGreaterThanOrEqual(first)
-        expect(edge, 'calibrated ink must stay within the first CSS pixel of the edge').toBeLessThanOrEqual(first + Math.ceil(entry.scale))
+        const band = controlRows
+          .map((delta, index) => ({ delta, index }))
+          .filter(({ delta, index }) => index >= first && index < first + Math.ceil(entry.scale) && delta > 25)
+        expect(band.length, 'one-pixel control must expose ink in the first CSS pixel').toBeGreaterThan(0)
         const oldGradient = '[data-scroll-fade="top"] { background: linear-gradient(to top, transparent, var(--fluux-chat-bg)) !important; }'
         const oldVisible = await page.screenshot({ ...options, style: oldGradient })
         const oldHidden = await page.screenshot({ ...options, style: `${oldGradient} ${targetSelector} { visibility: hidden !important; }` })
         const oldRows = await compare(page, oldVisible, oldHidden)
-        await writeFile(controlReadingPath, JSON.stringify({ firstRow: controlRows[first], edge, control: controlRows[edge], corrected: rows[edge], oldGradient: oldRows[edge], limit: 25 }))
+        await writeFile(controlReadingPath, JSON.stringify({ firstRow: controlRows[first], band: band.map(({ delta, index }) => ({ row: index, control: delta, corrected: rows[index], oldGradient: oldRows[index] })), limit: 25 }))
         await testInfo.attach('control-reading', { path: controlReadingPath, contentType: 'application/json' })
-        expect(controlRows[edge], 'one-pixel fade gap must expose text').toBeGreaterThan(25)
-        expect(rows[edge], 'the calibrated edge must be darker than the old gradient').toBeLessThan(oldRows[edge])
+        for (const { index } of band) {
+          expect(rows[index], `calibrated edge row ${index} must be darker than the old gradient`).toBeLessThan(oldRows[index])
+        }
       }
       expect(rows[first], 'the very first list pixel row must be fully covered').toBe(0)
     } finally {
