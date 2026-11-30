@@ -21,7 +21,7 @@ export interface ConversationThreadSource<M extends ThreadMessage> {
   kind: 'chat' | 'room'
   /** The conversation id (the room's address for a room); undefined while none is open. */
   id: string | undefined
-  /** The rows the list, find on page, keyboard selection and the last row show. */
+  /** Keyboard selection and find on page must follow displayed rows, not hidden messages. */
   displayMessages: M[]
   /** Every loaded message, including rows a view hides: the last editable message comes from here. */
   allMessages: M[]
@@ -70,8 +70,19 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   const { processMessageForLinkPreview } = useLinkPreview()
   const { resolvedMode } = useMode()
 
-  const [replyingTo, setReplyingTo] = useState<M | null>(null)
-  const [editingMessage, setEditingMessage] = useState<M | null>(null)
+  const [replyingTo, updateReplyingTo] = useState<M | null>(null)
+  const [editingMessage, updateEditingMessage] = useState<M | null>(null)
+  const editingRef = useRef(editingMessage)
+  // Keep the edit buffer intact until its existing Save or Cancel action finishes it.
+  const setReplyingTo = useCallback((message: M | null) => {
+    if (message && (editingRef.current || message.isRetracted)) return
+    updateReplyingTo(message)
+  }, [])
+  const setEditingMessage = useCallback((message: M | null) => {
+    editingRef.current = message
+    if (message) updateReplyingTo(null)
+    updateEditingMessage(message)
+  }, [])
   // Staged file ready to send with the next message
   const { pendingAttachment, stage: stageAttachment, clear: clearPendingAttachment, choosePhoto } = usePendingAttachment(maxFileSize)
   const [lastSentMessageId, setLastSentMessageId] = useState<string | null>(null)
@@ -82,9 +93,6 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
 
   const lastEditableMessage = findLastEditableMessage(allMessages)
   const lastOutgoingMessageId = lastEditableMessage ? messageRowId(lastEditableMessage) ?? null : null
-  // The reply button is disabled for the last row: its context is already clear
-  const lastMessage = displayMessages[displayMessages.length - 1]
-  const lastMessageId = lastMessage ? messageRowId(lastMessage) ?? null : null
 
   const handleSearchInConversation = id && onSearchInConversation ? () => onSearchInConversation(id) : undefined
   const handleShowSaved = id && onShowSavedInConversation ? () => onShowSavedInConversation(id) : undefined
@@ -265,8 +273,8 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
       listHandleRef,
       onLiveEdgeMeasured: reportLiveEdge,
       onEdit: setEditingMessage,
+      replyDisabled: !!editingMessage,
       lastOutgoingMessageId,
-      lastMessageId,
       activeReactionPickerMessageId,
       onReactionPickerChange: handleReactionPickerChange,
       selectedMessageId,

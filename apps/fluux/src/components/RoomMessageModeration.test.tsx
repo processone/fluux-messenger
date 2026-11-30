@@ -44,7 +44,7 @@ function listProps(): ComponentProps<typeof RoomMessageList> {
     messages: [target], room, listHandleRef: { current: null },
     onLiveEdgeMeasured: vi.fn(), contactsByJid: new Map(),
     sendReaction: vi.fn(), votePoll: vi.fn(), closePoll: vi.fn(), onReply: vi.fn(), onEdit: vi.fn(),
-    lastOutgoingMessageId: null, lastMessageId: target.id, typingUsers: [],
+    lastOutgoingMessageId: null, typingUsers: [],
     activeReactionPickerMessageId: null, onReactionPickerChange: vi.fn(),
     retractMessage: vi.fn(), moderateMessage: vi.fn(), selectedMessageId: null,
     hasKeyboardSelection: false, showToolbarForSelection: false, clearFirstNewMessageId: vi.fn(),

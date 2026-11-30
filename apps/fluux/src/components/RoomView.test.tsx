@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { RoomView } from './RoomView'
+import { useConversationDraft } from '@/hooks/useConversationDraft'
 import { isSmallScreen } from '@/hooks'
 import type { RoomMessage, Room, RoomOccupant, Contact, FileAttachment } from '@fluux/sdk'
 
@@ -191,6 +192,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   findRoomMessageLink: (await importOriginal<typeof import('@fluux/sdk')>()).findRoomMessageLink,
   resolveNotifyLevel: (await importOriginal<typeof import('@fluux/sdk')>()).resolveNotifyLevel,
   savedNotifyLevel: (await importOriginal<typeof import('@fluux/sdk')>()).savedNotifyLevel,
+  forwardedCopyQuoteRange: (await importOriginal<typeof import('@fluux/sdk')>()).forwardedCopyQuoteRange,
   messageRowRef: (message: RoomMessage) => ({
     id: message.id,
     ...(message.occupantId ? { occupantId: message.occupantId } : {}),
@@ -486,10 +488,7 @@ vi.mock('@/hooks', () => ({
     })
   },
   useMessageCopyFormatter: () => {},
-  useConversationDraft: () => {
-    const [text, setText] = React.useState('')
-    return [text, setText]
-  },
+  useConversationDraft: (...args: Parameters<typeof useConversationDraft>) => useConversationDraft(...args),
   useContextMenu: () => ({
     isOpen: false,
     position: { x: 0, y: 0 },
@@ -639,7 +638,9 @@ const { MockMessageComposer } = vi.hoisted(() => {
   const React = require('react')
   return {
     MockMessageComposer: function MockMessageComposer(
-      { placeholder, onSend, ref, pendingAttachment, onRemovePendingAttachment }: {
+      { placeholder, onSend, ref, pendingAttachment, onRemovePendingAttachment, value, onValueChange }: {
+        value?: string
+        onValueChange?: (value: string) => void
         placeholder: string
         onSend: (text: string) => void
         ref: React.Ref<unknown>
@@ -648,7 +649,12 @@ const { MockMessageComposer } = vi.hoisted(() => {
       },
     ) {
       const inputRef = React.useRef(null)
-      React.useImperativeHandle(ref, () => ({ focus: () => inputRef.current?.focus() }))
+      React.useImperativeHandle(ref, () => ({
+        focus: () => inputRef.current?.focus(),
+        getText: () => inputRef.current?.value ?? '',
+        setText: (text: string) => onValueChange?.(text),
+        placeCaret: (_text: string, position: number) => inputRef.current?.setSelectionRange(position, position),
+      }))
       return React.createElement('div', { 'data-testid': 'message-composer' },
         pendingAttachment && React.createElement('div', { 'data-testid': 'pending-attachment' },
           pendingAttachment.file.name,
@@ -658,7 +664,8 @@ const { MockMessageComposer } = vi.hoisted(() => {
           'data-testid': 'message-input',
           ref: inputRef,
           placeholder,
-          onChange: () => {},
+          value,
+          onChange: (event: React.ChangeEvent<HTMLTextAreaElement>) => onValueChange?.(event.target.value),
         }),
         React.createElement('button', {
           type: 'button',
@@ -912,6 +919,53 @@ describe('RoomView', () => {
       })
       expect(useToastStore.getState().toasts).toHaveLength(0)
     })
+  })
+
+  // Issue #61 preserves audience and composer eligibility when exposing newest-row Reply.
+  it('requires an explicit private-mode exit before replying to a public message', () => {
+    mockActiveRoom = createRoom({ occupantsList: [createOccupant({ nick: 'Alice' })] })
+    mockActiveMessages = [createRoomMessage({ id: 'public-target', body: 'Public review question' })]
+    render(<RoomView showOccupants />)
+    const row = screen.getByText('Public review question').closest('[data-message-id]') as HTMLElement
+    expect(within(row).getByTestId('icon-reply')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Whisper to Alice' }))
+    const editor = screen.getByTestId('message-input')
+    fireEvent.change(editor, { target: { value: 'Private review notes' } })
+    act(() => mockDropOptions.onFileDrop(new File(['review notes'], 'notes.txt')))
+    expect(within(row).queryByTestId('icon-reply')).toBeNull()
+    expect(editor).toHaveValue('Private review notes')
+    expect(screen.getByTestId('pending-attachment')).toHaveTextContent('notes.txt')
+    expect(editor).toHaveAttribute('placeholder', 'rooms.whisperPlaceholder')
+    expect(mockSendMessage).not.toHaveBeenCalled()
+    expect(mockSendWhisper).not.toHaveBeenCalled()
+    fireEvent.keyDown(editor, { key: 'Escape' })
+    expect(screen.getByTestId('message-input')).toHaveAttribute('placeholder', 'chat.messageRoom')
+    expect(screen.getByTestId('message-input')).toHaveValue('')
+    expect(screen.queryByTestId('pending-attachment')).not.toBeInTheDocument()
+    expect(within(row).getByTestId('icon-reply')).toBeInTheDocument()
+  })
+
+  it('keeps the room edit draft until editing finishes instead of staging a reply', () => {
+    mockActiveRoom = createRoom()
+    mockActiveMessages = [createRoomMessage({ id: 'edit-target', body: 'Original review note', isOutgoing: true })]
+    render(<RoomView />)
+    const row = screen.getByText('Original review note').closest('[data-message-id]') as HTMLElement
+    fireEvent.click(within(row).getByTestId('icon-edit').closest('button')!)
+    const editor = screen.getByTestId('message-input')
+    fireEvent.change(editor, { target: { value: 'Unfinished correction' } })
+    expect(within(row).queryByTestId('icon-reply')).toBeNull()
+    expect(editor).toHaveValue('Unfinished correction')
+    expect(mockSendMessage).not.toHaveBeenCalled()
+    expect(mockSendCorrection).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('does not offer Reply on cached room history while joining=%s', isJoining => {
+    mockActiveRoom = createRoom({ joined: false, isJoining })
+    mockActiveMessages = [createRoomMessage({ id: 'cached-target', body: 'Cached review question' })]
+    render(<RoomView />)
+    const row = screen.getByText('Cached review question').closest('[data-message-id]') as HTMLElement
+    expect(within(row).queryByTestId('icon-reply')).toBeNull()
+    expect(screen.queryByTestId('message-input')).not.toBeInTheDocument()
   })
 
   it('composes mobile members outside the covered room and returns to a focused whisper composer', () => {

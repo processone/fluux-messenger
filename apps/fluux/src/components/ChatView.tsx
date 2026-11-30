@@ -405,7 +405,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   onReply,
   onEdit,
   lastOutgoingMessageId,
-  lastMessageId,
+  replyDisabled = false,
   activeReactionPickerMessageId,
   onReactionPickerChange,
   retractMessage,
@@ -457,7 +457,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   onReply: (message: Message) => void
   onEdit: (message: Message) => void
   lastOutgoingMessageId: string | null
-  lastMessageId: string | null
+  replyDisabled?: boolean
   activeReactionPickerMessageId: string | null
   onReactionPickerChange: (messageId: string, isOpen: boolean) => void
   retractMessage: (conversationId: string, messageId: ChatMessageTarget) => Promise<void>
@@ -546,7 +546,7 @@ export const ChatMessageList = memo(function ChatMessageList({
       onReply={onReply}
       onEdit={onEdit}
       isLastOutgoing={messageRowId(msg) === lastOutgoingMessageId}
-      isLastMessage={messageRowId(msg) === lastMessageId}
+      replyDisabled={replyDisabled}
       hideToolbar={activeReactionPickerMessageId !== null && activeReactionPickerMessageId !== messageRowId(msg)}
       onReactionPickerChange={onReactionPickerChange}
       retractMessage={retractMessage}
@@ -634,7 +634,7 @@ interface ChatMessageBubbleProps {
   onReply: (message: Message) => void
   onEdit: (message: Message) => void
   isLastOutgoing: boolean
-  isLastMessage: boolean
+  replyDisabled?: boolean
   hideToolbar?: boolean
   // Receives the row's own id so the row can be passed a STABLE handler (the id
   // is bound inside the row, not via a per-render closure in the parent).
@@ -679,7 +679,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
   onReply,
   onEdit,
   isLastOutgoing,
-  isLastMessage,
+  replyDisabled,
   hideToolbar,
   onReactionPickerChange,
   retractMessage,
@@ -794,7 +794,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
         showToolbarForSelection={showToolbarForSelection}
         hideToolbar={hideToolbar}
         isLastOutgoing={isLastOutgoing}
-        isLastMessage={isLastMessage}
+        replyDisabled={replyDisabled}
         isDarkMode={isDarkMode}
         isHovered={isHovered}
         onMouseEnter={() => rowId && onMouseEnter?.(rowId)}

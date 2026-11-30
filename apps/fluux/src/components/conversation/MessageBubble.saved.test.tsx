@@ -24,7 +24,7 @@ const message = (extra: Partial<Message> = {}): Message => ({
 })
 const save = () => savedStore.getState().save({ ...buildSavedMessage(message(), '', 1000), id: 'saved-entry' })
 const props = (m: BaseMessage): MessageBubbleProps => ({
-  message: m, showAvatar: true, isLastOutgoing: false, isLastMessage: false, senderName: 'Alice',
+  message: m, showAvatar: true, isLastOutgoing: false, senderName: 'Alice',
   senderColor: 'rgb(1,1,1)', avatarIdentifier: 'alice@example.com', myReactions: [], onReaction: vi.fn(),
   getReactorName: vi.fn((id) => id), onReply: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), formatTime: () => '14:30', timeFormat: '24h',
 })
