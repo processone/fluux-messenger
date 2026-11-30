@@ -279,8 +279,10 @@ This will:
 - Update version and `bundleVersion` (semver) in `tauri.conf.json`
 - Regenerate `Cargo.lock` and Tauri permission schemas via `cargo check`
 - Set the marketing version of the iOS app and its extensions in the local `gen/apple` project, when it exists
-- Generate `CHANGELOG.md` from `changelog.ts`
-- Generate `RELEASE_NOTES.md` for the auto-updater
+- Generate `CHANGELOG.md` from `changelog.ts`, linking each version to its GitHub comparison with the previous release
+- Generate `RELEASE_NOTES.md` for the auto-updater, with a link to the same comparison
+
+Comparison links need the release tags locally (`git fetch --tags`). The script leaves out a link when a tag is missing, and the link for the new version works once its tag is pushed.
 
 ### 5. Review the Changes
 

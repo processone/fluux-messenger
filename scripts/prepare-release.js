@@ -34,6 +34,7 @@ const TAURI_CARGO = 'apps/fluux/src-tauri/Cargo.toml'
 const CHANGELOG_TS = 'apps/fluux/src/data/changelog.ts'
 const CHANGELOG_MD = 'CHANGELOG.md'
 const RELEASE_NOTES = 'RELEASE_NOTES.md'
+const REPO_URL = 'https://github.com/processone/fluux-messenger'
 
 // Parse arguments
 const args = process.argv.slice(2)
@@ -420,6 +421,33 @@ const sectionTitles = {
   removed: 'Removed',
 }
 
+function listReleaseTags() {
+  try {
+    const output = execSync('git tag --list "v*"', { cwd: ROOT, encoding: 'utf-8' })
+    return new Set(output.split('\n').filter(Boolean))
+  } catch (e) {
+    console.warn(`  Warning: could not list git tags, comparison links are omitted: ${e.message}`)
+    return new Set()
+  }
+}
+
+const releaseTags = listReleaseTags()
+
+// GitHub comparison with the preceding changelog entry, or null when a tag is
+// missing. The release being prepared is tagged after this script runs, and a
+// prerelease tag keeps the suffix that its changelog entry does not have.
+function comparisonUrl(index) {
+  const previousEntry = entries[index + 1]
+  if (!previousEntry) return null
+
+  const isCurrent = entries[index].version === baseVersion
+  const tag = `v${isCurrent ? version : entries[index].version}`
+  const previousTag = `v${previousEntry.version}`
+  if (!releaseTags.has(previousTag) || (!isCurrent && !releaseTags.has(tag))) return null
+
+  return `${REPO_URL}/compare/${previousTag}...${tag}`
+}
+
 let markdown = `# Changelog
 
 All notable changes to Fluux Messenger are documented in this file.
@@ -442,6 +470,12 @@ for (const entry of entries) {
   }
 }
 
+// Link definitions turn the `[X.Y.Z]` headings into links.
+entries.forEach((entry, index) => {
+  const url = comparisonUrl(index)
+  if (url) markdown += `[${entry.version}]: ${url}\n`
+})
+
 fs.writeFileSync(path.join(ROOT, CHANGELOG_MD), markdown)
 console.log(`  Generated ${CHANGELOG_MD} with ${entries.length} releases`)
 
@@ -460,7 +494,10 @@ if (currentEntry) {
     releaseNotes += '\n'
   }
 
-  releaseNotes += `---\n[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md)\n`
+  const changesUrl = comparisonUrl(entries.indexOf(currentEntry))
+  const links = [`[Full Changelog](${REPO_URL}/blob/main/CHANGELOG.md)`]
+  if (changesUrl) links.push(`[All changes](${changesUrl})`)
+  releaseNotes += `---\n${links.join(' | ')}\n`
 
   fs.writeFileSync(path.join(ROOT, RELEASE_NOTES), releaseNotes)
   console.log(`  Generated ${RELEASE_NOTES}`)

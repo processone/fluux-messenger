@@ -42,6 +42,8 @@ for (const { version, date, tag = false } of [
       ${entry('0.19.0', 'Unreleased')},
       ${entry('0.18.0', date)},
       ${entry('0.17.4', '2026-09-15')},
+      ${entry('0.17.3', '2026-09-01')},
+      ${entry('0.0.1', '2025-12-01')},
     ]`)
     write('packages/fluux-sdk/src/version.ts', "export const SDK_VERSION = '0.17.4'\n")
     write('apps/fluux/src-tauri/tauri.conf.json', JSON.stringify({
@@ -68,6 +70,7 @@ for (const { version, date, tag = false } of [
       import { syncBuiltinESMExports } from 'node:module'
       childProcess.execSync = (command) => {
         appendFileSync(new URL('./toolchain-calls', import.meta.url), command)
+        if (command === 'git tag --list "v*"') return 'v0.17.3\\nv0.17.4\\n'
         if (!['npm install --package-lock-only', 'cargo check'].includes(command)) {
           throw new Error('Unexpected command: ' + command)
         }
@@ -109,6 +112,14 @@ for (const { version, date, tag = false } of [
     assert.ok(read('CHANGELOG.md').includes('## [0.19.0] - Unreleased\n'))
     assert.ok(read('RELEASE_NOTES.md').includes('Fix for 0.18.0'))
     assert.ok(!read('RELEASE_NOTES.md').includes('Fix for 0.19.0'))
+    const compare = (from, to) => `https://github.com/processone/fluux-messenger/compare/${from}...${to}`
+    const linkDefinitions = read('CHANGELOG.md').split('\n').filter((line) => /^\[[^\]]+\]: /.test(line))
+    assert.deepEqual(linkDefinitions, [
+      `[0.18.0]: ${compare('v0.17.4', `v${version}`)}`,
+      `[0.17.4]: ${compare('v0.17.3', 'v0.17.4')}`,
+    ], 'only the prepared release and releases with both tags are linked')
+    assert.ok(read('RELEASE_NOTES.md').includes('[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md)'))
+    assert.ok(read('RELEASE_NOTES.md').includes(`[All changes](${compare('v0.17.4', `v${version}`)})`))
     const debDate = new Date(`${releaseDate}T12:00:00Z`).toUTCString().replace('GMT', '+0000')
     assert.ok(read('packaging/debian/changelog').includes(`  ${debDate}\n`))
     assert.ok(read('packaging/flatpak/net.processone.fluux.metainfo.xml').includes(`<release version="0.18.0" date="${releaseDate}">`))
