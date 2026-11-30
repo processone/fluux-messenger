@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<!-- Render with: node scripts/blog-hero/render.mjs 0.19.0-saved -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Fluux Messenger 0.19.0 release thumbnail (Saved variant)</title>
+<link rel="stylesheet" href="shared.css">
+<style>
+  body { background: #0b1020; }
+  .glow { position: absolute; width: 1000px; height: 1000px; pointer-events: none; }
+  .teal { left: -360px; top: -500px; background: radial-gradient(circle, #38e0c438, transparent 65%); }
+  .violet { right: -340px; bottom: -550px; background: radial-gradient(circle, #a78bfa38, transparent 65%); }
+  .copy { position: absolute; left: 64px; top: 96px; width: 430px; z-index: 3; }
+  .logo { width: 300px; height: auto; display: block; margin-bottom: 36px; }
+  .version { display: inline-block; padding: 5px 18px; border-radius: 999px; color: #0b1020;
+    background: linear-gradient(100deg, #38e0c4, #7c8cff); font-size: 22px; font-weight: 700; margin-bottom: 22px; }
+  h1 { color: #f2f4ff; font-family: 'Inter Display', sans-serif; font-weight: 700;
+    font-size: 64px; line-height: 1.08; letter-spacing: -0.025em; }
+  h1 span { background: linear-gradient(100deg, #38e0c4, #7c8cff 65%, #a78bfa);
+    background-clip: text; -webkit-background-clip: text; color: transparent; }
+  .summary { margin-top: 24px; color: #bdc6e8; font-size: 19px; line-height: 1.5; max-width: 400px; }
+  .desktop { position: absolute; left: 520px; top: 138px; width: 624px; border-radius: 12px;
+    box-shadow: 0 30px 90px #0008, 0 0 0 1px #7c8cff55; }
+  .label { position: absolute; left: 520px; top: 560px; width: 624px; text-align: center;
+    color: #bdc6e8; font-size: 14px; font-weight: 600; }
+</style>
+</head>
+<body>
+<main class="frame">
+  <div class="glow teal"></div><div class="glow violet"></div>
+  <div class="copy">
+    <img class="logo" src="../../assets/readme/fluux-logo.svg" alt="Fluux">
+    <div class="version">0.19.0</div>
+    <h1>Save what<br><span>matters</span></h1>
+    <p class="summary">Saved messages.<br>Forward with the source.<br>Search filters and jump to date.<br>Refreshed look.</p>
+  </div>
+  <img class="desktop" src="../../screenshots/showcase/06-saved-dark.png" alt="Fluux Saved messages list beside the saved message in its conversation">
+  <div class="label">Saved messages: a private list that follows you to every session</div>
+</main>
+</body>
+</html>
