@@ -3624,17 +3624,30 @@ mod tests {
     // FLM-79 F5: one centralized log per failed operation, not one per caller.
     #[test]
     fn load_and_write_errors_reach_the_log_once() {
+        const CHILD: &str = "FLUUX_SECRETS_LOG_TEST_CHILD";
+        const TEST: &str = "macos_secrets::tests::load_and_write_errors_reach_the_log_once";
+        if std::env::var_os(CHILD).is_none() {
+            // Subscriber construction precedes global publication. A sibling can
+            // cache Interest::never in that gap, so own the entire test process.
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([TEST, "--exact", "--test-threads=1", "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .expect("start isolated secrets logging test");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert!(output.status.success(), "{stdout}\n{stderr}");
+            assert!(stdout.contains("1 passed; 0 failed"), "{stdout}\n{stderr}");
+            return;
+        }
         use std::{io::Write, sync::Arc};
         #[derive(Clone)]
         struct Capture {
             output: Arc<Mutex<Vec<u8>>>,
-            owner: std::thread::ThreadId,
         }
         impl Write for Capture {
             fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                if std::thread::current().id() == self.owner {
-                    self.output.lock().unwrap().extend_from_slice(b);
-                }
+                self.output.lock().unwrap().extend_from_slice(b);
                 Ok(b.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -3644,16 +3657,12 @@ mod tests {
         let output = Arc::new(Mutex::new(Vec::new()));
         let writer = Capture {
             output: output.clone(),
-            owner: std::thread::current().id(),
         };
         let subscriber = tracing_subscriber::fmt()
             .with_ansi(false)
             .without_time()
             .with_writer(move || writer.clone())
             .finish();
-        // A scoped thread-local subscriber can race callsite registration from
-        // parallel tests with no subscriber. Own one stable global dispatcher;
-        // capture only this test's thread so sibling events cannot affect counts.
         tracing::subscriber::set_global_default(subscriber).unwrap();
         {
             let store = combined();
