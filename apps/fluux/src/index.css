@@ -1502,7 +1502,8 @@ html, body {
   margin-inline: -1rem;
   pointer-events: none;
   overflow-anchor: none;
-  background: linear-gradient(to top, transparent, var(--fluux-chat-bg));
+  /* Keep the first raster sample opaque instead of letting it fall inside the transition. */
+  background: linear-gradient(to bottom, var(--fluux-chat-bg) 1px, transparent);
 }
 
 /* Composer action row. On narrow widths (phone, narrowed pane) the input + send
