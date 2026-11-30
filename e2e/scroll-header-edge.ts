@@ -1,17 +1,15 @@
 import { writeFile } from 'node:fs/promises'
 import { test, expect, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
-import type { chatStore } from '@fluux/sdk/stores'
 import type { useSettingsStore } from '../apps/fluux/src/stores/settingsStore'
 import { bootDemo } from './harness/demoBoot'
+import { activateChat, settle } from './harness/scrollHarness'
 
 type Demo = Window & {
   __demoClient: DemoClient
-  __chatStore: typeof chatStore
   __settingsStore: typeof useSettingsStore
 }
 const targetSelector = '[data-message-row-id][data-message-id="demo-emma-0c"] [data-msg-text]'
-const settle = (page: Page) => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
 
 async function compare(page: Page, visible: Buffer, hidden: Buffer) {
   // Decode through the browser so the pixel probe needs no platform image utility.
@@ -60,14 +58,13 @@ for (const entry of cases) {
       await page.route('**/*', route => route.request().url().startsWith(origin + '/') ? route.continue() : route.abort())
       await page.addInitScript(() => localStorage.setItem('i18nextLng', 'fr'))
       await bootDemo(page, `/demo.html?tutorial=false&virt=${entry.virtualized ? 1 : 0}`)
-      await page.evaluate(async font => {
+      await page.evaluate(font => {
         const demo = window as unknown as Demo
         demo.__demoClient.stopAnimation()
         demo.__settingsStore.getState().setThemeMode('dark')
         demo.__settingsStore.getState().setFontSize(font)
-        await demo.__chatStore.getState().activateConversation('emma@fluux.chat')
-        location.hash = '#/messages/emma%40fluux.chat'
       }, entry.font)
+      await activateChat(page, 'emma@fluux.chat')
       const target = page.locator(targetSelector)
       await target.waitFor({ state: 'attached' })
       await page.evaluate(() => document.fonts.ready)
@@ -109,20 +106,23 @@ for (const entry of cases) {
       const visible = await page.screenshot({ ...options, path: visiblePath })
       const hidden = await page.screenshot({ ...options, path: testInfo.outputPath('header-edge-hidden.png'), style: `${targetSelector} { visibility: hidden !important; }` })
       const rows = await compare(page, visible, hidden)
+      const withoutFade = await page.screenshot({ ...options, style: `${targetSelector}, [data-scroll-fade="top"] { visibility: hidden !important; }` })
+      const fadeOnlyRows = await compare(page, hidden, withoutFade)
       const first = Math.round((geometry.list.top - clip.y) * entry.scale)
       const fade = Math.round((geometry.fade.top - clip.y) * entry.scale)
       const divider = Math.floor((geometry.dividerTop - clip.y) * entry.scale)
       const dividerAndGap = Math.max(...rows.slice(divider, first))
+      const dividerCovered = Math.max(...fadeOnlyRows.slice(divider, first))
       const restoredInk = Math.max(...rows.slice(first + 3, first + Math.round(16 * entry.scale)))
       await testInfo.attach('header-edge', { path: visiblePath, contentType: 'image/png' })
       const readingPath = testInfo.outputPath('pixel-reading.json')
-      await writeFile(readingPath, JSON.stringify({ geometry, first, fade, dividerAndGap, restoredInk, rows }))
+      await writeFile(readingPath, JSON.stringify({ geometry, first, fade, dividerAndGap, dividerCovered, restoredInk, rows }))
       await testInfo.attach('pixel-reading', { path: readingPath, contentType: 'application/json' })
       expect(restoredInk, 'message glyphs must paint farther down').toBeGreaterThanOrEqual(60)
       expect(dividerAndGap, 'text must not change divider or gap pixels').toBe(0)
+      expect(dividerCovered, 'fade must not cover the divider or gap').toBe(0)
       expect(fade, 'fade starts at the first list row').toBe(first)
-      expect(rows[first], 'the very first list pixel row must be fully covered').toBe(0)
-      if (entry.label === 'default') {
+      {
         // Fault injection stays screenshot-only: it does not establish the original defect's cause.
         const startLate = '[data-scroll-fade="top"] { transform: translateY(1px) !important; }'
         const controlPath = testInfo.outputPath('one-pixel-control.png')
@@ -131,10 +131,20 @@ for (const entry of cases) {
         const controlRows = await compare(page, control, controlHidden)
         await testInfo.attach('one-pixel-control', { path: controlPath, contentType: 'image/png' })
         const controlReadingPath = testInfo.outputPath('control-reading.json')
-        await writeFile(controlReadingPath, JSON.stringify({ firstRow: controlRows[first], limit: 25 }))
+        // Fractional clipping can leave the nominal first row empty; calibrate against painted ink.
+        const edge = controlRows.findIndex((delta, index) => index >= first && delta > 25)
+        expect(edge, 'one-pixel control must expose ink at the clipping edge').toBeGreaterThanOrEqual(first)
+        expect(edge, 'calibrated ink must stay within the first CSS pixel of the edge').toBeLessThanOrEqual(first + Math.ceil(entry.scale))
+        const oldGradient = '[data-scroll-fade="top"] { background: linear-gradient(to top, transparent, var(--fluux-chat-bg)) !important; }'
+        const oldVisible = await page.screenshot({ ...options, style: oldGradient })
+        const oldHidden = await page.screenshot({ ...options, style: `${oldGradient} ${targetSelector} { visibility: hidden !important; }` })
+        const oldRows = await compare(page, oldVisible, oldHidden)
+        await writeFile(controlReadingPath, JSON.stringify({ firstRow: controlRows[first], edge, control: controlRows[edge], corrected: rows[edge], oldGradient: oldRows[edge], limit: 25 }))
         await testInfo.attach('control-reading', { path: controlReadingPath, contentType: 'application/json' })
-        expect(controlRows[first], 'one-pixel fade gap must expose text').toBeGreaterThan(25)
+        expect(controlRows[edge], 'one-pixel fade gap must expose text').toBeGreaterThan(25)
+        expect(rows[edge], 'the calibrated edge must be darker than the old gradient').toBeLessThan(oldRows[edge])
       }
+      expect(rows[first], 'the very first list pixel row must be fully covered').toBe(0)
     } finally {
       await page.close()
     }
