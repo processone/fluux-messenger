@@ -73,7 +73,6 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   const [replyingTo, updateReplyingTo] = useState<M | null>(null)
   const [editingMessage, updateEditingMessage] = useState<M | null>(null)
   const editingRef = useRef(editingMessage)
-  editingRef.current = editingMessage
   // Keep the edit buffer intact until its existing Save or Cancel action finishes it.
   const setReplyingTo = useCallback((message: M | null) => {
     if (message && (editingRef.current || message.isRetracted)) return
