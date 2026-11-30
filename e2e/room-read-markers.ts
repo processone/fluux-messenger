@@ -1,5 +1,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { createRequire } from 'node:module'
+import { readFileSync, readdirSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
@@ -48,7 +50,7 @@ async function openRoom(page: Page, width: number, scan = false, virtualized = f
   await expect(page.locator('[data-virtualizer-spacer]')).toHaveCount(virtualized ? 1 : 0)
   await expect(page.locator('[data-read-marker-row]')).toHaveCount(0)
   await page.getByTestId('room-info-area').getByRole('button').click()
-  const sharing = page.getByRole('switch', { name: 'Share my read position in this room', exact: true })
+  const sharing = page.getByRole('switch', { name: 'Share my read position', exact: true })
   await expect(sharing).toHaveAttribute('aria-checked', 'false')
   await sharing.focus()
   await sharing.press('Space')
@@ -284,7 +286,7 @@ for (const virtualized of [false, true]) {
     await expect(nextMarker).toBeVisible()
     await expect(dialog).toHaveCount(0)
     await page.getByTestId('room-info-area').getByRole('button').click()
-    await page.getByRole('switch', { name: 'Share my read position in this room', exact: true }).click()
+    await page.getByRole('switch', { name: 'Share my read position', exact: true }).click()
     await expect(page.getByRole('switch')).toHaveAttribute('aria-checked', 'false')
     await page.keyboard.press('Escape')
     await expect(page.locator('[data-read-marker-row]')).toHaveCount(0)
@@ -342,3 +344,160 @@ for (const virtualized of [false, true]) {
     await test.info().attach('room-marker-scroll', { body: JSON.stringify({ virtualized, bottomDistance, away, parked, after, frames, liveFrames, readingFrames }), contentType: 'application/json' })
   })
 }
+
+// Source: the approved shorter room-setting plan. These own native disclosure
+// input/focus and real-locale rendering; the SDK owns consent and eligibility.
+const localeDirectory = new URL('../apps/fluux/src/i18n/locales/', import.meta.url)
+const panelLocales = readdirSync(localeDirectory).filter(file => file.endsWith('.json')).map(file => ({
+  language: file.slice(0, -5),
+  copy: JSON.parse(readFileSync(new URL(file, localeDirectory), 'utf8')).readMarkers as Record<string, string>,
+}))
+
+test('room sharing requirements preserve keyboard focus and never change consent during a held save', async ({ page }) => {
+  await openRoom(page, 1280)
+  await page.getByTestId('room-info-area').getByRole('button').click()
+  const copy = panelLocales.find(locale => locale.language === 'en')!.copy
+  const toggle = page.getByRole('switch', { name: copy.shareInRoom, exact: true })
+  const summary = page.locator('summary').filter({ hasText: copy.sharingRequirements })
+  const details = summary.locator('..')
+  await expect(details).not.toHaveAttribute('open')
+  await expect(toggle).toHaveAccessibleDescription(`${copy.metadata} ${copy.offHidesReaders}`)
+  await summary.focus()
+  for (const key of ['Enter', 'Space']) {
+    await summary.press(key)
+    await expect(details).toHaveAttribute('open', '')
+    await expect(summary).toBeFocused()
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await expect(details.getByText(copy.roomDescription, { exact: true })).toBeVisible()
+    await summary.press(key)
+    await expect(details).not.toHaveAttribute('open')
+    await expect(summary).toBeFocused()
+  }
+  await page.evaluate(() => {
+    const scope = window as unknown as Scope & { releaseRoomSharing?: () => void }
+    const markers = scope.__demoClient.roomReadMarkers
+    const save = markers.setRoomEnabled.bind(markers)
+    const held = new Promise<void>(resolve => { scope.releaseRoomSharing = resolve })
+    markers.setRoomEnabled = async (room, enabled) => {
+      try { await held; return await save(room, enabled) }
+      finally { markers.setRoomEnabled = save; delete scope.releaseRoomSharing }
+    }
+  })
+  try {
+    await toggle.focus()
+    await toggle.press('Space')
+    await expect(toggle).toHaveAttribute('aria-busy', 'true')
+    await expect(toggle).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(summary).toBeFocused()
+    await summary.press('Enter')
+    await expect(summary).toBeFocused()
+    await expect(details).toHaveAttribute('open', '')
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  } finally {
+    await page.evaluate(() => (window as unknown as { releaseRoomSharing?: () => void }).releaseRoomSharing?.())
+  }
+  await expect(toggle).not.toHaveAttribute('aria-busy', 'true')
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(summary).toBeFocused()
+  await page.keyboard.press('Escape')
+  await page.getByTestId('room-info-area').getByRole('button').click()
+  await expect(page.locator('summary').filter({ hasText: copy.sharingRequirements }).locator('..')).not.toHaveAttribute('open')
+  // Only warning presentation is under test here; the live journey owns the
+  // server boundary, and unit controller tests own storage/network failures.
+  for (const error of ['local', 'remote'] as const) {
+    await page.evaluate(async error => {
+      const scope = window as unknown as Scope & { restoreRoomSharing?: () => void }
+      const markers = scope.__demoClient.roomReadMarkers
+      const read = markers.sharingState.bind(markers)
+      markers.sharingState = room => ({ ...read(room), error })
+      scope.restoreRoomSharing = () => { markers.sharingState = read; delete scope.restoreRoomSharing }
+      await scope.__i18n.changeLanguage('fr')
+      await scope.__i18n.changeLanguage('en')
+    }, error)
+    try {
+      const warning = page.getByRole('alert')
+      await expect(warning).toHaveText(error === 'local' ? copy.saveFailed : copy.syncFailed)
+      expect(await warning.evaluate(node => node.closest('details') === null)).toBe(true)
+      await expect(page.locator('summary').filter({ hasText: copy.sharingRequirements }).locator('..')).not.toHaveAttribute('open')
+    } finally {
+      await page.evaluate(async () => {
+        const scope = window as unknown as Scope & { restoreRoomSharing?: () => void }
+        scope.restoreRoomSharing?.()
+        await scope.__i18n.changeLanguage('fr')
+        await scope.__i18n.changeLanguage('en')
+      })
+    }
+    await expect(page.getByRole('alert')).toHaveCount(0)
+  }
+  if (process.env.FLUUX_PANEL_EVIDENCE) {
+    mkdirSync(process.env.FLUUX_PANEL_EVIDENCE, { recursive: true })
+    await page.setViewportSize({ width: 491, height: 610 })
+    await page.evaluate(async () => {
+      const scope = window as unknown as Scope
+      scope.__settingsStore.getState().setThemeMode('dark')
+      scope.__settingsStore.getState().setFontSize(100)
+      await scope.__i18n.changeLanguage('fr')
+      await document.fonts.ready
+    })
+    const french = panelLocales.find(locale => locale.language === 'fr')!.copy
+    const disclosure = page.locator('summary').filter({ hasText: french.sharingRequirements })
+    await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-fr-collapsed.png`) })
+    await disclosure.click()
+    await expect(disclosure.locator('..')).toHaveAttribute('open', '')
+    await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-fr-expanded.png`) })
+  }
+})
+
+test.describe('localized room sharing help', () => {
+  test.use({ hasTouch: true })
+  test('keeps approved help visible and requirements touch-accessible in every locale at phone width', async ({ page }) => {
+    await openRoom(page, 320)
+    await page.getByTestId('room-info-area').getByRole('button').click()
+    const observations: object[] = []
+    for (const { language, copy } of panelLocales) {
+      await page.evaluate(async language => {
+        const scope = window as unknown as Scope
+        scope.__settingsStore.getState().setFontSize(['ar', 'he', 'fr', 'en'].includes(language) ? 150 : 100)
+        await scope.__i18n.changeLanguage(language)
+      }, language)
+      const toggle = page.getByRole('switch', { name: copy.shareInRoom, exact: true })
+      await expect(toggle).toHaveAccessibleDescription(`${copy.metadata} ${copy.offHidesReaders}`)
+      const summary = page.locator('summary').filter({ hasText: copy.sharingRequirements })
+      const details = summary.locator('..')
+      await expect(details).not.toHaveAttribute('open')
+      for (const key of ['metadata', 'offHidesReaders', 'sharedChoice']) {
+        const paragraph = page.getByText(copy[key], { exact: true })
+        await paragraph.scrollIntoViewIfNeeded()
+        await expect(paragraph).toBeVisible()
+        expect(await paragraph.evaluate(node => node.closest('details') === null)).toBe(true)
+      }
+      await toggle.scrollIntoViewIfNeeded()
+      const geometry = await toggle.evaluate(node => {
+        const row = node.closest('[class]')!.parentElement!.parentElement!
+        const label = row.querySelector('label')!
+        const a = node.getBoundingClientRect(), b = label.getBoundingClientRect()
+        const panel = node.closest('[role="dialog"]')!
+        return { separated: a.right <= b.left || b.right <= a.left,
+          noHorizontalOverflow: panel.scrollWidth <= panel.clientWidth, label: label.textContent }
+      })
+      expect(geometry.separated).toBe(true)
+      expect(geometry.noHorizontalOverflow).toBe(true)
+      expect(geometry.label).toBe(copy.shareInRoom)
+      await summary.scrollIntoViewIfNeeded()
+      await summary.tap()
+      await expect(details).toHaveAttribute('open', '')
+      await expect(toggle).toHaveAttribute('aria-checked', 'true')
+      await expect(details.getByText(copy.roomDescription, { exact: true })).toBeVisible()
+      await summary.tap()
+      await expect(details).not.toHaveAttribute('open')
+      observations.push({ language, ...geometry, requirements: copy.roomDescription, help: [copy.metadata, copy.offHidesReaders, copy.sharedChoice] })
+      if (process.env.FLUUX_PANEL_EVIDENCE && ['en', 'fr', 'ar', 'he'].includes(language)) {
+        mkdirSync(process.env.FLUUX_PANEL_EVIDENCE, { recursive: true })
+        await toggle.scrollIntoViewIfNeeded()
+        await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-${language}-phone.png`) })
+      }
+    }
+    await test.info().attach('room-sharing-locales', { body: JSON.stringify(observations, null, 2), contentType: 'application/json' })
+  })
+})

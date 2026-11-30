@@ -2030,10 +2030,11 @@
         "reload": "Erġa' tella'"
     },
     "readMarkers": {
-        "shareInRoom": "Aqsam il-pożizzjoni tal-qari tiegħi f’din il-kamra",
+        "sharingRequirements": "Kundizzjonijiet għall-kondiviżjoni",
+        "shareInRoom": "Aqsam il-pożizzjoni tal-qari tiegħi",
         "roomDescription": "Ibgħat biss fi kmamar ivverifikati, mhux elenkati, mhux anonimi u għall-membri biss, b’inqas minn 20 persuna preżenti b’identitajiet stabbli fil-kamra. Il-messaġġi kriptati huma esklużi.",
-        "offHidesReaders": "Meta titfi l-kondiviżjoni, jinħbew ukoll il-pożizzjonijiet tal-qari ta’ ħaddieħor f’din il-kamra.",
-        "metadata": "Il-kamra u n-nies fiha jistgħu jaraw l-attività tal-qari tiegħek. L-arkivju jista’ jżomm din il-metadata. It-tifi jwaqqaf aġġornamenti futuri, iżda ma jneħħix il-markaturi maħżuna.",
+        "offHidesReaders": "Meta titfi l-kondiviżjoni, jinħbew il-pożizzjonijiet ta’ ħaddieħor u jieqfu l-aġġornamenti, iżda l-pożizzjonijiet arkivjati ma jitħassrux.",
+        "metadata": "Il-kamra tirċievi l-pożizzjoni tal-qari tiegħek u tista’ żżommha fl-arkivju. In-nies fil-kamra jistgħu jarawha.",
         "readThroughHere": "Moqri sa hawn:",
         "others_one": "+{{count}} persuna oħra",
         "others_other": "+{{count}} persuni oħra",
@@ -2049,7 +2050,7 @@
         "readThrough": "Inqara sa dan il-messaġġ",
         "readers": "Inqara sa dan il-messaġġ: {{names}}",
         "saveFailed": "Ma setgħetx tiġi ssejvjata din l-għażla fuq dan l-apparat. Il-qsim huwa mitfi hawn, iżda jista’ jerġa’ jibda meta terġa’ tiftaħ l-app. Iċċekkja l-aċċess għall-ħażna.",
-        "sharedChoice": "Din l-għażla tissinkronizza mal-apps l-oħra aġġornati tiegħek fuq dan il-kont. Apps eqdem jistgħu jibqgħu jużaw is-setting lokali tagħhom.",
+        "sharedChoice": "L-issettjar jissinkronizza bejn l-apps aġġornati ta’ dan il-kont. Apps eqdem jistgħu jużaw l-issettjar lokali tagħhom.",
         "syncFailed": "Il-qsim huwa mitfi fuq dan l-apparat. L-għażla tal-kont jew l-aħħar bidla ma setgħetx tiġi kkonfermata. Apparati oħra jistgħu jkunu għadhom jaqsmu."
     }
 }

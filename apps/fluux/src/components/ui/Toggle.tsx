@@ -13,9 +13,10 @@ interface ToggleProps {
   preserveFocusWhileLoading?: boolean
   id?: string
   'aria-label'?: string
+  'aria-describedby'?: string
 }
 
-export function Toggle({ checked, onChange, disabled = false, loading = false, preserveFocusWhileLoading = false, id, 'aria-label': ariaLabel }: ToggleProps) {
+export function Toggle({ checked, onChange, disabled = false, loading = false, preserveFocusWhileLoading = false, id, 'aria-label': ariaLabel, 'aria-describedby': ariaDescribedBy }: ToggleProps) {
   // `loading` implies non-interactive too: never fire onChange mid-operation.
   const inactive = disabled || loading
   return (
@@ -25,6 +26,7 @@ export function Toggle({ checked, onChange, disabled = false, loading = false, p
       id={id}
       aria-checked={checked}
       aria-label={ariaLabel}
+      aria-describedby={ariaDescribedBy}
       disabled={disabled || (loading && !preserveFocusWhileLoading)}
       aria-disabled={inactive || undefined}
       aria-busy={loading || undefined}
