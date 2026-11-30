@@ -2024,10 +2024,11 @@
         "reload": "Ponovno učitaj"
     },
     "readMarkers": {
-        "shareInRoom": "Dijeli moj položaj čitanja u ovoj sobi",
+        "sharingRequirements": "Uvjeti dijeljenja",
+        "shareInRoom": "Dijeli moj položaj čitanja",
         "roomDescription": "Šalji samo u provjerenim, neuvrštenim, neanonimnim sobama samo za članove, s manje od 20 prisutnih sa stalnim identitetima u sobi. Šifrirane poruke su isključene.",
-        "offHidesReaders": "Isključivanje dijeljenja skriva i položaje čitanja drugih u ovoj sobi.",
-        "metadata": "Soba i prisutni mogu vidjeti vašu aktivnost čitanja. Arhiva može zadržati te metapodatke. Isključivanje zaustavlja buduća ažuriranja, ali ne uklanja pohranjene oznake.",
+        "offHidesReaders": "Isključivanje dijeljenja skriva položaje čitanja drugih i zaustavlja ažuriranja, ali ne briše arhivirane položaje.",
+        "metadata": "Soba prima tvoj položaj čitanja i može ga arhivirati. Prisutni u sobi mogu ga vidjeti.",
         "readThroughHere": "Pročitano dovde:",
         "others_one": "+{{count}} druga osoba",
         "others_other": "+{{count}} drugih osoba",
@@ -2039,7 +2040,7 @@
         "readThrough": "Pročitano do ove poruke",
         "readers": "Pročitano do ove poruke: {{names}}",
         "saveFailed": "Odabir nije moguće spremiti na ovom uređaju. Dijeljenje je ovdje isključeno, ali se može nastaviti nakon ponovnog otvaranja aplikacije. Provjerite pristup pohrani.",
-        "sharedChoice": "Ovaj se odabir sinkronizira s drugim ažuriranim aplikacijama na ovom računu. Starije aplikacije možda još koriste svoju lokalnu postavku.",
+        "sharedChoice": "Postavka se sinkronizira među ažuriranim aplikacijama na ovom računu. Starije aplikacije mogu koristiti svoju lokalnu postavku.",
         "syncFailed": "Dijeljenje je isključeno na ovom uređaju. Nije moguće potvrditi odabir računa ili posljednju promjenu. Drugi uređaji možda još dijele."
     }
 }

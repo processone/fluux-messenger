@@ -2028,10 +2028,11 @@
         "reload": "Odśwież"
     },
     "readMarkers": {
-        "shareInRoom": "Udostępniaj moją pozycję odczytu w tym pokoju",
+        "sharingRequirements": "Warunki udostępniania",
+        "shareInRoom": "Udostępniaj moją pozycję odczytu",
         "roomDescription": "Wysyłaj tylko w zweryfikowanych, niewidocznych na liście, nieanonimowych pokojach wyłącznie dla członków, z mniej niż 20 obecnymi o stałych tożsamościach w pokoju. Zaszyfrowane wiadomości są wykluczone.",
-        "offHidesReaders": "Wyłączenie udostępniania ukrywa również pozycje odczytu innych osób w tym pokoju.",
-        "metadata": "Pokój i obecne w nim osoby widzą Twoją aktywność czytania. Archiwum może zachować te metadane. Wyłączenie zatrzymuje przyszłe aktualizacje, ale nie usuwa zapisanych znaczników.",
+        "offHidesReaders": "Wyłączenie udostępniania ukrywa pozycje innych osób i zatrzymuje aktualizacje, ale nie usuwa pozycji z archiwum.",
+        "metadata": "Pokój otrzymuje Twoją pozycję odczytu i może ją zarchiwizować. Osoby w pokoju mogą ją zobaczyć.",
         "readThroughHere": "Przeczytano dotąd:",
         "others_one": "+{{count}} inna osoba",
         "others_other": "+{{count}} innych osób",
@@ -2045,7 +2046,7 @@
         "readThrough": "Przeczytano do tej wiadomości",
         "readers": "Przeczytano do tej wiadomości: {{names}}",
         "saveFailed": "Nie udało się zapisać wyboru na tym urządzeniu. Udostępnianie jest tu wyłączone, ale może wznowić się po ponownym otwarciu aplikacji. Sprawdź dostęp do pamięci.",
-        "sharedChoice": "Ten wybór jest synchronizowany z innymi zaktualizowanymi aplikacjami na tym koncie. Starsze aplikacje mogą nadal używać swojego ustawienia lokalnego.",
+        "sharedChoice": "Ustawienie synchronizuje się między zaktualizowanymi aplikacjami na tym koncie. Starsze aplikacje mogą używać własnego ustawienia lokalnego.",
         "syncFailed": "Udostępnianie jest wyłączone na tym urządzeniu. Nie udało się potwierdzić wyboru konta lub ostatniej zmiany. Inne urządzenia mogą nadal udostępniać."
     }
 }

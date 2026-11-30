@@ -2025,10 +2025,11 @@
         "reload": "Recharger"
     },
     "readMarkers": {
-        "shareInRoom": "Partager ma position de lecture dans ce salon",
+        "sharingRequirements": "Conditions du partage",
+        "shareInRoom": "Partager ma position de lecture",
         "roomDescription": "Envoi uniquement dans les salons vérifiés, non répertoriés, réservés aux membres et non anonymes, avec moins de 20 occupants et des identités stables. Les messages chiffrés sont exclus.",
-        "offHidesReaders": "Désactiver le partage masque aussi les positions de lecture des autres dans ce salon.",
-        "metadata": "Le salon et ses occupants peuvent voir votre activité de lecture. Ses archives peuvent conserver ces métadonnées. Désactiver le partage arrête les nouvelles mises à jour sans effacer les marqueurs enregistrés.",
+        "offHidesReaders": "Désactiver le partage masque les positions des autres et arrête les envois, sans effacer les positions archivées.",
+        "metadata": "Les personnes présentes peuvent voir la position que vous partagez. Le salon peut l’archiver.",
         "readThroughHere": "Lu jusqu’ici :",
         "others_one": "+{{count}} autre",
         "others_other": "+{{count}} autres",
@@ -2038,7 +2039,7 @@
         "readThrough": "Lu jusqu’à ce message",
         "readers": "Lu jusqu’à ce message : {{names}}",
         "saveFailed": "Impossible d’enregistrer ce choix sur cet appareil. Le partage y est désactivé, mais peut reprendre après la réouverture de l’application. Vérifiez l’accès au stockage.",
-        "sharedChoice": "Ce choix est synchronisé avec vos autres applications à jour sur ce compte. Les anciennes applications peuvent encore utiliser leur réglage local.",
+        "sharedChoice": "Réglage synchronisé entre les applications à jour de ce compte. Les anciennes peuvent garder leur réglage local.",
         "syncFailed": "Le partage est désactivé sur cet appareil. Le choix de votre compte ou votre dernière modification n’a pas pu être confirmé. D’autres appareils peuvent encore partager."
     }
 }

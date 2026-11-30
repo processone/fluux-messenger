@@ -2022,10 +2022,11 @@
         "reload": "Lataa uudelleen"
     },
     "readMarkers": {
-        "shareInRoom": "Jaa lukukohtani tässä huoneessa",
+        "sharingRequirements": "Jakamisen ehdot",
+        "shareInRoom": "Jaa lukukohtani",
         "roomDescription": "Lähetä vain vahvistetuissa, listaamattomissa, ei-anonyymeissä, vain jäsenille tarkoitetuissa huoneissa, joissa on alle 20 läsnäolijaa ja pysyvät huonekohtaiset tunnisteet. Salatut viestit jätetään pois.",
-        "offHidesReaders": "Jakamisen poistaminen käytöstä piilottaa myös muiden lukukohdat tässä huoneessa.",
-        "metadata": "Huone ja sen läsnäolijat näkevät lukutoimintasi. Arkisto voi säilyttää nämä metatiedot. Poiskytkentä pysäyttää tulevat päivitykset, mutta ei poista tallennettuja merkkejä.",
+        "offHidesReaders": "Jakamisen poistaminen käytöstä piilottaa muiden lukukohdat ja lopettaa päivitykset, mutta ei poista arkistoituja lukukohtia.",
+        "metadata": "Huone saa lukukohtasi ja voi arkistoida sen. Huoneessa olevat voivat nähdä sen.",
         "readThroughHere": "Luettu tähän asti:",
         "others_one": "+{{count}} muu",
         "others_other": "+{{count}} muuta",
@@ -2035,7 +2036,7 @@
         "readThrough": "Luettu tähän viestiin asti",
         "readers": "Luettu tähän viestiin asti: {{names}}",
         "saveFailed": "Valintaa ei voitu tallentaa tälle laitteelle. Jakaminen on tässä pois käytöstä, mutta voi jatkua sovelluksen uudelleenavaamisen jälkeen. Tarkista tallennustilan käyttöoikeus.",
-        "sharedChoice": "Tämä valinta synkronoidaan tilin muiden päivitettyjen sovellusten kanssa. Vanhemmat sovellukset voivat yhä käyttää paikallista asetustaan.",
+        "sharedChoice": "Asetus synkronoituu tilin päivitettyjen sovellusten välillä. Vanhemmat sovellukset voivat käyttää paikallista asetustaan.",
         "syncFailed": "Jakaminen on tällä laitteella pois käytöstä. Tilin valintaa tai viimeisintä muutosta ei voitu vahvistaa. Muut laitteet saattavat yhä jakaa."
     }
 }

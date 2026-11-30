@@ -2026,10 +2026,11 @@
         "reload": "Reîncarcă"
     },
     "readMarkers": {
-        "shareInRoom": "Partajează poziția mea de citire în această cameră",
+        "sharingRequirements": "Condiții de partajare",
+        "shareInRoom": "Partajează poziția mea de citire",
         "roomDescription": "Trimite numai în camere verificate, nelistate, neanonime și rezervate membrilor, cu mai puțin de 20 de persoane prezente cu identități stabile în cameră. Mesajele criptate sunt excluse.",
-        "offHidesReaders": "Dezactivarea partajării ascunde și pozițiile de citire ale celorlalți din această cameră.",
-        "metadata": "Camera și persoanele prezente pot vedea activitatea ta de citire. Arhiva poate păstra aceste metadate. Dezactivarea oprește actualizările viitoare, dar nu elimină marcajele stocate.",
+        "offHidesReaders": "Dezactivarea partajării ascunde pozițiile celorlalți și oprește actualizările, dar nu șterge pozițiile arhivate.",
+        "metadata": "Camera primește poziția ta de citire și o poate arhiva. Persoanele din cameră o pot vedea.",
         "readThroughHere": "Citit până aici:",
         "others_one": "+{{count}} altă persoană",
         "others_other": "+{{count}} alte persoane",
@@ -2041,7 +2042,7 @@
         "readThrough": "Citit până la acest mesaj",
         "readers": "Citit până la acest mesaj: {{names}}",
         "saveFailed": "Alegerea nu a putut fi salvată pe acest dispozitiv. Partajarea este oprită aici, dar poate reîncepe la redeschiderea aplicației. Verifică accesul la stocare.",
-        "sharedChoice": "Această alegere se sincronizează cu celelalte aplicații actualizate ale contului. Aplicațiile mai vechi pot folosi în continuare setarea lor locală.",
+        "sharedChoice": "Setarea se sincronizează între aplicațiile actualizate ale acestui cont. Aplicațiile mai vechi pot folosi setarea lor locală.",
         "syncFailed": "Partajarea este oprită pe acest dispozitiv. Alegerea contului sau ultima modificare nu a putut fi confirmată. Alte dispozitive pot partaja în continuare."
     }
 }

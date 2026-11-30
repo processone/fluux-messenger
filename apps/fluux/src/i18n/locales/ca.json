@@ -2026,10 +2026,11 @@
         "reload": "Torna a carregar"
     },
     "readMarkers": {
-        "shareInRoom": "Comparteix la meva posició de lectura en aquesta sala",
+        "sharingRequirements": "Condicions per compartir",
+        "shareInRoom": "Comparteix la meva posició de lectura",
         "roomDescription": "Envia només en sales verificades, no llistades, no anònimes i només per a membres, amb menys de 20 ocupants amb identitats estables dins la sala. S'exclouen els missatges xifrats.",
-        "offHidesReaders": "Desactivar la compartició també amaga les posicions de lectura dels altres en aquesta sala.",
-        "metadata": "La sala i els seus ocupants poden veure la teva activitat de lectura. L'arxiu pot conservar aquestes metadades. Desactivar-ho atura les actualitzacions futures, però no elimina els marcadors desats.",
+        "offHidesReaders": "Si desactives la compartició, s’amaguen les posicions dels altres i s’aturen les actualitzacions, però no s’esborren les posicions arxivades.",
+        "metadata": "La sala rep la teva posició de lectura i la pot arxivar. Les persones presents la poden veure.",
         "readThroughHere": "Llegit fins aquí:",
         "others_one": "+{{count}} altra persona",
         "others_other": "+{{count}} altres persones",
@@ -2039,7 +2040,7 @@
         "readThrough": "Llegit fins a aquest missatge",
         "readers": "Llegit fins a aquest missatge: {{names}}",
         "saveFailed": "No s’ha pogut desar aquesta elecció en aquest dispositiu. Aquí no es comparteix, però es podria reprendre en tornar a obrir l’aplicació. Comprova l’accés a l’emmagatzematge.",
-        "sharedChoice": "Aquesta elecció se sincronitza amb les altres aplicacions actualitzades d’aquest compte. Les aplicacions antigues poden continuar fent servir el seu ajust local.",
+        "sharedChoice": "L’ajust se sincronitza entre les aplicacions actualitzades d’aquest compte. Les més antigues poden fer servir el seu ajust local.",
         "syncFailed": "Aquí no es comparteix. No s’ha pogut confirmar l’elecció del compte o l’últim canvi. Altres dispositius podrien continuar compartint."
     }
 }

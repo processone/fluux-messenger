@@ -2022,10 +2022,11 @@
         "reload": "Läs in igen"
     },
     "readMarkers": {
-        "shareInRoom": "Dela min läsposition i det här rummet",
+        "sharingRequirements": "Villkor för delning",
+        "shareInRoom": "Dela min läsposition",
         "roomDescription": "Skicka endast i verifierade, olistade, icke-anonyma rum enbart för medlemmar, med färre än 20 närvarande med stabila rumsidentiteter. Krypterade meddelanden är undantagna.",
-        "offHidesReaders": "När delning stängs av döljs också andras läspositioner i det här rummet.",
-        "metadata": "Rummet och de närvarande kan se din läsaktivitet. Arkivet kan behålla dessa metadata. Avstängning stoppar framtida uppdateringar men tar inte bort sparade markörer.",
+        "offHidesReaders": "Att stänga av delning döljer andras läspositioner och stoppar nya uppdateringar, men raderar inte arkiverade positioner.",
+        "metadata": "Rummet tar emot din läsposition och kan arkivera den. Personer i rummet kan se den.",
         "readThroughHere": "Läst hit:",
         "others_one": "+{{count}} annan",
         "others_other": "+{{count}} andra",
@@ -2035,7 +2036,7 @@
         "readThrough": "Läst till och med detta meddelande",
         "readers": "Läst till och med detta meddelande: {{names}}",
         "saveFailed": "Valet kunde inte sparas på enheten. Delning är av här, men kan återupptas när appen öppnas igen. Kontrollera åtkomsten till lagringen.",
-        "sharedChoice": "Det här valet synkroniseras med dina andra uppdaterade appar för kontot. Äldre appar kan fortfarande använda sin lokala inställning.",
+        "sharedChoice": "Inställningen synkas mellan uppdaterade appar på det här kontot. Äldre appar kan använda sin lokala inställning.",
         "syncFailed": "Delning är av på den här enheten. Kontots val eller den senaste ändringen kunde inte bekräftas. Andra enheter kan fortfarande dela."
     }
 }

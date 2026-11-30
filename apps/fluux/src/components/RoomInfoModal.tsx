@@ -31,7 +31,8 @@ export function RoomInfoModal({ room, peerReadMarkers, onClose }: RoomInfoModalP
       // Land focus on the panel; Tab reaches the room-sharing switch and topic links.
       initialFocus="panel"
     >
-      <div className="p-4 flex flex-col gap-4 flex-1 min-h-0 overflow-y-auto">
+      {/* Reserve the custom scrollbar even when content fits; WebKit can otherwise narrow the scrollport on expansion. */}
+      <div data-testid="room-info-scroll-body" className="p-4 flex flex-col gap-4 flex-1 min-h-0 overflow-y-scroll overscroll-auto">
         {/* Identity — centered hero (the name is the modal title above) */}
         <div className="flex flex-col items-center gap-2 text-center">
           <RoomAvatar identifier={room.jid} name={room.name} avatarUrl={room.avatar} size="xl" />

@@ -2026,10 +2026,11 @@
         "reload": "Įkelti iš naujo"
     },
     "readMarkers": {
-        "shareInRoom": "Bendrinti mano skaitymo poziciją šiame kambaryje",
+        "sharingRequirements": "Bendrinimo sąlygos",
+        "shareInRoom": "Bendrinti mano skaitymo poziciją",
         "roomDescription": "Siųsti tik patikrintuose, neskelbiamuose, neanoniminiuose kambariuose tik nariams, kuriuose yra mažiau nei 20 dalyvių su pastoviomis kambario tapatybėmis. Užšifruoti pranešimai neįtraukiami.",
-        "offHidesReaders": "Išjungus bendrinimą, taip pat paslepiamos kitų dalyvių skaitymo pozicijos šiame kambaryje.",
-        "metadata": "Kambarys ir jo dalyviai mato jūsų skaitymo veiklą. Archyvas gali saugoti šiuos metaduomenis. Išjungimas sustabdo būsimus atnaujinimus, bet nepašalina išsaugotų žymų.",
+        "offHidesReaders": "Išjungus bendrinimą, kitų pozicijos paslepiamos ir naujinimai sustabdomi, tačiau archyvuotos pozicijos neištrinamos.",
+        "metadata": "Kambarys gauna jūsų skaitymo poziciją ir gali ją archyvuoti. Kambaryje esantys žmonės gali ją matyti.",
         "readThroughHere": "Perskaityta iki čia:",
         "others_one": "+{{count}} kitas",
         "others_other": "+{{count}} kitų",
@@ -2043,7 +2044,7 @@
         "readThrough": "Perskaityta iki šio pranešimo",
         "readers": "Perskaityta iki šio pranešimo: {{names}}",
         "saveFailed": "Nepavyko išsaugoti pasirinkimo šiame įrenginyje. Bendrinimas čia išjungtas, bet gali būti tęsiamas vėl atidarius programėlę. Patikrinkite prieigą prie saugyklos.",
-        "sharedChoice": "Šis pasirinkimas sinchronizuojamas su kitomis atnaujintomis šios paskyros programėlėmis. Senesnės programėlės vis dar gali naudoti vietinį nustatymą.",
+        "sharedChoice": "Nustatymas sinchronizuojamas tarp atnaujintų šios paskyros programėlių. Senesnės programėlės gali naudoti savo vietinį nustatymą.",
         "syncFailed": "Bendrinimas šiame įrenginyje išjungtas. Nepavyko patvirtinti paskyros pasirinkimo arba paskutinio pakeitimo. Kiti įrenginiai vis dar gali bendrinti."
     }
 }

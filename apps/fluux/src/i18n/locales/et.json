@@ -2024,10 +2024,11 @@
         "reload": "Laadi uuesti"
     },
     "readMarkers": {
-        "shareInRoom": "Jaga minu lugemisjärge selles toas",
+        "sharingRequirements": "Jagamise tingimused",
+        "shareInRoom": "Jaga minu lugemisjärge",
         "roomDescription": "Saada ainult kontrollitud, loendis mitteolevates, mitteanonüümsetes liikmetele mõeldud tubades, kus on alla 20 kohalolija püsivate toaidentiteetidega. Krüptitud sõnumid on välistatud.",
-        "offHidesReaders": "Jagamise väljalülitamine peidab ka teiste lugemisjärje selles toas.",
-        "metadata": "Tuba ja kohalolijad näevad sinu lugemistegevust. Arhiiv võib neid metaandmeid säilitada. Väljalülitamine peatab uued uuendused, kuid ei eemalda salvestatud märgiseid.",
+        "offHidesReaders": "Jagamise väljalülitamine peidab teiste lugemisjärje ja peatab uuendused, kuid ei kustuta arhiivitud andmeid.",
+        "metadata": "Tuba saab sinu lugemisjärje ja võib selle arhiivida. Toas viibijad saavad seda näha.",
         "readThroughHere": "Siiani loetud:",
         "others_one": "+{{count}} teine",
         "others_other": "+{{count}} teist",
@@ -2037,7 +2038,7 @@
         "readThrough": "Loetud selle sõnumini",
         "readers": "Loetud selle sõnumini: {{names}}",
         "saveFailed": "Valikut ei saanud sellesse seadmesse salvestada. Jagamine on siin väljas, kuid võib pärast rakenduse taasavamist jätkuda. Kontrolli juurdepääsu salvestusruumile.",
-        "sharedChoice": "See valik sünkroonitakse selle konto teiste uuendatud rakendustega. Vanemad rakendused võivad endiselt kasutada oma kohalikku seadistust.",
+        "sharedChoice": "Seadistus sünkroonitakse selle konto uuendatud rakenduste vahel. Vanemad rakendused võivad kasutada oma kohalikku seadistust.",
         "syncFailed": "Jagamine on selles seadmes väljas. Konto valikut või viimast muudatust ei saanud kinnitada. Teised seadmed võivad endiselt jagada."
     }
 }

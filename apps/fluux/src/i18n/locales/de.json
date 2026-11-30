@@ -2024,10 +2024,11 @@
         "reload": "Neu laden"
     },
     "readMarkers": {
-        "shareInRoom": "Meine Leseposition in diesem Raum teilen",
+        "sharingRequirements": "Voraussetzungen fürs Teilen",
+        "shareInRoom": "Meine Leseposition teilen",
         "roomDescription": "Nur in verifizierten, nicht aufgelisteten, nicht anonymen Räumen nur für Mitglieder mit weniger als 20 Anwesenden und stabilen Raumidentitäten senden. Verschlüsselte Nachrichten sind ausgeschlossen.",
-        "offHidesReaders": "Wenn du das Teilen ausschaltest, werden auch die Lesepositionen anderer in diesem Raum ausgeblendet.",
-        "metadata": "Der Raum und seine Anwesenden können deine Leseaktivität sehen. Das Archiv kann diese Metadaten speichern. Ausschalten stoppt künftige Aktualisierungen, entfernt aber keine gespeicherten Markierungen.",
+        "offHidesReaders": "Wenn du das Teilen ausschaltest, werden andere Lesepositionen ausgeblendet und keine neuen mehr gesendet. Archivierte Positionen bleiben erhalten.",
+        "metadata": "Der Raum erhält deine Leseposition und kann sie archivieren. Personen im Raum können sie sehen.",
         "readThroughHere": "Bis hier gelesen:",
         "others_one": "+{{count}} weitere Person",
         "others_other": "+{{count}} weitere Personen",
@@ -2037,7 +2038,7 @@
         "readThrough": "Bis zu dieser Nachricht gelesen",
         "readers": "Bis zu dieser Nachricht gelesen: {{names}}",
         "saveFailed": "Diese Auswahl konnte auf diesem Gerät nicht gespeichert werden. Die Freigabe ist hier aus, kann nach erneutem Öffnen der App aber wieder aktiv sein. Prüfen Sie den Speicherzugriff.",
-        "sharedChoice": "Diese Auswahl wird mit Ihren anderen aktuellen Apps für dieses Konto synchronisiert. Ältere Apps verwenden möglicherweise weiterhin ihre lokale Einstellung.",
+        "sharedChoice": "Die Einstellung wird zwischen aktuellen Apps dieses Kontos synchronisiert. Ältere Apps können ihre lokale Einstellung nutzen.",
         "syncFailed": "Die Freigabe ist auf diesem Gerät aus. Die Kontoeinstellung oder die letzte Änderung konnte nicht bestätigt werden. Andere Geräte geben möglicherweise weiterhin Daten frei."
     }
 }

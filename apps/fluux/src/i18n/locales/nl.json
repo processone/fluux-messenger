@@ -2022,10 +2022,11 @@
         "reload": "Opnieuw laden"
     },
     "readMarkers": {
-        "shareInRoom": "Mijn leespositie in deze kamer delen",
+        "sharingRequirements": "Voorwaarden voor delen",
+        "shareInRoom": "Mijn leespositie delen",
         "roomDescription": "Alleen verzenden in geverifieerde, niet-vermelde, niet-anonieme kamers uitsluitend voor leden, met minder dan 20 aanwezigen met vaste kameridentiteiten. Versleutelde berichten zijn uitgesloten.",
-        "offHidesReaders": "Als je delen uitschakelt, worden ook de leesposities van anderen in deze kamer verborgen.",
-        "metadata": "De kamer en de aanwezigen kunnen je leesactiviteit zien. Het archief kan deze metadata bewaren. Uitschakelen stopt toekomstige updates, maar verwijdert opgeslagen markeringen niet.",
+        "offHidesReaders": "Delen uitschakelen verbergt de leesposities van anderen en stopt nieuwe updates, maar wist geen gearchiveerde posities.",
+        "metadata": "De kamer ontvangt je leespositie en kan die archiveren. Mensen in de kamer kunnen die zien.",
         "readThroughHere": "Gelezen tot hier:",
         "others_one": "+{{count}} andere",
         "others_other": "+{{count}} anderen",
@@ -2035,7 +2036,7 @@
         "readThrough": "Gelezen tot en met dit bericht",
         "readers": "Gelezen tot en met dit bericht: {{names}}",
         "saveFailed": "Deze keuze kon niet op dit apparaat worden opgeslagen. Delen staat hier uit, maar kan na het opnieuw openen van de app hervatten. Controleer de toegang tot de opslag.",
-        "sharedChoice": "Deze keuze wordt gesynchroniseerd met je andere bijgewerkte apps voor dit account. Oudere apps kunnen hun lokale instelling blijven gebruiken.",
+        "sharedChoice": "De instelling wordt gesynchroniseerd tussen bijgewerkte apps van dit account. Oudere apps kunnen hun lokale instelling gebruiken.",
         "syncFailed": "Delen staat op dit apparaat uit. Je accountkeuze of laatste wijziging kon niet worden bevestigd. Andere apparaten kunnen nog delen."
     }
 }

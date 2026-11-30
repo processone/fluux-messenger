@@ -6,8 +6,10 @@ receipts and not proof that someone understood a message.
 
 ## Privacy and controls
 
-Sharing starts off. Enable **Share my read position in this room** in the room's
-details. This is the only consent needed for sharing and showing room positions.
+Sharing starts off. Enable **Share my read position** in the room's
+details. Privacy, Off and account-sync help stay visible; **Sharing requirements**
+opens the room and message eligibility rules without changing sharing.
+This is the only consent needed for sharing and showing room positions.
 Each room choice is saved privately on the account's server and follows the
 account's updated clients. Enabling one room never enables another. There is no
 room read-position control in Privacy. Notifications, bookmark names and autojoin
