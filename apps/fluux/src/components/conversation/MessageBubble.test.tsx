@@ -159,6 +159,34 @@ describe('MessageBubble', () => {
   })
 
   describe('Touch actions', () => {
+    // Issue #61 preserves retraction eligibility across every Reply surface.
+    it.each(['chat', 'groupchat'] as const)('closes an open %s touch sheet when its target retracts', type => {
+      vi.useFakeTimers()
+      try {
+        const props = createDefaultProps({ message: createTestMessage({ type }) })
+        const view = render(<MessageBubble {...props} />)
+        fireEvent.touchStart(screen.getByText('Hello, world!').closest('[data-msg-chrome]')!)
+        act(() => vi.advanceTimersByTime(500))
+        expect(screen.getByRole('dialog', { name: 'chat.moreOptions' })).toBeInTheDocument()
+        view.rerender(<MessageBubble {...props} message={{ ...props.message, isRetracted: true, body: '' }} />)
+        expect(screen.queryByRole('dialog', { name: 'chat.moreOptions' })).not.toBeInTheDocument()
+        expect(props.onReply).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('updates Reply eligibility on every surface when the composer is occupied', () => {
+      const props = createDefaultProps()
+      const view = render(<MessageBubble {...props} />)
+      expect(screen.getByRole('button', { name: 'chat.reply' })).toBeInTheDocument()
+      view.rerender(<MessageBubble {...props} replyDisabled />)
+      expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+      fireEvent.contextMenu(screen.getByText('Hello, world!'))
+      expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+      expect(props.onReply).not.toHaveBeenCalled()
+    })
+
     it.each([
       { isOutgoing: false, showAvatar: true },
       { isOutgoing: true, showAvatar: true },
@@ -626,9 +654,8 @@ describe('MessageBubble', () => {
       })
       render(<MessageBubble {...props} />)
 
-      // The reaction picker would need to be opened first
-      // This test verifies the callback is wired up correctly
-      expect(onReaction).not.toHaveBeenCalled()
+      fireEvent.click(screen.getAllByLabelText('chat.reactWith')[0])
+      expect(onReaction).toHaveBeenCalledExactlyOnceWith('👍')
     })
   })
 
@@ -638,11 +665,10 @@ describe('MessageBubble', () => {
         message: createTestMessage({ isOutgoing: false }),
         canModerate: true,
       })
-      const { container } = render(<MessageBubble {...props} />)
-
-      // The toolbar should be present (not hidden by retracted check)
-      // canDelete is true because canModerate is true
-      expect(container.querySelector('[data-message-id="msg-1"]')).toBeInTheDocument()
+      render(<MessageBubble {...props} />)
+      fireEvent.contextMenu(screen.getByText('Hello, world!'))
+      const menu = screen.getByRole('menu', { name: 'chat.moreOptions' })
+      expect(within(menu).getByRole('button', { name: 'chat.deleteMessage' })).toBeInTheDocument()
     })
 
     it('does not show delete button for non-outgoing messages without canModerate', () => {
@@ -650,10 +676,11 @@ describe('MessageBubble', () => {
         message: createTestMessage({ isOutgoing: false }),
         canModerate: false,
       })
-      const { container } = render(<MessageBubble {...props} />)
-
-      // canDelete should be false (not outgoing and canModerate is false)
-      expect(container.querySelector('[data-message-id="msg-1"]')).toBeInTheDocument()
+      render(<MessageBubble {...props} />)
+      fireEvent.contextMenu(screen.getByText('Hello, world!'))
+      const menu = screen.getByRole('menu', { name: 'chat.moreOptions' })
+      expect(within(menu).getByRole('button', { name: 'chat.copyMessage' })).toBeInTheDocument()
+      expect(within(menu).queryByRole('button', { name: 'chat.deleteMessage' })).not.toBeInTheDocument()
     })
   })
 

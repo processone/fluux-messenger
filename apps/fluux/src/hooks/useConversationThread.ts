@@ -70,8 +70,20 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   const { processMessageForLinkPreview } = useLinkPreview()
   const { resolvedMode } = useMode()
 
-  const [replyingTo, setReplyingTo] = useState<M | null>(null)
-  const [editingMessage, setEditingMessage] = useState<M | null>(null)
+  const [replyingTo, updateReplyingTo] = useState<M | null>(null)
+  const [editingMessage, updateEditingMessage] = useState<M | null>(null)
+  const editingRef = useRef(editingMessage)
+  editingRef.current = editingMessage
+  // Keep the edit buffer intact until its existing Save or Cancel action finishes it.
+  const setReplyingTo = useCallback((message: M | null) => {
+    if (message && (editingRef.current || message.isRetracted)) return
+    updateReplyingTo(message)
+  }, [])
+  const setEditingMessage = useCallback((message: M | null) => {
+    editingRef.current = message
+    if (message) updateReplyingTo(null)
+    updateEditingMessage(message)
+  }, [])
   // Staged file ready to send with the next message
   const { pendingAttachment, stage: stageAttachment, clear: clearPendingAttachment, choosePhoto } = usePendingAttachment(maxFileSize)
   const [lastSentMessageId, setLastSentMessageId] = useState<string | null>(null)
@@ -262,6 +274,7 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
       listHandleRef,
       onLiveEdgeMeasured: reportLiveEdge,
       onEdit: setEditingMessage,
+      replyDisabled: !!editingMessage,
       lastOutgoingMessageId,
       activeReactionPickerMessageId,
       onReactionPickerChange: handleReactionPickerChange,

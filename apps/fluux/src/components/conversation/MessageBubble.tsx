@@ -75,6 +75,7 @@ export interface MessageBubbleProps {
   showToolbarForSelection?: boolean
   hideToolbar?: boolean
   isLastOutgoing: boolean
+  replyDisabled?: boolean
   /**
    * Whether this row is the LAST in its avatar-group (the next message starts a
    * new group, or this is the last message). Combined with `showAvatar` (group
@@ -274,6 +275,7 @@ function arePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): bool
   if (prev.showToolbarForSelection !== next.showToolbarForSelection) return false
   if (prev.hideToolbar !== next.hideToolbar) return false
   if (prev.isLastOutgoing !== next.isLastOutgoing) return false
+  if (prev.replyDisabled !== next.replyDisabled) return false
   if (prev.isGroupEnd !== next.isGroupEnd) return false
   if (prev.isHovered !== next.isHovered) return false
   if ((prev.onReaction === undefined) !== (next.onReaction === undefined)) return false
@@ -348,6 +350,7 @@ export const MessageBubble = memo(function MessageBubble({
   showToolbarForSelection,
   hideToolbar,
   isLastOutgoing,
+  replyDisabled,
   isGroupEnd = true,
   isDarkMode,
   isHovered,
@@ -569,7 +572,8 @@ export const MessageBubble = memo(function MessageBubble({
     onMediaLoad?.()
   }
 
-  const { canReply, canEdit, canDelete } = actions
+  const { canEdit, canDelete } = actions
+  const canReply = actions.canReply && !replyDisabled && !readOnlyActions && !message.isRetracted
   const messageLink = roomMessageLinkFor(message, supportsMAM)
   const { isSaved, onToggleSaved, onRemoveSaved } = useSavedMessageAction(message)
   const hasSavedMarker = isSaved && !message.isRetracted
@@ -623,6 +627,12 @@ export const MessageBubble = memo(function MessageBubble({
   useEffect(() => {
     if (!hasViewableReactions) setReactorEmoji(null)
   }, [hasViewableReactions])
+  useEffect(() => {
+    if (message.isRetracted) {
+      longPressFired.current = false
+      setShowActionSheet(false)
+    }
+  }, [message.isRetracted])
   const hasMessageActions = !message.isRetracted && (actions.canReact || canReply || canEdit || canDelete || canCopyBody || !!saveableAttachment || hasViewableReactions || !!messageLink || !!onForward || !!onToggleSaved)
 
   // Long-press (touch) → open the action menu; scrolling (touchmove) or lifting
@@ -1082,7 +1092,7 @@ export const MessageBubble = memo(function MessageBubble({
 
       {/* Touch action menu — opened by a long press.
           Mounted only while open so the list never carries one menu per row. */}
-      {showActionSheet && (
+      {showActionSheet && !message.isRetracted && (
         <MessageActionSheet
           open
           anchor={actionAnchor}

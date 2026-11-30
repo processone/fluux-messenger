@@ -30,9 +30,9 @@ type ReplyDemo = Window & {
 for (const kind of ['chat', 'room'] as const) {
   for (const outgoing of [false, true]) {
     for (const arrival of [false, true]) {
-      const modes = !outgoing && !arrival ? kind === 'chat' ? ['plain', 'history', 'encrypted'] : ['plain', 'history'] : ['plain']
+      const modes = !outgoing && !arrival ? kind === 'chat' ? ['plain', 'history', 'encrypted', 'cancel', 'history-cancel'] : ['plain', 'history', 'cancel', 'history-cancel'] : ['plain']
       for (const mode of modes) {
-        test(`${kind} ${mode === 'history' ? 'historical' : 'newest'} ${outgoing ? 'own' : 'incoming'} reply stays linked, arrival=${arrival}, source=${mode}`, async ({ page }, info) => {
+        test(`${kind} ${mode.startsWith('history') ? 'historical' : 'newest'} ${outgoing ? 'own' : 'incoming'} ${mode.includes('cancel') ? 'Cancel sends retained draft without a target' : 'reply stays linked'}, arrival=${arrival}, source=${mode}`, async ({ page }, info) => {
           await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
           await bootDemo(page, '/demo.html?tutorial=false')
           const jid = kind === 'chat' ? 'emma@fluux.chat' : 'team@conference.fluux.chat'
@@ -64,20 +64,20 @@ for (const kind of ['chat', 'room'] as const) {
             const message = {
               id, stanzaId: kind === 'room' ? 'reply-target-room-server' : undefined,
               originId: undefined, from: targetFrom, body: originalBody,
-              timestamp: new Date(mode === 'history' ? '2024-01-15T14:30:00Z' : Date.now() + 1000), isOutgoing: outgoing,
+              timestamp: new Date(mode.startsWith('history') ? '2024-01-15T14:30:00Z' : Date.now() + 1000), isOutgoing: outgoing,
               ...(mode === 'encrypted' && { securityContext: { protocolId: 'openpgp', trust: 'verified' as const } }),
             }
             if (kind === 'chat') client.emitSDK('chat:message', {
-              message: { ...message, type: 'chat', conversationId: jid }, isLiveArrival: mode !== 'history',
+              message: { ...message, type: 'chat', conversationId: jid }, isLiveArrival: !mode.startsWith('history'),
             })
             else client.emitSDK('room:message', {
               roomJid: jid, message: { ...message, type: 'groupchat', roomJid: jid,
                 nick: outgoing ? 'Mickael' : 'Adrien', occupantId: outgoing ? 'mickael' : 'adrien' },
-              isLiveArrival: mode !== 'history', incrementUnread: false,
+              isLiveArrival: !mode.startsWith('history'), incrementUnread: false,
             })
             location.hash = `#/${kind === 'chat' ? 'messages' : 'rooms'}/${encodeURIComponent(jid)}`
           }, { kind, jid, id, originalBody, outgoing, targetFrom, mode })
-  
+
           const row = page.locator(`[data-message-id="${id}"][data-message-body]`)
           await row.getByText(originalBody, { exact: true }).scrollIntoViewIfNeeded()
           await expect(row.getByText(originalBody, { exact: true })).toBeVisible()
@@ -95,7 +95,22 @@ for (const kind of ['chat', 'room'] as const) {
           await expect(preview).toHaveCount(0)
           if (kind === 'chat') await expect(editor).toHaveValue('I will review it today.')
           else await expect(editor).toHaveText('I will review it today.')
-  
+          if (mode.includes('cancel')) {
+            await editor.press('Enter')
+            await expect.poll(() => page.evaluate(() => (window as unknown as ReplyDemo).__replyWire.length)).toBe(1)
+            const cancelled = await page.evaluate(() => (window as unknown as ReplyDemo).__replyWire[0])
+            expect(cancelled.audience).toBe(jid)
+            expect(cancelled.body).toBe('I will review it today.')
+            expect(cancelled.target).toBeUndefined()
+            expect(cancelled.fallback).toBeUndefined()
+            if (process.env.FLUUX_REPLY_PROOF) {
+              const folder = process.env.FLUUX_REPLY_PROOF
+              mkdirSync(folder, { recursive: true })
+              writeFileSync(join(folder, `${info.project.name}-${kind}-${mode}-${info.repeatEachIndex}.json`), JSON.stringify(cancelled, null, 2))
+            }
+            return
+          }
+
           await row.getByText(originalBody, { exact: true }).click({ button: 'right' })
           const replyAction = page.getByRole('menu', { name: 'More options' }).getByRole('button', { name: 'Reply', exact: true })
           await replyAction.focus()

@@ -431,7 +431,9 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
   return {
     mockComposerCallbacks,
     MockMessageComposer: function MockMessageComposer(
-      { placeholder, onSend, editingMessage, pendingAttachment, onRemovePendingAttachment, onEncryptionClick, onComposingChange }: {
+      { placeholder, onSend, editingMessage, pendingAttachment, onRemovePendingAttachment, onEncryptionClick, onComposingChange, onCancelEdit, replyingTo }: {
+        onCancelEdit?: () => void
+        replyingTo?: { body: string } | null
         onEncryptionClick?: () => void
         onComposingChange?: (active: boolean) => void
         placeholder: string
@@ -441,7 +443,7 @@ const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {
         onRemovePendingAttachment?: () => void
       },
     ) {
-      mockComposerCallbacks({ onEncryptionClick, onComposingChange })
+      mockComposerCallbacks({ onEncryptionClick, onComposingChange, onCancelEdit, replyingTo })
       return React.createElement('div', { 'data-testid': 'message-composer', 'data-edit-id': editingMessage?.id, 'data-edit-row-id': editingMessage?.rowId },
         pendingAttachment && React.createElement('div', { 'data-testid': 'pending-attachment' },
           pendingAttachment.file.name,
@@ -867,8 +869,8 @@ describe('ChatView', () => {
     const secondRow = screen.getByText('second twin').closest('[data-message-id]') as HTMLElement
     expect(within(firstRow).queryByTestId('icon-edit')).toBeNull()
     expect(within(secondRow).getByTestId('icon-edit')).toBeInTheDocument()
-    expect(within(firstRow).getByTestId('icon-reply')).toBeInTheDocument()
-    expect(within(secondRow).getByTestId('icon-reply')).toBeInTheDocument()
+    expect(within(firstRow).queryByTestId('icon-reply')).toBeNull()
+    expect(within(secondRow).queryByTestId('icon-reply')).toBeNull()
     expect(firstRow.querySelector('[data-message-toolbar]')).toHaveClass('opacity-0')
     expect(secondRow.querySelector('[data-message-toolbar]')).toHaveClass('opacity-100')
     fireEvent.mouseEnter(firstRow)
@@ -880,6 +882,10 @@ describe('ChatView', () => {
     fireEvent.click(within(firstRow).getByTestId('icon-emoji').closest('button')!)
     expect(firstRow.querySelector('[data-message-toolbar]')).toHaveClass('opacity-100')
     expect(secondRow.querySelector('[data-message-toolbar]')).toHaveClass('opacity-0')
+    act(() => mockComposerCallbacks.mock.calls.at(-1)![0].onCancelEdit())
+    fireEvent.click(within(secondRow).getByTestId('icon-reply').closest('button')!)
+    expect(mockComposerCallbacks.mock.calls.at(-1)![0].replyingTo.body).toBe('second twin')
+    expect(screen.getByTestId('message-composer')).not.toHaveAttribute('data-edit-id')
   })
 
   describe('Snapshots', () => {
