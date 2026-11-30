@@ -16,7 +16,6 @@ const props = {
   onReply: vi.fn(),
   onEdit: vi.fn(),
   lastOutgoingMessageId: null,
-  lastMessageId: null,
   typingUsers: [],
   activeReactionPickerMessageId: null,
   onReactionPickerChange: vi.fn(),

@@ -82,6 +82,7 @@ const SUITES = [
   { name: 'message-hover', testMatch: 'message-hover.ts' },
   { name: 'message-interaction-typing', testMatch: 'message-interaction-typing.ts' },
   { name: 'reply-quote', testMatch: 'reply-quote.ts' },
+  { name: 'reply-any-message', testMatch: 'reply-any-message.ts' },
   { name: 'message-code-wrap', testMatch: 'message-code-wrap.ts' },
   { name: 'code-fullscreen', testMatch: 'code-fullscreen.ts' },
   { name: 'composer', testMatch: ['composer-geometry.ts', 'composer-transition.ts'] },
@@ -131,6 +132,7 @@ const ENGINES = [
 ] as const
 
 const excludeChromiumScrollReading = process.env.FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING === '1'
+const excludeWebkitScrollReading = process.env.FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING === '1'
 
 export default defineConfig({
   testDir: '.',
@@ -222,7 +224,10 @@ export default defineConfig({
       testMatch: 'webkit-gpu-termination.ts',
       use: { ...devices['Desktop Safari'], ...WEBKIT_TRACE },
     },
-  ].filter(project => !excludeChromiumScrollReading || project.name !== 'scroll-reading-chromium'),
+  ].filter(project =>
+    (!excludeChromiumScrollReading || project.name !== 'scroll-reading-chromium') &&
+    (!excludeWebkitScrollReading || project.name !== 'scroll-reading-webkit')
+  ),
 
   webServer: {
     // Playwright spawns the server from the config's directory; the npm scripts live at the root.

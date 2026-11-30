@@ -420,13 +420,13 @@ describe.each(KINDS)('conversation thread: $name view', (kind) => {
       expect(composerProps().editingMessage).toMatchObject({ id: 'm2' })
     })
 
-    it('drops a staged reply, edit and attachment when another conversation opens', () => {
+    // Issue #61 keeps Reply and Edit exclusive; navigation must still clear either staged mode.
+    it.each(['reply', 'edit'] as const)('drops a staged %s and attachment when another conversation opens', mode => {
       const { rerender } = kind.mount()
-      fireEvent.click(toolButton(rowOf('m1'), 'reply'))
-      fireEvent.click(toolButton(rowOf('m2'), 'pencil'))
+      fireEvent.click(toolButton(rowOf(mode === 'reply' ? 'm1' : 'm2'), mode === 'reply' ? 'reply' : 'pencil'))
       fireEvent.drop(root(), { dataTransfer: { files: [droppedFile()], types: ['Files'] } })
-      expect(composerProps().replyingTo).toBeTruthy()
-      expect(composerProps().editingMessage).toBeTruthy()
+      expect(!!composerProps().replyingTo).toBe(mode === 'reply')
+      expect(!!composerProps().editingMessage).toBe(mode === 'edit')
       expect(composerProps().pendingAttachment).toBeTruthy()
 
       const view = () => (kind.name === 'chat' ? <ChatView /> : <RoomView />)

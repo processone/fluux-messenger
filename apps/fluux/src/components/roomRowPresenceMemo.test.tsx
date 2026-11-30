@@ -88,7 +88,6 @@ const ROOM_PROPS = {
   onReply: vi.fn(),
   onEdit: vi.fn(),
   lastOutgoingMessageId: null,
-  lastMessageId: 'c1',
   typingUsers: [] as string[],
   isComposing: false,
   activeReactionPickerMessageId: null,

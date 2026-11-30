@@ -380,7 +380,7 @@ jobs:
       fail-fast: false
       matrix:
         # Equal test counts alone can put nearly all of the slow reading suite on one runner.
-        # Four WebKit shards keep its slower journeys within the 30-minute job budget.
+        # Both engines isolate reading cases so unrelated additions cannot overload that shard.
         # Every shard is a blocking check.
         include:
           - { browser: chromium, group: chromium-scroll-reading, shard: 1, shards: 2 }
@@ -389,10 +389,12 @@ jobs:
           - { browser: chromium, group: chromium-rest, shard: 2, shards: 4 }
           - { browser: chromium, group: chromium-rest, shard: 3, shards: 4 }
           - { browser: chromium, group: chromium-rest, shard: 4, shards: 4 }
-          - { browser: webkit, shard: 1, shards: 4 }
-          - { browser: webkit, shard: 2, shards: 4 }
-          - { browser: webkit, shard: 3, shards: 4 }
-          - { browser: webkit, shard: 4, shards: 4 }
+          - { browser: webkit, group: webkit-scroll-reading, shard: 1, shards: 2 }
+          - { browser: webkit, group: webkit-scroll-reading, shard: 2, shards: 2 }
+          - { browser: webkit, group: webkit-rest, shard: 1, shards: 4 }
+          - { browser: webkit, group: webkit-rest, shard: 2, shards: 4 }
+          - { browser: webkit, group: webkit-rest, shard: 3, shards: 4 }
+          - { browser: webkit, group: webkit-rest, shard: 4, shards: 4 }
 
     steps:
       - name: Checkout
@@ -489,8 +491,9 @@ jobs:
       # --shard divides each selected group test by test (fullyParallel in the config).
       - name: Run browser invariants (${{ matrix.group || matrix.browser }} ${{ matrix.shard }}/${{ matrix.shards }})
         env:
-          PLAYWRIGHT_PROJECT: ${{ matrix.group == 'chromium-scroll-reading' && 'scroll-reading-chromium' || format('*-{0}', matrix.browser) }}
+          PLAYWRIGHT_PROJECT: ${{ endsWith(matrix.group, '-scroll-reading') && format('scroll-reading-{0}', matrix.browser) || format('*-{0}', matrix.browser) }}
           FLUUX_E2E_EXCLUDE_CHROMIUM_SCROLL_READING: ${{ matrix.group == 'chromium-rest' && '1' || '' }}
+          FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING: ${{ matrix.group == 'webkit-rest' && '1' || '' }}
         run: npm run test:e2e -- --project="$PLAYWRIGHT_PROJECT" --shard=${{ matrix.shard }}/${{ matrix.shards }}
 
       - name: Upload Playwright report on failure
