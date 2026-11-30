@@ -209,6 +209,8 @@ npm run test:run -w @fluux/sdk -- --maxWorkers=1
   position through typing indicators, composer resizing, reactions, and media growth.
 - `scroll-message-surface`: continuous grouped-message backgrounds around link
   previews across viewport sizes, themes, and text sizes.
+- `scroll-header-edge`: opaque first-row coverage below the intact coloured divider,
+  with calibrated one-pixel controls across display scales, text sizes, and list modes.
 
 The reading and live-edge suites share their setup, geometry helpers, and after-test
 scroll diagnostics in `e2e/harness/scrollHarness.ts`. Discovery lists tests within
