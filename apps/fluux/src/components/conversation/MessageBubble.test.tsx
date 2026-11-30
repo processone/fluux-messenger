@@ -177,14 +177,28 @@ describe('MessageBubble', () => {
     })
 
     it('updates Reply eligibility on every surface when the composer is occupied', () => {
-      const props = createDefaultProps()
-      const view = render(<MessageBubble {...props} />)
-      expect(screen.getByRole('button', { name: 'chat.reply' })).toBeInTheDocument()
-      view.rerender(<MessageBubble {...props} replyDisabled />)
-      expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
-      fireEvent.contextMenu(screen.getByText('Hello, world!'))
-      expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
-      expect(props.onReply).not.toHaveBeenCalled()
+      vi.useFakeTimers()
+      try {
+        const props = createDefaultProps()
+        const view = render(<MessageBubble {...props} />)
+        expect(screen.getByRole('button', { name: 'chat.reply' })).toBeInTheDocument()
+        view.rerender(<MessageBubble {...props} replyDisabled />)
+        expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+        fireEvent.contextMenu(screen.getByText('Hello, world!'))
+        const menu = screen.getByRole('menu', { name: 'chat.moreOptions' })
+        expect(menu).toBeInTheDocument()
+        expect(within(menu).queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+        fireEvent.keyDown(menu, { key: 'Escape' })
+        expect(screen.queryByRole('menu', { name: 'chat.moreOptions' })).not.toBeInTheDocument()
+        fireEvent.touchStart(screen.getByText('Hello, world!').closest('[data-msg-chrome]')!)
+        act(() => vi.advanceTimersByTime(500))
+        const sheet = screen.getByRole('dialog', { name: 'chat.moreOptions' })
+        expect(sheet).toBeInTheDocument()
+        expect(within(sheet).queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+        expect(props.onReply).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it.each([
@@ -1105,6 +1119,20 @@ describe('MessageBubble', () => {
       fireEvent.click(header!)
 
       expect(onReply).toHaveBeenCalledTimes(1)
+    })
+
+    // Issue #61's eligibility guards apply to the private-thread header as well as Reply buttons.
+    it.each([
+      ['composer or membership blocks Reply', { replyDisabled: true }],
+      ['read-only preview', { readOnlyActions: true }],
+      ['retracted target', { message: createTestMessage({ isRetracted: true, body: '' }) }],
+    ] as const)('renders the private-thread header as a plain label for %s', (_state, overrides) => {
+      const props = whisperProps(overrides)
+      render(<MessageBubble {...props} />)
+      const label = screen.getByText('rooms.whisperThread')
+      expect(label).toBeInTheDocument()
+      expect(label.closest('button')).toBeNull()
+      expect(props.onReply).not.toHaveBeenCalled()
     })
 
     it('renders the thread header as plain text when the counterpart left the room', () => {

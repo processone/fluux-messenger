@@ -818,7 +818,7 @@ export const MessageBubble = memo(function MessageBubble({
         onMouseDown={handleContentMouseDown}
         onContextMenu={handleContentContextMenu}
       >
-        {threadStart && (counterpartGone ? (
+        {threadStart && (!canReply ? (
           <div className="flex items-center gap-1.5 pb-1 text-xs font-medium text-fluux-private">
             <Ear className="size-3.5 shrink-0" />
             <span className="truncate"><NickSentence i18nKey="rooms.whisperThread" nick={whisperWith} /></span>
