@@ -38,7 +38,7 @@ function bubble(message: Partial<BaseMessage> = {}): MessageBubbleProps {
   return {
     message: { stanzaId: undefined, originId: undefined, type: 'chat', id: 'fwd', from: 'alice@example.com',
       body: forward.body, references: forward.references, timestamp: new Date('2026-05-01T10:00:00Z'), isOutgoing: false, ...message },
-    showAvatar: true, isLastOutgoing: false, isLastMessage: false, senderName: 'Alice', senderColor: 'rgb(1,1,1)',
+    showAvatar: true, isLastOutgoing: false, senderName: 'Alice', senderColor: 'rgb(1,1,1)',
     avatarIdentifier: 'alice@example.com', myReactions: [], onReaction: vi.fn(), getReactorName: vi.fn(id => id),
     onReply: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn().mockResolvedValue(undefined), formatTime: () => '14:30', timeFormat: '24h',
   }

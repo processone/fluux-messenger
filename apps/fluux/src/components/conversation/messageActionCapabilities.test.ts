@@ -2,8 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { computeMessageActions } from './messageActionCapabilities'
 
 const base = {
-  isOutgoing: true, isPrivate: false, isLastOutgoing: true, isLastMessage: false,
-  inThread: false, counterpartGone: false, isIrcGateway: false, canModerate: false,
+  isOutgoing: true, isPrivate: false, isLastOutgoing: true, counterpartGone: false, isIrcGateway: false, canModerate: false,
   reactionsEnabled: true,
 }
 
@@ -14,13 +13,13 @@ describe('computeMessageActions', () => {
   })
 
   it('whisper with the counterpart gone: every action disabled', () => {
-    const a = computeMessageActions({ ...base, isPrivate: true, inThread: true, counterpartGone: true })
+    const a = computeMessageActions({ ...base, isPrivate: true, counterpartGone: true })
     expect(a).toEqual({ canReply: false, canEdit: false, canDelete: false, canReact: false })
   })
 
   it('incoming whisper: no moderation-based delete even for a moderator', () => {
     const a = computeMessageActions({
-      ...base, isOutgoing: false, isPrivate: true, inThread: true, isLastOutgoing: false, canModerate: true,
+      ...base, isOutgoing: false, isPrivate: true, isLastOutgoing: false, canModerate: true,
     })
     expect(a.canDelete).toBe(false) // private message cannot be moderated
     expect(a.canReact).toBe(true)   // can still react while counterpart present
@@ -40,7 +39,7 @@ describe('computeMessageActions', () => {
   })
 
   it('own whisper with counterpart present: delete (retract) allowed', () => {
-    const a = computeMessageActions({ ...base, isPrivate: true, inThread: true })
+    const a = computeMessageActions({ ...base, isPrivate: true })
     expect(a.canDelete).toBe(true)
     expect(a.canEdit).toBe(true)
     expect(a.canReact).toBe(true)

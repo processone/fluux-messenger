@@ -327,7 +327,6 @@ export const MessageToolbar = memo(function MessageToolbar({
       </div>
       )}
 
-      {/* Reply button - hidden for last message */}
       {slots.reply && (
         <Tooltip content={t('chat.reply')} position="top" disabled={showReactionPicker || showMoreMenu}>
           <button

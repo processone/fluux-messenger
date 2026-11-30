@@ -22,7 +22,7 @@ const props = {
   listHandleRef: { current: null },
   contactsByJid: new Map<string, ContactIdentity>(),
   sendReaction: vi.fn(), votePoll: vi.fn(), closePoll: vi.fn(), onReply: vi.fn(), onEdit: vi.fn(),
-  lastOutgoingMessageId: null, lastMessageId: null, typingUsers: [], activeReactionPickerMessageId: null,
+  lastOutgoingMessageId: null, typingUsers: [], activeReactionPickerMessageId: null,
   onReactionPickerChange: vi.fn(), retractMessage: vi.fn(), moderateMessage: vi.fn(), selectedMessageId: null,
   hasKeyboardSelection: false, showToolbarForSelection: false, clearFirstNewMessageId: vi.fn(), setAffiliation: vi.fn(), membershipPhase: 'joined' as const,
 }

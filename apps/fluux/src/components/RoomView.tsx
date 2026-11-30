@@ -311,6 +311,13 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
   // Replying to a whisper stays private: re-enter whisper mode with that counterpart
   // instead of staging a public reply (which would leak the private text into the room).
   const handleReplyToMessage = useCallback((message: RoomMessage) => {
+    const currentRoom = activeRoomRef.current
+    if (!currentRoom || selectRoomMembershipPhase(currentRoom) !== 'joined' || message.isRetracted) return
+    // Public Reply waits for an explicit private-mode exit, which owns discarding private text and files.
+    if (thread.composerProps.editingMessage || (whisperTarget && !message.isPrivate)) {
+      composerHandleRef.current?.focus()
+      return
+    }
     if (message.isPrivate && message.whisperWith) {
       // Only continue a private thread if the counterpart is still in the room —
       // replying to a recycled or absent nick would leak the private text.
@@ -325,7 +332,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
     } else {
       setReplyingTo(message)
     }
-  }, [enterWhisperMode, setReplyingTo, addToast, t])
+  }, [enterWhisperMode, setReplyingTo, addToast, t, whisperTarget, thread.composerProps.editingMessage, composerHandleRef])
 
   // Clear bulk moderation and whisper state when the room changes. The thread clears the
   // staged reply, edit, attachment and selection in its own effect.
@@ -435,6 +442,7 @@ export function RoomView({ onBack, mainContentRef, composerRef, showOccupants = 
               closePoll={closePoll}
 
               onReply={handleReplyToMessage}
+              publicReplyDisabled={!!whisperTarget}
               typingUsers={filteredTypingUsers}
               retractMessage={retractMessage}
               moderateMessage={moderateMessage}
@@ -729,7 +737,8 @@ export const RoomMessageList = memo(function RoomMessageList({
   onReply,
   onEdit,
   lastOutgoingMessageId,
-  lastMessageId,
+  replyDisabled = false,
+  publicReplyDisabled = false,
   typingUsers,
   activeReactionPickerMessageId,
   onReactionPickerChange,
@@ -794,7 +803,8 @@ export const RoomMessageList = memo(function RoomMessageList({
   onReply: (message: RoomMessage) => void
   onEdit: (message: RoomMessage) => void
   lastOutgoingMessageId: string | null
-  lastMessageId: string | null
+  replyDisabled?: boolean
+  publicReplyDisabled?: boolean
   typingUsers: string[]
   activeReactionPickerMessageId: string | null
   onReactionPickerChange: (messageId: string, isOpen: boolean) => void
@@ -1052,7 +1062,7 @@ export const RoomMessageList = memo(function RoomMessageList({
         onReply={onReply}
         onEdit={onEdit}
         isLastOutgoing={rowId === lastOutgoingMessageId}
-        isLastMessage={rowId === lastMessageId}
+        replyDisabled={replyDisabled || membershipPhase !== 'joined' || (publicReplyDisabled && !msg.isPrivate)}
         hideToolbar={activeReactionPickerMessageId !== null && activeReactionPickerMessageId !== rowId}
         onReactionPickerChange={onReactionPickerChange}
         retractMessage={retractMessage}
@@ -1177,7 +1187,7 @@ interface RoomMessageBubbleWrapperProps {
   onReply: (message: RoomMessage) => void
   onEdit: (message: RoomMessage) => void
   isLastOutgoing: boolean
-  isLastMessage: boolean
+  replyDisabled?: boolean
   hideToolbar?: boolean
   // Receives the row's own id so the parent can pass a STABLE handler (id bound here).
   onReactionPickerChange?: (messageId: string, isOpen: boolean) => void
@@ -1252,7 +1262,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
   onReply,
   onEdit,
   isLastOutgoing,
-  isLastMessage,
+  replyDisabled,
   hideToolbar,
   onReactionPickerChange,
   retractMessage,
@@ -1482,7 +1492,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         showToolbarForSelection={showToolbarForSelection}
         hideToolbar={hideToolbar}
         isLastOutgoing={isLastOutgoing}
-        isLastMessage={isLastMessage}
+        replyDisabled={replyDisabled}
         isDarkMode={isDarkMode}
         isHovered={isHovered}
         onMouseEnter={() => onMouseEnter?.(rowId)}

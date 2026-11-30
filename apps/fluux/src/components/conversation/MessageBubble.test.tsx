@@ -81,7 +81,6 @@ function createDefaultProps(overrides: Partial<MessageBubbleProps> = {}): Messag
     message: createTestMessage(),
     showAvatar: true,
     isLastOutgoing: false,
-    isLastMessage: false,
     senderName: 'Alice',
     senderColor: 'rgb(100, 100, 200)',
     avatarIdentifier: 'alice@example.com',
@@ -160,6 +159,48 @@ describe('MessageBubble', () => {
   })
 
   describe('Touch actions', () => {
+    // Issue #61 preserves retraction eligibility across every Reply surface.
+    it.each(['chat', 'groupchat'] as const)('closes an open %s touch sheet when its target retracts', type => {
+      vi.useFakeTimers()
+      try {
+        const props = createDefaultProps({ message: createTestMessage({ type }) })
+        const view = render(<MessageBubble {...props} />)
+        fireEvent.touchStart(screen.getByText('Hello, world!').closest('[data-msg-chrome]')!)
+        act(() => vi.advanceTimersByTime(500))
+        expect(screen.getByRole('dialog', { name: 'chat.moreOptions' })).toBeInTheDocument()
+        view.rerender(<MessageBubble {...props} message={{ ...props.message, isRetracted: true, body: '' }} />)
+        expect(screen.queryByRole('dialog', { name: 'chat.moreOptions' })).not.toBeInTheDocument()
+        expect(props.onReply).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    it('updates Reply eligibility on every surface when the composer is occupied', () => {
+      vi.useFakeTimers()
+      try {
+        const props = createDefaultProps()
+        const view = render(<MessageBubble {...props} />)
+        expect(screen.getByRole('button', { name: 'chat.reply' })).toBeInTheDocument()
+        view.rerender(<MessageBubble {...props} replyDisabled />)
+        expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+        fireEvent.contextMenu(screen.getByText('Hello, world!'))
+        const menu = screen.getByRole('menu', { name: 'chat.moreOptions' })
+        expect(menu).toBeInTheDocument()
+        expect(within(menu).queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+        fireEvent.keyDown(menu, { key: 'Escape' })
+        expect(screen.queryByRole('menu', { name: 'chat.moreOptions' })).not.toBeInTheDocument()
+        fireEvent.touchStart(screen.getByText('Hello, world!').closest('[data-msg-chrome]')!)
+        act(() => vi.advanceTimersByTime(500))
+        const sheet = screen.getByRole('dialog', { name: 'chat.moreOptions' })
+        expect(sheet).toBeInTheDocument()
+        expect(within(sheet).queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+        expect(props.onReply).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
     it.each([
       { isOutgoing: false, showAvatar: true },
       { isOutgoing: true, showAvatar: true },
@@ -627,9 +668,8 @@ describe('MessageBubble', () => {
       })
       render(<MessageBubble {...props} />)
 
-      // The reaction picker would need to be opened first
-      // This test verifies the callback is wired up correctly
-      expect(onReaction).not.toHaveBeenCalled()
+      fireEvent.click(screen.getAllByLabelText('chat.reactWith')[0])
+      expect(onReaction).toHaveBeenCalledExactlyOnceWith('👍')
     })
   })
 
@@ -639,11 +679,10 @@ describe('MessageBubble', () => {
         message: createTestMessage({ isOutgoing: false }),
         canModerate: true,
       })
-      const { container } = render(<MessageBubble {...props} />)
-
-      // The toolbar should be present (not hidden by retracted check)
-      // canDelete is true because canModerate is true
-      expect(container.querySelector('[data-message-id="msg-1"]')).toBeInTheDocument()
+      render(<MessageBubble {...props} />)
+      fireEvent.contextMenu(screen.getByText('Hello, world!'))
+      const menu = screen.getByRole('menu', { name: 'chat.moreOptions' })
+      expect(within(menu).getByRole('button', { name: 'chat.deleteMessage' })).toBeInTheDocument()
     })
 
     it('does not show delete button for non-outgoing messages without canModerate', () => {
@@ -651,10 +690,11 @@ describe('MessageBubble', () => {
         message: createTestMessage({ isOutgoing: false }),
         canModerate: false,
       })
-      const { container } = render(<MessageBubble {...props} />)
-
-      // canDelete should be false (not outgoing and canModerate is false)
-      expect(container.querySelector('[data-message-id="msg-1"]')).toBeInTheDocument()
+      render(<MessageBubble {...props} />)
+      fireEvent.contextMenu(screen.getByText('Hello, world!'))
+      const menu = screen.getByRole('menu', { name: 'chat.moreOptions' })
+      expect(within(menu).getByRole('button', { name: 'chat.copyMessage' })).toBeInTheDocument()
+      expect(within(menu).queryByRole('button', { name: 'chat.deleteMessage' })).not.toBeInTheDocument()
     })
   })
 
@@ -1040,19 +1080,32 @@ describe('MessageBubble', () => {
     })
 
     it('shows the reply button on the last message when it is a whisper', () => {
-      render(<MessageBubble {...whisperProps({ isLastMessage: true })} />)
+      render(<MessageBubble {...whisperProps()} />)
 
       expect(screen.getByRole('button', { name: 'chat.reply' })).toBeInTheDocument()
     })
 
-    it('keeps the reply button hidden on the last message when it is public', () => {
-      render(<MessageBubble {...createDefaultProps({ isLastMessage: true })} />)
+    // Issue #61: row position must not suppress Reply in direct chats or rooms;
+    // this owns toolbar availability and callback wiring, not send serialization.
+    it.each([
+      ['chat', false], ['chat', true],
+      ['groupchat', false], ['groupchat', true],
+    ] as const)('offers Reply for %s outgoing=%s', (type, isOutgoing) => {
+      const onReply = vi.fn()
+      render(<MessageBubble {...createDefaultProps({
+        message: createTestMessage({ type, isOutgoing }),
+        isLastOutgoing: isOutgoing,
+        onReply,
+      })} />)
 
-      expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'chat.reply' }))
+      expect(onReply).toHaveBeenCalledTimes(1)
+      if (isOutgoing) expect(screen.getByRole('button', { name: 'chat.editMessage' })).toBeInTheDocument()
+      else expect(screen.queryByRole('button', { name: 'chat.editMessage' })).not.toBeInTheDocument()
     })
 
     it('hides the reply button on a whisper when the counterpart left the room', () => {
-      render(<MessageBubble {...whisperProps({ isLastMessage: true, counterpartPresent: false })} />)
+      render(<MessageBubble {...whisperProps({ counterpartPresent: false })} />)
 
       expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
     })
@@ -1066,6 +1119,20 @@ describe('MessageBubble', () => {
       fireEvent.click(header!)
 
       expect(onReply).toHaveBeenCalledTimes(1)
+    })
+
+    // Issue #61's eligibility guards apply to the private-thread header as well as Reply buttons.
+    it.each([
+      ['composer or membership blocks Reply', { replyDisabled: true }],
+      ['read-only preview', { readOnlyActions: true }],
+      ['retracted target', { message: createTestMessage({ isRetracted: true, body: '' }) }],
+    ] as const)('renders the private-thread header as a plain label for %s', (_state, overrides) => {
+      const props = whisperProps(overrides)
+      render(<MessageBubble {...props} />)
+      const label = screen.getByText('rooms.whisperThread')
+      expect(label).toBeInTheDocument()
+      expect(label.closest('button')).toBeNull()
+      expect(props.onReply).not.toHaveBeenCalled()
     })
 
     it('renders the thread header as plain text when the counterpart left the room', () => {
@@ -1082,7 +1149,6 @@ describe('MessageBubble', () => {
       render(<MessageBubble {...whisperProps({
         message: createTestMessage({ isOutgoing: true }),
         isLastOutgoing: true,
-        isLastMessage: true,
       })} />)
 
       expect(screen.getByRole('button', { name: 'chat.editMessage' })).toBeInTheDocument()
@@ -1106,7 +1172,6 @@ describe('MessageBubble', () => {
       render(<MessageBubble {...whisperProps({
         message: createTestMessage({ isOutgoing: true }),
         isLastOutgoing: true,
-        isLastMessage: true,
         counterpartPresent: false,
       })} />)
 
