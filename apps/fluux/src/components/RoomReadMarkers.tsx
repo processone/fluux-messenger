@@ -25,8 +25,8 @@ export function RoomReadSharing({ markers, roomJid }: { markers: SharingPort; ro
   const id = useId()
   return (
     <div className="space-y-2">
-      <SettingsRow label={label} htmlFor={id}>
-        <Toggle id={id} checked={checked} aria-label={label} aria-describedby={`${id}-privacy ${id}-off`} loading={saving} preserveFocusWhileLoading
+      <SettingsRow label={label}>
+        <Toggle checked={checked} aria-label={label} aria-describedby={`${id}-privacy ${id}-off`} loading={saving} preserveFocusWhileLoading
           onChange={async enabled => {
             if (pendingSave.current?.markers === markers && pendingSave.current.room === roomJid) return
             const choice = { markers, room: roomJid }

@@ -18,7 +18,7 @@ const paragraphs = [
   { direction: 'rtl', body: 'أصبح البث المباشر والبث الاحتياطي جاهزين. يرجى مراجعة قائمة الاستعدادات النهائية، والتأكد من خلفية المنصة، وحصر الكلمة الافتتاحية في خمس دقائق كي يتمكن جميع أعضاء الفريق من متابعة البرنامج.' },
 ] as const
 
-async function openRoom(page: Page, width: number, scan = false, virtualized = false, height = 800) {
+async function openRoom(page: Page, width: number, scan = false, virtualized = false, height = 800, enableSharing = true) {
   await page.setViewportSize({ width, height })
   await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
   if (scan) {
@@ -52,9 +52,11 @@ async function openRoom(page: Page, width: number, scan = false, virtualized = f
   await page.getByTestId('room-info-area').getByRole('button').click()
   const sharing = page.getByRole('switch', { name: 'Share my read position', exact: true })
   await expect(sharing).toHaveAttribute('aria-checked', 'false')
-  await sharing.focus()
-  await sharing.press('Space')
-  await expect(sharing).toHaveAttribute('aria-checked', 'true')
+  if (enableSharing) {
+    await sharing.focus()
+    await sharing.press('Space')
+    await expect(sharing).toHaveAttribute('aria-checked', 'true')
+  }
   await page.keyboard.press('Escape')
   return fixture
 }
@@ -353,8 +355,24 @@ const panelLocales = readdirSync(localeDirectory).filter(file => file.endsWith('
   copy: JSON.parse(readFileSync(new URL(file, localeDirectory), 'utf8')).readMarkers as Record<string, string>,
 }))
 
-test('room sharing requirements preserve keyboard focus and never change consent during a held save', async ({ page }) => {
-  await openRoom(page, 1280)
+async function observePanelSaves(page: Page) {
+  await page.evaluate(() => {
+    const scope = window as unknown as Scope & { panelSaveCalls: number }
+    const markers = scope.__demoClient.roomReadMarkers
+    const save = markers.setRoomEnabled.bind(markers)
+    scope.panelSaveCalls = 0
+    markers.setRoomEnabled = (room, enabled) => {
+      scope.panelSaveCalls++
+      return save(room, enabled)
+    }
+  })
+}
+
+const panelSaveCalls = (page: Page) => page.evaluate(() => (window as unknown as { panelSaveCalls: number }).panelSaveCalls)
+
+test('room sharing requirements preserve Off and focus without saving, including during a held save', async ({ page }) => {
+  await openRoom(page, 1280, false, false, 800, false)
+  await observePanelSaves(page)
   await page.getByTestId('room-info-area').getByRole('button').click()
   const copy = panelLocales.find(locale => locale.language === 'en')!.copy
   const toggle = page.getByRole('switch', { name: copy.shareInRoom, exact: true })
@@ -362,16 +380,21 @@ test('room sharing requirements preserve keyboard focus and never change consent
   const details = summary.locator('..')
   await expect(details).not.toHaveAttribute('open')
   await expect(toggle).toHaveAccessibleDescription(`${copy.metadata} ${copy.offHidesReaders}`)
-  await summary.focus()
-  for (const key of ['Enter', 'Space']) {
-    await summary.press(key)
-    await expect(details).toHaveAttribute('open', '')
-    await expect(summary).toBeFocused()
-    await expect(toggle).toHaveAttribute('aria-checked', 'true')
-    await expect(details.getByText(copy.roomDescription, { exact: true })).toBeVisible()
-    await summary.press(key)
-    await expect(details).not.toHaveAttribute('open')
-    await expect(summary).toBeFocused()
+  await page.getByText(copy.shareInRoom, { exact: true }).click()
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  expect(await panelSaveCalls(page)).toBe(0)
+  for (const input of ['click', 'Enter', 'Space']) {
+    for (const open of [true, false]) {
+      if (input === 'click') await summary.click()
+      else { await summary.focus(); await summary.press(input) }
+      if (open) {
+        await expect(details).toHaveAttribute('open', '')
+        await expect(details.getByText(copy.roomDescription, { exact: true })).toBeVisible()
+      } else await expect(details).not.toHaveAttribute('open')
+      await expect(summary).toBeFocused()
+      await expect(toggle).toHaveAttribute('aria-checked', 'false')
+      expect(await panelSaveCalls(page)).toBe(0)
+    }
   }
   await page.evaluate(() => {
     const scope = window as unknown as Scope & { releaseRoomSharing?: () => void }
@@ -393,13 +416,18 @@ test('room sharing requirements preserve keyboard focus and never change consent
     await summary.press('Enter')
     await expect(summary).toBeFocused()
     await expect(details).toHaveAttribute('open', '')
-    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(await panelSaveCalls(page)).toBe(0)
   } finally {
     await page.evaluate(() => (window as unknown as { releaseRoomSharing?: () => void }).releaseRoomSharing?.())
   }
   await expect(toggle).not.toHaveAttribute('aria-busy', 'true')
-  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  await expect(toggle).toHaveAttribute('aria-checked', 'true')
+  expect(await panelSaveCalls(page)).toBe(1)
   await expect(summary).toBeFocused()
+  await toggle.press('Space')
+  await expect(toggle).toHaveAttribute('aria-checked', 'false')
+  expect(await panelSaveCalls(page)).toBe(2)
   await page.keyboard.press('Escape')
   await page.getByTestId('room-info-area').getByRole('button').click()
   await expect(page.locator('summary').filter({ hasText: copy.sharingRequirements }).locator('..')).not.toHaveAttribute('open')
@@ -445,6 +473,9 @@ test('room sharing requirements preserve keyboard focus and never change consent
     await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-fr-collapsed.png`) })
     await disclosure.click()
     await expect(disclosure.locator('..')).toHaveAttribute('open', '')
+    await expect(disclosure).toBeFocused()
+    await expect(page.getByRole('switch', { name: french.shareInRoom, exact: true })).toHaveAttribute('aria-checked', 'false')
+    expect(await panelSaveCalls(page)).toBe(2)
     await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-fr-expanded.png`) })
   }
 })
@@ -452,51 +483,101 @@ test('room sharing requirements preserve keyboard focus and never change consent
 test.describe('localized room sharing help', () => {
   test.use({ hasTouch: true })
   test('keeps approved help visible and requirements touch-accessible in every locale at phone width', async ({ page }) => {
-    await openRoom(page, 320)
+    await openRoom(page, 320, false, false, 800, false)
+    await observePanelSaves(page)
     await page.getByTestId('room-info-area').getByRole('button').click()
+    const normalFontPx = await page.locator('html').evaluate(node => parseFloat(getComputedStyle(node).fontSize))
+    const scroller = page.getByRole('dialog').locator('.overflow-y-auto').first()
+    const english = panelLocales.find(locale => locale.language === 'en')!.copy
+    const normalFonts: Record<string, number> = {
+      label: await scroller.locator('label').evaluate(node => parseFloat(getComputedStyle(node).fontSize)),
+      summary: await scroller.locator('summary').evaluate(node => parseFloat(getComputedStyle(node).fontSize)),
+      p: await scroller.getByText(english.metadata, { exact: true }).evaluate(node => parseFloat(getComputedStyle(node).fontSize)),
+    }
     const observations: object[] = []
     for (const { language, copy } of panelLocales) {
-      await page.evaluate(async language => {
+      const size = ['ar', 'he', 'fr', 'en'].includes(language) ? 150 : 100
+      const direction = ['ar', 'he'].includes(language) ? 'rtl' : 'ltr'
+      await page.evaluate(async ({ language, size }) => {
         const scope = window as unknown as Scope
-        scope.__settingsStore.getState().setFontSize(['ar', 'he', 'fr', 'en'].includes(language) ? 150 : 100)
+        scope.__settingsStore.getState().setFontSize(size)
         await scope.__i18n.changeLanguage(language)
-      }, language)
+        await document.fonts.ready
+      }, { language, size })
       const toggle = page.getByRole('switch', { name: copy.shareInRoom, exact: true })
       await expect(toggle).toHaveAccessibleDescription(`${copy.metadata} ${copy.offHidesReaders}`)
+      await expect(page.locator('html')).toHaveAttribute('dir', direction)
+      await expect.poll(() => page.locator('html').evaluate(node => parseFloat(getComputedStyle(node).fontSize)))
+        .toBe(normalFontPx * size / 100)
       const summary = page.locator('summary').filter({ hasText: copy.sharingRequirements })
       const details = summary.locator('..')
       await expect(details).not.toHaveAttribute('open')
-      for (const key of ['metadata', 'offHidesReaders', 'sharedChoice']) {
-        const paragraph = page.getByText(copy[key], { exact: true })
-        await paragraph.scrollIntoViewIfNeeded()
-        await expect(paragraph).toBeVisible()
-        expect(await paragraph.evaluate(node => node.closest('details') === null)).toBe(true)
+      for (const expanded of [false, true]) {
+        if (expanded) {
+          await summary.tap()
+          await expect(details).toHaveAttribute('open', '')
+          await expect(summary).toBeFocused()
+        }
+        await expect(toggle).toHaveAttribute('aria-checked', 'false')
+        expect(await panelSaveCalls(page)).toBe(0)
+        const paragraphs = [copy.metadata, copy.offHidesReaders, copy.sharedChoice, ...(expanded ? [copy.roomDescription] : [])]
+        const texts = [copy.shareInRoom, copy.sharingRequirements, ...paragraphs]
+        for (const text of paragraphs) {
+          const paragraph = page.getByText(text, { exact: true })
+          await paragraph.scrollIntoViewIfNeeded()
+          await expect(paragraph).toBeVisible()
+          if (text !== copy.roomDescription) expect(await paragraph.evaluate(node => node.closest('details') === null)).toBe(true)
+        }
+        const geometry = await scroller.evaluate((body, texts) => {
+          const toggle = body.querySelector('[role="switch"]')!
+          const label = body.querySelector('label')!
+          const a = toggle.getBoundingClientRect(), b = label.getBoundingClientRect()
+          const viewport = body.getBoundingClientRect()
+          const left = viewport.left + body.clientLeft, right = left + body.clientWidth
+          const textElements = Array.from(body.querySelectorAll('p, label, summary')).filter(node => texts.includes(node.textContent ?? ''))
+          const readings = textElements.map(node => {
+            const bounds = node.getBoundingClientRect()
+            const style = getComputedStyle(node)
+            const clipsX = style.overflowX !== 'visible', clipsY = style.overflowY !== 'visible'
+            const range = document.createRange()
+            range.selectNodeContents(node)
+            const lines = Array.from(range.getClientRects()).map(rect => ({ left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom }))
+            return { text: node.textContent, tag: node.tagName.toLowerCase(), fontPx: parseFloat(getComputedStyle(node).fontSize), bounds: { left: bounds.left, right: bounds.right, top: bounds.top, bottom: bounds.bottom }, lines,
+              unclipped: lines.every(line => line.left >= left && line.right <= right
+                && (!clipsX || line.left >= bounds.left && line.right <= bounds.right)
+                && (!clipsY || line.top >= bounds.top && line.bottom <= bounds.bottom)) }
+          })
+          return { separated: a.right <= b.left || b.right <= a.left, direction: getComputedStyle(body).direction,
+            rootFontPx: parseFloat(getComputedStyle(document.documentElement).fontSize), label: label.textContent,
+            scrollWidth: body.scrollWidth, clientWidth: body.clientWidth, readings }
+        }, texts)
+        expect(geometry.direction).toBe(direction)
+        expect(geometry.rootFontPx).toBe(normalFontPx * size / 100)
+        expect(geometry.separated).toBe(true)
+        expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.clientWidth)
+        expect(geometry.label).toBe(copy.shareInRoom)
+        expect(geometry.readings.map(reading => reading.text).sort()).toEqual([...texts].sort())
+        for (const reading of geometry.readings) {
+          expect(reading.unclipped, `${language}: ${reading.text}`).toBe(true)
+          expect(reading.fontPx).toBe(normalFonts[reading.tag] * size / 100)
+        }
+        observations.push({ language, expanded, ...geometry })
+        if (process.env.FLUUX_PANEL_EVIDENCE && ['en', 'fr', 'ar', 'he'].includes(language)) {
+          mkdirSync(process.env.FLUUX_PANEL_EVIDENCE, { recursive: true })
+          await toggle.scrollIntoViewIfNeeded()
+          const state = expanded ? 'expanded' : 'collapsed'
+          await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-${language}-phone-${state}.png`) })
+          if (expanded) {
+            await details.getByText(copy.roomDescription, { exact: true }).scrollIntoViewIfNeeded()
+            await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-${language}-phone-expanded-requirements.png`) })
+          }
+        }
       }
-      await toggle.scrollIntoViewIfNeeded()
-      const geometry = await toggle.evaluate(node => {
-        const row = node.closest('[class]')!.parentElement!.parentElement!
-        const label = row.querySelector('label')!
-        const a = node.getBoundingClientRect(), b = label.getBoundingClientRect()
-        const panel = node.closest('[role="dialog"]')!
-        return { separated: a.right <= b.left || b.right <= a.left,
-          noHorizontalOverflow: panel.scrollWidth <= panel.clientWidth, label: label.textContent }
-      })
-      expect(geometry.separated).toBe(true)
-      expect(geometry.noHorizontalOverflow).toBe(true)
-      expect(geometry.label).toBe(copy.shareInRoom)
-      await summary.scrollIntoViewIfNeeded()
-      await summary.tap()
-      await expect(details).toHaveAttribute('open', '')
-      await expect(toggle).toHaveAttribute('aria-checked', 'true')
-      await expect(details.getByText(copy.roomDescription, { exact: true })).toBeVisible()
       await summary.tap()
       await expect(details).not.toHaveAttribute('open')
-      observations.push({ language, ...geometry, requirements: copy.roomDescription, help: [copy.metadata, copy.offHidesReaders, copy.sharedChoice] })
-      if (process.env.FLUUX_PANEL_EVIDENCE && ['en', 'fr', 'ar', 'he'].includes(language)) {
-        mkdirSync(process.env.FLUUX_PANEL_EVIDENCE, { recursive: true })
-        await toggle.scrollIntoViewIfNeeded()
-        await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-${language}-phone.png`) })
-      }
+      await expect(summary).toBeFocused()
+      await expect(toggle).toHaveAttribute('aria-checked', 'false')
+      expect(await panelSaveCalls(page)).toBe(0)
     }
     await test.info().attach('room-sharing-locales', { body: JSON.stringify(observations, null, 2), contentType: 'application/json' })
   })

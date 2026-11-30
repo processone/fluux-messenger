@@ -69,6 +69,8 @@ describe('room read-marker controls', () => {
     const picked = screen.getByRole('switch', { name: 'Share my read position' })
     expect(screen.getAllByRole('switch')).toHaveLength(1)
     expect(picked).toHaveAttribute('aria-checked', 'false')
+    await act(async () => { fireEvent.click(screen.getByText(en.readMarkers.shareInRoom)) })
+    expect(picked).toHaveAttribute('aria-checked', 'false')
     await act(async () => { fireEvent.click(picked) })
     expect(picked).toHaveAttribute('aria-checked', 'true')
     await act(async () => { fireEvent.click(picked) })
