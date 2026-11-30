@@ -534,7 +534,7 @@ test.describe('localized room sharing help', () => {
     await observePanelSaves(page)
     await page.getByTestId('room-info-area').getByRole('button').click()
     const normalFontPx = await page.locator('html').evaluate(node => parseFloat(getComputedStyle(node).fontSize))
-    const scroller = page.getByRole('dialog').locator('.overflow-y-auto').first()
+    const scroller = page.getByTestId('room-info-scroll-body')
     const english = panelLocales.find(locale => locale.language === 'en')!.copy
     const normalFonts: Record<string, number> = {
       label: await scroller.locator('label').evaluate(node => parseFloat(getComputedStyle(node).fontSize)),
