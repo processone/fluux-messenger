@@ -370,22 +370,15 @@ async function observePanelSaves(page: Page) {
 
 const panelSaveCalls = (page: Page) => page.evaluate(() => (window as unknown as { panelSaveCalls: number }).panelSaveCalls)
 
-test('room sharing requirements preserve Off and focus without saving, including during a held save', async ({ page }) => {
-  await openRoom(page, 1280, false, false, 800, false)
-  await observePanelSaves(page)
-  await page.getByTestId('room-info-area').getByRole('button').click()
-  const copy = panelLocales.find(locale => locale.language === 'en')!.copy
-  const toggle = page.getByRole('switch', { name: copy.shareInRoom, exact: true })
+async function exerciseOffDisclosure(page: Page, copy: Record<string, string>, saving = false) {
   const summary = page.locator('summary').filter({ hasText: copy.sharingRequirements })
   const details = summary.locator('..')
+  const toggle = page.getByRole('switch', { name: copy.shareInRoom, exact: true })
   await expect(details).not.toHaveAttribute('open')
-  await expect(toggle).toHaveAccessibleDescription(`${copy.metadata} ${copy.offHidesReaders}`)
-  await page.getByText(copy.shareInRoom, { exact: true }).click()
-  await expect(toggle).toHaveAttribute('aria-checked', 'false')
-  expect(await panelSaveCalls(page)).toBe(0)
-  for (const input of ['click', 'Enter', 'Space']) {
+  for (const input of ['click', 'tap', 'Enter', 'Space']) {
     for (const open of [true, false]) {
       if (input === 'click') await summary.click()
+      else if (input === 'tap') await summary.tap()
       else { await summary.focus(); await summary.press(input) }
       if (open) {
         await expect(details).toHaveAttribute('open', '')
@@ -393,91 +386,143 @@ test('room sharing requirements preserve Off and focus without saving, including
       } else await expect(details).not.toHaveAttribute('open')
       await expect(summary).toBeFocused()
       await expect(toggle).toHaveAttribute('aria-checked', 'false')
+      if (saving) await expect(toggle).toHaveAttribute('aria-busy', 'true')
       expect(await panelSaveCalls(page)).toBe(0)
     }
   }
-  await page.evaluate(() => {
-    const scope = window as unknown as Scope & { releaseRoomSharing?: () => void }
-    const markers = scope.__demoClient.roomReadMarkers
-    const save = markers.setRoomEnabled.bind(markers)
-    const held = new Promise<void>(resolve => { scope.releaseRoomSharing = resolve })
-    markers.setRoomEnabled = async (room, enabled) => {
-      try { await held; return await save(room, enabled) }
-      finally { markers.setRoomEnabled = save; delete scope.releaseRoomSharing }
-    }
-  })
-  try {
-    await toggle.focus()
-    await toggle.press('Space')
-    await expect(toggle).toHaveAttribute('aria-busy', 'true')
-    await expect(toggle).toBeFocused()
-    await page.keyboard.press('Tab')
-    await expect(summary).toBeFocused()
-    await summary.press('Enter')
-    await expect(summary).toBeFocused()
-    await expect(details).toHaveAttribute('open', '')
+}
+
+test.describe('room sharing disclosure', () => {
+  test.use({ hasTouch: true })
+  test('room sharing requirements preserve Off and focus without saving, including during a held save', async ({ page }) => {
+    await openRoom(page, 1280, false, false, 800, false)
+    await observePanelSaves(page)
+    await page.getByTestId('room-info-area').getByRole('button').click()
+    const copy = panelLocales.find(locale => locale.language === 'en')!.copy
+    const toggle = page.getByRole('switch', { name: copy.shareInRoom, exact: true })
+    const summary = page.locator('summary').filter({ hasText: copy.sharingRequirements })
+    const details = summary.locator('..')
+    await expect(details).not.toHaveAttribute('open')
+    await expect(toggle).toHaveAccessibleDescription(`${copy.metadata} ${copy.offHidesReaders}`)
+    await page.getByText(copy.shareInRoom, { exact: true }).click()
     await expect(toggle).toHaveAttribute('aria-checked', 'false')
     expect(await panelSaveCalls(page)).toBe(0)
-  } finally {
-    await page.evaluate(() => (window as unknown as { releaseRoomSharing?: () => void }).releaseRoomSharing?.())
-  }
-  await expect(toggle).not.toHaveAttribute('aria-busy', 'true')
-  await expect(toggle).toHaveAttribute('aria-checked', 'true')
-  expect(await panelSaveCalls(page)).toBe(1)
-  await expect(summary).toBeFocused()
-  await toggle.press('Space')
-  await expect(toggle).toHaveAttribute('aria-checked', 'false')
-  expect(await panelSaveCalls(page)).toBe(2)
-  await page.keyboard.press('Escape')
-  await page.getByTestId('room-info-area').getByRole('button').click()
-  await expect(page.locator('summary').filter({ hasText: copy.sharingRequirements }).locator('..')).not.toHaveAttribute('open')
-  // Only warning presentation is under test here; the live journey owns the
-  // server boundary, and unit controller tests own storage/network failures.
-  for (const error of ['local', 'remote'] as const) {
-    await page.evaluate(async error => {
-      const scope = window as unknown as Scope & { restoreRoomSharing?: () => void }
+    await exerciseOffDisclosure(page, copy)
+    // The room port owns this presentation fixture's saving lifetime, so a
+    // remounted panel must read the held save rather than depend on local state.
+    await page.evaluate(() => {
+      const scope = window as unknown as Scope & { releaseRoomSharing?: () => void; heldRoomSaveCalls: number }
       const markers = scope.__demoClient.roomReadMarkers
+      const save = markers.setRoomEnabled.bind(markers)
       const read = markers.sharingState.bind(markers)
-      markers.sharingState = room => ({ ...read(room), error })
-      scope.restoreRoomSharing = () => { markers.sharingState = read; delete scope.restoreRoomSharing }
-      await scope.__i18n.changeLanguage('fr')
-      await scope.__i18n.changeLanguage('en')
-    }, error)
+      const subscribe = markers.subscribe
+      const listeners = new Set<() => void>()
+      let pendingRoom: string | undefined
+      const notify = () => { for (const listener of [...listeners]) listener() }
+      const held = new Promise<void>(resolve => { scope.releaseRoomSharing = resolve })
+      scope.heldRoomSaveCalls = 0
+      markers.subscribe = listener => {
+        listeners.add(listener)
+        const stop = subscribe(listener)
+        return () => { listeners.delete(listener); stop() }
+      }
+      markers.sharingState = room => {
+        const state = read(room)
+        return { ...state, saving: room === pendingRoom || state.saving }
+      }
+      markers.setRoomEnabled = async (room, enabled) => {
+        scope.heldRoomSaveCalls++
+        pendingRoom = room
+        notify()
+        try { await held; return await save(room, enabled) }
+        finally {
+          pendingRoom = undefined
+          markers.sharingState = read
+          markers.subscribe = subscribe
+          markers.setRoomEnabled = save
+          delete scope.releaseRoomSharing
+          notify()
+        }
+      }
+    })
     try {
-      const warning = page.getByRole('alert')
-      await expect(warning).toHaveText(error === 'local' ? copy.saveFailed : copy.syncFailed)
-      expect(await warning.evaluate(node => node.closest('details') === null)).toBe(true)
-      await expect(page.locator('summary').filter({ hasText: copy.sharingRequirements }).locator('..')).not.toHaveAttribute('open')
+      await toggle.focus()
+      await toggle.press('Space')
+      await expect(toggle).toHaveAttribute('aria-busy', 'true')
+      await expect(toggle).toBeFocused()
+      await page.keyboard.press('Tab')
+      await expect(summary).toBeFocused()
+      await exerciseOffDisclosure(page, copy, true)
+      await summary.press('Enter')
+      await expect(details).toHaveAttribute('open', '')
+      await page.keyboard.press('Escape')
+      await expect(toggle).toHaveCount(0)
+      await page.getByTestId('room-info-area').getByRole('button').click()
+      await expect(details).not.toHaveAttribute('open')
+      await expect(toggle).toHaveAttribute('aria-busy', 'true')
+      await exerciseOffDisclosure(page, copy, true)
+      expect(await page.evaluate(() => (window as unknown as { heldRoomSaveCalls: number }).heldRoomSaveCalls)).toBe(1)
     } finally {
-      await page.evaluate(async () => {
+      await page.evaluate(() => (window as unknown as { releaseRoomSharing?: () => void }).releaseRoomSharing?.())
+    }
+    await expect(toggle).not.toHaveAttribute('aria-busy', 'true')
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    expect(await panelSaveCalls(page)).toBe(1)
+    await expect(summary).toBeFocused()
+    await toggle.press('Space')
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(await panelSaveCalls(page)).toBe(2)
+    await page.keyboard.press('Escape')
+    await page.getByTestId('room-info-area').getByRole('button').click()
+    await expect(page.locator('summary').filter({ hasText: copy.sharingRequirements }).locator('..')).not.toHaveAttribute('open')
+    // Only warning presentation is under test here; the live journey owns the
+    // server boundary, and unit controller tests own storage/network failures.
+    for (const error of ['local', 'remote'] as const) {
+      await page.evaluate(async error => {
         const scope = window as unknown as Scope & { restoreRoomSharing?: () => void }
-        scope.restoreRoomSharing?.()
+        const markers = scope.__demoClient.roomReadMarkers
+        const read = markers.sharingState.bind(markers)
+        markers.sharingState = room => ({ ...read(room), error })
+        scope.restoreRoomSharing = () => { markers.sharingState = read; delete scope.restoreRoomSharing }
         await scope.__i18n.changeLanguage('fr')
         await scope.__i18n.changeLanguage('en')
-      })
+      }, error)
+      try {
+        const warning = page.getByRole('alert')
+        await expect(warning).toHaveText(error === 'local' ? copy.saveFailed : copy.syncFailed)
+        expect(await warning.evaluate(node => node.closest('details') === null)).toBe(true)
+        await expect(page.locator('summary').filter({ hasText: copy.sharingRequirements }).locator('..')).not.toHaveAttribute('open')
+      } finally {
+        await page.evaluate(async () => {
+          const scope = window as unknown as Scope & { restoreRoomSharing?: () => void }
+          scope.restoreRoomSharing?.()
+          await scope.__i18n.changeLanguage('fr')
+          await scope.__i18n.changeLanguage('en')
+        })
+      }
+      await expect(page.getByRole('alert')).toHaveCount(0)
     }
-    await expect(page.getByRole('alert')).toHaveCount(0)
-  }
-  if (process.env.FLUUX_PANEL_EVIDENCE) {
-    mkdirSync(process.env.FLUUX_PANEL_EVIDENCE, { recursive: true })
-    await page.setViewportSize({ width: 491, height: 610 })
-    await page.evaluate(async () => {
-      const scope = window as unknown as Scope
-      scope.__settingsStore.getState().setThemeMode('dark')
-      scope.__settingsStore.getState().setFontSize(100)
-      await scope.__i18n.changeLanguage('fr')
-      await document.fonts.ready
-    })
-    const french = panelLocales.find(locale => locale.language === 'fr')!.copy
-    const disclosure = page.locator('summary').filter({ hasText: french.sharingRequirements })
-    await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-fr-collapsed.png`) })
-    await disclosure.click()
-    await expect(disclosure.locator('..')).toHaveAttribute('open', '')
-    await expect(disclosure).toBeFocused()
-    await expect(page.getByRole('switch', { name: french.shareInRoom, exact: true })).toHaveAttribute('aria-checked', 'false')
-    expect(await panelSaveCalls(page)).toBe(2)
-    await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-fr-expanded.png`) })
-  }
+    if (process.env.FLUUX_PANEL_EVIDENCE) {
+      mkdirSync(process.env.FLUUX_PANEL_EVIDENCE, { recursive: true })
+      await page.setViewportSize({ width: 491, height: 610 })
+      await page.evaluate(async () => {
+        const scope = window as unknown as Scope
+        scope.__settingsStore.getState().setThemeMode('dark')
+        scope.__settingsStore.getState().setFontSize(100)
+        await scope.__i18n.changeLanguage('fr')
+        await document.fonts.ready
+      })
+      const french = panelLocales.find(locale => locale.language === 'fr')!.copy
+      const disclosure = page.locator('summary').filter({ hasText: french.sharingRequirements })
+      await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-fr-collapsed.png`) })
+      await disclosure.click()
+      await expect(disclosure.locator('..')).toHaveAttribute('open', '')
+      await expect(disclosure).toBeFocused()
+      await expect(page.getByRole('switch', { name: french.shareInRoom, exact: true })).toHaveAttribute('aria-checked', 'false')
+      expect(await panelSaveCalls(page)).toBe(2)
+      await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-fr-expanded.png`) })
+    }
+  })
 })
 
 test.describe('localized room sharing help', () => {
