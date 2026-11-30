@@ -81,7 +81,6 @@ function createDefaultProps(overrides: Partial<MessageBubbleProps> = {}): Messag
     message: createTestMessage(),
     showAvatar: true,
     isLastOutgoing: false,
-    isLastMessage: false,
     senderName: 'Alice',
     senderColor: 'rgb(100, 100, 200)',
     avatarIdentifier: 'alice@example.com',
@@ -1040,19 +1039,32 @@ describe('MessageBubble', () => {
     })
 
     it('shows the reply button on the last message when it is a whisper', () => {
-      render(<MessageBubble {...whisperProps({ isLastMessage: true })} />)
+      render(<MessageBubble {...whisperProps()} />)
 
       expect(screen.getByRole('button', { name: 'chat.reply' })).toBeInTheDocument()
     })
 
-    it('keeps the reply button hidden on the last message when it is public', () => {
-      render(<MessageBubble {...createDefaultProps({ isLastMessage: true })} />)
+    // Issue #61: row position must not suppress Reply in direct chats or rooms;
+    // this owns toolbar availability and callback wiring, not send serialization.
+    it.each([
+      ['chat', false], ['chat', true],
+      ['groupchat', false], ['groupchat', true],
+    ] as const)('offers Reply for %s outgoing=%s', (type, isOutgoing) => {
+      const onReply = vi.fn()
+      render(<MessageBubble {...createDefaultProps({
+        message: createTestMessage({ type, isOutgoing }),
+        isLastOutgoing: isOutgoing,
+        onReply,
+      })} />)
 
-      expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'chat.reply' }))
+      expect(onReply).toHaveBeenCalledTimes(1)
+      if (isOutgoing) expect(screen.getByRole('button', { name: 'chat.editMessage' })).toBeInTheDocument()
+      else expect(screen.queryByRole('button', { name: 'chat.editMessage' })).not.toBeInTheDocument()
     })
 
     it('hides the reply button on a whisper when the counterpart left the room', () => {
-      render(<MessageBubble {...whisperProps({ isLastMessage: true, counterpartPresent: false })} />)
+      render(<MessageBubble {...whisperProps({ counterpartPresent: false })} />)
 
       expect(screen.queryByRole('button', { name: 'chat.reply' })).not.toBeInTheDocument()
     })
@@ -1082,7 +1094,6 @@ describe('MessageBubble', () => {
       render(<MessageBubble {...whisperProps({
         message: createTestMessage({ isOutgoing: true }),
         isLastOutgoing: true,
-        isLastMessage: true,
       })} />)
 
       expect(screen.getByRole('button', { name: 'chat.editMessage' })).toBeInTheDocument()
@@ -1106,7 +1117,6 @@ describe('MessageBubble', () => {
       render(<MessageBubble {...whisperProps({
         message: createTestMessage({ isOutgoing: true }),
         isLastOutgoing: true,
-        isLastMessage: true,
         counterpartPresent: false,
       })} />)
 

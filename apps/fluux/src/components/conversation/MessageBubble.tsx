@@ -75,7 +75,6 @@ export interface MessageBubbleProps {
   showToolbarForSelection?: boolean
   hideToolbar?: boolean
   isLastOutgoing: boolean
-  isLastMessage: boolean
   /**
    * Whether this row is the LAST in its avatar-group (the next message starts a
    * new group, or this is the last message). Combined with `showAvatar` (group
@@ -275,7 +274,6 @@ function arePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): bool
   if (prev.showToolbarForSelection !== next.showToolbarForSelection) return false
   if (prev.hideToolbar !== next.hideToolbar) return false
   if (prev.isLastOutgoing !== next.isLastOutgoing) return false
-  if (prev.isLastMessage !== next.isLastMessage) return false
   if (prev.isGroupEnd !== next.isGroupEnd) return false
   if (prev.isHovered !== next.isHovered) return false
   if ((prev.onReaction === undefined) !== (next.onReaction === undefined)) return false
@@ -350,7 +348,6 @@ export const MessageBubble = memo(function MessageBubble({
   showToolbarForSelection,
   hideToolbar,
   isLastOutgoing,
-  isLastMessage,
   isGroupEnd = true,
   isDarkMode,
   isHovered,
@@ -497,8 +494,6 @@ export const MessageBubble = memo(function MessageBubble({
     isOutgoing: message.isOutgoing,
     isPrivate: inThread,
     isLastOutgoing,
-    isLastMessage,
-    inThread,
     counterpartGone,
     isIrcGateway: isIrcGateway ?? false,
     canModerate: canModerate === true,

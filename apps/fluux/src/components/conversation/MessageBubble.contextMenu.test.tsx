@@ -31,7 +31,7 @@ function message(overrides: Partial<BaseMessage> = {}): BaseMessage {
 
 function props(overrides: Partial<MessageBubbleProps> = {}): MessageBubbleProps {
   return {
-    message: message(), showAvatar: true, isLastOutgoing: false, isLastMessage: false, senderName: 'Alice',
+    message: message(), showAvatar: true, isLastOutgoing: false, senderName: 'Alice',
     senderColor: 'rgb(100, 100, 200)', avatarIdentifier: 'alice@example.com', myReactions: [],
     onReaction: vi.fn(), getReactorName: vi.fn((id) => id), onReply: vi.fn(), onEdit: vi.fn(),
     onDelete: vi.fn().mockResolvedValue(undefined), formatTime: () => '14:30', timeFormat: '24h', ...overrides,

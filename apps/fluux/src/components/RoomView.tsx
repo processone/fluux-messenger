@@ -729,7 +729,6 @@ export const RoomMessageList = memo(function RoomMessageList({
   onReply,
   onEdit,
   lastOutgoingMessageId,
-  lastMessageId,
   typingUsers,
   activeReactionPickerMessageId,
   onReactionPickerChange,
@@ -794,7 +793,6 @@ export const RoomMessageList = memo(function RoomMessageList({
   onReply: (message: RoomMessage) => void
   onEdit: (message: RoomMessage) => void
   lastOutgoingMessageId: string | null
-  lastMessageId: string | null
   typingUsers: string[]
   activeReactionPickerMessageId: string | null
   onReactionPickerChange: (messageId: string, isOpen: boolean) => void
@@ -1052,7 +1050,6 @@ export const RoomMessageList = memo(function RoomMessageList({
         onReply={onReply}
         onEdit={onEdit}
         isLastOutgoing={rowId === lastOutgoingMessageId}
-        isLastMessage={rowId === lastMessageId}
         hideToolbar={activeReactionPickerMessageId !== null && activeReactionPickerMessageId !== rowId}
         onReactionPickerChange={onReactionPickerChange}
         retractMessage={retractMessage}
@@ -1177,7 +1174,6 @@ interface RoomMessageBubbleWrapperProps {
   onReply: (message: RoomMessage) => void
   onEdit: (message: RoomMessage) => void
   isLastOutgoing: boolean
-  isLastMessage: boolean
   hideToolbar?: boolean
   // Receives the row's own id so the parent can pass a STABLE handler (id bound here).
   onReactionPickerChange?: (messageId: string, isOpen: boolean) => void
@@ -1252,7 +1248,6 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
   onReply,
   onEdit,
   isLastOutgoing,
-  isLastMessage,
   hideToolbar,
   onReactionPickerChange,
   retractMessage,
@@ -1482,7 +1477,6 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         showToolbarForSelection={showToolbarForSelection}
         hideToolbar={hideToolbar}
         isLastOutgoing={isLastOutgoing}
-        isLastMessage={isLastMessage}
         isDarkMode={isDarkMode}
         isHovered={isHovered}
         onMouseEnter={() => onMouseEnter?.(rowId)}

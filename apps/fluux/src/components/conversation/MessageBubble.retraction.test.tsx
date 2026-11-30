@@ -55,7 +55,7 @@ const retraction = (id: string) => xml('message', { type: 'chat', id: `r-${id}`,
   xml('retract', { xmlns: NS_RETRACT, id }), xml('fallback', { xmlns: 'urn:xmpp:fallback:0', for: NS_RETRACT }), xml('body', {}, 'retracted'))
 
 const props = (message: Message): MessageBubbleProps => ({
-  message, showAvatar: true, isLastOutgoing: false, isLastMessage: false, senderName: 'Bob', senderColor: 'rgb(1,1,1)',
+  message, showAvatar: true, isLastOutgoing: false, senderName: 'Bob', senderColor: 'rgb(1,1,1)',
   avatarIdentifier: peer, myReactions: [], onReaction: vi.fn(), getReactorName: vi.fn(id => id),
   onReply: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn().mockResolvedValue(undefined), formatTime: () => '14:30', timeFormat: '24h',
 })

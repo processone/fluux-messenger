@@ -734,16 +734,11 @@ describe('ChatView', () => {
     it('should show reply button on message hover', async () => {
       render(<ChatView />)
 
-      // Find message container and hover
-      const messageText = screen.getByText('Hello there!')
-      const messageContainer = messageText.closest('[data-message-id]')
-
-      if (messageContainer) {
-        fireEvent.mouseEnter(messageContainer)
-
-        await waitFor(() => {
-          expect(screen.getByTestId('icon-reply')).toBeInTheDocument()
-        })
+      // Issue #61: each rendered row owns its Reply action, including the newest.
+      for (const text of ['Hello there!', 'Another message']) {
+        const row = screen.getByText(text).closest('[data-message-id]') as HTMLElement
+        fireEvent.mouseEnter(row)
+        await waitFor(() => expect(within(row).getByTestId('icon-reply')).toBeInTheDocument())
       }
     })
 
@@ -873,7 +868,7 @@ describe('ChatView', () => {
     expect(within(firstRow).queryByTestId('icon-edit')).toBeNull()
     expect(within(secondRow).getByTestId('icon-edit')).toBeInTheDocument()
     expect(within(firstRow).getByTestId('icon-reply')).toBeInTheDocument()
-    expect(within(secondRow).queryByTestId('icon-reply')).toBeNull()
+    expect(within(secondRow).getByTestId('icon-reply')).toBeInTheDocument()
     expect(firstRow.querySelector('[data-message-toolbar]')).toHaveClass('opacity-0')
     expect(secondRow.querySelector('[data-message-toolbar]')).toHaveClass('opacity-100')
     fireEvent.mouseEnter(firstRow)

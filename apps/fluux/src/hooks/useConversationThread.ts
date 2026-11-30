@@ -21,7 +21,7 @@ export interface ConversationThreadSource<M extends ThreadMessage> {
   kind: 'chat' | 'room'
   /** The conversation id (the room's address for a room); undefined while none is open. */
   id: string | undefined
-  /** The rows the list, find on page, keyboard selection and the last row show. */
+  /** Keyboard selection and find on page must follow displayed rows, not hidden messages. */
   displayMessages: M[]
   /** Every loaded message, including rows a view hides: the last editable message comes from here. */
   allMessages: M[]
@@ -82,9 +82,6 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
 
   const lastEditableMessage = findLastEditableMessage(allMessages)
   const lastOutgoingMessageId = lastEditableMessage ? messageRowId(lastEditableMessage) ?? null : null
-  // The reply button is disabled for the last row: its context is already clear
-  const lastMessage = displayMessages[displayMessages.length - 1]
-  const lastMessageId = lastMessage ? messageRowId(lastMessage) ?? null : null
 
   const handleSearchInConversation = id && onSearchInConversation ? () => onSearchInConversation(id) : undefined
   const handleShowSaved = id && onShowSavedInConversation ? () => onShowSavedInConversation(id) : undefined
@@ -266,7 +263,6 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
       onLiveEdgeMeasured: reportLiveEdge,
       onEdit: setEditingMessage,
       lastOutgoingMessageId,
-      lastMessageId,
       activeReactionPickerMessageId,
       onReactionPickerChange: handleReactionPickerChange,
       selectedMessageId,
