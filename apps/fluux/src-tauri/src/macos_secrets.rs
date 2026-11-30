@@ -3644,13 +3644,10 @@ mod tests {
         #[derive(Clone)]
         struct Capture {
             output: Arc<Mutex<Vec<u8>>>,
-            owner: std::thread::ThreadId,
         }
         impl Write for Capture {
             fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-                if std::thread::current().id() == self.owner {
-                    self.output.lock().unwrap().extend_from_slice(b);
-                }
+                self.output.lock().unwrap().extend_from_slice(b);
                 Ok(b.len())
             }
             fn flush(&mut self) -> std::io::Result<()> {
@@ -3660,7 +3657,6 @@ mod tests {
         let output = Arc::new(Mutex::new(Vec::new()));
         let writer = Capture {
             output: output.clone(),
-            owner: std::thread::current().id(),
         };
         let subscriber = tracing_subscriber::fmt()
             .with_ansi(false)
