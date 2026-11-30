@@ -520,6 +520,8 @@ test.describe('room sharing disclosure', () => {
       await expect(disclosure).toBeFocused()
       await expect(page.getByRole('switch', { name: french.shareInRoom, exact: true })).toHaveAttribute('aria-checked', 'false')
       expect(await panelSaveCalls(page)).toBe(2)
+      await disclosure.locator('..').getByText(french.roomDescription, { exact: true })
+        .evaluate(node => node.scrollIntoView({ block: 'end' }))
       await page.screenshot({ path: join(process.env.FLUUX_PANEL_EVIDENCE, `${test.info().project.name}-fr-expanded.png`) })
     }
   })
