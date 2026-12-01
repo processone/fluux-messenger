@@ -251,25 +251,98 @@ export async function restoreMessageActionFocus(page: Page, row: Locator) {
   await waitForActions(page, (await row.getAttribute('data-message-id'))!)
 }
 
-export async function tabOutOfMessageActions(page: Page) {
-  const composer = page.locator('textarea.message-input, .message-input[contenteditable="true"]').last()
-  const dateControls = page.locator('[data-date-pill]')
-  const maximumDateStops = await dateControls.count()
-  const stops: string[] = []
-  await page.keyboard.press('Tab')
-  // Native Tab must traverse the calendar controls; directly focusing the composer would conceal a broken route.
-  for (let index = 0; index < maximumDateStops; index++) {
-    const focusedDate = page.locator('[data-date-pill]:focus')
-    if (await focusedDate.count() === 0) break
-    await expect(focusedDate).toBeVisible()
-    stops.push((await focusedDate.getAttribute('aria-label')) ?? '')
-    await page.keyboard.press('Tab')
-  }
-  await expect(composer).toBeFocused()
-  await test.info().attach('message-actions-tab-route', {
-    body: JSON.stringify({ dateStops: stops, destination: await composer.getAttribute('aria-label') }),
-    contentType: 'application/json',
+export async function tabOutOfMessageActions(page: Page, { expectedHoldAtFloatingDate }: { expectedHoldAtFloatingDate?: string } = {}) {
+  const waitForFloatingDateRecovery = expectedHoldAtFloatingDate !== undefined
+  const thread = page.locator('[data-conversation-thread]:not([inert])')
+  const composer = thread.locator('textarea.message-input, .message-input[contenteditable="true"]').last()
+  const floating = thread.locator('[data-floating-date]')
+  const dateCount = await thread.locator('[data-date-pill]').count()
+  // The pill may lose focus before Playwright can sample it after a keypress.
+  const observation = await composer.evaluateHandle(composer => {
+    const thread = composer.closest('[data-conversation-thread]')!
+    const floating = thread.querySelector('[data-floating-date]')
+    const list = thread.querySelector('[data-message-list]')
+    const actions = thread.querySelector('[data-header-overflow-trigger]')
+    const messages = thread.querySelector('[data-date-focus-target]')
+    const initialFocus = document.activeElement?.closest('[data-message-toolbar]') ? document.activeElement : null
+    const controller = new AbortController()
+    const options = { capture: true, signal: controller.signal }
+    function record(event: 'Tab' | 'focus', target: EventTarget | null) {
+      const element = target instanceof HTMLElement ? target : null
+      const date = element?.matches('[data-date-pill]') && thread.contains(element) ? element : null
+      const box = date?.getBoundingClientRect()
+      const stop = element === composer ? 'composer'
+        : element && element === actions ? 'conversation actions'
+        : element && element === messages ? 'message list'
+        : date ? floating?.contains(date) ? 'floating date' : 'inline date'
+        : element && element === initialFocus ? 'message action' : 'unexpected'
+      return { event, stop, label: element?.getAttribute('aria-label'), dateVisible: !!(date && box && box.width > 0 && box.height > 0
+        && getComputedStyle(date).visibility === 'visible' && !date.closest('[inert], [aria-hidden="true"]')),
+        floatingHidden: floating?.getAttribute('aria-hidden'), held: list?.getAttribute('data-message-interaction') }
+    }
+    const events: ReturnType<typeof record>[] = []
+    document.addEventListener('focusin', event => events.push(record('focus', event.target)), options)
+    document.addEventListener('keydown', event => {
+      if (event.isTrusted && event.key === 'Tab') events.push(record('Tab', event.target))
+    }, options)
+    return { events, stop: () => controller.abort() }
   })
+  let previous = 'message action'
+  let recovered = false
+  let read = 0
+  let remaining = dateCount + 1
+  try {
+    while (remaining-- > 0) {
+      await page.keyboard.press('Tab')
+      if (waitForFloatingDateRecovery && read === 0) {
+        await expect(floating).toHaveAttribute('aria-hidden', 'true')
+      }
+      const events = await observation.evaluate(({ events }, from) => events.slice(from), read)
+      read += events.length
+      let pressed = false
+      let advanced = false
+      for (const visit of events) {
+        if (visit.event === 'Tab') {
+          expect(pressed, 'Each step sends one native Tab').toBe(false)
+          expect(visit.stop, 'Tab must continue from the last observed focus stop').toBe(previous)
+          pressed = true
+          continue
+        }
+        if (visit.stop === 'conversation actions') {
+          expect(previous, 'Only a disappearing focused floating date pill can return to conversation actions').toBe('floating date')
+          expect(visit.floatingHidden).toBe('true')
+          expect(recovered, 'The same route must not loop back to conversation actions').toBe(false)
+          if (waitForFloatingDateRecovery) expect(visit.held, 'The hold must be gone when focus returns to conversation actions').toBeNull()
+          recovered = true
+          // Recovery restarts at the list, before any remaining date controls.
+          remaining = dateCount + 1
+        } else {
+          expect(pressed, 'Only date pill recovery may move focus between Tabs').toBe(true)
+          expect(advanced, 'Each Tab advances to just one focus stop apart from date pill recovery').toBe(false)
+          if (visit.stop === 'floating date' && waitForFloatingDateRecovery && !recovered) {
+            expect(visit.held, 'The original message must still be held when the floating date pill receives focus').toBe(expectedHoldAtFloatingDate)
+          }
+          if (previous === 'conversation actions') {
+            expect(visit.stop, 'Tab from conversation actions must enter the message list').toBe('message list')
+          } else {
+            expect(['floating date', 'inline date', 'composer'], 'Unexpected Tab stop').toContain(visit.stop)
+            if (visit.stop !== 'composer') expect(visit.dateVisible, 'Tab must only enter visible date controls').toBe(true)
+          }
+          advanced = true
+        }
+        previous = visit.stop
+      }
+      expect(advanced, 'Tab must advance focus').toBe(true)
+      if (previous === 'composer') break
+    }
+    if (waitForFloatingDateRecovery) expect(recovered, 'The pill must hide while focused before continuing').toBe(true)
+    expect(previous, 'The Tab route must reach the composer').toBe('composer')
+    await expect(composer).toBeFocused()
+  } finally {
+    const events = await observation.evaluate(({ events, stop }) => { stop(); return events })
+    await observation.dispose()
+    await test.info().attach('message-actions-tab-route', { body: JSON.stringify(events), contentType: 'application/json' })
+  }
 }
 
 type LayoutRect = { top: number; bottom: number; left: number; right: number; width: number; height: number }
