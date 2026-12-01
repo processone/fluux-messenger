@@ -1067,6 +1067,10 @@ em-emoji-picker {
     margin-block-end: 8px;
     border: 1px solid var(--fluux-panel-border);
     border-radius: var(--fluux-radius-l);
+    box-shadow: var(--fluux-shadow-panel);
+    overflow: hidden;
+  }
+  :root[data-tauri="true"][data-platform="linux"] .content-panel {
     /* WebKitGTK repaints the large blur during the adjacent search spinner's
        animation, delaying IndexedDB callbacks. Cache the outer shadow as an
        image; the 72px gutter contains its blur and the slices keep corners fixed. */
@@ -1074,7 +1078,6 @@ em-emoji-picker {
     outline: 1px solid var(--fluux-panel-border);
     outline-offset: -1px;
     box-shadow: var(--fluux-panel-highlight);
-    overflow: hidden;
   }
 }
 

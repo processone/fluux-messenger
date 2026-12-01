@@ -116,8 +116,9 @@ native smoke evidence and complete release qualification separate.
 
 The opt-in search test compares release-mode desktop executables on the same
 installed WebKitGTK. It uses a private network namespace, X11 display, D-Bus and
-fresh HOME/XDG directories. A loopback-only XMPP fixture supplies five demo
-messages; no real account, saved profile or external service is used. It needs
+fresh HOME/XDG directories and a minimal private device tree. A loopback-only
+XMPP fixture supplies five demo messages; no real account, saved profile,
+host GPU/audio device or external service is used. It needs
 `bwrap`, `ip`, `setpriv`, `timeout`, `xdotool`, `pkg-config` and the GUI tools above.
 Missing tools and startup errors fail the test, rather than count as timings.
 
@@ -132,13 +133,15 @@ FLUUX_SEARCH_APP=/absolute/candidate/fluux \
 FLUUX_SEARCH_REFERENCE=/absolute/reference/fluux-messenger \
 FLUUX_SEARCH_EVIDENCE=/absolute/output/search \
 FLUUX_SEARCH_TEMP=/absolute/scratch/search \
-node --test scripts/native-tests/linux-gui/search-latency.test.mjs
+node scripts/native-tests/linux-gui/search-latency.probe.mjs
 ```
 
 `FLUUX_TAURI_DRIVER` optionally selects the installed Tauri driver. The test
 alternates reference/candidate order and runs three native-key trials in each
-fresh profile. It prepares `documen`, sends a real `t` key and verifies the exact
-query and matching packaging-note result. It records trusted key-to-result DOM
+fresh profile. Identical candidate/reference executable digests are rejected
+before setup. It prepares `documen`, requires no prefix hit at the real `t` key,
+and verifies the final query, highlighted word and packaging-note snippet in the
+sole result row. It records trusted key-to-result DOM
 timing, executable digests, WebKitGTK version and screenshots. This is not a
 first-painted-pixel measurement. A separated slowdown exceeding 50 ms fails;
 the margin avoids treating sampling/load noise as the reproduced gap over 120 ms.

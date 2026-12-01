@@ -22,6 +22,9 @@ test('Linux desktop local search has no separated slowdown against the reference
   const reference = required('FLUUX_SEARCH_REFERENCE')
   const evidence = required('FLUUX_SEARCH_EVIDENCE')
   const temporary = required('FLUUX_SEARCH_TEMP')
+  const candidateDigest = digest(app)
+  const referenceDigest = digest(reference)
+  assert.notEqual(candidateDigest, referenceDigest, 'Candidate and reference must be different executables, not identical bytes at different paths')
   const driver = resolve(process.env.FLUUX_TAURI_DRIVER ?? join(process.env.HOME, '.local/share/fluux-gui-tools/bin/tauri-driver'))
   const root = resolve(here, '../../..')
   for (const output of [evidence, temporary]) {
@@ -33,7 +36,7 @@ test('Linux desktop local search has no separated slowdown against the reference
   mkdirSync(temporary, { recursive: true })
   const directory = mkdtempSync(join(temporary, 'search-'))
   const provenance = {
-    app: { sha256: digest(app) }, reference: { sha256: digest(reference) },
+    app: { sha256: candidateDigest }, reference: { sha256: referenceDigest },
     webkit: execFileSync('pkg-config', ['--modversion', 'webkit2gtk-4.1'], { encoding: 'utf8' }).trim(),
     os: execFileSync('uname', ['-sr'], { encoding: 'utf8' }).trim(),
   }
@@ -51,7 +54,11 @@ test('Linux desktop local search has no separated slowdown against the reference
       for (const row of rows) {
         assert.equal(row.query, 'document')
         assert.equal(row.trusted, true)
+        assert.equal(row.queryBeforeKey, 'documen')
+        assert.equal(row.hitsBeforeKey, 0)
         assert.equal(row.count, 1)
+        assert.equal(row.highlight, 'document')
+        assert.equal(row.snippet, 'The packaging notes are in the release document.')
         assert.match(row.body, /The packaging notes are in the release document\./)
         assert.ok(row.elapsed > 0)
       }
