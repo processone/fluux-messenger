@@ -106,7 +106,7 @@ try {
       const pressed=event=>{
         if(event.target!==input||event.key!=='t'||!event.isTrusted)return;
         key={time:performance.timeOrigin+event.timeStamp,trusted:event.isTrusted,queryBeforeKey:input.value,hitsBeforeKey:hits().length};
-        if(key.hitsBeforeKey){window.searchReading={error:'The prefix result arrived before the final native key'};observer.disconnect();document.removeEventListener('keydown',pressed,true);}
+        if(key.hitsBeforeKey){window.searchReading={invalidTrial:'The prefix result arrived before the final native key'};observer.disconnect();document.removeEventListener('keydown',pressed,true);}
       };
       document.addEventListener('keydown',pressed,true);
       const observer=new MutationObserver(()=>{
@@ -122,7 +122,7 @@ try {
     const before = load()
     execFileSync('xdotool', ['key', '--clearmodifiers', 't'])
     const reading = await ready('return window.searchReading', 'Matching search result absent')
-    assert.equal(reading.error, undefined, reading.error)
+    assert.equal(reading.invalidTrial, undefined, reading.invalidTrial)
     rows.push({ ...reading, load: { before, after: load() } })
   }
   const screenshot = await client.command('GET', `/session/${client.id}/screenshot`)
