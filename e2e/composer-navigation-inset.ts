@@ -24,6 +24,7 @@ test.describe('Android composer navigation inset', () => {
       const form = page.locator('[data-conversation-tail] .composer-form')
       const padding = () => form.evaluate(element => parseFloat(getComputedStyle(element).paddingBottom))
       const base = await padding()
+      const clearance = () => form.locator('.composer-card').evaluate(element => innerHeight - element.getBoundingClientRect().bottom)
 
       await page.evaluate(inset => {
         document.documentElement.style.setProperty('--android-navigation-inset-bottom', `${inset}px`)
@@ -32,12 +33,15 @@ test.describe('Android composer navigation inset', () => {
       await editor.fill('Checking the gesture handle')
       await expect(editor).toBeFocused()
       await expect.poll(padding).toBe(base)
+      await expect.poll(clearance).toBeCloseTo(base, 1)
       await page.evaluate(() => { document.documentElement.dataset.keyboardDocked = 'false' })
       await expect.poll(padding).toBe(base + NAVIGATION_INSET)
+      await expect.poll(clearance).toBeGreaterThanOrEqual(NAVIGATION_INSET)
       await expect(editor).toBeFocused()
       expect(await editor.evaluate(element => element instanceof HTMLTextAreaElement ? element.value : element.textContent)).toBe('Checking the gesture handle')
       await editor.blur()
       await expect.poll(padding).toBe(base + NAVIGATION_INSET)
+      await expect.poll(clearance).toBeGreaterThanOrEqual(NAVIGATION_INSET)
 
       // Chromium can supply the actual env() value; overriding padding would bypass the code under test.
       if (browserName === 'chromium') {
@@ -53,10 +57,33 @@ test.describe('Android composer navigation inset', () => {
         })
         expect(probe).toBe(`${NAVIGATION_INSET}px`)
         await expect.poll(padding).toBe(base + NAVIGATION_INSET)
+        await expect.poll(clearance).toBeGreaterThanOrEqual(NAVIGATION_INSET)
         await page.evaluate(() => { document.documentElement.dataset.keyboardDocked = 'true' })
         await expect.poll(padding).toBe(base)
+        await expect.poll(clearance).toBeCloseTo(base, 1)
         await session.detach()
       }
     })
   }
+
+  // Scope intent: the fix is for screen-edge conversation footers, not embedded share composers.
+  test('preserves embedded composer spacing with native navigation present', async ({ page }) => {
+    await bootDemo(page, '/demo.html?tutorial=false')
+    await activateChat(page, 'emma@fluux.chat')
+    await page.locator('[data-conversation-tail] .composer-form').evaluate(element => {
+      const embedded = element.cloneNode(true) as HTMLElement
+      embedded.id = 'embedded-composer'
+      document.body.append(embedded)
+    })
+    const embedded = page.locator('#embedded-composer')
+    const padding = () => embedded.evaluate(element => getComputedStyle(element).paddingBottom)
+    const base = await padding()
+    await page.evaluate(inset => {
+      document.documentElement.style.setProperty('--android-navigation-inset-bottom', `${inset}px`)
+      document.documentElement.dataset.keyboardDocked = 'false'
+    }, NAVIGATION_INSET)
+    await expect.poll(padding).toBe(base)
+    await page.evaluate(() => { document.documentElement.dataset.keyboardDocked = 'true' })
+    await expect.poll(padding).toBe(base)
+  })
 })
