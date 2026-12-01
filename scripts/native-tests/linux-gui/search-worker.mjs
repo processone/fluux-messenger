@@ -102,17 +102,27 @@ try {
     await ready('return document.querySelectorAll("[data-search-result-id]").length===0', 'Previous result retained')
     await execute(`const input=document.querySelector('input[role=combobox],input[placeholder*="Search messages"]');input.focus();document.execCommand('insertText',false,'documen');window.searchReading=null;
       let key;
-      const pressed=event=>{if(event.target===input&&event.key==='t')key={time:performance.timeOrigin+event.timeStamp,trusted:event.isTrusted};};
+      const hits=()=>[...document.querySelectorAll('[data-search-result-id]')].filter(el=>el.clientWidth&&el.clientHeight);
+      const pressed=event=>{
+        if(event.target!==input||event.key!=='t'||!event.isTrusted)return;
+        key={time:performance.timeOrigin+event.timeStamp,trusted:event.isTrusted,queryBeforeKey:input.value,hitsBeforeKey:hits().length};
+        if(key.hitsBeforeKey){window.searchReading={error:'The prefix result arrived before the final native key'};observer.disconnect();document.removeEventListener('keydown',pressed,true);}
+      };
       document.addEventListener('keydown',pressed,true);
       const observer=new MutationObserver(()=>{
-        const hits=[...document.querySelectorAll('[data-search-result-id]')].filter(el=>el.clientWidth&&el.clientHeight);
-        if(!key||!hits.length)return;
-        window.searchReading={elapsed:performance.timeOrigin+performance.now()-key.time,trusted:key.trusted,query:input.value,count:hits.length,body:document.querySelector('aside').innerText};
+        if(!key||key.hitsBeforeKey||input.value!=='document')return;
+        const rows=hits();
+        if(rows.length!==1)return;
+        const mark=rows[0].querySelector('mark.search-match');
+        const snippet=mark?.closest('p')?.textContent;
+        if(mark?.textContent!=='document'||snippet!=='The packaging notes are in the release document.')return;
+        window.searchReading={elapsed:performance.timeOrigin+performance.now()-key.time,trusted:key.trusted,queryBeforeKey:key.queryBeforeKey,hitsBeforeKey:key.hitsBeforeKey,query:input.value,count:rows.length,highlight:mark.textContent,snippet,body:rows[0].innerText};
         observer.disconnect();document.removeEventListener('keydown',pressed,true);
       });observer.observe(document.querySelector('aside'),{childList:true,subtree:true});`)
     const before = load()
     execFileSync('xdotool', ['key', '--clearmodifiers', 't'])
     const reading = await ready('return window.searchReading', 'Matching search result absent')
+    assert.equal(reading.error, undefined, reading.error)
     rows.push({ ...reading, load: { before, after: load() } })
   }
   const screenshot = await client.command('GET', `/session/${client.id}/screenshot`)

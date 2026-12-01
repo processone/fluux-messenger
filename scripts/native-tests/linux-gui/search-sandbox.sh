@@ -7,10 +7,11 @@ P=$(mktemp -d "$T/profile.XXXXXX")
 trap 'rm -rf -- "$P"' EXIT
 mkdir -m 700 "$P"/{config,data,cache,runtime}
 printf '<busconfig><type>session</type><listen>unix:tmpdir=/tmp</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>\n' > "$P/bus.conf"
-timeout -k 3s 50s bwrap --die-with-parent --unshare-user --unshare-net --cap-add CAP_NET_ADMIN --unshare-ipc --unshare-pid --ro-bind / / --dev-bind /dev /dev --proc /proc --tmpfs /tmp --tmpfs /run/user --bind "$T" "$T" --bind "$E" "$E" --clearenv --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv HOME "$P" --setenv XDG_CONFIG_HOME "$P/config" --setenv XDG_DATA_HOME "$P/data" --setenv XDG_CACHE_HOME "$P/cache" --setenv XDG_RUNTIME_DIR "$P/runtime" --setenv GDK_BACKEND x11 --setenv NO_AT_BRIDGE 1 --setenv GTK_THEME Adwaita:light --setenv GSETTINGS_BACKEND memory --setenv LIBGL_ALWAYS_SOFTWARE 1 -- /bin/bash -c '
+timeout -k 3s 50s bwrap --die-with-parent --unshare-user --uid 0 --gid 0 --unshare-net --cap-add CAP_NET_ADMIN --cap-add CAP_SETPCAP --unshare-ipc --unshare-pid --ro-bind / / --dev /dev --proc /proc --tmpfs /tmp --tmpfs /run/user --bind "$T" "$T" --bind "$E" "$E" --clearenv --setenv PATH /usr/bin:/bin --setenv LANG C.UTF-8 --setenv HOME "$P" --setenv XDG_CONFIG_HOME "$P/config" --setenv XDG_DATA_HOME "$P/data" --setenv XDG_CACHE_HOME "$P/cache" --setenv XDG_RUNTIME_DIR "$P/runtime" --setenv GDK_BACKEND x11 --setenv NO_AT_BRIDGE 1 --setenv GTK_THEME Adwaita:light --setenv GSETTINGS_BACKEND memory --setenv LIBGL_ALWAYS_SOFTWARE 1 -- /bin/bash -c '
   set -eu
   ip link set dev lo up
-  exec setpriv --inh-caps=-all --ambient-caps=-all -- dbus-run-session --config-file="$HOME/bus.conf" -- /bin/bash -c '\''
+  # Namespace-local UID 0 must not regain setup capabilities on a later exec.
+  exec setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all -- dbus-run-session --config-file="$HOME/bus.conf" -- /bin/bash -c '\''
     set -eu
     export XAUTHORITY="$HOME/Xauthority"
     cookie=$(mcookie)
