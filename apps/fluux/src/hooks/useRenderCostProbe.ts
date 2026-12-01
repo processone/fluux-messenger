@@ -45,6 +45,10 @@ function ensureBackgroundTracking(): void {
 }
 
 export function useRenderCostProbe(label: string, getContext: () => string): void {
+  // The React Compiler does not treat `performance.now()` as a dependency: it
+  // would reuse the layout effect, with its first `renderStart`, until `label`
+  // or `getContext` changed.
+  'use no memo'
   ensureBackgroundTracking()
 
   // Read at render-body call time — before this component's children render.
