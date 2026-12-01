@@ -251,7 +251,8 @@ export async function restoreMessageActionFocus(page: Page, row: Locator) {
   await waitForActions(page, (await row.getAttribute('data-message-id'))!)
 }
 
-export async function tabOutOfMessageActions(page: Page, { waitForFloatingDateRecovery = false } = {}) {
+export async function tabOutOfMessageActions(page: Page, { expectedHoldAtFloatingDate }: { expectedHoldAtFloatingDate?: string } = {}) {
+  const waitForFloatingDateRecovery = expectedHoldAtFloatingDate !== undefined
   const thread = page.locator('[data-conversation-thread]:not([inert])')
   const composer = thread.locator('textarea.message-input, .message-input[contenteditable="true"]').last()
   const floating = thread.locator('[data-floating-date]')
@@ -311,11 +312,16 @@ export async function tabOutOfMessageActions(page: Page, { waitForFloatingDateRe
           expect(previous, 'Only a disappearing focused floating date pill can return to conversation actions').toBe('floating date')
           expect(visit.floatingHidden).toBe('true')
           expect(recovered, 'The same route must not loop back to conversation actions').toBe(false)
+          if (waitForFloatingDateRecovery) expect(visit.held, 'The hold must be gone when focus returns to conversation actions').toBeNull()
           recovered = true
           // Recovery restarts at the list, before any remaining date controls.
           remaining = dateCount + 1
         } else {
           expect(pressed, 'Only date pill recovery may move focus between Tabs').toBe(true)
+          expect(advanced, 'Each Tab advances to just one focus stop apart from date pill recovery').toBe(false)
+          if (visit.stop === 'floating date' && waitForFloatingDateRecovery && !recovered) {
+            expect(visit.held, 'The original message must still be held when the floating date pill receives focus').toBe(expectedHoldAtFloatingDate)
+          }
           if (previous === 'conversation actions') {
             expect(visit.stop, 'Tab from conversation actions must enter the message list').toBe('message list')
           } else {
@@ -330,6 +336,7 @@ export async function tabOutOfMessageActions(page: Page, { waitForFloatingDateRe
       if (previous === 'composer') break
     }
     if (waitForFloatingDateRecovery) expect(recovered, 'The pill must hide while focused before continuing').toBe(true)
+    expect(previous, 'The Tab route must reach the composer').toBe('composer')
     await expect(composer).toBeFocused()
   } finally {
     const events = await observation.evaluate(({ events, stop }) => { stop(); return events })
