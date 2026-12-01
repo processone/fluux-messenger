@@ -561,6 +561,8 @@ describe('searchIndex', () => {
   })
 
   describe('removeConversation', () => {
+    // Legacy-list removal remains required until the time-sorted copy is ready.
+    beforeEach(async () => { await useOldLists() })
     async function storedTokens(): Promise<Map<string, string[]>> {
       const db = await openDB('fluux-search-index:test@example.com')
       try {
@@ -1364,6 +1366,8 @@ describe('searchIndex', () => {
   // ===========================================================================
 
   describe.each(['chat', 'room'] as const)('%s coalesced posting mutations', kind => {
+    // These bounds protect the legacy writer while an upgraded account is copying.
+    beforeEach(async () => { await useOldLists() })
     afterEach(() => { vi.restoreAllMocks() })
     it('bounds IDB writes for insertion, identical replay and replacement', async () => {
       const rows = Array.from({ length: 50 }, (_, i) => kind === 'chat'

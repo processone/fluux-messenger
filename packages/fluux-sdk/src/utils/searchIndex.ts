@@ -668,8 +668,8 @@ const postingKeyId = (key: PostingKey) => `${key[0]}\u0000${key[1]}\u0000${key[2
 /**
  * The one place that changes a document inside a write transaction. It keeps the
  * time-sorted rows (`search-postings`) and the document in step, so no caller can
- * change one without the other. The old posting lists stay the caller's job until
- * they are removed.
+ * change one without the other. Callers keep the legacy lists current only while
+ * the ready marker is absent in their transaction.
  */
 function createDocumentWriter(tx: SearchWriteTx) {
   const docs = tx.objectStore(DOCS_STORE)
@@ -918,11 +918,12 @@ async function writeIndexBatch(
     const tokensStore = tx.objectStore(TOKENS_STORE)
     const docsStore = tx.objectStore(DOCS_STORE)
     const writer = createDocumentWriter(tx)
+    const keepLegacy = !await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)
     const postings = new Map<string, { before: string[]; after: Set<string> }>()
     const getPostings = async (token: string): Promise<Set<string>> => {
       let entry = postings.get(token)
       if (!entry) {
-        const before = (await tokensStore.get(token))?.postings ?? []
+        const before = keepLegacy ? (await tokensStore.get(token))?.postings ?? [] : []
         entry = { before, after: new Set(before) }
         postings.set(token, entry)
       }
@@ -983,6 +984,7 @@ async function writeIndexBatch(
         for (const token of doc.tokens) (await getPostings(token)).add(indexId)
       }
       for (const [token, { before, after }] of postings) {
+        if (!keepLegacy) break
         if (before.length === after.size && before.every(id => after.has(id))) continue
         if (after.size) await tokensStore.put({ token, postings: [...after] })
         else await tokensStore.delete(token)
@@ -1044,10 +1046,11 @@ export async function removeConversation(
     try {
       const docs = (await docsStore.index('conversationId').getAll(conversationId))
         .filter(doc => doc.isRoom === isRoom)
+      const keepLegacy = !await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)
       const dropped = new Map<string, Set<string>>()
       for (const doc of docs) {
         await writer.delete(doc)
-        for (const token of doc.tokens) {
+        for (const token of keepLegacy ? doc.tokens : []) {
           let ids = dropped.get(token)
           if (!ids) dropped.set(token, ids = new Set())
           ids.add(doc.indexId)
@@ -1457,7 +1460,7 @@ async function searchTimeSorted(
     // Documents already taken, so a correction that moves one past the cursor cannot repeat it.
     const seen = new Set<string>()
     while (limited.length < limit) {
-      const tx = db.transaction([DOCS_STORE, POSTINGS_STORE, TOKENS_STORE], 'readonly')
+      const tx = db.transaction([DOCS_STORE, POSTINGS_STORE], 'readonly')
       void tx.done.catch(() => {})
       const rows = tx.objectStore(POSTINGS_STORE)
       const docs = tx.objectStore(DOCS_STORE)
@@ -1465,10 +1468,8 @@ async function searchTimeSorted(
       // The driving side is the one with the fewest rows; the rest are lookups.
       // Worked out once: later pages reuse it.
       if (!plan) {
-        const prefixTokens = prefixToken
-          ? await tx.objectStore(TOKENS_STORE).getAllKeys(IDBKeyRange.bound(prefixToken, prefixToken + '\uffff')) : []
-        // Row-only indexes remain readable after their legacy word lists are retired.
-        if (prefixToken && prefixTokens.length === 0) {
+        const prefixTokens: string[] = []
+        if (prefixToken) {
           let cursor = await rows.openKeyCursor(IDBKeyRange.bound([prefixToken], [prefixToken + '\uffff']))
           while (cursor) {
             const token = cursor.key[0]
@@ -1743,13 +1744,40 @@ export async function migrateSearchPostings(): Promise<void> {
         }
         scope.assertCurrent()
         await markPostingsReady(scope.jid)
-        if (await isPostingsReady(scope.jid)) return
+        if (await isPostingsReady(scope.jid)) {
+          scope.assertCurrent()
+          await clearLegacySearchTokens(scope.jid, scope.assertCurrent)
+          return
+        }
       }
     } catch (error) {
       if (!isStorageFull(error)) throw error
       console.warn('[searchIndex] Not enough storage to build the time-sorted index; retrying at next login')
     }
   })
+}
+
+/**
+ * Keep the empty store until an unrelated schema upgrade. Clearing outside an
+ * upgrade is atomic and retryable; checking readiness in this transaction also
+ * serializes it with writers in other windows.
+ */
+async function clearLegacySearchTokens(scopeJid: string | null, assertCurrent: () => void): Promise<void> {
+  const db = await getDB(scopeJid)
+  assertCurrent()
+  const tx = db.transaction([TOKENS_STORE, META_STORE], 'readwrite')
+  void tx.done.catch(() => {})
+  try {
+    if (await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)) {
+      assertCurrent()
+      await tx.objectStore(TOKENS_STORE).clear()
+    }
+    await tx.done
+  } catch (error) {
+    try { tx.abort() } catch { /* The failed request may already have aborted it. */ }
+    await tx.done.catch(() => {})
+    throw error
+  }
 }
 
 /** Whether the time-sorted index holds every document. */
@@ -1801,6 +1829,7 @@ async function copyFiltersBatch(scopeJid: string | null, assertCurrent: () => vo
     }
     const docs = tx.objectStore(DOCS_STORE)
     const writer = createDocumentWriter(tx)
+    const keepLegacy = !await meta.get(POSTINGS_READY_KEY)
     for (const snapshot of pending) {
       assertCurrent()
       const current = await docs.get(snapshot.indexId)
@@ -1808,7 +1837,7 @@ async function copyFiltersBatch(scopeJid: string | null, assertCurrent: () => vo
       const source = sameIndexDocument(current, snapshot) ? sources.get(current.indexId) : undefined
       if (source && (source.isRetracted || isNoLocalStore(source))) {
         await writer.delete(current)
-        for (const token of current.tokens) {
+        for (const token of keepLegacy ? current.tokens : []) {
           const entry = await tx.objectStore(TOKENS_STORE).get(token)
           const postings = entry?.postings.filter(id => id !== current.indexId) ?? []
           if (postings.length) await tx.objectStore(TOKENS_STORE).put({ token, postings })

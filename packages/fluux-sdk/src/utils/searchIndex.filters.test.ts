@@ -61,12 +61,11 @@ describe('date spans on the search index', () => {
 
   it('narrows the old lists the same way before the time-sorted index is ready', async () => {
     await initSearchIndex(SCOPE)
-    await indexMessages(Array.from({ length: 24 }, (_, i) => chat(i, 'alice@example.test', 'old lists')), {}, SCOPE)
     const { openDB } = await import('idb')
     const db = await openDB(`fluux-search-index:${SCOPE}`)
     await db.delete('search-meta', 'postings-ready')
     db.close()
-    _resetDBForTesting()
+    await indexMessages(Array.from({ length: 24 }, (_, i) => chat(i, 'alice@example.test', 'old lists')), {}, SCOPE)
     const results = await search('old', { after: T0 + 20 * HOUR })
     expect(results.map(r => r.messageId)).toEqual(['m23', 'm22', 'm21', 'm20'])
   })
