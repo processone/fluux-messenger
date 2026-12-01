@@ -18,7 +18,9 @@ Suggestions appear after an explicit prefix such as `from:` or `has:`, not while
 
 ## Local history preparation
 
-The existing time-sorted word-posting store also holds sender and content facets. No extra index table or message-cache schema is required. Searches start with the rarest in-range posting group and intersect the remaining groups; small conversations retain their existing direct path. Prefix expansion normally reads word dictionary keys. A row-only legacy index whose word lists were retired falls back to enumerating posting keys; that lexicon discovery can inspect keys outside the date window. The message-posting pages themselves remain range bounded. Searching does not scan the message cache for content filters.
+The existing time-sorted word-posting store also holds sender and content facets. No extra index table or message-cache schema is required. Searches start with the rarest in-range posting group and intersect the remaining groups; small conversations retain their existing direct path. Ready prefix searches discover distinct words by scanning posting keys, without reading the legacy word lists. This lexicon discovery can inspect keys outside the date window. The message-posting pages themselves remain range bounded. Searching does not scan the message cache for content filters.
+
+Version 6 keeps the old word lists current even after the time-sorted index is ready, because already-open older tabs still use them. Retiring these lists waits for the next unrelated storage upgrade, which requires older tabs to reload before reopening the database.
 
 Version 6 prepares facets in batches of at most 100 documents. A separate facet-build marker also repairs prerelease version-6 rows. Documents, facet postings and the checkpoint commit in the same transaction. Another tab cannot move the checkpoint backwards. An account change cancels the current preparation.
 

@@ -1243,7 +1243,9 @@ export class XMPPClient {
     void (async () => {
       try {
         await initSearchIndex(scopedJid)
+        searchScope.assertCurrent()
         await backfillFromMessageCache()
+        searchScope.assertCurrent()
         await migrateSearchPostings()
       } catch {
         // Search initialization must not prevent sign-in or filter recovery.

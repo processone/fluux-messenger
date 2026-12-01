@@ -44,6 +44,7 @@ import {
 
 const DB_NAME = 'fluux-search-index'
 const DB_VERSION = 6
+// Older version-6 tabs still need these lists; retire them only with a schema upgrade that fences those tabs.
 const TOKENS_STORE = 'search-tokens'
 const DOCS_STORE = 'search-docs'
 const META_STORE = 'search-meta'
@@ -668,8 +669,8 @@ const postingKeyId = (key: PostingKey) => `${key[0]}\u0000${key[1]}\u0000${key[2
 /**
  * The one place that changes a document inside a write transaction. It keeps the
  * time-sorted rows (`search-postings`) and the document in step, so no caller can
- * change one without the other. The old posting lists stay the caller's job until
- * they are removed.
+ * change one without the other. Legacy lists stay current until a schema upgrade
+ * prevents older tabs from reopening their legacy reader.
  */
 function createDocumentWriter(tx: SearchWriteTx) {
   const docs = tx.objectStore(DOCS_STORE)
@@ -1225,7 +1226,11 @@ export async function search(
   if ((await db.get(META_STORE, POSTINGS_READY_KEY)) !== undefined) {
     return searchTimeSorted(db, parsed, uniqueAllTokens, limit, options, scopeJid)
   }
-  const tx = db.transaction([TOKENS_STORE, DOCS_STORE], 'readonly')
+  const tx = db.transaction([TOKENS_STORE, DOCS_STORE, META_STORE], 'readonly')
+  if (await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)) {
+    await tx.done
+    return searchTimeSorted(db, parsed, uniqueAllTokens, limit, options, scopeJid)
+  }
   const tokensStore = tx.objectStore(TOKENS_STORE)
   const docsStore = tx.objectStore(DOCS_STORE)
 
@@ -1457,7 +1462,7 @@ async function searchTimeSorted(
     // Documents already taken, so a correction that moves one past the cursor cannot repeat it.
     const seen = new Set<string>()
     while (limited.length < limit) {
-      const tx = db.transaction([DOCS_STORE, POSTINGS_STORE, TOKENS_STORE], 'readonly')
+      const tx = db.transaction([DOCS_STORE, POSTINGS_STORE], 'readonly')
       void tx.done.catch(() => {})
       const rows = tx.objectStore(POSTINGS_STORE)
       const docs = tx.objectStore(DOCS_STORE)
@@ -1465,10 +1470,8 @@ async function searchTimeSorted(
       // The driving side is the one with the fewest rows; the rest are lookups.
       // Worked out once: later pages reuse it.
       if (!plan) {
-        const prefixTokens = prefixToken
-          ? await tx.objectStore(TOKENS_STORE).getAllKeys(IDBKeyRange.bound(prefixToken, prefixToken + '\uffff')) : []
-        // Row-only indexes remain readable after their legacy word lists are retired.
-        if (prefixToken && prefixTokens.length === 0) {
+        const prefixTokens: string[] = []
+        if (prefixToken) {
           let cursor = await rows.openKeyCursor(IDBKeyRange.bound([prefixToken], [prefixToken + '\uffff']))
           while (cursor) {
             const token = cursor.key[0]
