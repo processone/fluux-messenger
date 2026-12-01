@@ -1297,11 +1297,11 @@ html, body {
 
 @supports (padding-bottom: env(safe-area-inset-bottom)) {
   .pb-safe {
-    padding-bottom: calc(1rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(1rem + var(--composer-safe-area-bottom, env(safe-area-inset-bottom)));
   }
 
   .pb-safe-2 {
-    padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+    padding-bottom: calc(0.5rem + var(--composer-safe-area-bottom, env(safe-area-inset-bottom)));
   }
 
   .pb-safe-3 {
@@ -1572,6 +1572,11 @@ html, body {
   }
 }
 
+/* Android's native navigation inset and WebView's safe area describe the same edge. */
+[data-conversation-tail] .composer-form {
+  --composer-safe-area-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
+}
+
 /* The native keyboard covers the gesture edge even when the safe-area value stays non-zero.
  * Other bottom bars still need their ordinary inset. */
 [data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe {
@@ -1594,10 +1599,10 @@ html, body {
     }
     @supports (padding-bottom: env(safe-area-inset-bottom)) {
       .composer-form.pb-safe {
-        padding-bottom: calc(0.5rem + env(safe-area-inset-bottom));
+        padding-bottom: calc(0.5rem + var(--composer-safe-area-bottom, env(safe-area-inset-bottom)));
       }
       .composer-form.pb-safe-2 {
-        padding-bottom: calc(0.25rem + env(safe-area-inset-bottom));
+        padding-bottom: calc(0.25rem + var(--composer-safe-area-bottom, env(safe-area-inset-bottom)));
       }
     }
     [data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe {

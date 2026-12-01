@@ -125,6 +125,13 @@ the current content view. Conversation footers alone omit their extra safe-area
 term while docked; focused narrow touch cards also remove Send's bottom margin.
 Base gaps, editor size and touch targets are preserved.
 
+The plugin also publishes the visible navigation-bar bottom inset in density-independent
+pixels as `--android-navigation-inset-bottom`. Conversation composers use the larger of
+that value and `env(safe-area-inset-bottom)`, since both describe the same reserved edge.
+This covers WebViews that expose zero without counting the navigation area twice when
+the WebView already reports it. The docked-keyboard override still omits that area;
+focus alone does not identify whether the keyboard is visible.
+
 ## Proxy, generated configuration and limitations
 
 The proxy supports STARTTLS, direct TLS and SRV discovery using Android's active

@@ -44,8 +44,13 @@ class KeyboardInsetsPlugin(private val activity: Activity) : Plugin(activity) {
             val keyboard = insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             // Both page viewports shrink after consumption, so only the native IME can confirm occlusion.
             val docked = insets.isVisible(WindowInsetsCompat.Type.ime()) && keyboard > 0
+            // WebView can expose a zero CSS safe area despite a visible native navigation bar.
+            // Publish dp, not physical pixels; the page reconciles this with env() rather than adding both.
+            val navigation = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom /
+                view.resources.displayMetrics.density
             findWebView(view)?.evaluateJavascript(
-                "document.documentElement.dataset.keyboardDocked = '$docked';", null
+                "document.documentElement.style.setProperty('--android-navigation-inset-bottom', '${navigation}px');" +
+                    "document.documentElement.dataset.keyboardDocked = '$docked';", null
             )
             view.setPadding(0, 0, 0, keyboard)
             // The WebView must not apply again what the padding already took.
