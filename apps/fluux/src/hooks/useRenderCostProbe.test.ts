@@ -5,7 +5,9 @@
  *
  * Vitest does not run the React Compiler, and the fault exists only in its output,
  * so this compiles the hook and a caller shaped like MessageList the way the app
- * build does, then runs them. Only the clock and the frame callback are stand-ins.
+ * build does, then runs them. The clock, the frame callback, the rows and the
+ * document's focus are stand-ins: `hasFocus()` is forced to true, so this says
+ * nothing about how real browser focus behaves.
  */
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
