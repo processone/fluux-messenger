@@ -22,7 +22,7 @@ async function geometry(page: Page, id: string) {
 }
 
 for (const kind of ['chat', 'room'] as const) for (const virtualized of [false, true]) for (const history of [false, true]) {
-  test(`${kind} ${virtualized ? 'virtualized' : 'plain'} ${history ? 'history' : 'latest'}: typing clears focused actions without chasing arrivals`, async ({ page }) => {
+  test(`${kind} ${virtualized ? 'virtualized' : 'plain'} ${history ? 'history' : 'latest'}: typing clears focused actions without chasing arrivals`, async ({ page, browserName }) => {
     await page.setViewportSize({ width: 800, height: 700 })
     const { row, list } = await setupInteraction(page, kind, false, virtualized, ACTION_LINK_BODY)
     await arrive(page, kind, ['typing-tail'])
@@ -93,7 +93,8 @@ for (const kind of ['chat', 'room'] as const) for (const virtualized of [false, 
     await more.hover()
     await expect(list).not.toHaveAttribute('data-message-interaction')
     await restoreMessageActionFocus(page, target)
-    await expect(list).toHaveAttribute('data-message-interaction', await target.getAttribute('data-message-row-id') as string)
+    const heldRowId = (await target.getAttribute('data-message-row-id'))!
+    await expect(list).toHaveAttribute('data-message-interaction', heldRowId)
     await stableFrames(page, id)
     const before = await geometry(page, id)
     const oneFrames = await sampleInteractionLayout(page, { row: target, control: more, tail: history ? undefined : page.locator('.message-row[data-message-id="typing-tail"]') }, async () => {
@@ -142,7 +143,10 @@ for (const kind of ['chat', 'room'] as const) for (const virtualized of [false, 
     const stopped = await geometry(page, id)
     expect(stopped.band).toBe(0)
     expect(stopped.rowTop).toBeCloseTo(before.rowTop, 0)
-    await tabOutOfMessageActions(page)
+    // Reproduce the WebKit failure order: the hold releases and hides the focused pill between Tabs.
+    await tabOutOfMessageActions(page, {
+      expectedHoldAtFloatingDate: browserName === 'webkit' && kind === 'chat' && virtualized && !history ? heldRowId : undefined,
+    })
     await expect(list).not.toHaveAttribute('data-message-interaction')
     if (history) expect(await distance(page)).toBeGreaterThan(100)
     else await expect.poll(() => distance(page)).toBeLessThanOrEqual(1)
