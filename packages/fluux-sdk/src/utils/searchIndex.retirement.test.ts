@@ -7,12 +7,12 @@ import { seedVersion5SearchHistory } from './fixtures/searchHistory'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from './storageScope'
 import * as cache from './messageCache'
 import {
-  _resetDBForTesting, closeSearchIndex, indexMessage, initSearchIndex, isPostingsReady,
-  migrateSearchPostings, removeConversation, removeMessage, search, updateMessage,
+  _resetDBForTesting, closeSearchIndex, indexMessage, initSearchIndex,
+  migrateSearchFilters, migrateSearchPostings, search, updateMessage,
 } from './searchIndex'
 
-// The approved search-index retirement requires prefix discovery from rows even
-// while stale legacy keys remain, and atomic cleanup only after readiness.
+// The deferred-retirement decision keeps version-6 lists complete for older
+// tabs; the native reader must not depend on them, including across readiness.
 const SCOPE = 'retirement@example.test'
 const NAME = `fluux-search-index:${SCOPE}`
 // Conversation text from the application's Emma demo; fixed timestamps make order explicit.
@@ -44,7 +44,7 @@ async function seed(ready = true) {
   }
 }
 
-describe('retiring legacy search lists', () => {
+describe('preparing safe search-list retirement', () => {
   beforeEach(() => {
     globalThis.indexedDB = new IDBFactory()
     _resetStorageScopeForTesting()
@@ -54,103 +54,80 @@ describe('retiring legacy search lists', () => {
   })
   afterEach(async () => { vi.restoreAllMocks(); await closeSearchIndex() })
 
-  it('finds a new prefix word beside stale matching keys without updating the old lists', async () => {
+  it('discovers ready prefix words from rows even if matching legacy keys are incomplete', async () => {
     await seed()
     const before = await snapshot()
     await indexMessage(added)
+    const db = await openDB(NAME)
+    try {
+      const tx = db.transaction('search-tokens', 'readwrite')
+      await tx.store.clear()
+      for (const token of before.tokens) await tx.store.put(token)
+      await tx.done
+    } finally { db.close() }
     expect(await resultIds()).toEqual(['motion', 'review'])
+  })
+
+  it('keeps the complete legacy dictionary across ready maintenance, insertion and correction until a schema upgrade', async () => {
+    await seed()
+    const before = await snapshot()
+    await migrateSearchPostings()
     expect((await snapshot()).tokens).toEqual(before.tokens)
-  })
-
-  it('keeps old lists current before ready, then clears them without changing documents or rows', async () => {
-    await seed(false)
     await indexMessage(added)
-    const before = await snapshot()
-    expect(before.tokens.find(row => row.token === 'reduced')?.postings).toHaveLength(1)
-    expect(await isPostingsReady()).toBe(false)
+    let state = await snapshot()
+    expect(state.tokens.find(row => row.token === 'reduced')?.postings).toEqual([`chat:${cache.chatCacheKey(added)}`])
+    await updateMessage({ ...added, body: original.body })
+    state = await snapshot()
+    expect(state.tokens.some(row => row.token === 'reduced')).toBe(false)
+    expect(state.tokens.find(row => row.token === 'review')?.postings).toEqual([`chat:${cache.chatCacheKey(original)}`, `chat:${cache.chatCacheKey(added)}`])
     expect(await resultIds()).toEqual(['motion', 'review'])
-    await migrateSearchPostings()
-    expect(await isPostingsReady()).toBe(true)
-    const after = await snapshot()
-    expect(after.tokens).toEqual([])
-    expect(after.docs).toEqual(before.docs)
-    expect(after.rows).toEqual(before.rows)
-    expect(after.version).toBe(before.version)
-    expect(after.stores).toEqual(before.stores)
-    expect(await resultIds()).toEqual(['motion', 'review'])
+    expect(state.version).toBe(before.version)
+    expect(state.stores).toEqual(before.stores)
   })
 
-  it('rolls back interrupted cleanup and completes it after reopening', async () => {
-    await seed()
-    const before = await snapshot()
-    const clear = IDBObjectStore.prototype.clear
-    const interrupted = vi.spyOn(IDBObjectStore.prototype, 'clear').mockImplementation(function (this: IDBObjectStore) {
-      const request = clear.call(this)
-      if (this.name === 'search-tokens') this.transaction.abort()
-      return request
-    })
-    await expect(migrateSearchPostings()).rejects.toMatchObject({ name: 'AbortError' })
-    interrupted.mockRestore()
-    await closeSearchIndex()
-    expect(await snapshot()).toEqual(before)
-    expect(await resultIds()).toEqual(['review'])
-    await migrateSearchPostings()
-    const after = await snapshot()
-    expect(after.tokens).toEqual([])
-    expect(after.docs).toEqual(before.docs)
-    expect(after.rows).toEqual(before.rows)
-    expect(await resultIds()).toEqual(['review'])
-  })
-
-  it('cancels cleanup if the account changes while its readiness read is pending', async () => {
-    await seed()
-    const before = await snapshot()
+  it('rechecks readiness before reading legacy lists when a correction wins the transaction ordering', async () => {
+    await seed(false)
+    const db = await openDB(NAME)
+    const doc = (await db.getAll('search-docs'))[0]
     const get = IDBObjectStore.prototype.get
-    const switched = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
+    let corrected: Promise<void> | undefined
+    let raced = false
+    const read = vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
       const request = get.call(this, key)
-      if (this.name === 'search-meta' && key === 'postings-ready' &&
-        this.transaction.objectStoreNames.length === 2 && this.transaction.objectStoreNames.contains('search-tokens')) {
-        request.addEventListener('success', () => { setStorageScopeJid('other@example.test') })
+      if (!raced && this.name === 'search-meta' && key === 'postings-ready' && this.transaction.objectStoreNames.length === 1) {
+        raced = true
+        request.addEventListener('success', () => {
+          const tx = db.transaction(['search-docs', 'search-postings', 'search-meta'], 'readwrite')
+          corrected = (async () => {
+            for (const token of doc.tokens) await tx.objectStore('search-postings').delete([token, -doc.timestamp, doc.docNo])
+            const tokens = ['smart', 'we', 'should', 'also', 'add', 'reduced', 'motion', 'media', 'query', 'fallback', 'for', 'accessibility']
+            await tx.objectStore('search-docs').put({ ...doc, body: added.body, tokens })
+            for (const token of tokens) await tx.objectStore('search-postings').put(1, [token, -doc.timestamp, doc.docNo])
+            await tx.objectStore('search-meta').put({ key: 'postings-ready', value: '1' })
+            await tx.done
+          })()
+        })
       }
       return request
     })
-    await expect(migrateSearchPostings()).rejects.toMatchObject({ name: 'AbortError' })
-    switched.mockRestore()
-    expect(await snapshot()).toEqual(before)
-    setStorageScopeJid(SCOPE)
-    await migrateSearchPostings()
-    expect((await snapshot()).tokens).toEqual([])
+    try {
+      expect(await search('review')).toEqual([])
+      expect(raced).toBe(true)
+      await corrected
+      expect((await search('reduced')).map(row => row.messageId)).toEqual(['review'])
+    } finally { read.mockRestore(); await corrected; db.close() }
   })
 
-  it('does not refill retired lists after insert, correction or deletion', async () => {
-    await seed()
-    await migrateSearchPostings()
-    await indexMessage(added)
-    expect((await snapshot()).tokens).toEqual([])
-    await updateMessage({ ...added, body: original.body })
-    expect((await snapshot()).tokens).toEqual([])
-    expect(await resultIds()).toEqual(['motion', 'review'])
-    await removeMessage(original)
-    expect((await snapshot()).tokens).toEqual([])
-    expect(await resultIds()).toEqual(['motion'])
-    await removeConversation('chat', added.conversationId)
+  it.each([false, true])('facet-copy deletion maintains legacy compatibility with ready=%s', async ready => {
+    await seed(ready)
+    await cache.saveMessages('chat', [{ ...original, body: '', isRetracted: true }])
+    const before = await snapshot()
+    await migrateSearchFilters()
     const after = await snapshot()
-    expect(after.tokens).toEqual([])
     expect(after.docs).toEqual([])
     expect(after.rows).toEqual([])
+    expect(before.tokens.length).toBeGreaterThan(0)
+    expect(after.tokens).toEqual([])
   })
 
-  it('leaves legacy rows unchanged on ready deletion paths until maintenance clears them', async () => {
-    await seedVersion5SearchHistory(SCOPE, [original, added])
-    await initSearchIndex(SCOPE)
-    const before = await snapshot()
-    await removeMessage(original)
-    expect((await snapshot()).tokens).toEqual(before.tokens)
-    expect(await resultIds()).toEqual(['motion'])
-    await removeConversation('chat', original.conversationId)
-    expect(await resultIds()).toEqual([])
-    expect((await snapshot()).tokens).toEqual(before.tokens)
-    await migrateSearchPostings()
-    expect((await snapshot()).tokens).toEqual([])
-  })
 })

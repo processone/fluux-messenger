@@ -561,8 +561,6 @@ describe('searchIndex', () => {
   })
 
   describe('removeConversation', () => {
-    // Legacy-list removal remains required until the time-sorted copy is ready.
-    beforeEach(async () => { await useOldLists() })
     async function storedTokens(): Promise<Map<string, string[]>> {
       const db = await openDB('fluux-search-index:test@example.com')
       try {
@@ -1366,8 +1364,6 @@ describe('searchIndex', () => {
   // ===========================================================================
 
   describe.each(['chat', 'room'] as const)('%s coalesced posting mutations', kind => {
-    // These bounds protect the legacy writer while an upgraded account is copying.
-    beforeEach(async () => { await useOldLists() })
     afterEach(() => { vi.restoreAllMocks() })
     it('bounds IDB writes for insertion, identical replay and replacement', async () => {
       const rows = Array.from({ length: 50 }, (_, i) => kind === 'chat'
@@ -1420,12 +1416,17 @@ describe('searchIndex', () => {
     })
   })
 
-  it('removes an obsolete fallback while retaining an unchanged enriched document', async () => {
+  it.each([false, true])('removes an obsolete fallback while retaining an unchanged enriched document (legacy=%s)', async legacy => {
+    if (legacy) await useOldLists()
     const original = createRoomMessage('room@example.com', { id: 'original', originId: 'origin', occupantId: 'occupant', body: 'obsolete caption' })
     const current = { ...backfillRoomStanzaId(original, { ...original, stanzaId: 'archive-original' }), body: '', isEdited: true }
     await indexMessage(original)
     await indexMessage(current)
     expect(await search('obsolete')).toHaveLength(1)
+    if (legacy) {
+      const db = await openDB('fluux-search-index:test@example.com')
+      try { expect(await db.count('search-tokens')).toBeGreaterThan(0) } finally { db.close() }
+    }
     await messageCache.saveMessages('room', [current])
     const put = vi.spyOn(IDBObjectStore.prototype, 'put')
     try {

@@ -44,6 +44,7 @@ import {
 
 const DB_NAME = 'fluux-search-index'
 const DB_VERSION = 6
+// Older version-6 tabs still need these lists; retire them only with a schema upgrade that fences those tabs.
 const TOKENS_STORE = 'search-tokens'
 const DOCS_STORE = 'search-docs'
 const META_STORE = 'search-meta'
@@ -668,8 +669,8 @@ const postingKeyId = (key: PostingKey) => `${key[0]}\u0000${key[1]}\u0000${key[2
 /**
  * The one place that changes a document inside a write transaction. It keeps the
  * time-sorted rows (`search-postings`) and the document in step, so no caller can
- * change one without the other. Callers keep the legacy lists current only while
- * the ready marker is absent in their transaction.
+ * change one without the other. Legacy lists stay current until a schema upgrade
+ * prevents older tabs from reopening their legacy reader.
  */
 function createDocumentWriter(tx: SearchWriteTx) {
   const docs = tx.objectStore(DOCS_STORE)
@@ -918,12 +919,11 @@ async function writeIndexBatch(
     const tokensStore = tx.objectStore(TOKENS_STORE)
     const docsStore = tx.objectStore(DOCS_STORE)
     const writer = createDocumentWriter(tx)
-    const keepLegacy = !await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)
     const postings = new Map<string, { before: string[]; after: Set<string> }>()
     const getPostings = async (token: string): Promise<Set<string>> => {
       let entry = postings.get(token)
       if (!entry) {
-        const before = keepLegacy ? (await tokensStore.get(token))?.postings ?? [] : []
+        const before = (await tokensStore.get(token))?.postings ?? []
         entry = { before, after: new Set(before) }
         postings.set(token, entry)
       }
@@ -984,7 +984,6 @@ async function writeIndexBatch(
         for (const token of doc.tokens) (await getPostings(token)).add(indexId)
       }
       for (const [token, { before, after }] of postings) {
-        if (!keepLegacy) break
         if (before.length === after.size && before.every(id => after.has(id))) continue
         if (after.size) await tokensStore.put({ token, postings: [...after] })
         else await tokensStore.delete(token)
@@ -1046,11 +1045,10 @@ export async function removeConversation(
     try {
       const docs = (await docsStore.index('conversationId').getAll(conversationId))
         .filter(doc => doc.isRoom === isRoom)
-      const keepLegacy = !await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)
       const dropped = new Map<string, Set<string>>()
       for (const doc of docs) {
         await writer.delete(doc)
-        for (const token of keepLegacy ? doc.tokens : []) {
+        for (const token of doc.tokens) {
           let ids = dropped.get(token)
           if (!ids) dropped.set(token, ids = new Set())
           ids.add(doc.indexId)
@@ -1228,7 +1226,11 @@ export async function search(
   if ((await db.get(META_STORE, POSTINGS_READY_KEY)) !== undefined) {
     return searchTimeSorted(db, parsed, uniqueAllTokens, limit, options, scopeJid)
   }
-  const tx = db.transaction([TOKENS_STORE, DOCS_STORE], 'readonly')
+  const tx = db.transaction([TOKENS_STORE, DOCS_STORE, META_STORE], 'readonly')
+  if (await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)) {
+    await tx.done
+    return searchTimeSorted(db, parsed, uniqueAllTokens, limit, options, scopeJid)
+  }
   const tokensStore = tx.objectStore(TOKENS_STORE)
   const docsStore = tx.objectStore(DOCS_STORE)
 
@@ -1744,40 +1746,13 @@ export async function migrateSearchPostings(): Promise<void> {
         }
         scope.assertCurrent()
         await markPostingsReady(scope.jid)
-        if (await isPostingsReady(scope.jid)) {
-          scope.assertCurrent()
-          await clearLegacySearchTokens(scope.jid, scope.assertCurrent)
-          return
-        }
+        if (await isPostingsReady(scope.jid)) return
       }
     } catch (error) {
       if (!isStorageFull(error)) throw error
       console.warn('[searchIndex] Not enough storage to build the time-sorted index; retrying at next login')
     }
   })
-}
-
-/**
- * Keep the empty store until an unrelated schema upgrade. Clearing outside an
- * upgrade is atomic and retryable; checking readiness in this transaction also
- * serializes it with writers in other windows.
- */
-async function clearLegacySearchTokens(scopeJid: string | null, assertCurrent: () => void): Promise<void> {
-  const db = await getDB(scopeJid)
-  assertCurrent()
-  const tx = db.transaction([TOKENS_STORE, META_STORE], 'readwrite')
-  void tx.done.catch(() => {})
-  try {
-    if (await tx.objectStore(META_STORE).get(POSTINGS_READY_KEY)) {
-      assertCurrent()
-      await tx.objectStore(TOKENS_STORE).clear()
-    }
-    await tx.done
-  } catch (error) {
-    try { tx.abort() } catch { /* The failed request may already have aborted it. */ }
-    await tx.done.catch(() => {})
-    throw error
-  }
 }
 
 /** Whether the time-sorted index holds every document. */
@@ -1829,7 +1804,6 @@ async function copyFiltersBatch(scopeJid: string | null, assertCurrent: () => vo
     }
     const docs = tx.objectStore(DOCS_STORE)
     const writer = createDocumentWriter(tx)
-    const keepLegacy = !await meta.get(POSTINGS_READY_KEY)
     for (const snapshot of pending) {
       assertCurrent()
       const current = await docs.get(snapshot.indexId)
@@ -1837,7 +1811,7 @@ async function copyFiltersBatch(scopeJid: string | null, assertCurrent: () => vo
       const source = sameIndexDocument(current, snapshot) ? sources.get(current.indexId) : undefined
       if (source && (source.isRetracted || isNoLocalStore(source))) {
         await writer.delete(current)
-        for (const token of keepLegacy ? current.tokens : []) {
+        for (const token of current.tokens) {
           const entry = await tx.objectStore(TOKENS_STORE).get(token)
           const postings = entry?.postings.filter(id => id !== current.indexId) ?? []
           if (postings.length) await tx.objectStore(TOKENS_STORE).put({ token, postings })
