@@ -236,7 +236,7 @@ pub async fn desktop_update_check(
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "event", content = "data")]
-pub enum Progress {
+pub enum DownloadEvent {
     Started {
         #[serde(rename = "contentLength")]
         content_length: Option<u64>,
@@ -252,7 +252,7 @@ pub enum Progress {
 pub async fn desktop_update_install(
     app: tauri::AppHandle,
     state: State<'_, Updates>,
-    on_event: IpcChannel<Progress>,
+    on_event: IpcChannel<DownloadEvent>,
 ) -> Result<(), String> {
     supported()?;
     let (channel, previous) = {
@@ -279,16 +279,16 @@ pub async fn desktop_update_install(
             .download_and_install(
                 |chunk_length, content_length| {
                     if !started {
-                        let _ = on_event.send(Progress::Started { content_length });
+                        let _ = on_event.send(DownloadEvent::Started { content_length });
                         started = true;
                     }
-                    let _ = on_event.send(Progress::Progress { chunk_length });
+                    let _ = on_event.send(DownloadEvent::Progress { chunk_length });
                 },
                 || {},
             )
             .await
             .map_err(|e| e.to_string())?;
-        let _ = on_event.send(Progress::Finished);
+        let _ = on_event.send(DownloadEvent::Finished);
         Ok(())
     }
     .await;
@@ -301,6 +301,33 @@ pub async fn desktop_update_install(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The shared renderer tracker depends on these wire names even when the Rust type changes.
+    #[test]
+    fn download_events_keep_renderer_protocol() {
+        let events = [
+            (
+                DownloadEvent::Started {
+                    content_length: Some(107149),
+                },
+                serde_json::json!({"event": "Started", "data": {"contentLength": 107149}}),
+            ),
+            (
+                DownloadEvent::Progress {
+                    chunk_length: 26787,
+                },
+                serde_json::json!({"event": "Progress", "data": {"chunkLength": 26787}}),
+            ),
+            (
+                DownloadEvent::Finished,
+                serde_json::json!({"event": "Finished"}),
+            ),
+        ];
+        for (event, expected) in events {
+            assert_eq!(serde_json::to_value(event).unwrap(), expected);
+        }
+    }
+
     // Approved channel plan: saved local choice wins, even on a preview installer.
     #[test]
     fn installer_seed_never_overrides_choice() {
