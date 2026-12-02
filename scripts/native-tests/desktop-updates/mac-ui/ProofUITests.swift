@@ -8,6 +8,7 @@ final class ProofUITests: XCTestCase {
     private func element(_ app: XCUIApplication, role: String, name: String) throws -> XCUIElement {
         switch role {
         case "button": return app.buttons[name].firstMatch
+        case "menuitem": return app.menuItems[name].firstMatch
         case "text": return app.staticTexts[name].firstMatch
         case "field": return app.textFields[name].firstMatch
         case "password": return app.secureTextFields[name].firstMatch
