@@ -603,6 +603,10 @@ renders the verified fixture HWND with PrintWindow. Captures keep their observed
 timestamps, including native capture latency, rather than claiming a fixed capture rate. Capture overlaps the
 controlled download advance: the fixture withholds bytes at one quarter, then at
 three quarters (one half for an interrupted transfer), until the recording ends.
+The recorder matches both holds to the same live package request, checks its
+rendered percentage before and after advancement, and requires a later frame
+after that observation. It revalidates the live hold and rendered percentage
+before encoding; unverified frames cannot enter the artifact folder.
 Only then may final delivery, rejection or Windows installer replacement begin.
 Relaunch and installed-version observations follow that boundary; the recorder
 does not require an app window while the installer replaces it. Raw frames,

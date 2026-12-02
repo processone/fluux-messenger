@@ -6,7 +6,7 @@ import {requireHostedDesktop} from './hosted-command.mjs'
 
 export async function nativeRecording(root,evidence,runtime,record) {
   requireHostedDesktop()
-  return async(name,action)=>{
+  return async(name,action,verify)=>{
     if(!/^[a-z0-9-]+$/.test(name))throw new Error('Invalid recording name')
     const stage=join(root,`${name}-movie-private`)
     await mkdir(stage)
@@ -24,7 +24,7 @@ export async function nativeRecording(root,evidence,runtime,record) {
       return path
     }
     try {
-      const captured=await captureDownloadFrames(capture,action)
+      const captured=await captureDownloadFrames(capture,action,{verify})
       frames.push(...captured.frames)
       const {duration}=captured
       // Preserve capture timestamps; native capture latency must not speed up or slow down the action.
@@ -36,7 +36,7 @@ export async function nativeRecording(root,evidence,runtime,record) {
       const stream=probe.streams[0]
       if(Number(probe.format.duration)<9||Number(probe.format.duration)>11||probe.streams.length!==1||stream.codec_name!=='h264'||stream.pix_fmt!=='yuv420p'||stream.width!==1280||stream.height!==720||(await stat(file)).size>16*1024*1024)throw new Error('Native recording failed its media limits')
       execFileSync('ffmpeg',['-nostdin','-v','error','-i',file,'-ss','2','-frames:v','1',poster],{stdio:'pipe'})
-      record({event:'native-window-recording',name,frames:frames.length,duration,maxFrameGap:Math.max(...frames.slice(1).map((frame,index)=>frame.at-frames[index].at)),source:'owned-window-only',scope:'held download progress before replacement',timing:'native capture timestamps'})
+      record({event:'native-window-recording',name,frames:frames.length,duration,maxFrameGap:Math.max(...frames.slice(1).map((frame,index)=>frame.at-frames[index].at)),source:'owned-window-only',scope:'held download progress before replacement',download:captured.verification,timing:'native capture timestamps'})
       await rename(file,join(evidence,`${name}.mp4`))
       await rename(poster,join(evidence,`${name}.png`))
       return {file:join(evidence,`${name}.mp4`),poster:join(evidence,`${name}.png`)}
@@ -50,19 +50,44 @@ export async function nativeRecording(root,evidence,runtime,record) {
 }
 
 export async function recordHeldDownload({ui,services,movie},name) {
-  await ui.until(()=>services.state(),value=>value.pendingRequests.some(request=>request.channel==='download'),'held download before scoped capture')
-  await movie(name,()=>services.set({paused:['download-finish']}))
-  await ui.until(()=>services.state(),value=>value.pendingRequests.some(request=>request.channel==='download-finish'),'download still held before replacement')
+  const starting=await ui.until(()=>services.state(),value=>value.pendingRequests.some(request=>request.channel==='download'),'held download before scoped capture')
+  const requests=starting.pendingRequests.filter(request=>request.channel==='download')
+  if(requests.length!==1)throw new Error('Recording requires one live download')
+  const request=requests[0].request
+  const before=(await services.events()).find(event=>event.event==='package-held'&&event.phase==='download'&&event.request===request)
+  if(!before||before.bytes<=0||before.bytes>=before.total)throw new Error('Missing initial download byte boundary')
+  const percent=event=>`${Math.round(event.bytes/event.total*100)}%`
+  await ui.text(percent(before))
+  let after
+  const sameHold=async()=>{
+    const held=(await services.state()).pendingRequests.filter(value=>value.channel==='download-finish')
+    if(held.length!==1||held[0].request!==request)throw new Error('Recording lost its live download request')
+  }
+  await movie(name,async()=>{
+    await services.set({paused:['download-finish']})
+    await ui.until(()=>services.state(),value=>value.pendingRequests.some(value=>value.channel==='download-finish'),'download held after advancement')
+    await sameHold()
+    after=(await services.events()).find(event=>event.event==='package-held'&&event.phase==='download-finish'&&event.request===request)
+    if(!after||after.total!==before.total||after.bytes<=before.bytes||after.bytes>=after.total)throw new Error('Recorded download did not advance')
+    await ui.text(percent(after))
+  },async()=>{
+    await ui.text(percent(after))
+    await sameHold()
+    return {request,initialBytes:before.bytes,advancedBytes:after.bytes,total:after.total,initialPercent:percent(before),advancedPercent:percent(after)}
+  })
   await services.set({paused:[]})
 }
 
-export async function captureDownloadFrames(capture,advance,{milliseconds=10_000}={}) {
+export async function captureDownloadFrames(capture,advance,{milliseconds=10_000,verify}={}) {
+  if(typeof verify!=='function')throw new Error('Recording requires validation before encoding')
   const first=await capture(),started=performance.now(),frames=[{path:first,at:0}]
-  let actionError,settled=false
+  let actionError,settled=false,advancedFrame=false
   const advancing=Promise.resolve().then(advance).then(()=>{settled=true},error=>{actionError=error;settled=true})
   try {
     do {
+      const advanced=settled&&!actionError
       const path=await capture()
+      if(advanced)advancedFrame=true
       frames.push({path,at:(performance.now()-started)/1000})
       if(actionError)throw actionError
       if(performance.now()-started>8_000&&!settled)throw new Error('The transfer control exceeded its recording deadline')
@@ -70,8 +95,10 @@ export async function captureDownloadFrames(capture,advance,{milliseconds=10_000
     } while(performance.now()-started<milliseconds)
     await advancing
     if(actionError)throw actionError
+    if(!advancedFrame)throw new Error('No later frame captured the verified download advancement')
+    const verification=await verify()
     const duration=Math.max(milliseconds/1000,frames.at(-1).at+0.05)
     if(duration>(milliseconds/1000)+1||frames.length<3)throw new Error('Native window capture did not complete in real time')
-    return {frames,duration}
+    return {frames,duration,verification}
   } finally {await advancing}
 }

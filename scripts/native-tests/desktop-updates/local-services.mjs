@@ -39,6 +39,13 @@ export async function createLocalServices({certificate, key, account, candidates
   const state = {stable:null, beta:null, badSignature:false, interruptDownload:false, malformed:false, offline:false, paused:[]}
   let nextPackage=0,nextFeed=0
   const pending = new Set()
+  const holdResponse=(response,channel,request)=>new Promise(resolve=>{
+    if(response.destroyed){resolve();return}
+    const closed=()=>{pending.delete(waiter);resolve()}
+    const waiter={channel,request,resolve:()=>{response.off('close',closed);resolve()}}
+    pending.add(waiter)
+    response.once('close',closed)
+  })
   const sockets = new Set()
   const credentials = Buffer.from(`\0${account.jid.split('@')[0]}\0${account.password}`)
   const domain = account.jid.split('@')[1]
@@ -119,7 +126,7 @@ export async function createLocalServices({certificate, key, account, candidates
         record({event:'feed-request',request:feedRequest, channel, version:selected?.version ?? null})
         response.once('finish',()=>record({event:'feed-response',request:feedRequest,channel,version:selected?.version??null,status:response.statusCode}))
         // Freeze the response before holding it, so switching can release a genuinely stale result.
-        if (state.paused.includes(channel)) await new Promise(resolve => pending.add({channel,request:feedRequest,resolve}))
+        if (state.paused.includes(channel)) await holdResponse(response,channel,feedRequest)
         if (response.destroyed) return
         if (offline) { response.destroy(); return }
         if (malformed) { response.writeHead(200, {'content-type':'application/json'}); response.end('{'); return }
@@ -147,7 +154,7 @@ export async function createLocalServices({certificate, key, account, candidates
         }
         const hold=async channel=>{
           record({event:'package-held',request:packageRequest,phase:channel,version:candidate.version,bytes:transferred,total:size})
-          await new Promise(resolve=>pending.add({channel,request:packageRequest,resolve}))
+          await holdResponse(response,channel,packageRequest)
         }
         try {
           if(state.paused.includes('download')) {
