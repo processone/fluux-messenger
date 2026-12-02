@@ -1,0 +1,42 @@
+name: DesktopUpdateProof
+options:
+  deploymentTarget:
+    macOS: '14.0'
+settings:
+  base:
+    SWIFT_VERSION: '5.0'
+    CODE_SIGN_IDENTITY: '-'
+    CODE_SIGN_STYLE: Manual
+    CODE_SIGNING_ALLOWED: YES
+    DEVELOPMENT_TEAM: ''
+    GENERATE_INFOPLIST_FILE: YES
+    ENABLE_APP_SANDBOX: NO
+targets:
+  ProofDriver:
+    type: application
+    platform: macOS
+    sources:
+      - ProofDriver.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.fluux.updater-proof-driver
+  ProofUITests:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - ProofUITests.swift
+    dependencies:
+      - target: ProofDriver
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.fluux.updater-proof-driver.tests
+        TEST_TARGET_NAME: ProofDriver
+        INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking: YES
+schemes:
+  DesktopUpdateProof:
+    build:
+      targets:
+        ProofDriver: all
+    test:
+      targets:
+        - ProofUITests
