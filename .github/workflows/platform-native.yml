@@ -10,13 +10,13 @@ on:
   workflow_dispatch:
     inputs:
       desktop_update_candidates:
-        description: 'Only prepare disposable Desktop update candidates; no release or install'
+        description: 'Isolated Desktop updater journeys with disposable signing; no production signing or publication'
         type: boolean
         default: false
       versions:
-        description: 'JSON array: Stable bridge, two Betas, final'
+        description: 'JSON array: Stable bridge, two Betas, optional RCs, final'
         type: string
-        default: '["0.19.1","0.20.0-beta.1","0.20.0-beta.2","0.20.0"]'
+        default: '["0.19.1","0.20.0-beta.2","0.20.0-beta.10","0.20.0-rc.1","0.20.0"]'
   schedule:
     - cron: '37 3 * * 1'
 
@@ -200,33 +200,77 @@ jobs:
 
   desktop-update-candidates:
     if: github.event_name == 'workflow_dispatch' && inputs.desktop_update_candidates == true
-    name: Disposable candidates (${{ matrix.os }})
+    name: Disposable updater journeys (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         os: [macos-15-intel, macos-15, windows-latest]
+        include:
+          - os: macos-15-intel
+            arch: x64
+          - os: macos-15
+            arch: arm64
+          - os: windows-latest
+            arch: x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
-          cache: npm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/fluux/src-tauri
+          save-if: false
       - run: npm ci
       - run: npm run build:sdk
+      - name: Install disposable Mac proof utilities
+        if: runner.os == 'macOS'
+        run: brew install xcodegen ffmpeg
+      - name: Ensure the Windows recording utility is available
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install the disposable recording utility' }
+          }
+          ffmpeg -version
+          ffprobe -version
       - name: Unit and publication protocol checks
         run: npm run test:desktop-updates
-      - name: Build four isolated candidates without production credentials
+      - name: Build one-key legacy, bridge, preview and final candidates without production credentials
         run: node scripts/build-disposable-update-candidates.mjs
         env:
           CANDIDATE_VERSIONS: ${{ inputs.versions }}
+          CANDIDATE_BASELINE_COMMIT: 904de3b3e9b4c75c7c908efa3b67b8b9f21e2421
           CANDIDATE_OUTPUT: ${{ runner.temp }}/desktop-update-candidates
+      - name: Exercise all four native updater scenarios and restore owned resources
+        run: node scripts/run-desktop-update-proof.mjs
+        env:
+          CANDIDATE_VERSIONS: ${{ inputs.versions }}
+          CANDIDATE_OUTPUT: ${{ runner.temp }}/desktop-update-candidates
+          PROOF_OUTPUT: ${{ runner.temp }}/desktop-update-proof
+          EXPECTED_PROOF_ARCH: ${{ matrix.arch }}
+      - name: Keep selected native proof only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-update-proof-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/desktop-update-proof/*.png
+            ${{ runner.temp }}/desktop-update-proof/*.mp4
+            ${{ runner.temp }}/desktop-update-proof/*.json
+            ${{ runner.temp }}/desktop-update-proof/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
       - name: Keep candidate packages and exact-source provenance
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: desktop-update-candidates-${{ matrix.os }}-${{ github.sha }}

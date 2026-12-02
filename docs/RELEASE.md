@@ -544,15 +544,64 @@ do not qualify real hosting or upload-action behavior. No production release or
 signing material is part of this disposable check.
 
 The existing manual `platform-native.yml` workflow, with
-`desktop_update_candidates=true`, prepares bridge/two-Beta/final
+`desktop_update_candidates=true`, builds and exercises bridge/two-Beta/RC/final
 packages on Intel macOS (`macos-15-intel`), Apple Silicon macOS (`macos-15`)
 and Windows (`windows-latest`) hosted runners, using a disposable updater
-key and ad-hoc macOS or unsigned Windows packages. It accepts a four-version JSON
-array and retains packages plus source/version/hash provenance for seven days.
-It neither publishes a release nor installs or qualifies the packages. Obtain
-separate consent before dispatching it. Each of the three jobs has a 90-minute
-timeout. Installation, update-feed exercise and relaunch evidence remain separate
-qualification work; candidate-build success is not a journey pass.
+key and ad-hoc macOS or unsigned Windows packages. It accepts a JSON array with
+a Stable bridge, two Betas, optional RCs and a final release. Build every candidate
+for one journey in the same invocation: all share one throwaway updater key.
+The builder refuses an existing output directory rather than mix keys across runs.
+Mac fixtures share an explicit identifier-only ad-hoc signing requirement, so
+upgrades retain access to their disposable keychain without authorizing every
+new binary. This permissive fixture identity is not production signing or
+Gatekeeper qualification and does not change release-signing requirements.
+The disposable build overlay disables hardened runtime so the owned Mac renderer
+can receive its debugger-driven endpoint probe; production configuration and
+release hardening remain unchanged.
+
+The workflow also rebuilds the pinned existing Stable source with that same
+throwaway key before preparing the bridge. The legacy fixture installs its own
+locked dependencies and keeps its original numeric package version. It shares
+only Cargo's compilation directory with the new candidates. Its provenance
+labels it as recompiled legacy source, not the publicly signed production binary;
+no historical release is published. An optional `CANDIDATE_BASELINE_COMMIT` selects
+this exact-source control when invoking the builder directly.
+
+The builder synchronizes Cargo's numeric package version for each new candidate
+and restores the source configuration after building. Packages, the disposable public key and
+source/version/hash provenance remain available for seven days.
+The workflow then runs `scripts/run-desktop-update-proof.mjs` against the real
+installed app for channel selection, native authority, replacement/account
+continuity and fresh Beta preference seeding. Windows repeats the journeys with
+MSI and NSIS packages. Each native format runs three consecutive rounds without
+retries. Candidate-build success alone is never a journey pass.
+The workflow publishes no release or feed and uses no production signing inputs.
+Obtain separate consent before dispatching it. Each of the three jobs has a
+90-minute timeout.
+
+The hosted-only lifecycle claims previously absent application profiles and
+Windows credential namespaces. Mac launches use a private persistent default
+keychain and search list, including LaunchServices relaunches. The lifecycle
+restores both settings before deleting its keychain. It temporarily trusts a
+new local HTTPS authority (Mac system trust or Windows current-user trust) and
+maps the two fixed feed hosts to loopback; product endpoints remain unchanged.
+Owned installers, credentials, trust entries, host mappings and temporary files
+must be removed or restored before a run can finish successfully.
+
+The real renderer receives an adversarial endpoint through its native command
+bridge: Windows uses loopback WebView2 debugging; Mac uses a debugger attached
+only to the fixture process. Native screen recordings use FFmpeg without audio,
+with first-frame readiness and media validation; screenshots remain native.
+Unavailable debugging, recording or UI capabilities fail qualification rather
+than becoming skipped passes. Windows also checks both channel directions and
+rejects a foreign-process foreground window, even when that popup names the
+fixture as its owner.
+
+Selected screenshots, recordings, redacted event journals and result summaries
+are retained for seven days with the candidate artifacts. Private configurations,
+passwords, CA keys, raw driver/debugger logs and test result bundles are excluded
+from uploads. These disposable fixtures do not qualify production Gatekeeper,
+notarization, Authenticode or the separate hosted draft-publication lifecycle.
 
 ## Version Numbering
 

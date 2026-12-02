@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Configuration)
+param([Parameter(Mandatory=$true)][string]$Configuration,[switch]$CleanupOnly,[switch]$VerifyStopped)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Native UI proof requires a disposable hosted Windows runner' }
@@ -35,6 +35,7 @@ function App-Root($process) {
 function Find-Controls($root,[string]$role,[string]$name) {
   switch ($role) {
     'button' { $type = [System.Windows.Automation.ControlType]::Button }
+    'menuitem' { $type = [System.Windows.Automation.ControlType]::MenuItem }
     'text' { $type = [System.Windows.Automation.ControlType]::Text }
     'field' { $type = [System.Windows.Automation.ControlType]::Edit }
     'password' { $type = [System.Windows.Automation.ControlType]::Edit }
@@ -79,6 +80,20 @@ function Exchange([string]$route,$body=$null) {
   return Invoke-RestMethod @options
 }
 
+if ($VerifyStopped) {
+  if ($null -ne (Owned-Process)) { throw 'The owned fixture is still running' }
+  exit 0
+}
+
+if ($CleanupOnly) {
+  $owned=Owned-Process
+  if ($null -ne $owned) {
+    $owned.Kill()
+    if (-not $owned.WaitForExit(10000)) { throw 'The owned fixture did not stop' }
+  }
+  exit 0
+}
+
 $deadline = [DateTime]::UtcNow.AddMinutes(20)
 while ([DateTime]::UtcNow -lt $deadline) {
   $command = Exchange '/driver/next'
@@ -102,7 +117,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
       [void][System.Diagnostics.Process]::Start($start)
     } elseif ($op -eq 'state') {
       $result.running = $null -ne $app
-      if ($null -ne $app) { $result.pid=[int]$app.Id }
+      if ($null -ne $app) { $result.pid=[int]$app.Id;$result.window=$app.MainWindowHandle.ToInt64() }
     } elseif ($op -eq 'terminate') {
       if ($null -ne $app) { $app.Kill();$app.WaitForExit(10000) | Out-Null }
     } else {
@@ -111,6 +126,22 @@ while ([DateTime]::UtcNow -lt $deadline) {
       if ($op -eq 'query' -and $null -eq $root) { $result.exists=$false }
       elseif ($null -eq $root) { throw 'The native app has no window' }
       elseif ($op -eq 'activate') { Focus-App $app }
+      elseif ($op -eq 'assert-foreground') { Assert-Foreground $app }
+      elseif ($op -eq 'renderer-owner') {
+        $port=[int]$command.port
+        if ($port -lt 1024 -or $port -gt 65535) { throw 'Invalid fixture renderer port' }
+        $bindings=@(Get-NetTCPConnection -LocalPort $port -State Listen)
+        if ($bindings.Count -ne 1 -or $bindings[0].LocalAddress -ne '127.0.0.1') { throw 'The renderer is not exclusively bound to loopback' }
+        $rendererPid=[uint32]$bindings[0].OwningProcess
+        $visited=New-Object 'System.Collections.Generic.HashSet[uint32]'
+        while ($rendererPid -ne [uint32]$app.Id) {
+          if ($rendererPid -eq 0 -or -not $visited.Add($rendererPid)) { throw 'The renderer is not an owned fixture descendant' }
+          $process=Get-CimInstance Win32_Process -Filter "ProcessId = $rendererPid"
+          if ($null -eq $process -or $process.Name -ine 'msedgewebview2.exe') { throw 'The renderer is not an owned fixture descendant' }
+          $rendererPid=[uint32]$process.ParentProcessId
+        }
+        $result.port=$port
+      }
       elseif ($op -eq 'press') {
         Focus-App $app
         switch ([string]$command.key) {
@@ -147,6 +178,10 @@ while ([DateTime]::UtcNow -lt $deadline) {
             $result.label=$target.Current.Name
             $pattern=$null
             if (-not $target.Current.IsPassword -and $command.role -ne 'password' -and $target.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)) { $result.value=$pattern.Current.Value }
+            elseif ($command.role -eq 'select' -and $target.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern,[ref]$pattern)) {
+              $selected=$pattern.GetCurrentSelection()
+              if ($selected.Count -eq 1) { $result.value=$selected[0].Current.Name }
+            }
           }
         } else {
           if ($null -eq $target -or -not $target.Current.IsEnabled) { throw 'The requested native control is unavailable' }
