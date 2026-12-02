@@ -1,46 +1,58 @@
-import {readFile,stat,rm} from 'node:fs/promises'
+import {readFile,stat,rm,mkdir,writeFile,rename} from 'node:fs/promises'
 import {join} from 'node:path'
 import {execFileSync} from 'node:child_process'
 import {setTimeout as delay} from 'node:timers/promises'
-import {privateProcess,requireHostedDesktop} from './hosted-command.mjs'
+import {requireHostedDesktop} from './hosted-command.mjs'
 
-export async function nativeRecording(root,evidence) {
+export async function nativeRecording(root,evidence,runtime,record) {
   requireHostedDesktop()
-  let input
-  if(process.platform==='darwin') {
-    const log=join(root,'recording-devices-private.log')
-    const enumeration=await privateProcess('ffmpeg',['-hide_banner','-f','avfoundation','-list_devices','true','-i',''],{log})
-    // Listing devices exits without an input; an advertised screen, not that exit code, establishes capability.
-    try{await enumeration.exited}finally{await enumeration.close()}
-    const match=/\[(\d+)\]\s+Capture screen \d+/.exec(await readFile(log,'utf8'))
-    if(!match)throw new Error('No native screen recording device is available')
-    input=['-f','avfoundation','-capture_cursor','0','-framerate','24','-i',`${match[1]}:none`]
-  } else input=['-f','gdigrab','-framerate','24','-draw_mouse','0','-i','desktop']
   return async(name,action)=>{
     if(!/^[a-z0-9-]+$/.test(name))throw new Error('Invalid recording name')
-    const file=join(evidence,`${name}.mp4`),poster=join(evidence,`${name}.png`),log=join(root,`${name}-recording-private.log`)
-    const args=['-nostdin','-hide_banner','-loglevel','error','-progress','pipe:1',...input,'-t','10','-an','-vf','scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p','-c:v','libx264','-preset','veryfast','-crf','25','-maxrate','3M','-bufsize','6M','-movflags','+faststart',file]
-    const child=await privateProcess('ffmpeg',args,{log})
-    let exited=false
-    child.exited.then(()=>{exited=true})
-    const started=performance.now()
+    const stage=join(root,`${name}-movie-private`)
+    await mkdir(stage)
+    const file=join(stage,'movie.mp4'),poster=join(stage,'poster.png')
+    const frames=[]
+    let dimensions
+    const capture=async()=>{
+      const filename=`${name}-frame-${frames.length}.png`
+      await runtime.bridge.issue({op:'capture',filename})
+      const path=join(runtime.captures,filename),png=await readFile(path)
+      if(png.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw new Error('Owned window capture is not a PNG')
+      const size=[png.readUInt32BE(16),png.readUInt32BE(20)]
+      if(size.some(value=>value<100||value>4096)||dimensions&&size.some((value,index)=>value!==dimensions[index]))throw new Error('Owned window dimensions changed during recording')
+      dimensions=size
+      return path
+    }
     try {
-      while(!/^frame=[1-9][0-9]*$/m.test(await readFile(log,'utf8'))) {
-        if(exited||performance.now()-started>20_000)throw new Error('Native recording did not produce its first frame; no motion proof is available')
-        await delay(50)
-      }
-      const actionStarted=performance.now()
+      const first=await capture(),started=performance.now()
+      frames.push({path:first,at:0})
       await action()
-      if(exited||performance.now()-actionStarted>8_000)throw new Error('Native action exceeded its real-time recording; do not retain incomplete proof')
-      await child.wait()
+      if(performance.now()-started>8_000)throw new Error('The action exceeded its recording deadline')
+      do {
+        const path=await capture()
+        frames.push({path,at:(performance.now()-started)/1000})
+        if(performance.now()-started<10_000)await delay(1000/24)
+      } while(performance.now()-started<10_000)
+      const duration=Math.max(10,frames.at(-1).at+0.05)
+      if(duration>11||frames.length<3)throw new Error('Native window capture did not complete in real time')
+      // Preserve capture timestamps; native capture latency must not speed up or slow down the action.
+      const quote=path=>`'${path.replaceAll("'","'\\''")}'`
+      const timeline=join(stage,'frames.txt')
+      await writeFile(timeline,frames.map((frame,index)=>`file ${quote(frame.path)}\nduration ${(frames[index+1]?.at??duration)-frame.at}\n`).join('')+`file ${quote(frames.at(-1).path)}\n`,{flag:'wx',mode:0o600})
+      execFileSync('ffmpeg',['-nostdin','-v','error','-f','concat','-safe','0','-i',timeline,'-t',String(duration),'-an','-vf','fps=24,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p','-c:v','libx264','-preset','veryfast','-crf','25','-maxrate','3M','-bufsize','6M','-movflags','+faststart',file],{stdio:'pipe'})
       const probe=JSON.parse(execFileSync('ffprobe',['-v','error','-show_entries','format=duration:stream=codec_type,codec_name,width,height,pix_fmt','-of','json',file],{encoding:'utf8'}))
-      if(Number(probe.format.duration)<9||Number(probe.format.duration)>11||probe.streams.length!==1||probe.streams[0].codec_name!=='h264'||probe.streams[0].pix_fmt!=='yuv420p'||(await stat(file)).size>16*1024*1024)throw new Error('Native recording failed its media limits')
+      const stream=probe.streams[0]
+      if(Number(probe.format.duration)<9||Number(probe.format.duration)>11||probe.streams.length!==1||stream.codec_name!=='h264'||stream.pix_fmt!=='yuv420p'||stream.width!==1280||stream.height!==720||(await stat(file)).size>16*1024*1024)throw new Error('Native recording failed its media limits')
       execFileSync('ffmpeg',['-nostdin','-v','error','-i',file,'-ss','2','-frames:v','1',poster],{stdio:'pipe'})
-      return {file,poster}
-    } catch(error) {
-      await child.close()
-      await rm(file,{force:true});await rm(poster,{force:true})
-      throw error
-    } finally {await child.close()}
+      record({event:'native-window-recording',name,frames:frames.length,duration,maxFrameGap:Math.max(...frames.slice(1).map((frame,index)=>frame.at-frames[index].at)),source:'owned-window-only',timing:'native capture timestamps'})
+      await rename(file,join(evidence,`${name}.mp4`))
+      await rename(poster,join(evidence,`${name}.png`))
+      return {file:join(evidence,`${name}.mp4`),poster:join(evidence,`${name}.png`)}
+    } catch {
+      throw new Error('Owned-window recording did not complete; private captures were not published')
+    } finally {
+      for(const frame of frames)await rm(frame.path,{force:true})
+      await rm(stage,{recursive:true,force:true})
+    }
   }
 }

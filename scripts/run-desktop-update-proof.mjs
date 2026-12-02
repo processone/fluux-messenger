@@ -59,7 +59,7 @@ try {
     const rendererPort=process.platform==='win32'?await port():undefined
     services=await hostedServices({root:familyRoot,certificates,account,candidates:chosen,events:join(evidence,`${mediaFamily}-service-events.jsonl`)})
     runtime=await hostedRuntime({root:join(familyRoot,'runtime'),application:installation.application,evidence,record,rendererPort})
-    const movie=await nativeRecording(familyRoot,evidence)
+    const movie=await nativeRecording(familyRoot,evidence,runtime,record)
     const fresh=async(version,choice)=>{
       await installation.stop()
       await resources.uninstall()
@@ -86,7 +86,10 @@ try {
           try{return JSON.parse(line)}catch{throw new Error('The foreign foreground window did not become ready')}
         },value=>value?.ready===true,'foreign foreground window')
         assert.notEqual(foreign.pid,before.pid);assert.equal(foreign.ownerWindow,before.window)
-        await assert.rejects(runtime.bridge.issue({op:'assert-foreground'}),/Native assert-foreground failed/)
+        const rejected=await runtime.bridge.issue({op:'assert-foreground'})
+        assert.equal(rejected.rejected,true)
+        assert.equal(rejected.fixturePid,before.pid);assert.equal(rejected.fixtureWindow,before.window)
+        assert.equal(rejected.foregroundPid,foreign.pid);assert.equal(rejected.foregroundWindow,foreign.window)
         record({event:'native-foreign-foreground-rejected',fixturePid:before.pid,foreignPid:foreign.pid,ownedPopup:true})
       } finally {await child.close();await runtime.bridge.issue({op:'activate'})}
     }

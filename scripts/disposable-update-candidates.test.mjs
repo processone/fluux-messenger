@@ -27,8 +27,9 @@ test('Native candidate recipes keep one updater key, matching Cargo versions and
   }
   symlinkSync(resolve('node_modules'),join(root,'node_modules'),process.platform==='win32' ? 'junction':'dir')
   const output=join(root,'candidates')
-  const baselineSource=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
-  const baselineVersion=JSON.parse(execFileSync('git',['show',`${baselineSource}:apps/fluux/src-tauri/tauri.conf.json`],{encoding:'utf8'})).version
+  const baselineSource='904de3b3e9b4c75c7c908efa3b67b8b9f21e2421'
+  const baselineVersion='0.19.0'
+  assert.equal(JSON.parse(execFileSync('git',['show',`${baselineSource}:apps/fluux/src-tauri/tauri.conf.json`],{encoding:'utf8'})).version,baselineVersion)
   const environment={...process.env,CANDIDATE_VERSIONS:JSON.stringify(sequence),CANDIDATE_OUTPUT:output,CANDIDATE_BASELINE_COMMIT:baselineSource,FLUUX_PACKAGER_SOURCE:source}
   for(const name of ['APPLE_CERTIFICATE','APPLE_SIGNING_IDENTITY','APPLE_ID','APPLE_PASSWORD','APPLE_TEAM_ID','TAURI_SIGNING_PRIVATE_KEY','TAURI_SIGNING_PRIVATE_KEY_PATH','AZURE_CLIENT_SECRET']) delete environment[name]
   const arguments_=['--import',resolve('scripts/native-tests/desktop-updates/packager-fixture.mjs'),resolve('scripts/build-disposable-update-candidates.mjs')]

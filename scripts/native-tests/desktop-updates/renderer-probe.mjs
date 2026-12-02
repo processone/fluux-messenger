@@ -1,12 +1,16 @@
 import {readFile,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
+import {randomUUID} from 'node:crypto'
 import {setTimeout as delay} from 'node:timers/promises'
 import WebSocket from 'ws'
 import {hostedCommand,requireHostedDesktop} from './hosted-command.mjs'
 
-export async function rendererSourceProbe({root,runtime,port}) {
+export async function rendererSourceProbe(options) {
+  return rendererEvaluate({...options,expression:"window.__TAURI_INTERNALS__.invoke('desktop_update_check',{url:'https://renderer-source-probe.invalid/latest.json',endpoints:['https://renderer-source-probe.invalid/latest.json']})"})
+}
+
+export async function rendererEvaluate({root,runtime,port,expression}) {
   requireHostedDesktop()
-  const expression="window.__TAURI_INTERNALS__.invoke('desktop_update_check',{url:'https://renderer-source-probe.invalid/latest.json',endpoints:['https://renderer-source-probe.invalid/latest.json']})"
   const before=await runtime.ui.state()
   if(!before.running)throw new Error('The exact fixture must be running before its renderer probe')
   if(process.platform==='win32') {
@@ -38,11 +42,12 @@ export async function rendererSourceProbe({root,runtime,port}) {
       return snapshot
     } finally {clearTimeout(timer);socket.close()}
   }
-  const result=join(root,'renderer-result-private.json'),commands=join(root,'renderer-commands-private.txt')
+  const id=randomUUID()
+  const result=join(root,`renderer-${id}-result-private.json`),commands=join(root,`renderer-${id}-commands-private.txt`)
   const js=`return JSON.stringify(await (${expression}));`
   const output=`void (^save)(NSDictionary *)=^(NSDictionary *value){NSData *data=[NSJSONSerialization dataWithJSONObject:value options:0 error:nil];[data writeToFile:@${JSON.stringify(result)} atomically:YES];}; NSMutableArray *queue=[NSMutableArray array];for(NSWindow *window in [NSApp windows]){if(window.contentView)[queue addObject:window.contentView];} WKWebView *web=nil;while(queue.count){NSView *view=queue.lastObject;[queue removeLastObject];if([view isKindOfClass:[WKWebView class]]){web=(WKWebView *)view;break;}[queue addObjectsFromArray:view.subviews];}if(!web){save(@{ @"ok":@NO });return;}[web callAsyncJavaScript:@${JSON.stringify(js)} arguments:@{} inFrame:nil inContentWorld:[WKContentWorld pageWorld] completionHandler:^(id value,NSError *error){if(error||![value isKindOfClass:[NSString class]])save(@{ @"ok":@NO });else save(@{ @"ok":@YES,@"snapshot":value });}];`
   await writeFile(commands,`expression -l objective-c++ -- @import AppKit; @import WebKit;\nexpression -l objective-c++ -- (void)dispatch_async(dispatch_get_main_queue(), ^{${output}})\nprocess detach\nquit\n`,{flag:'wx',mode:0o600})
-  await hostedCommand('sudo',['-n','xcrun','lldb','-b','-p',String(before.pid),'-s',commands],{log:join(root,'renderer-debugger-private.log')})
+  await hostedCommand('sudo',['-n','xcrun','lldb','-b','-p',String(before.pid),'-s',commands],{log:join(root,`renderer-${id}-debugger-private.log`)})
   const deadline=performance.now()+20_000
   for(;;) {
     try {
@@ -57,4 +62,40 @@ export async function rendererSourceProbe({root,runtime,port}) {
       await delay(100)
     }
   }
+}
+
+export function observeNativeUpdater() {
+  if(window.__nativeProofCalls)throw new Error('Already observing updater commands')
+  const calls=window.__nativeProofCalls=[]
+  const transport=window.fetch.bind(window)
+  const callbacks=window.__TAURI_INTERNALS__.callbacks
+  // Tauri makes invoke/IPC immutable; observe its callback map without replacing the native command path.
+  window.fetch=(url,options)=>{
+    const endpoint=new URL(typeof url==='string'?url:url.url??String(url),window.location.href),command=decodeURIComponent(endpoint.pathname.slice(1))
+    const native=endpoint.protocol==='ipc:'&&endpoint.hostname==='localhost'||endpoint.hostname==='ipc.localhost'
+    if(native&&['desktop_update_check','desktop_update_install'].includes(command)){
+      const call={command,settled:false,bytes:0};calls.push(call)
+      for(const [header,ok] of [['Tauri-Callback',true],['Tauri-Error',false]]){
+        const id=Number(options.headers.get(header)),handle=callbacks.get(id)
+        if(typeof handle!=='function')throw new Error('Missing native command callback')
+        callbacks.set(id,value=>{
+          call.settled=true;call.ok=ok
+          if(!ok){call.signatureRejected=/signature/i.test(String(value));call.obsolete=String(value)==='Obsolete update check'}
+          return handle(value)
+        })
+      }
+      if(command==='desktop_update_install'){
+        const channel=JSON.parse(options.body).onEvent
+        if(typeof channel!=='string'||!/^__CHANNEL__:[0-9]+$/.test(channel))throw new Error('Missing native progress channel')
+        const id=Number(channel.slice('__CHANNEL__:'.length)),handle=callbacks.get(id)
+        if(typeof handle!=='function')throw new Error('Missing native progress callback')
+        callbacks.set(id,value=>{
+          if(value.message?.event==='Progress')call.bytes+=value.message.data.chunkLength
+          return handle(value)
+        })
+      }
+    }
+    return transport(url,options)
+  }
+  return calls
 }

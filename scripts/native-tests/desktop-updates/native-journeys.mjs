@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
-import {rendererSourceProbe} from './renderer-probe.mjs'
+import {rendererSourceProbe,rendererEvaluate,observeNativeUpdater} from './renderer-probe.mjs'
 
 export function nativeJourneys(context) {
   const {runtime,services,profiles,account,labels,versions,fresh,record,movie,evidence,family,root,rendererPort}=context
@@ -31,7 +31,8 @@ export function nativeJourneys(context) {
       if(!(await ui.query('field',labels.login.serverLabel)).exists)await ui.click('button',labels.login.advancedMode)
       await ui.fill('field',labels.login.serverLabel,'wss://127.0.0.1/xmpp')
       await ui.fill('password',labels.login.passwordLabel,account.password)
-      await ui.click('checkbox',labels.login.rememberMe)
+      if(!(await ui.query('checkbox','remember')).checked)await ui.click('checkbox','remember')
+      assert.equal((await ui.query('checkbox','remember')).checked,true,'Remember me must be checked before connecting')
       await ui.click('button',labels.login.connect)
     }
     await ui.until(()=>ui.query('button',accountLabel),value=>value.exists&&value.enabled,'remembered connected account')
@@ -67,6 +68,9 @@ export function nativeJourneys(context) {
     await ui.click('button',u.checkForUpdates)
     if(version)await offer(version)
   }
+  const evaluate=expression=>rendererEvaluate({root,runtime,port:rendererPort,expression})
+  const trace=()=>evaluate(`(${observeNativeUpdater.toString()})()`)
+  const calls=()=>evaluate('window.__nativeProofCalls')
   const packages=async()=>(await services.events()).filter(event=>event.event==='package-request').length
   const checkError=async()=>ui.until(async()=>({generic:await ui.query('text',u.errorGeneric),network:await ui.query('text',u.errorNetwork)}),value=>value.generic.exists||value.network.exists,'visible updater failure')
   const upgrade=async(version,{legacy=false}={})=>{
@@ -116,14 +120,21 @@ export function nativeJourneys(context) {
       await services.set({malformed:false});await ui.quit()
     },
     async authority() {
-      await fresh(bridgeVersion);await boot()
+      await fresh(bridgeVersion);await boot();await trace()
       await services.set({stable:final,beta:beta10,paused:['stable']})
       await check()
       await ui.until(()=>services.state(),value=>value.pending===1,'held Stable metadata')
       await chooseBeta();await offer(beta10)
       await services.set({paused:[]})
       await ui.until(()=>services.state(),value=>value.pending===0,'released stale Stable result')
+      await ui.until(calls,value=>value[0]?.command==='desktop_update_check'&&value[0].settled,'original Stable request completed in the app')
+      assert.equal((await calls())[0].obsolete,true,'The original Stable request must reach native stale-result rejection')
       await channel('beta')
+      await ui.text(beta10)
+      await ui.click('button',labels.sidebar.updateAvailable)
+      await ui.text(u.version.replace('{{version}}',beta10));await ui.text(`Disposable candidate ${beta10}`)
+      assert.equal((await ui.query('text',final)).exists,false)
+      await ui.click('button',u.later)
       assert.equal((await ui.query('text',final)).exists,false,'A late Stable result must not replace the Beta offer')
       await shot('late-stable-discarded')
       const feedCount=(await services.events()).filter(event=>event.event==='feed-request'&&event.channel==='beta').length
@@ -148,13 +159,34 @@ export function nativeJourneys(context) {
         await services.set({beta:beta10,[adverse]:true})
         await check(beta10)
         const pid=(await ui.state()).pid
+        const eventBaseline=(await services.events()).length
+        const callBaseline=(await calls()).length
         await ui.click('button',labels.sidebar.updateAvailable)
         await movie(media(adverse==='badSignature'?'bad-signature':'interrupted-download'),()=>ui.click('button',u.updateNow))
         await checkError()
+        const transfer=await ui.until(async()=>{
+          const events=(await services.events()).slice(eventBaseline)
+          const request=events.find(event=>event.event==='package-request'&&event.version===beta10)
+          const end=events.find(event=>event.event==='package-transfer'&&event.request===request?.request)
+          return {request,end}
+        },value=>!!value.request&&!!value.end,'the exact adverse package transfer completed')
+        assert.equal(transfer.request.interrupted,adverse==='interruptDownload')
+        assert.equal(transfer.end.outcome,adverse==='badSignature'?'complete':'interrupted')
+        assert.ok(transfer.end.bytes>0)
+        if(adverse==='badSignature')assert.equal(transfer.end.bytes,transfer.end.total)
+        else assert.ok(transfer.end.bytes<transfer.end.total)
+        const nativeCall=(await calls()).slice(callBaseline).find(call=>call.command==='desktop_update_install')
+        assert.equal(nativeCall?.settled,true);assert.equal(nativeCall.ok,false)
+        assert.ok(nativeCall.bytes>0,'The app must receive package bytes, not just a server request')
+        if(adverse==='badSignature')assert.equal(nativeCall.bytes,transfer.end.total)
+        else assert.ok(nativeCall.bytes<transfer.end.total)
+        if(adverse==='badSignature')assert.equal(nativeCall.signatureRejected,true,'Full delivery must reach signature verification')
+        record({event:'native-adverse-package-rejected',adverse,...transfer.end,signatureRejected:nativeCall.signatureRejected,receivedBytes:nativeCall.bytes})
         assert.equal((await ui.state()).pid,pid)
         assert.equal((await ui.query('button',u.updateNow)).exists,false)
         await shot(adverse==='badSignature'?'signature-rejected':'download-interrupted')
-        await ui.click('button',u.later);await services.set({[adverse]:false})
+        await ui.click('button',u.later);await installed(bridgeVersion)
+        await services.set({[adverse]:false})
       }
       if(process.platform==='win32')await context.foregroundProbe()
       await upgrade(beta2)
@@ -169,9 +201,12 @@ export function nativeJourneys(context) {
       await upgrade(bridgeVersion,{legacy:true})
       await channel('stable');await chooseBeta()
       for(const version of [beta2,beta10,...later.slice(0,-1)])await upgrade(version)
+      const before=await packages()
+      const beforeStable=await ui.state()
       await services.set({stable:bridgeVersion})
       await ui.select(u.channel,'Stable');await channel('stable');await ui.text(u.waitingForStable)
-      const before=await packages()
+      await installed(versions.at(-2))
+      assert.equal((await ui.state()).pid,beforeStable.pid,'Choosing older Stable must not replace the installed prerelease process')
       assert.equal((await ui.query('button',u.install)).exists,false)
       assert.equal(await packages(),before)
       await shot('signed-waiting-before-final')

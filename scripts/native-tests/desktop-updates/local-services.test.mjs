@@ -39,7 +39,7 @@ async function fixture(t,{seedText}={}) {
       const chunks=[]
       response.on('data',chunk=>chunks.push(chunk))
       response.on('end',()=>resolve({status:response.statusCode,body:Buffer.concat(chunks)}))
-      response.on('error',reject)
+      response.on('error',error=>{error.receivedBytes=Buffer.concat(chunks).length;reject(error)})
     })
     call.on('error',reject)
     call.on('timeout',()=>call.destroy(new Error('Fixture request deadline')))
@@ -85,7 +85,13 @@ test('Native qualification local feeds serve the selected signed bytes and rejec
   const good=metadata.platforms['darwin-aarch64'].signature
   assert.equal(good,f.signature)
   assert.doesNotThrow(()=>verifyUpdaterSignature(f.bytes,good,f.publicKey,'0.19.1'))
-  assert.deepEqual(await f.get(new URL(metadata.platforms['darwin-aarch64'].url).pathname),{status:200,body:f.bytes})
+  const transferred=once(f.signals,'package-transfer',{signal:AbortSignal.timeout(5000)})
+  const received=await f.get(new URL(metadata.platforms['darwin-aarch64'].url).pathname)
+  assert.deepEqual(received,{status:200,body:f.bytes})
+  const [delivery]=await transferred
+  const requested=f.events.find(event=>event.event==='package-request')
+  assert.deepEqual(delivery,{event:'package-transfer',request:requested.request,version:'0.19.1',bytes:f.bytes.length,total:f.bytes.length,outcome:'complete'})
+  t.diagnostic(JSON.stringify({boundary:'loopback HTTPS fixture',...delivery,receivedClientBytes:received.body.length}))
   await f.control({badSignature:true})
   const rejected=JSON.parse((await f.get(stable)).body).platforms['darwin-aarch64'].signature
   assert.notEqual(rejected,good)
@@ -152,4 +158,18 @@ test('Native qualification distinguishes an offline transport from a successful 
   await assert.rejects(fixture_.get(path),{code:'ECONNRESET'})
   await fixture_.control({offline:false})
   assert.equal((await fixture_.get(path)).status,204)
+})
+
+test('Native adverse-install proof correlates an interrupted transfer with its exact request and incomplete byte count', {timeout:15000},async t=>{
+  const f=await fixture(t)
+  await f.control({stable:'0.19.1',interruptDownload:true})
+  const metadata=JSON.parse((await f.get('/processone/fluux-messenger/releases/latest/download/latest.json')).body)
+  const transferred=once(f.signals,'package-transfer',{signal:AbortSignal.timeout(5000)})
+  let receivedClientBytes
+  await assert.rejects(f.get(new URL(metadata.platforms['darwin-aarch64'].url).pathname),error=>{receivedClientBytes=error.receivedBytes;return receivedClientBytes===Math.floor(f.bytes.length/2)})
+  const [delivery]=await transferred
+  const requested=f.events.find(event=>event.event==='package-request')
+  assert.equal(requested.interrupted,true)
+  assert.deepEqual(delivery,{event:'package-transfer',request:requested.request,version:'0.19.1',bytes:Math.floor(f.bytes.length/2),total:f.bytes.length,outcome:'interrupted'})
+  t.diagnostic(JSON.stringify({boundary:'loopback HTTPS fixture',...delivery,receivedClientBytes}))
 })

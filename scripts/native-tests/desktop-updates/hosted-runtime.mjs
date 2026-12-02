@@ -10,11 +10,12 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
   requireHostedDesktop()
   await mkdir(root)
   const configuration=join(root,'driver-config.json')
+  const captures=join(root,'captures-private');await mkdir(captures)
   const token=randomBytes(32).toString('hex')
   const controlled=await createDriverBridge(token,{record})
   let child,timer
   try {
-    await writeFile(configuration,JSON.stringify({endpoint:controlled.endpoint,token,application,bundle:application,identifier:'net.processone.fluux',evidence}),{flag:'wx',mode:0o600})
+    await writeFile(configuration,JSON.stringify({endpoint:controlled.endpoint,token,application,bundle:application,identifier:'net.processone.fluux',evidence,captures}),{flag:'wx',mode:0o600})
     if(process.platform==='darwin') {
       const source=join(root,'source'),derived=join(root,'derived')
       await cp(resolve('scripts/native-tests/desktop-updates/mac-ui'),source,{recursive:true})
@@ -37,7 +38,7 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
     await Promise.race([controlled.connected(),child.exited.then(()=>{throw new Error('Native UI driver exited before readiness')}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Native UI driver readiness expired')),120_000)})])
     clearTimeout(timer)
     return {
-      bridge:controlled,ui:nativeUI(controlled,{record,timeout:120_000}),
+      captures,bridge:controlled,ui:nativeUI(controlled,{record,timeout:120_000}),
       async close(){try{await controlled.issue({op:'finish'});await child.wait()}finally{await controlled.close();await child.close()}},
     }
   } catch(error) {clearTimeout(timer);await controlled.close();await child?.close();throw error}
