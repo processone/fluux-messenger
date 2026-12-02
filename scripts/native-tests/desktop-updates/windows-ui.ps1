@@ -10,7 +10,6 @@ using System.Runtime.InteropServices;
 public static class UpdaterProofWindows {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
@@ -59,7 +58,7 @@ function Assert-Foreground($process) {
   if ($window -eq [IntPtr]::Zero -or $process.MainModule.FileName -ine [string]$config.application) { throw 'The live window is not the fixture application' }
   [void][UpdaterProofWindows]::GetWindowThreadProcessId($window,[ref]$owner)
   $foreground=[UpdaterProofWindows]::GetForegroundWindow()
-  if ($owner -ne $process.Id -or ($foreground -ne $window -and [UpdaterProofWindows]::GetAncestor($foreground,3) -ne $window)) { throw 'The fixture window does not own the foreground' }
+  if ($owner -ne $process.Id -or $foreground -ne $window) { throw 'The exact fixture window is not the foreground window' }
 }
 function Send-OwnedKeys($process,[string]$keys,[switch]$ClosesWindow) {
   Assert-Foreground $process
