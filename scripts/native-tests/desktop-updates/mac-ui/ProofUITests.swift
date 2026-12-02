@@ -11,6 +11,9 @@ final class ProofUITests: XCTestCase {
         case "button": return app.buttons[name].firstMatch
         case "menuitem": return app.menuItems[name].firstMatch
         case "text": return app.staticTexts[name].firstMatch
+        case "progress":
+            let matches = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "([0-9]{1,2}|100)%"))
+            return matches.allElementsBoundByIndex.first(where: { $0.isHittable }) ?? matches.firstMatch
         case "field": return app.textFields[name].firstMatch
         case "password": return app.secureTextFields[name].firstMatch
         case "select": return app.popUpButtons[name].firstMatch
@@ -120,7 +123,7 @@ final class ProofUITests: XCTestCase {
                     guard current != nil, let name = command["name"] as? String, let role = command["role"] as? String else { throw DriverError.invalidCommand }
                     let target = try element(app, role: role, name: name)
                     if op == "query" {
-                        result["exists"] = target.exists
+                        result["exists"] = target.exists && (role != "progress" || target.isHittable)
                         if role == "text" { result["count"] = app.staticTexts.matching(NSPredicate(format: "label == %@", name)).count }
                         if target.exists {
                             result["enabled"] = target.isEnabled

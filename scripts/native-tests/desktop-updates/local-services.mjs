@@ -2,8 +2,11 @@ import { createServer as createHttpsServer } from 'node:https'
 import { createServer } from 'node:http'
 import { stat,open } from 'node:fs/promises'
 import { timingSafeEqual } from 'node:crypto'
+import {setTimeout as delay} from 'node:timers/promises'
 import { WebSocketServer } from 'ws'
 import xml from '@xmpp/xml'
+
+const progressPhaseIntervalMs=200
 
 const sasl = 'urn:ietf:params:xml:ns:xmpp-sasl'
 const framing = 'urn:ietf:params:xml:ns:xmpp-framing'
@@ -137,6 +140,8 @@ export async function createLocalServices({certificate, key, account, candidates
         const candidate = files.get(path)
         const {size} = await stat(candidate.file)
         response.writeHead(200,{'content-length':size,'content-type':'application/octet-stream','cache-control':'no-store','connection':'close'})
+        const paced=state.paused.includes('download')
+        if(paced)response.flushHeaders()
         const interrupted=state.interruptDownload
         const packageRequest=++nextPackage
         record({event:'package-request',request:packageRequest,version:candidate.version,interrupted})
@@ -144,6 +149,8 @@ export async function createLocalServices({certificate, key, account, candidates
         response.once('close',()=>record({event:'package-transfer',request:packageRequest,version:candidate.version,bytes:transferred,total:size,outcome:response.writableFinished&&transferred===size?'complete':'interrupted'}))
         const file=await open(candidate.file,'r')
         const sendUntil=async limit=>{
+          // Held phases outlast the renderer throttle; individual chunks may still be coalesced.
+          if(paced)await delay(progressPhaseIntervalMs)
           while(transferred<limit&&!response.destroyed) {
             const chunk=Buffer.alloc(Math.min(65536,limit-transferred))
             const read=await file.read(chunk,0,chunk.length,transferred)

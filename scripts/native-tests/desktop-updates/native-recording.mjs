@@ -6,7 +6,7 @@ import {requireHostedDesktop} from './hosted-command.mjs'
 
 export async function nativeRecording(root,evidence,runtime,record) {
   requireHostedDesktop()
-  return async(name,action,verify)=>{
+  return async(name,action,verify,observe)=>{
     if(!/^[a-z0-9-]+$/.test(name))throw new Error('Invalid recording name')
     const stage=join(root,`${name}-movie-private`)
     await mkdir(stage)
@@ -24,7 +24,7 @@ export async function nativeRecording(root,evidence,runtime,record) {
       return path
     }
     try {
-      const captured=await captureDownloadFrames(capture,action,{verify})
+      const captured=await captureDownloadFrames(capture,action,{verify,observe})
       frames.push(...captured.frames)
       const {duration}=captured
       // Preserve capture timestamps; native capture latency must not speed up or slow down the action.
@@ -56,9 +56,13 @@ export async function recordHeldDownload({ui,services,movie},name) {
   const request=requests[0].request
   const before=(await services.events()).find(event=>event.event==='package-held'&&event.phase==='download'&&event.request===request)
   if(!before||before.bytes<=0||before.bytes>=before.total)throw new Error('Missing initial download byte boundary')
-  const percent=event=>`${Math.round(event.bytes/event.total*100)}%`
-  await ui.text(percent(before))
-  let after
+  const progress=async()=>{
+    const value=await ui.query('progress','')
+    if(!value.exists||!/^([0-9]{1,2}|100)%$/.test(value.label))return undefined
+    return Number(value.label.slice(0,-1))
+  }
+  const initialPercent=await ui.until(progress,value=>Number.isInteger(value)&&value>=0&&value<100,'rendered initial download progress')
+  let after,advancedPercent
   const sameHold=async()=>{
     const held=(await services.state()).pendingRequests.filter(value=>value.channel==='download-finish')
     if(held.length!==1||held[0].request!==request)throw new Error('Recording lost its live download request')
@@ -69,23 +73,28 @@ export async function recordHeldDownload({ui,services,movie},name) {
     await sameHold()
     after=(await services.events()).find(event=>event.event==='package-held'&&event.phase==='download-finish'&&event.request===request)
     if(!after||after.total!==before.total||after.bytes<=before.bytes||after.bytes>=after.total)throw new Error('Recorded download did not advance')
-    await ui.text(percent(after))
   },async()=>{
-    await ui.text(percent(after))
+    const finalPercent=await progress()
+    if(!Number.isInteger(advancedPercent)||!Number.isInteger(finalPercent)||finalPercent<advancedPercent||finalPercent>=100)throw new Error('Rendered download progress was not preserved')
     await sameHold()
-    return {request,initialBytes:before.bytes,advancedBytes:after.bytes,total:after.total,initialPercent:percent(before),advancedPercent:percent(after)}
+    return {request,initialBytes:before.bytes,advancedBytes:after.bytes,total:after.total,initialPercent,advancedPercent,finalPercent}
+  },async()=>{
+    const value=await progress()
+    if(!Number.isInteger(value)||value<=initialPercent||value>=100)return false
+    advancedPercent=value
+    return true
   })
   await services.set({paused:[]})
 }
 
-export async function captureDownloadFrames(capture,advance,{milliseconds=10_000,verify}={}) {
-  if(typeof verify!=='function')throw new Error('Recording requires validation before encoding')
+export async function captureDownloadFrames(capture,advance,{milliseconds=10_000,verify,observe}={}) {
+  if(typeof verify!=='function'||typeof observe!=='function')throw new Error('Recording requires validation before encoding')
   const first=await capture(),started=performance.now(),frames=[{path:first,at:0}]
   let actionError,settled=false,advancedFrame=false
   const advancing=Promise.resolve().then(advance).then(()=>{settled=true},error=>{actionError=error;settled=true})
   try {
     do {
-      const advanced=settled&&!actionError
+      const advanced=settled&&!actionError&&(advancedFrame||await observe())
       const path=await capture()
       if(advanced)advancedFrame=true
       frames.push({path,at:(performance.now()-started)/1000})
