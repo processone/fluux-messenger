@@ -1374,6 +1374,10 @@
         }
     },
     "update": {
+        "channel": "Opdateringskanal",
+        "chooseBeta": "Skift til Beta",
+        "betaWarning": "Beta kan være mindre pålidelig. Opdateringer kræver stadig din bekræftelse.",
+        "waitingForStable": "Følger Stable. Denne Beta forbliver installeret, indtil en nyere Stable-version er tilgængelig.",
         "title": "Opdatering tilgængelig",
         "version": "Version {{version}}",
         "newVersionAvailable": "En ny version er tilgængelig",

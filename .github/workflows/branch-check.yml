@@ -89,6 +89,9 @@ jobs:
       - name: SDK unit tests
         run: npm run test:run --workspace=@fluux/sdk
 
+      - name: Desktop update contracts
+        run: npm run test:desktop-updates
+
       - name: App unit tests
         run: npm run test:run --workspace=@xmpp/fluux
 

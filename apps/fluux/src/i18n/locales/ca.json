@@ -1378,6 +1378,10 @@
         }
     },
     "update": {
+        "channel": "Canal d’actualització",
+        "chooseBeta": "Canvia a Beta",
+        "betaWarning": "Beta pot ser menys fiable. Les actualitzacions continuen requerint la teva confirmació.",
+        "waitingForStable": "Seguint Stable. Aquesta Beta roman instal·lada fins que hi hagi una versió Stable més recent.",
         "title": "Actualització disponible",
         "version": "Versió {{version}}",
         "newVersionAvailable": "Hi ha una nova versió disponible",

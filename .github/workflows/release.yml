@@ -15,6 +15,11 @@ env:
   # Use input tag for workflow_dispatch, or ref_name for push events
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
+# Serialize publication and its watermark, including older tag runs.
+concurrency:
+  group: desktop-release-publisher
+  cancel-in-progress: false
+
 jobs:
   create-release:
     name: Create Release
@@ -23,6 +28,7 @@ jobs:
       contents: write
     outputs:
       is_prerelease: ${{ steps.check_prerelease.outputs.is_prerelease }}
+      already_published: ${{ steps.check_prerelease.outputs.already_published }}
 
     steps:
       - name: Checkout
@@ -30,30 +36,32 @@ jobs:
         with:
           ref: ${{ env.RELEASE_TAG }}
 
-      - name: Check if prerelease
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Validate tag and create draft
         id: check_prerelease
-        run: |
-          if [[ "${{ env.RELEASE_TAG }}" =~ -(alpha|beta|rc)\. ]]; then
-            echo "is_prerelease=true" >> $GITHUB_OUTPUT
-            echo "Detected prerelease tag: ${{ env.RELEASE_TAG }}"
-          else
-            echo "is_prerelease=false" >> $GITHUB_OUTPUT
-            echo "Detected stable release tag: ${{ env.RELEASE_TAG }}"
-          fi
+        run: node scripts/create-release-draft.mjs
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create source tarball
+        if: steps.check_prerelease.outputs.already_published != 'true'
         run: |
           VERSION="${RELEASE_TAG#v}"
           git archive --format=tar.gz --prefix="fluux-messenger-${VERSION}/" \
             -o "fluux-messenger-${VERSION}-source.tar.gz" HEAD
 
       - name: Create or Update Release
+        if: steps.check_prerelease.outputs.already_published != 'true'
         uses: softprops/action-gh-release@v3.0.5
         with:
           files: fluux-messenger-*-source.tar.gz
           tag_name: ${{ env.RELEASE_TAG }}
           body_path: RELEASE_NOTES.md
-          draft: false
+          draft: true
           prerelease: ${{ steps.check_prerelease.outputs.is_prerelease == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -61,6 +69,7 @@ jobs:
   build-macos:
     name: Build macOS (${{ matrix.arch }})
     needs: create-release
+    if: needs.create-release.outputs.already_published != 'true'
     runs-on: macos-latest
     permissions:
       contents: write
@@ -115,20 +124,8 @@ jobs:
           echo "$NOTES" >> $GITHUB_OUTPUT
           echo "EOF" >> $GITHUB_OUTPUT
 
-      - name: Patch version for Tauri semver compatibility
-        run: |
-          # Tauri v2 requires strict semver (X.Y.Z) — prerelease suffixes are rejected
-          # Strip prerelease suffix: 0.13.2-beta.1 → 0.13.2
-          # For stable versions (no hyphen), this is a no-op
-          VERSION="${RELEASE_TAG#v}"
-          if [[ "$VERSION" == *-* ]]; then
-            BASE_VERSION="${VERSION%%-*}"
-            echo "Patching version for Tauri build: $VERSION → $BASE_VERSION"
-            sed -i '' "s|\"version\": \".*\"|\"version\": \"$BASE_VERSION\"|" apps/fluux/src-tauri/tauri.conf.json
-            sed -i '' "s|^version = \".*\"|version = \"$BASE_VERSION\"|" apps/fluux/src-tauri/Cargo.toml
-          else
-            echo "Stable version $VERSION — no patching needed"
-          fi
+      - name: Configure Desktop release identity
+        run: node scripts/desktop-release-identity.mjs "$RELEASE_TAG"
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v1
@@ -147,10 +144,22 @@ jobs:
           tagName: ${{ env.RELEASE_TAG }}
           releaseName: 'Fluux Messenger ${{ env.RELEASE_TAG }}'
           releaseBody: ${{ steps.release_notes.outputs.notes }}
-          releaseDraft: false
+          releaseDraft: true
           prerelease: ${{ needs.create-release.outputs.is_prerelease == 'true' }}
           uploadUpdaterJson: false
           args: --target ${{ matrix.target }} --config src-tauri/tauri.release-macos.conf.json
+
+      - name: Bind updater signature to full Desktop version
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          ARCHIVES=(apps/fluux/src-tauri/target/"$BUILD_TARGET"/release/bundle/macos/*.app.tar.gz)
+          test "${#ARCHIVES[@]}" -eq 1
+          node scripts/sign-desktop-updater.mjs "${ARCHIVES[0]}"
+          gh release upload "$RELEASE_TAG" "${ARCHIVES[0]}.sig" --clobber
 
       # Read back the exact uploaded updater bundle. A failure keeps rename-assets
       # from generating/publishing latest.json for either macOS architecture.
@@ -217,6 +226,7 @@ jobs:
   build-windows:
     name: Build Windows
     needs: create-release
+    if: needs.create-release.outputs.already_published != 'true'
     runs-on: windows-latest
     env:
       # Keep releases possible while Azure Artifact Signing is unavailable.
@@ -254,21 +264,9 @@ jobs:
       - name: Build SDK
         run: npm run build:sdk
 
-      - name: Patch version for Tauri semver compatibility
+      - name: Configure Desktop release identity
         shell: bash
-        run: |
-          # Tauri v2 requires strict semver (X.Y.Z) — prerelease suffixes are rejected
-          # Strip prerelease suffix: 0.13.2-beta.1 → 0.13.2
-          # For stable versions (no hyphen), this is a no-op
-          VERSION="${RELEASE_TAG#v}"
-          if [[ "$VERSION" == *-* ]]; then
-            BASE_VERSION="${VERSION%%-*}"
-            echo "Patching version for Tauri build: $VERSION → $BASE_VERSION"
-            sed -i "s|\"version\": \".*\"|\"version\": \"$BASE_VERSION\"|" apps/fluux/src-tauri/tauri.conf.json
-            sed -i "s|^version = \".*\"|version = \"$BASE_VERSION\"|" apps/fluux/src-tauri/Cargo.toml
-          else
-            echo "Stable version $VERSION — no patching needed"
-          fi
+        run: node scripts/desktop-release-identity.mjs "$RELEASE_TAG"
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v1
@@ -302,6 +300,13 @@ jobs:
         shell: powershell
         run: apps/fluux/src-tauri/verify-windows-signatures.ps1
 
+      - name: Bind updater signatures to full Desktop version
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: node scripts/sign-desktop-updater.mjs apps/fluux/src-tauri/target/release/bundle/nsis/*.exe apps/fluux/src-tauri/target/release/bundle/msi/*.msi
+
       - name: Upload Windows artifacts
         uses: softprops/action-gh-release@v3.0.5
         with:
@@ -318,6 +323,7 @@ jobs:
   build-linux:
     name: Build Linux (${{ matrix.arch }})
     needs: create-release
+    if: needs.create-release.outputs.already_published != 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
@@ -520,6 +526,7 @@ jobs:
   build-linux-rpm:
     name: Build Linux RPM (${{ matrix.arch }})
     needs: create-release
+    if: needs.create-release.outputs.already_published != 'true'
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: write
@@ -661,6 +668,7 @@ jobs:
   build-web:
     name: Build Web Static Assets
     needs: create-release
+    if: needs.create-release.outputs.already_published != 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -704,6 +712,11 @@ jobs:
 
   # Final job to rename all assets to consistent, user-friendly names
   rename-assets:
+    if: >-
+      always() && needs.create-release.result == 'success' &&
+      (needs.create-release.outputs.already_published == 'true' ||
+      (needs.build-macos.result == 'success' && needs.build-windows.result == 'success' &&
+      needs.build-linux.result == 'success' && needs.build-linux-rpm.result == 'success' && needs.build-web.result == 'success'))
     name: Rename Release Assets
     runs-on: ubuntu-latest
     needs: [create-release, build-macos, build-windows, build-linux, build-linux-rpm, build-web]
@@ -721,12 +734,9 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Rename assets and update latest.json
-        run: |
-          ARGS="${{ env.RELEASE_TAG }}"
-          if [ "${{ needs.create-release.outputs.is_prerelease }}" = "true" ]; then
-            ARGS="$ARGS --skip-updater"
-          fi
-          node scripts/rename-release-assets.js $ARGS
+      - name: Verify complete artifacts and publish channels
+        run: node scripts/rename-release-assets.js "$RELEASE_TAG"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
+          DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}

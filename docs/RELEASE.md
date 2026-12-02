@@ -331,7 +331,7 @@ Wait for GitHub Actions to finish (~15-25 min), then verify:
 - [ ] `latest.json` version matches the tag (download it and inspect)
 - [ ] Install one of the binaries and confirm it launches and connects
 
-If the workflow failed, see the [Troubleshooting](#troubleshooting) section before retrying. Do not delete the tag without a good reason. Retag with a suffix (e.g. `v0.9.0-redo`) if you need a replacement build, or fix forward with the next patch version.
+If the workflow failed, see the [Troubleshooting](#troubleshooting) section before retrying. Do not delete the tag without a good reason. Fix forward with the next patch version; nonstandard tag suffixes are rejected.
 
 ### 9. Merge the Release Branch Back to `main`
 
@@ -362,12 +362,12 @@ git push origin --delete release/0.9.0
 
 1. **GitHub Actions** builds the app for macOS, Windows, and Linux
 2. Each build reads `RELEASE_NOTES.md` and uses it as the GitHub Release body
-3. Binaries are signed with the Tauri signing key
-4. `generate-update-manifest.js` creates `latest.json` with:
+3. Binaries are signed with the Tauri signing key while the release remains a draft
+4. `rename-release-assets.js` verifies all updater pairs and creates Stable `latest.json` with:
    - Version number
-   - Release notes (from GitHub release body)
+   - Tag-specific release notes (from the draft body)
    - Download URLs and signatures for each platform
-5. `latest.json` is uploaded to the GitHub Release
+5. Complete metadata and checksums are uploaded to the draft before publication; enabled Beta metadata advances atomically afterward
 
 Release builds use the base Tauri config, whose `build.features` enables
 `production-tls` (AWS-LC with hybrid post-quantum key exchange support). Do not pass
@@ -379,8 +379,8 @@ include `--features production-tls`; `--release` alone only selects optimization
 
 When users have the app installed:
 
-1. On launch, the app fetches `latest.json` from GitHub Releases
-2. Compares the manifest version with the installed version
+1. On launch, native code checks the saved channel (Stable by default)
+2. Compares the manifest with the full installed semantic version, not its numeric package version
 3. If newer, shows an update modal with the release notes
 4. User can download and install the update
 5. Tauri verifies the signature before installing
@@ -414,57 +414,124 @@ Check that:
 - Check that the release is published (not a draft)
 - The manifest URL in `tauri.conf.json` must match the release location
 
-## Beta / Pre-release
+## Desktop update channels
 
-Beta releases follow the same step-by-step flow above, with a few differences. They are published to GitHub but **do not trigger Tauri autoupdate** for existing users: tested rollouts, not forced upgrades.
+macOS and Windows share one local Stable/Beta preference in `update-channel.json`
+in the existing app configuration directory. Stable is the default. A channel-aware
+Beta or release-candidate installer seeds Beta only when no preference file exists;
+corrupt preferences resolve to Stable. Settings → Updates shows the full installed
+version, asks before selecting Beta, and immediately checks after saving a choice.
+Beta also receives newer Stable releases without changing the saved preference.
+Switching back is forward-only: an older Stable never replaces a newer preview.
+Linux, web and mobile do not expose this control.
 
-### How it works
+Rust selects fixed HTTPS endpoints and owns the candidate. A channel switch
+invalidates old checks and offers across Settings, startup, modal and sidebar.
+Installation checks the same channel again, requires the same version, signature
+and artifact URL, and retains Tauri package verification and the existing key. Updater signatures bind
+the full semantic version in their authenticated trusted comment; release jobs
+re-sign updater artifacts with `--app-version` after numeric packaging. The native
+updater requires this binding, preventing an older signed package from being
+paired with a newer version in metadata.
+Switching is locked during installation and until restart. A failed or empty check
+clears the previous offer rather than leaving an installable stale handle.
 
-1. Tags containing `-alpha.`, `-beta.`, or `-rc.` (e.g. `v0.14.0-beta.1`) are detected as prereleases
-2. The GitHub Release is marked as **prerelease**, so it doesn't appear under `/releases/latest/`
-3. The `latest.json` updater manifest is **not generated**, so the Tauri autoupdater never sees it
-4. All platform binaries are still built, signed, and uploaded normally
+### Version identity and installer ordering
 
-Testers download the beta from the GitHub Releases page directly.
+Only `vX.Y.Z`, `vX.Y.Z-beta.N`, `vX.Y.Z-rc.N` and `vX.Y.Z-alpha.N`
+are valid release tags, with no leading zeroes, build suffix or extra components.
+`desktop-release.json` carries the full desktop semantic version for Updates,
+About and native comparisons. Release preparation writes it alongside the numeric
+marketing version. The desktop release jobs run
+`node scripts/desktop-release-identity.mjs "$RELEASE_TAG"` before packaging.
 
-### Differences from the stable flow
+macOS keeps numeric `X.Y.Z` marketing and bundle versions. Both Windows installer
+types use `X.Y.(64*Z + slot)` from the Stable bridge onward: Beta slots 1–31,
+release-candidate slots 32–62, final slot 63. Overflow is rejected. The metadata
+ledger rejects assigning an already used package number to another eligible
+version. Alpha stays manual and retains legacy base-version packaging; it is not
+an updater candidate. App identifiers, Windows upgrade code and data paths do not
+change. Never remove the Windows mapping when pausing Beta.
 
-- **Version string**: use a pre-release suffix, e.g. `0.14.0-beta.1`, `0.14.0-rc.2`. The release-prepare script accepts this as-is: `npm run release:prepare 0.14.0-beta.1`.
-- **Changelog entry**: the script reads the base-version entry (e.g. `0.14.0` for `0.14.0-beta.1`). Set its date by hand for the prerelease being prepared, then set the actual stable release date when promoting to stable.
-- **Branch**: the release branch is typically named after the *target stable* version (`release/0.14.0`), and hosts every beta/rc leading up to it.
-- **Skip Step 9** (merge back to `main`) for intermediate betas. Only merge when you cut the stable release.
+### Draft-first publication
 
-### Local build verification (optional)
+The release workflow serializes publishers. It validates the tag before creating
+a draft, then builds and verifies all existing platform outputs while the release
+remains a draft. The final job renames artifacts, verifies the updater signature
+against the configured public key for both Mac archives and both Windows
+installers, creates tag-specific metadata and checksums, and only then publishes.
+It includes `windows-x86_64-msi`, `windows-x86_64-nsis` and the legacy
+`windows-x86_64` alias. Existing Mac and Windows platform verification still gates
+this job. A failed platform cannot publish the draft.
 
-For a production-identity test before pushing the tag, follow
-[Local signed macOS test before tagging](#local-signed-macos-test-before-tagging).
-The Dev build/install helpers do not qualify a production release.
+Stable keeps `releases/latest/download/latest.json`. Only a newer complete Stable
+can become GitHub's latest release. Beta and RC never become latest; Alpha is a
+manual prerelease only. An exact rerun does not rebuild or overwrite a published
+release: it re-verifies the immutable artifacts and safely reconciles metadata.
+A changed published asset or same-version feed is refused; fix forward instead.
 
-For a separate Dev-only smoke test, configure the
-[Dev profile and explicit Developer ID inputs](DEVELOPER.md#bundled-dev-communication-notifications)
-first, then run:
+### Activation is a separate release operation
 
-```bash
-npm run tauri:build
-# or for a specific architecture:
-./apps/fluux/scripts/tauri-build.sh --arm
-```
+Merging this implementation does not activate Beta. Do not initialize the metadata
+branch, change release variables, publish tags or use signing material without
+separate release approval. Native qualification remains required before that step.
 
-Launch the built Dev app and verify basic functionality (connect, send a message,
-etc.). These helpers now stop if the required Dev profile or signing inputs are
-missing; they do not fall back to ad-hoc or self-signed builds.
+1. With approval, initialize `desktop-update-metadata` in the same project with
+   `state.json` containing `{"paused":false,"beta":null,"packages":{}}` and
+   `beta.json` containing `{"version":"0.0.0","platforms":{}}`.
+   The empty sentinel is not an installable release.
+2. Select the next normal Stable as the bridge. Set
+   `DESKTOP_UPDATE_BRIDGE_VERSION` to its full version without `v` and
+   `DESKTOP_UPDATE_CHANNELS_ENABLED` to `true` for that separately approved
+   release. Publish the verified Stable bridge through the existing Stable URL.
+   Do not backfill historical previews. Older installations first receive this
+   bridge; a legacy manual Beta may need a clearly labeled current installer.
+3. Publish the first qualified Beta only after the bridge is recorded. Beta
+   metadata advances to the greatest verified Stable/Beta/RC version. An older
+   parallel maintenance release cannot replace a newer preview.
 
-### Promoting a beta to stable
+The publisher writes the ledger, bridge, Stable reference, Beta watermark and
+public `beta.json` in one non-forced metadata-branch commit. A competing writer
+fails rather than overwriting a newer head. Installers always come from
+version-specific GitHub Release URLs; clients never query the release-list API.
 
-Once the beta is stable enough for general release, follow steps 1-10 of the main flow with the final version number:
+An authorized pause is one atomic commit on the metadata branch setting
+`state.json.paused` to `true`, `state.json.beta` to `null` and `beta.json` to the
+empty sentinel above, preserving the watermark, package ledger and Stable data.
+This changes no installed version or saved channel. A cached feed may outlive the
+pause; fix forward for already installed candidates, never force a downgrade.
+Resumption must retain the watermark and publish a newer verified eligible release.
 
-1. On the same `release/0.14.0` branch, finalize the changelog entry for the stable version (`0.14.0`) and set its actual release date by hand.
-2. Run `npm run release:prepare 0.14.0`.
-3. Commit, tag (`v0.14.0`), push the tag.
-4. Verify the release (step 8), merge back to `main` (step 9), delete the release branch.
-5. Announce (step 10).
+### Qualification before activation
 
-This creates a normal release with `latest.json`, and all users will be prompted to update.
+Run `node --test scripts/update-channel-contract.test.mjs` for tag classification,
+Windows ordering, artifact/signature completeness, bridge/monotonic advancement,
+reruns and publisher protocol integration. The publisher integration uses an
+isolated API stand-in and disposable Ed25519 keys; it is not GitHub or OS signing
+qualification. Run `npm run test:updates` for the renderer-only Chromium/WebKit journey
+(native IPC and preference persistence are stand-ins there). Run the local selector, platform contracts, workspace type/build
+checks and the branch light check; the approved batch still runs the full checks.
+
+After independent code/scenario review, qualify exact disposable candidates on
+Apple Silicon and Intel Macs plus Windows x64 MSI and NSIS: existing Stable →
+bridge → two Betas → final, returning to Stable before the final is available.
+Check replacement, relaunch, local preference and fixture-account continuity,
+late checks, withdrawn handles, malformed feeds and rejected signatures. Record
+binary provenance and application evidence under
+[Platform regression coverage](PLATFORM_REGRESSIONS.md). Disposable keys and
+ad-hoc/unsigned packages cannot establish production signing, Gatekeeper or
+Authenticode qualification. Shared/manual workflows require their own approval;
+no workflow is dispatched by release-plan acceptance.
+
+The existing manual `platform-native.yml` workflow, with
+`desktop_update_candidates=true`, prepares bridge/two-Beta/final
+packages on Intel macOS and Windows hosted runners, using a disposable updater
+key and ad-hoc macOS or unsigned Windows packages. It accepts a four-version JSON
+array and retains packages plus source/version/hash provenance for seven days.
+It neither publishes a release nor installs or qualifies the packages. Obtain
+separate consent before dispatching it. Apple Silicon preparation stays on the
+macOS runner. Installation, update-feed exercise and relaunch evidence remain
+separate qualification work; candidate-build success is not a journey pass.
 
 ## Version Numbering
 

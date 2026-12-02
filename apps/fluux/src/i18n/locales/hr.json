@@ -1376,6 +1376,10 @@
         }
     },
     "update": {
+        "channel": "Kanal ažuriranja",
+        "chooseBeta": "Prijeđi na Beta",
+        "betaWarning": "Beta može biti manje pouzdana. Ažuriranja i dalje zahtijevaju vašu potvrdu.",
+        "waitingForStable": "Pratite Stable. Ova Beta ostaje instalirana dok ne bude dostupna novija verzija Stable.",
         "title": "Dostupno ažuriranje",
         "version": "Verzija {{version}}",
         "newVersionAvailable": "Nova verzija je dostupna",

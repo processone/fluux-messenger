@@ -1378,6 +1378,10 @@
         }
     },
     "update": {
+        "channel": "Atnaujinimų kanalas",
+        "chooseBeta": "Pereiti į Beta",
+        "betaWarning": "Beta gali būti mažiau patikima. Atnaujinimams vis tiek reikia jūsų patvirtinimo.",
+        "waitingForStable": "Sekama Stable. Ši Beta liks įdiegta, kol bus pasiekiama naujesnė Stable versija.",
         "title": "Pasiekiamas atnaujinimas",
         "version": "Versija {{version}}",
         "newVersionAvailable": "Pasiekiama nauja versija",

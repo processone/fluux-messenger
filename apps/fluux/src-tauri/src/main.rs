@@ -1329,8 +1329,11 @@ fn communication_available(identifier: &str) -> bool {
     communication_for_build(identifier, cfg!(feature = "macos-communication"))
 }
 
+mod update_channels;
+
 fn with_updates<R: tauri::Runtime>(app: tauri::Builder<R>) -> tauri::Builder<R> {
-    app.plugin(tauri_plugin_updater::Builder::new().build())
+    app.manage(update_channels::Updates::default())
+        .plugin(tauri_plugin_updater::Builder::new().build())
 }
 
 fn with_communication<R: tauri::Runtime>(
@@ -1601,6 +1604,10 @@ fn main() {
         // block. Cross-platform-safe to register everywhere.
         .plugin(tauri_plugin_decorum::init())
         .invoke_handler(tauri::generate_handler![
+            update_channels::desktop_update_state,
+            update_channels::desktop_update_channel,
+            update_channels::desktop_update_check,
+            update_channels::desktop_update_install,
             get_idle_time,
             save_credentials,
             get_credentials,

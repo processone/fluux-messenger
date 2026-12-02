@@ -1380,6 +1380,10 @@
         }
     },
     "update": {
+        "channel": "Kanal posodobitev",
+        "chooseBeta": "Preklopi na Beta",
+        "betaWarning": "Beta je lahko manj zanesljiva. Posodobitve še vedno zahtevajo vašo potrditev.",
+        "waitingForStable": "Sledite Stable. Ta Beta ostane nameščena, dokler ni na voljo novejša različica Stable.",
         "title": "Na voljo posodobitev",
         "version": "Različica {{version}}",
         "newVersionAvailable": "Na voljo je nova različica",

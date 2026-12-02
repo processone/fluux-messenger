@@ -1374,6 +1374,10 @@
         }
     },
     "update": {
+        "channel": "Updatekanaal",
+        "chooseBeta": "Overschakelen naar Beta",
+        "betaWarning": "Beta kan minder betrouwbaar zijn. Updates vereisen nog steeds je bevestiging.",
+        "waitingForStable": "Stable wordt gevolgd. Deze Beta blijft geïnstalleerd totdat een nieuwere Stable-versie beschikbaar is.",
         "title": "Update beschikbaar",
         "version": "Versie {{version}}",
         "newVersionAvailable": "Een nieuwe versie is beschikbaar",

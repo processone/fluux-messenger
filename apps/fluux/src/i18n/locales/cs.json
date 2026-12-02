@@ -1380,6 +1380,10 @@
         }
     },
     "update": {
+        "channel": "Kanál aktualizací",
+        "chooseBeta": "Přejít na Beta",
+        "betaWarning": "Beta může být méně spolehlivá. Aktualizace nadále vyžadují vaše potvrzení.",
+        "waitingForStable": "Sledujete Stable. Tato Beta zůstane nainstalovaná, dokud nebude dostupná novější verze Stable.",
         "title": "Dostupná aktualizace",
         "version": "Verze {{version}}",
         "newVersionAvailable": "Je dostupná nová verze",

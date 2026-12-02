@@ -1374,6 +1374,10 @@
         }
     },
     "update": {
+        "channel": "更新通道",
+        "chooseBeta": "切换到 Beta",
+        "betaWarning": "Beta 可能不够稳定。更新仍需您确认。",
+        "waitingForStable": "正在使用 Stable 通道。在有更新的 Stable 版本可用之前，将保留当前安装的 Beta。",
         "title": "更新可用",
         "version": "版本 {{version}}",
         "newVersionAvailable": "新版本可用",

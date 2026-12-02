@@ -1378,6 +1378,10 @@
         }
     },
     "update": {
+        "channel": "Canal de actualizare",
+        "chooseBeta": "Treci la Beta",
+        "betaWarning": "Beta poate fi mai puțin fiabilă. Actualizările necesită în continuare confirmarea ta.",
+        "waitingForStable": "Urmărești Stable. Această Beta rămâne instalată până când este disponibilă o versiune Stable mai nouă.",
         "title": "Actualizare disponibilă",
         "version": "Versiunea {{version}}",
         "newVersionAvailable": "O versiune nouă este disponibilă",

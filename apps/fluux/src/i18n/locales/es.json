@@ -1378,6 +1378,10 @@
         }
     },
     "update": {
+        "channel": "Canal de actualización",
+        "chooseBeta": "Cambiar a Beta",
+        "betaWarning": "Beta puede ser menos fiable. Las actualizaciones siguen requiriendo tu confirmación.",
+        "waitingForStable": "Siguiendo Stable. Esta Beta permanece instalada hasta que haya una versión Stable más reciente.",
         "title": "Actualizacion Disponible",
         "version": "Versión {{version}}",
         "newVersionAvailable": "Una nueva versión está disponible",

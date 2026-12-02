@@ -1382,6 +1382,10 @@
         }
     },
     "update": {
+        "channel": "قناة التحديث",
+        "chooseBeta": "التبديل إلى Beta",
+        "betaWarning": "قد تكون Beta أقل استقرارًا. لا تزال التحديثات تتطلب تأكيدك.",
+        "waitingForStable": "تتم متابعة Stable. ستبقى نسخة Beta هذه مثبتة حتى يتوفر إصدار Stable أحدث.",
         "title": "تحديث متاح",
         "version": "الإصدار {{version}}",
         "newVersionAvailable": "يتوفر إصدار جديد",

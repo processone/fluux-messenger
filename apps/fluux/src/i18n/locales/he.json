@@ -1376,6 +1376,10 @@
         }
     },
     "update": {
+        "channel": "ערוץ עדכונים",
+        "chooseBeta": "מעבר ל־Beta",
+        "betaWarning": "ייתכן ש־Beta תהיה פחות אמינה. עדכונים עדיין דורשים את האישור שלך.",
+        "waitingForStable": "מעקב אחר Stable. גרסת Beta זו תישאר מותקנת עד שתהיה זמינה גרסת Stable חדשה יותר.",
         "title": "עדכון זמין",
         "version": "גרסה {{version}}",
         "newVersionAvailable": "גרסה חדשה זמינה",

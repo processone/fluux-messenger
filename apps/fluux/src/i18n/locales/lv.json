@@ -1377,6 +1377,10 @@
         }
     },
     "update": {
+        "channel": "Atjauninājumu kanāls",
+        "chooseBeta": "Pārslēgties uz Beta",
+        "betaWarning": "Beta var būt mazāk uzticama. Atjauninājumiem joprojām ir vajadzīgs jūsu apstiprinājums.",
+        "waitingForStable": "Tiek sekots Stable. Šī Beta paliks instalēta, līdz būs pieejama jaunāka Stable versija.",
         "title": "Pieejams atjauninājums",
         "version": "Versija {{version}}",
         "newVersionAvailable": "Pieejama jauna versija",

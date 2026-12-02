@@ -91,7 +91,7 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
           {/* Error message */}
           {state.error && (
             <div className="mb-4 p-3 rounded bg-fluux-red/10 border border-fluux-red/20">
-              <p className="text-sm text-fluux-error">{state.error}</p>
+              <p className="text-sm text-fluux-error">{t(state.error)}</p>
             </div>
           )}
 

@@ -21,6 +21,7 @@
       ]
     },
     "updater": {
+      "requireSignedVersion": true,
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFEMTMyMkQyMzY5QjY2MUEKUldRYVpwczIwaUlUcmZwbkpjY0FqMlYya0s1T2hEUDJLRXFrWmFwRGNkUDE4d3lWR1BCMXhYTEoK",
       "endpoints": [
         "https://github.com/processone/fluux-messenger/releases/latest/download/latest.json"

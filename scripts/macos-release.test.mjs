@@ -245,7 +245,7 @@ test('#1386 actual release steps reject archive ambiguity and isolate the downlo
   assert.equal(verification.env.GH_TOKEN, undefined)
   assert.ok(download.env.GH_TOKEN)
   assert.ok(workflow.jobs['rename-assets'].needs.includes('build-macos'))
-  assert.equal(workflow.jobs['rename-assets'].if, undefined)
+  assert.ok(workflow.jobs['rename-assets'].needs.includes('build-windows'))
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-release-workflow-'))
   try {
     // Published 0.18.1 asset names before renaming; the second match follows the same real release naming convention.
@@ -277,19 +277,19 @@ test('#1386 actual release steps reject archive ambiguity and isolate the downlo
   } finally { rmSync(scratch, { recursive: true, force: true }) }
 })
 
-test('#1386 stable publication keeps existing prerelease exclusion; macOS overlay is exclusive', () => {
+test('#1386 publication forwards its tag to the verified publisher; macOS overlay is exclusive', () => {
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-publication-workflow-'))
   try {
     const record = join(scratch, 'args.json')
     writeFileSync(join(scratch, 'node'), `#!${process.execPath}\nrequire('node:fs').writeFileSync(process.env.RECORDED,JSON.stringify(process.argv.slice(2)));`, { mode: 0o755 })
-    const publication = workflow.jobs['rename-assets'].steps.find(step => step.name === 'Rename assets and update latest.json')
+    const publication = workflow.jobs['rename-assets'].steps.find(step => step.name === 'Verify complete artifacts and publish channels')
     const { spawnSync } = require('node:child_process')
     for (const [tag, prerelease] of [['v0.18.2', 'false'], ['v0.18.2-beta.1', 'true']]) {
       const command = publication.run.replaceAll('${{ env.RELEASE_TAG }}', tag).replaceAll('${{ needs.create-release.outputs.is_prerelease }}', prerelease)
-      const run = spawnSync('/bin/bash', ['-e', '-c', command], { env: { ...process.env, PATH: `${scratch}:${process.env.PATH}`, RECORDED: record }, encoding: 'utf8' })
+      const run = spawnSync('/bin/bash', ['-e', '-c', command], { env: { ...process.env, PATH: `${scratch}:${process.env.PATH}`, RECORDED: record, RELEASE_TAG:tag }, encoding: 'utf8' })
       assert.equal(run.status, 0, run.stderr)
       const args = JSON.parse(readFileSync(record))
-      assert.equal(args.includes('--skip-updater'), prerelease === 'true')
+      assert.deepEqual(args, ['scripts/rename-release-assets.js', tag])
       console.log(`Actual publication-selection shell: ${tag} => ${args.join(' ')}`)
     }
     for (const [name, job] of Object.entries(workflow.jobs)) {

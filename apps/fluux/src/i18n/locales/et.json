@@ -1376,6 +1376,10 @@
         }
     },
     "update": {
+        "channel": "Uuenduskanal",
+        "chooseBeta": "Lülitu Betale",
+        "betaWarning": "Beta võib olla vähem töökindel. Uuendused vajavad endiselt sinu kinnitust.",
+        "waitingForStable": "Jälgitakse Stable’i. See Beta jääb paigaldatuks, kuni saadaval on uuem Stable’i versioon.",
         "title": "Värskendus saadaval",
         "version": "Versioon {{version}}",
         "newVersionAvailable": "Uus versioon on saadaval",

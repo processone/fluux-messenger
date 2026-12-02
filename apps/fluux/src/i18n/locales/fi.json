@@ -1374,6 +1374,10 @@
         }
     },
     "update": {
+        "channel": "Päivityskanava",
+        "chooseBeta": "Vaihda Betaan",
+        "betaWarning": "Beta voi olla epäluotettavampi. Päivitykset vaativat yhä vahvistuksesi.",
+        "waitingForStable": "Seurataan Stable-kanavaa. Tämä Beta pysyy asennettuna, kunnes uudempi Stable-versio on saatavilla.",
         "title": "Päivitys saatavilla",
         "version": "Versio {{version}}",
         "newVersionAvailable": "Uusi versio on saatavilla",

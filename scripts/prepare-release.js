@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { releaseIdentity } from './update-channel-contract.mjs'
 
 /**
  * Release preparation script for Fluux Messenger
@@ -49,16 +50,15 @@ if (!version) {
 }
 
 // Validate version format
-if (!/^\d+\.\d+\.\d+(-[\w.]+)?$/.test(version)) {
+if (!/^\d+\.\d+\.\d+(-(alpha|beta|rc)\.[1-9]\d*)?$/.test(version)) {
   console.error(`Invalid version format: ${version}`)
   console.error('Expected format: X.Y.Z or X.Y.Z-suffix')
   process.exit(1)
 }
 
 // Base version without prerelease suffix (e.g. 0.14.0-beta.1 → 0.14.0).
-// All version fields in project files use the target final release version;
-// the prerelease suffix is only used for the git tag.
-const baseVersion = version.replace(/-.*$/, '')
+// Native marketing versions stay numeric; desktop-release.json retains preview identity.
+const { base: baseVersion } = releaseIdentity(`v${version}`)
 
 console.log(`\nPreparing release v${version}${baseVersion !== version ? ` (base version: ${baseVersion})` : ''}\n`)
 
@@ -79,6 +79,8 @@ if (currentChangelogEntry?.date === 'Unreleased') {
 // Canonical release date (already trimmed by the parser); fall back to today
 // only when the entry hasn't been added to changelog.ts yet.
 const releaseDate = currentChangelogEntry?.date || new Date().toISOString().split('T')[0]
+
+fs.writeFileSync(path.join(ROOT, 'apps/fluux/desktop-release.json'), JSON.stringify({ version }, null, 2) + '\n')
 
 // 1. Update version in package.json files
 console.log('Updating package.json files...')

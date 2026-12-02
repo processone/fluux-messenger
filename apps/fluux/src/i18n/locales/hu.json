@@ -1374,6 +1374,10 @@
         }
     },
     "update": {
+        "channel": "Frissítési csatorna",
+        "chooseBeta": "Váltás Betára",
+        "betaWarning": "A Beta kevésbé megbízható lehet. A frissítésekhez továbbra is megerősítés szükséges.",
+        "waitingForStable": "A Stable követése. Ez a Beta telepítve marad, amíg újabb Stable-verzió nem érhető el.",
         "title": "Frissítés elérhető",
         "version": "Verzió {{version}}",
         "newVersionAvailable": "Új verzió érhető el",

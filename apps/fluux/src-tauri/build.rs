@@ -1,4 +1,11 @@
 fn main() {
+    println!("cargo:rerun-if-changed=../desktop-release.json");
+    let identity: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string("../desktop-release.json").expect("desktop release identity"),
+    )
+    .expect("valid desktop release identity");
+    let release = identity["version"].as_str().expect("full desktop version");
+    println!("cargo:rustc-env=FLUUX_RELEASE_VERSION={release}");
     // Native recovery waits longer than the SDK's bounded disconnect cleanup,
     // including a small IPC/scheduling margin. Derive the shared value at build
     // time instead of pinning a second copy in the desktop adapter.

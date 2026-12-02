@@ -1380,6 +1380,10 @@
         }
     },
     "update": {
+        "channel": "Cainéal nuashonraithe",
+        "chooseBeta": "Athraigh go Beta",
+        "betaWarning": "D’fhéadfadh Beta a bheith níos lú iontaofa. Teastaíonn do dheimhniú fós le haghaidh nuashonruithe.",
+        "waitingForStable": "Stable á leanúint. Fanfaidh an Beta seo suiteáilte go dtí go mbeidh leagan Stable níos nuaí ar fáil.",
         "title": "Nuashonrú ar Fáil",
         "version": "Leagan {{version}}",
         "newVersionAvailable": "Tá leagan nua ar fáil",

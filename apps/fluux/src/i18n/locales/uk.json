@@ -1378,6 +1378,10 @@
         }
     },
     "update": {
+        "channel": "Канал оновлень",
+        "chooseBeta": "Перейти на Beta",
+        "betaWarning": "Beta може бути менш надійною. Оновлення й надалі потребують вашого підтвердження.",
+        "waitingForStable": "Вибрано Stable. Ця Beta залишиться встановленою до появи новішої версії Stable.",
         "title": "Доступне оновлення",
         "version": "Версія {{version}}",
         "newVersionAvailable": "Доступна нова версія",

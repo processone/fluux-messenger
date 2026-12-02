@@ -23,6 +23,7 @@ windows-gui-test = []
 production-tls = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 
 [build-dependencies]
+serde_json = "1"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
@@ -30,6 +31,7 @@ tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 tauri-plugin-os = "2"
 serde_json = "1"
+semver = "1"
 
 # Native proxy dependencies shared by desktop, iOS and Android.
 serde = { version = "1", features = ["derive"] }

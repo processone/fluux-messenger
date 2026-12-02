@@ -1382,6 +1382,10 @@
         }
     },
     "update": {
+        "channel": "Kanal tal-aġġornamenti",
+        "chooseBeta": "Aqleb għal Beta",
+        "betaWarning": "Beta tista’ tkun inqas affidabbli. L-aġġornamenti xorta jeħtieġu l-konferma tiegħek.",
+        "waitingForStable": "Qed issegwi Stable. Din il-Beta tibqa’ installata sakemm tkun disponibbli verżjoni Stable aktar ġdida.",
         "title": "Aġġornament Disponibbli",
         "version": "Verżjoni {{version}}",
         "newVersionAvailable": "Verżjoni ġdida disponibbli",

@@ -45,6 +45,7 @@ for (const { version, date, tag = false } of [
       ${entry('0.17.3', '2026-09-01')},
       ${entry('0.0.1', '2025-12-01')},
     ]`)
+    write('apps/fluux/desktop-release.json', JSON.stringify({version:'0.17.4'}))
     write('packages/fluux-sdk/src/version.ts', "export const SDK_VERSION = '0.17.4'\n")
     write('apps/fluux/src-tauri/tauri.conf.json', JSON.stringify({
       version: '0.17.4',
@@ -79,7 +80,9 @@ for (const { version, date, tag = false } of [
       syncBuiltinESMExports()
     `)
     mkdirSync(join(fixture, 'scripts'))
-    copyFileSync(join(root, 'scripts/prepare-release.js'), join(fixture, 'scripts/prepare-release.js'))
+    for (const script of ['prepare-release.js', 'update-channel-contract.mjs']) {
+      copyFileSync(join(root, `scripts/${script}`), join(fixture, `scripts/${script}`))
+    }
 
     const run = () => spawnSync(process.execPath, [
       '--import', join(fixture, 'isolate-toolchain.mjs'),
@@ -102,6 +105,8 @@ for (const { version, date, tag = false } of [
     }
     assert.equal(result.status, 0, result.stderr || result.stdout)
     assert.equal(result.stderr, '')
+    // Approved channel plan: release preparation preserves full Desktop identity.
+    assert.equal(JSON.parse(read('apps/fluux/desktop-release.json')).version, version)
 
     const { changelog } = await import(pathToFileURL(join(fixture, changelogFile)).href)
     const releaseDate = changelog.find((entry) => entry.version === '0.18.0').date

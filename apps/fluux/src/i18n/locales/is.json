@@ -1374,6 +1374,10 @@
         }
     },
     "update": {
+        "channel": "Uppfærslurás",
+        "chooseBeta": "Skipta yfir í Beta",
+        "betaWarning": "Beta getur verið óáreiðanlegri. Uppfærslur krefjast enn staðfestingar þinnar.",
+        "waitingForStable": "Fylgir Stable. Þessi Beta helst uppsett þar til nýrri Stable-útgáfa er tiltæk.",
         "title": "Uppfærsla tiltæk",
         "version": "Útgáfa {{version}}",
         "newVersionAvailable": "Ný útgáfa er tiltæk",

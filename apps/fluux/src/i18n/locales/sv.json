@@ -1374,6 +1374,10 @@
         }
     },
     "update": {
+        "channel": "Uppdateringskanal",
+        "chooseBeta": "Byt till Beta",
+        "betaWarning": "Beta kan vara mindre tillförlitlig. Uppdateringar kräver fortfarande din bekräftelse.",
+        "waitingForStable": "Följer Stable. Denna Beta förblir installerad tills en nyare Stable-version finns tillgänglig.",
         "title": "Uppdatering tillgänglig",
         "version": "Version {{version}}",
         "newVersionAvailable": "En ny version är tillgänglig",

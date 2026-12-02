@@ -8,6 +8,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      desktop_update_candidates:
+        description: 'Only prepare disposable Desktop update candidates; no release or install'
+        type: boolean
+        default: false
+      versions:
+        description: 'JSON array: Stable bridge, two Betas, final'
+        type: string
+        default: '["0.19.1","0.20.0-beta.1","0.20.0-beta.2","0.20.0"]'
   schedule:
     - cron: '37 3 * * 1'
 
@@ -16,6 +25,7 @@ permissions:
 
 jobs:
   macos:
+    if: inputs.desktop_update_candidates != true
     name: macOS native tests
     runs-on: macos-latest
     timeout-minutes: 45
@@ -80,6 +90,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   ios:
+    if: inputs.desktop_update_candidates != true
     name: iOS simulator build (not runtime validation)
     runs-on: macos-latest
     timeout-minutes: 60
@@ -144,6 +155,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    if: inputs.desktop_update_candidates != true
     name: Android APK build (not runtime validation)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -185,3 +197,39 @@ jobs:
           name: android-debug-${{ github.sha }}
           path: apps/fluux/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+
+  desktop-update-candidates:
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop_update_candidates == true
+    name: Disposable candidates (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/fluux/src-tauri
+      - run: npm ci
+      - run: npm run build:sdk
+      - name: Unit and publication protocol checks
+        run: npm run test:desktop-updates
+      - name: Build four isolated candidates without production credentials
+        run: node scripts/build-disposable-update-candidates.mjs
+        env:
+          CANDIDATE_VERSIONS: ${{ inputs.versions }}
+          CANDIDATE_OUTPUT: ${{ runner.temp }}/desktop-update-candidates
+      - name: Keep candidate packages and exact-source provenance
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-update-candidates-${{ matrix.os }}-${{ github.sha }}
+          path: ${{ runner.temp }}/desktop-update-candidates
+          if-no-files-found: error
+          retention-days: 7
