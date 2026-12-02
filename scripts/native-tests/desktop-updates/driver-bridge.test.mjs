@@ -33,3 +33,34 @@ test('Hosted native proof requires authorization and a matching outstanding comm
   await completed
   assert.equal((await request(bridge,key,'/driver/result',{id:1,ok:true})).status,409)
 })
+
+for(const phase of ['driver-command','driver-result']) {
+  test(`Native journal failure during ${phase} settles the command and poll without replay`,{timeout:5000},async t=>{
+    const key=token(),bridge=await createDriverBridge(key,{record:event=>{if(event.event===phase)throw new Error('Retained command journal unavailable')}})
+    t.after(()=>bridge.close())
+    const poll=request(bridge,key,'/driver/next')
+    await bridge.connected()
+    const completed=bridge.issue({op:'query',role:'select',name:'Update channel'})
+    const rejected=assert.rejects(completed,/Native journal failed/)
+    if(phase==='driver-command') {
+      await Promise.all([rejected,poll.then(response=>assert.equal(response.status,410))])
+    } else {
+      const command=await(await poll).json()
+      await Promise.all([rejected,request(bridge,key,'/driver/result',{id:command.id,ok:true}).then(response=>assert.equal(response.status,503))])
+    }
+    await assert.rejects(bridge.issue({op:'query',role:'select',name:'Update channel'}),/closed/)
+  })
+}
+
+test('Native idle responses keep the driver polling without delivering or replaying a command',{timeout:5000},async t=>{
+  const key=token(),events=[]
+  const bridge=await createDriverBridge(key,{idleTimeout:10,record:event=>events.push(event)})
+  t.after(()=>bridge.close())
+  assert.deepEqual(await(await request(bridge,key,'/driver/next')).json(),{op:'idle'})
+  const completed=bridge.issue({op:'query',role:'select',name:'Update channel'})
+  const command=await(await request(bridge,key,'/driver/next')).json()
+  assert.equal(command.op,'query')
+  assert.equal((await request(bridge,key,'/driver/result',{id:command.id,ok:true})).status,200)
+  await completed
+  assert.equal(events.filter(event=>event.event==='driver-command').length,1)
+})

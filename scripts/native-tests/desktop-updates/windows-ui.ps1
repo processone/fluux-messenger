@@ -10,6 +10,8 @@ using System.Runtime.InteropServices;
 public static class UpdaterProofWindows {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr window, uint flags);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
@@ -44,7 +46,25 @@ function Find-Controls($root,[string]$role,[string]$name) {
   $byName = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
   $byType = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,$type)
   $condition = New-Object System.Windows.Automation.AndCondition($byName,$byType)
+  if (@('field','password') -contains $role) {
+    $protected = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsPasswordProperty,($role -eq 'password'))
+    $condition = New-Object System.Windows.Automation.AndCondition($condition,$protected)
+  }
   return ,$root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$condition)
+}
+function Assert-Foreground($process) {
+  $process.Refresh()
+  $window=$process.MainWindowHandle
+  $owner=[uint32]0
+  if ($window -eq [IntPtr]::Zero -or $process.MainModule.FileName -ine [string]$config.application) { throw 'The live window is not the fixture application' }
+  [void][UpdaterProofWindows]::GetWindowThreadProcessId($window,[ref]$owner)
+  $foreground=[UpdaterProofWindows]::GetForegroundWindow()
+  if ($owner -ne $process.Id -or ($foreground -ne $window -and [UpdaterProofWindows]::GetAncestor($foreground,3) -ne $window)) { throw 'The fixture window does not own the foreground' }
+}
+function Send-OwnedKeys($process,[string]$keys,[switch]$ClosesWindow) {
+  Assert-Foreground $process
+  [System.Windows.Forms.SendKeys]::SendWait($keys)
+  if (-not $ClosesWindow) { Assert-Foreground $process }
 }
 function Focus-App($process) {
   [void][UpdaterProofWindows]::ShowWindow($process.MainWindowHandle,9)
@@ -52,6 +72,7 @@ function Focus-App($process) {
   if ($screen.Width -lt 1000 -or $screen.Height -lt 700) { throw 'The hosted desktop is too small for an unclipped proof window' }
   [void][UpdaterProofWindows]::SetWindowPos($process.MainWindowHandle,[IntPtr]::Zero,[int]($screen.X+($screen.Width-1000)/2),[int]($screen.Y+($screen.Height-700)/2),1000,700,20)
   if ([UpdaterProofWindows]::GetForegroundWindow() -ne $process.MainWindowHandle -and -not [UpdaterProofWindows]::SetForegroundWindow($process.MainWindowHandle)) { throw 'Could not focus the owned native window' }
+  Assert-Foreground $process
 }
 function Exchange([string]$route,$body=$null) {
   $options = @{Uri=([string]$config.endpoint+$route);Headers=@{Authorization=('Bearer '+[string]$config.token)};TimeoutSec=30;UseBasicParsing=$true}
@@ -64,6 +85,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
   $command = Exchange '/driver/next'
   $id = [int]$command.id
   $op = [string]$command.op
+  if ($op -eq 'idle') { continue }
   if ($op -eq 'finish') {
     $acknowledgement = Exchange '/driver/result' @{id=$id;ok=$true}
     if (-not $acknowledgement.accepted) { throw 'The controller did not accept the completed session' }
@@ -93,10 +115,10 @@ while ([DateTime]::UtcNow -lt $deadline) {
       elseif ($op -eq 'press') {
         Focus-App $app
         switch ([string]$command.key) {
-          'enter' { [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') }
-          'escape' { [System.Windows.Forms.SendKeys]::SendWait('{ESC}') }
-          'tab' { [System.Windows.Forms.SendKeys]::SendWait('{TAB}') }
-          'quit' { [System.Windows.Forms.SendKeys]::SendWait('^q') }
+          'enter' { Send-OwnedKeys $app '{ENTER}' }
+          'escape' { Send-OwnedKeys $app '{ESC}' }
+          'tab' { Send-OwnedKeys $app '{TAB}' }
+          'quit' { Send-OwnedKeys $app '^q' -ClosesWindow }
           default { throw 'Unknown native key' }
         }
       } elseif ($op -eq 'screenshot') {
@@ -109,7 +131,9 @@ while ([DateTime]::UtcNow -lt $deadline) {
         $bitmap=New-Object System.Drawing.Bitmap([int]$bounds.Width,[int]$bounds.Height)
         $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
         try {
+          Assert-Foreground $app
           $graphics.CopyFromScreen([int]$bounds.X,[int]$bounds.Y,0,0,$bitmap.Size)
+          Assert-Foreground $app
           $bitmap.Save((Join-Path ([string]$config.evidence) $filename),[System.Drawing.Imaging.ImageFormat]::Png)
         } finally { $graphics.Dispose();$bitmap.Dispose() }
         $result.filename=$filename
@@ -130,14 +154,16 @@ while ([DateTime]::UtcNow -lt $deadline) {
           Focus-App $app
           $target.SetFocus()
           if ($op -eq 'fill') {
+            if (@('field','password') -notcontains [string]$command.role -or $target.Current.IsPassword -ne ($command.role -eq 'password')) { throw 'The edit control protection does not match the requested input' }
+            Assert-Foreground $app
             $pattern=$target.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
             $pattern.SetValue([string]$command.text)
           } elseif ($op -eq 'select') {
             if ($command.role -ne 'select') { throw 'Expected a channel selector' }
-            [System.Windows.Forms.SendKeys]::SendWait('%{DOWN}')
+            Send-OwnedKeys $app '%{DOWN}'
             switch ([string]$command.text) {
-              'Stable' { [System.Windows.Forms.SendKeys]::SendWait('{HOME}{ENTER}') }
-              'Beta' { [System.Windows.Forms.SendKeys]::SendWait('{END}{ENTER}') }
+              'Stable' { Send-OwnedKeys $app '{HOME}{ENTER}' }
+              'Beta' { Send-OwnedKeys $app '{END}{ENTER}' }
               default { throw 'Unknown release channel' }
             }
           } elseif ($command.role -eq 'checkbox') {
@@ -148,9 +174,11 @@ while ([DateTime]::UtcNow -lt $deadline) {
             if ($target.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { $pattern.Invoke() }
             else {
               $point=$target.GetClickablePoint()
+              Assert-Foreground $app
               if (-not [UpdaterProofWindows]::SetCursorPos([int]$point.X,[int]$point.Y)) { throw 'The requested control has no reachable point' }
-              [UpdaterProofWindows]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
-              [UpdaterProofWindows]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+              Assert-Foreground $app
+              [UpdaterProofWindows]::mouse_event(6,0,0,0,[UIntPtr]::Zero)
+              Assert-Foreground $app
             }
           }
         }

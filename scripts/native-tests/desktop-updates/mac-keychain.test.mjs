@@ -19,7 +19,11 @@ function securityModel({ignoreIsolation=false}={}) {
       return JSON.stringify(state.default)
     }
     if(command==='create-keychain') state.created.add(last)
-    if(command==='delete-keychain') { assert.ok(state.created.has(last));state.created.delete(last);state.deleted.push(last) }
+    if(command==='delete-keychain') {
+      assert.deepEqual(state.list,original,'Restore the original search list before deleting the fixture keychain')
+      assert.equal(state.default,original[0],'Restore the original default before deleting the fixture keychain')
+      assert.ok(state.created.has(last));state.created.delete(last);state.deleted.push(last)
+    }
     return ''
   }
   return {state,execute,original}

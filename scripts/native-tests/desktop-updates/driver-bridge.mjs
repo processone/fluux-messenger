@@ -1,22 +1,29 @@
 import { createServer } from 'node:http'
 
-export async function createDriverBridge(token,{ record=()=>{},commandTimeout=60_000 }={}) {
+export async function createDriverBridge(token,{ record=()=>{},commandTimeout=60_000,idleTimeout=20_000 }={}) {
   if (typeof token!=='string'||token.length<32) throw new Error('Native driver needs a private control token')
-  let nextId=0,pending=null,poll=null,closed=false,connected=false
+  if(!Number.isFinite(idleTimeout)||idleTimeout<=0||idleTimeout>25_000)throw new Error('Native idle responses must precede the driver request deadline')
+  let nextId=0,pending=null,poll=null,pollTimer,closed=false,connected=false
   let resolveConnection
   const connection=new Promise(resolve=>{resolveConnection=resolve})
   const reply=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json','cache-control':'no-store'});res.end(JSON.stringify(value))}
+  const takePoll=()=>{const response=poll;poll=null;clearTimeout(pollTimer);pollTimer=undefined;return response}
+  const journal=event=>{
+    try{record(event);return true}
+    catch{fail(new Error('Native journal failed; stop without replay'));return false}
+  }
   const deliver=()=>{
     if (!pending||pending.delivered||!poll) return
-    const response=poll;poll=null
+    if(!journal({event:'driver-command',id:pending.command.id,op:pending.command.op,...(pending.command.name?{name:pending.command.name}:{})}))return
+    if(closed||!pending||!poll)return
+    const response=takePoll()
     pending.delivered=true
-    record({event:'driver-command',id:pending.command.id,op:pending.command.op,...(pending.command.name?{name:pending.command.name}:{})})
     reply(response,200,pending.command)
   }
   const fail=reason=>{
     closed=true
     if (pending) {clearTimeout(pending.timer);pending.reject(reason);pending=null}
-    if (poll) {reply(poll,410,{error:'Driver session closed'});poll=null}
+    if (poll) reply(takePoll(),410,{error:'Driver session closed'})
   }
   const server=createServer(async(req,res)=>{
     try {
@@ -26,7 +33,8 @@ export async function createDriverBridge(token,{ record=()=>{},commandTimeout=60
         if (poll) return reply(res,409,{error:'Only one native driver may poll'})
         if (!connected) {connected=true;resolveConnection()}
         poll=res
-        res.on('close',()=>{if(poll===res)poll=null})
+        pollTimer=setTimeout(()=>{if(poll===res)reply(takePoll(),200,{op:'idle'})},idleTimeout)
+        res.on('close',()=>{if(poll===res)takePoll()})
         deliver()
         return
       }
@@ -37,8 +45,8 @@ export async function createDriverBridge(token,{ record=()=>{},commandTimeout=60
         try {result=JSON.parse(Buffer.concat(chunks).toString('utf8'))} catch {return reply(res,400,{error:'Invalid result'})}
         if(!result||Array.isArray(result)||typeof result!=='object')return reply(res,400,{error:'Invalid result'})
         if (!pending||!pending.delivered||result.id!==pending.command.id||typeof result.ok!=='boolean') return reply(res,409,{error:'No matching native command'})
+        if(!journal({event:'driver-result',id:result.id,ok:result.ok}))return reply(res,503,{error:'Native journal failed'})
         const completed=pending;pending=null;clearTimeout(completed.timer)
-        record({event:'driver-result',id:result.id,ok:result.ok})
         reply(res,200,{accepted:true})
         if(result.ok)completed.resolve(result)
         else completed.reject(new Error(`Native ${completed.command.op} failed${completed.command.name?` for ${completed.command.name}`:''}`))
