@@ -1,7 +1,6 @@
-import { test } from 'node:test'
+import { test, after } from 'node:test'
 import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
-import { generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, basename } from 'node:path'
@@ -9,18 +8,14 @@ import { execFileSync } from 'node:child_process'
 import { releaseIdentity, compareVersions, completeManifest, advanceMetadata, PLATFORMS, verifyUpdaterSignature } from './update-channel-contract.mjs'
 import { configureDesktopRelease } from './desktop-release-identity.mjs'
 import { publishRelease, findRelease, githubClient } from './rename-release-assets.js'
+import { createDisposableSigner } from './fixtures/updater-signer.mjs'
 
-// Accepted channel plan: use the shipped preview sequence and both installer families.
-const { publicKey, privateKey } = generateKeyPairSync('ed25519')
-const keyId = Buffer.from('fluuxlab')
-const rawKey = publicKey.export({format:'der', type:'spki'}).subarray(-32)
-const encodedKey = Buffer.from(`untrusted comment: disposable updater key\n${Buffer.concat([Buffer.from('Ed'), keyId, rawKey]).toString('base64')}\n`).toString('base64')
+// Use the shipped signer so fixture generation cannot repeat the verifier's hash choice.
+const signer = createDisposableSigner()
+after(() => signer.close())
+const encodedKey = signer.publicKey
 const packageBytes = readFileSync(new URL('../RELEASE_NOTES.md', import.meta.url))
-function signed(bytes, version = '0.16.0-beta.5') {
-  const signature = sign(null, createHash('sha512').update(bytes).digest(), privateKey)
-  const comment = `timestamp:1796169600\tversion:${version}`
-  return Buffer.from(`untrusted comment: disposable candidate\n${Buffer.concat([Buffer.from('ED'),keyId,signature]).toString('base64')}\ntrusted comment: ${comment}\n${sign(null, Buffer.concat([signature, Buffer.from(comment)]), privateKey).toString('base64')}\n`).toString('base64')
-}
+const signed = (bytes, version = '0.16.0-beta.5') => signer.sign(bytes, version)
 function releaseFixture(version, draft = true, repository = 'processone/fluux-messenger') {
   const data = new Map()
   const assets = []
