@@ -50,6 +50,7 @@ test('Native candidate recipes keep one updater key, matching Cargo versions and
     const consumer=JSON.parse(execFileSync('tar',['-xOf',archive,'Fluux_Messenger.app/consumer.json'],{encoding:'utf8'}))
     assert.equal(consumer.cargoVersion,version===baselineVersion?baselineVersion:version==='0.19.1'?'0.19.1':'0.20.0')
     if(version===baselineVersion) {
+      assert.notEqual(resolve(consumer.targetDirectory),resolve(root,'apps/fluux/src-tauri/target'),'Legacy plugin permission metadata must not enter the current build target')
       assert.deepEqual(consumer.installationCommands,['ci','run build:sdk'])
       const provenance=JSON.parse(readFileSync(join(directory,'provenance.json'),'utf8'))
       assert.equal(provenance.source,baselineSource)

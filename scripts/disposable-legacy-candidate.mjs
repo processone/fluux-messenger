@@ -23,11 +23,12 @@ export function buildLegacyCandidate({root,scratch,commit,bridgeVersion,overlay,
       :execFileSync('npm',args,{cwd:directory,stdio:'inherit'})
     npm(['ci'])
     npm(['run','build:sdk'])
-    const bundle=resolve(root,'apps/fluux/src-tauri/target/release/bundle')
+    const target=join(scratch,'legacy-target')
+    const bundle=join(target,'release/bundle')
     rmSync(bundle,{recursive:true,force:true})
-    // Share dependency compilation, not a dependency install: the released source keeps its own lockfile and workspace links.
+    // Generated plugin permissions retain source paths, so legacy outputs cannot enter the current build.
     execFileSync(process.execPath,[join(directory,'node_modules/@tauri-apps/cli/tauri.js'),'build','--config',overlay,'--bundles',process.platform==='win32'?'msi,nsis':'app'],{
-      cwd:join(directory,'apps/fluux'),env:{...env,CARGO_TARGET_DIR:resolve(root,'apps/fluux/src-tauri/target')},stdio:'inherit',
+      cwd:join(directory,'apps/fluux'),env:{...env,CARGO_TARGET_DIR:target},stdio:'inherit',
     })
     const destination=join(output,`legacy-${configuration.version}`)
     const artifacts=collectDisposablePackages({bundle,output:destination,version:configuration.version,identifier,signer:resolve(root,'scripts/sign-desktop-updater.mjs'),env})
