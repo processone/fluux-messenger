@@ -38,6 +38,7 @@ export async function createLocalServices({certificate, key, account, candidates
   const files = new Map(candidates.map(candidate => [candidate.urlPath, candidate]))
   if (versions.size !== candidates.length || files.size !== candidates.length) throw new Error('Duplicate fixture candidate')
   const state = {stable:null, beta:null, badSignature:false, interruptDownload:false, malformed:false, offline:false, paused:[]}
+  let nextPackage=0
   const pending = new Set()
   const sockets = new Set()
   const credentials = Buffer.from(`\0${account.jid.split('@')[0]}\0${account.password}`)
@@ -127,9 +128,12 @@ export async function createLocalServices({certificate, key, account, candidates
       } else if (files.has(path)) {
         const candidate = files.get(path)
         const {size} = await stat(candidate.file)
-        response.writeHead(200,{'content-length':size,'content-type':'application/octet-stream','cache-control':'no-store'})
+        response.writeHead(200,{'content-length':size,'content-type':'application/octet-stream','cache-control':'no-store','connection':'close'})
         const interrupted=state.interruptDownload
-        record({event:'package-request',version:candidate.version,interrupted})
+        const packageRequest=++nextPackage
+        record({event:'package-request',request:packageRequest,version:candidate.version,interrupted})
+        let transferred=0
+        response.once('close',()=>record({event:'package-transfer',request:packageRequest,version:candidate.version,bytes:transferred,total:size,outcome:response.writableFinished&&transferred===size?'complete':'interrupted'}))
         let start=0
         if(state.paused.includes('download')) {
           const file=await open(candidate.file,'r')
@@ -141,15 +145,16 @@ export async function createLocalServices({certificate, key, account, candidates
               start+=read.bytesRead
             }
             response.write(prefix)
+            transferred+=prefix.length
           } finally {await file.close()}
           record({event:'package-held',version:candidate.version,bytes:start,total:size})
           await new Promise(resolve=>pending.add({channel:'download',resolve}))
           if(response.destroyed)return
         }
         const stream = createReadStream(candidate.file, {start,...(interrupted?{end:Math.max(0,Math.floor(size/2)-1)}:{})})
+        stream.on('data',chunk=>{transferred+=chunk.length})
         stream.on('error', () => response.destroy())
-        if (interrupted) { stream.pipe(response,{end:false}); stream.on('end',()=>response.destroy()) }
-        else stream.pipe(response)
+        stream.pipe(response)
       } else { response.writeHead(404); response.end() }
     } catch (error) { record({event:'fixture-error',message:error.message}); response.destroy() }
   })

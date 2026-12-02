@@ -23,6 +23,7 @@ $form.Text='Foreign updater proof window'
 $form.Width=420
 $form.Height=180
 $form.StartPosition='CenterScreen'
+$form.ControlBox=$false
 $form.Add_Shown({
   [void][ForeignProofWindow]::SetWindowLongPtr($form.Handle,-8,$parent)
   [void][ForeignProofWindow]::SetForegroundWindow($form.Handle)
@@ -31,8 +32,4 @@ $form.Add_Shown({
   if ([ForeignProofWindow]::GetForegroundWindow() -ne $form.Handle -or [ForeignProofWindow]::GetAncestor($form.Handle,3) -ne $parent -or $current -eq $owner -or $current -ne $PID) { throw 'The foreign foreground window was not established' }
   [Console]::WriteLine((@{ready=$true;window=$form.Handle.ToInt64();pid=$PID;ownerWindow=$parent.ToInt64();ownerPid=$owner}|ConvertTo-Json -Compress))
 })
-$timer=New-Object System.Windows.Forms.Timer
-$timer.Interval=15000
-$timer.Add_Tick({$form.Close()})
-$timer.Start()
-try{[System.Windows.Forms.Application]::Run($form)}finally{$timer.Dispose();$form.Dispose()}
+try{[System.Windows.Forms.Application]::Run($form)}finally{$form.Dispose()}

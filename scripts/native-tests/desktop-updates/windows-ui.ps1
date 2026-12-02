@@ -9,6 +9,7 @@ using System;
 using System.Runtime.InteropServices;
 public static class UpdaterProofWindows {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr dc, uint flags);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
@@ -43,7 +44,9 @@ function Find-Controls($root,[string]$role,[string]$name) {
     'checkbox' { $type = [System.Windows.Automation.ControlType]::CheckBox }
     default { throw 'Unknown native control role' }
   }
-  $byName = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty,$name)
+  $nameProperty=[System.Windows.Automation.AutomationElement]::NameProperty
+  if ($role -eq 'checkbox') { $nameProperty=[System.Windows.Automation.AutomationElement]::AutomationIdProperty }
+  $byName = New-Object System.Windows.Automation.PropertyCondition($nameProperty,$name)
   $byType = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,$type)
   $condition = New-Object System.Windows.Automation.AndCondition($byName,$byType)
   if (@('field','password') -contains $role) {
@@ -59,7 +62,15 @@ function Assert-Foreground($process) {
   if ($window -eq [IntPtr]::Zero -or $process.MainModule.FileName -ine [string]$config.application) { throw 'The live window is not the fixture application' }
   [void][UpdaterProofWindows]::GetWindowThreadProcessId($window,[ref]$owner)
   $foreground=[UpdaterProofWindows]::GetForegroundWindow()
-  if ($owner -ne $process.Id -or $foreground -ne $window) { throw 'The exact fixture window is not the foreground window' }
+  if ($owner -ne $process.Id) { throw 'The live window is not owned by the fixture process' }
+  $foregroundOwner=[uint32]0
+  if ($foreground -eq [IntPtr]::Zero) { throw 'No foreground window is available' }
+  [void][UpdaterProofWindows]::GetWindowThreadProcessId($foreground,[ref]$foregroundOwner)
+  if ($foreground -ne $window) {
+    $failure=New-Object System.InvalidOperationException('The exact fixture window is not the foreground window')
+    $failure.Data['foregroundRejection']=@{fixturePid=[int]$process.Id;fixtureWindow=$window.ToInt64();foregroundPid=[int]$foregroundOwner;foregroundWindow=$foreground.ToInt64()}
+    throw $failure
+  }
 }
 function Send-OwnedKeys($process,[string]$keys,[switch]$ClosesWindow) {
   Assert-Foreground $process
@@ -126,7 +137,15 @@ while ([DateTime]::UtcNow -lt $deadline) {
       if ($op -eq 'query' -and $null -eq $root) { $result.exists=$false }
       elseif ($null -eq $root) { throw 'The native app has no window' }
       elseif ($op -eq 'activate') { Focus-App $app }
-      elseif ($op -eq 'assert-foreground') { Assert-Foreground $app }
+      elseif ($op -eq 'assert-foreground') {
+        try { Assert-Foreground $app;$result.rejected=$false }
+        catch {
+          $inspection=$_.Exception.Data['foregroundRejection']
+          if ($null -eq $inspection) { throw }
+          $result.rejected=$true
+          foreach($key in $inspection.Keys) { $result[$key]=$inspection[$key] }
+        }
+      }
       elseif ($op -eq 'renderer-owner') {
         $port=[int]$command.port
         if ($port -lt 1024 -or $port -gt 65535) { throw 'Invalid fixture renderer port' }
@@ -151,7 +170,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
           'quit' { Send-OwnedKeys $app '^q' -ClosesWindow }
           default { throw 'Unknown native key' }
         }
-      } elseif ($op -eq 'screenshot') {
+      } elseif (@('screenshot','capture') -contains $op) {
         $filename=[string]$command.filename
         if ($filename -cnotmatch '^[a-z0-9-]+\.png$') { throw 'Invalid screenshot name' }
         Focus-App $app
@@ -162,9 +181,15 @@ while ([DateTime]::UtcNow -lt $deadline) {
         $graphics=[System.Drawing.Graphics]::FromImage($bitmap)
         try {
           Assert-Foreground $app
-          $graphics.CopyFromScreen([int]$bounds.X,[int]$bounds.Y,0,0,$bitmap.Size)
+          # PrintWindow renders only the owned HWND, never pixels from overlapping foreign windows.
+          $window=$app.MainWindowHandle
+          $dc=$graphics.GetHdc()
+          try { if (-not [UpdaterProofWindows]::PrintWindow($window,$dc,2)) { throw 'Owned window capture failed' } } finally { $graphics.ReleaseHdc($dc) }
+          $app.Refresh()
+          if ($app.MainWindowHandle -ne $window) { throw 'Fixture window changed during capture' }
           Assert-Foreground $app
-          $bitmap.Save((Join-Path ([string]$config.evidence) $filename),[System.Drawing.Imaging.ImageFormat]::Png)
+          $destination=if($op -eq 'capture'){[string]$config.captures}else{[string]$config.evidence}
+          $bitmap.Save((Join-Path $destination $filename),[System.Drawing.Imaging.ImageFormat]::Png)
         } finally { $graphics.Dispose();$bitmap.Dispose() }
         $result.filename=$filename
       } elseif (@('query','click','fill','select') -contains $op) {
@@ -177,6 +202,10 @@ while ([DateTime]::UtcNow -lt $deadline) {
             $result.enabled=$target.Current.IsEnabled
             $result.label=$target.Current.Name
             $pattern=$null
+            if ($command.role -eq 'checkbox') {
+              $toggle=$target.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+              $result.checked=$toggle.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+            }
             if (-not $target.Current.IsPassword -and $command.role -ne 'password' -and $target.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)) { $result.value=$pattern.Current.Value }
             elseif ($command.role -eq 'select' -and $target.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern,[ref]$pattern)) {
               $selected=$pattern.GetCurrentSelection()

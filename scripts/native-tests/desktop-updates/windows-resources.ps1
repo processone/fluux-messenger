@@ -39,10 +39,69 @@ function Assert-Stopped {
   $path=([string]$config.application).Replace('\','\\').Replace("'","\'")
   if (@(Get-CimInstance Win32_Process -Filter "ExecutablePath = '$path'").Count -ne 0) { throw 'Stop the fixture before changing its resources' }
 }
+function Candidate-Products {
+  $installer=New-Object -ComObject WindowsInstaller.Installer
+  foreach($package in $config.msis) {
+    $database=$installer.OpenDatabase([string]$package,0)
+    $view=$database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode''')
+    $view.Execute();$row=$view.Fetch()
+    if ($null -eq $row) { throw 'Candidate product identity is missing' }
+    $code=[string]$row.StringData(1);$view.Close()
+    if ($code -cnotmatch '^\{[0-9A-Fa-f-]{36}\}$') { throw 'Invalid candidate product identity' }
+    $view=$database.OpenView('SELECT `FileName`, `Component_` FROM `File`')
+    $view.Execute();$components=@()
+    while ($null -ne ($row=$view.Fetch())) {
+      if (([string]$row.StringData(1) -split '\|')[-1] -ieq 'fluux.exe') { $components+=([string]$row.StringData(2)) }
+    }
+    $view.Close()
+    if ($components.Count -ne 1) { throw 'Candidate executable component is not unique' }
+    $component=$components[0].Replace("'","''")
+    $view=$database.OpenView("SELECT ``ComponentId`` FROM ``Component`` WHERE ``Component`` = '$component'")
+    $view.Execute();$row=$view.Fetch()
+    if ($null -eq $row) { throw 'Candidate executable component identity is missing' }
+    $guid=[string]$row.StringData(1);$view.Close()
+    @{code=$code;component=$guid}
+  }
+}
+function Related-Products {
+  $installer=New-Object -ComObject WindowsInstaller.Installer
+  @($installer.RelatedProducts('{AC0DBC5C-7B6C-557F-A2AA-5BA7152AC415}'))
+}
+function Installer-Registrations {
+  foreach($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser,[Microsoft.Win32.RegistryHive]::LocalMachine)) {
+    foreach($view in @([Microsoft.Win32.RegistryView]::Registry32,[Microsoft.Win32.RegistryView]::Registry64)) {
+      $base=[Microsoft.Win32.RegistryKey]::OpenBaseKey($hive,$view)
+      $uninstall=$base.OpenSubKey('Software\Microsoft\Windows\CurrentVersion\Uninstall')
+      try {
+        if ($null -ne $uninstall) {
+          foreach($name in $uninstall.GetSubKeyNames()) {
+            $key=$uninstall.OpenSubKey($name)
+            try {
+              if ($key.GetValue('DisplayName') -ieq 'Fluux Messenger' -or $name -ieq 'Fluux Messenger') {
+                @{code=$name;msi=($key.GetValue('WindowsInstaller') -eq 1);location=[string]$key.GetValue('InstallLocation');command=[string]$key.GetValue('UninstallString')}
+              }
+            } finally { $key.Dispose() }
+          }
+        }
+      } finally { if ($null -ne $uninstall) { $uninstall.Dispose() };$base.Dispose() }
+    }
+  }
+}
+function Assert-InstallationOwner {
+  $marker=Get-Item -LiteralPath $config.marker
+  if ($marker.Attributes -band [System.IO.FileAttributes]::ReparsePoint -or [System.IO.File]::ReadAllText([string]$config.marker) -cne [string]$config.owner) { throw 'Installation ownership changed' }
+  $directory=Get-Item -LiteralPath (Split-Path -Parent ([string]$config.application))
+  if ($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'Installation directory ownership changed' }
+}
 if ($Action -eq 'claim') {
   Assert-Stopped
   if (Test-Path -LiteralPath $config.marker) { throw 'Credential ownership was already claimed' }
   if (@([ProofCredentials]::Names()).Count -ne 0) { throw 'Existing application credentials prevent qualification' }
+  if (@(Related-Products).Count -ne 0 -or @(Installer-Registrations).Count -ne 0) { throw 'Existing MSI or NSIS registration prevents qualification' }
+  foreach($product in Candidate-Products) {
+    if ([ProofCredentials]::MsiQueryProductState($product.code) -ne -1) { throw 'Existing candidate MSI registration prevents qualification' }
+  }
+  if (@(Get-ChildItem -LiteralPath (Split-Path -Parent ([string]$config.application)) -Force).Count -ne 0) { throw 'The fixture installation directory must start empty' }
   [System.IO.File]::WriteAllText([string]$config.marker,[string]$config.owner)
 } elseif ($Action -eq 'reset') {
   Assert-Stopped
@@ -70,27 +129,43 @@ if ($Action -eq 'claim') {
   [System.IO.File]::WriteAllText([string]$config.identities,($identities|ConvertTo-Json -Depth 4))
 } elseif ($Action -eq 'uninstall') {
   Assert-Stopped
-  if ([System.IO.File]::ReadAllText([string]$config.marker) -cne [string]$config.owner) { throw 'Installation ownership changed' }
+  Assert-InstallationOwner
   $installer=New-Object -ComObject WindowsInstaller.Installer
-  foreach($package in $config.msis) {
-    $database=$installer.OpenDatabase([string]$package,0)
-    $view=$database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode''')
-    $view.Execute()
-    $row=$view.Fetch()
-    if ($null -eq $row) { throw 'Candidate product identity is missing' }
-    $code=$row.StringData(1)
-    $view.Close()
-    if ($code -cnotmatch '^\{[0-9A-Fa-f-]{36}\}$') { throw 'Invalid candidate product identity' }
-    if ([ProofCredentials]::MsiQueryProductState($code) -eq 5) {
-      $process=Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x',$code,'/qn','/norestart') -Wait -PassThru
-      if ($process.ExitCode -ne 0) { throw 'Owned MSI uninstall failed' }
-    }
+  $products=@(Candidate-Products)
+  $registrations=@(Installer-Registrations)
+  $related=@(Related-Products)
+  $codes=@($products | ForEach-Object { $_.code })
+  foreach($code in $related) { if ($codes -notcontains $code) { throw 'An unowned related MSI prevents cleanup' } }
+  $installed=@()
+  foreach($product in $products) {
+    $state=[ProofCredentials]::MsiQueryProductState($product.code)
+    if ($state -eq -1) { continue }
+    if ($state -ne 5 -or $installer.ComponentPath($product.code,$product.component) -ine [string]$config.application) { throw 'The registered MSI is not installed at the exact fixture executable' }
+    $installed+=$product.code
   }
   $uninstaller=Join-Path (Split-Path -Parent ([string]$config.application)) 'uninstall.exe'
-  if (Test-Path -LiteralPath $uninstaller) {
+  $nsis=$false
+  foreach($registration in $registrations) {
+    if ($registration.msi) {
+      if ($installed -notcontains $registration.code) { throw 'An unowned MSI registration prevents cleanup' }
+    } else {
+      if ($registration.location.TrimEnd([char]0,[char]92) -ine (Split-Path -Parent ([string]$config.application)) -or $registration.command.Trim('"') -ine $uninstaller) { throw 'The NSIS registration is not the fixture installation' }
+      $nsis=$true
+    }
+  }
+  if ($nsis) {
+    $file=Get-Item -LiteralPath $uninstaller
+    if ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) { throw 'NSIS uninstaller ownership changed' }
+  }
+  foreach($code in $installed) {
+    $process=Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/x',$code,'/qn','/norestart') -Wait -PassThru
+    if ($process.ExitCode -ne 0 -or [ProofCredentials]::MsiQueryProductState($code) -ne -1) { throw 'Owned MSI uninstall failed' }
+  }
+  if ($nsis) {
     $process=Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait -PassThru
     if ($process.ExitCode -ne 0) { throw 'Owned NSIS uninstall failed' }
   }
+  if (@(Related-Products).Count -ne 0 -or @(Installer-Registrations).Count -ne 0) { throw 'Owned installer registration cleanup was incomplete' }
 } else {
   $certificate=New-Object System.Security.Cryptography.X509Certificates.X509Certificate2([string]$config.authority)
   $store=New-Object System.Security.Cryptography.X509Certificates.X509Store('Root','CurrentUser')

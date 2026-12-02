@@ -586,12 +586,21 @@ restores both settings before deleting its keychain. It temporarily trusts a
 new local HTTPS authority (Mac system trust or Windows current-user trust) and
 maps the two fixed feed hosts to loopback; product endpoints remain unchanged.
 Owned installers, credentials, trust entries, host mappings and temporary files
-must be removed or restored before a run can finish successfully.
+must be removed or restored before a run can finish successfully. Windows refuses
+pre-existing related MSI or NSIS registrations before claiming resources. Cleanup
+accepts only candidate MSI product codes whose registered executable component
+resolves to the fixture, or NSIS registrations with the exact fixture installation
+and uninstaller paths; an ownership mismatch stops cleanup without uninstalling.
 
 The real renderer receives an adversarial endpoint through its native command
 bridge: Windows uses loopback WebView2 debugging; Mac uses a debugger attached
-only to the fixture process. Native screen recordings use FFmpeg without audio,
-with first-frame readiness and media validation; screenshots remain native.
+only to the fixture process. Native recordings encode window-only native captures
+without audio. Mac captures select the verified fixture window ID; Windows renders the verified fixture HWND
+with PrintWindow. Captures keep their observed timestamps, including native
+capture latency, rather than claiming a fixed capture rate. Raw frames, incomplete
+movies and posters stay in private staging. Only completed, dimension-checked and
+media-validated movies and posters enter the artifact folder. Screenshots use the
+same window-only sources; no desktop-wide recording input is retained.
 Unavailable debugging, recording or UI capabilities fail qualification rather
 than becoming skipped passes. Windows also checks both channel directions and
 rejects a foreign-process foreground window, even when that popup names the

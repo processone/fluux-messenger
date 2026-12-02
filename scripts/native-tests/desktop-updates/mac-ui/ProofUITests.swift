@@ -1,5 +1,6 @@
 import XCTest
 import AppKit
+import CoreGraphics
 
 @MainActor
 final class ProofUITests: XCTestCase {
@@ -13,7 +14,7 @@ final class ProofUITests: XCTestCase {
         case "field": return app.textFields[name].firstMatch
         case "password": return app.secureTextFields[name].firstMatch
         case "select": return app.popUpButtons[name].firstMatch
-        case "checkbox": return app.checkBoxes[name].firstMatch
+        case "checkbox": return app.checkBoxes.matching(identifier: name).firstMatch
         default: throw DriverError.invalidCommand
         }
     }
@@ -82,11 +83,29 @@ final class ProofUITests: XCTestCase {
                     app.activate()
                 case "terminate":
                     if current != nil { app.terminate() }
-                case "screenshot":
+                case "screenshot", "capture":
                     guard current != nil, let filename = command["filename"] as? String,
                           filename.range(of: "^[a-z0-9-]+\\.png$", options: .regularExpression) != nil else { throw DriverError.invalidCommand }
                     app.activate()
-                    try app.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: evidence).appendingPathComponent(filename))
+                    guard let current,
+                          let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { throw DriverError.missingElement }
+                    let windows = rows.filter { ($0[kCGWindowOwnerPID as String] as? Int32) == current.processIdentifier && ($0[kCGWindowLayer as String] as? Int) == 0 }
+                    guard windows.count == 1, let number = windows[0][kCGWindowNumber as String] as? Int,
+                          let captures = config["captures"] else { throw DriverError.missingElement }
+                    let destination = URL(fileURLWithPath: captures).appendingPathComponent(filename)
+                    let capture = Process()
+                    capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+                    capture.arguments = ["-x", "-o", "-l", String(number), destination.path]
+                    try capture.run(); capture.waitUntilExit()
+                    guard capture.terminationStatus == 0,
+                          try running(identifier, bundle: bundle)?.processIdentifier == current.processIdentifier,
+                          let captured = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(number)) as? [[String: Any]],
+                          captured.count == 1,
+                          (captured[0][kCGWindowOwnerPID as String] as? Int32) == current.processIdentifier else { throw DriverError.appOutsideFixture }
+                    if op == "screenshot" {
+                        try Data(contentsOf: destination).write(to: URL(fileURLWithPath: evidence).appendingPathComponent(filename), options: .atomic)
+                        try FileManager.default.removeItem(at: destination)
+                    }
                     result["filename"] = filename
                 case "press":
                     guard current != nil, let key = command["key"] as? String else { throw DriverError.invalidCommand }
@@ -106,6 +125,7 @@ final class ProofUITests: XCTestCase {
                         if target.exists {
                             result["enabled"] = target.isEnabled
                             result["label"] = target.label
+                            if role == "checkbox" { result["checked"] = String(describing: target.value ?? "") == "1" }
                             if role != "password", let value = target.value { result["value"] = String(describing: value) }
                         }
                     } else {
