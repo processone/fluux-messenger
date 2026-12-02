@@ -53,6 +53,7 @@ final class ProofUITests: XCTestCase {
 
         while Date() < deadline {
             let command = try await exchange("/driver/next")
+            if command["op"] as? String == "idle" { continue }
             guard let id = command["id"] as? Int, let op = command["op"] as? String else { throw DriverError.invalidCommand }
             if op == "finish" {
                 let acknowledgement = try await exchange("/driver/result", body: ["id": id, "ok": true])
