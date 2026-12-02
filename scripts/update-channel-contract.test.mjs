@@ -258,7 +258,8 @@ test('workflow-scoped transport and draft creation reject cross-repository write
   assert.deepEqual(writes,[])
 })
 
-test('actual Mac download and re-sign recipe uploads each architecture-qualified signature', () => {
+// The executable fixtures rely on POSIX shebangs; the other release contracts are portable.
+test('actual Mac download and re-sign recipe uploads each architecture-qualified signature', {skip: !['darwin', 'linux'].includes(process.platform)}, () => {
   const require = createRequire(import.meta.url)
   const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
   const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
