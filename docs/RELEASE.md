@@ -548,8 +548,11 @@ The existing manual `platform-native.yml` workflow, with
 packages on Intel macOS (`macos-15-intel`), Apple Silicon macOS (`macos-15`)
 and Windows (`windows-latest`) hosted runners, using a disposable updater
 key and ad-hoc macOS or unsigned Windows packages. It accepts a JSON array with
-a Stable bridge, two Betas, optional RCs and a final release. Build every candidate
-for one journey in the same invocation: all share one throwaway updater key.
+a Stable bridge, two Betas, optional RCs and a final release. Disposable journeys
+require `expected_commit`, the full reviewed source commit. Before checkout or
+setup, every job refuses a different selected workflow commit; checkout pins that
+commit and the proof controller checks it again before claiming resources.
+Build every candidate for one journey in the same invocation: all share one throwaway updater key.
 The builder refuses an existing output directory rather than mix keys across runs.
 Mac fixtures share an explicit identifier-only ad-hoc signing requirement, so
 upgrades retain access to their disposable keychain without authorizing every
@@ -595,11 +598,16 @@ and uninstaller paths; an ownership mismatch stops cleanup without uninstalling.
 The real renderer receives an adversarial endpoint through its native command
 bridge: Windows uses loopback WebView2 debugging; Mac uses a debugger attached
 only to the fixture process. Native recordings encode window-only native captures
-without audio. Mac captures select the verified fixture window ID; Windows renders the verified fixture HWND
-with PrintWindow. Captures keep their observed timestamps, including native
-capture latency, rather than claiming a fixed capture rate. Raw frames, incomplete
-movies and posters stay in private staging. Only completed, dimension-checked and
-media-validated movies and posters enter the artifact folder. Screenshots use the
+without audio. Mac captures select the verified fixture window ID; Windows
+renders the verified fixture HWND with PrintWindow. Captures keep their observed
+timestamps, including native capture latency, rather than claiming a fixed capture rate. Capture overlaps the
+controlled download advance: the fixture withholds bytes at one quarter, then at
+three quarters (one half for an interrupted transfer), until the recording ends.
+Only then may final delivery, rejection or Windows installer replacement begin.
+Relaunch and installed-version observations follow that boundary; the recorder
+does not require an app window while the installer replaces it. Raw frames,
+incomplete movies and posters stay in private staging. Only completed,
+dimension-checked and media-validated movies and posters enter the artifact folder. Screenshots use the
 same window-only sources; no desktop-wide recording input is retained.
 Unavailable debugging, recording or UI capabilities fail qualification rather
 than becoming skipped passes. Windows also checks both channel directions and

@@ -41,7 +41,7 @@ export function nativeUI(bridge,{record=()=>{},timeout=30_000}={}) {
     },
     text:name=>until(()=>query('text',name),value=>value.exists,`text ${name}`),
     async restartObserved(previousPid) {
-      const after=await until(()=>command({op:'state'}),value=>value.running&&value.pid!==previousPid,'native updater relaunch')
+      const after=await until(()=>command({op:'state'}),value=>value.running&&value.pid!==previousPid&&(!Object.hasOwn(value,'window')||value.window!==0),'native updater relaunch with a replacement window')
       assert.notEqual(after.pid,previousPid)
       await command({op:'activate'})
       record({event:'native-updater-relaunch',previousPid,pid:after.pid})

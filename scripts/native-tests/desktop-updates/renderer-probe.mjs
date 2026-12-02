@@ -78,6 +78,7 @@ export function observeNativeUpdater() {
       for(const [header,ok] of [['Tauri-Callback',true],['Tauri-Error',false]]){
         const id=Number(options.headers.get(header)),handle=callbacks.get(id)
         if(typeof handle!=='function')throw new Error('Missing native command callback')
+        if(ok)call.callback=id
         callbacks.set(id,value=>{
           call.settled=true;call.ok=ok
           if(!ok){call.signatureRejected=/signature/i.test(String(value));call.obsolete=String(value)==='Obsolete update check'}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
+import {recordHeldDownload} from './native-recording.mjs'
 import {rendererSourceProbe,rendererEvaluate,observeNativeUpdater} from './renderer-probe.mjs'
 
 export function nativeJourneys(context) {
@@ -73,6 +74,7 @@ export function nativeJourneys(context) {
   const calls=()=>evaluate('window.__nativeProofCalls')
   const packages=async()=>(await services.events()).filter(event=>event.event==='package-request').length
   const checkError=async()=>ui.until(async()=>({generic:await ui.query('text',u.errorGeneric),network:await ui.query('text',u.errorNetwork)}),value=>value.generic.exists||value.network.exists,'visible updater failure')
+  const downloadMovie=name=>recordHeldDownload({ui,services,movie},media(name))
   const upgrade=async(version,{legacy=false}={})=>{
     await services.set({stable:version,beta:version,badSignature:false,interruptDownload:false,offline:false,malformed:false,paused:[]})
     await check(version)
@@ -84,7 +86,7 @@ export function nativeJourneys(context) {
       const selector=await ui.query('select',u.channel)
       assert.equal(selector.enabled,false,'Channel switching must be locked during installation')
       await shot(`progress-${version.replaceAll('.','-')}`)
-      await movie(media(`progress-${version.replaceAll('.','-')}`),async()=>{await services.set({paused:[]})})
+      await downloadMovie(`progress-${version.replaceAll('.','-')}`)
     }
     if(process.platform==='darwin') {
       await ui.text(u.readyToInstall)
@@ -120,15 +122,35 @@ export function nativeJourneys(context) {
       await services.set({malformed:false});await ui.quit()
     },
     async authority() {
-      await fresh(bridgeVersion);await boot();await trace()
+      await fresh(bridgeVersion)
+      await services.set({paused:['stable']})
+      await boot()
+      const startup=await ui.until(()=>services.state(),value=>value.pendingRequests.some(request=>request.channel==='stable'),'held automatic startup check')
+      await ui.text(u.checking)
+      await trace()
+      await services.set({paused:[]})
+      await ui.until(async()=>({button:await ui.query('button',u.checkForUpdates),checking:await ui.query('text',u.checking)}),value=>value.button.exists&&value.button.enabled&&!value.checking.exists,'startup check completed before the manual race')
+      record({event:'native-startup-check-completed',request:startup.pendingRequests.find(request=>request.channel==='stable').request})
+      const manualIndex=(await calls()).length,feedBaseline=(await services.events()).length
       await services.set({stable:final,beta:beta10,paused:['stable']})
       await check()
-      await ui.until(()=>services.state(),value=>value.pending===1,'held Stable metadata')
+      const held=await ui.until(()=>services.state(),value=>value.pendingRequests.filter(request=>request.channel==='stable').length===1,'held manual Stable metadata')
+      const stableRequests=(await services.events()).slice(feedBaseline).filter(event=>event.event==='feed-request'&&event.channel==='stable')
+      assert.equal(stableRequests.length,1)
+      assert.equal(stableRequests[0].version,final)
+      assert.equal(held.pendingRequests.find(request=>request.channel==='stable').request,stableRequests[0].request)
+      const observedCalls=await calls(),manual=observedCalls[manualIndex]
+      assert.equal(observedCalls.length,manualIndex+1,'Only the deliberate manual check may be in flight')
+      assert.equal(manual.command,'desktop_update_check');assert.equal(manual.settled,false)
+      record({event:'native-manual-check-held',request:stableRequests[0].request,callback:manual.callback})
       await chooseBeta();await offer(beta10)
+      assert.equal((await calls())[manualIndex].settled,false,'The manual response must still be held, not timed out, before release')
       await services.set({paused:[]})
       await ui.until(()=>services.state(),value=>value.pending===0,'released stale Stable result')
-      await ui.until(calls,value=>value[0]?.command==='desktop_update_check'&&value[0].settled,'original Stable request completed in the app')
-      assert.equal((await calls())[0].obsolete,true,'The original Stable request must reach native stale-result rejection')
+      await ui.until(calls,value=>value[manualIndex]?.callback===manual.callback&&value[manualIndex].settled,'original Stable request completed in the app')
+      assert.equal((await calls())[manualIndex].obsolete,true,'The original Stable request must reach native stale-result rejection')
+      const delivered=(await services.events()).find(event=>event.event==='feed-response'&&event.request===stableRequests[0].request)
+      assert.equal(delivered?.status,200);assert.equal(delivered.version,final)
       await channel('beta')
       await ui.text(beta10)
       await ui.click('button',labels.sidebar.updateAvailable)
@@ -155,14 +177,16 @@ export function nativeJourneys(context) {
       assert.equal(await packages(),before,'A withdrawn candidate must be rejected before downloading')
       assert.equal((await ui.query('button',u.updateNow)).exists,false)
       await shot('withdrawn-offer-rejected');await ui.click('button',u.later)
+      await updates()
       for(const adverse of ['badSignature','interruptDownload']) {
-        await services.set({beta:beta10,[adverse]:true})
+        await services.set({beta:beta10,[adverse]:true,paused:['download']})
         await check(beta10)
         const pid=(await ui.state()).pid
         const eventBaseline=(await services.events()).length
         const callBaseline=(await calls()).length
         await ui.click('button',labels.sidebar.updateAvailable)
-        await movie(media(adverse==='badSignature'?'bad-signature':'interrupted-download'),()=>ui.click('button',u.updateNow))
+        await ui.click('button',u.updateNow)
+        await downloadMovie(adverse==='badSignature'?'download-before-signature-rejection':'download-before-interruption')
         await checkError()
         const transfer=await ui.until(async()=>{
           const events=(await services.events()).slice(eventBaseline)

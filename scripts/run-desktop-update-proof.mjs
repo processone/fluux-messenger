@@ -23,6 +23,8 @@ assert.equal(process.arch,process.env.EXPECTED_PROOF_ARCH,'The hosted architectu
 if(!process.env.RUNNER_TEMP||!process.env.CANDIDATE_OUTPUT||!process.env.PROOF_OUTPUT)throw new Error('Missing isolated native proof folders')
 execFileSync('git',['diff','--exit-code'],{stdio:'pipe'})
 const head=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim()
+assert.match(process.env.EXPECTED_PROOF_HEAD??'',/^[a-f0-9]{40}$/,'An exact reviewed proof commit is required')
+assert.equal(head,process.env.EXPECTED_PROOF_HEAD,'The fixture source must be the reviewed commit before resource setup')
 const versions=candidateSequence(JSON.parse(process.env.CANDIDATE_VERSIONS)).map(identity=>identity.version)
 const candidates=await candidateCatalog(resolve(process.env.CANDIDATE_OUTPUT),{head})
 const evidence=resolve(process.env.PROOF_OUTPUT)

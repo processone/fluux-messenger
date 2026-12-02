@@ -24,6 +24,7 @@ test('Late-Stable qualification observes original native callback settlement, in
   assert.equal(observed.sent.length,1)
   assert.equal(observed.calls.length,1)
   assert.equal(observed.calls[0].settled,false)
+  assert.equal(observed.calls[0].callback,10)
   observed.callbacks.get(11)('Obsolete update check')
   await assert.rejects(check,error=>error==='Obsolete update check')
   assert.equal(observed.calls[0].settled,true)

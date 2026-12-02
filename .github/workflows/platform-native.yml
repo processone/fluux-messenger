@@ -13,6 +13,10 @@ on:
         description: 'Isolated Desktop updater journeys with disposable signing; no production signing or publication'
         type: boolean
         default: false
+      expected_commit:
+        description: 'Exact reviewed commit required for disposable Desktop updater journeys'
+        type: string
+        default: ''
       versions:
         description: 'JSON array: Stable bridge, two Betas, optional RCs, final'
         type: string
@@ -215,8 +219,20 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
+      - name: Require the reviewed dispatch source before setup
+        id: reviewed-source
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          SELECTED_COMMIT: ${{ github.sha }}
+        run: |
+          if [[ ! "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || [[ "$SELECTED_COMMIT" != "$EXPECTED_COMMIT" ]]; then
+            echo 'The selected workflow source is not the reviewed commit; no build or fixture setup is allowed.' >&2
+            exit 1
+          fi
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.expected_commit }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
@@ -256,6 +272,7 @@ jobs:
           CANDIDATE_VERSIONS: ${{ inputs.versions }}
           CANDIDATE_OUTPUT: ${{ runner.temp }}/desktop-update-candidates
           PROOF_OUTPUT: ${{ runner.temp }}/desktop-update-proof
+          EXPECTED_PROOF_HEAD: ${{ inputs.expected_commit }}
           EXPECTED_PROOF_ARCH: ${{ matrix.arch }}
       - name: Keep selected native proof only
         if: always()
