@@ -7,6 +7,8 @@ import { join, resolve } from 'node:path'
 import { request } from 'node:https'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
+import {recordHeldDownload} from './native-recording.mjs'
+import {nativeUI} from './native-ui.mjs'
 import { createLocalServices } from './local-services.mjs'
 import { createLocalCertificates } from './certificates.mjs'
 import { verifyUpdaterSignature } from '../../update-channel-contract.mjs'
@@ -34,10 +36,10 @@ async function fixture(t,{seedText}={}) {
     const response = await fetch(`http://127.0.0.1:${services.controlPort}/state`,{method:value ? 'POST':'GET',headers:{authorization:`Bearer ${authorization}`},body:value ? JSON.stringify(value):undefined,signal:AbortSignal.timeout(5000)})
     return {status:response.status,body:await response.json()}
   }
-  const get = path => new Promise((resolve,reject) => {
+  const get = (path,onChunk=()=>{}) => new Promise((resolve,reject) => {
     const call = request(`https://127.0.0.1:${services.port}${path}`,{ca:authority,timeout:5000},response=>{
       const chunks=[]
-      response.on('data',chunk=>chunks.push(chunk))
+      response.on('data',chunk=>{chunks.push(chunk);onChunk(chunk.length)})
       response.on('end',()=>resolve({status:response.statusCode,body:Buffer.concat(chunks)}))
       response.on('error',error=>{error.receivedBytes=Buffer.concat(chunks).length;reject(error)})
     })
@@ -103,11 +105,14 @@ test('Native qualification can release a frozen obsolete feed without replacing 
   await f.control({beta:'0.19.1',paused:['beta']})
   const observed = once(f.signals,'feed-request',{signal:AbortSignal.timeout(5000)})
   const response=f.get('/processone/fluux-messenger/desktop-update-metadata/beta.json')
-  await observed
+  const [held]=await observed
+  assert.ok(Number.isSafeInteger(held.request))
+  assert.deepEqual((await f.control()).body.pendingRequests,[{channel:'beta',request:held.request}])
   await f.control({beta:null,paused:[]})
   const stale=await response
   assert.equal(stale.status,200)
   assert.equal(JSON.parse(stale.body).version,'0.19.1')
+  assert.deepEqual(f.events.find(event=>event.event==='feed-response'&&event.request===held.request),{event:'feed-response',request:held.request,channel:'beta',version:'0.19.1',status:200})
   assert.equal((await f.control()).body.beta,null)
 })
 
@@ -173,3 +178,36 @@ test('Native adverse-install proof correlates an interrupted transfer with its e
   assert.deepEqual(delivery,{event:'package-transfer',request:requested.request,version:'0.19.1',bytes:Math.floor(f.bytes.length/2),total:f.bytes.length,outcome:'interrupted'})
   t.diagnostic(JSON.stringify({boundary:'loopback HTTPS fixture',...delivery,receivedClientBytes}))
 })
+
+for(const interrupted of [false,true]) {
+  test(`Native recording holds ${interrupted?'interrupted':'complete'} transfer bytes until scoped capture ends, before replacement`, {timeout:15000},async t=>{
+    const f=await fixture(t)
+    await f.control({stable:'0.19.1',interruptDownload:interrupted,paused:['download']})
+    const metadata=JSON.parse((await f.get('/processone/fluux-messenger/releases/latest/download/latest.json')).body)
+    let received=0,ended=false,recording=false
+    const bytes=new EventEmitter()
+    const waitReceived=async minimum=>{while(received<minimum)await once(bytes,'received',{signal:AbortSignal.timeout(5000)})}
+    const result=f.get(new URL(metadata.platforms['darwin-aarch64'].url).pathname,count=>{received+=count;bytes.emit('received')}).then(value=>{ended=true;assert.equal(recording,false);return value},error=>{ended=true;assert.equal(recording,false);throw error})
+    const observed=interrupted?assert.rejects(result,error=>error.receivedBytes===Math.floor(f.bytes.length/2)):result
+    await waitReceived(Math.floor(f.bytes.length/4))
+    const services={state:async()=>(await f.control()).body,set:async value=>(await f.control(value)).body}
+    await recordHeldDownload({ui:nativeUI({}),services,movie:async(name,advance)=>{
+      assert.equal(name,'owned-transfer')
+      recording=true
+      const held=once(f.signals,'package-held',{signal:AbortSignal.timeout(5000)})
+      await advance()
+      const [finish]=await held
+      assert.equal(finish.phase,'download-finish')
+      const expected=interrupted?Math.floor(f.bytes.length/2):Math.floor(f.bytes.length*3/4)
+      await waitReceived(expected)
+      assert.equal(received,expected)
+      assert.equal(ended,false,'The installer must not receive a complete body during capture')
+      assert.equal((await services.state()).pendingRequests[0].channel,'download-finish')
+      t.diagnostic(JSON.stringify({boundary:'loopback HTTPS fixture',phase:'download-finish',interrupted,receivedClientBytes:received,total:f.bytes.length,completedDuringCapture:ended}))
+      recording=false
+    }},'owned-transfer')
+    await observed
+    assert.equal(ended,true)
+    if(!interrupted)assert.equal(received,f.bytes.length)
+  })
+}

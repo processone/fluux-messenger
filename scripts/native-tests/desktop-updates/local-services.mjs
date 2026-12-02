@@ -1,6 +1,5 @@
 import { createServer as createHttpsServer } from 'node:https'
 import { createServer } from 'node:http'
-import { createReadStream } from 'node:fs'
 import { stat,open } from 'node:fs/promises'
 import { timingSafeEqual } from 'node:crypto'
 import { WebSocketServer } from 'ws'
@@ -38,7 +37,7 @@ export async function createLocalServices({certificate, key, account, candidates
   const files = new Map(candidates.map(candidate => [candidate.urlPath, candidate]))
   if (versions.size !== candidates.length || files.size !== candidates.length) throw new Error('Duplicate fixture candidate')
   const state = {stable:null, beta:null, badSignature:false, interruptDownload:false, malformed:false, offline:false, paused:[]}
-  let nextPackage=0
+  let nextPackage=0,nextFeed=0
   const pending = new Set()
   const sockets = new Set()
   const credentials = Buffer.from(`\0${account.jid.split('@')[0]}\0${account.password}`)
@@ -116,9 +115,11 @@ export async function createLocalServices({certificate, key, account, candidates
         const malformed = state.malformed
         const offline = state.offline
         const badSignature = state.badSignature
-        record({event:'feed-request', channel, version:selected?.version ?? null})
+        const feedRequest=++nextFeed
+        record({event:'feed-request',request:feedRequest, channel, version:selected?.version ?? null})
+        response.once('finish',()=>record({event:'feed-response',request:feedRequest,channel,version:selected?.version??null,status:response.statusCode}))
         // Freeze the response before holding it, so switching can release a genuinely stale result.
-        if (state.paused.includes(channel)) await new Promise(resolve => pending.add({channel,resolve}))
+        if (state.paused.includes(channel)) await new Promise(resolve => pending.add({channel,request:feedRequest,resolve}))
         if (response.destroyed) return
         if (offline) { response.destroy(); return }
         if (malformed) { response.writeHead(200, {'content-type':'application/json'}); response.end('{'); return }
@@ -134,27 +135,36 @@ export async function createLocalServices({certificate, key, account, candidates
         record({event:'package-request',request:packageRequest,version:candidate.version,interrupted})
         let transferred=0
         response.once('close',()=>record({event:'package-transfer',request:packageRequest,version:candidate.version,bytes:transferred,total:size,outcome:response.writableFinished&&transferred===size?'complete':'interrupted'}))
-        let start=0
-        if(state.paused.includes('download')) {
-          const file=await open(candidate.file,'r')
-          try {
-            const prefix=Buffer.alloc(Math.floor(size/4))
-            while(start<prefix.length) {
-              const read=await file.read(prefix,start,prefix.length-start,start)
-              if(read.bytesRead===0)throw new Error('Candidate changed while preparing a held download')
-              start+=read.bytesRead
-            }
-            response.write(prefix)
-            transferred+=prefix.length
-          } finally {await file.close()}
-          record({event:'package-held',version:candidate.version,bytes:start,total:size})
-          await new Promise(resolve=>pending.add({channel:'download',resolve}))
-          if(response.destroyed)return
+        const file=await open(candidate.file,'r')
+        const sendUntil=async limit=>{
+          while(transferred<limit&&!response.destroyed) {
+            const chunk=Buffer.alloc(Math.min(65536,limit-transferred))
+            const read=await file.read(chunk,0,chunk.length,transferred)
+            if(read.bytesRead===0)throw new Error('Candidate changed during its download')
+            await new Promise((resolve,reject)=>response.write(chunk.subarray(0,read.bytesRead),error=>error?reject(error):resolve()))
+            transferred+=read.bytesRead
+          }
         }
-        const stream = createReadStream(candidate.file, {start,...(interrupted?{end:Math.max(0,Math.floor(size/2)-1)}:{})})
-        stream.on('data',chunk=>{transferred+=chunk.length})
-        stream.on('error', () => response.destroy())
-        stream.pipe(response)
+        const hold=async channel=>{
+          record({event:'package-held',request:packageRequest,phase:channel,version:candidate.version,bytes:transferred,total:size})
+          await new Promise(resolve=>pending.add({channel,request:packageRequest,resolve}))
+        }
+        try {
+          if(state.paused.includes('download')) {
+            await sendUntil(Math.floor(size/4))
+            await hold('download')
+          }
+          if(response.destroyed)return
+          const end=interrupted?Math.floor(size/2):size
+          if(state.paused.includes('download-finish')) {
+            // Withhold actual bytes, not just HTTP completion: a known-length body may install before EOF.
+            await sendUntil(Math.min(end,Math.floor(size*3/4)))
+            await hold('download-finish')
+          }
+          if(response.destroyed)return
+          await sendUntil(end)
+          response.end()
+        } finally {await file.close()}
       } else { response.writeHead(404); response.end() }
     } catch (error) { record({event:'fixture-error',message:error.message}); response.destroy() }
   })
@@ -165,7 +175,7 @@ export async function createLocalServices({certificate, key, account, candidates
   })
   const control = createServer(async (request,response) => {
     if (request.headers.authorization !== `Bearer ${token}`) { json(response,403,{error:'Unauthorized control'}); return }
-    if (request.method === 'GET' && request.url === '/state') { json(response,200,{...state,authenticated,epoch,seedDeliveries,connections:[...webSockets.clients].filter(socket=>socket.readyState===1).length,pending:pending.size}); return }
+    if (request.method === 'GET' && request.url === '/state') { json(response,200,{...state,authenticated,epoch,seedDeliveries,connections:[...webSockets.clients].filter(socket=>socket.readyState===1).length,pending:pending.size,pendingRequests:[...pending].map(({channel,request})=>({channel,request}))}); return }
     if(request.method==='POST'&&request.url==='/reset-account') {
       try {json(response,200,resetAccountFixture())}catch(error){json(response,409,{error:error.message})}
       return
@@ -189,7 +199,7 @@ export async function createLocalServices({certificate, key, account, candidates
         if (!Object.hasOwn(state,name)) throw new Error('Unknown fixture state')
         if (['stable','beta'].includes(name) && value !== null && !versions.has(value)) throw new Error('Unknown fixture version')
         if (['badSignature','interruptDownload','malformed','offline'].includes(name) && typeof value !== 'boolean') throw new Error('Expected boolean fixture control')
-        if (name === 'paused' && (!Array.isArray(value) || value.some(channel => !['stable','beta','download'].includes(channel)))) throw new Error('Invalid held channel')
+        if (name === 'paused' && (!Array.isArray(value) || value.some(channel => !['stable','beta','download','download-finish'].includes(channel)))) throw new Error('Invalid held channel')
       }
       Object.assign(state,next)
       for (const waiter of pending) if (!state.paused.includes(waiter.channel)) { pending.delete(waiter); waiter.resolve() }
