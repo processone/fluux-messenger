@@ -564,8 +564,9 @@ release hardening remain unchanged.
 
 The workflow also rebuilds the pinned existing Stable source with that same
 throwaway key before preparing the bridge. The legacy fixture installs its own
-locked dependencies and keeps its original numeric package version. It shares
-only Cargo's compilation directory with the new candidates. Its provenance
+locked dependencies and keeps its original numeric package version. Its Cargo
+compilation directory is isolated from the new candidates and discarded after
+package and provenance collection, before the bridge build starts. Its provenance
 labels it as recompiled legacy source, not the publicly signed production binary;
 no historical release is published. An optional `CANDIDATE_BASELINE_COMMIT` selects
 this exact-source control when invoking the builder directly.

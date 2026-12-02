@@ -9,7 +9,7 @@ export function buildLegacyCandidate({root,scratch,commit,bridgeVersion,overlay,
   if(!/^[a-f0-9]{40}$/.test(commit))throw new Error('Legacy qualification requires an exact source commit')
   const source=execFileSync('git',['rev-parse',`${commit}^{commit}`],{cwd:root,encoding:'utf8'}).trim()
   if(source!==commit)throw new Error('Legacy source did not resolve exactly')
-  const directory=join(scratch,'legacy-source'),archive=join(scratch,'legacy-source.tar')
+  const directory=join(scratch,'legacy-source'),archive=join(scratch,'legacy-source.tar'),target=join(scratch,'legacy-target')
   mkdirSync(directory)
   try {
     execFileSync('git',['archive','--format=tar',`--output=${archive}`,commit],{cwd:root,stdio:'pipe'})
@@ -23,7 +23,6 @@ export function buildLegacyCandidate({root,scratch,commit,bridgeVersion,overlay,
       :execFileSync('npm',args,{cwd:directory,stdio:'inherit'})
     npm(['ci'])
     npm(['run','build:sdk'])
-    const target=join(scratch,'legacy-target')
     const bundle=join(target,'release/bundle')
     rmSync(bundle,{recursive:true,force:true})
     // Generated plugin permissions retain source paths, so legacy outputs cannot enter the current build.
@@ -35,6 +34,7 @@ export function buildLegacyCandidate({root,scratch,commit,bridgeVersion,overlay,
     writeFileSync(join(destination,'provenance.json'),JSON.stringify({fixture:'recompiled-legacy-source',source,version:configuration.version,packageVersion:configuration.version,platform:process.platform,arch:process.arch,signing:'Disposable updater key; shared ad-hoc macOS requirement or unsigned Windows, not the published production binary',codeSigningRequirement:process.platform==='darwin'?disposableMacRequirement(identifier):null,signingPublicKeySha256:createHash('sha256').update(publicKey).digest('hex'),artifacts},null,2)+'\n')
   } finally {
     rmSync(archive,{force:true})
+    rmSync(target,{recursive:true,force:true})
     rmSync(directory,{recursive:true,force:true})
   }
 }
