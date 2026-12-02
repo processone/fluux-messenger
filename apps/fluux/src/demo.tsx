@@ -44,6 +44,7 @@ import { installDemoLoadOlder, seedStressConversation } from './demo/demoLoadOld
 import App from './App'
 import i18n from './i18n'
 import './index.css'
+import { installDesktopUpdateFixture } from './demo/desktopUpdateFixture'
 import { installNotificationSettingsFixture } from './demo/notificationSettingsFixture'
 import { setPlatformForTesting } from './platform'
 import { ShellSettledProbe } from './demo/shellSettledProbe'
@@ -236,6 +237,7 @@ setSessionPassphrase('demo')
 ;(window as any).__setPlatformForTesting = setPlatformForTesting
 ;(window as any).__advancedModeStore = useAdvancedModeStore
 ;(window as any).__loadNativeMinimumLevels = loadNativeMinimumLevels
+;(window as any).__installDesktopUpdateFixture = installDesktopUpdateFixture
 
 // Seed admin store so the Admin panel is accessible in demo
 adminStore.getState().setIsAdmin(true)

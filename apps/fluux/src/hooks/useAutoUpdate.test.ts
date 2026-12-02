@@ -74,4 +74,19 @@ describe('communication-enabled shared updater', () => {
     expect(invoke.mock.calls).toHaveLength(calls)
     expect(result.current.channel).toBe('stable')
   })
+  // Review repair: native rejection invalidates the offer but leaves feedback for the open modal.
+  it('clears a rejected install candidate and retains its error for presentation', async () => {
+    const { result } = renderHook(() => useAutoUpdate())
+    await act(async () => { await result.current.checkForUpdate() })
+    invoke.mockRejectedValueOnce(new Error('Invalid signature'))
+    await act(async () => { await result.current.downloadAndInstall() })
+    expect(result.current.available).toBe(false)
+    expect(result.current.version).toBeNull()
+    expect(result.current.releaseNotes).toBeNull()
+    expect(result.current.error).toBe('update.errorGeneric')
+    const calls = invoke.mock.calls.length
+    await act(async () => { await result.current.downloadAndInstall() })
+    expect(invoke.mock.calls).toHaveLength(calls)
+  })
+
 })

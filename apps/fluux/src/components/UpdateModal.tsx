@@ -56,7 +56,7 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
             <h3 className="text-lg font-semibold text-fluux-text mb-1">
               {state.downloaded
                 ? t('update.readyToInstall')
-                : t('update.newVersionAvailable')}
+                : state.error && !state.available ? t('common.error') : t('update.newVersionAvailable')}
             </h3>
             {state.version && (
               <p className="text-fluux-muted text-sm">
@@ -126,7 +126,7 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
                 >
                   {t('update.later')}
                 </button>
-                <button
+                {state.available && <button
                   type="button"
                   onClick={() => {
                     // The focused action disappears during download; the title survives both transitions.
@@ -137,7 +137,7 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
                 >
                   <Download className="size-4" />
                   {t('update.updateNow')}
-                </button>
+                </button>}
               </>
             )}
           </div>
