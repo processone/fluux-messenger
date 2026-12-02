@@ -2,13 +2,23 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 
 const NUMBER = '(0|[1-9][0-9]*)'
 const TAG = new RegExp(`^v${NUMBER}\\.${NUMBER}\\.${NUMBER}(?:-(alpha|beta|rc)\\.([1-9][0-9]*))?$`)
-export const REPOSITORY = 'processone/fluux-messenger'
 export const METADATA_BRANCH = 'desktop-update-metadata'
 export const PLATFORMS = {
   'darwin-aarch64': '_macOS_arm64.app.tar.gz',
   'darwin-x86_64': '_macOS_x64.app.tar.gz',
   'windows-x86_64-msi': '_Windows_x64.msi',
   'windows-x86_64-nsis': '_Windows_x64-setup.exe',
+}
+
+export function workflowRepository(value = process.env.GITHUB_REPOSITORY) {
+  if (!value || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value) || value.split('/').some(part => part === '.' || part === '..')) throw new Error('Expected workflow repository')
+  return value
+}
+
+export function repositoryUrl(value, repository, host = 'api.github.com') {
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || url.host !== host || url.username || url.password || !url.pathname.toLowerCase().startsWith(`/repos/${workflowRepository(repository).toLowerCase()}/`)) throw new Error('Repository destination mismatch')
+  return url
 }
 
 export function releaseIdentity(tag) {
@@ -52,7 +62,7 @@ export function verifyUpdaterSignature(bytes, text, publicKey, expectedVersion) 
   if (expectedVersion && !comment.split('\t').includes(`version:${expectedVersion}`)) throw new Error('Signed version mismatch')
 }
 
-export async function completeManifest(tag, release, readAsset, publicKey) {
+export async function completeManifest(tag, release, readAsset, publicKey, repository = workflowRepository()) {
   const identity = releaseIdentity(tag)
   if (release.tag_name !== tag) throw new Error('Release tag mismatch')
   const platforms = {}
@@ -63,7 +73,7 @@ export async function completeManifest(tag, release, readAsset, publicKey) {
     if (!asset || !sig || asset.size <= 0 || sig.size <= 0) throw new Error(`Incomplete updater pair: ${name}`)
     const signature = (await readAsset(sig)).toString().trim()
     verifyUpdaterSignature(await readAsset(asset), signature, publicKey, identity.version)
-    platforms[platform] = {signature, url: `https://github.com/${REPOSITORY}/releases/download/${tag}/${name}`}
+    platforms[platform] = {signature, url: `https://github.com/${workflowRepository(repository)}/releases/download/${tag}/${name}`}
   }
   platforms['windows-x86_64'] = platforms['windows-x86_64-msi']
   return {version: identity.version, notes: release.body || '', pub_date: release.created_at, platforms}

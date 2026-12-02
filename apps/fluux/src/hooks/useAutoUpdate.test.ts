@@ -74,7 +74,6 @@ describe('communication-enabled shared updater', () => {
     expect(invoke.mock.calls).toHaveLength(calls)
     expect(result.current.channel).toBe('stable')
   })
-  // Review repair: native rejection invalidates the offer but leaves feedback for the open modal.
   it('clears a rejected install candidate and retains its error for presentation', async () => {
     const { result } = renderHook(() => useAutoUpdate())
     await act(async () => { await result.current.checkForUpdate() })
