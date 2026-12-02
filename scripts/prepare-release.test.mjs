@@ -65,7 +65,8 @@ for (const { version, date, tag = false } of [
           '<dict>\n\t<key>CFBundleShortVersionString</key>\n\t<string>0.17.4</string>\n\t<key>CFBundleVersion</key>\n\t<string>202610290944</string>\n</dict>\n')
       }
     }
-    write('isolate-toolchain.mjs', `
+    // A fragment character keeps the preload URL boundary observable on non-Windows runners.
+    write('isolate-toolchain #1.mjs', `
       import childProcess from 'node:child_process'
       import { appendFileSync } from 'node:fs'
       import { syncBuiltinESMExports } from 'node:module'
@@ -85,7 +86,7 @@ for (const { version, date, tag = false } of [
     }
 
     const run = () => spawnSync(process.execPath, [
-      '--import', join(fixture, 'isolate-toolchain.mjs'),
+      '--import', pathToFileURL(join(fixture, 'isolate-toolchain #1.mjs')).href,
       join(fixture, 'scripts/prepare-release.js'), version,
       ...(tag ? ['--tag'] : []),
     ], { cwd: fixture, encoding: 'utf8' })
