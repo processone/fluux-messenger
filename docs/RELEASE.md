@@ -545,13 +545,14 @@ signing material is part of this disposable check.
 
 The existing manual `platform-native.yml` workflow, with
 `desktop_update_candidates=true`, prepares bridge/two-Beta/final
-packages on Intel macOS and Windows hosted runners, using a disposable updater
+packages on Intel macOS (`macos-15-intel`), Apple Silicon macOS (`macos-15`)
+and Windows (`windows-latest`) hosted runners, using a disposable updater
 key and ad-hoc macOS or unsigned Windows packages. It accepts a four-version JSON
 array and retains packages plus source/version/hash provenance for seven days.
 It neither publishes a release nor installs or qualifies the packages. Obtain
-separate consent before dispatching it. Apple Silicon preparation stays on the
-macOS runner. Installation, update-feed exercise and relaunch evidence remain
-separate qualification work; candidate-build success is not a journey pass.
+separate consent before dispatching it. Each of the three jobs has a 90-minute
+timeout. Installation, update-feed exercise and relaunch evidence remain separate
+qualification work; candidate-build success is not a journey pass.
 
 ## Version Numbering
 
