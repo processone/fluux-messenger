@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
+import { posix } from 'node:path'
 
 const quote=value=>{
   if (/[\r\n\0]/.test(value)) throw new Error('Invalid keychain argument')
@@ -19,7 +19,7 @@ export function createHostedMacKeychain(directory,execute) {
   const originalList=paths(execute('list-keychains -d user'))
   const defaults=paths(execute('default-keychain -d user'))
   if (originalList.length===0 || defaults.length!==1) throw new Error('Could not retain the hosted keychain configuration')
-  const keychain=join(directory,`updater-${randomUUID()}.keychain-db`)
+  const keychain=posix.join(directory,`updater-${randomUUID()}.keychain-db`)
   const password=randomUUID()
   let created=false
   let closed=false

@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
+import { pathToFileURL } from 'node:url'
 import { candidateSequence } from './disposable-update-candidates.mjs'
 import { verifyUpdaterSignature } from './update-channel-contract.mjs'
 
@@ -32,7 +33,10 @@ test('Native candidate recipes keep one updater key, matching Cargo versions and
   assert.equal(JSON.parse(execFileSync('git',['show',`${baselineSource}:apps/fluux/src-tauri/tauri.conf.json`],{encoding:'utf8'})).version,baselineVersion)
   const environment={...process.env,CANDIDATE_VERSIONS:JSON.stringify(sequence),CANDIDATE_OUTPUT:output,CANDIDATE_BASELINE_COMMIT:baselineSource,FLUUX_PACKAGER_SOURCE:source}
   for(const name of ['APPLE_CERTIFICATE','APPLE_SIGNING_IDENTITY','APPLE_ID','APPLE_PASSWORD','APPLE_TEAM_ID','TAURI_SIGNING_PRIVATE_KEY','TAURI_SIGNING_PRIVATE_KEY_PATH','AZURE_CLIENT_SECRET']) delete environment[name]
-  const arguments_=['--import',resolve('scripts/native-tests/desktop-updates/packager-fixture.mjs'),resolve('scripts/build-disposable-update-candidates.mjs')]
+  // Windows preloads require file URLs; a fragment character exposes raw paths on every host.
+  const preload=join(root,'packager #1.mjs')
+  copyFileSync(resolve('scripts/native-tests/desktop-updates/packager-fixture.mjs'),preload)
+  const arguments_=['--import',pathToFileURL(preload).href,resolve('scripts/build-disposable-update-candidates.mjs')]
   execFileSync(process.execPath,arguments_,{cwd:root,env:environment,stdio:'pipe'})
   const publicKey=readFileSync(join(output,'updater-public-key.txt'),'utf8').trim()
   const keys=new Set()
