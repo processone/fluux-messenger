@@ -55,7 +55,8 @@ export function verifyUpdaterSignature(bytes, text, publicKey, expectedVersion) 
       || !packet.subarray(2, 10).equals(key.subarray(2, 10))) throw new Error('Mismatched updater signature')
   const ed25519 = createPublicKey({key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), key.subarray(10)]), format:'der', type:'spki'})
   const signature = packet.subarray(10)
-  const message = packet.subarray(0, 2).toString() === 'ED' ? createHash('sha512').update(bytes).digest() : bytes
+  // Minisign ED uses BLAKE2b-512, not Ed25519ph's SHA-512.
+  const message = packet.subarray(0, 2).toString() === 'ED' ? createHash('blake2b512').update(bytes).digest() : bytes
   if (!verify(null, message, ed25519, signature)) throw new Error('Invalid updater signature')
   const comment = lines[2]?.replace(/^trusted comment: /, '')
   if (!comment || !verify(null, Buffer.concat([signature, Buffer.from(comment)]), ed25519, Buffer.from(lines[3] || '', 'base64'))) throw new Error('Invalid signature comment')
