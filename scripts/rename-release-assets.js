@@ -4,11 +4,13 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNewName } from './release-asset-names.mjs'
-import { releaseIdentity, compareVersions, completeManifest, advanceMetadata, REPOSITORY, METADATA_BRANCH } from './update-channel-contract.mjs'
+import { releaseIdentity, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, METADATA_BRANCH } from './update-channel-contract.mjs'
 
-export function githubClient(token) {
-  return async (path, method = 'GET', body, binary = false, optional = false) => {
-    const url = path.startsWith('https://') ? path : `https://api.github.com/repos/${REPOSITORY}${path}`
+export function githubClient(token, repository = workflowRepository()) {
+  repository = workflowRepository(repository)
+  const client = async (path, method = 'GET', body, binary = false, optional = false) => {
+    const url = path.startsWith('https://') ? path : `https://api.github.com/repos/${repository}${path}`
+    repositoryUrl(url, repository, url.startsWith('https://uploads.github.com/') ? 'uploads.github.com' : 'api.github.com')
     const headers = {Authorization: `Bearer ${token}`, Accept: binary ? 'application/octet-stream' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
     if (body !== undefined) headers['Content-Type'] = Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json'
     const response = await fetch(url, {method, headers, body: body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body), signal: AbortSignal.timeout(120000)})
@@ -17,6 +19,8 @@ export function githubClient(token) {
     if (binary) return Buffer.from(await response.arrayBuffer())
     return response.status === 204 ? null : response.json()
   }
+  client.repository = repository
+  return client
 }
 
 export async function findRelease(client, tag) {
@@ -43,10 +47,14 @@ async function upload(client, release, name, bytes) {
   await client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
 }
 
-export async function publishRelease(client, tag, {publicKey, bridgeVersion, channelsEnabled = false} = {}) {
+export async function publishRelease(client, tag, {publicKey, bridgeVersion, channelsEnabled = false, repository = workflowRepository()} = {}) {
+  repository = workflowRepository(repository)
+  if (client.repository && client.repository !== repository) throw new Error('Repository destination mismatch')
   const identity = releaseIdentity(tag)
   let release = await findRelease(client, tag)
   if (!release) throw new Error('Release draft not found')
+  repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
+  for (const asset of release.assets) repositoryUrl(asset.url, repository)
   const latest = await client('/releases/latest', 'GET', undefined, false, true)
   const newerStable = identity.kind === 'stable' && (!latest || compareVersions(identity.version, releaseIdentity(latest.tag_name).version) >= 0)
   if (release.draft) {
@@ -56,7 +64,7 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
       if (name) assets.set(name, asset)
     }
     // Validate the rerun's complete signed pairs before replacing any interrupted draft output.
-    await completeManifest(tag, { ...release, assets: [...assets].map(([name, asset]) => ({ ...asset, name })) }, asset => client(asset.url, 'GET', undefined, true), publicKey)
+    await completeManifest(tag, { ...release, assets: [...assets].map(([name, asset]) => ({ ...asset, name })) }, asset => client(asset.url, 'GET', undefined, true), publicKey, repository)
     for (const [name, asset] of assets) {
       for (const previous of release.assets.filter(other => other.id !== asset.id && (getNewName(other.name, identity.version) || other.name) === name)) {
         await client(`/releases/assets/${previous.id}`, 'DELETE')
@@ -65,7 +73,7 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
     }
     release = await client(`/releases/${release.id}`)
   }
-  const manifest = await completeManifest(tag, release, asset => client(asset.url, 'GET', undefined, true), publicKey)
+  const manifest = await completeManifest(tag, release, asset => client(asset.url, 'GET', undefined, true), publicKey, repository)
   const checksums = []
   for (const asset of release.assets.filter(a => !['latest.json', 'SHA512SUMS'].includes(a.name)).sort((a,b) => a.name.localeCompare(b.name))) {
     const bytes = await client(asset.url, 'GET', undefined, true)

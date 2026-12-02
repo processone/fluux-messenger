@@ -410,9 +410,10 @@ Check that:
 
 ### Auto-updater doesn't see the new version
 
-- Verify `latest.json` was uploaded to the GitHub Release
-- Check that the release is published (not a draft)
-- The manifest URL in `tauri.conf.json` must match the release location
+- In Settings → Updates, check the selected channel and full installed version.
+- Stable uses the fixed native source `https://github.com/processone/fluux-messenger/releases/latest/download/latest.json`; verify that the complete Stable release is published and contains `latest.json`.
+- Beta uses the fixed native source `https://raw.githubusercontent.com/processone/fluux-messenger/desktop-update-metadata/beta.json`; check activation, pause state and the eligible version in that feed.
+- Both channels require a newer eligible version and verified artifact pairs. Native code selects these sources, not the updater URL in `tauri.conf.json`.
 
 ## Desktop update channels
 
@@ -534,6 +535,10 @@ for an isolated destination. Exercise the actual upload jobs with disposable
 artifacts and keys, fail one platform, verify every intermediate upload remains
 private and final publication is blocked, then rerun the same draft. Check
 ID-based recovery, interrupted names, rejected writes and complete final metadata.
+The publisher binds API calls and artifact URLs to the workflow repository.
+A disposable workflow must run in its approved isolated repository; mismatched
+asset or upload destinations are rejected before writes. The production client
+still uses its fixed production feeds.
 Only the verified final publisher may publish. Local API stand-ins and YAML checks
 do not qualify real hosting or upload-action behavior. No production release or
 signing material is part of this disposable check.

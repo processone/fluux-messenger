@@ -149,20 +149,6 @@ jobs:
           uploadUpdaterJson: false
           args: --target ${{ matrix.target }} --config src-tauri/tauri.release-macos.conf.json
 
-      - name: Bind updater signature to full Desktop version
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BUILD_TARGET: ${{ matrix.target }}
-        run: |
-          ARCHIVES=(apps/fluux/src-tauri/target/"$BUILD_TARGET"/release/bundle/macos/*.app.tar.gz)
-          test "${#ARCHIVES[@]}" -eq 1
-          node scripts/sign-desktop-updater.mjs "${ARCHIVES[0]}"
-          gh release upload "$RELEASE_TAG" "${ARCHIVES[0]}.sig" --clobber
-
-      # Read back the exact uploaded updater bundle. A failure keeps rename-assets
-      # from generating/publishing latest.json for either macOS architecture.
       - name: Download signed macOS update archive
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -171,6 +157,18 @@ jobs:
         run: |
           mkdir "$DOWNLOAD_DIR"
           gh release download "$RELEASE_TAG" --pattern "*_${ASSET_ARCH}.app.tar.gz" --dir "$DOWNLOAD_DIR"
+
+      - name: Bind updater signature to full Desktop version
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOWNLOAD_DIR: ${{ runner.temp }}/fluux-update-${{ matrix.arch }}
+        run: |
+          ARCHIVES=("$DOWNLOAD_DIR"/*.app.tar.gz)
+          test "${#ARCHIVES[@]}" -eq 1
+          node scripts/sign-desktop-updater.mjs "${ARCHIVES[0]}"
+          gh release upload "$RELEASE_TAG" "${ARCHIVES[0]}.sig" --clobber
 
       - name: Verify signed macOS update archive
         env:

@@ -1017,7 +1017,7 @@ Or use the **Artifacts** section at the bottom of the run's summary page. Either
 | `…_x64-setup.exe` | NSIS: per-user install, no admin prompt  |
 | `…_x64_en-US.msi` | WiX: the MSI, for Group Policy or scripted deploys  |
 
-These are Tauri's raw bundle names, so they still carry the `Fluux Messenger_<version>_` prefix; `scripts/rename-release-assets.js` only tidies names on published releases, and it does not run here.
+These are Tauri's raw bundle names, so they still carry the `Fluux Messenger_<version>_` prefix; `scripts/rename-release-assets.js` renames assets only while the release is a private draft, and it does not run here.
 
 Copy either to the Windows machine and run it. The run summary page also records the branch, commit, and version that produced the build.
 
