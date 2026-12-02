@@ -1,0 +1,90 @@
+import { createHash, createPublicKey, verify } from 'node:crypto'
+
+const NUMBER = '(0|[1-9][0-9]*)'
+const TAG = new RegExp(`^v${NUMBER}\\.${NUMBER}\\.${NUMBER}(?:-(alpha|beta|rc)\\.([1-9][0-9]*))?$`)
+export const REPOSITORY = 'processone/fluux-messenger'
+export const METADATA_BRANCH = 'desktop-update-metadata'
+export const PLATFORMS = {
+  'darwin-aarch64': '_macOS_arm64.app.tar.gz',
+  'darwin-x86_64': '_macOS_x64.app.tar.gz',
+  'windows-x86_64-msi': '_Windows_x64.msi',
+  'windows-x86_64-nsis': '_Windows_x64-setup.exe',
+}
+
+export function releaseIdentity(tag) {
+  const match = TAG.exec(tag)
+  if (!match) throw new Error('Expected vX.Y.Z, -alpha.N, -beta.N or -rc.N')
+  const [major, minor, patch, sequence] = [match[1], match[2], match[3], match[5] || '0'].map(Number)
+  if (![major, minor, patch, sequence].every(Number.isSafeInteger)) throw new Error('Version overflow')
+  const kind = match[4] || 'stable'
+  if (kind === 'beta' && sequence > 31 || kind === 'rc' && sequence > 31) throw new Error('Preview slot overflow')
+  const slot = kind === 'stable' ? 63 : kind === 'rc' ? sequence + 31 : kind === 'beta' ? sequence : 0
+  const packagePatch = patch * 64 + slot
+  if (major > 255 || minor > 255 || packagePatch > 65535) throw new Error('Windows package version overflow')
+  return { version: tag.slice(1), base: `${major}.${minor}.${patch}`, kind, sequence,
+    windows: kind === 'alpha' ? `${major}.${minor}.${patch}` : `${major}.${minor}.${packagePatch}`,
+    order: [major, minor, patch, {alpha: 0, beta: 1, rc: 2, stable: 3}[kind], sequence] }
+}
+
+export function compareVersions(a, b) {
+  const left = releaseIdentity(`v${a}`).order
+  const right = releaseIdentity(`v${b}`).order
+  for (let i = 0; i < left.length; i++) if (left[i] !== right[i]) return left[i] < right[i] ? -1 : 1
+  return 0
+}
+
+// Accept both minisign algorithms used by Tauri; the authenticated comment binds the full release version.
+export function verifyUpdaterSignature(bytes, text, publicKey, expectedVersion) {
+  const decoded = text.startsWith('untrusted comment:') ? text : Buffer.from(text.trim(), 'base64').toString('utf8')
+  const lines = decoded.trim().split(/\r?\n/)
+  const packet = Buffer.from(lines[1] || '', 'base64')
+  const keyLines = Buffer.from(publicKey, 'base64').toString('utf8').trim().split(/\r?\n/)
+  const key = Buffer.from(keyLines.at(-1), 'base64')
+  if (packet.length !== 74 || key.length !== 42 || !['ED', 'Ed'].includes(packet.subarray(0, 2).toString())
+      || !packet.subarray(2, 10).equals(key.subarray(2, 10))) throw new Error('Mismatched updater signature')
+  const ed25519 = createPublicKey({key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), key.subarray(10)]), format:'der', type:'spki'})
+  const signature = packet.subarray(10)
+  const message = packet.subarray(0, 2).toString() === 'ED' ? createHash('sha512').update(bytes).digest() : bytes
+  if (!verify(null, message, ed25519, signature)) throw new Error('Invalid updater signature')
+  const comment = lines[2]?.replace(/^trusted comment: /, '')
+  if (!comment || !verify(null, Buffer.concat([signature, Buffer.from(comment)]), ed25519, Buffer.from(lines[3] || '', 'base64'))) throw new Error('Invalid signature comment')
+  if (expectedVersion && !comment.split('\t').includes(`version:${expectedVersion}`)) throw new Error('Signed version mismatch')
+}
+
+export async function completeManifest(tag, release, readAsset, publicKey) {
+  const identity = releaseIdentity(tag)
+  if (release.tag_name !== tag) throw new Error('Release tag mismatch')
+  const platforms = {}
+  for (const [platform, suffix] of Object.entries(PLATFORMS)) {
+    const name = `Fluux-Messenger_${identity.version}${suffix}`
+    const asset = release.assets.find(a => a.name === name)
+    const sig = release.assets.find(a => a.name === `${name}.sig`)
+    if (!asset || !sig || asset.size <= 0 || sig.size <= 0) throw new Error(`Incomplete updater pair: ${name}`)
+    const signature = (await readAsset(sig)).toString().trim()
+    verifyUpdaterSignature(await readAsset(asset), signature, publicKey, identity.version)
+    platforms[platform] = {signature, url: `https://github.com/${REPOSITORY}/releases/download/${tag}/${name}`}
+  }
+  platforms['windows-x86_64'] = platforms['windows-x86_64-msi']
+  return {version: identity.version, notes: release.body || '', pub_date: release.created_at, platforms}
+}
+
+export function advanceMetadata(current, manifest, bridgeVersion) {
+  const candidate = releaseIdentity(`v${manifest.version}`)
+  if (candidate.kind === 'alpha') return current
+  const next = structuredClone(current)
+  next.packages ||= {}
+  const collision = next.packages[candidate.windows]
+  if (collision && collision !== candidate.version) throw new Error('Windows package version already assigned')
+  next.packages[candidate.windows] = candidate.version
+  if (candidate.kind === 'stable' && (!next.stable || compareVersions(candidate.version, next.stable.version) > 0)) next.stable = manifest
+  // Recording a Stable bridge is explicit; merely merging the implementation activates nothing.
+  if (bridgeVersion && candidate.version === bridgeVersion && candidate.kind === 'stable') next.bridge = bridgeVersion
+  if (!next.bridge) return next
+  if (!next.watermark || compareVersions(candidate.version, next.watermark) > 0) {
+    next.watermark = candidate.version
+    if (!next.paused) next.beta = manifest
+  } else if (candidate.version === next.watermark && next.beta && JSON.stringify(next.beta) !== JSON.stringify(manifest)) {
+    throw new Error('Repeated publication changed the verified candidate')
+  }
+  return next
+}

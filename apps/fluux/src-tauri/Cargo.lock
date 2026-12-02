@@ -1986,6 +1986,7 @@ dependencies = [
  "scraper",
  "security-framework",
  "security-framework-sys",
+ "semver",
  "sequoia-openpgp",
  "serde",
  "serde_json",
