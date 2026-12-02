@@ -56,6 +56,7 @@ test('Native candidate recipes keep one updater key, matching Cargo versions and
       assert.equal(provenance.source,baselineSource)
       assert.equal(provenance.fixture,'recompiled-legacy-source')
     }
+    if(version===sequence[0])assert.equal(consumer.previousTargetPresent,false,'Historical compilation must be discarded before the bridge build starts')
     assert.equal(consumer.configuration.version,consumer.cargoVersion)
     assert.equal(consumer.publicKey,publicKey)
     assert.equal(consumer.codeSigningRequirement,requirement)
