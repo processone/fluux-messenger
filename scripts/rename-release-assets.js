@@ -7,15 +7,28 @@ import { getNewName } from './release-asset-names.mjs'
 import { releaseIdentity, compareVersions, completeManifest, advanceMetadata, REPOSITORY, METADATA_BRANCH } from './update-channel-contract.mjs'
 
 export function githubClient(token) {
-  return async (path, method = 'GET', body, binary = false) => {
+  return async (path, method = 'GET', body, binary = false, optional = false) => {
     const url = path.startsWith('https://') ? path : `https://api.github.com/repos/${REPOSITORY}${path}`
     const headers = {Authorization: `Bearer ${token}`, Accept: binary ? 'application/octet-stream' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
     if (body !== undefined) headers['Content-Type'] = Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json'
     const response = await fetch(url, {method, headers, body: body === undefined ? undefined : Buffer.isBuffer(body) ? body : JSON.stringify(body), signal: AbortSignal.timeout(120000)})
-    if (response.status === 404) return null
+    if (response.status === 404 && method === 'GET' && optional) return null
     if (!response.ok) throw new Error(`Release request failed: ${method} ${response.status}`)
     if (binary) return Buffer.from(await response.arrayBuffer())
     return response.status === 204 ? null : response.json()
+  }
+}
+
+export async function findRelease(client, tag) {
+  for (let page = 1; ; page++) {
+    const releases = await client(`/releases?per_page=100&page=${page}`)
+    const match = releases.find(release => release.tag_name === tag)
+    if (match) {
+      const release = await client(`/releases/${match.id}`)
+      if (release.tag_name !== tag) throw new Error('Release tag mismatch')
+      return release
+    }
+    if (releases.length < 100) return null
   }
 }
 
@@ -32,18 +45,25 @@ async function upload(client, release, name, bytes) {
 
 export async function publishRelease(client, tag, {publicKey, bridgeVersion, channelsEnabled = false} = {}) {
   const identity = releaseIdentity(tag)
-  let release = await client(`/releases/tags/${tag}`)
+  let release = await findRelease(client, tag)
   if (!release) throw new Error('Release draft not found')
-  const latest = await client('/releases/latest')
+  const latest = await client('/releases/latest', 'GET', undefined, false, true)
   const newerStable = identity.kind === 'stable' && (!latest || compareVersions(identity.version, releaseIdentity(latest.tag_name).version) >= 0)
   if (release.draft) {
+    const assets = new Map(release.assets.filter(asset => !getNewName(asset.name, identity.version)).map(asset => [asset.name, asset]))
     for (const asset of release.assets) {
       const name = getNewName(asset.name, identity.version)
-      if (!name || name === asset.name) continue
-      if (release.assets.some(a => a.name === name)) throw new Error(`Conflicting asset: ${name}`)
-      await client(`/releases/assets/${asset.id}`, 'PATCH', {name})
+      if (name) assets.set(name, asset)
     }
-    release = await client(`/releases/tags/${tag}`)
+    // Validate the rerun's complete signed pairs before replacing any interrupted draft output.
+    await completeManifest(tag, { ...release, assets: [...assets].map(([name, asset]) => ({ ...asset, name })) }, asset => client(asset.url, 'GET', undefined, true), publicKey)
+    for (const [name, asset] of assets) {
+      for (const previous of release.assets.filter(other => other.id !== asset.id && (getNewName(other.name, identity.version) || other.name) === name)) {
+        await client(`/releases/assets/${previous.id}`, 'DELETE')
+      }
+      if (name !== asset.name) await client(`/releases/assets/${asset.id}`, 'PATCH', {name})
+    }
+    release = await client(`/releases/${release.id}`)
   }
   const manifest = await completeManifest(tag, release, asset => client(asset.url, 'GET', undefined, true), publicKey)
   const checksums = []

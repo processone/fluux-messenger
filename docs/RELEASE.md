@@ -490,14 +490,14 @@ separate release approval. Native qualification remains required before that ste
    metadata advances to the greatest verified Stable/Beta/RC version. An older
    parallel maintenance release cannot replace a newer preview.
 
-The publisher writes the ledger, bridge, Stable reference, Beta watermark and
+The publisher writes the ledger, bridge, Beta watermark and
 public `beta.json` in one non-forced metadata-branch commit. A competing writer
 fails rather than overwriting a newer head. Installers always come from
 version-specific GitHub Release URLs; clients never query the release-list API.
 
 An authorized pause is one atomic commit on the metadata branch setting
 `state.json.paused` to `true`, `state.json.beta` to `null` and `beta.json` to the
-empty sentinel above, preserving the watermark, package ledger and Stable data.
+empty sentinel above, preserving the watermark, package ledger and bridge.
 This changes no installed version or saved channel. A cached feed may outlive the
 pause; fix forward for already installed candidates, never force a downgrade.
 Resumption must retain the watermark and publish a newer verified eligible release.
@@ -522,6 +522,21 @@ binary provenance and application evidence under
 ad-hoc/unsigned packages cannot establish production signing, Gatekeeper or
 Authenticode qualification. Shared/manual workflows require their own approval;
 no workflow is dispatched by release-plan acceptance.
+
+Fresh Beta seeding is a separate required native control: install a channel-aware
+Beta in a clean disposable profile and verify Beta after restart. Repeat with a
+saved Stable choice, which must remain Stable, and a corrupt choice, which must
+resolve to Stable. Run these controls on both Mac architectures and Windows
+MSI/NSIS; an existing-Stable upgrade journey does not cover initial seeding.
+
+Hosted draft lifecycle is also required, after exact-effect review and consent
+for an isolated destination. Exercise the actual upload jobs with disposable
+artifacts and keys, fail one platform, verify every intermediate upload remains
+private and final publication is blocked, then rerun the same draft. Check
+ID-based recovery, interrupted names, rejected writes and complete final metadata.
+Only the verified final publisher may publish. Local API stand-ins and YAML checks
+do not qualify real hosting or upload-action behavior. No production release or
+signing material is part of this disposable check.
 
 The existing manual `platform-native.yml` workflow, with
 `desktop_update_candidates=true`, prepares bridge/two-Beta/final

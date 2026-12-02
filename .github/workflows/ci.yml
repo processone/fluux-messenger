@@ -499,20 +499,6 @@ jobs:
           FLUUX_E2E_EXCLUDE_WEBKIT_SCROLL_READING: ${{ matrix.group == 'webkit-rest' && '1' || '' }}
         run: npm run test:e2e -- --project="$PLAYWRIGHT_PROJECT" --shard=${{ matrix.shard }}/${{ matrix.shards }}
 
-      - name: Desktop update settings journey (${{ matrix.browser }})
-        if: matrix.shard == 1 && endsWith(matrix.group, '-rest')
-        env:
-          FLUUX_UPDATE_RESULTS: ${{ runner.temp }}/desktop-update-browser
-        run: npm run test:updates -- --project=${{ matrix.browser }}
-
-      - name: Keep Desktop update renderer evidence
-        if: always() && matrix.shard == 1 && endsWith(matrix.group, '-rest')
-        uses: actions/upload-artifact@v7
-        with:
-          name: desktop-update-renderer-${{ matrix.browser }}
-          path: ${{ runner.temp }}/desktop-update-browser
-          retention-days: 7
-
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@v7

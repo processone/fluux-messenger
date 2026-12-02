@@ -54,7 +54,7 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
             <h3 className="text-lg font-semibold text-fluux-text mb-1">
               {state.downloaded
                 ? t('update.readyToInstall')
-                : t('update.newVersionAvailable')}
+                : state.error && !state.available ? t('common.error') : t('update.newVersionAvailable')}
             </h3>
             {state.version && (
               <p className="text-fluux-muted text-sm">
@@ -124,14 +124,14 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
                 >
                   {t('update.later')}
                 </button>
-                <button
+                {state.available && <button
                   type="button"
                   onClick={onDownload}
                   className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-fluux-brand text-fluux-text-on-accent rounded-lg hover:bg-fluux-brand/90 transition-colors"
                 >
                   <Download className="size-4" />
                   {t('update.updateNow')}
-                </button>
+                </button>}
               </>
             )}
           </div>

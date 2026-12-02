@@ -1021,16 +1021,26 @@ These are Tauri's raw bundle names, so they still carry the `Fluux Messenger_<ve
 
 Copy either to the Windows machine and run it. The run summary page also records the branch, commit, and version that produced the build.
 
-Two things differ from a release build:
+These aspects differ from a release build:
 
 | | Test build | Release build |
 |---|---|---|
 | Code signing | None: SmartScreen warns on first run ("More info" → "Run anyway")  | Azure Trusted Signing |
 | Updater artifacts | Disabled (no signing key, no `latest.json` to serve) | `.sig` files published |
+| Windows package version | Unmapped numeric config version | Mapped desktop release version |
 
-Everything else matches `release.yml`, including the production identifier `net.processone.fluux` and the WiX `upgradeCode`. That means a test build installs *over* an installed Fluux Messenger and exercises the real upgrade path, which is usually what you want, but it does replace the release copy on that machine.
+The test build retains the production identifier `net.processone.fluux` and WiX
+`upgradeCode`, but does not apply the release job's Windows version mapping.
+It uses the unmapped numeric version from `tauri.conf.json`; a mapped release
+can therefore have a higher installer number and refuse replacement by this test
+build. Use a disposable installation, not your release installation. This workflow
+cannot qualify replacement or ordering of mapped desktop releases.
 
-The app reports its commit hash (embedded by `src-tauri/build.rs` as `GIT_HASH`), so you can confirm which build you actually installed. The version string still reads as the current `tauri.conf.json` version. Tauri v2 rejects non-`X.Y.Z` versions, so test builds are not separately stamped.
+The app reports its commit hash (embedded by `src-tauri/build.rs` as `GIT_HASH`).
+About and Updates display the full version from `desktop-release.json`, separately
+from the numeric installer version. Use the disposable update-candidate workflow
+and native journeys in [Release](RELEASE.md#qualification-before-activation) for
+release ordering qualification.
 
 ## Windows Installer Artwork
 

@@ -52,6 +52,7 @@ const SUITES = [
   { name: 'sidebar-name-priority', testMatch: 'sidebar-name-priority.ts' },
   { name: 'focus-ring', testMatch: 'focus-ring.ts' },
   { name: 'account-row', testMatch: 'account-row.ts' },
+  { name: 'desktop-updates', testMatch: 'desktop-updates.ts' },
   { name: 'notification-settings', testMatch: 'notification-settings.ts' },
   { name: 'badge-diagnostics', testMatch: 'badge-diagnostics.ts' },
   { name: 'backup-recovery', testMatch: 'backup-recovery.ts' },

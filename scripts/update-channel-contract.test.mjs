@@ -1,4 +1,5 @@
 import { test } from 'node:test'
+import { createRequire } from 'node:module'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, sign, createHash } from 'node:crypto'
 import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
@@ -6,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { releaseIdentity, compareVersions, completeManifest, advanceMetadata, PLATFORMS, verifyUpdaterSignature } from './update-channel-contract.mjs'
 import { configureDesktopRelease } from './desktop-release-identity.mjs'
-import { publishRelease } from './rename-release-assets.js'
+import { publishRelease, findRelease, githubClient } from './rename-release-assets.js'
 
 // Accepted channel plan: use the shipped preview sequence and both installer families.
 const { publicKey, privateKey } = generateKeyPairSync('ed25519')
@@ -73,6 +74,7 @@ test('complete metadata verifies real Ed25519 signatures and all four package pa
   assert.equal(manifest.platforms['windows-x86_64'].url, 'https://github.com/processone/fluux-messenger/releases/download/v0.16.0-beta.5/Fluux-Messenger_0.16.0-beta.5_Windows_x64.msi')
   assert.equal(manifest.notes, packageBytes.toString())
   verifyUpdaterSignature(packageBytes, signed(packageBytes), encodedKey)
+  assert.throws(() => verifyUpdaterSignature(packageBytes, Buffer.from(signed(packageBytes), 'base64').toString('utf8'), encodedKey), /Base64/)
   assert.throws(() => verifyUpdaterSignature(Buffer.concat([packageBytes,Buffer.from('changed')]),signed(packageBytes),encodedKey), /Invalid updater signature/)
   assert.throws(() => verifyUpdaterSignature(packageBytes, signed(packageBytes, '0.16.0-beta.4'), encodedKey, '0.16.0-beta.5'), /Signed version mismatch/)
   for (const asset of release.assets) {
@@ -93,7 +95,7 @@ test('include-stable policy guards bridge, older parallel runs, Alpha, reruns an
   assert.throws(() => advanceMetadata(state,{...manifest('0.20.0-beta.5'), notes:'Changed'}), /Repeated publication/)
   state = advanceMetadata(state,manifest('0.19.1'))
   assert.equal(state.beta.version,'0.20.0-beta.5')
-  assert.equal(state.stable.version,'0.19.1')
+  assert.equal('stable' in state, false)
   assert.equal(advanceMetadata(state,manifest('0.21.0-alpha.1')),state)
   state = advanceMetadata(state,manifest('0.20.0'))
   assert.equal(state.beta.version,'0.20.0')
@@ -105,12 +107,13 @@ test('include-stable policy guards bridge, older parallel runs, Alpha, reruns an
 
 test('publisher integration keeps drafts private until verified and advances feed with a guarded single commit', async () => {
   const {release,data} = releaseFixture('0.20.0-beta.5')
-  const state = {bridge:'0.19.0', stable:{version:'0.19.0'}, watermark:'0.19.0', beta:null}
+  const state = {bridge:'0.19.0', watermark:'0.19.0', beta:null}
   const writes = []
   const client = async (path, method = 'GET', body) => {
     if (method !== 'GET') writes.push({path,method,body})
     if (data.has(path)) return data.get(path)
-    if (path === '/releases/tags/v0.20.0-beta.5') return release
+    if (path === '/releases?per_page=100&page=1') return [release]
+    if (path === '/releases/42') return release
     if (path === '/releases/latest') return {tag_name:'v0.19.0'}
     if (path === '/git/ref/heads/desktop-update-metadata') return {object:{sha:'parent'}}
     if (path === '/contents/state.json?ref=parent') return {content:Buffer.from(JSON.stringify(state)).toString('base64')}
@@ -131,4 +134,86 @@ test('publisher integration keeps drafts private until verified and advances fee
   writes.length = 0
   await assert.rejects(publishRelease(client,release.tag_name,{publicKey:encodedKey,channelsEnabled:true}), /Incomplete updater pair/)
   assert.equal(writes.length,0)
+})
+
+// Review repair: drafts are absent from tag lookup; discovery and subsequent reads use the release ID.
+test('draft discovery uses an authenticated release ID and rejects a mismatched read', async () => {
+  const {release} = releaseFixture('0.20.0-beta.5')
+  const client = async path => path.startsWith('/releases?') ? [release] : release
+  assert.equal((await findRelease(client,release.tag_name)).id,42)
+  await assert.rejects(findRelease(async path => path.startsWith('/releases?') ? [release] : {...release,tag_name:'v0.19.0'}, release.tag_name), /tag mismatch/)
+  assert.equal(await findRelease(async () => [],release.tag_name),null)
+})
+
+// Review repair: only explicitly optional GETs may interpret absence as a value; writes must fail closed.
+test('publisher transport rejects 404 for every mutation and required read', async t => {
+  t.mock.method(globalThis,'fetch',async () => new Response('',{status:404}))
+  const client = githubClient('disposable-test-token')
+  for (const method of ['POST','PATCH','DELETE']) {
+    await assert.rejects(client('/releases/42',method,undefined,false,true), /Release request failed/)
+  }
+  await assert.rejects(client('/releases/42'), /GET 404/)
+  assert.equal(await client('/releases/latest','GET',undefined,false,true),null)
+})
+
+// Review repair: a rerun may re-upload raw names after one artifact was already renamed.
+test('draft rerun verifies replacement pairs before reconciling interrupted names', async () => {
+  const {release,data} = releaseFixture('0.20.0-beta.5')
+  const canonical = release.assets[0]
+  const raw = {...canonical,id:101,name:'Fluux.Messenger_0.20.0_x64.app.tar.gz',url:canonical.url+'/rerun'}
+  const target = release.assets.find(a => a.name.endsWith('_macOS_x64.app.tar.gz'))
+  data.set(raw.url,data.get(target.url))
+  const legacyRaw = {...raw,id:102,name:'Fluux.Messenger_x64.app.tar.gz',url:raw.url+'/legacy'}
+  data.set(legacyRaw.url,data.get(target.url))
+  release.assets.push(legacyRaw,raw)
+  const writes = []
+  const client = async (path,method = 'GET',body) => {
+    if (method === 'GET') {
+      if (data.has(path)) return data.get(path)
+      if (path.startsWith('/releases?')) return [release]
+      if (path === '/releases/42') return release
+      if (path === '/releases/latest') return {tag_name:'v0.19.0'}
+    }
+    writes.push({path,method,body})
+    if (method === 'DELETE') release.assets = release.assets.filter(a => path !== `/releases/assets/${a.id}`)
+    if (method === 'PATCH' && path.startsWith('/releases/assets/')) Object.assign(release.assets.find(a => path === `/releases/assets/${a.id}`),body)
+    return {}
+  }
+  const original = data.get(raw.url)
+  data.set(raw.url,Buffer.from('interrupted corrupt package'))
+  await assert.rejects(publishRelease(client,release.tag_name,{publicKey:encodedKey}), /Invalid updater signature/)
+  assert.equal(writes.length,0)
+  data.set(raw.url,original)
+  await publishRelease(client,release.tag_name,{publicKey:encodedKey})
+  assert.equal(release.assets.filter(a => a.name === target.name).length,1)
+  assert.equal(release.assets.find(a => a.name === target.name).id,101)
+  assert.equal(release.assets.some(a => a.id === legacyRaw.id),false)
+  assert.ok(writes.some(w => w.method === 'DELETE' && w.path === `/releases/assets/${target.id}`))
+  assert.ok(writes.some(w => w.path === '/releases/42' && w.body.draft === false))
+})
+
+// Approved draft-first plan: uploader inputs and the final job gate share this configuration owner.
+test('release upload configuration remains draft-only and the actual final condition blocks a failed platform', () => {
+  const require = createRequire(import.meta.url)
+  const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
+  const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
+  for (const job of Object.values(workflow.jobs)) {
+    for (const step of job.steps) {
+      if (step.uses?.startsWith('softprops/action-gh-release@')) assert.equal(step.with.draft,true,step.name)
+      if (step.uses?.startsWith('tauri-apps/tauri-action@') && (step.with.tagName || step.with.releaseId)) assert.equal(step.with.releaseDraft,true,step.name)
+    }
+  }
+  const final = workflow.jobs['rename-assets']
+  const condition = final.if.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)
+  const allowed = new Function('needs', `return (${condition})`)
+  const needs = Object.fromEntries(final.needs.map(job => [job,{result:'success'}]))
+  needs['create-release'].outputs = {already_published:'false'}
+  assert.equal(allowed(needs),true)
+  for (const job of final.needs.filter(job => job !== 'create-release')) {
+    needs[job].result = 'failure'
+    assert.equal(allowed(needs),false,job)
+    needs[job].result = 'success'
+  }
+  needs['create-release'].result = 'failure'
+  assert.equal(allowed(needs),false)
 })

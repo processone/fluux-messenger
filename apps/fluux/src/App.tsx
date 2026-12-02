@@ -193,7 +193,7 @@ function App() {
   const handleUpdateDismiss = () => {
     // Only close the modal and stop it auto-reshowing this session — deliberately
     // do NOT wipe the update state, so the persistent rail button can reopen this
-    // modal later (it renders only while `update.available` is true).
+    // modal later.
     setShowUpdateModal(false)
     setUpdateDismissed(true)
   }
@@ -547,7 +547,7 @@ function App() {
       </Routes>
       {/* Update modal - shown on app launch when update is available */}
       {/* Disabled on Linux - users update through their distro package manager */}
-      {showUpdateModal && update.available && update.updaterEnabled && (
+      {showUpdateModal && (update.available || update.error) && update.updaterEnabled && (
         <UpdateModal
           state={update}
           onDownload={update.downloadAndInstall}

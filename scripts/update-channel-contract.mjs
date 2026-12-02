@@ -35,7 +35,8 @@ export function compareVersions(a, b) {
 
 // Accept both minisign algorithms used by Tauri; the authenticated comment binds the full release version.
 export function verifyUpdaterSignature(bytes, text, publicKey, expectedVersion) {
-  const decoded = text.startsWith('untrusted comment:') ? text : Buffer.from(text.trim(), 'base64').toString('utf8')
+  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(text.trim())) throw new Error('Expected Base64 updater signature')
+  const decoded = Buffer.from(text.trim(), 'base64').toString('utf8')
   const lines = decoded.trim().split(/\r?\n/)
   const packet = Buffer.from(lines[1] || '', 'base64')
   const keyLines = Buffer.from(publicKey, 'base64').toString('utf8').trim().split(/\r?\n/)
@@ -76,7 +77,6 @@ export function advanceMetadata(current, manifest, bridgeVersion) {
   const collision = next.packages[candidate.windows]
   if (collision && collision !== candidate.version) throw new Error('Windows package version already assigned')
   next.packages[candidate.windows] = candidate.version
-  if (candidate.kind === 'stable' && (!next.stable || compareVersions(candidate.version, next.stable.version) > 0)) next.stable = manifest
   // Recording a Stable bridge is explicit; merely merging the implementation activates nothing.
   if (bridgeVersion && candidate.version === bridgeVersion && candidate.kind === 'stable') next.bridge = bridgeVersion
   if (!next.bridge) return next
