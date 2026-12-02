@@ -36,8 +36,8 @@ async function fixture(t,{seedText}={}) {
     const response = await fetch(`http://127.0.0.1:${services.controlPort}/state`,{method:value ? 'POST':'GET',headers:{authorization:`Bearer ${authorization}`},body:value ? JSON.stringify(value):undefined,signal:AbortSignal.timeout(5000)})
     return {status:response.status,body:await response.json()}
   }
-  const get = (path,onChunk=()=>{}) => new Promise((resolve,reject) => {
-    const call = request(`https://127.0.0.1:${services.port}${path}`,{ca:authority,timeout:5000},response=>{
+  const get = (path,onChunk=()=>{},signal) => new Promise((resolve,reject) => {
+    const call = request(`https://127.0.0.1:${services.port}${path}`,{ca:authority,timeout:5000,signal},response=>{
       const chunks=[]
       response.on('data',chunk=>{chunks.push(chunk);onChunk(chunk.length)})
       response.on('end',()=>resolve({status:response.statusCode,body:Buffer.concat(chunks)}))
@@ -190,8 +190,10 @@ for(const interrupted of [false,true]) {
     const result=f.get(new URL(metadata.platforms['darwin-aarch64'].url).pathname,count=>{received+=count;bytes.emit('received')}).then(value=>{ended=true;assert.equal(recording,false);return value},error=>{ended=true;assert.equal(recording,false);throw error})
     const observed=interrupted?assert.rejects(result,error=>error.receivedBytes===Math.floor(f.bytes.length/2)):result
     await waitReceived(Math.floor(f.bytes.length/4))
-    const services={state:async()=>(await f.control()).body,set:async value=>(await f.control(value)).body}
-    await recordHeldDownload({ui:nativeUI({}),services,movie:async(name,advance)=>{
+    const services={state:async()=>(await f.control()).body,set:async value=>(await f.control(value)).body,events:async()=>f.events}
+    const textRequests=[]
+    const ui={...nativeUI({}),text:async name=>{textRequests.push(name)}}
+    await recordHeldDownload({ui,services,movie:async(name,advance,verify)=>{
       assert.equal(name,'owned-transfer')
       recording=true
       const held=once(f.signals,'package-held',{signal:AbortSignal.timeout(5000)})
@@ -204,10 +206,48 @@ for(const interrupted of [false,true]) {
       assert.equal(ended,false,'The installer must not receive a complete body during capture')
       assert.equal((await services.state()).pendingRequests[0].channel,'download-finish')
       t.diagnostic(JSON.stringify({boundary:'loopback HTTPS fixture',phase:'download-finish',interrupted,receivedClientBytes:received,total:f.bytes.length,completedDuringCapture:ended}))
+      assert.deepEqual(textRequests,['25%',interrupted?'50%':'75%'])
+      await verify()
       recording=false
     }},'owned-transfer')
+    assert.deepEqual(textRequests,['25%',interrupted?'50%':'75%',interrupted?'50%':'75%'])
     await observed
     assert.equal(ended,true)
     if(!interrupted)assert.equal(received,f.bytes.length)
   })
 }
+
+
+test('Native recording rejects a replacement request after capture before publishing', {timeout:15000},async t=>{
+  const f=await fixture(t)
+  await f.control({stable:'0.19.1',paused:['download']})
+  const metadata=JSON.parse((await f.get('/processone/fluux-messenger/releases/latest/download/latest.json')).body)
+  const path=new URL(metadata.platforms['darwin-aarch64'].url).pathname
+  const abort=new AbortController()
+  const firstHeld=once(f.signals,'package-held',{signal:AbortSignal.timeout(5000)})
+  const first=assert.rejects(f.get(path,undefined,abort.signal),error=>error.name==='AbortError')
+  const [original]=await firstHeld
+  const polling=nativeUI({})
+  const services={state:async()=>(await f.control()).body,set:async value=>(await f.control(value)).body,events:async()=>f.events}
+  let published=false,second
+  const operation=recordHeldDownload({ui:{...polling,text:async()=>{}},services,movie:async(name,advance,verify)=>{
+    await advance()
+    abort.abort()
+    await first
+    await polling.until(()=>services.state(),state=>state.pendingRequests.length===0,'disconnected download removed')
+    const nextHeld=once(f.signals,'package-held',{signal:AbortSignal.timeout(5000)})
+    second=f.get(path).then(value=>({value}),error=>({error}))
+    const [replacement]=await nextHeld
+    assert.notEqual(replacement.request,original.request)
+    await verify()
+    published=true
+  }},'replaced-request')
+  try {
+    await assert.rejects(operation,/lost its live download request/)
+    assert.equal(published,false)
+  } finally {
+    await services.set({paused:[]})
+    const completed=await second
+    if(completed)assert.ifError(completed.error)
+  }
+})

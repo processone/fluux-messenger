@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {readFileSync} from 'node:fs'
+import {readFileSync,mkdtempSync,writeFileSync,rmSync} from 'node:fs'
+import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {execFileSync,spawnSync} from 'node:child_process'
 import {createRequire} from 'node:module'
@@ -34,4 +35,21 @@ test('Native dispatch qualification accepts only the reviewed full commit before
   }
   assert.equal(steps[1].with.ref,'${{ inputs.expected_commit }}')
   t.diagnostic('Actual pre-checkout guard: reviewed source accepted; moved, missing and abbreviated source rejected')
+})
+
+
+test('The light updater gate checkout exposes its parent and the native historical source',t=>{
+  const root=mkdtempSync(join(tmpdir(),'fluux-history-policy-'))
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  const clone=join(root,'source')
+  execFileSync('git',['clone','--shared','--no-checkout',process.cwd(),clone],{stdio:'pipe'})
+  const light=YAML.parse(readFileSync('.github/workflows/branch-check.yml','utf8')).jobs.light
+  const checkout=light.steps.find(step=>step.uses?.startsWith('actions/checkout@'))
+  // Git treats HEAD as a shallow boundary even when its parent objects exist in the shared store.
+  if(Number(checkout.with?.['fetch-depth']??1)!==0)writeFileSync(join(clone,'.git','shallow'),`${head}\n`)
+  const git=args=>execFileSync('git',args,{cwd:clone,encoding:'utf8',stdio:'pipe'})
+  assert.doesNotThrow(()=>git(['rev-parse','HEAD^']))
+  const baseline=steps.find(step=>step.env?.CANDIDATE_BASELINE_COMMIT).env.CANDIDATE_BASELINE_COMMIT
+  assert.doesNotThrow(()=>git(['cat-file','-e',`${baseline}:apps/fluux/src-tauri/tauri.conf.json`]))
+  t.diagnostic('Real shared repository: parent and native historical configuration are readable under the light checkout policy')
 })
