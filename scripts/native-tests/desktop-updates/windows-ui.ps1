@@ -38,6 +38,7 @@ function Find-Controls($root,[string]$role,[string]$name) {
     'button' { $type = [System.Windows.Automation.ControlType]::Button }
     'menuitem' { $type = [System.Windows.Automation.ControlType]::MenuItem }
     'text' { $type = [System.Windows.Automation.ControlType]::Text }
+    'progress' { $type = [System.Windows.Automation.ControlType]::Text }
     'field' { $type = [System.Windows.Automation.ControlType]::Edit }
     'password' { $type = [System.Windows.Automation.ControlType]::Edit }
     'select' { $type = [System.Windows.Automation.ControlType]::ComboBox }
@@ -49,6 +50,11 @@ function Find-Controls($root,[string]$role,[string]$name) {
   $byName = New-Object System.Windows.Automation.PropertyCondition($nameProperty,$name)
   $byType = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty,$type)
   $condition = New-Object System.Windows.Automation.AndCondition($byName,$byType)
+  if ($role -eq 'progress') {
+    $progressControls=@($root.FindAll([System.Windows.Automation.TreeScope]::Descendants,$byType) | Where-Object { -not $_.Current.IsOffscreen -and $_.Current.Name -match '^([0-9]{1,2}|100)%$' })
+    if (@($progressControls | ForEach-Object { $_.Current.Name } | Select-Object -Unique).Count -gt 1) { throw 'Conflicting visible updater progress' }
+    return ,$progressControls
+  }
   if (@('field','password') -contains $role) {
     $protected = New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::IsPasswordProperty,($role -eq 'password'))
     $condition = New-Object System.Windows.Automation.AndCondition($condition,$protected)

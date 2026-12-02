@@ -19,7 +19,7 @@ test('Native progress qualification captures during the transfer control, rather
     events.push('advance-started')
     await third
     events.push('advance-completed')
-  },{milliseconds:1000,verify:async()=>{
+  },{milliseconds:1000,observe:async()=>true,verify:async()=>{
     assert.ok(events.indexOf('advance-completed')<events.lastIndexOf(`capture-${captured}`))
     events.push('verified-before-encoding')
   }})
@@ -40,9 +40,17 @@ test('Native capture does not return encodable frames when final validation cann
   let returned=false
   await assert.rejects(async()=>{
     await captureDownloadFrames(async()=>{await readFile(image);return image},async()=>{}, {
-      milliseconds:1000,verify:()=>readFile(join(root,'required-proof.json')),
+      milliseconds:1000,observe:async()=>true,verify:()=>readFile(join(root,'required-proof.json')),
     })
     returned=true
   },error=>error.code==='ENOENT')
   assert.equal(returned,false)
+})
+
+
+test('Native capture refuses encodable frames without an observed rendered increase',async()=>{
+  const image=resolve('apps/fluux/src-tauri/icons/icon.png')
+  await assert.rejects(captureDownloadFrames(async()=>{await readFile(image);return image},async()=>{}, {
+    milliseconds:1000,observe:async()=>false,verify:async()=>({}),
+  }),/No later frame captured the verified download advancement/)
 })

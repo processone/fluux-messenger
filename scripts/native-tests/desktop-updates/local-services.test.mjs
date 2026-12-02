@@ -7,7 +7,9 @@ import { join, resolve } from 'node:path'
 import { request } from 'node:https'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter, once } from 'node:events'
-import {recordHeldDownload} from './native-recording.mjs'
+import {recordHeldDownload,captureDownloadFrames} from './native-recording.mjs'
+import {createDriverBridge} from './driver-bridge.mjs'
+import {createDownloadProgressTracker} from '../../../apps/fluux/src/hooks/downloadProgressTracker.ts'
 import {nativeUI} from './native-ui.mjs'
 import { createLocalServices } from './local-services.mjs'
 import { createLocalCertificates } from './certificates.mjs'
@@ -36,8 +38,9 @@ async function fixture(t,{seedText}={}) {
     const response = await fetch(`http://127.0.0.1:${services.controlPort}/state`,{method:value ? 'POST':'GET',headers:{authorization:`Bearer ${authorization}`},body:value ? JSON.stringify(value):undefined,signal:AbortSignal.timeout(5000)})
     return {status:response.status,body:await response.json()}
   }
-  const get = (path,onChunk=()=>{},signal) => new Promise((resolve,reject) => {
+  const get = (path,onChunk=()=>{},signal,onStarted=()=>{}) => new Promise((resolve,reject) => {
     const call = request(`https://127.0.0.1:${services.port}${path}`,{ca:authority,timeout:5000,signal},response=>{
+      onStarted(Number(response.headers['content-length']))
       const chunks=[]
       response.on('data',chunk=>{chunks.push(chunk);onChunk(chunk.length)})
       response.on('end',()=>resolve({status:response.statusCode,body:Buffer.concat(chunks)}))
@@ -48,6 +51,41 @@ async function fixture(t,{seedText}={}) {
     call.end()
   })
   return {services,certificatePath,account,events,signals,control,get,signature,publicKey,bytes}
+}
+
+async function recordingDriver(t,progress,advanceFinished) {
+  const key=randomUUID(),bridge=await createDriverBridge(key),abort=new AbortController(),commands=[]
+  const image=resolve('apps/fluux/src-tauri/icons/icon.png')
+  let captures=0
+  const driver=(async()=>{
+    try {
+      for(;;) {
+        const response=await fetch(bridge.endpoint+'/driver/next',{headers:{authorization:`Bearer ${key}`},signal:abort.signal})
+        const command=await response.json()
+        assert.equal(response.status,200)
+        if(command.op==='idle')continue
+        commands.push(command)
+        let result
+        if(command.op==='query') {
+          assert.equal(command.role,'progress')
+          result={exists:true,label:`${Math.round(progress())}%`}
+          command.observedProgress=Number(result.label.slice(0,-1))
+        } else {
+          assert.equal(command.op,'capture')
+          captures+=1
+          // The second capture holds the real bridge while only the HTTPS advance may finish.
+          if(captures===2)await advanceFinished
+          await readFile(image)
+          result={filename:command.filename}
+        }
+        const accepted=await fetch(bridge.endpoint+'/driver/result',{method:'POST',headers:{authorization:`Bearer ${key}`,'content-type':'application/json'},body:JSON.stringify({id:command.id,ok:true,...result}),signal:abort.signal})
+        assert.equal(accepted.status,200)
+      }
+    } catch(error) {if(!abort.signal.aborted||error.name!=='AbortError')throw error}
+  })().then(()=>({}),error=>({error}))
+  t.after(async()=>{abort.abort();await bridge.close();assert.ifError((await driver).error)})
+  let frame=0
+  return {ui:nativeUI(bridge),commands,capture:async()=>{await bridge.issue({op:'capture',filename:`sample-${frame++}.png`});return image}}
 }
 
 async function probe({services,certificatePath,account}, password=account.password,mode='receipt') {
@@ -184,33 +222,49 @@ for(const interrupted of [false,true]) {
     const f=await fixture(t)
     await f.control({stable:'0.19.1',interruptDownload:interrupted,paused:['download']})
     const metadata=JSON.parse((await f.get('/processone/fluux-messenger/releases/latest/download/latest.json')).body)
-    let received=0,ended=false,recording=false
+    let received=0,ended=false,recording=false,rendered=0
+    const tracker=createDownloadProgressTracker(100)
+    let releaseAdvance
+    const advanceFinished=new Promise(resolve=>{releaseAdvance=resolve})
+    const driver=await recordingDriver(t,()=>rendered,advanceFinished)
     const bytes=new EventEmitter()
     const waitReceived=async minimum=>{while(received<minimum)await once(bytes,'received',{signal:AbortSignal.timeout(5000)})}
-    const result=f.get(new URL(metadata.platforms['darwin-aarch64'].url).pathname,count=>{received+=count;bytes.emit('received')}).then(value=>{ended=true;assert.equal(recording,false);return value},error=>{ended=true;assert.equal(recording,false);throw error})
+    const result=f.get(new URL(metadata.platforms['darwin-aarch64'].url).pathname,count=>{received+=count;const value=tracker.handle({event:'Progress',data:{chunkLength:count}});if(value!==null)rendered=value;bytes.emit('received')},undefined,length=>{rendered=tracker.handle({event:'Started',data:{contentLength:length}})}).then(value=>{ended=true;assert.equal(recording,false);return value},error=>{ended=true;assert.equal(recording,false);throw error})
     const observed=interrupted?assert.rejects(result,error=>error.receivedBytes===Math.floor(f.bytes.length/2)):result
     await waitReceived(Math.floor(f.bytes.length/4))
     const services={state:async()=>(await f.control()).body,set:async value=>(await f.control(value)).body,events:async()=>f.events}
-    const textRequests=[]
-    const ui={...nativeUI({}),text:async name=>{textRequests.push(name)}}
-    await recordHeldDownload({ui,services,movie:async(name,advance,verify)=>{
-      assert.equal(name,'owned-transfer')
+    const surface=interrupted?'modal-adverse':'settings-upgrade'
+    let verification,heldReceivedBytes
+    await recordHeldDownload({ui:driver.ui,services,movie:async(name,advance,verify,observe)=>{
+      assert.equal(name,surface)
       recording=true
-      const held=once(f.signals,'package-held',{signal:AbortSignal.timeout(5000)})
-      await advance()
-      const [finish]=await held
-      assert.equal(finish.phase,'download-finish')
-      const expected=interrupted?Math.floor(f.bytes.length/2):Math.floor(f.bytes.length*3/4)
-      await waitReceived(expected)
-      assert.equal(received,expected)
-      assert.equal(ended,false,'The installer must not receive a complete body during capture')
-      assert.equal((await services.state()).pendingRequests[0].channel,'download-finish')
-      t.diagnostic(JSON.stringify({boundary:'loopback HTTPS fixture',phase:'download-finish',interrupted,receivedClientBytes:received,total:f.bytes.length,completedDuringCapture:ended}))
-      assert.deepEqual(textRequests,['25%',interrupted?'50%':'75%'])
-      await verify()
+      const captured=await captureDownloadFrames(driver.capture,async()=>{
+        try {await advance()} finally {releaseAdvance()}
+      },{milliseconds:1000,observe,verify:async()=>{
+        const expected=interrupted?Math.floor(f.bytes.length/2):Math.floor(f.bytes.length*3/4)
+        await waitReceived(expected)
+        assert.equal(received,expected)
+        heldReceivedBytes=received
+        assert.equal(ended,false,'The installer must not receive a complete body during capture')
+        assert.equal((await services.state()).pendingRequests[0].channel,'download-finish')
+        verification=await verify()
+        assert.equal(verification.advancedBytes,expected)
+        return verification
+      }})
+      assert.ok(captured.frames.length>=3)
       recording=false
-    }},'owned-transfer')
-    assert.deepEqual(textRequests,['25%',interrupted?'50%':'75%',interrupted?'50%':'75%'])
+    }},surface)
+    assert.ok(verification.advancedPercent>verification.initialPercent)
+    assert.ok(verification.finalPercent>=verification.advancedPercent)
+    assert.equal(new Set(driver.commands.map(command=>command.id)).size,driver.commands.length)
+    const queries=driver.commands.filter(command=>command.op==='query')
+    assert.equal(verification.initialPercent,queries[0].observedProgress)
+    assert.ok(queries.some(command=>command.observedProgress===verification.advancedPercent))
+    assert.equal(verification.finalPercent,queries.at(-1).observedProgress)
+    const increased=driver.commands.findIndex(command=>command.op==='query'&&command.observedProgress>verification.initialPercent)
+    assert.ok(increased>0&&driver.commands.slice(increased+1).some(command=>command.op==='capture'))
+    assert.ok(driver.commands.some(command=>command.op==='capture'))
+    t.diagnostic(JSON.stringify({boundary:'real single-command bridge and throttled HTTPS tracker',surface,...verification,heldReceivedBytes,commands:driver.commands.length}))
     await observed
     assert.equal(ended,true)
     if(!interrupted)assert.equal(received,f.bytes.length)
@@ -225,13 +279,16 @@ test('Native recording rejects a replacement request after capture before publis
   const path=new URL(metadata.platforms['darwin-aarch64'].url).pathname
   const abort=new AbortController()
   const firstHeld=once(f.signals,'package-held',{signal:AbortSignal.timeout(5000)})
-  const first=assert.rejects(f.get(path,undefined,abort.signal),error=>error.name==='AbortError')
+  let rendered=0
+  const tracker=createDownloadProgressTracker(100)
+  const first=assert.rejects(f.get(path,count=>{const value=tracker.handle({event:'Progress',data:{chunkLength:count}});if(value!==null)rendered=value},abort.signal,length=>{rendered=tracker.handle({event:'Started',data:{contentLength:length}})}),error=>error.name==='AbortError')
   const [original]=await firstHeld
   const polling=nativeUI({})
   const services={state:async()=>(await f.control()).body,set:async value=>(await f.control(value)).body,events:async()=>f.events}
   let published=false,second
-  const operation=recordHeldDownload({ui:{...polling,text:async()=>{}},services,movie:async(name,advance,verify)=>{
+  const operation=recordHeldDownload({ui:{...polling,query:async()=>({exists:true,label:`${Math.round(rendered)}%`})},services,movie:async(name,advance,verify,observe)=>{
     await advance()
+    await polling.until(observe,value=>value,'throttled progress increased')
     abort.abort()
     await first
     await polling.until(()=>services.state(),state=>state.pendingRequests.length===0,'disconnected download removed')
