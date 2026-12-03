@@ -625,7 +625,14 @@ fixture as its owner.
 Selected screenshots, recordings, redacted event journals and result summaries
 are retained for seven days with the candidate artifacts. Private configurations,
 passwords, CA keys, raw driver/debugger logs and test result bundles are excluded
-from uploads. These disposable fixtures do not qualify production Gatekeeper,
+from uploads. Windows resource failures retain their action, available native
+exception chain and numeric error codes in the result; missing or invalid
+diagnostics are explicit. Only script-owned error messages
+are public; arbitrary native exception text remains in private logs. The
+controller writes an incomplete result before restoration, then writes its final
+result before deleting private staging. A result-write failure preserves staging;
+a pending or failed restoration never qualifies as complete proof.
+These disposable fixtures do not qualify production Gatekeeper,
 notarization, Authenticode or the separate hosted draft-publication lifecycle.
 
 ## Version Numbering

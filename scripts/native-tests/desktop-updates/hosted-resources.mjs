@@ -4,6 +4,7 @@ import {join,resolve} from 'node:path'
 import {randomUUID,X509Certificate} from 'node:crypto'
 import {createHostedMacKeychain} from './mac-keychain.mjs'
 import {hostedCommand,requireHostedDesktop} from './hosted-command.mjs'
+import {windowsResourceAction} from './native-result.mjs'
 
 export async function hostedResources({root,application,certificates,candidates,evidence}) {
   requireHostedDesktop()
@@ -14,7 +15,10 @@ export async function hostedResources({root,application,certificates,candidates,
   const windows={application,authority:certificates.authority,owner:randomUUID(),marker:join(root,'credential-owner'),identities:join(evidence,'package-identities.json'),packages:candidates.map(candidate=>({file:candidate.file,family:candidate.family,version:candidate.version,expected:candidate.provenance.packageVersion})),msis:candidates.filter(candidate=>candidate.family==='msi').map(candidate=>candidate.file)}
   await writeFile(config,JSON.stringify(windows),{flag:'wx',mode:0o600})
   const run=(program,args)=>hostedCommand(program,args,{log:join(root,`resource-${++sequence}-private.log`)})
-  const windowsAction=action=>run('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('scripts/native-tests/desktop-updates/windows-resources.ps1'),'-Configuration',config,'-Action',action])
+  const windowsAction=action=>{
+    const diagnostic=join(root,`resource-${sequence+1}-failure-private.json`)
+    return windowsResourceAction(action,diagnostic,()=>run('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('scripts/native-tests/desktop-updates/windows-resources.ps1'),'-Configuration',config,'-Action',action,'-Diagnostic',diagnostic]))
+  }
   const hasCertificate=()=>execFileSync('/usr/bin/security',['find-certificate','-a','-Z',system],{encoding:'utf8'}).includes(fingerprint)
   const untrust=async()=>{
     if(!trustAttempted)return
