@@ -117,6 +117,7 @@ async function worker(config) {
   native.unref()
   const group = +command('ps', ['-o', 'pgid=', '-p', `${process.pid}`])
   const client = new WebDriver(port, log)
+  const failures = []
   try {
     await until(async () => {
       assert.equal(native.exitCode, null, 'tauri-driver exited during startup')
@@ -154,9 +155,17 @@ async function worker(config) {
       }
       await (await import(config.journey.module)).run(client, config.journey, evidence, appPid, picture)
     }
-  } finally {
-    try { await client.close() } finally { await pending }
+  } catch (error) {
+    failures.push(error)
   }
+  try { await client.close() } catch (error) {
+    failures.push(new Error(`Session cleanup: ${String(error)}`, { cause: error }))
+  }
+  try { await pending } catch (error) {
+    failures.push(new Error(`Protocol log cleanup: ${String(error)}`, { cause: error }))
+  }
+  if (failures.length === 1) throw failures[0]
+  if (failures.length > 1) throw new AggregateError(failures, failures.map(String).join('\n'))
 }
 
 async function main() {
