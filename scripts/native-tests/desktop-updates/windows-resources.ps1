@@ -57,22 +57,22 @@ function Candidate-Products {
   foreach($package in $config.msis) {
     $database=$installer.OpenDatabase([string]$package,0)
     $view=$database.OpenView('SELECT `Value` FROM `Property` WHERE `Property` = ''ProductCode''')
-    $view.Execute();$row=$view.Fetch()
+    $null=$view.Execute();$row=$view.Fetch()
     if ($null -eq $row) { throw [ProofResourceFailure]::new('Candidate product identity is missing') }
-    $code=[string]$row.StringData(1);$view.Close()
+    $code=[string]$row.StringData(1);$null=$view.Close()
     if ($code -cnotmatch '^\{[0-9A-Fa-f-]{36}\}$') { throw [ProofResourceFailure]::new('Invalid candidate product identity') }
     $view=$database.OpenView('SELECT `FileName`, `Component_` FROM `File`')
-    $view.Execute();$components=@()
+    $null=$view.Execute();$components=@()
     while ($null -ne ($row=$view.Fetch())) {
       if (([string]$row.StringData(1) -split '\|')[-1] -ieq 'fluux.exe') { $components+=([string]$row.StringData(2)) }
     }
-    $view.Close()
+    $null=$view.Close()
     if ($components.Count -ne 1) { throw [ProofResourceFailure]::new('Candidate executable component is not unique') }
     $component=$components[0].Replace("'","''")
     $view=$database.OpenView("SELECT ``ComponentId`` FROM ``Component`` WHERE ``Component`` = '$component'")
-    $view.Execute();$row=$view.Fetch()
+    $null=$view.Execute();$row=$view.Fetch()
     if ($null -eq $row) { throw [ProofResourceFailure]::new('Candidate executable component identity is missing') }
-    $guid=[string]$row.StringData(1);$view.Close()
+    $guid=[string]$row.StringData(1);$null=$view.Close()
     @{code=$code;component=$guid}
   }
 }

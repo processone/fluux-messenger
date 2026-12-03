@@ -644,11 +644,13 @@ counts are read only for that diagnostic request after checking fixture ownershi
 A failed snapshot stays a cause of the original deadline, not a successful check.
 The controller atomically writes a non-passing checkpoint before restoration and staging
 deletion, then publishes completion only after deletion succeeds. Before each restoration
-action, `cleanupAction` records its zero-based index: stop the installed app, close the
-driver, close services, restore profiles, restore credentials/trust, remove the owned
-installation, then restore host mappings. A pending checkpoint identifies the action
-in progress; completion removes the index. Interrupted or
-failed writes leave the previous checkpoint intact. An unresolved setup rollback
+action, the controller attempts to persist its zero-based index as `cleanupAction`: stop the
+installed app, close the driver, close services, restore profiles, restore credentials/trust,
+remove the owned installation, then restore host mappings. The field is the last successfully
+persisted restoration attempt marker, not proof of the active action or its restoration.
+Restoration continues after a failed checkpoint write, which can leave the preceding marker
+on disk. The loop removes the index after all restoration attempts. Interrupted or failed
+writes leave the previous checkpoint intact. An unresolved setup rollback
 remains failed even without a returned resource handle and preserves private
 staging; a pending or failed restoration never qualifies as complete proof.
 These disposable fixtures do not qualify production Gatekeeper,
