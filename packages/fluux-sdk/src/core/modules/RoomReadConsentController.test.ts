@@ -277,13 +277,14 @@ describe('RoomReadConsentController', () => {
     const secondSaving = peer.setRoomEnabled(room, !first)
     if (secondPublication) await secondPublication.reading
     else if (first) await secondReply.reading
-    if (first && point !== 'settled') expect(localStorage.getItem(key) ?? '').toMatch(/^p:/)
+    const peerDenial = localStorage.getItem(key)
+    if (first && point !== 'settled') expect(peerDenial ?? '').toMatch(/^p:/)
     firstReply.release(); firstRead?.release()
     const suppressedOn = first && (point === 'readback' || point === 'pending-off')
     expect(await firstSaving).toBe(!suppressedOn)
     if (suppressedOn) {
       expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'on', suppressionSaved: true, error: 'remote' })
-      expect(localStorage.getItem(key) ?? '').toMatch(/^p:/)
+      expect(localStorage.getItem(key)).toBe(peerDenial)
     }
     secondPublication?.release()
     await secondReply.reading
