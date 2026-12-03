@@ -7,6 +7,12 @@ import {nativeUI} from './native-ui.mjs'
 import {setupRollbackFailure,readinessFailure} from './native-result.mjs'
 import {privateProcess,hostedCommand,requireHostedDesktop} from './hosted-command.mjs'
 
+export function driverReadinessFailure(result) {
+  const error=readinessFailure('driver-exit')
+  Object.assign(error,{proofProcess:true,exitCode:result.code,signal:result.signal,spawnFailed:result.spawnFailed===true,errorCode:result.errorCode})
+  return error
+}
+
 export async function hostedRuntime({root,application,evidence,record,rendererPort}) {
   requireHostedDesktop()
   await mkdir(root)
@@ -36,7 +42,7 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
     } else {
       child=await privateProcess('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('scripts/native-tests/desktop-updates/windows-ui.ps1'),'-Configuration',configuration],{log:join(root,'driver-private.log'),env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-address=127.0.0.1 --remote-debugging-port=${rendererPort}`}})
     }
-    await Promise.race([controlled.connected(),child.exited.then(()=>{throw readinessFailure('driver-exit')}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(readinessFailure('driver-timeout')),120_000)})])
+    await Promise.race([controlled.connected(),child.exited.then(result=>{throw driverReadinessFailure(result)}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(readinessFailure('driver-timeout')),120_000)})])
     clearTimeout(timer)
     return {
       captures,bridge:controlled,ui:nativeUI(controlled,{record,timeout:120_000}),

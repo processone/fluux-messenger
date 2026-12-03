@@ -1,6 +1,7 @@
 import {readFile,writeFile,rm,rename} from 'node:fs/promises'
 import {randomUUID} from 'node:crypto'
 import {inspect} from 'node:util'
+import {constants} from 'node:os'
 import {join} from 'node:path'
 
 const readinessReasons={
@@ -49,6 +50,7 @@ export function nativeFailure(error,depth=0) {
   } else if(error.proofProcess) {
     value.message='Owned proof process failed'
     value.exitCode=error.exitCode
+    if(typeof error.signal==='string'&&Object.hasOwn(constants.signals,error.signal))value.signal=error.signal
     value.spawnFailed=error.spawnFailed
     value.inputFailed=error.inputFailed
     if(error.errorCode)value.code=error.errorCode

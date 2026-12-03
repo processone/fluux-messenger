@@ -1,5 +1,17 @@
 import { createServer } from 'node:http'
 
+function diagnosticFacts(command,result) {
+  const facts={}
+  if(command.op==='query') {
+    for(const key of ['exists','enabled','checked'])if(typeof result[key]==='boolean')facts[key]=result[key]
+    if(Number.isSafeInteger(result.count)&&result.count>=0)facts.count=result.count
+  } else if(command.op==='state') {
+    for(const key of ['running','foreground'])if(typeof result[key]==='boolean')facts[key]=result[key]
+    for(const key of ['pid','windowCount','webViewCount','textFieldCount','secureTextFieldCount','buttonCount'])if(Number.isSafeInteger(result[key])&&result[key]>=0)facts[key]=result[key]
+  }
+  return facts
+}
+
 export async function createDriverBridge(token,{ record=()=>{},commandTimeout=60_000,idleTimeout=20_000 }={}) {
   if (typeof token!=='string'||token.length<32) throw new Error('Native driver needs a private control token')
   if(!Number.isFinite(idleTimeout)||idleTimeout<=0||idleTimeout>25_000)throw new Error('Native idle responses must precede the driver request deadline')
@@ -45,7 +57,7 @@ export async function createDriverBridge(token,{ record=()=>{},commandTimeout=60
         try {result=JSON.parse(Buffer.concat(chunks).toString('utf8'))} catch {return reply(res,400,{error:'Invalid result'})}
         if(!result||Array.isArray(result)||typeof result!=='object')return reply(res,400,{error:'Invalid result'})
         if (!pending||!pending.delivered||result.id!==pending.command.id||typeof result.ok!=='boolean') return reply(res,409,{error:'No matching native command'})
-        if(!journal({event:'driver-result',id:result.id,ok:result.ok}))return reply(res,503,{error:'Native journal failed'})
+        if(!journal({event:'driver-result',id:result.id,ok:result.ok,...diagnosticFacts(pending.command,result)}))return reply(res,503,{error:'Native journal failed'})
         const completed=pending;pending=null;clearTimeout(completed.timer)
         reply(res,200,{accepted:true})
         if(result.ok)completed.resolve(result)

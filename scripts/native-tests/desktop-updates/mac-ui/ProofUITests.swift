@@ -79,7 +79,17 @@ final class ProofUITests: XCTestCase {
                           try running(identifier, bundle: bundle) != nil else { throw DriverError.appOutsideFixture }
                 case "state":
                     result["running"] = current != nil
-                    if let current { result["pid"] = Int(current.processIdentifier) }
+                    if let current {
+                        result["pid"] = Int(current.processIdentifier)
+                        if command["diagnostics"] as? Bool == true {
+                            result["foreground"] = current.isActive
+                            result["windowCount"] = app.windows.count
+                            result["webViewCount"] = app.webViews.count
+                            result["textFieldCount"] = app.textFields.count
+                            result["secureTextFieldCount"] = app.secureTextFields.count
+                            result["buttonCount"] = app.buttons.count
+                        }
+                    }
                 case "activate":
                     guard current != nil else { throw DriverError.missingElement }
                     // activate() can launch an absent app, which would conceal a failed updater restart.

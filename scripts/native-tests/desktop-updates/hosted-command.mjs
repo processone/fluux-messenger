@@ -26,7 +26,7 @@ export async function privateProcess(program,args,{input,log,cwd,env=process.env
       const result=await exited;await output.close()
       if(result.code!==0||inputFailed&&input!==undefined) {
         const error=new Error('An owned proof process or private input delivery failed; inspect its private log')
-        Object.assign(error,{proofProcess:true,exitCode:result.code,spawnFailed:result.spawnFailed===true,errorCode:result.errorCode,inputFailed})
+        Object.assign(error,{proofProcess:true,exitCode:result.code,signal:result.signal,spawnFailed:result.spawnFailed===true,errorCode:result.errorCode,inputFailed})
         throw error
       }
       return result
