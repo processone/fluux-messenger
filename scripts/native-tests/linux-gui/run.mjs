@@ -3,12 +3,13 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { access, appendFile, chmod, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebDriver, until } from './webdriver.mjs'
+import { createProtocolLog } from './protocol-log.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const driverVersion = '2.0.5'
@@ -77,11 +78,11 @@ async function ownsListener(group, port) {
 
 async function worker(config) {
   const { profile, evidence, inherited, app, driver, webkit, fail } = config
-  let pending = Promise.resolve()
+  const protocol = createProtocolLog(join(evidence, 'session.jsonl'))
   let screenshotName
   const log = event => {
     if (event.path?.endsWith('/screenshot')) event = { ...event, response: { screenshot: screenshotName } }
-    pending = pending.then(() => appendFile(join(evidence, 'session.jsonl'), `${JSON.stringify(event)}\n`))
+    protocol.write(event)
   }
   const picture = async name => {
     screenshotName = `${name}.png`
@@ -161,7 +162,7 @@ async function worker(config) {
   try { await client.close() } catch (error) {
     failures.push(new Error(`Session cleanup: ${String(error)}`, { cause: error }))
   }
-  try { await pending } catch (error) {
+  try { await protocol.flush() } catch (error) {
     failures.push(new Error(`Protocol log cleanup: ${String(error)}`, { cause: error }))
   }
   if (failures.length === 1) throw failures[0]
