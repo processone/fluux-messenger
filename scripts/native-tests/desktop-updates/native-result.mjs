@@ -3,6 +3,19 @@ import {randomUUID} from 'node:crypto'
 import {inspect} from 'node:util'
 import {join} from 'node:path'
 
+const readinessReasons={
+  'driver-exit':{stage:'driver-readiness',message:'Native UI driver exited before readiness'},
+  'driver-timeout':{stage:'driver-readiness',message:'Native UI driver readiness expired'},
+  'account-readiness':{stage:'account-readiness',message:'Native readiness deadline: account UI'},
+}
+
+export function readinessFailure(reasonCode) {
+  if(!Object.hasOwn(readinessReasons,reasonCode))throw new Error('Invalid native readiness failure')
+  const error=new Error(readinessReasons[reasonCode].message)
+  error.readinessReason=reasonCode
+  return error
+}
+
 export async function windowsResourceAction(action,diagnostic,operation) {
   try {return await operation()}
   catch(cause) {
@@ -43,6 +56,8 @@ export function nativeFailure(error,depth=0) {
     value.message='Native proof operation failed'
     if(Number.isInteger(error.status))value.exitCode=error.status
   }
+  const reason=Object.hasOwn(readinessReasons,error.readinessReason)&&readinessReasons[error.readinessReason]
+  if(reason)Object.assign(value,reason,{reasonCode:error.readinessReason})
   if(error.restorationIncomplete===true)value.restorationIncomplete=true
   if(error instanceof AggregateError)value.errors=error.errors.map(item=>nativeFailure(item,depth+1))
   if(error.cause)value.cause=nativeFailure(error.cause,depth+1)

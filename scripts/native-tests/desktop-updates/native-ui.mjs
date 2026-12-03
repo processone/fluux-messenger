@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
+import {readinessFailure} from './native-result.mjs'
 import {setTimeout as delay} from 'node:timers/promises'
 
 export function nativeUI(bridge,{record=()=>{},timeout=30_000}={}) {
   const command=value=>bridge.issue(value)
   const query=(role,name)=>command({op:'query',role,name})
-  const until=async(read,predicate,description)=>{
+  const until=async(read,predicate,description,reasonCode)=>{
     const deadline=performance.now()+timeout
     for(;;) {
       const observed=await read()
       if(predicate(observed))return observed
-      if(performance.now()>=deadline)throw new Error(`Native readiness deadline: ${description}`)
+      if(performance.now()>=deadline)throw reasonCode?readinessFailure(reasonCode):new Error(`Native readiness deadline: ${description}`)
       // Only observations repeat; a UI action with an uncertain outcome is never issued again.
       await delay(100)
     }
