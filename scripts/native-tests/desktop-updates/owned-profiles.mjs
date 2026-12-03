@@ -2,6 +2,7 @@ import {mkdir,readdir,readFile,writeFile,lstat,rm} from 'node:fs/promises'
 import {join,dirname} from 'node:path'
 import {homedir} from 'node:os'
 import {randomUUID} from 'node:crypto'
+import {setupRollbackFailure} from './native-result.mjs'
 
 const exists=async path=>{try{return await lstat(path)}catch(error){if(error.code==='ENOENT')return null;throw error}}
 
@@ -38,7 +39,9 @@ export async function claimOwnedProfiles({directories,files=[],conflicts=[]}) {
       await writeFile(join(directory,marker),owner,{flag:'wx',mode:0o600})
     }
   } catch(error) {
-    for(const directory of created.reverse())await rm(directory,{recursive:true,force:true})
+    const errors=[]
+    for(const directory of created.reverse())try {await rm(directory,{recursive:true,force:true})}catch(cleanup){errors.push(cleanup)}
+    if(errors.length)throw setupRollbackFailure(error,errors)
     throw error
   }
   let closed=false

@@ -3,6 +3,7 @@ import {join,resolve} from 'node:path'
 import {setTimeout as delay} from 'node:timers/promises'
 import {randomBytes} from 'node:crypto'
 import {privateProcess,requireHostedDesktop} from './hosted-command.mjs'
+import {setupRollbackFailure} from './native-result.mjs'
 
 export async function hostedServices({root,certificates,account,candidates,events}) {
   requireHostedDesktop()
@@ -35,5 +36,8 @@ export async function hostedServices({root,certificates,account,candidates,event
       async events(){const text=await readFile(events,'utf8');return text.trim()?text.trim().split('\n').map(line=>JSON.parse(line)):[]},
       async close(){try{if(!exited){await control('/shutdown',{});await child.wait()}}finally{await child.close()}},
     }
-  } catch(error) {await child.close();throw error}
+  } catch(error) {
+    try {await child.close()}catch(cleanup){throw setupRollbackFailure(error,[cleanup])}
+    throw error
+  }
 }

@@ -4,7 +4,7 @@ import {join,resolve} from 'node:path'
 import {randomUUID,X509Certificate} from 'node:crypto'
 import {createHostedMacKeychain} from './mac-keychain.mjs'
 import {hostedCommand,requireHostedDesktop} from './hosted-command.mjs'
-import {windowsResourceAction} from './native-result.mjs'
+import {windowsResourceAction,setupRollbackFailure} from './native-result.mjs'
 
 export async function hostedResources({root,application,certificates,candidates,evidence}) {
   requireHostedDesktop()
@@ -63,9 +63,9 @@ export async function hostedResources({root,application,certificates,candidates,
       },
     }
   } catch(error) {
-    const errors=[error]
+    const errors=[]
     try{await untrust()}catch(cleanup){errors.push(cleanup)}
     try{keychain?.close()}catch(cleanup){errors.push(cleanup)}
-    throw new AggregateError(errors,'Disposable resource setup failed')
+    throw setupRollbackFailure(error,errors)
   }
 }
