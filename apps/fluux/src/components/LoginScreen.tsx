@@ -14,7 +14,7 @@ import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials
 import { platform } from '@/platform'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
 import { useWindowDrag } from '@/hooks'
-import { isStartupReconnectAllowed } from '@/utils/reconnectIntent'
+import { clearStartupReconnectCancellation, isStartupReconnectAllowed } from '@/utils/reconnectIntent'
 import { isShuttingDown } from '@/utils/appShutdown'
 import { prewarmOpenpgpUnlock } from '@/utils/openpgpPrewarm'
 import { ensureDeepLinkRouter } from '@/utils/deepLinkRouter'
@@ -400,6 +400,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         if (shouldSaveToKeychain && authentication?.method === 'password') void rememberPassword()
       })
       try {
+        // Re-enable fallback without letting the form start a parallel keychain attempt.
+        hasAutoConnected.current = true
+        clearStartupReconnectCancellation()
         await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: rememberMe })
       } catch (error) {
         stopSaving()

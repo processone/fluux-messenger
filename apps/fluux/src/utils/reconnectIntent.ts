@@ -29,7 +29,12 @@ export function markReconnectCancelled(): void {
   if (platform().shell === 'desktop') sessionStorage.setItem(CANCELLED_STARTUP_KEY, '1')
 }
 
-export function markConnectActive(): void {
+/** Explicit submission restores the saved-password fallback before Online. */
+export function clearStartupReconnectCancellation(): void {
   sessionStorage.removeItem(CANCELLED_STARTUP_KEY)
+}
+
+export function markConnectActive(): void {
+  clearStartupReconnectCancellation()
   localStorage.setItem(RECONNECT_INTENT_KEY, 'active')
 }

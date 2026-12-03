@@ -56,8 +56,8 @@ export async function run(client, config, evidence, appPid, picture) {
   const authCount = () => events.filter(event => event.event === 'authenticated').length
   const account = `${username}@${config.domain}`
   const state = () => client.execute(snapshot)
-  async function record(step) {
-    const value = { pid: await appPid(), ...(await state()), authenticated: authCount() }
+  async function record(step, current) {
+    const value = { pid: await appPid(), ...(current ?? await state()), authenticated: authCount() }
     journal('journey.jsonl', { step, ...value })
     return value
   }
@@ -143,7 +143,7 @@ export async function run(client, config, evidence, appPid, picture) {
       assert.equal(current.navigation, 'reload')
       assert.equal(current.previousDocument, null)
       assert.ok(current.account || current.login, 'Fresh document has not mounted the app')
-      return record('after-click-while-server-still-held')
+      return record('after-click-while-server-still-held', current)
     }, 'No post-cancel UI outcome', 15000)
     assert.equal(postClick.pid, before.pid)
     assert.equal(postClick.authenticated, before.authenticated)

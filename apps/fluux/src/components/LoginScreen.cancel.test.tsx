@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { LoginScreen } from './LoginScreen'
 import { setPlatformForTesting } from '@/platform'
-import { markReconnectCancelled } from '@/utils/reconnectIntent'
+import { isStartupReconnectAllowed, markReconnectCancelled } from '@/utils/reconnectIntent'
 
 const connect = vi.fn().mockResolvedValue(undefined)
 vi.mock('@fluux/sdk', async importOriginal => ({
@@ -43,8 +43,11 @@ it('loads remembered credentials after cancellation but connects only on explici
   expect(screen.getByDisplayValue('fixture-password')).toBeTruthy()
   expect(connect).not.toHaveBeenCalled()
 
+  let fallbackEligibleAtConnect: boolean | undefined
+  connect.mockImplementationOnce(async () => { fallbackEligibleAtConnect = isStartupReconnectAllowed() })
   fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
   await waitFor(() => expect(connect).toHaveBeenCalledTimes(1))
+  expect(fallbackEligibleAtConnect).toBe(true)
   expect(connect).toHaveBeenCalledWith(expect.objectContaining({
     jid: 'alex@xmpp.fixture.test', password: 'fixture-password', server: 'tls://127.0.0.1:5223',
   }))
