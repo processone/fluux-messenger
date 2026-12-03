@@ -77,6 +77,25 @@ describe('live connection row', () => {
     expect(screen.getAllByText('Not connected')).toHaveLength(2)
   })
 
+  it('does not claim encryption when native reporting is unavailable', () => {
+    state.connectionSecurity = null
+    render(view())
+    const row = screen.getByRole('button')
+    expect(row).toHaveTextContent('Not available')
+    expect(row).not.toHaveTextContent('Encrypted')
+  })
+
+  // Online XMPP can outlive its upstream socket while loopback closure is pending.
+  it('shows a known upstream close immediately even while XMPP remains online', () => {
+    const { rerender } = render(view())
+    fireEvent.click(screen.getByRole('button', { name: /Connection Level 3/ }))
+    state.connectionSecurity = { status: 'disconnected' }
+    rerender(view())
+    expect(screen.getAllByText('Not connected')).toHaveLength(2)
+    expect(screen.queryByText(/Encrypted/)).toBeNull()
+    expect(screen.queryByText('X25519MLKEM768 (0x11EC)')).toBeNull()
+  })
+
   it('shows absent browser algorithm fields explicitly without inferring a level', () => {
     state.connectionMethod = 'websocket'
     state.connectionSecurity = { status: 'unknown', route: 'websocket', identity: 'browser', version: null, group: null, suite: null, obsolete: [] }

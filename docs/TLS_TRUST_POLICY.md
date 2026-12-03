@@ -3,7 +3,8 @@
 Settings → Profile → Account shows the active connection's security beside its
 transport. Open Connection to see its measured TLS version, cipher suite, named
 key exchange group and server identity verification, where available. The
-Authentication row continues to show the sign-in mechanism.
+Authentication row continues to show the sign-in mechanism. On short screens,
+Tab focuses the details body for keyboard scrolling.
 
 This is reporting only. It adds no minimum selector, stored preference,
 algorithm restriction or routing change. The live level is not a chosen minimum.
@@ -44,6 +45,9 @@ SDK client gets a fresh correlation token on its local WebSocket request. Native
 snapshots and events carry that token and the upstream connection identifier.
 Retired attempts, older sockets and late snapshots cannot restore old reports.
 Disconnect, reconnect and account changes clear the live evidence; none is saved.
+A known upstream close immediately shows Not connected, even while the local
+WebSocket is still closing. Unavailable reporting shows Not available, not an
+assertion that encryption was observed.
 
 Direct WebSocket uses the browser's TLS stack, including within a native app.
 WSS reports encryption with an unknown level and unavailable algorithm fields;

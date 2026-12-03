@@ -42,7 +42,8 @@ export class ConnectionSecurityTracker {
         }
         if (retired) return
         retired = snapshot.phase === 'closed'
-        this.publish(snapshot.phase === 'connected' ? snapshot.report : null)
+        this.publish(snapshot.phase === 'closed' ? { status: 'disconnected' }
+          : snapshot.phase === 'connected' ? snapshot.report : null)
       })
       return url.toString()
     } catch {

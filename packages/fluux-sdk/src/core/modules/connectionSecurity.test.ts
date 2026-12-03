@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ConnectionSecurityTracker } from './connectionSecurity'
-import type { ConnectionSecurity, ProxyAdapter, ProxyTlsSnapshot } from '../types/proxy'
+import type { ProxyAdapter, ProxyTlsSnapshot } from '../types/proxy'
 
 // A verified full handshake reading from the disposable rustls/OpenSSL fixture.
-const measured: ConnectionSecurity = {
+const measured: NonNullable<ProxyTlsSnapshot['report']> = {
   status: 'level3', route: 'direct-tls', identity: 'verified',
   version: { id: 0x0304, name: 'TLSv1_3' },
   group: { id: 0x11ec, name: 'X25519MLKEM768' },
@@ -68,10 +68,11 @@ describe('approved live connection reporting contract', () => {
     h.send(0, 40, 'closed')
     expect(h.publish).toHaveBeenLastCalledWith(measured)
     h.send(0, 41, 'closed')
+    expect(h.publish).toHaveBeenLastCalledWith({ status: 'disconnected' })
     h.send(0, 41, 'connected')
-    expect(h.publish).toHaveBeenLastCalledWith(null)
+    expect(h.publish).toHaveBeenLastCalledWith({ status: 'disconnected' })
     h.observers[0].notify({ attempt: 'a-different-attempt', connectionId: 42, phase: 'connected', report: measured })
-    expect(h.publish).toHaveBeenLastCalledWith(null)
+    expect(h.publish).toHaveBeenLastCalledWith({ status: 'disconnected' })
     h.tracker.clear()
   })
 

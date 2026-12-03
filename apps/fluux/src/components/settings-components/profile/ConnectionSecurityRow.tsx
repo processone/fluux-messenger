@@ -9,8 +9,8 @@ export function ConnectionSecurityRow() {
   const { t } = useTranslation()
   const { status, isConnected, connectionMethod, connectionSecurity } = useConnection()
   const [detailsOpen, setDetailsOpen] = useState(false)
-  const live = isConnected ? connectionSecurity : null
-  const state = isConnected ? live?.status ?? 'unknown'
+  const live = isConnected && connectionSecurity?.status !== 'disconnected' ? connectionSecurity : null
+  const state = isConnected ? connectionSecurity?.status ?? 'unavailable'
     : status === 'connecting' || status === 'reconnecting' ? 'checking' : 'disconnected'
   const label = t(`profile.tls.${state}`)
   const unavailable = t('profile.tls.unavailable')
@@ -35,7 +35,7 @@ export function ConnectionSecurityRow() {
       </SettingsRow>
       {detailsOpen && (
         <ModalShell title={t('profile.tls.details')} dialogLabel={t('profile.tls.details')} onClose={() => setDetailsOpen(false)} width="max-w-lg" panelClassName="max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden" initialFocus="panel">
-          <div className="min-h-0 px-4 py-4 space-y-4 overflow-y-auto">
+          <div role="region" aria-label={t('profile.tls.details')} tabIndex={0} className="min-h-0 px-4 py-4 space-y-4 overflow-y-auto">
             <p className="text-sm font-medium text-fluux-text" role="status">{label}</p>
             <dl className="space-y-3 text-sm">
               {facts.map(([name, value]) => (

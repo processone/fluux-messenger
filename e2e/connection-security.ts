@@ -53,7 +53,11 @@ for (const [width, height] of [[1280, 800], [390, 800], [800, 320]]) {
       return { values, withinViewport: bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight, fits: element.scrollWidth <= element.clientWidth }
     })
     expect(fit).toEqual({ values: [true, true, true, true, true], withinViewport: true, fits: true })
-    await dialog.getByText(/The live connection level is separate/).scrollIntoViewIfNeeded()
+    const scroller = dialog.getByRole('region', { name: 'Connection security', exact: true })
+    await page.keyboard.press('Tab')
+    await expect(scroller).toBeFocused()
+    await page.keyboard.press('End')
+    if (height === 320) await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
     await expect(dialog.getByText(/The live connection level is separate/)).toBeInViewport()
     await expect(dialog.getByRole('heading', { name: 'Connection security' })).toBeInViewport()
     await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport()

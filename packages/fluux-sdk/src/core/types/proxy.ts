@@ -74,7 +74,8 @@ export interface TlsAlgorithm {
   name: string
 }
 
-export interface ConnectionSecurity {
+/** A known upstream close carries no TLS facts; null reporting instead means unavailable. */
+export type ConnectionSecurity = { status: 'disconnected' } | {
   status: 'level0' | 'level1' | 'level2' | 'level3' | 'unknown' | 'outside-defined-levels' | 'plaintext' | 'identity-unverified'
   route: 'websocket' | 'direct-tls' | 'starttls'
   identity: 'verified' | 'bypassed' | 'unknown' | 'browser'
@@ -88,5 +89,5 @@ export interface ProxyTlsSnapshot {
   attempt: string
   connectionId: number
   phase: 'checking' | 'connected' | 'closed'
-  report: ConnectionSecurity | null
+  report: Exclude<ConnectionSecurity, { status: 'disconnected' }> | null
 }
