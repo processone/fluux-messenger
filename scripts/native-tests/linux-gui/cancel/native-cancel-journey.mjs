@@ -178,16 +178,28 @@ export async function run(client, config, evidence, appPid, picture) {
     assert.equal(final.savedRecordKeyExists, true)
     assert.equal(saw('authenticated', 3), false)
 
-    await fill('#jid', account)
     await fill('#password', 'fixture-password')
-    if (!await client.execute('return !!document.querySelector("#server")')) {
-      const { 'element-6066-11e4-a52e-4f735466cecf': advanced } = await client.command('POST', `/session/${client.id}/element`, {
-        using: 'xpath', value: '//button[normalize-space(.)="Advanced mode"]',
-      })
-      await clickID(advanced)
+    try {
+      await until(async () => {
+        const form = await client.execute(`
+          return {
+            jid: document.querySelector('#jid')?.value,
+            server: document.querySelector('#server')?.value,
+            passwordMatches: document.querySelector('#password')?.value === arguments[0],
+            submitEnabled: document.querySelector('button[type="submit"]')?.disabled === false,
+          }
+        `, ['fixture-password'])
+        journal('manual-form.jsonl', form)
+        assert.deepEqual(form, {
+          jid: account, server: `tls://127.0.0.1:${port}`,
+          passwordMatches: true, submitEnabled: true,
+        })
+      }, 'Retained login form was not ready for explicit submission')
+    } finally {
+      await picture('manual-form-input')
     }
-    await fill('#server', `tls://127.0.0.1:${port}`)
     await click('button[type="submit"]')
+    await record('manual-submit-click-completed')
     await ready(4)
     const manual = await record('manual-sign-in-after-cancel')
     assert.equal(manual.intent, 'active')
