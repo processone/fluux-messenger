@@ -195,9 +195,16 @@ export async function run(client, config, evidence, appPid, picture) {
           passwordMatches: true, submitEnabled: true,
         })
       }, 'Retained login form was not ready for explicit submission')
-    } finally {
-      await picture('manual-form-input')
+    } catch (readinessError) {
+      try {
+        await picture('manual-form-input')
+      } catch (screenshotError) {
+        throw new AggregateError([readinessError, screenshotError],
+          `Manual readiness: ${String(readinessError)}\nDiagnostic screenshot: ${String(screenshotError)}`)
+      }
+      throw readinessError
     }
+    await picture('manual-form-input')
     await click('button[type="submit"]')
     await record('manual-submit-click-completed')
     await ready(4)
