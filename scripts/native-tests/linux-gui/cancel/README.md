@@ -2,8 +2,10 @@
 
 This opt-in journey protects the desktop Cancel behavior: cancellation must
 survive the login screen's webview reload without another authentication, without
-clearing the saved account/session or marking the user logged out. Ordinary
-retry before cancellation and explicit sign-in followed by retry are controls.
+clearing the saved account/session or marking the user logged out. Cancellation
+blocks automatic startup only in the current desktop webview session; other tabs,
+a fresh launch and recovery of an explicit sign-in keep their ordinary behavior.
+Ordinary retry before cancellation and explicit sign-in followed by retry are controls.
 
 It runs the actual Linux Dev app with production TLS through the existing GUI
 harness. A disposable OpenSSL XMPP fixture uses the wire exchange from the
@@ -32,20 +34,18 @@ bash scripts/native-tests/linux-gui/cancel/run-native-cancel.sh \
 Coordinate build and journey resources with other work. Evidence must be outside
 the checkout. Missing tools and failed assertions fail, never skip.
 
-`prepare-native-cancel.py` derives a disposable launcher from the existing smoke
-supervisor, retaining its provenance checks, deadlines and process/profile
-cleanup. It adds the custom journey, private CA environment and a short abstract
-D-Bus address (long temporary paths exceed Unix socket address limits). Each
-substitution must match exactly once; a changed supervisor fails preparation
-rather than silently dropping isolation or cleanup. This keeps the original
-reproduction independent of production app automation hooks.
+The smoke supervisor's opt-in `--journey` configuration adds the custom journey
+and private CA environment while retaining its provenance checks, deadlines and
+process/profile cleanup. A short abstract D-Bus address avoids Unix socket address
+limits with long temporary paths. No production app automation hook is added.
 
 ## Evidence and boundaries
 
 `journey.jsonl` pairs native process identity and document origin with visible
 login/account state and saved-session presence. `server.jsonl` records actual
 socket authentication and presence, not just connection attempts. `result.json`
-contains the asserted Cancel outcome; `recovery.json` is written only after
+contains the asserted Cancel outcome and the pre-release snapshot proving that
+reload completed before the server released its held handshake; `recovery.json` is written only after
 manual sign-in and the subsequent retry succeed. Screenshots show the held
 retry, the Cancel result and manual recovery. `identity.json` pins the binary and
 runtime, and `cleanup.json` reports profile/process removal.

@@ -42,7 +42,6 @@ static void drop_connection(int signal_number) {
 }
 static void session(SSL *ssl, const char *domain) {
   char buffer[65536]; size_t used = 0; int authenticated = 0;
-  char user[16] = "alex";
   for (;;) {
     int got = SSL_read(ssl, buffer+used, sizeof(buffer)-used-1);
     if (got <= 0) return;
@@ -76,20 +75,28 @@ static void session(SSL *ssl, const char *domain) {
         output(ssl,header);
         output(ssl, authenticated ? "<stream:features><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'/></stream:features>" : "<stream:features><mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>PLAIN</mechanism></mechanisms></stream:features>");
       } else if (!strncmp(buffer,"<auth ",6)) {
-        unsigned char decoded[1024]={0};
-        const char *body=strchr(buffer,'>')+1; const char *tail=strstr(body,"</auth>");
-        int length = tail ? EVP_DecodeBlock(decoded,(const unsigned char *)body,(int)(tail-body)) : -1;
-        const unsigned char *name = decoded;
-        if (length>0 && decoded[0]==0) name=decoded+1;
-        if (length>0 && (!strcmp((const char *)name,"alex") || !strcmp((const char *)name,"second")) && !strcmp((const char *)name+strlen((const char *)name)+1,"fixture-password")) {
-          strcpy(user,!strcmp((const char *)name,"alex") ? "alex" : "second"); authenticated=1;
+        unsigned char decoded[64];
+        const unsigned char expected[] = "\0alex\0fixture-password";
+        const char *body = strchr(buffer, '>') + 1;
+        const char *tail = strstr(body, "</auth>");
+        size_t encoded = tail ? (size_t)(tail - body) : 0;
+        int length = -1;
+        if (encoded > 0 && encoded % 4 == 0 && encoded / 4 * 3 <= sizeof(decoded)) {
+          length = EVP_DecodeBlock(decoded, (const unsigned char *)body, (int)encoded);
+          if (length >= 0) {
+            if (body[encoded - 1] == '=') length--;
+            if (body[encoded - 2] == '=') length--;
+          }
+        }
+        if (length == sizeof(expected) - 1 && !memcmp(decoded, expected, sizeof(expected) - 1)) {
+          authenticated = 1;
           output(ssl,"<success xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>");
-          printf("{\"event\":\"authenticated\",\"fixtureUser\":\"%s\"}\n",user); fflush(stdout);
+          puts("{\"event\":\"authenticated\",\"fixtureUser\":\"alex\"}"); fflush(stdout);
         } else { output(ssl,"<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><not-authorized/></failure>"); }
       } else if (!strncmp(buffer,"<iq ",4)) {
         char id[128],type[16],reply[4096]; attribute(buffer,"id",id,sizeof(id)); attribute(buffer,"type",type,sizeof(type));
         if (!strcmp(type,"get") || !strcmp(type,"set")) {
-          if (strstr(buffer,"urn:ietf:params:xml:ns:xmpp-bind")) snprintf(reply,sizeof(reply),"<iq xmlns='jabber:client' id='%s' type='result'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>%s@%s/native-check</jid></bind></iq>",id,user,domain);
+          if (strstr(buffer,"urn:ietf:params:xml:ns:xmpp-bind")) snprintf(reply,sizeof(reply),"<iq xmlns='jabber:client' id='%s' type='result'><bind xmlns='urn:ietf:params:xml:ns:xmpp-bind'><jid>alex@%s/native-check</jid></bind></iq>",id,domain);
           else if (strstr(buffer,"http://jabber.org/protocol/disco#info")) snprintf(reply,sizeof(reply),"<iq xmlns='jabber:client' from='%s' id='%s' type='result'><query xmlns='http://jabber.org/protocol/disco#info'><identity category='server' type='im' name='TLS reporting fixture'/><feature var='jabber:iq:roster'/></query></iq>",domain,id);
           else if (strstr(buffer,"jabber:iq:roster")) snprintf(reply,sizeof(reply),"<iq xmlns='jabber:client' id='%s' type='result'><query xmlns='jabber:iq:roster'/></iq>",id);
           else snprintf(reply,sizeof(reply),"<iq xmlns='jabber:client' id='%s' type='result'/>",id);
@@ -102,15 +109,14 @@ static void session(SSL *ssl, const char *domain) {
   }
 }
 int main(int argc,char **argv) {
-  if (argc!=8) { fprintf(stderr,"certificate key version group mode port domain\n"); return 2; }
+  if (argc!=4) { fprintf(stderr,"certificate key domain\n"); return 2; }
   signal(SIGPIPE,SIG_IGN);
   signal(SIGUSR1,drop_connection);
   signal(SIGUSR2,toggle_handshake);
   SSL_CTX *ctx=SSL_CTX_new(TLS_server_method());
-  int version=!strcmp(argv[3],"1.2") ? TLS1_2_VERSION : TLS1_3_VERSION;
-  if (!ctx || SSL_CTX_set_min_proto_version(ctx,version)!=1 || SSL_CTX_set_max_proto_version(ctx,version)!=1 || SSL_CTX_set1_groups_list(ctx,argv[4])!=1 || SSL_CTX_use_certificate_file(ctx,argv[1],SSL_FILETYPE_PEM)!=1 || SSL_CTX_use_PrivateKey_file(ctx,argv[2],SSL_FILETYPE_PEM)!=1) { ERR_print_errors_fp(stderr); return 2; }
+  if (!ctx || SSL_CTX_set_min_proto_version(ctx,TLS1_3_VERSION)!=1 || SSL_CTX_set_max_proto_version(ctx,TLS1_3_VERSION)!=1 || SSL_CTX_set1_groups_list(ctx,"X25519MLKEM768")!=1 || SSL_CTX_use_certificate_file(ctx,argv[1],SSL_FILETYPE_PEM)!=1 || SSL_CTX_use_PrivateKey_file(ctx,argv[2],SSL_FILETYPE_PEM)!=1) { ERR_print_errors_fp(stderr); return 2; }
   int listener=socket(AF_INET,SOCK_STREAM,0); int yes=1; setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof(yes));
-  struct sockaddr_in addr={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),.sin_port=htons(atoi(argv[6]))};
+  struct sockaddr_in addr={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),.sin_port=0};
   if (bind(listener,(struct sockaddr *)&addr,sizeof(addr)) || listen(listener,8)) { perror("listen"); return 2; }
   socklen_t len=sizeof(addr); getsockname(listener,(struct sockaddr *)&addr,&len);
   printf("{\"event\":\"listening\",\"port\":%d}\n",ntohs(addr.sin_port)); fflush(stdout);
@@ -121,23 +127,18 @@ int main(int argc,char **argv) {
     unsigned int connection=++accepted_count;
     printf("{\"event\":\"accepted\",\"connection\":%u}\n",connection);
     if (hold_handshake) printf("{\"event\":\"handshake-held\",\"connection\":%u}\n",connection);
-    while (hold_handshake) pause();
+    sigset_t release, previous;
+    sigemptyset(&release); sigaddset(&release, SIGUSR2);
+    sigprocmask(SIG_BLOCK, &release, &previous);
+    // Atomically unmask and sleep so a release between the check and wait cannot be lost.
+    while (hold_handshake) sigsuspend(&previous);
+    sigprocmask(SIG_SETMASK, &previous, NULL);
     struct timeval timeout={.tv_sec=15}; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
-    if (!strcmp(argv[5],"starttls")) {
-      char prelude[16384]={0}; size_t used=0;
-      while (!strstr(prelude,">")) { int n=recv(fd,prelude+used,sizeof(prelude)-used-1,0); if (n<=0) break; used+=n; }
-      char features[1024];
-      snprintf(features,sizeof(features),"<stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' from='%s' id='starttls-fixture' version='1.0'><stream:features><starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'><required/></starttls></stream:features>",argv[7]);
-      send(fd,features,strlen(features),0);
-      memset(prelude,0,sizeof(prelude)); used=0;
-      while (!strstr(prelude,"/>")) { int n=recv(fd,prelude+used,sizeof(prelude)-used-1,0); if (n<=0) break; used+=n; }
-      const char *proceed="<proceed xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>"; send(fd,proceed,strlen(proceed),0);
-    }
     SSL *ssl=SSL_new(ctx); SSL_set_fd(ssl,fd);
     if (SSL_accept(ssl)==1) {
       printf("{\"event\":\"negotiated\",\"version\":\"%s\",\"versionId\":%d,\"group\":\"%s\",\"suite\":\"%s\",\"suiteId\":%u}\n",SSL_get_version(ssl),SSL_version(ssl),SSL_get0_group_name(ssl),SSL_get_cipher_name(ssl),SSL_CIPHER_get_protocol_id(SSL_get_current_cipher(ssl))); fflush(stdout);
       timeout.tv_sec=0; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout));
-      session(ssl,argv[7]);
+      session(ssl,argv[3]);
     } else ERR_print_errors_fp(stderr);
     SSL_free(ssl); active_fd=-1; close(fd);
     printf("{\"event\":\"connection-ended\",\"connection\":%u}\n",connection); puts("{\"event\":\"closed\"}"); fflush(stdout);

@@ -14,7 +14,7 @@ import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials
 import { platform } from '@/platform'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
 import { useWindowDrag } from '@/hooks'
-import { getReconnectIntent } from '@/utils/reconnectIntent'
+import { isStartupReconnectAllowed } from '@/utils/reconnectIntent'
 import { isShuttingDown } from '@/utils/appShutdown'
 import { prewarmOpenpgpUnlock } from '@/utils/openpgpPrewarm'
 import { ensureDeepLinkRouter } from '@/utils/deepLinkRouter'
@@ -284,8 +284,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       return
     }
     // Cancellation keeps credentials, and logout cleanup can leave them behind.
-    // Neither permits a new automatic sign-in after the desktop reload.
-    if (getReconnectIntent() !== 'active') return
+    // Neither permits automatic startup, but explicit submission remains eligible.
+    if (!isStartupReconnectAllowed()) return
     // Quitting is not logging out, so the intent above is still 'active' — but
     // a connection opened now is killed by the exit seconds later, leaving a
     // ghost session on the server until it times out. `hasAutoConnected` cannot

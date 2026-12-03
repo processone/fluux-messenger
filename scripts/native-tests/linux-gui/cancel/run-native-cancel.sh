@@ -21,7 +21,6 @@ openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -noenc -subj "
 printf 'subjectAltName=DNS:%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=serverAuth\n' "$domain" >"$scratch/server.ext"
 openssl x509 -req -in "$scratch/server.csr" -CA "$scratch/ca.pem" -CAkey "$scratch/ca.key" -CAcreateserial -days 2 -extfile "$scratch/server.ext" -out "$scratch/server.pem" >>"$scratch/cert-build.log" 2>&1
 openssl verify -verify_hostname "$domain" -CAfile "$scratch/ca.pem" "$scratch/server.pem"
-python3 "$here/prepare-native-cancel.py" "$repo" "$scratch/launcher.mjs"
 python3 - "$here" "$repo" "$scratch" "$domain" <<'PY'
 import json, sys
 from pathlib import Path
@@ -38,5 +37,5 @@ unshare --map-user="$(id -u)" --map-group="$(id -g)" --keep-caps --net bash -ec 
   ip link set lo up
   ip -brief addr show
   [[ $(ip -o link show | wc -l) -eq 1 ]]
-  exec node "$1/launcher.mjs" --journey "$1/journey.json" --evidence "$2"
-' bash "$scratch" "$result"
+  exec node "$3/scripts/native-tests/linux-gui/run.mjs" --journey "$1/journey.json" --evidence "$2"
+' bash "$scratch" "$result" "$repo"

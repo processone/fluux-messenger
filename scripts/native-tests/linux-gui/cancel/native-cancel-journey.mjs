@@ -22,18 +22,19 @@ return {
   savedRecordKeyExists: sessionStorage.getItem('xmpp-active-session-jid') !== null &&
     Object.keys(sessionStorage).includes('xmpp-session:' + sessionStorage.getItem('xmpp-active-session-jid')),
   intent: localStorage.getItem('fluux:reconnect-intent'),
+  cancelledStartup: sessionStorage.getItem('fluux:startup-reconnect-cancelled'),
   remember: localStorage.getItem('xmpp-remember-me'),
   wasOnline: sessionStorage.getItem('__wry_was_online'),
 }`
 
-export async function run(client, config, evidence, appPid) {
+export async function run(client, config, evidence, appPid, picture) {
   const { until } = await import(config.webdriver)
   const events = []
   let connection = null
   const elapsedStart = performance.now()
   const elapsed = () => Math.round(performance.now() - elapsedStart)
   const journal = (file, event) => appendFileSync(join(evidence, file), `${JSON.stringify({ elapsedMs: elapsed(), ...event })}\n`)
-  const service = spawn('stdbuf', ['-oL', config.fixture, config.cert, config.key, '1.3', 'X25519MLKEM768', 'tls', '0', config.domain], { stdio: ['ignore', 'pipe', 'pipe'] })
+  const service = spawn('stdbuf', ['-oL', config.fixture, config.cert, config.key, config.domain], { stdio: ['ignore', 'pipe', 'pipe'] })
   const serviceExit = once(service, 'exit')
   let buffer = ''
   service.stdout.setEncoding('utf8').on('data', data => {
@@ -59,10 +60,6 @@ export async function run(client, config, evidence, appPid) {
     const value = { pid: await appPid(), ...(await state()), authenticated: authCount() }
     journal('journey.jsonl', { step, ...value })
     return value
-  }
-  async function picture(name) {
-    const image = await client.command('GET', `/session/${client.id}/screenshot`)
-    await writeFile(join(evidence, `${name}.png`), Buffer.from(image, 'base64'))
   }
   async function clickID(id) { return client.command('POST', `/session/${client.id}/element/${id}/click`, {}) }
   async function click(selector) { return clickID(await client.element(selector)) }
@@ -142,8 +139,10 @@ export async function run(client, config, evidence, appPid) {
     const postClick = await until(async () => {
       const current = await state()
       assert.equal(current.hasNativeIpc, true)
-      assert.ok(current.origin !== before.origin || current.login, 'Neither a new document nor the login form appeared')
-      if (current.origin !== before.origin) assert.ok(current.account || current.login, 'Fresh document has not mounted the app')
+      assert.notEqual(current.origin, before.origin, 'Desktop reload has not happened')
+      assert.equal(current.navigation, 'reload')
+      assert.equal(current.previousDocument, null)
+      assert.ok(current.account || current.login, 'Fresh document has not mounted the app')
       return record('after-click-while-server-still-held')
     }, 'No post-cancel UI outcome', 15000)
     assert.equal(postClick.pid, before.pid)
@@ -173,7 +172,8 @@ export async function run(client, config, evidence, appPid) {
     assert.equal(final.navigation, 'reload')
     assert.equal(final.previousDocument, null)
     assert.equal(final.pid, before.pid)
-    assert.equal(final.intent, 'cancelled')
+    assert.equal(final.intent, 'active')
+    assert.equal(final.cancelledStartup, '1')
     assert.equal(final.savedAccount, before.savedAccount)
     assert.equal(final.savedRecordKeyExists, true)
     assert.equal(saw('authenticated', 3), false)

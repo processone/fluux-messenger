@@ -183,7 +183,8 @@ export function parseKeepalivePayload(raw: unknown): KeepalivePayload {
  *     (closed lid with no external screen, idle screen-off, DarkWake); we hold
  *     reconnect attempts to avoid PowerNap/DarkWake battery churn.
  *  2. `intent !== 'active'` -> false. The user deliberately logged out; never
- *     log them back in on a tick that lands during a logout race.
+ *     log them back in on a tick that lands during a logout race. Desktop
+ *     cancellation gates startup only, not recovery of an explicit connection.
  *
  * A missing/undefined `displayActive` (legacy binary emitting the `()`
  * payload) fails open to "display active" — losing the field must never
@@ -767,8 +768,8 @@ export function usePlatformState() {
         const active = payload.displayActive !== false
         displayActiveRef.current = active
         setDisplayActive(active)
-        // Intent gate (defense-in-depth, change #5) + display gate (contract
-        // rule 1): never even nudge when logged-out or while display asleep.
+        // Logout blocks ticks even if credentials survived cleanup. Cancellation
+        // only blocks startup, so a later explicit sign-in can recover here.
         if (!shouldRunKeepaliveReconnect(payload, getReconnectIntent())) return
         // A sleep-gap tick is a wake signal: honor the post-reload cooldown
         // and the cross-source debounce. A steady-state ~30s tick skips that

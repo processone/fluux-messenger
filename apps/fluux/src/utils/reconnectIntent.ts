@@ -1,19 +1,22 @@
+import { platform } from '@/platform'
+
 /**
- * Persist explicit intent before disconnect can mount login or reload the webview.
- * Credentials alone cannot distinguish an interrupted connection from a deliberate
- * stop. Cancellation keeps those credentials; logout owns their cleanup separately.
- *
- * Missing intent remains active for existing installations. The stored stop must
- * survive clearSession/clearLocalData: removing it would re-enable auto-connect.
- * Reaching online re-arms reconnect after an explicit sign-in.
+ * Logout must survive process restarts and credential-cleanup races. Cancellation
+ * only stops automatic startup in this desktop webview, including its reload;
+ * it must not suppress other tabs, a fresh launch, or an explicitly started retry.
  */
-export type ReconnectIntent = 'active' | 'logged-out' | 'cancelled'
+export type ReconnectIntent = 'active' | 'logged-out'
 
 export const RECONNECT_INTENT_KEY = 'fluux:reconnect-intent'
+const CANCELLED_STARTUP_KEY = 'fluux:startup-reconnect-cancelled'
 
 export function getReconnectIntent(): ReconnectIntent {
-  const intent = localStorage.getItem(RECONNECT_INTENT_KEY)
-  return intent === 'logged-out' || intent === 'cancelled' ? intent : 'active'
+  return localStorage.getItem(RECONNECT_INTENT_KEY) === 'logged-out' ? 'logged-out' : 'active'
+}
+
+export function isStartupReconnectAllowed(): boolean {
+  return getReconnectIntent() === 'active' &&
+    !(platform().shell === 'desktop' && sessionStorage.getItem(CANCELLED_STARTUP_KEY) === '1')
 }
 
 /** Must precede logout's asynchronous cleanup and any resulting reload. */
@@ -23,9 +26,10 @@ export function markLoggedOut(): void {
 
 /** Must precede cancelReconnect: its disconnected transition can reload login. */
 export function markReconnectCancelled(): void {
-  localStorage.setItem(RECONNECT_INTENT_KEY, 'cancelled')
+  if (platform().shell === 'desktop') sessionStorage.setItem(CANCELLED_STARTUP_KEY, '1')
 }
 
 export function markConnectActive(): void {
+  sessionStorage.removeItem(CANCELLED_STARTUP_KEY)
   localStorage.setItem(RECONNECT_INTENT_KEY, 'active')
 }
