@@ -588,7 +588,14 @@ MSI and NSIS packages. Each native format runs three consecutive rounds without
 retries. Candidate-build success alone is never a journey pass.
 The workflow publishes no release or feed and uses no production signing inputs.
 Obtain separate consent before dispatching it. Each of the three jobs has a
-90-minute timeout.
+90-minute cancellation trigger, not an all-in elapsed-time bound. The always-run
+proof and candidate uploads and job finalization can continue after cancellation.
+Any future reviewed runner limit must account for setup, builds, native journeys,
+restoration, artifact uploads and job finalization across all three jobs. Do not
+use the sum of job timeouts as a guaranteed combined runner-use cap, or dispatch
+until the reviewed execution and finalization allowance fits the approved limit.
+Provider job elapsed time and reported billable usage are separate observations;
+a zero billable-duration response does not establish that the run was free.
 
 The hosted-only lifecycle claims previously absent application profiles and
 Windows credential namespaces. Mac launches use a private persistent default
