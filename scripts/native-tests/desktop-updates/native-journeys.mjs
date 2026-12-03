@@ -26,7 +26,7 @@ export function nativeJourneys(context) {
       await ui.until(()=>ui.query('button',accountLabel),value=>value.exists&&value.enabled,'remembered connected account without re-entering credentials')
       return
     }
-    const initial=await ui.until(async()=>({healthy:await ui.query('button',accountLabel),login:await ui.query('field',labels.login.jidLabel)}),value=>value.healthy.exists||value.login.exists,'account UI')
+    const initial=await ui.until(async()=>({healthy:await ui.query('button',accountLabel),login:await ui.query('field',labels.login.jidLabel)}),value=>value.healthy.exists||value.login.exists,'account UI','account-readiness')
     if(!initial.healthy.exists) {
       await ui.fill('field',labels.login.jidLabel,account.jid)
       if(!(await ui.query('field',labels.login.serverLabel)).exists)await ui.click('button',labels.login.advancedMode)

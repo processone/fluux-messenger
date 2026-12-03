@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {createDriverBridge} from './driver-bridge.mjs'
 import {nativeUI} from './native-ui.mjs'
-import {setupRollbackFailure} from './native-result.mjs'
+import {setupRollbackFailure,readinessFailure} from './native-result.mjs'
 import {privateProcess,hostedCommand,requireHostedDesktop} from './hosted-command.mjs'
 
 export async function hostedRuntime({root,application,evidence,record,rendererPort}) {
@@ -36,7 +36,7 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
     } else {
       child=await privateProcess('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('scripts/native-tests/desktop-updates/windows-ui.ps1'),'-Configuration',configuration],{log:join(root,'driver-private.log'),env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-address=127.0.0.1 --remote-debugging-port=${rendererPort}`}})
     }
-    await Promise.race([controlled.connected(),child.exited.then(()=>{throw new Error('Native UI driver exited before readiness')}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('Native UI driver readiness expired')),120_000)})])
+    await Promise.race([controlled.connected(),child.exited.then(()=>{throw readinessFailure('driver-exit')}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(readinessFailure('driver-timeout')),120_000)})])
     clearTimeout(timer)
     return {
       captures,bridge:controlled,ui:nativeUI(controlled,{record,timeout:120_000}),

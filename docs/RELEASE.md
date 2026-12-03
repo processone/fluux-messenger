@@ -630,6 +630,8 @@ exception chain and numeric error codes in the result; missing or invalid
 diagnostics are explicit. Only script-owned error messages
 are public; arbitrary native exception text remains in private logs. The
 controller uses one safe failure projection for its result, reason and journal.
+Fixed reason codes distinguish driver exit, driver timeout and account readiness
+even after successful cleanup removes the private log.
 It atomically writes a non-passing checkpoint before restoration and staging
 deletion, then publishes completion only after deletion succeeds. Interrupted or
 failed writes leave the previous checkpoint intact. An unresolved setup rollback

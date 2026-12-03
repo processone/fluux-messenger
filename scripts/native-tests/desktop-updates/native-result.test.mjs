@@ -6,7 +6,8 @@ import {join} from 'node:path'
 import {randomBytes} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
 import {privateProcess} from './hosted-command.mjs'
-import {windowsResourceAction,nativeFailure,writeNativeResult,setupRollbackFailure,runNativeProof} from './native-result.mjs'
+import {nativeUI} from './native-ui.mjs'
+import {windowsResourceAction,nativeFailure,writeNativeResult,setupRollbackFailure,runNativeProof,readinessFailure} from './native-result.mjs'
 
 async function fixture(t) {
   const base=await mkdtemp(join(tmpdir(),'fluux-native-result-'))
@@ -250,4 +251,37 @@ test('The controller cannot publish completion when a caller throws empty comman
   assert.equal(complete,false)
   const selected=JSON.parse(await readFile(join(f.evidence,'native-results.json'),'utf8'))
   assert.equal(selected.result,'incomplete')
+})
+
+test('Fixed readiness stage and reason codes remain distinct after cleanup without publishing private text',async t=>{
+  const codes=['driver-exit','driver-timeout','account-readiness'],reasons=[]
+  for(const reasonCode of codes) {
+    const f=await fixture(t),{error,privateValue}=privateCommandFailure(),outcome=initialOutcome()
+    let failure
+    if(reasonCode==='account-readiness') {
+      try {await nativeUI({}, {timeout:0}).until(async()=>false,Boolean,'account UI','account-readiness')}
+      catch(observed) {failure=observed}
+    } else failure=readinessFailure(reasonCode)
+    assert.ok(failure)
+    failure.message=error.message
+    failure.cause=error
+    const journal=join(f.evidence,'native-events.jsonl')
+    const complete=await runNativeProof({...f,outcome,record:event=>writeFile(journal,JSON.stringify(event)+'\n'),work:async()=>{throw failure},cleanup:[]})
+    assert.equal(complete,false)
+    const selected=await readFile(join(f.evidence,'native-results.json'),'utf8'),events=await readFile(journal,'utf8')
+    const saved=JSON.parse(selected),event=JSON.parse(events)
+    assert.equal(saved.result,'incomplete')
+    assert.equal(saved.cleanup,'complete')
+    assert.equal(saved.failure.reasonCode,reasonCode)
+    assert.equal(saved.failure.stage,reasonCode==='account-readiness'?'account-readiness':'driver-readiness')
+    assert.deepEqual(event.failure,saved.failure)
+    assert.equal(event.reason,saved.reason)
+    assert.equal(saved.failure.cause.exitCode,7)
+    assert.equal(selected.includes(privateValue)||events.includes(privateValue),false)
+    await assert.rejects(stat(f.root),{code:'ENOENT'})
+    reasons.push(saved.reason)
+    assert.throws(()=>readinessFailure(privateValue),/Invalid native readiness failure/)
+  }
+  assert.equal(new Set(reasons).size,3)
+  for(const reasonCode of ['constructor','__proto__'])assert.throws(()=>readinessFailure(reasonCode),/Invalid native readiness failure/)
 })
