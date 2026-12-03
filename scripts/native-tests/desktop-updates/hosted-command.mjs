@@ -10,9 +10,9 @@ export async function privateProcess(program,args,{input,log,cwd,env=process.env
   let child
   const environment=Object.fromEntries(Object.entries(env).filter(([name])=>!/(TOKEN|PASSWORD|SECRET|PRIVATE_KEY|CREDENTIAL|AUTHORIZATION)/i.test(name)&&!['SSH_AUTH_SOCK','GIT_ASKPASS','SSH_ASKPASS'].includes(name)&&!name.startsWith('GIT_CONFIG_')))
   try{child=spawn(program,args,{cwd,env:environment,detached:process.platform==='darwin',stdio:['pipe',output.fd,output.fd]})}
-  catch{await output.close();throw new Error('Could not start the owned proof process')}
+  catch(cause){await output.close();throw new Error('Could not start the owned proof process',{cause})}
   const exited=new Promise(resolve=>{
-    child.once('error',()=>resolve({code:null,spawnFailed:true}))
+    child.once('error',error=>resolve({code:null,spawnFailed:true,errorCode:error.code}))
     child.once('exit',(code,signal)=>resolve({code,signal}))
   })
   let inputFailed=false
@@ -22,7 +22,15 @@ export async function privateProcess(program,args,{input,log,cwd,env=process.env
   return {
     pid:child.pid,
     exited,
-    async wait(){const result=await exited;await output.close();if(result.code!==0||inputFailed&&input!==undefined)throw new Error('An owned proof process or private input delivery failed; inspect its private log');return result},
+    async wait(){
+      const result=await exited;await output.close()
+      if(result.code!==0||inputFailed&&input!==undefined) {
+        const error=new Error('An owned proof process or private input delivery failed; inspect its private log')
+        Object.assign(error,{proofProcess:true,exitCode:result.code,spawnFailed:result.spawnFailed===true,errorCode:result.errorCode,inputFailed})
+        throw error
+      }
+      return result
+    },
     async close(){
       if(closed)return
       closed=true

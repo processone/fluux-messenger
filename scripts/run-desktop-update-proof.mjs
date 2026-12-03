@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import {appendFileSync} from 'node:fs'
-import {mkdtemp,mkdir,readFile,writeFile,rm} from 'node:fs/promises'
+import {mkdtemp,mkdir,readFile,writeFile} from 'node:fs/promises'
 import {join,resolve} from 'node:path'
 import {randomBytes,randomUUID} from 'node:crypto'
 import {execFileSync} from 'node:child_process'
@@ -17,6 +17,7 @@ import {hostedRuntime} from './native-tests/desktop-updates/hosted-runtime.mjs'
 import {nativeRecording} from './native-tests/desktop-updates/native-recording.mjs'
 import {nativeJourneys} from './native-tests/desktop-updates/native-journeys.mjs'
 import {privateProcess,requireHostedDesktop} from './native-tests/desktop-updates/hosted-command.mjs'
+import {nativeFailure,writeNativeResult} from './native-tests/desktop-updates/native-result.mjs'
 
 requireHostedDesktop()
 assert.equal(process.arch,process.env.EXPECTED_PROOF_ARCH,'The hosted architecture must match its assigned proof runner')
@@ -35,7 +36,7 @@ const account={jid:`native-${randomUUID()}@updater-proof.invalid`,password:rando
 const journal=join(evidence,'native-events.jsonl')
 await writeFile(journal,'',{flag:'wx',mode:0o600})
 const record=event=>appendFileSync(journal,JSON.stringify(event)+'\n')
-const outcome={head,platform:process.platform,arch:process.arch,scenarios:[],limitations:['Recompiled legacy source, not the publicly signed production binary.','Disposable updater signing, ad-hoc Mac signing and unsigned Windows packages do not qualify production Gatekeeper, notarization or Authenticode.'],cleanup:'pending'}
+const outcome={head,platform:process.platform,arch:process.arch,scenarios:[],limitations:['Recompiled legacy source, not the publicly signed production binary.','Disposable updater signing, ad-hoc Mac signing and unsigned Windows packages do not qualify production Gatekeeper, notarization or Authenticode.'],cleanup:'pending',result:'incomplete'}
 let installation,profiles,resources,mapping,services,runtime,failure
 const port=async()=>{
   const server=createServer()
@@ -111,10 +112,13 @@ try {
   }
 } catch(error) {
   failure=error
+  outcome.reason=error.message
+  outcome.failure=nativeFailure(error)
   record({event:'native-proof-stopped',reason:error.message})
 } finally {
   const errors=[]
   const clean=async action=>{try{await action()}catch(error){errors.push(error)}}
+  await clean(()=>writeNativeResult(evidence,root,outcome))
   await clean(async()=>{await installation?.stop()})
   await clean(async()=>{await runtime?.close()})
   await clean(async()=>{await services?.close()})
@@ -123,10 +127,8 @@ try {
   await clean(async()=>{await installation?.close()})
   await clean(async()=>{mapping?.close()})
   outcome.cleanup=errors.length?'failed':'complete'
-  if(!errors.length)await rm(root,{recursive:true})
   outcome.result=failure||errors.length?'incomplete':'disposable-functional-pass'
-  if(failure)outcome.reason=failure.message
-  if(errors.length)outcome.cleanupErrors=errors.map(error=>error.message)
-  await writeFile(join(evidence,'native-results.json'),JSON.stringify(outcome,null,2)+'\n',{mode:0o600})
+  if(errors.length)outcome.cleanupErrors=errors.map(error=>nativeFailure(error,1))
+  await writeNativeResult(evidence,root,outcome,{discard:!errors.length})
   if(failure||errors.length)process.exitCode=1
 }
