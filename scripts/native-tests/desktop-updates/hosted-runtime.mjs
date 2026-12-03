@@ -13,6 +13,13 @@ export function driverReadinessFailure(result) {
   return error
 }
 
+export async function waitForDriverReadiness(controlled,child) {
+  let timer
+  try {
+    await Promise.race([controlled.connected(),child.exited.then(result=>{throw driverReadinessFailure(result)}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(readinessFailure('driver-timeout')),120_000)})])
+  } finally {clearTimeout(timer)}
+}
+
 export async function hostedRuntime({root,application,evidence,record,rendererPort}) {
   requireHostedDesktop()
   await mkdir(root)
@@ -20,7 +27,7 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
   const captures=join(root,'captures-private');await mkdir(captures)
   const token=randomBytes(32).toString('hex')
   const controlled=await createDriverBridge(token,{record})
-  let child,timer
+  let child
   try {
     await writeFile(configuration,JSON.stringify({endpoint:controlled.endpoint,token,application,bundle:application,identifier:'net.processone.fluux',evidence,captures}),{flag:'wx',mode:0o600})
     if(process.platform==='darwin') {
@@ -42,14 +49,12 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
     } else {
       child=await privateProcess('powershell.exe',['-NoProfile','-NonInteractive','-File',resolve('scripts/native-tests/desktop-updates/windows-ui.ps1'),'-Configuration',configuration],{log:join(root,'driver-private.log'),env:{...process.env,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-address=127.0.0.1 --remote-debugging-port=${rendererPort}`}})
     }
-    await Promise.race([controlled.connected(),child.exited.then(result=>{throw driverReadinessFailure(result)}),new Promise((_,reject)=>{timer=setTimeout(()=>reject(readinessFailure('driver-timeout')),120_000)})])
-    clearTimeout(timer)
+    await waitForDriverReadiness(controlled,child)
     return {
       captures,bridge:controlled,ui:nativeUI(controlled,{record,timeout:120_000}),
       async close(){try{await controlled.issue({op:'finish'});await child.wait()}finally{await controlled.close();await child.close()}},
     }
   } catch(error) {
-    clearTimeout(timer)
     const errors=[]
     for(const action of [()=>controlled.close(),()=>child?.close()])try {await action()}catch(cleanup){errors.push(cleanup)}
     if(errors.length)throw setupRollbackFailure(error,errors)
