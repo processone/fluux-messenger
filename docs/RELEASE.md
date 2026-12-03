@@ -627,7 +627,11 @@ are retained for seven days with the candidate artifacts. Private configurations
 passwords, CA keys, raw driver/debugger logs and test result bundles are excluded
 from uploads. Windows resource failures retain their action, available native
 exception chain and numeric error codes in the result; missing or invalid
-diagnostics are explicit. Only script-owned error messages
+diagnostics are explicit. A candidate MSI claim rejection also retains its exact
+signed 32-bit product-state result and canonical product GUID. An invalid or
+absent product identity is recorded as null, never arbitrary package text; the
+numeric state remains available to distinguish a query failure from a registration.
+Only script-owned error messages
 are public; arbitrary native exception text remains in private logs. The
 controller uses one safe failure projection for its result, reason and journal.
 Fixed reason codes distinguish driver exit, driver timeout and account readiness
@@ -639,7 +643,11 @@ An account deadline requests one read-only state snapshot; Mac accessibility
 counts are read only for that diagnostic request after checking fixture ownership.
 A failed snapshot stays a cause of the original deadline, not a successful check.
 The controller atomically writes a non-passing checkpoint before restoration and staging
-deletion, then publishes completion only after deletion succeeds. Interrupted or
+deletion, then publishes completion only after deletion succeeds. Before each restoration
+action, `cleanupAction` records its zero-based index: stop the installed app, close the
+driver, close services, restore profiles, restore credentials/trust, remove the owned
+installation, then restore host mappings. A pending checkpoint identifies the action
+in progress; completion removes the index. Interrupted or
 failed writes leave the previous checkpoint intact. An unresolved setup rollback
 remains failed even without a returned resource handle and preserves private
 staging; a pending or failed restoration never qualifies as complete proof.
