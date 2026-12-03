@@ -154,6 +154,7 @@ export function createPlan(changes, cwd = root) {
 
   for (const { path, status } of changes) {
     const reason = `${status} ${path}`
+    if (path === 'scripts/test-tls-policy-selection.test.mjs') { gate(reason); continue }
     if (/macos\/CommunicationNotification\.[mh]$|scripts\/(macos-communication\.test\.mjs|native-tests\/MacCommunicationTests\.m)$/.test(path)) {
       communication(reason)
       platform(reason)
@@ -263,10 +264,7 @@ export function createPlan(changes, cwd = root) {
       continue
     }
     if (path.startsWith(`${native}/tls-trust-policy/`)) {
-      cargo(tlsPolicyManifest, reason)
-      cargo(mainManifest, reason)
-      cargo(mainManifest, reason, undefined, true)
-      platform(reason)
+      nativeConfig(reason)
       continue
     }
     if (path.startsWith(`${native}/nse-openpgp/`)) {

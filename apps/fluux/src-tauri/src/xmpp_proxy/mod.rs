@@ -758,6 +758,7 @@ async fn handle_connection(
         app_handle,
         pending_ws_texts,
         conn_id,
+        socket_report,
     )
     .await;
     info!(
@@ -1193,6 +1194,7 @@ async fn bridge_websocket_tls<S>(
     app_handle: Option<tauri::AppHandle>,
     pending_ws_texts: Vec<String>,
     conn_id: u64,
+    socket_report: Option<trust::SocketReport>,
 ) -> Result<(), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
@@ -1394,26 +1396,29 @@ where
     // receives a deterministic disconnect path even when upstream TLS died abruptly.
     // The close reason carries the real cause (e.g. "Bridge closed: stream-error
     // host-unknown") so the frontend can surface it instead of a generic message.
-    let close_handshake_result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        let mut writer = ws_write.lock().await;
+    let close_handshake_result = trust::retire_before_close(
+        socket_report,
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut writer = ws_write.lock().await;
 
-        writer
-            .send(Message::Text(
-                r#"<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>"#.into(),
-            ))
-            .await
-            .map_err(|e| format!("failed to send RFC7395 <close/>: {}", e))?;
+            writer
+                .send(Message::Text(
+                    r#"<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>"#.into(),
+                ))
+                .await
+                .map_err(|e| format!("failed to send RFC7395 <close/>: {}", e))?;
 
-        writer
-            .send(Message::Close(Some(CloseFrame {
-                code: CloseCode::Normal,
-                reason: close_reason.clone().into(),
-            })))
-            .await
-            .map_err(|e| format!("failed to send WebSocket close frame: {}", e))?;
+            writer
+                .send(Message::Close(Some(CloseFrame {
+                    code: CloseCode::Normal,
+                    reason: close_reason.clone().into(),
+                })))
+                .await
+                .map_err(|e| format!("failed to send WebSocket close frame: {}", e))?;
 
-        Ok::<(), String>(())
-    })
+            Ok::<(), String>(())
+        }),
+    )
     .await;
     match close_handshake_result {
         Ok(Ok(())) => {
@@ -1882,7 +1887,7 @@ mod tests {
                 let (socket, _) = local.accept().await.unwrap();
                 let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
                 bridge_websocket_tls(ws, upstream, receiver, None,
-                    vec!["<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='example.org' version='1.0'/>".into()], 1).await
+                    vec!["<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='example.org' version='1.0'/>".into()], 1, None).await
             });
             let (mut document, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
                 .await

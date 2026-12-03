@@ -160,8 +160,24 @@ The Account Connection row reports the active upstream socket, not a provider's
 capabilities or the local proxy URL. Alongside the `tls` and `resume` scenarios,
 check the displayed level and measured version, group, suite and identity status
 for direct TLS and STARTTLS. A drop, retired attempt or account switch must clear
-those facts. Direct browser WebSocket reports unknown algorithms rather than an
-inferred level; plaintext and identity-verification bypass remain distinct.
+those facts before waiting for a loopback close. Direct browser WebSocket reports
+unknown algorithms rather than an inferred level; plaintext and
+identity-verification bypass remain distinct.
+
+For direct TLS and STARTTLS, use a disposable endpoint whose address differs from
+the XMPP certificate identity. With verification enabled, a certificate trusted
+only in the isolated app profile and valid for that XMPP identity must succeed;
+a wrong-identity certificate and an untrusted certificate must fail before XMPP
+authentication, without a ranked report. Test the debug bypass separately: it
+must report unverified identity, not turn a rejection control into a pass.
+
+For browser WSS, require a successful disposable trusted connection and actual
+browser rejection of wrong-name and untrusted certificates. Keep browser
+certificate checking enabled for these controls; a mocked WebSocket error or an
+insecure-certificate browser override does not prove rejection. Use disposable
+trust stores, accounts and profiles, never a person's existing trust or keys.
+Check the new details at narrow and short landscape sizes, including scrolling
+to the final note while the heading and close control remain reachable.
 
 The policy crate's tests cover obsolete algorithms that current providers cannot
 negotiate; they are not live obsolete-handshake evidence. See

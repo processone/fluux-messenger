@@ -14,6 +14,7 @@ async function boot(page: Page) {
   await bootDemo(page, '/demo.html?tutorial=false')
   await page.evaluate(() => (window as unknown as { __demoClient: { stopAnimation(): void } }).__demoClient.stopAnimation())
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Profile', exact: true }).click()
   await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor()
 }
 
@@ -29,9 +30,9 @@ async function capture(page: Page, name: string) {
   if (process.env.CONNECTION_SECURITY_SHOTS) await page.screenshot({ path: `${process.env.CONNECTION_SECURITY_SHOTS}/${name}.png` })
 }
 
-for (const width of [1280, 390]) {
-  test(`Connection details remain readable and dismiss with keyboard at ${width}px`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 800 })
+for (const [width, height] of [[1280, 800], [390, 800], [800, 320]]) {
+  test(`Connection details remain readable and dismiss with keyboard at ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
     await boot(page)
     await nativeReading(page)
     const row = page.getByRole('button', { name: /Connection Level 3/ })
@@ -49,9 +50,13 @@ for (const width of [1280, 390]) {
         range.selectNodeContents(value)
         return Array.from(range.getClientRects()).every(rect => rect.left >= bounds.left && rect.right <= bounds.right)
       })
-      return { values, withinViewport: bounds.left >= 0 && bounds.right <= innerWidth, fits: element.scrollWidth <= element.clientWidth }
+      return { values, withinViewport: bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight, fits: element.scrollWidth <= element.clientWidth }
     })
     expect(fit).toEqual({ values: [true, true, true, true, true], withinViewport: true, fits: true })
+    await dialog.getByText(/The live connection level is separate/).scrollIntoViewIfNeeded()
+    await expect(dialog.getByText(/The live connection level is separate/)).toBeInViewport()
+    await expect(dialog.getByRole('heading', { name: 'Connection security' })).toBeInViewport()
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport()
     await capture(page, `details-${width}`)
     await page.keyboard.press('Escape')
     await expect(dialog).toHaveCount(0)
@@ -63,11 +68,17 @@ test('an open Connection detail follows checking and disconnect rather than keep
   await boot(page)
   await nativeReading(page)
   await page.getByRole('button', { name: /Connection Level 3/ }).click()
-  await page.evaluate(() => (window as unknown as { __connectionStore: { getState(): { setStatus(status: string): void } } }).__connectionStore.getState().setStatus('reconnecting'))
+  await page.evaluate(() => {
+    const store = (window as unknown as { __connectionStore: { getState(): { jid: string | null; setStatus(status: string): void } } }).__connectionStore.getState()
+    const jid = store.jid!.split('/')[0]
+    sessionStorage.setItem(`xmpp-session:${jid}`, JSON.stringify({ jid, password: 'fixture-password', server: 'localhost' }))
+    store.setStatus('reconnecting')
+  })
   const dialog = page.getByRole('dialog', { name: 'Connection security' })
   await expect(dialog.getByRole('status')).toHaveText('Checking connection')
   await expect(dialog.getByText(/X25519MLKEM768/)).toHaveCount(0)
   await page.evaluate(() => (window as unknown as { __connectionStore: { getState(): { setStatus(status: string): void } } }).__connectionStore.getState().setStatus('disconnected'))
-  await expect(dialog.getByRole('status')).toHaveText('Not connected')
-  await expect(dialog.getByText(/Hybrid post-quantum/)).toHaveCount(0)
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByLabel('JID (Jabber ID)', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Connection Level 3/ })).toHaveCount(0)
 })

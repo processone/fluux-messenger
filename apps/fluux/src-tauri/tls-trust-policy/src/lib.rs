@@ -62,6 +62,23 @@ pub struct Classification {
     pub obsolete: Vec<Obsolete>,
 }
 
+fn group_level(version: u16, group: u16) -> Option<Level> {
+    match version {
+        TLS12 if CLASSICAL_GROUPS.contains(&group) => Some(Level::ClassicalTls12),
+        TLS13 if CLASSICAL_GROUPS.contains(&group) => Some(Level::ClassicalTls13),
+        TLS13 if HYBRID_GROUPS.contains(&group) => Some(Level::HybridTls13),
+        _ => None,
+    }
+}
+
+fn suite_allowed(version: u16, suite: u16) -> bool {
+    match version {
+        TLS12 => TLS12_SUITES.contains(&suite),
+        TLS13 => TLS13_SUITES.contains(&suite),
+        _ => false,
+    }
+}
+
 pub fn classify(evidence: Evidence) -> Classification {
     let mut obsolete = Vec::new();
     if evidence.encrypted {
@@ -83,17 +100,12 @@ pub fn classify(evidence: Evidence) -> Classification {
     } else if let (Some(version), Some(group), Some(suite)) =
         (evidence.version, evidence.group, evidence.suite)
     {
-        match (version, group, suite) {
-            (TLS12, g, s) if CLASSICAL_GROUPS.contains(&g) && TLS12_SUITES.contains(&s) => {
-                Status::Ranked(Level::ClassicalTls12)
-            }
-            (TLS13, g, s) if CLASSICAL_GROUPS.contains(&g) && TLS13_SUITES.contains(&s) => {
-                Status::Ranked(Level::ClassicalTls13)
-            }
-            (TLS13, g, s) if HYBRID_GROUPS.contains(&g) && TLS13_SUITES.contains(&s) => {
-                Status::Ranked(Level::HybridTls13)
-            }
-            _ => Status::OutsideDefinedLevels,
+        if suite_allowed(version, suite) {
+            group_level(version, group)
+                .map(Status::Ranked)
+                .unwrap_or(Status::OutsideDefinedLevels)
+        } else {
+            Status::OutsideDefinedLevels
         }
     } else {
         Status::Unknown
@@ -132,21 +144,14 @@ impl Minimum {
         if self == Self::None {
             return true;
         }
-        self.allows_version(version)
-            && ((self != Self::Level3 && CLASSICAL_GROUPS.contains(&group))
-                || (version == TLS13 && HYBRID_GROUPS.contains(&group)))
+        group_level(version, group).is_some_and(|level| self.accepts(Status::Ranked(level)))
     }
 
     pub fn allows_suite(self, version: u16, suite: u16) -> bool {
         if self == Self::None {
             return true;
         }
-        self.allows_version(version)
-            && match version {
-                TLS12 => TLS12_SUITES.contains(&suite),
-                TLS13 => TLS13_SUITES.contains(&suite),
-                _ => false,
-            }
+        self.allows_version(version) && suite_allowed(version, suite)
     }
 }
 

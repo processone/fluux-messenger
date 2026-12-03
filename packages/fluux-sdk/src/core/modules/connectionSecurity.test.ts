@@ -75,6 +75,49 @@ describe('approved live connection reporting contract', () => {
     h.tracker.clear()
   })
 
+  // Optional reporting must not change the approved sign-in or teardown behavior.
+  it.each(['random', 'observer'])('leaves the original route usable when %s setup throws', failure => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const publish = vi.fn()
+    const observeTls = vi.fn(() => { throw new Error('observer unavailable') })
+    const tracker = new ConnectionSecurityTracker({ startProxy: async () => ({ url: 'ws://127.0.0.1:12345' }), stopProxy: async () => {}, observeTls }, publish)
+    const server = 'ws://127.0.0.1:12345'
+    const random = vi.spyOn(globalThis.crypto, 'getRandomValues')
+    if (failure === 'random') random.mockImplementationOnce(() => { throw new Error('random unavailable') })
+    let route: string | undefined
+    expect(() => { route = tracker.start('proxy', server) }).not.toThrow()
+    expect(route).toBe(server)
+    if (failure === 'random') expect(observeTls).not.toHaveBeenCalled()
+    else expect(observeTls).toHaveBeenCalledOnce()
+    expect(publish).toHaveBeenLastCalledWith(null)
+    random.mockRestore()
+    warning.mockRestore()
+  })
+
+  it('clears evidence and ignores retired callbacks even when disposal throws', () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const h = harness()
+    h.tracker.start('proxy', 'ws://127.0.0.1:12345')
+    h.send(0, 40, 'connected')
+    h.observers[0].stop.mockImplementation(() => { throw new Error('cleanup unavailable') })
+    expect(() => h.tracker.clear()).not.toThrow()
+    h.send(0, 40, 'connected')
+    expect(h.publish).toHaveBeenLastCalledWith(null)
+    h.tracker.clear()
+    expect(h.observers[0].stop).toHaveBeenCalledOnce()
+    warning.mockRestore()
+  })
+
+  it('does not let a custom reporting setter interrupt connection setup or teardown', () => {
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const tracker = new ConnectionSecurityTracker(undefined, () => { throw new Error('store unavailable') })
+    let route: string | undefined
+    expect(() => { route = tracker.start('websocket', 'wss://chat.example.test/xmpp-websocket') }).not.toThrow()
+    expect(route).toBe('wss://chat.example.test/xmpp-websocket')
+    expect(() => tracker.clear()).not.toThrow()
+    warning.mockRestore()
+  })
+
   it('never assigns algorithm evidence to direct WebSocket or a legacy proxy adapter', () => {
     const h = harness()
     const server = 'wss://chat.example.test/xmpp-websocket'

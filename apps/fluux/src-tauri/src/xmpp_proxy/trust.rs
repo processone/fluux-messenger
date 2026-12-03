@@ -188,9 +188,35 @@ impl Drop for SocketReport {
     }
 }
 
+pub(super) async fn retire_before_close<F: std::future::Future>(
+    report: Option<SocketReport>,
+    close: F,
+) -> F::Output {
+    drop(report);
+    close.await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The approved lifecycle contract clears upstream evidence before a loopback close can wait.
+    #[tokio::test]
+    async fn upstream_evidence_is_retired_while_loopback_close_is_pending() {
+        let attempt = "pending-close-test".to_string();
+        let report = SocketReport::new(attempt.clone(), 5, None);
+        assert!(snapshot(&attempt).is_some());
+        let (entered, entered_rx) = tokio::sync::oneshot::channel();
+        let (finish, finish_rx) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(retire_before_close(Some(report), async {
+            entered.send(()).unwrap();
+            finish_rx.await.unwrap();
+        }));
+        entered_rx.await.unwrap();
+        assert!(snapshot(&attempt).is_none());
+        finish.send(()).unwrap();
+        task.await.unwrap();
+    }
 
     // The accepted exact-socket contract owns retirement, including overlapping local sockets.
     #[test]

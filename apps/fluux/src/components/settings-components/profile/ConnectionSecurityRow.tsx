@@ -34,8 +34,8 @@ export function ConnectionSecurityRow() {
         </div>
       </SettingsRow>
       {detailsOpen && (
-        <ModalShell title={t('profile.tls.details')} dialogLabel={t('profile.tls.details')} onClose={() => setDetailsOpen(false)} width="max-w-lg" initialFocus="panel">
-          <div className="px-4 py-4 space-y-4 overflow-y-auto">
+        <ModalShell title={t('profile.tls.details')} dialogLabel={t('profile.tls.details')} onClose={() => setDetailsOpen(false)} width="max-w-lg" panelClassName="max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden" initialFocus="panel">
+          <div className="min-h-0 px-4 py-4 space-y-4 overflow-y-auto">
             <p className="text-sm font-medium text-fluux-text" role="status">{label}</p>
             <dl className="space-y-3 text-sm">
               {facts.map(([name, value]) => (
