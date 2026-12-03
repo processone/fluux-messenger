@@ -1,4 +1,6 @@
-import {readFile,writeFile,rm} from 'node:fs/promises'
+import {readFile,writeFile,rm,rename} from 'node:fs/promises'
+import {randomUUID} from 'node:crypto'
+import {inspect} from 'node:util'
 import {join} from 'node:path'
 
 export async function windowsResourceAction(action,diagnostic,operation) {
@@ -24,33 +26,84 @@ export async function windowsResourceAction(action,diagnostic,operation) {
 
 export function nativeFailure(error,depth=0) {
   if(depth>8)return {message:'Further private error nesting omitted'}
+  if(!error||typeof error!=='object')return {name:'Error',message:'Native proof operation failed'}
   const value={name:error instanceof AggregateError?'AggregateError':'Error'}
   if(error.resourceAction) {
-    value.message=error.message
+    value.message='Windows resource action failed'
     value.action=error.resourceAction
     value.diagnostic=error.diagnostic
     if(error.nativeErrors)value.nativeErrors=error.nativeErrors
   } else if(error.proofProcess) {
-    value.message=error.message
+    value.message='Owned proof process failed'
     value.exitCode=error.exitCode
     value.spawnFailed=error.spawnFailed
     value.inputFailed=error.inputFailed
     if(error.errorCode)value.code=error.errorCode
-  } else value.message=error instanceof AggregateError||depth===0?error.message:'Private cause retained in staging'
+  } else {
+    value.message='Native proof operation failed'
+    if(Number.isInteger(error.status))value.exitCode=error.status
+  }
+  if(error.restorationIncomplete===true)value.restorationIncomplete=true
   if(error instanceof AggregateError)value.errors=error.errors.map(item=>nativeFailure(item,depth+1))
   if(error.cause)value.cause=nativeFailure(error.cause,depth+1)
   return value
 }
 
-export async function writeNativeResult(evidence,root,outcome,{discard=false}={}) {
-  const write=()=>writeFile(join(evidence,'native-results.json'),JSON.stringify(outcome,null,2)+'\n',{mode:0o600})
-  await write()
-  if(discard)try {await rm(root,{recursive:true})}
+function restorationIncomplete(error,seen=new Set()) {
+  if(!error||typeof error!=='object'||seen.has(error))return false
+  seen.add(error)
+  return error.restorationIncomplete===true||restorationIncomplete(error.cause,seen)||(error instanceof AggregateError&&error.errors.some(item=>restorationIncomplete(item,seen)))
+}
+
+export function setupRollbackFailure(error,rollbackErrors) {
+  const failure=new AggregateError([error,...rollbackErrors],'Native setup failed')
+  failure.restorationIncomplete=rollbackErrors.length>0||restorationIncomplete(error)
+  return failure
+}
+
+async function persist(evidence,outcome) {
+  const temporary=join(evidence,`.native-results-${randomUUID()}.tmp`)
+  try {
+    await writeFile(temporary,JSON.stringify(outcome,null,2)+'\n',{flag:'wx',mode:0o600})
+    await rename(temporary,join(evidence,'native-results.json'))
+  } finally {await rm(temporary,{force:true})}
+}
+
+export async function writeNativeResult(evidence,root,outcome,{discard=false,remove=rm}={}) {
+  await persist(evidence,{...outcome,result:'incomplete',...(discard?{cleanup:'pending'}:{})})
+  if(!discard)return
+  try {await remove(root,{recursive:true})}
   catch(error) {
     outcome.cleanup='failed'
     outcome.result='incomplete'
-    outcome.cleanupErrors=[...(outcome.cleanupErrors??[]),nativeFailure(error,1)]
-    await write()
+    outcome.cleanupErrors=[...(outcome.cleanupErrors??[]),nativeFailure(error)]
+    try {await persist(evidence,outcome)}
+    catch(writeError) {throw new AggregateError([error,writeError],'Native result finalization failed')}
     throw error
   }
+  await persist(evidence,outcome)
+}
+
+export async function runNativeProof({evidence,root,outcome,record,work,cleanup}) {
+  let failure,failed=false
+  const errors=[]
+  const clean=async action=>{try {await action()}catch(error){errors.push(error)}}
+  try {await work()}
+  catch(error) {
+    failure=error
+    failed=true
+    const details=nativeFailure(error)
+    outcome.reason=details.message
+    outcome.failure=details
+    await clean(()=>writeFile(join(root,'controller-error-private.log'),inspect(error,{depth:8,customInspect:false,getters:false}),{flag:'wx',mode:0o600}))
+    await clean(()=>record({event:'native-proof-stopped',reason:details.message,failure:details}))
+  }
+  if(restorationIncomplete(failure))errors.push(failure)
+  await clean(()=>writeNativeResult(evidence,root,outcome))
+  for(const action of cleanup)await clean(action)
+  outcome.cleanup=errors.length?'failed':'complete'
+  outcome.result=failed||errors.length?'incomplete':'disposable-functional-pass'
+  if(errors.length)outcome.cleanupErrors=errors.map(error=>nativeFailure(error))
+  await clean(()=>writeNativeResult(evidence,root,outcome,{discard:!errors.length}))
+  return !failed&&!errors.length
 }

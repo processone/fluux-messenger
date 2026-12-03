@@ -629,9 +629,12 @@ from uploads. Windows resource failures retain their action, available native
 exception chain and numeric error codes in the result; missing or invalid
 diagnostics are explicit. Only script-owned error messages
 are public; arbitrary native exception text remains in private logs. The
-controller writes an incomplete result before restoration, then writes its final
-result before deleting private staging. A result-write failure preserves staging;
-a pending or failed restoration never qualifies as complete proof.
+controller uses one safe failure projection for its result, reason and journal.
+It atomically writes a non-passing checkpoint before restoration and staging
+deletion, then publishes completion only after deletion succeeds. Interrupted or
+failed writes leave the previous checkpoint intact. An unresolved setup rollback
+remains failed even without a returned resource handle and preserves private
+staging; a pending or failed restoration never qualifies as complete proof.
 These disposable fixtures do not qualify production Gatekeeper,
 notarization, Authenticode or the separate hosted draft-publication lifecycle.
 

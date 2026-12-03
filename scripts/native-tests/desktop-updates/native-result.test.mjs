@@ -1,11 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,mkdir,readFile,writeFile,rm,stat} from 'node:fs/promises'
+import {mkdtemp,mkdir,readFile,writeFile,rm,stat,rename,unlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {randomBytes} from 'node:crypto'
+import {execFileSync} from 'node:child_process'
 import {privateProcess} from './hosted-command.mjs'
-import {windowsResourceAction,nativeFailure,writeNativeResult} from './native-result.mjs'
+import {windowsResourceAction,nativeFailure,writeNativeResult,setupRollbackFailure,runNativeProof} from './native-result.mjs'
 
 async function fixture(t) {
   const base=await mkdtemp(join(tmpdir(),'fluux-native-result-'))
@@ -122,4 +123,131 @@ test('A staging deletion failure cannot leave a completed native result',async t
   assert.equal(saved.result,'incomplete')
   assert.equal(saved.cleanup,'failed')
   assert.equal(saved.cleanupErrors.length,1)
+})
+
+function privateCommandFailure() {
+  const privateValue=randomBytes(32).toString('base64url')
+  try {execFileSync(process.execPath,['-e','process.stdin.pipe(process.stderr);process.stdin.on("end",()=>{process.exitCode=7})'],{input:privateValue,stdio:['pipe','pipe','pipe']})}
+  catch(error) {
+    assert.equal(error.status,7)
+    assert.equal(error.message.includes(privateValue),true)
+    return {error,privateValue}
+  }
+  assert.fail('The real command must reject its input')
+}
+
+const initialOutcome=()=>({result:'incomplete',cleanup:'pending',scenarios:[]})
+
+test('The controller retains staging after a failed setup rollback without an assigned resource handle',async t=>{
+  const f=await fixture(t),{error}=privateCommandFailure(),outcome=initialOutcome()
+  let resource
+  const complete=await runNativeProof({...f,outcome,record:()=>{},work:async()=>{
+    const setup=async()=>{
+      const rollbackErrors=[]
+      try {await rm(join(f.root,'missing-rollback-resource'))}catch(cleanup){rollbackErrors.push(cleanup)}
+      throw setupRollbackFailure(error,rollbackErrors)
+    }
+    resource=await setup()
+  },cleanup:[async()=>{await resource?.close()}]})
+  assert.equal(complete,false)
+  assert.equal(resource,undefined)
+  const saved=JSON.parse(await readFile(join(f.evidence,'native-results.json'),'utf8'))
+  assert.equal(saved.cleanup,'failed')
+  assert.equal(saved.result,'incomplete')
+  assert.equal(saved.failure.restorationIncomplete,true)
+  assert.equal((await stat(f.root)).isDirectory(),true)
+})
+
+test('Nested setup rollback failures survive an outer resource setup wrapper',async t=>{
+  const f=await fixture(t),{error}=privateCommandFailure(),outcome=initialOutcome()
+  let rollback
+  try {await readFile(join(f.root,'missing-original-settings'))}catch(failure){rollback=failure}
+  const nested=setupRollbackFailure(error,[rollback])
+  const wrapped=setupRollbackFailure(new Error('Outer setup failed',{cause:nested}),[])
+  const complete=await runNativeProof({...f,outcome,record:()=>{},work:async()=>{throw wrapped},cleanup:[]})
+  assert.equal(complete,false)
+  assert.equal(JSON.parse(await readFile(join(f.evidence,'native-results.json'),'utf8')).cleanup,'failed')
+  assert.equal((await stat(f.root)).isDirectory(),true)
+})
+
+test('The controller excludes real private command text from the result, reason and journal',async t=>{
+  for(const aggregate of [false,true]) {
+    const f=await fixture(t),{error,privateValue}=privateCommandFailure(),outcome=initialOutcome()
+    const journal=join(f.evidence,'native-events.jsonl')
+    let privateDetailsRetained=false
+    const complete=await runNativeProof({...f,outcome,record:event=>writeFile(journal,JSON.stringify(event)+'\n'),work:async()=>{
+      throw aggregate?new AggregateError([error],error.message):error
+    },cleanup:[async()=>{privateDetailsRetained=(await readFile(join(f.root,'controller-error-private.log'),'utf8')).includes(privateValue)}]})
+    assert.equal(complete,false)
+    assert.equal(privateDetailsRetained,true)
+    const result=await readFile(join(f.evidence,'native-results.json'),'utf8')
+    assert.equal(result.includes(privateValue),false)
+    assert.equal((await readFile(journal,'utf8')).includes(privateValue),false)
+    const saved=JSON.parse(result)
+    assert.equal(saved.reason,'Native proof operation failed')
+    assert.equal(aggregate?saved.failure.errors[0].exitCode:saved.failure.exitCode,7)
+  }
+})
+
+test('Native completion is published only after a non-passing checkpoint and successful staging removal',async t=>{
+  const f=await fixture(t)
+  const outcome={result:'disposable-functional-pass',cleanup:'complete'}
+  let checkpoint,stagingExisted
+  await writeNativeResult(f.evidence,f.root,outcome,{discard:true,remove:async(path,options)=>{
+    checkpoint=JSON.parse(await readFile(join(f.evidence,'native-results.json'),'utf8'))
+    stagingExisted=(await stat(path)).isDirectory()
+    await rm(path,options)
+  }})
+  assert.equal(stagingExisted,true)
+  assert.equal(checkpoint.result,'incomplete')
+  assert.equal(checkpoint.cleanup,'pending')
+  assert.equal(JSON.parse(await readFile(join(f.evidence,'native-results.json'),'utf8')).result,'disposable-functional-pass')
+})
+
+test('Failed staging deletion and a failed corrective write leave a valid non-passing checkpoint',async t=>{
+  const f=await fixture(t),held=join(f.base,'retained-selected')
+  const outcome={result:'disposable-functional-pass',cleanup:'complete'}
+  await assert.rejects(writeNativeResult(f.evidence,f.root,outcome,{discard:true,remove:async path=>{
+    await rename(f.evidence,held)
+    await writeFile(f.evidence,'A file now prevents result-directory writes')
+    await unlink(path)
+  }}),error=>error instanceof AggregateError&&error.errors.length===2)
+  const checkpoint=JSON.parse(await readFile(join(held,'native-results.json'),'utf8'))
+  assert.equal(checkpoint.result,'incomplete')
+  assert.equal(checkpoint.cleanup,'pending')
+  assert.equal((await stat(f.root)).isDirectory(),true)
+})
+
+test('Interruption during a partial final write cannot truncate the previous non-passing checkpoint',async t=>{
+  const f=await fixture(t)
+  const script=`
+    const fs=await import('node:fs/promises');
+    const {syncBuiltinESMExports}=await import('node:module');
+    const {readFileSync}=await import('node:fs');
+    const config=JSON.parse(readFileSync(0,'utf8'));
+    const original=fs.default.writeFile;let writes=0;
+    fs.default.writeFile=async(path,data,options)=>{
+      if(++writes===2){await original(path,data.slice(0,1),options);process.exit(17)}
+      return original(path,data,options);
+    };
+    syncBuiltinESMExports();
+    const {writeNativeResult}=await import(config.module);
+    await writeNativeResult(config.evidence,config.root,{result:'disposable-functional-pass',cleanup:'complete'},{discard:true});
+  `
+  assert.throws(()=>execFileSync(process.execPath,['--input-type=module','-e',script],{input:JSON.stringify({root:f.root,evidence:f.evidence,module:new URL('./native-result.mjs',import.meta.url).href}),stdio:['pipe','pipe','pipe']}),error=>error.status===17)
+  const bytes=await readFile(join(f.evidence,'native-results.json'),'utf8')
+  let checkpoint
+  assert.doesNotThrow(()=>{checkpoint=JSON.parse(bytes)})
+  assert.equal(checkpoint.result,'incomplete')
+  assert.equal(checkpoint.cleanup,'pending')
+})
+
+test('The controller cannot publish completion when a caller throws empty command output',async t=>{
+  const f=await fixture(t),{error}=privateCommandFailure(),outcome=initialOutcome()
+  const empty=error.stdout.toString('utf8')
+  assert.equal(empty,'')
+  const complete=await runNativeProof({...f,outcome,record:()=>{},work:async()=>{throw empty},cleanup:[]})
+  assert.equal(complete,false)
+  const selected=JSON.parse(await readFile(join(f.evidence,'native-results.json'),'utf8'))
+  assert.equal(selected.result,'incomplete')
 })

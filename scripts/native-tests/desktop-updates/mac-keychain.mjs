@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
+import {setupRollbackFailure} from './native-result.mjs'
 
 const quote=value=>{
   if (/[\r\n\0]/.test(value)) throw new Error('Invalid keychain argument')
@@ -47,7 +48,7 @@ export function createHostedMacKeychain(directory,execute) {
     if (effectiveList.length!==1 || effectiveList[0]!==keychain || effectiveDefault.length!==1 || effectiveDefault[0]!==keychain) throw new Error('Native keychain isolation was not applied')
     return {path:keychain,close}
   } catch (error) {
-    try { close() } catch (cleanup) { throw new AggregateError([error,cleanup],'Disposable keychain setup and restoration failed') }
+    try { close() } catch (cleanup) { throw setupRollbackFailure(error,[cleanup]) }
     throw error
   }
 }

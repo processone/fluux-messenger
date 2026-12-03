@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process'
 import {lookup} from 'node:dns/promises'
 import {join} from 'node:path'
 import {randomUUID} from 'node:crypto'
+import {setupRollbackFailure} from './native-result.mjs'
 
 export async function installHostedFeedMapping() {
   if(process.env.GITHUB_ACTIONS!=='true'||process.env.RUNNER_ENVIRONMENT!=='github-hosted'||!['darwin','win32'].includes(process.platform))throw new Error('Fixed-feed interception requires a disposable hosted runner')
@@ -40,9 +41,12 @@ export async function installHostedFeedMapping() {
     }
     return {close}
   } catch(error) {
-    if(readFileSync(file).equals(changed)) {
-      try{close()}catch(cleanup){throw new AggregateError([error,cleanup],'Feed mapping setup and restoration failed')}
-    } else if(!readFileSync(file).equals(original))throw new AggregateError([error,new Error('Host mapping changed unexpectedly')],'Feed mapping setup failed with an unresolved restoration')
-    throw error
+    const errors=[]
+    try {
+      const current=readFileSync(file)
+      if(current.equals(changed))close()
+      else if(!current.equals(original))throw new Error('Host mapping changed unexpectedly')
+    } catch(cleanup) {errors.push(cleanup)}
+    throw setupRollbackFailure(error,errors)
   }
 }

@@ -4,6 +4,7 @@ import {execFileSync} from 'node:child_process'
 import {randomBytes} from 'node:crypto'
 import {createDriverBridge} from './driver-bridge.mjs'
 import {nativeUI} from './native-ui.mjs'
+import {setupRollbackFailure} from './native-result.mjs'
 import {privateProcess,hostedCommand,requireHostedDesktop} from './hosted-command.mjs'
 
 export async function hostedRuntime({root,application,evidence,record,rendererPort}) {
@@ -41,5 +42,11 @@ export async function hostedRuntime({root,application,evidence,record,rendererPo
       captures,bridge:controlled,ui:nativeUI(controlled,{record,timeout:120_000}),
       async close(){try{await controlled.issue({op:'finish'});await child.wait()}finally{await controlled.close();await child.close()}},
     }
-  } catch(error) {clearTimeout(timer);await controlled.close();await child?.close();throw error}
+  } catch(error) {
+    clearTimeout(timer)
+    const errors=[]
+    for(const action of [()=>controlled.close(),()=>child?.close()])try {await action()}catch(cleanup){errors.push(cleanup)}
+    if(errors.length)throw setupRollbackFailure(error,errors)
+    throw error
+  }
 }
