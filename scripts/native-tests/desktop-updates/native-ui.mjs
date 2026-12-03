@@ -10,7 +10,11 @@ export function nativeUI(bridge,{record=()=>{},timeout=30_000}={}) {
     for(;;) {
       const observed=await read()
       if(predicate(observed))return observed
-      if(performance.now()>=deadline)throw reasonCode?readinessFailure(reasonCode):new Error(`Native readiness deadline: ${description}`)
+      if(performance.now()>=deadline) {
+        const error=reasonCode?readinessFailure(reasonCode):new Error(`Native readiness deadline: ${description}`)
+        if(reasonCode==='account-readiness')try {await command({op:'state',diagnostics:true})}catch(cause){error.cause=cause}
+        throw error
+      }
       // Only observations repeat; a UI action with an uncertain outcome is never issued again.
       await delay(100)
     }

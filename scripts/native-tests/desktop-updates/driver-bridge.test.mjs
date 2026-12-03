@@ -64,3 +64,26 @@ test('Native idle responses keep the driver polling without delivering or replay
   await completed
   assert.equal(events.filter(event=>event.event==='driver-command').length,1)
 })
+
+test('Retained journals project scalar peer facts without copying labels, values, errors or malformed fields',async t=>{
+  const key=token(),events=[],privateText=randomBytes(32).toString('base64url')
+  const bridge=await createDriverBridge(key,{record:event=>events.push(event)})
+  t.after(()=>bridge.close())
+  const packets=[
+    {op:'query',facts:{exists:false,enabled:false,checked:false,count:0,windowCount:7},expected:{exists:false,enabled:false,checked:false,count:0}},
+    {op:'state',facts:{running:true,foreground:false,pid:process.pid,windowCount:0,webViewCount:0,textFieldCount:0,secureTextFieldCount:0,buttonCount:0},expected:{running:true,foreground:false,pid:process.pid,windowCount:0,webViewCount:0,textFieldCount:0,secureTextFieldCount:0,buttonCount:0}},
+    {op:'query',facts:{exists:privateText,enabled:1,checked:{value:true},count:-1},expected:{}},
+    {op:'state',facts:{running:privateText,foreground:1,pid:-1,windowCount:privateText,webViewCount:-1,textFieldCount:0.5,secureTextFieldCount:null,buttonCount:Number.MAX_SAFE_INTEGER+1},expected:{}},
+    {op:'fill',facts:{exists:true,running:true,pid:process.pid,count:1},expected:{}},
+  ]
+  for(const {op,facts,expected} of packets) {
+    const pending=bridge.issue({op})
+    const command=await(await request(bridge,key,'/driver/next')).json()
+    const packet={id:command.id,ok:true,...facts,label:privateText,value:privateText,error:privateText,extra:{text:privateText}}
+    assert.equal((await request(bridge,key,'/driver/result',packet)).status,200)
+    const result=await pending
+    assert.equal(result.value,privateText)
+    assert.deepEqual(events.at(-1),{event:'driver-result',id:command.id,ok:true,...expected})
+  }
+  assert.equal(JSON.stringify(events).includes(privateText),false)
+})
