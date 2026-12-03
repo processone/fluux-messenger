@@ -8,7 +8,14 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 // This type marks script-owned public messages; native exception text remains private.
-public sealed class ProofResourceFailure : Exception { public ProofResourceFailure(string message) : base(message) {} }
+public sealed class ProofResourceFailure : Exception {
+  public string ProductCode { get; private set; }
+  public int? ProductState { get; private set; }
+  public ProofResourceFailure(string message) : base(message) {}
+  public ProofResourceFailure(string message, string productCode, int productState) : base(message) {
+    ProductCode=productCode; ProductState=productState;
+  }
+}
 public static class ProofCredentials {
   [StructLayout(LayoutKind.Sequential)] struct Credential {
     public uint Flags,Type; public IntPtr Target,Comment; public long Written;
@@ -41,6 +48,9 @@ public static class ProofCredentials {
 function Assert-Stopped {
   $path=([string]$config.application).Replace('\','\\').Replace("'","\'")
   if (@(Get-CimInstance Win32_Process -Filter "ExecutablePath = '$path'").Count -ne 0) { throw [ProofResourceFailure]::new('Stop the fixture before changing its resources') }
+}
+function Assert-UnregisteredCandidate([string]$ProductCode,[int]$State) {
+  if ($State -ne -1) { throw [ProofResourceFailure]::new('Existing candidate MSI registration prevents qualification',$ProductCode,$State) }
 }
 function Candidate-Products {
   $installer=New-Object -ComObject WindowsInstaller.Installer
@@ -102,7 +112,8 @@ if ($Action -eq 'claim') {
   if (@([ProofCredentials]::Names()).Count -ne 0) { throw [ProofResourceFailure]::new('Existing application credentials prevent qualification') }
   if (@(Related-Products).Count -ne 0 -or @(Installer-Registrations).Count -ne 0) { throw [ProofResourceFailure]::new('Existing MSI or NSIS registration prevents qualification') }
   foreach($product in Candidate-Products) {
-    if ([ProofCredentials]::MsiQueryProductState($product.code) -ne -1) { throw [ProofResourceFailure]::new('Existing candidate MSI registration prevents qualification') }
+    $state=[ProofCredentials]::MsiQueryProductState($product.code)
+    Assert-UnregisteredCandidate ([string]$product.code) $state
   }
   if (@(Get-ChildItem -LiteralPath (Split-Path -Parent ([string]$config.application)) -Force).Count -ne 0) { throw [ProofResourceFailure]::new('The fixture installation directory must start empty') }
   [System.IO.File]::WriteAllText([string]$config.marker,[string]$config.owner)
@@ -194,7 +205,10 @@ if ($Action -eq 'claim') {
   while ($exceptions.Count -gt 0) {
     $exception=$exceptions.Dequeue()
     $item=@{type=$exception.GetType().FullName;hresult=$exception.HResult}
-    if ($item.type -eq 'ProofResourceFailure') { $item.message=$exception.Message }
+    if ($item.type -eq 'ProofResourceFailure') {
+      $item.message=$exception.Message
+      if ($null -ne $exception.ProductState) { $item.msi=@{productCode=$exception.ProductCode;productState=$exception.ProductState} }
+    }
     $errors+=$item
     if ($exception -is [System.AggregateException]) {
       foreach($inner in $exception.InnerExceptions) { $exceptions.Enqueue($inner) }

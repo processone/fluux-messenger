@@ -29,7 +29,16 @@ export async function windowsResourceAction(action,diagnostic,operation) {
         if(typeof item.type!=='string'||!/^[A-Za-z0-9_.+`]+$/.test(item.type)||!Number.isInteger(item.hresult))throw new Error('Invalid native exception')
         const value={type:item.type,hresult:item.hresult}
         // Only this script-owned exception contains public text; native exception messages can contain private values.
-        if(item.type==='ProofResourceFailure'&&typeof item.message==='string')value.message=item.message
+        if(item.type==='ProofResourceFailure') {
+          if(typeof item.message==='string')value.message=item.message
+          if(item.msi!==undefined) {
+            const {productCode,productState}=item.msi??{}
+            if(!Number.isInteger(productState)||productState< -2147483648||productState>2147483647)throw new Error('Invalid MSI diagnostic')
+            const validCode=typeof productCode==='string'&&/^\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}$/i.test(productCode)
+            // A missing/invalid identity can explain INVALIDARG; retain its numeric state without exporting arbitrary text.
+            value.msi={productCode:validCode?productCode:null,productState}
+          }
+        }
         return value
       })
       error.diagnostic='recorded'
@@ -116,8 +125,14 @@ export async function runNativeProof({evidence,root,outcome,record,work,cleanup}
     await clean(()=>record({event:'native-proof-stopped',reason:details.message,failure:details}))
   }
   if(restorationIncomplete(failure))errors.push(failure)
+  outcome.cleanup='pending'
   await clean(()=>writeNativeResult(evidence,root,outcome))
-  for(const action of cleanup)await clean(action)
+  for(const [index,action] of cleanup.entries()) {
+    outcome.cleanupAction=index
+    await clean(()=>writeNativeResult(evidence,root,outcome))
+    await clean(action)
+  }
+  delete outcome.cleanupAction
   outcome.cleanup=errors.length?'failed':'complete'
   outcome.result=failed||errors.length?'incomplete':'disposable-functional-pass'
   if(errors.length)outcome.cleanupErrors=errors.map(error=>nativeFailure(error))

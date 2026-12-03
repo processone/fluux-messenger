@@ -65,6 +65,54 @@ test('Resource diagnostics keep the public reason emitted by the script-owned ex
   assert.deepEqual(nativeFailure(failure).nativeErrors,[owned])
 })
 
+// Claim diagnostics must survive staging deletion; this owns encoding, not the Windows API's registration reading.
+test('Resource diagnostics persist MSI state and canonical identity after private staging deletion',async t=>{
+  const configuration=JSON.parse(await readFile(new URL('../../../apps/fluux/src-tauri/tauri.conf.json',import.meta.url),'utf8'))
+  const productCode=`{${configuration.bundle.windows.wix.upgradeCode}}`
+  for(const productState of [-2,0,2,5]) {
+    const f=await fixture(t)
+    const msi={productCode,productState}
+    const owned={type:'ProofResourceFailure',hresult:-2146233088,message:'Existing candidate MSI registration prevents qualification',msi}
+    const {failure,privateValue}=await failedAction(f,'claim',{nativeErrors:[owned]})
+    const outcome=initialOutcome()
+    const complete=await runNativeProof({...f,outcome,record:()=>{},work:async()=>{throw failure},cleanup:[]})
+    assert.equal(complete,false)
+    await assert.rejects(stat(f.root),{code:'ENOENT'})
+    const saved=JSON.parse(await readFile(join(f.evidence,'native-results.json'),'utf8'))
+    assert.equal(saved.result,'incomplete')
+    assert.equal(saved.failure.action,'claim')
+    assert.deepEqual(saved.failure.nativeErrors,[owned])
+    assert.equal(saved.failure.cause.exitCode,7)
+    assert.equal(JSON.stringify(saved).includes(privateValue),false)
+  }
+})
+
+test('Resource diagnostics retain numeric MSI failure with a missing or private non-GUID identity',async t=>{
+  for(const productCode of [null,'','private-package-identity-not-for-public-output']) {
+    const f=await fixture(t)
+    const owned={type:'ProofResourceFailure',hresult:-2146233088,message:'Existing candidate MSI registration prevents qualification',msi:{productCode,productState:-2}}
+    const {failure,original}=await failedAction(f,'claim',{nativeErrors:[owned]})
+    const saved=nativeFailure(failure)
+    assert.equal(failure.cause,original)
+    assert.equal(saved.diagnostic,'recorded')
+    assert.deepEqual(saved.nativeErrors[0].msi,{productCode:null,productState:-2})
+    assert.equal(JSON.stringify(saved).includes('private-package-identity-not-for-public-output'),false)
+  }
+})
+
+test('Resource diagnostics reject non-integer and out-of-range MSI state without losing the command cause',async t=>{
+  for(const productState of ['-2',null,2.5,2147483648,-2147483649]) {
+    const f=await fixture(t)
+    const owned={type:'ProofResourceFailure',hresult:-2146233088,msi:{productCode:null,productState}}
+    const {failure,original}=await failedAction(f,'claim',{nativeErrors:[owned]})
+    const saved=nativeFailure(failure)
+    assert.equal(failure.cause,original)
+    assert.equal(saved.diagnostic,'invalid')
+    assert.equal(saved.nativeErrors,undefined)
+    assert.equal(saved.cause.exitCode,7)
+  }
+})
+
 test('Resource diagnostics retain both the setup failure and the failed trust restoration',async t=>{
   const f=await fixture(t)
   const setup=await failedAction(f,'trust'),cleanup=await failedAction(f,'untrust')
@@ -241,6 +289,29 @@ test('Interruption during a partial final write cannot truncate the previous non
   assert.doesNotThrow(()=>{checkpoint=JSON.parse(bytes)})
   assert.equal(checkpoint.result,'incomplete')
   assert.equal(checkpoint.cleanup,'pending')
+})
+
+// Interrupted native restoration must identify its active action, not turn a pending checkpoint into success.
+test('The controller retains the active cleanup action when its process exits during restoration',async t=>{
+  const f=await fixture(t),first=join(f.root,'first-action-pending')
+  await writeFile(first,'Owned fixture cleanup marker')
+  const script=`
+    const fs=await import('node:fs/promises');
+    const {readFileSync}=await import('node:fs');
+    const config=JSON.parse(readFileSync(0,'utf8'));
+    const {runNativeProof,readinessFailure}=await import(config.module);
+    await runNativeProof({...config,outcome:{result:'disposable-functional-pass',cleanup:'complete',scenarios:[]},record:()=>{},
+      work:async()=>{throw readinessFailure('account-readiness')},
+      cleanup:[async()=>{await fs.unlink(config.first)},async()=>{process.exit(17)},async()=>{await fs.rm(config.root,{recursive:true})}]});
+  `
+  assert.throws(()=>execFileSync(process.execPath,['--input-type=module','-e',script],{input:JSON.stringify({root:f.root,evidence:f.evidence,first,module:new URL('./native-result.mjs',import.meta.url).href}),stdio:['pipe','pipe','pipe']}),error=>error.status===17)
+  const checkpoint=JSON.parse(await readFile(join(f.evidence,'native-results.json'),'utf8'))
+  assert.equal(checkpoint.cleanupAction,1)
+  assert.equal(checkpoint.result,'incomplete')
+  assert.equal(checkpoint.cleanup,'pending')
+  assert.equal(checkpoint.failure.reasonCode,'account-readiness')
+  await assert.rejects(stat(first),{code:'ENOENT'})
+  assert.equal((await stat(f.root)).isDirectory(),true)
 })
 
 test('The controller cannot publish completion when a caller throws empty command output',async t=>{
