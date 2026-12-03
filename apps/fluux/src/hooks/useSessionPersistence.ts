@@ -42,11 +42,11 @@ export interface SessionPersistence {
 
 /**
  * Whether a reopen will reconnect by itself: a tab session, a remembered FAST
- * token or a native keychain password, unless the user logged out, the app is
- * quitting, or a login link (web: URL parameters) names another account.
+ * token or a native keychain password, unless the user stopped reconnecting,
+ * the app is quitting, or a login link (web: URL parameters) names another account.
  */
 export function startupReconnectExpected(): boolean {
-  if (getReconnectIntent() === 'logged-out' || isShuttingDown()) return false
+  if (getReconnectIntent() !== 'active' || isShuttingDown()) return false
   if (useLoginPrefillStore.getState().prefill) return false
   return getSession() !== null || standaloneStartupReconnect() !== null
 }
@@ -113,13 +113,13 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
   }, [])
 
   const startupObsolete = useCallback(
-    (epoch: number) => epoch !== startupEpochRef.current || getReconnectIntent() === 'logged-out' || isShuttingDown(),
+    (epoch: number) => epoch !== startupEpochRef.current || getReconnectIntent() !== 'active' || isShuttingDown(),
     [],
   )
 
   // The one place a startup path connects. Nothing happens for an attempt that
-  // was replaced by a login link, logged out or overtaken by a shutdown in the
-  // meantime. With `saveForReload`, the tab session that reloads sign in from
+  // was replaced by a login link, cancelled, logged out or overtaken by shutdown.
+  // With `saveForReload`, the tab session that reloads sign in from
   // is saved with this sign-in's credentials as soon as the server accepts it,
   // so a password changed during the setup that follows replaces them; nothing
   // is saved for an attempt that was replaced, logged out or overtaken by then.

@@ -283,11 +283,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       hasAutoConnected.current = true
       return
     }
-    // Respect a deliberate logout: never silently re-authenticate from the
-    // keychain after the user logged out, even if credential deletion lost its
-    // race and the keychain entry survived. Mirrors the gate in
-    // useSessionPersistence — the reconnect intent is the single source of truth.
-    if (getReconnectIntent() === 'logged-out') return
+    // Cancellation keeps credentials, and logout cleanup can leave them behind.
+    // Neither permits a new automatic sign-in after the desktop reload.
+    if (getReconnectIntent() !== 'active') return
     // Quitting is not logging out, so the intent above is still 'active' — but
     // a connection opened now is killed by the exit seconds later, leaving a
     // ghost session on the server until it times out. `hasAutoConnected` cannot
