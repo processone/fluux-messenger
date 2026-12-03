@@ -153,3 +153,18 @@ it cannot inspect a recording or prove that a human observation is correct. It i
 also separate from release publication; the release workflow does not yet consume
 device evidence automatically. Missing device access remains visible as failed
 qualification and must not be relabeled as successful compilation.
+
+## Connection security reporting
+
+The Account Connection row reports the active upstream socket, not a provider's
+capabilities or the local proxy URL. Alongside the `tls` and `resume` scenarios,
+check the displayed level and measured version, group, suite and identity status
+for direct TLS and STARTTLS. A drop, retired attempt or account switch must clear
+those facts. Direct browser WebSocket reports unknown algorithms rather than an
+inferred level; plaintext and identity-verification bypass remain distinct.
+
+The policy crate's tests cover obsolete algorithms that current providers cannot
+negotiate; they are not live obsolete-handshake evidence. See
+[TLS trust policy](TLS_TRUST_POLICY.md) for the reporting-only boundary and
+provider limits. The browser `connection-security` journey covers real rendered
+layout and keyboard interaction with injected readings, not native negotiation.

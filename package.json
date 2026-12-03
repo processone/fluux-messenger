@@ -47,7 +47,7 @@
     "test:ios-project": "node --test scripts/ios-project-freshness.test.mjs",
     "test:ios-build-scripts": "node --test scripts/ios-icons.test.mjs scripts/ios-install.test.mjs scripts/ios-testflight.test.mjs scripts/ios-generated-files.test.mjs scripts/ios-project-freshness.test.mjs",
     "test:local": "node scripts/test-local.mjs",
-    "test:local:policy": "node --test scripts/test-local.test.mjs",
+    "test:local:policy": "node --test scripts/test-local.test.mjs scripts/test-tls-policy-selection.test.mjs",
     "test:install-lock": "node --test scripts/check-install-lock.test.mjs",
     "test:parallel": "node scripts/test-parallel.mjs",
     "test:coverage": "npm run test:coverage --workspaces --if-present",

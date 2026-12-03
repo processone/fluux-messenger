@@ -64,4 +64,29 @@ export interface ProxyAdapter {
    * Should be graceful — no error if proxy is not running.
    */
   stopProxy(): Promise<void>
+
+  /** Optional measured upstream status, scoped to the token on one local socket. */
+  observeTls?(attempt: string, onStatus: (snapshot: ProxyTlsSnapshot) => void): () => void
+}
+
+export interface TlsAlgorithm {
+  id: number
+  name: string
+}
+
+export interface ConnectionSecurity {
+  status: 'level0' | 'level1' | 'level2' | 'level3' | 'unknown' | 'outside-defined-levels' | 'plaintext' | 'identity-unverified'
+  route: 'websocket' | 'direct-tls' | 'starttls'
+  identity: 'verified' | 'bypassed' | 'unknown' | 'browser'
+  version: TlsAlgorithm | null
+  group: TlsAlgorithm | null
+  suite: TlsAlgorithm | null
+  obsolete: { id: number; kind: 'group' | 'suite'; reason: 'retired-draft' | 'prohibited-rc4' }[]
+}
+
+export interface ProxyTlsSnapshot {
+  attempt: string
+  connectionId: number
+  phase: 'checking' | 'connected' | 'closed'
+  report: ConnectionSecurity | null
 }

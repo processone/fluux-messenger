@@ -1610,6 +1610,7 @@ fn main() {
             upload::upload_file,
             download::download_file,
             xmpp_proxy::commands::start_xmpp_proxy,
+            xmpp_proxy::commands::get_xmpp_tls_status,
             xmpp_proxy::commands::stop_xmpp_proxy,
             mcp_start_server,
             mcp_stop_server,

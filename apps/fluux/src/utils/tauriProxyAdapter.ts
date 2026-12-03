@@ -1,4 +1,4 @@
-import type { ProxyAdapter } from '@fluux/sdk'
+import type { ProxyAdapter, ProxyTlsSnapshot } from '@fluux/sdk'
 
 /**
  * Tauri proxy adapter for native TCP/TLS XMPP connections.
@@ -34,6 +34,28 @@ export const tauriProxyAdapter: ProxyAdapter = {
       )
       throw err
     }
+  },
+
+  observeTls(attempt, onStatus) {
+    let disposed = false
+    let unlisten: (() => void) | undefined
+    let eventSeen = false
+    void (async () => {
+      const [{ listen }, { invoke }] = await Promise.all([
+        import('@tauri-apps/api/event'), import('@tauri-apps/api/core'),
+      ])
+      if (disposed) return
+      unlisten = await listen<ProxyTlsSnapshot>('proxy-tls-status', event => {
+        if (disposed || event.payload.attempt !== attempt) return
+        eventSeen = true
+        onStatus(event.payload)
+      })
+      if (disposed) { unlisten(); return }
+      // Listening first closes the handshake race; a late snapshot cannot overwrite an event.
+      const snapshot = await invoke<ProxyTlsSnapshot | null>('get_xmpp_tls_status', { attempt })
+      if (!disposed && !eventSeen && snapshot?.attempt === attempt) onStatus(snapshot)
+    })().catch(error => console.warn('Could not read live TLS details', error))
+    return () => { disposed = true; unlisten?.() }
   },
 
   async stopProxy() {

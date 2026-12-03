@@ -38,6 +38,7 @@ export const connectionBindingMethodKeys = [
   'setReconnectState',
   'setServerInfo',
   'setConnectionMethod',
+  'setConnectionSecurity',
   'setAuthMechanism',
   'setAuthMethod',
   // Own profile state

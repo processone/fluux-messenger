@@ -21,6 +21,7 @@ import type { GapInterval } from './pagination'
  * @module Types/StoreBindings
  */
 
+import type { ConnectionSecurity } from './proxy'
 import type { ConnectionStatus, ConnectionMethod } from './connection'
 import type { ServerInfo } from './discovery'
 import type { HttpUploadService } from './upload'
@@ -62,6 +63,7 @@ export interface ConnectionBindings {
   setReconnectState: (attempt: number, reconnectTargetTime: number | null) => void
   setServerInfo: (info: ServerInfo | null) => void
   setConnectionMethod: (method: ConnectionMethod | null) => void
+  setConnectionSecurity?: (report: ConnectionSecurity | null) => void
   setAuthMechanism: (mechanism: string | null) => void
   setAuthMethod: (method: 'fast-token' | 'password' | null) => void
 

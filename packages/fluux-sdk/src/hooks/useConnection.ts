@@ -101,6 +101,7 @@ export function useConnection() {
   const reconnectTargetTime = useConnectionStore((s) => s.reconnectTargetTime)
   const serverInfo = useConnectionStore((s) => s.serverInfo)
   const connectionMethod = useConnectionStore((s) => s.connectionMethod)
+  const connectionSecurity = useConnectionStore((s) => s.connectionSecurity)
   const authMechanism = useConnectionStore((s) => s.authMechanism)
   // Own profile state
   const ownAvatar = useConnectionStore((s) => s.ownAvatar)
@@ -137,6 +138,7 @@ export function useConnection() {
       reconnectTargetTime,
       serverInfo,
       connectionMethod,
+      connectionSecurity,
       authMechanism,
       // Own profile state
       ownAvatar,
@@ -169,6 +171,7 @@ export function useConnection() {
       reconnectTargetTime,
       serverInfo,
       connectionMethod,
+      connectionSecurity,
       authMechanism,
       ownAvatar,
       ownAvatarHash,

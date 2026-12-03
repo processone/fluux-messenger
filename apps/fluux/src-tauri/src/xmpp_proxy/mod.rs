@@ -2,6 +2,7 @@ pub(crate) mod commands;
 pub(crate) mod dns;
 mod framing;
 mod happy_eyeballs;
+pub(crate) mod trust;
 
 use dns::{
     parse_server_input, resolve_xmpp_server, to_ascii_host, ConnectionMode, ParsedServer,
@@ -609,8 +610,10 @@ async fn handle_connection(
     // Upgrade to WebSocket, echoing any requested subprotocol (e.g. "xmpp" per RFC 7395).
     // Browsers reject the connection if the server does not echo the Sec-WebSocket-Protocol
     // header back when the client sends one.
+    let mut attempt = None;
     #[allow(clippy::result_large_err)]
     let mut ws = accept_hdr_async(ws_stream, |req: &Request, mut resp: Response| {
+        attempt = trust::attempt_from_query(req.uri().query());
         if let Some(protocol) = req.headers().get("Sec-WebSocket-Protocol") {
             resp.headers_mut()
                 .insert("Sec-WebSocket-Protocol", protocol.clone());
@@ -620,6 +623,7 @@ async fn handle_connection(
     .await
     .map_err(|e| format!("WebSocket handshake failed: {}", e))?;
 
+    let mut socket_report = attempt.map(|attempt| trust::SocketReport::new(attempt, conn_id, app_handle.clone()));
     info!(conn_id, "WebSocket connection established");
 
     // Wait for the initial client stanza before doing expensive network work.
@@ -656,7 +660,7 @@ async fn handle_connection(
     let connect_future = connect_upstream_tls(server_input, client_domain.as_deref());
     tokio::pin!(connect_future);
 
-    let tls_stream = loop {
+    let (tls_stream, connection_mode) = loop {
         tokio::select! {
             result = &mut connect_future => {
                 match result {
@@ -742,6 +746,10 @@ async fn handle_connection(
             }
         }
     };
+
+    if let Some(report) = socket_report.as_mut() {
+        report.connected(trust::Report::from_socket(tls_stream.get_ref().1, connection_mode));
+    }
 
     let bridge_result = bridge_websocket_tls(
         ws,
@@ -948,7 +956,7 @@ where
 async fn connect_upstream_tls(
     server_input: &str,
     client_domain: Option<&str>,
-) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
+) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, ConnectionMode), String> {
     // Resolve DNS/SRV per connection (fresh resolution handles DNS changes after sleep)
     let resolve_started = Instant::now();
     let endpoints = match parse_server_input(server_input) {
@@ -979,7 +987,10 @@ async fn connect_upstream_tls(
         &endpoints,
         OVERALL_CONNECT_TIMEOUT,
         TCP_CONNECT_TIMEOUT,
-        |endpoint| async move { try_connect_endpoint(&endpoint).await },
+        |endpoint| async move {
+            let stream = try_connect_endpoint(&endpoint).await?;
+            Ok((stream, endpoint.mode))
+        },
     )
     .await
 }

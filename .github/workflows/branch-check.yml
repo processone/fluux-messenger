@@ -19,6 +19,20 @@ permissions:
   contents: read
 
 jobs:
+  tls-policy:
+    name: TLS trust policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Test policy suite selection
+        run: node --test scripts/test-tls-policy-selection.test.mjs
+      - name: Test classification and minimum rules
+        run: cargo test --locked --manifest-path apps/fluux/src-tauri/tls-trust-policy/Cargo.toml
+
   changes:
     name: Detect changed scopes
     runs-on: ubuntu-latest

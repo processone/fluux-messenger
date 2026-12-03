@@ -749,7 +749,7 @@ export type { StorageAdapter, SessionState, StoredCredentials, JoinedRoomInfo } 
 export { flush as flushPersistentStorage } from './stores/shared/throttledStorage'
 
 // Proxy adapter for WebSocket-to-TCP bridging (desktop apps)
-export type { ProxyAdapter, ProxyStartResult } from './core/types'
+export type { ProxyAdapter, ProxyStartResult, ConnectionSecurity, TlsAlgorithm, ProxyTlsSnapshot } from './core/types'
 
 // Emoji shortcode utilities (for clients that send :shortcodes: instead of Unicode)
 export { shortcodeToEmoji, convertShortcodes } from './core/emoji'

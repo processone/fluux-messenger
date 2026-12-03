@@ -1,0 +1,73 @@
+import { test, expect, type Page } from '@playwright/test'
+import type { ConnectionSecurity } from '../packages/fluux-sdk/src/core/types/proxy'
+import { bootDemo } from './harness/demoBoot'
+
+// The approved Profile reporting design requires readable narrow layouts and keyboard-accessible details.
+// TLS negotiation is proved by the native fixture journey, not by this demo's injected reading.
+const reading: ConnectionSecurity = {
+  status: 'level3', route: 'direct-tls', identity: 'verified',
+  version: { id: 0x0304, name: 'TLSv1_3' }, group: { id: 0x11ec, name: 'X25519MLKEM768' },
+  suite: { id: 0x1302, name: 'TLS13_AES_256_GCM_SHA384' }, obsolete: [],
+}
+
+async function boot(page: Page) {
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.evaluate(() => (window as unknown as { __demoClient: { stopAnimation(): void } }).__demoClient.stopAnimation())
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor()
+}
+
+async function nativeReading(page: Page) {
+  await page.evaluate(report => {
+    const store = (window as unknown as { __connectionStore: { getState(): { setConnectionMethod(method: string): void; setConnectionSecurity(report: ConnectionSecurity): void } } }).__connectionStore.getState()
+    store.setConnectionMethod('proxy')
+    store.setConnectionSecurity(report)
+  }, reading)
+}
+
+async function capture(page: Page, name: string) {
+  if (process.env.CONNECTION_SECURITY_SHOTS) await page.screenshot({ path: `${process.env.CONNECTION_SECURITY_SHOTS}/${name}.png` })
+}
+
+for (const width of [1280, 390]) {
+  test(`Connection details remain readable and dismiss with keyboard at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 })
+    await boot(page)
+    await nativeReading(page)
+    const row = page.getByRole('button', { name: /Connection Level 3/ })
+    await expect(row).toContainText('TCP/TLS')
+    await expect(page.getByText('SCRAM-SHA-256', { exact: true })).toBeVisible()
+    await capture(page, `account-${width}`)
+    await row.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Connection security' })
+    await expect(dialog.getByText('X25519MLKEM768 (0x11EC)', { exact: true })).toBeVisible()
+    const fit = await dialog.evaluate(element => {
+      const bounds = element.getBoundingClientRect()
+      const values = Array.from(element.querySelectorAll('dd')).map(value => {
+        const range = document.createRange()
+        range.selectNodeContents(value)
+        return Array.from(range.getClientRects()).every(rect => rect.left >= bounds.left && rect.right <= bounds.right)
+      })
+      return { values, withinViewport: bounds.left >= 0 && bounds.right <= innerWidth, fits: element.scrollWidth <= element.clientWidth }
+    })
+    expect(fit).toEqual({ values: [true, true, true, true, true], withinViewport: true, fits: true })
+    await capture(page, `details-${width}`)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(row).toBeFocused()
+  })
+}
+
+test('an open Connection detail follows checking and disconnect rather than keeping its previous level', async ({ page }) => {
+  await boot(page)
+  await nativeReading(page)
+  await page.getByRole('button', { name: /Connection Level 3/ }).click()
+  await page.evaluate(() => (window as unknown as { __connectionStore: { getState(): { setStatus(status: string): void } } }).__connectionStore.getState().setStatus('reconnecting'))
+  const dialog = page.getByRole('dialog', { name: 'Connection security' })
+  await expect(dialog.getByRole('status')).toHaveText('Checking connection')
+  await expect(dialog.getByText(/X25519MLKEM768/)).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { __connectionStore: { getState(): { setStatus(status: string): void } } }).__connectionStore.getState().setStatus('disconnected'))
+  await expect(dialog.getByRole('status')).toHaveText('Not connected')
+  await expect(dialog.getByText(/Hybrid post-quantum/)).toHaveCount(0)
+})
