@@ -1541,7 +1541,7 @@ fn main() {
             .expect("Initializing rolling file appender failed");
         let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
         let file_layer = tracing_subscriber::fmt::layer()
-            .with_writer(move || diagnostics::IndentContinuations(non_blocking.clone()))
+            .with_writer(non_blocking)
             .with_ansi(false)
             .with_filter(file_filter);
 
