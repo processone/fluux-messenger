@@ -4,7 +4,7 @@
 //!
 //! Nothing here uploads: the export is written to a file the person picks.
 
-use regex::{Captures, Regex};
+use regex::Regex;
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::hash::BuildHasher;
@@ -395,10 +395,6 @@ fn is_local_name(host: &str) -> bool {
         .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
 }
 
-/// Put before each token the route and address rules write, until the line is
-/// done. A token's shape proves nothing: `addr:00005223` is a server and a port.
-const WRITTEN: char = '\u{E000}';
-
 /// Whether an emitter wrote the whole `value` to say there is no server: an
 /// absent `Option` field, or the SDK's connection-failure fallback. The same
 /// words with a port, in a query or anywhere else are server names.
@@ -456,7 +452,7 @@ fn labelled_hosts(line: &str) -> Vec<Range<usize>> {
     }
     hosts.retain(|range| {
         let host = &line[range.clone()];
-        !host.is_empty() && !host.starts_with(WRITTEN) && !is_local_name(host)
+        !host.is_empty() && !is_local_name(host)
     });
     hosts.sort_by_key(|range| (range.start, usize::MAX - range.end));
     let mut copied = 0;
@@ -565,72 +561,108 @@ impl AddressScrubber {
         }
     }
 
+    /// Every rule reads the line as written. What each replaces is kept beside
+    /// the text, so no rule can take a character of the line for its own mark.
     pub fn scrub(&self, line: &str) -> String {
-        let line = ROUTE.replace_all(line, |c: &Captures| {
-            let decoded = percent_decode(&c[2]);
+        let mut spans = Spans::default();
+        for route in ROUTE.captures_iter(line) {
+            let id = route.get(2).expect("a route names an id");
+            let decoded = percent_decode(id.as_str());
             let bare = decoded.split('/').next().unwrap_or_default();
-            format!("{}{WRITTEN}{}", &c[1], self.token(bare))
-        });
-        let mut line = self.scrub_addresses(&line);
-        // From the end, so earlier ranges stay valid.
-        for host in labelled_hosts(&line).into_iter().rev() {
+            spans.claim(id.range(), self.token(bare));
+        }
+        self.claim_addresses(line, &mut spans);
+        for host in labelled_hosts(line) {
             let token = self.token(&line[host.clone()]);
-            line.replace_range(host, &token);
+            spans.cover(host, token);
         }
         // What no label introduces: socket addresses in lists and free text.
-        let line = self.scrub_ips(&IP_V6, &line);
-        let line = self.scrub_ips(&IP_V4, &line);
-        HOSTNAME
-            .replace_all(&line, |c: &Captures| {
-                let name = c[0].to_lowercase();
-                let learned = name
-                    .match_indices('.')
-                    .map(|(i, _)| &name[i + 1..])
-                    .chain([name.as_str()])
-                    .any(|suffix| self.domains.contains(suffix));
-                if learned {
-                    self.token(&name)
-                } else {
-                    c[0].to_string()
-                }
-            })
-            .replace(WRITTEN, "")
+        self.claim_ips(&IP_V6, line, &mut spans);
+        self.claim_ips(&IP_V4, line, &mut spans);
+        for name in HOSTNAME.find_iter(line) {
+            let lower = name.as_str().to_lowercase();
+            let learned = lower
+                .match_indices('.')
+                .map(|(i, _)| &lower[i + 1..])
+                .chain([lower.as_str()])
+                .any(|suffix| self.domains.contains(suffix));
+            if learned {
+                spans.claim(name.range(), self.token(&lower));
+            }
+        }
+        spans.apply(line)
     }
 
-    fn scrub_ips(&self, pattern: &Regex, line: &str) -> String {
-        pattern
-            .replace_all(line, |c: &Captures| {
-                let found = c.get(0).expect("a match has a whole group");
-                let text = found.as_str();
-                // A colon after an address, as in `…::7: timed out`, is not part of it.
-                let trimmed = match text.strip_suffix(':') {
-                    Some(rest) if !rest.ends_with(':') => rest,
-                    _ => text,
-                };
-                let end = found.start() + trimmed.len();
-                if is_remote_ip(line, found.start(), end) {
-                    format!("{}{}", self.token(trimmed), &text[trimmed.len()..])
-                } else {
-                    text.to_string()
-                }
-            })
-            .into_owned()
+    fn claim_ips(&self, pattern: &Regex, line: &str, spans: &mut Spans) {
+        for found in pattern.find_iter(line) {
+            let text = found.as_str();
+            // A colon after an address, as in `…::7: timed out`, is not part of it.
+            let trimmed = match text.strip_suffix(':') {
+                Some(rest) if !rest.ends_with(':') => rest,
+                _ => text,
+            };
+            let end = found.start() + trimmed.len();
+            if is_remote_ip(line, found.start(), end) {
+                spans.claim(found.start()..end, self.token(trimmed));
+            }
+        }
     }
 
-    fn scrub_addresses(&self, line: &str) -> String {
-        let mut out = String::with_capacity(line.len());
-        let mut copied = 0;
+    fn claim_addresses(&self, line: &str, spans: &mut Spans) {
+        let mut claimed = 0;
         for c in ADDRESS.captures_iter(line) {
             let whole = c.get(0).expect("a match has a whole group");
             // `fn@tauri://…` is a stack frame, not an address.
-            if whole.start() < copied || line[whole.end()..].starts_with("://") {
+            if whole.start() < claimed || line[whole.end()..].starts_with("://") {
                 continue;
             }
-            let end = whole.end() + resource_length(&line[..whole.start()], &line[whole.end()..]);
-            out.push_str(&line[copied..whole.start()]);
-            out.push(WRITTEN);
-            out.push_str(&self.token(&format!("{}@{}", &c[1], &c[2])));
-            copied = end;
+            claimed = whole.end() + resource_length(&line[..whole.start()], &line[whole.end()..]);
+            let token = self.token(&format!("{}@{}", &c[1], &c[2]));
+            spans.claim(whole.start()..claimed, token);
+        }
+    }
+}
+
+/// The parts of one line to replace, none overlapping another.
+#[derive(Default)]
+struct Spans(Vec<(Range<usize>, String)>);
+
+impl Spans {
+    fn claim(&mut self, range: Range<usize>, token: String) {
+        let free = self
+            .0
+            .iter()
+            .all(|(taken, _)| range.end <= taken.start || range.start >= taken.end);
+        if free {
+            self.0.push((range, token));
+        }
+    }
+
+    /// A labelled value replaces whatever was claimed inside it, so none of it
+    /// stays around the smaller span. One that starts in a claim is left alone.
+    fn cover(&mut self, mut range: Range<usize>, token: String) {
+        if self.0.iter().any(|(taken, _)| taken.contains(&range.start)) {
+            return;
+        }
+        let end = range.end;
+        self.0.retain(|(taken, _)| {
+            let inside = taken.start >= range.start && taken.start < end;
+            if inside {
+                range.end = range.end.max(taken.end);
+            }
+            !inside
+        });
+        self.0.push((range, token));
+    }
+
+    fn apply(mut self, line: &str) -> String {
+        self.0.sort_by_key(|(range, _)| range.start);
+        let mut out = String::with_capacity(line.len());
+        let mut copied = 0;
+        for (range, token) in self.0 {
+            out.push_str(&line[copied..range.start]);
+            out.push_str(&token);
+            copied = range.end;
         }
         out.push_str(&line[copied..]);
         out
@@ -1135,6 +1167,34 @@ INFO webview: start server=tls://{addr}:00005223"#,
                 s.token("edge"),
                 s.token("none"),
             )
+        );
+    }
+
+    // A server input is logged before DNS validates it, whatever it holds.
+    #[test]
+    fn private_use_characters_hide_no_server_and_are_kept_elsewhere() {
+        let mut s = AddressScrubber::new(RandomState::new());
+        let out = scrubbed(
+            &mut s,
+            "start server=\u{E000}edge:5223\nicon \u{E000} of bob@corp.test",
+        );
+        assert_eq!(
+            out,
+            format!(
+                "start server={}:5223\nicon \u{E000} of {}",
+                s.token("\u{E000}edge"),
+                s.token("bob@corp.test")
+            )
+        );
+    }
+
+    #[test]
+    fn a_server_value_around_an_address_is_replaced_whole() {
+        let mut s = AddressScrubber::new(RandomState::new());
+        let out = scrubbed(&mut s, "start server=my&edge@corp.test:5222 done");
+        assert_eq!(
+            out,
+            format!("start server={}:5222 done", s.token("my&edge@corp.test"))
         );
     }
 
