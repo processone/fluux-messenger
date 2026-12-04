@@ -53,6 +53,7 @@
     "test:coverage": "npm run test:coverage --workspaces --if-present",
     "test:e2e": "npx playwright test --config e2e/playwright.e2e.config.ts",
     "test:scroll": "npx playwright test --config e2e/playwright.e2e.config.ts --project=\"scroll-*\"",
+    "test:scroll-header-window": "npx playwright test --config e2e/playwright.window.config.ts",
     "test:composer": "npx playwright test --config e2e/playwright.e2e.config.ts --project=composer-chromium --project=composer-webkit",
     "test:popover": "npx playwright test --config e2e/playwright.e2e.config.ts --project=popover-chromium --project=popover-webkit",
     "pretypecheck": "npm run guard:sdk-link",

@@ -33,6 +33,7 @@ export const changelog: ChangelogEntry[] = [
         'Desktop: pressing Cancel reconnection beside your account now leaves you on the login screen with your saved details kept, instead of signing you straight back in',
         'Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one',
         'Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them',
+        'The first message no longer shows over the conversation header\'s shadow and coloured line when you scroll it under the header',
       ],
     }],
   },
