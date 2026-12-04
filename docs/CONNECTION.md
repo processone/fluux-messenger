@@ -155,7 +155,7 @@ duration still depends on the server's retention.
 
 ## Connection Resolution
 
-For a domain target, all platforms first try XEP-0156 WebSocket discovery via
+With No minimum, a domain target first tries XEP-0156 WebSocket discovery via
 `https://{domain}/.well-known/host-meta.json`, then `https://{domain}/.well-known/host-meta`
 if JSON yields no usable WebSocket endpoint. A configured `ConnectOptions.fallbackWebSocketUrl`
 is tried only when discovery produces no endpoint, including when discovery fails. A discovered
@@ -167,6 +167,13 @@ After those shared steps, the platform paths differ:
 - On web, the last fallback is the synthesised `wss://{domain}/ws` URL.
 - In native apps, a discovered or configured WebSocket endpoint is tried first. If it fails,
   or if neither exists, the native TCP/TLS proxy performs SRV resolution.
+
+A numbered desktop minimum bypasses WebSocket discovery and fallback. Every sign-in,
+session restore and reconnect uses a fresh native direct TLS or STARTTLS attempt;
+explicit WebSocket endpoints and unavailable native enforcement are refused instead
+of weakening the requirement. The measured TLS gate runs before authentication,
+stream resumption or buffered messages can leave the proxy. See
+[Desktop minimum enforcement](TLS_TRUST_POLICY.md#desktop-minimum-enforcement).
 
 Serving the discovery document through a redirect is an ordinary configuration. Readable redirect
 chains may use at most two hops; where browsers hide redirect targets, discovery delegates one follow
@@ -209,13 +216,18 @@ password to the keychain only after password authentication succeeds.
 |---------------------------|----------------|----------------------------------------------|
 | `fluux:disable-tcp-proxy` | `localStorage` | Force WebSocket mode in native apps (skip proxy) |
 
-Set via browser console: `localStorage.setItem('fluux:disable-tcp-proxy', 'true')`
+Set via browser console: `localStorage.setItem('fluux:disable-tcp-proxy', 'true')`.
+A numbered minimum fails closed when this flag disables its required native route.
 
 ## Files
 
 | File                                                | Role                                                                       |
 |-----------------------------------------------------|----------------------------------------------------------------------------|
 | `apps/fluux/src-tauri/src/xmpp_proxy/`              | Rust proxy: parsing, SRV resolution, TCP/TLS bridging, framing translation |
-| `apps/fluux/src-tauri/src/xmpp_proxy/commands.rs`    | Tauri commands: `start_xmpp_proxy(server)`, `stop_xmpp_proxy()`            |
+| `apps/fluux/src-tauri/src/xmpp_proxy/commands.rs`    | Tauri commands: `start_xmpp_proxy(server, minimum_level?)`, `stop_xmpp_proxy()`            |
 | `packages/fluux-sdk/src/core/modules/Connection.ts` | SDK connection module: proxy lifecycle, reconnection, WebSocket fallback   |
 | `apps/fluux/src/i18n/locales/en.json`               | UI placeholder and hint text for the server field                          |
+
+The native `minimum_level` argument is optional (`minimumLevel` in frontend IPC).
+Omitting it or passing zero retains No minimum; values 1–3 require the corresponding
+shared TLS policy. Unsupported values are rejected, not treated as No minimum.

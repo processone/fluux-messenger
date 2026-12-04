@@ -862,11 +862,8 @@ export class Connection extends BaseModule {
         }
         preferWebSocketFirst = false
       }
-      // Preferred path on desktop for domain inputs:
-      // 1) try a discovered or configured-fallback WebSocket first,
-      // 2) then fall back to SRV/proxy only if direct WebSocket fails.
-      // The winning endpoint is persisted in this.credentials.server and reused
-      // by reconnect attempts so we avoid repeating discovery/SRV checks each time.
+      // Preserve No minimum's WebSocket preference. Numbered requirements must
+      // instead reach the native TLS gate before any XMPP authentication.
       if (preferWebSocketFirst) {
         const directWebSocketUrl = await resolveDirectWebSocket()
         throwIfCancelled()
@@ -3152,8 +3149,8 @@ export class Connection extends BaseModule {
         this.stores.console.addEvent('No SM state available, will start new session', 'sm')
       }
 
-      // Clean up old client (the proxy stays running — each new WS connection
-      // creates a fresh TCP/TLS connection with independent DNS resolution)
+      // A retained No minimum listener owns independent upstream sockets.
+      // Strict attempts retire it below so they cannot inherit an older policy.
       this.cleanupClient()
       logInfo('attemptReconnect: old client cleaned up')
 
@@ -3190,9 +3187,8 @@ export class Connection extends BaseModule {
         this.credentials = reconnectOptions
         this.setConnectionMethod('proxy')
       }
-      // Reconnect should reuse the previously selected endpoint (direct WS or
-      // cached local proxy URL). This keeps reconnect fast and avoids repeating
-      // discovery/SRV resolution on every retry.
+      // No minimum retains its selected endpoint to avoid repeated discovery.
+      // Numbered attempts use the fresh policy-bound listener obtained above.
       const reconnectUsesCachedProxy = this.proxyManager.hasProxy && this.isLocalProxyServer(reconnectOptions.server)
       if (reconnectUsesCachedProxy) {
         this.stores.console.addEvent(
@@ -3206,7 +3202,7 @@ export class Connection extends BaseModule {
       } catch (reconnectError) {
         const errorMsg = reconnectError instanceof Error ? reconnectError.message : String(reconnectError)
 
-        // Two recovery paths on reconnect failure:
+        // No minimum retains two transport-recovery paths; strict retries cannot fall back:
         //
         //  (1) `shouldRefreshProxy` — we were already on the Rust proxy and the
         //      cached endpoint died (e.g., proxy watchdog closed the socket).

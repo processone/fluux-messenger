@@ -17,7 +17,7 @@ pub(crate) async fn start_xmpp_proxy(
 ) -> Result<xmpp_proxy::ProxyStartResult, String> {
     tokio::time::timeout(
         START_XMPP_PROXY_COMMAND_TIMEOUT,
-        xmpp_proxy::start_proxy_with_minimum(
+        xmpp_proxy::start_proxy(
             server,
             Some(app),
             super::minimum::parse(minimum_level.unwrap_or(0))?,

@@ -38,19 +38,19 @@ export function LoginMinimumConnectionLevel({ jid, disabled }: { jid: string; di
 
 export function AccountMinimumConnectionLevel() {
   const { t } = useTranslation()
-  const { jid, isConnected } = useConnection()
+  const { jid, isConnected, isConnecting } = useConnection()
   const { client } = useXMPPContext()
   const [draft, setDraft] = useState<{ jid: string; value: number } | null>(null)
   const [error, setError] = useState('')
   const saved = connectionMinimumForDisplay(jid ?? '')
   const value = draft?.jid === jid ? draft.value : saved
   return <div className="px-4 py-3 space-y-3">
-    <MinimumLevelSelect value={value} disabled={!jid}
+    <MinimumLevelSelect value={value} disabled={!jid || isConnecting}
       onChange={value => { if (jid) setDraft({ jid, value }) }} />
-    <button type="button" disabled={!jid || value < 0 || value === saved}
+    <button type="button" disabled={!jid || isConnecting || value < 0 || value === saved}
       className="rounded-lg bg-fluux-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
       onClick={() => {
-        if (!jid) return
+        if (!jid || isConnecting) return
         try {
           saveConnectionMinimum(jid, value)
           setError('')
