@@ -27,6 +27,7 @@ import { TextInput } from '../ui/TextInput'
 import { BottomSheet } from '../ui/BottomSheet'
 import { DEGRADED_STATUS_GRACE_MS, useConnectionStep } from '../ConnectionStep'
 import { PRESENCE_COLORS } from '@/constants/ui'
+import { markReconnectCancelled } from '@/utils/reconnectIntent'
 
 const ChangelogModal = lazy(() => import('../ChangelogModal').then((m) => ({ default: m.ChangelogModal })))
 
@@ -399,7 +400,10 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
           <Tooltip content={t('status.cancelReconnection')} position="top">
             <button
               type="button"
-              onClick={() => client.cancelReconnect()}
+              onClick={() => {
+                markReconnectCancelled()
+                client.cancelReconnect()
+              }}
               aria-label={t('status.cancelReconnection')}
               className="focus-ring flex size-8 flex-shrink-0 items-center justify-center rounded text-fluux-muted hover:text-fluux-error hover:bg-fluux-hover"
             >

@@ -86,6 +86,12 @@ Use `--inherited-display` only with an already working DISPLAY and authorization
 That mode copies X authorization into the disposable profile and never stops,
 restarts or reconfigures the inherited display.
 
+## Cancel reconnection regression
+
+The opt-in [Cancel journey](cancel/README.md) adds a disposable loopback XMPP
+server to verify cancellation across the desktop reload, ordinary reconnect and
+manual sign-in recovery. It retains the supervisor's isolation and cleanup.
+
 ## Failure and cleanup proof
 
 ```sh

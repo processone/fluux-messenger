@@ -3,12 +3,13 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { access, appendFile, chmod, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebDriver, until } from './webdriver.mjs'
+import { createProtocolLog } from './protocol-log.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../..')
 const driverVersion = '2.0.5'
@@ -77,10 +78,16 @@ async function ownsListener(group, port) {
 
 async function worker(config) {
   const { profile, evidence, inherited, app, driver, webkit, fail } = config
-  let pending = Promise.resolve()
+  const protocol = createProtocolLog(join(evidence, 'session.jsonl'))
+  let screenshotName
   const log = event => {
-    if (event.path?.endsWith('/screenshot')) event = { ...event, response: { screenshot: 'login.png' } }
-    pending = pending.then(() => appendFile(join(evidence, 'session.jsonl'), `${JSON.stringify(event)}\n`))
+    if (event.path?.endsWith('/screenshot')) event = { ...event, response: { screenshot: screenshotName } }
+    protocol.write(event)
+  }
+  const picture = async name => {
+    screenshotName = `${name}.png`
+    const image = await client.command('GET', `/session/${client.id}/screenshot`)
+    await writeFile(join(evidence, screenshotName), Buffer.from(image, 'base64'))
   }
   if (!inherited) {
     const auth = join(profile, 'Xauthority')
@@ -111,6 +118,7 @@ async function worker(config) {
   native.unref()
   const group = +command('ps', ['-o', 'pgid=', '-p', `${process.pid}`])
   const client = new WebDriver(port, log)
+  const failures = []
   try {
     await until(async () => {
       assert.equal(native.exitCode, null, 'tauri-driver exited during startup')
@@ -133,13 +141,32 @@ async function worker(config) {
     assert.equal(typeof tray.enabled, 'boolean')
     assert.equal(typeof tray.available, 'boolean')
     log({ nativeCommand: 'get_tray_status', result: tray })
-    const screenshot = await client.command('GET', `/session/${client.id}/screenshot`)
-    await writeFile(join(evidence, 'login.png'), Buffer.from(screenshot, 'base64'))
+    await picture('login')
     if (fail) assert.fail('Requested failure-cleanup proof after native assertions')
     log({ assertions: 'Login address, keyboard focus and native IPC passed' })
-  } finally {
-    try { await client.close() } finally { await pending }
+    if (config.journey) {
+      const appPid = async () => {
+        const matches = []
+        for (const pid of await groupMembers(group)) {
+          try { if (await readlink(`/proc/${pid}/exe`) === app) matches.push(pid) }
+          catch (error) { if (!['ENOENT', 'ESRCH', 'EACCES'].includes(error.code)) throw error }
+        }
+        assert.equal(matches.length, 1, 'Expected exactly one owned native Fluux process')
+        return matches[0]
+      }
+      await (await import(config.journey.module)).run(client, config.journey, evidence, appPid, picture)
+    }
+  } catch (error) {
+    failures.push(error)
   }
+  try { await client.close() } catch (error) {
+    failures.push(new Error(`Session cleanup: ${String(error)}`, { cause: error }))
+  }
+  try { await protocol.flush() } catch (error) {
+    failures.push(new Error(`Protocol log cleanup: ${String(error)}`, { cause: error }))
+  }
+  if (failures.length === 1) throw failures[0]
+  if (failures.length > 1) throw new AggregateError(failures, failures.map(String).join('\n'))
 }
 
 async function main() {
@@ -149,7 +176,7 @@ async function main() {
   const options = { app: join(root, 'apps/fluux/src-tauri/target/debug/fluux'), driver: defaultDriver }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]
-    if (['--app', '--driver', '--evidence'].includes(arg)) {
+    if (['--app', '--driver', '--evidence', '--journey'].includes(arg)) {
       if (!args[i + 1] || args[i + 1].startsWith('--')) throw new Error(`${arg} needs a path`)
       options[arg.slice(2)] = resolve(args[++i])
     } else if (['--preflight', '--inherited-display', '--fail-after-session'].includes(arg)) options[arg.slice(2)] = true
@@ -166,7 +193,8 @@ async function main() {
   if (!relative(root, options.evidence).startsWith('..')) throw new Error('Evidence must be outside the working copy')
   await mkdir(options.evidence, { recursive: true })
   await writeFile(join(options.evidence, 'identity.json'), JSON.stringify(info, null, 2), { flag: 'wx' })
-  const profile = await mkdtemp(join(tmpdir(), 'fluux-linux-gui-'))
+  const journey = options.journey ? JSON.parse(await readFile(options.journey, 'utf8')) : undefined
+  const profile = await mkdtemp(join(journey?.scratch ?? tmpdir(), 'fluux-linux-gui-'))
   let log
   let child
   let interrupted
@@ -189,6 +217,7 @@ async function main() {
     process.on('SIGINT', onInt)
     log = await open(join(options.evidence, 'native.log'), 'wx')
     const env = { PATH: process.env.PATH, LANG: 'C.UTF-8', HOME: profile, GDK_BACKEND: 'x11' }
+    if (journey) env.SSL_CERT_FILE = journey.ca
     for (const key of ['CONFIG', 'DATA', 'CACHE', 'RUNTIME']) {
       env[`XDG_${key}_HOME`] = join(profile, key.toLowerCase())
       await mkdir(env[`XDG_${key}_HOME`], { mode: 0o700 })
@@ -203,9 +232,11 @@ async function main() {
     }
     const busConfig = join(profile, 'bus.conf')
     // No service directories: private IPC must not activate a credential store or desktop service.
-    await writeFile(busConfig, '<busconfig><type>session</type><listen>unix:tmpdir=' + profile + '</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>')
+    // Abstract sockets avoid the Unix address limit when the isolated profile path is long.
+    const busAddress = `unix:abstract=fluux-gui-${process.pid}-${randomBytes(8).toString('hex')}`
+    await writeFile(busConfig, '<busconfig><type>session</type><listen>' + busAddress + '</listen><auth>EXTERNAL</auth><policy context="default"><allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/></policy></busconfig>')
     assert.equal(interrupted, undefined, `Launcher interrupted: ${interrupted}`)
-    child = spawn('dbus-run-session', ['--config-file', busConfig, '--', process.execPath, fileURLToPath(import.meta.url), '--worker', JSON.stringify({ profile, evidence: options.evidence, inherited: options['inherited-display'], app: options.app, driver: options.driver, webkit: info.webkit, fail: options['fail-after-session'] })], { env, detached: true, stdio: ['ignore', log.fd, log.fd] })
+    child = spawn('dbus-run-session', ['--config-file', busConfig, '--', process.execPath, fileURLToPath(import.meta.url), '--worker', JSON.stringify({ profile, evidence: options.evidence, inherited: options['inherited-display'], app: options.app, driver: options.driver, webkit: info.webkit, fail: options['fail-after-session'], journey })], { env, detached: true, stdio: ['ignore', log.fd, log.fd] })
     const exit = once(child, 'exit')
     const timer = setTimeout(() => onSignal('timeout'), 120000)
     let code
