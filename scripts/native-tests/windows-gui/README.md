@@ -104,15 +104,20 @@ same owned job, profiles and cleanup.
 }
 ```
 
-- `module` is a repository-relative path. Windows imports it from the workspace's
-  exported source, so only the committed version the executable was built from runs.
+- `module` is a repository-relative path to a regular file committed in the
+  version the workspace was built from. The WSL entry point records its Git blob
+  id; Windows refuses the run unless the exported file, reached without links or
+  junctions, has exactly those bytes, so an edited export cannot run a journey
+  under the original build identity.
 - `ca` is the only trust root the app uses: the supervisor sets `SSL_CERT_FILE`
-  for the app and removes `SSL_CERT_DIR`. Nothing is added to a Windows
+  for the app and removes every other spelling of `SSL_CERT_FILE` and
+  `SSL_CERT_DIR`, since Windows names ignore case. Nothing is added to a Windows
   certificate store.
 - `deadlineSeconds` (60 to 3600) replaces the smoke's 150-second supervisor
   deadline for the whole session, including the journey's own waits.
 - Each `paths` entry, and `ca`, is converted to its Windows path. The translated
-  configuration is saved as `journey.json` in the evidence directory.
+  configuration, with the module's blob id, is saved as `journey.json` in the
+  evidence directory.
 
 The journey receives `config.webdriver`, the shared WebDriver helper's URL,
 `appPid()`, which returns the one owned Fluux process, and `picture(name)`, which
@@ -146,11 +151,18 @@ still checked against the XMPP domain.
 The normal run expects the fixture's independent `negotiated` event to show
 TLS 1.3 and `X25519MLKEM768`, followed by authentication, presence and the
 signed-in view (`signed-in.png`). `--untrusted-ca` gives the app a valid root that
-did not issue the server certificate: the attempt must end at login with no
-completed handshake and no authentication during a five-second observation
-(`untrusted-refused.png`). `result.json`, `journey.jsonl`, `server.jsonl` and
-`server-errors.log` join the usual evidence. Certificates, keys and the compiled
-fixture are deleted when the launcher exits.
+did not issue the server certificate: the attempt must end at login with every
+fixture connection closed, no completed handshake and no authentication during a
+five-second observation (`untrusted-refused.png`). The app's own log must also
+classify every refused handshake as `certificate-untrusted`, so an unreadable CA
+or another TLS failure does not pass as a certificate refusal; those log lines are
+kept as `native-handshake-failures.log`.
+
+The launcher creates the output directory itself and refuses one that exists. The
+harness evidence, including `result.json` and `journey.jsonl`, goes in its
+`harness` subdirectory; the fixture's `server.jsonl` and `server-errors.log` sit
+beside it. If setup fails, the launcher prints its certificate and fixture logs.
+Certificates, keys and the compiled fixture are deleted when the launcher exits.
 
 This route qualifies reachability and certificate trust for a journey, not any
 TLS policy. A journey for another feature supplies its own fixture and
@@ -207,8 +219,9 @@ Expect nonzero after native assertions and screenshot capture. Both success and
 failure must leave `job.json` with `remaining: 0` and `cleanup.json` without an
 error, with every owned directory removed. A nonempty `retained` or `errors` list is a
 cleanup failure, not a pass. Protocol calls have 30-second
-bounds; the supervisor allows 150 seconds for the worker and ten seconds for
-job shutdown. The WSL entry point converts SIGINT/SIGTERM to a cancellation file;
+bounds. The supervisor allows the smoke's worker 150 seconds by default; a
+journey's `deadlineSeconds` replaces that limit (see [Journeys](#journeys)). Job
+shutdown has ten seconds. The WSL entry point converts SIGINT/SIGTERM to a cancellation file;
 writing an empty `cancel` file in the run's evidence directory requests the same
 shutdown. Cancellation and the deadline produce nonzero status.
 

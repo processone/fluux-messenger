@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFile, readFile, writeFile } from 'node:fs/promises'
+import { appendFile, readFile, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
@@ -30,6 +30,16 @@ export async function run(client, config, evidence, appPid, picture) {
     const entry = { step, pid: await appPid(), ...value }
     await appendFile(join(evidence, 'journey.jsonl'), `${JSON.stringify(entry)}\n`)
     return entry
+  }
+  const logDirectory = await client.command('POST', `/session/${client.id}/execute/async`, {
+    script: 'const done = arguments[arguments.length - 1]; window.__TAURI_INTERNALS__.invoke("get_default_log_directory").then(done, e => done({error: String(e)}));', args: [],
+  })
+  assert.equal(typeof logDirectory, 'string')
+  // The native proxy logs each refused handshake with its class; the profile is fresh, so every line belongs to this journey.
+  const handshakeFailures = async () => {
+    const names = (await readdir(logDirectory)).filter(name => /^fluux\.\d{4}-\d{2}-\d{2}\.log$/.test(name))
+    const text = (await Promise.all(names.map(name => readFile(join(logDirectory, name), 'utf8')))).join('')
+    return text.split('\n').filter(line => line.includes('TLS handshake failed'))
   }
   const click = async selector => client.command('POST', `/session/${client.id}/element/${await client.element(selector)}/click`, {})
   async function fill(selector, text) {
@@ -74,6 +84,8 @@ export async function run(client, config, evidence, appPid, picture) {
   const refused = await until(async () => {
     const list = await events()
     assert.ok(count(list, 'accepted') >= 1, 'The app has not reached the fixture yet')
+    assert.equal(count(list, 'connection-ended'), count(list, 'accepted'), 'A fixture connection is still open')
+    assert.ok((await handshakeFailures()).length, 'The native proxy has not logged a refused handshake yet')
     const current = await state()
     assert.equal(current.login, true)
     assert.equal(current.submitEnabled, true, 'The sign-in attempt is still running')
@@ -83,11 +95,17 @@ export async function run(client, config, evidence, appPid, picture) {
   // An absence claim needs a bounded observation; a late retry or other route would authenticate here.
   await delay(5000)
   const list = await events()
+  const failures = await handshakeFailures()
+  await writeFile(join(evidence, 'native-handshake-failures.log'), failures.join('\n'))
   const final = await record('untrusted-refused', {
-    ...(await state()), accepted: count(list, 'accepted'), negotiated: count(list, 'negotiated'), authenticated: count(list, 'authenticated'),
+    ...(await state()), accepted: count(list, 'accepted'), ended: count(list, 'connection-ended'),
+    negotiated: count(list, 'negotiated'), authenticated: count(list, 'authenticated'), handshakeFailures: failures.length,
   })
-  await writeFile(join(evidence, 'result.json'), JSON.stringify({ expect, account, server, actual: 'refused', refused: refused.current, final }, null, 2))
   assert.equal(final.login, true)
+  assert.equal(final.ended, final.accepted, 'A fixture connection is still open')
   assert.equal(final.negotiated, 0, 'The app completed a handshake with a server its trusted root did not issue')
   assert.equal(final.authenticated, 0, 'Credentials reached a server the app could not verify')
+  // Another failure, such as an unreadable CA or a protocol mismatch, would also refuse; only this class shows the certificate check did.
+  assert.ok(failures.length && failures.every(line => line.includes('certificate-untrusted')), 'The native refusal was not an untrusted certificate')
+  await writeFile(join(evidence, 'result.json'), JSON.stringify({ expect, account, server, actual: 'refused', refused: refused.current, final }, null, 2))
 }

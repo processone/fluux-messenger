@@ -11,12 +11,19 @@ evidence=$3
 expect=signed-in
 [[ $# -eq 4 ]] && expect=untrusted
 [[ -z $(git -C "$repo" status --porcelain) ]] || { echo 'Commit the checkout first' >&2; exit 2; }
-# The harness creates the evidence directory, so server records are copied only into this run's own output.
-[[ $evidence == /* && ! -e $evidence ]] || { echo 'Choose a new absolute evidence directory' >&2; exit 2; }
+# Creating the directory here reserves it, so fixture records land only in this run's own output.
+[[ $evidence == /* ]] && mkdir -- "$evidence" || { echo 'Choose a new absolute evidence directory' >&2; exit 2; }
 scratch=$(mktemp -d "$temp/windows-tls-sign-in.XXXXXXXX")
 fixture_pid=
 cleanup() {
+  local status=$?
   if [[ -n $fixture_pid ]]; then kill "$fixture_pid" 2>/dev/null || true; wait "$fixture_pid" 2>/dev/null || true; fi
+  if (( status != 0 )); then
+    # These logs explain a failed setup and hold no key material; the keys go with the rest of scratch.
+    for log in cert-build.log server-errors.log; do
+      if [[ -s $scratch/$log ]]; then echo "--- $log" >&2; cat -- "$scratch/$log" >&2; fi
+    done
+  fi
   rm -rf -- "$scratch"
 }
 trap cleanup EXIT
@@ -46,7 +53,7 @@ port=
 for _ in $(seq 100); do
   port=$(sed -n 's/^{"event":"listening","port":\([0-9]*\)}$/\1/p' "$scratch/server.jsonl")
   [[ -n $port ]] && break
-  kill -0 "$fixture_pid"
+  kill -0 "$fixture_pid" 2>/dev/null || { echo 'Disposable fixture exited before listening' >&2; exit 1; }
   sleep 0.1
 done
 [[ -n $port ]] || { echo 'Disposable fixture did not start' >&2; exit 1; }
@@ -58,12 +65,10 @@ writeFileSync(file, JSON.stringify({
   ca, deadlineSeconds: 300, paths: { events }, data: { port: Number(port), domain, expect },
 }))' "$scratch/journey.json" "$trusted" "$scratch/server.jsonl" "$port" "$domain" "$expect"
 status=0
-node "$repo/scripts/native-tests/windows-gui/wsl.mjs" run --workspace "$workspace" --evidence "$evidence" --journey "$scratch/journey.json" || status=$?
+node "$repo/scripts/native-tests/windows-gui/wsl.mjs" run --workspace "$workspace" --evidence "$evidence/harness" --journey "$scratch/journey.json" || status=$?
 kill "$fixture_pid" 2>/dev/null || true
 wait "$fixture_pid" 2>/dev/null || true
 fixture_pid=
-if [[ -d $evidence ]]; then
-  cp "$scratch/server.jsonl" "$evidence/server.jsonl"
-  cp "$scratch/server-errors.log" "$evidence/server-errors.log"
-fi
+cp "$scratch/server.jsonl" "$evidence/server.jsonl"
+cp "$scratch/server-errors.log" "$evidence/server-errors.log"
 exit "$status"

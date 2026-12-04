@@ -52,16 +52,20 @@ async function main() {
       await writeFile(join(workspace, 'source.json'), JSON.stringify({ commit }))
     }
     assert.deepEqual(JSON.parse(await readFile(marker, 'utf8')), ownership)
+    const source = JSON.parse(await readFile(join(workspace, 'source.json'), 'utf8'))
+    assert.equal(source.commit, command('git', ['-C', root, 'rev-parse', 'HEAD']), 'Rebuild the workspace for the current committed version')
     if (evidence) await mkdir(evidence)
     let journeyFile
     if (journey) {
+      // Windows checks the exported module's bytes against this blob, since the export itself can be edited after the build.
+      const [entry, ...others] = command('git', ['-C', root, 'ls-tree', source.commit, '--', journey.module]).split('\n')
+      const [, , blob, path] = entry.match(/^(100644|100755) blob ([0-9a-f]{40}|[0-9a-f]{64})\t(.*)$/) ?? []
+      assert.ok(!others.length && path === journey.module, 'Commit the journey module as a regular file')
       // Windows reads WSL files through their UNC paths; the translated copy also records what the run used.
       journeyFile = join(evidence, 'journey.json')
       const paths = Object.fromEntries(Object.entries(journey.paths ?? {}).map(([name, path]) => [name, windows(path)]))
-      await writeFile(journeyFile, JSON.stringify({ ...journey, ca: windows(journey.ca), paths }, null, 2), { flag: 'wx' })
+      await writeFile(journeyFile, JSON.stringify({ ...journey, blob, ca: windows(journey.ca), paths }, null, 2), { flag: 'wx' })
     }
-    const source = JSON.parse(await readFile(join(workspace, 'source.json'), 'utf8'))
-    assert.equal(source.commit, command('git', ['-C', root, 'rev-parse', 'HEAD']), 'Rebuild the workspace for the current committed version')
     // Windows Node keeps driver traffic on Windows loopback even with WSL NAT networking.
     const script = mode === 'build' ? join(root, 'scripts/native-tests/windows-gui/windows.mjs') : join(workspace, 'source/scripts/native-tests/windows-gui/windows.mjs')
     const node = command(powershell, encodedPowerShell("$ErrorActionPreference='Stop'; (Get-Command node.exe -CommandType Application).Source"))

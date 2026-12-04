@@ -7,6 +7,8 @@ export const identity = 'net.processone.fluux.dev.gui-test'
 export const driverVersion = '2.0.5'
 export const features = ['production-tls', 'windows-gui-test']
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+// Git's object id for file bytes: its object format's hash over a type-and-length header and the bytes.
+export const gitBlobId = (bytes, format) => createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
 export const psLiteral = value => `'${String(value).replaceAll("'", "''")}'`
 export const encodedPowerShell = script => ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')]
 

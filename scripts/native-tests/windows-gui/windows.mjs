@@ -3,13 +3,12 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:net'
-import { mkdir, readFile, writeFile, rm, access } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm, access, realpath } from 'node:fs/promises'
 import { appendFileSync, closeSync, openSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { checkBuild, checkJourney, cleanupProfiles, driverVersion, encodedPowerShell, features, identity, parseOptions, psLiteral, sha256 } from './common.mjs'
+import { checkBuild, checkJourney, cleanupProfiles, driverVersion, encodedPowerShell, features, gitBlobId, identity, parseOptions, psLiteral, sha256 } from './common.mjs'
 import { confirmWorkspaceStopped, leaseFile, requireWorkspaceJob } from './workspace.mjs'
-import { contains } from './paths.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const ps = script => execFileSync('powershell.exe', encodedPowerShell(`$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; ${script}`), { encoding: 'utf8', timeout: 30000 }).trim()
@@ -123,10 +122,13 @@ async function port() {
 async function loadJourney(file) {
   const journey = checkJourney(JSON.parse(await readFile(file, 'utf8')))
   // In run mode this file executes from the workspace export, so the module resolves inside reviewed source.
-  const source = resolve(here, '../../..')
-  const module = resolve(source, journey.module)
-  assert.ok(contains(source, module), 'Journey module must stay inside the reviewed source export')
-  await access(module)
+  const source = await realpath.native(resolve(here, '../../..'))
+  const module = join(source, ...journey.module.split('/'))
+  // A link or junction anywhere on the way would import a file other than the one checked here.
+  assert.equal(await realpath.native(module), module, 'Journey module must be a file of the source export itself')
+  assert.match(journey.blob, /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'The launcher must name the committed journey blob')
+  assert.equal(gitBlobId(await readFile(module), journey.blob.length === 64 ? 'sha256' : 'sha1'), journey.blob,
+    'Journey module differs from the reviewed commit')
   await access(journey.ca)
   return { ...journey, module: pathToFileURL(module).href, webdriver: pathToFileURL(join(source, 'scripts/native-tests/linux-gui/webdriver.mjs')).href }
 }
@@ -156,8 +158,9 @@ async function run(workspace, evidence, fail, expectedCommit, journeyFile) {
     const env = { ...process.env, FLUUX_GUI_TEST_TOKEN: token, WEBVIEW2_USER_DATA_FOLDER: join(profile, 'webview') }
     if (journey) {
       // rustls-native-certs reads these instead of the Windows stores, so the disposable CA is the only trust root.
+      // Windows names are case-insensitive, so an inherited variant in any case would still add roots.
+      for (const name of Object.keys(env)) if (/^SSL_CERT_(?:FILE|DIR)$/i.test(name)) delete env[name]
       env.SSL_CERT_FILE = journey.ca
-      delete env.SSL_CERT_DIR
     }
     // Inline commands work under Restricted script policy; no execution-policy setting is changed.
     const result = await ownedJob({ script: join(here, 'worker.mjs'), args: [config], workspace, env,

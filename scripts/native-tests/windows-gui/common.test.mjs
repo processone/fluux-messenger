@@ -5,7 +5,7 @@ import { hash } from 'node:crypto'
 import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkBuild, checkJourney, cleanupProfiles, parseOptions } from './common.mjs'
+import { checkBuild, checkJourney, cleanupProfiles, gitBlobId, parseOptions } from './common.mjs'
 
 const config = JSON.parse(await readFile(new URL('../../../apps/fluux/src-tauri/tauri.windows-gui.conf.json', import.meta.url), 'utf8'))
 const devConfig = JSON.parse(await readFile(new URL('../../../apps/fluux/src-tauri/tauri.dev.conf.json', import.meta.url), 'utf8'))
@@ -85,6 +85,16 @@ async function profiles(action) {
     await action({ local, roaming, token })
   } finally { await rm(directory, { recursive: true }) }
 }
+
+// Review finding: Windows must refuse an exported journey whose bytes differ from the commit's blob.
+test('journey blob id matches Git for the exported bytes and changes with them', () => {
+  const module = 'scripts/native-tests/windows-gui/tls-sign-in/tls-sign-in-journey.mjs'
+  const cwd = new URL('.', import.meta.url)
+  const bytes = execFileSync('git', ['show', `HEAD:${module}`], { cwd })
+  const id = execFileSync('git', ['rev-parse', `HEAD:${module}`], { cwd, encoding: 'utf8' }).trim()
+  assert.equal(gitBlobId(bytes, 'sha1'), id)
+  assert.notEqual(gitBlobId(Buffer.concat([bytes, Buffer.from('\n')]), 'sha1'), id)
+})
 
 test('unconfirmed shutdown retains every profile without touching its marker', async () => {
   await profiles(async ({ local, roaming, token }) => {
