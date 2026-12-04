@@ -7,7 +7,7 @@ import type { ConnectOptions, LoginPrefill } from '@fluux/sdk'
 import { getResource } from '@/utils/xmppResource'
 import { platform } from '@/platform'
 import { getCredentials, hasSavedCredentials } from '@/utils/keychain'
-import { getReconnectIntent } from '@/utils/reconnectIntent'
+import { isStartupReconnectAllowed } from '@/utils/reconnectIntent'
 import { isShuttingDown } from '@/utils/appShutdown'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
 import { standaloneStartupReconnect } from '@/utils/startupReconnect'
@@ -42,11 +42,11 @@ export interface SessionPersistence {
 
 /**
  * Whether a reopen will reconnect by itself: a tab session, a remembered FAST
- * token or a native keychain password, unless the user logged out, the app is
- * quitting, or a login link (web: URL parameters) names another account.
+ * token or a native keychain password, unless the user stopped reconnecting,
+ * the app is quitting, or a login link (web: URL parameters) names another account.
  */
 export function startupReconnectExpected(): boolean {
-  if (getReconnectIntent() === 'logged-out' || isShuttingDown()) return false
+  if (!isStartupReconnectAllowed() || isShuttingDown()) return false
   if (useLoginPrefillStore.getState().prefill) return false
   return getSession() !== null || standaloneStartupReconnect() !== null
 }
@@ -113,13 +113,13 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
   }, [])
 
   const startupObsolete = useCallback(
-    (epoch: number) => epoch !== startupEpochRef.current || getReconnectIntent() === 'logged-out' || isShuttingDown(),
+    (epoch: number) => epoch !== startupEpochRef.current || !isStartupReconnectAllowed() || isShuttingDown(),
     [],
   )
 
   // The one place a startup path connects. Nothing happens for an attempt that
-  // was replaced by a login link, logged out or overtaken by a shutdown in the
-  // meantime. With `saveForReload`, the tab session that reloads sign in from
+  // was replaced by a login link, cancelled, logged out or overtaken by shutdown.
+  // With `saveForReload`, the tab session that reloads sign in from
   // is saved with this sign-in's credentials as soon as the server accepts it,
   // so a password changed during the setup that follows replaces them; nothing
   // is saved for an attempt that was replaced, logged out or overtaken by then.
@@ -381,14 +381,9 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     if (autoReconnectCheckedRef.current || status !== 'disconnected') return
     autoReconnectCheckedRef.current = true
 
-    // Single source of truth: if the user deliberately logged out, never
-    // auto-reconnect — no matter which credential (sessionStorage session,
-    // FAST token or keychain password) happened to survive cleanup, and
-    // regardless of the webview reload that resets the in-memory guard above.
-    // The intent is persisted in localStorage so it survives that reload;
-    // logout sets it synchronously before any cleanup runs. This replaces the
-    // previous "delete the credential fast enough to beat the reload" race
-    // with a guard that runs first. `startupPending` already folded it in.
+    // Surviving credentials do not override logout or this desktop session's
+    // cancellation. Both stops survive reload; only logout survives a fresh
+    // launch. `startupPending` already applied that startup-only gate.
     if (!startupPending) return
     void runStartup(startupEpochRef.current)
   }, [status, startupPending, runStartup])

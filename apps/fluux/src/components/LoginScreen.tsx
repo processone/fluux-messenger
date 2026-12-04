@@ -14,7 +14,7 @@ import { hasSavedCredentials, getCredentials, saveCredentials, deleteCredentials
 import { platform } from '@/platform'
 import { getConnectionServerOptions } from '@/config/wellKnownServers'
 import { useWindowDrag } from '@/hooks'
-import { getReconnectIntent } from '@/utils/reconnectIntent'
+import { clearStartupReconnectCancellation, isStartupReconnectAllowed } from '@/utils/reconnectIntent'
 import { isShuttingDown } from '@/utils/appShutdown'
 import { prewarmOpenpgpUnlock } from '@/utils/openpgpPrewarm'
 import { ensureDeepLinkRouter } from '@/utils/deepLinkRouter'
@@ -283,11 +283,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       hasAutoConnected.current = true
       return
     }
-    // Respect a deliberate logout: never silently re-authenticate from the
-    // keychain after the user logged out, even if credential deletion lost its
-    // race and the keychain entry survived. Mirrors the gate in
-    // useSessionPersistence — the reconnect intent is the single source of truth.
-    if (getReconnectIntent() === 'logged-out') return
+    // Cancellation keeps credentials, and logout cleanup can leave them behind.
+    // Neither permits automatic startup, but explicit submission remains eligible.
+    if (!isStartupReconnectAllowed()) return
     // Quitting is not logging out, so the intent above is still 'active' — but
     // a connection opened now is killed by the exit seconds later, leaving a
     // ghost session on the server until it times out. `hasAutoConnected` cannot
@@ -402,6 +400,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         if (shouldSaveToKeychain && authentication?.method === 'password') void rememberPassword()
       })
       try {
+        // Re-enable fallback without letting the form start a parallel keychain attempt.
+        hasAutoConnected.current = true
+        clearStartupReconnectCancellation()
         await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: rememberMe })
       } catch (error) {
         stopSaving()
