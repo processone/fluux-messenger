@@ -597,6 +597,31 @@ until the reviewed execution and finalization allowance fits the approved limit.
 Provider job elapsed time and reported billable usage are separate observations;
 a zero billable-duration response does not establish that the run was free.
 
+For first-failure diagnosis only, the same dispatch workflow accepts exactly one
+`desktop_update_diagnostic`: `arm64-bootstrap` or `windows-pre-services`.
+Do not combine it with `desktop_update_candidates`. Both the workflow source and
+checkout must match `expected_commit` on a temporary diagnostic branch. All other
+jobs are skipped; no candidate rebuild, full journey or Intel diagnostic starts.
+The arm64 check builds only the tiny owned XCTest driver and compares its
+bootstrap with an unresolved application-identifier proxy. The Windows check
+hashes the pinned retained archive, verifies its twelve packages, observes inspect
+through actual child exit, and adds/removes only its own disposable CurrentUser
+Root authority. It does not claim, install, reset or uninstall anything, map hosts,
+start services, access credentials or use production signing material.
+
+These diagnostics require independent source review and separate consent per
+check. Their 15-minute job cancellation trigger is not an all-in spending cap:
+include provisioning, retrieval, process shutdown, restoration and finalization
+in each approved figure. The diagnostic lane has no cancellation-immune jobs;
+its one-minute selected-facts upload is skipped after cancellation. A cancellation
+may therefore leave no retained diagnostic evidence, which remains incomplete,
+not a reason to retry without approval. Only allowlisted facts and a receipt are
+retained for seven days; raw native output, private configuration, keys and
+xcresult are excluded. Neither a clean diagnostic nor VM disposal establishes
+installer qualification, historical root cause or the earlier runs' resource
+restoration. A Windows result may establish removal of its own disposable
+certificate only when the exact-thumbprint check confirms absence.
+
 The hosted-only lifecycle claims previously absent application profiles and
 Windows credential namespaces. Mac launches use a private persistent default
 keychain and search list, including LaunchServices relaunches. The lifecycle

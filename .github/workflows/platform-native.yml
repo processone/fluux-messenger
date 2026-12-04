@@ -13,6 +13,11 @@ on:
         description: 'Isolated Desktop updater journeys with disposable signing; no production signing or publication'
         type: boolean
         default: false
+      desktop_update_diagnostic:
+        description: 'One separately consented diagnostic; never a full updater journey'
+        type: choice
+        options: ['', arm64-bootstrap, windows-pre-services]
+        default: ''
       expected_commit:
         description: 'Exact reviewed commit required for disposable Desktop updater journeys'
         type: string
@@ -29,7 +34,7 @@ permissions:
 
 jobs:
   macos:
-    if: inputs.desktop_update_candidates != true
+    if: inputs.desktop_update_candidates != true && !inputs.desktop_update_diagnostic
     name: macOS native tests
     runs-on: macos-latest
     timeout-minutes: 45
@@ -96,7 +101,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   ios:
-    if: inputs.desktop_update_candidates != true
+    if: inputs.desktop_update_candidates != true && !inputs.desktop_update_diagnostic
     name: iOS simulator build (not runtime validation)
     runs-on: macos-latest
     timeout-minutes: 60
@@ -161,7 +166,7 @@ jobs:
           if-no-files-found: error
 
   android:
-    if: inputs.desktop_update_candidates != true
+    if: inputs.desktop_update_candidates != true && !inputs.desktop_update_diagnostic
     name: Android APK build (not runtime validation)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -202,7 +207,7 @@ jobs:
           if-no-files-found: error
 
   desktop-update-candidates:
-    if: github.event_name == 'workflow_dispatch' && inputs.desktop_update_candidates == true
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop_update_candidates == true && !inputs.desktop_update_diagnostic
     name: Disposable updater journeys (${{ matrix.os }})
     strategy:
       fail-fast: false
@@ -292,4 +297,64 @@ jobs:
           name: desktop-update-candidates-${{ matrix.os }}-${{ github.sha }}
           path: ${{ runner.temp }}/desktop-update-candidates
           if-no-files-found: error
+          retention-days: 7
+
+  desktop-update-diagnostic:
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop_update_diagnostic != ''
+    name: ${{ inputs.desktop_update_diagnostic }} diagnostic only
+    runs-on: ${{ inputs.desktop_update_diagnostic == 'arm64-bootstrap' && 'macos-15' || 'windows-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require the exact reviewed single diagnostic before setup
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          SELECTED_COMMIT: ${{ github.sha }}
+          SELECTED_CHECK: ${{ inputs.desktop_update_diagnostic }}
+          FULL_JOURNEY: ${{ inputs.desktop_update_candidates }}
+        run: |
+          if [[ ! "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || [[ "$SELECTED_COMMIT" != "$EXPECTED_COMMIT" ]] || [[ "$FULL_JOURNEY" == 'true' ]]; then
+            echo 'A diagnostic requires exact reviewed source and no full journey.' >&2
+            exit 1
+          fi
+          case "$SELECTED_CHECK" in arm64-bootstrap|windows-pre-services) ;; *) exit 1 ;; esac
+          case "$GITHUB_REF" in refs/heads/tmp/check-updater-diagnostics-*) ;; *) exit 1 ;; esac
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.expected_commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Prepare only the tiny Mac driver generator
+        if: inputs.desktop_update_diagnostic == 'arm64-bootstrap'
+        timeout-minutes: 2
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: command -v xcodegen || brew install xcodegen
+      - name: Retrieve and hash the pinned Windows candidate archive
+        if: inputs.desktop_update_diagnostic == 'windows-pre-services'
+        timeout-minutes: 4
+        run: node scripts/native-tests/desktop-updates/diagnostics/diagnostic-artifact.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Run only the selected owned diagnostic with private child output
+        timeout-minutes: 14
+        run: node scripts/native-tests/desktop-updates/diagnostics/run-diagnostic.mjs
+        env:
+          DESKTOP_UPDATE_DIAGNOSTIC: ${{ inputs.desktop_update_diagnostic }}
+          EXPECTED_DIAGNOSTIC_HEAD: ${{ inputs.expected_commit }}
+      - name: Retain allowlisted diagnostic facts only
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-update-diagnostic-${{ inputs.desktop_update_diagnostic }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/desktop-update-diagnostic-evidence/receipt.json
+            ${{ runner.temp }}/desktop-update-diagnostic-evidence/events.jsonl
+          if-no-files-found: warn
           retention-days: 7
