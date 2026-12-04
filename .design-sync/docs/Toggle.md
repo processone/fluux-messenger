@@ -5,7 +5,8 @@ category: Forms
 # Toggle
 
 A binary switch for a single setting. Use it inside a `SettingsRow`, as the row's trailing
-child — that is the only place the Fluux app uses it.
+child, or beside a standalone `<label htmlFor>` bound to its `id` (the login screen's Advanced
+mode makes the whole row that label).
 
 Toggle is fully controlled: it holds no internal state and calls `onChange` with the *next*
 value. There is no label built in; the adjacent `SettingsRow` supplies the visible label, so

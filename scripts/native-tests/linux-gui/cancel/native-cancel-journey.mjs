@@ -106,7 +106,7 @@ export async function run(client, config, evidence, appPid, picture) {
     await fill('#password', 'fixture-password')
     if (await client.execute('return document.querySelector("#remember").checked')) await click('#remember')
     const { 'element-6066-11e4-a52e-4f735466cecf': advanced } = await client.command('POST', `/session/${client.id}/element`, {
-      using: 'xpath', value: '//button[normalize-space(.)="Advanced mode"]',
+      using: 'css selector', value: '#login-advanced-mode',
     })
     await clickID(advanced)
     await fill('#server', `tls://127.0.0.1:${port}`)
