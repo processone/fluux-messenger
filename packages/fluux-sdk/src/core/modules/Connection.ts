@@ -223,6 +223,7 @@ export class Connection extends BaseModule {
   private connectionActor: ConnectionActor
 
   private connectionMethod: ConnectionMethod | null = null
+  private minimumEndpointInput = ''
   private connectionSecurity: ConnectionSecurityTracker
   // Proxy lifecycle manager (start / restart / stop with fallback chain)
   private proxyManager: ProxyManager
@@ -854,6 +855,7 @@ export class Connection extends BaseModule {
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(jid) ?? 0
       this.proxyManager.setMinimumLevel(minimum)
+      this.minimumEndpointInput = server || domain
       if (minimum > 0) {
         if (userProvidedWebSocketUrl || !canUseProxy) {
           throw new Error('Minimum connection level requires a supported native TCP endpoint, not WebSocket')
@@ -2204,13 +2206,19 @@ export class Connection extends BaseModule {
   }
 
   private installXmppClient(options: ConnectOptions): Client {
-    const server = this.connectionSecurity.start(this.connectionMethod, options.server)
     const minimum = this.deps.getMinimumConnectionLevel?.(options.jid) ?? 0
-    if (minimum !== this.proxyManager.getMinimumLevel()) {
+    if (minimum !== this.proxyManager.getMinimumLevel() || (minimum > 0 && !this.proxyManager.hasCurrentPolicy())) {
       throw new Error('Minimum connection level changed during setup; retry with the saved requirement')
     }
     if (minimum > 0 && this.connectionMethod !== 'proxy') {
       throw new Error('Minimum connection level requires a native TCP connection')
+    }
+    let server = this.connectionSecurity.start(this.connectionMethod, options.server)
+    if (minimum > 0) {
+      // A stale IPC listener may own a recycled local port, but not this floor.
+      const endpoint = new URL(server)
+      endpoint.searchParams.set('fluux-minimum', String(minimum))
+      server = endpoint.toString()
     }
     const nextClient = this.createXmppClient({ ...options, server })
     if (minimum > 0) {
@@ -3173,9 +3181,9 @@ export class Connection extends BaseModule {
       }
 
       let reconnectOptions = this.credentials
-      if (minimum > 0 || !this.proxyManager.hasCurrentPolicy()) {
+      if (minimum > 0 || (this.connectionMethod === 'proxy' && !this.proxyManager.hasCurrentPolicy())) {
         const domain = getDomain(reconnectOptions.jid)
-        const target = this.proxyManager.getOriginalServer() || domain
+        const target = (minimum > 0 ? this.minimumEndpointInput : this.proxyManager.getOriginalServer()) || domain
         const fresh = await this.proxyManager.ensureProxy(target, domain)
         if (cancelledByDisconnect('minimum connection setup')) return
         reconnectOptions = { ...reconnectOptions, server: fresh.server }

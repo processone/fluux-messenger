@@ -539,7 +539,17 @@ impl XmppProxy {
             .map_err(|e| format!("Failed to get local address: {}", e))?;
 
         self.local_addr = Some(local_addr);
-        let ws_url = format!("ws://{}:{}", loopback_host, local_addr.port());
+        // Numbered starts bind their URLs to a listener epoch, not just a reusable port.
+        let listener_id =
+            (self.minimum != Minimum::None).then(|| uuid::Uuid::new_v4().to_string());
+        let ws_url = match listener_id.as_deref() {
+            Some(id) => format!(
+                "ws://{}:{}/?fluux-listener={id}",
+                loopback_host,
+                local_addr.port()
+            ),
+            None => format!("ws://{}:{}", loopback_host, local_addr.port()),
+        };
         self.ws_url = ws_url.clone();
         self.server_input = server.clone();
 
@@ -568,9 +578,12 @@ impl XmppProxy {
                         let shutdown = shutdown_tx.subscribe();
                         let conn_counter = active_connections.clone();
                         let handle = app_handle.clone();
+                        let listener_id = listener_id.clone();
 
                         connections.spawn(async move {
-                            if let Err(e) = handle_connection_with_minimum(stream, &server_str, shutdown, conn_counter, handle, minimum).await {
+                            if let Err(e) = handle_connection_with_minimum(
+                                stream, &server_str, shutdown, conn_counter, handle, minimum, listener_id,
+                            ).await {
                                 error!(error = %e, "Connection error");
                             }
                         });
@@ -643,6 +656,7 @@ async fn handle_connection(
         active_connections,
         app_handle,
         Minimum::None,
+        None,
     )
     .await
 }
@@ -654,6 +668,7 @@ async fn handle_connection_with_minimum(
     active_connections: Arc<AtomicUsize>,
     app_handle: Option<tauri::AppHandle>,
     minimum: Minimum,
+    listener_id: Option<String>,
 ) -> Result<(), String> {
     let conn_id = NEXT_PROXY_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
     let connection_started = Instant::now();
@@ -667,9 +682,12 @@ async fn handle_connection_with_minimum(
     // Browsers reject the connection if the server does not echo the Sec-WebSocket-Protocol
     // header back when the client sends one.
     let mut attempt = None;
+    let mut policy_matches = false;
     #[allow(clippy::result_large_err)]
     let mut ws = accept_hdr_async(ws_stream, |req: &Request, mut resp: Response| {
         attempt = trust::attempt_from_query(req.uri().query());
+        policy_matches =
+            minimum::matches_request(req.uri().query(), minimum, listener_id.as_deref());
         if let Some(protocol) = req.headers().get("Sec-WebSocket-Protocol") {
             resp.headers_mut()
                 .insert("Sec-WebSocket-Protocol", protocol.clone());
@@ -682,6 +700,14 @@ async fn handle_connection_with_minimum(
     let mut socket_report =
         attempt.map(|attempt| trust::SocketReport::new(attempt, conn_id, app_handle.clone()));
     info!(conn_id, "WebSocket connection established");
+    // A delayed IPC completion or recycled port cannot attach a new attempt to an old listener.
+    if !policy_matches {
+        send_close_with_reason(
+            &mut ws,
+            format_bridge_close_reason("tls-error minimum-level", None),
+        ).await;
+        return Err("Minimum connection level belongs to a different listener or policy".to_owned());
+    }
 
     // Wait for the initial client stanza before doing expensive network work.
     // This avoids DNS/TCP/STARTTLS churn when stale sockets disconnect immediately.

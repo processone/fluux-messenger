@@ -17,6 +17,37 @@ pub(super) fn parse(value: u8) -> Result<Minimum, String> {
     }
 }
 
+pub(super) fn matches_request(
+    query: Option<&str>,
+    minimum: Minimum,
+    listener: Option<&str>,
+) -> bool {
+    let mut requested_minimum = None;
+    let mut requested_listener = None;
+    let Ok(endpoint) = tauri::Url::parse(&format!("ws://localhost/?{}", query.unwrap_or("")))
+    else {
+        return false;
+    };
+    for (name, value) in endpoint.query_pairs() {
+        let destination = match name.as_ref() {
+            "fluux-minimum" => &mut requested_minimum,
+            "fluux-listener" => &mut requested_listener,
+            _ => continue,
+        };
+        if destination.replace(value.into_owned()).is_some() {
+            return false;
+        }
+    }
+    let requested = match requested_minimum {
+        Some(value) => match value.parse::<u8>().ok().and_then(|value| parse(value).ok()) {
+            Some(value) => value,
+            None => return false,
+        },
+        None => Minimum::None,
+    };
+    requested == minimum && listener.is_none_or(|id| requested_listener.as_deref() == Some(id))
+}
+
 pub(super) fn builder(
     minimum: Minimum,
 ) -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, String> {
@@ -273,6 +304,64 @@ mod tests {
         endpoints[0].domain = Some("localhost".into());
         assert!(bind_service_identity(&mut endpoints, Some("xmpp.fixture.test"), true).is_err());
         assert!(bind_service_identity(&mut endpoints, None, false).is_err());
+    }
+
+    // Strict starts cannot attach to a delayed IPC listener, including one
+    // whose ephemeral port was reassigned after a newer start completed.
+    #[tokio::test]
+    async fn stale_listener_or_floor_is_refused_before_any_xmpp_frame() {
+        use futures_util::StreamExt;
+        use tokio_tungstenite::{connect_async, tungstenite::Message};
+        for (configured, requested, stale_epoch) in [
+            (Minimum::None, 3, false),
+            (Minimum::Level1, 3, false),
+            (Minimum::Level3, 3, true),
+        ] {
+            let mut proxy = super::super::XmppProxy::new();
+            proxy.minimum = configured;
+            let result = proxy.start("tls://127.0.0.1:9".to_owned()).await.unwrap();
+            let mut endpoint = tauri::Url::parse(&result.url).unwrap();
+            endpoint
+                .query_pairs_mut()
+                .append_pair("fluux-minimum", &requested.to_string());
+            if stale_epoch {
+                let epoch = endpoint
+                    .query_pairs()
+                    .find(|(key, _)| key == "fluux-listener")
+                    .unwrap()
+                    .1
+                    .into_owned();
+                assert!(matches_request(endpoint.query(), configured, Some(&epoch)));
+                // Keep the nonce well-formed to test ownership, not syntax.
+                let retired =
+                    uuid::Uuid::from_u128(uuid::Uuid::parse_str(&epoch).unwrap().as_u128() ^ 1)
+                        .to_string();
+                endpoint
+                    .query_pairs_mut()
+                    .clear()
+                    .append_pair("fluux-minimum", "3")
+                    .append_pair("fluux-listener", &retired);
+            }
+            let (mut socket, _) = connect_async(endpoint.as_str()).await.unwrap();
+            let closed = tokio::time::timeout(std::time::Duration::from_secs(1), async {
+                while let Some(frame) = socket.next().await {
+                    if let Message::Close(Some(frame)) = frame.unwrap() {
+                        return frame;
+                    }
+                }
+                panic!("the policy refusal must carry its close reason");
+            })
+            .await
+            .unwrap();
+            assert!(closed.reason.contains("minimum-level"));
+            proxy.stop().await.unwrap();
+        }
+        assert!(matches_request(None, Minimum::None, None));
+        assert!(!matches_request(
+            Some("fluux-minimum=3&fluux-minimum=0"),
+            Minimum::None,
+            None
+        ));
     }
 
     // The accepted pre-bridge gate must reject an unmeasured socket even if

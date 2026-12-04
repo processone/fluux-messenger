@@ -79,13 +79,16 @@ WebSocket targets require a native endpoint instead. A disabled or unsupported n
 proxy fails closed. Retries and endpoint edits retain the saved minimum.
 
 Each strict attempt retires the previous proxy listener; native reuse also includes
-the policy. The connector filters versions, suites and groups without changing the
+the policy. The local WebSocket request binds the requested floor to a listener nonce,
+so delayed IPC completion or port reuse cannot attach it to another policy or attempt.
+The connector filters versions, suites and groups without changing the
 process-wide TLS provider or platform certificate verifier. TLS early data and ticket
 resumption are disabled under a minimum; XMPP stream resumption follows a new compliant
 TLS handshake. The independent measured-socket gate runs before bridge startup or
 replay of pending frames. Bypassed identity verification cannot meet a minimum.
 
-Policy failures are distinct from password failures and do not save new credentials.
+Policy failures are distinct from password failures and do not save new credentials
+or clear existing session credentials.
 Retry or edit the endpoint without lowering the floor; only an explicit preference
 change permits a lower level. iOS notification helpers and mobile enforcement remain
 outside this desktop change.

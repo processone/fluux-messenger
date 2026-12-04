@@ -1,7 +1,7 @@
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { connectionStore, useXMPPContext, useConnectionActions, getBareJid, getDomain, deleteFastToken } from '@fluux/sdk'
+import { connectionStore, useXMPPContext, useConnectionActions, getBareJid, getDomain, deleteFastToken, classifyConnectionError } from '@fluux/sdk'
 import { useRosterStore, useConnectionStore } from '@fluux/sdk/react'
 import type { ConnectOptions, LoginPrefill } from '@fluux/sdk'
 import { getResource } from '@/utils/xmppResource'
@@ -229,8 +229,10 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
       }
       await connecting
     } catch (err) {
-      console.log('[Auth] Reconnection failed:', err instanceof Error ? err.message : err)
-      clearSession()
+      const message = err instanceof Error ? err.message : String(err)
+      console.log('[Auth] Reconnection failed:', message)
+      // A refused transport does not invalidate the saved account credentials.
+      if (classifyConnectionError(message) !== 'connection-policy') clearSession()
       isResumptionRef.current = false
     }
   }, [claimConnection, i18n.language, restoreOwnAvatarFromCache, setContacts, setHttpUploadService, setOwnNickname, setServerInfo, startupConnect, updateOwnResource])
