@@ -6,7 +6,7 @@
 
 ## Log Files
 
-Fluux writes daily-rotating log files automatically, named `fluux.YYYY-MM-DD.log` (one per day). In its default log folder Fluux keeps the 14 latest daily logs and removes older ones on the first line it writes after starting and on the first line of a new day. It removes nothing while another Fluux process, such as a development build, uses the same folder, so more logs can accumulate until one runs alone. Logs dated after today, left by a clock change, are kept and not counted. Only files named exactly `fluux.YYYY-MM-DD.log` are removed, so a renamed copy stays. A folder chosen with `--log-file` is not pruned. These are useful for diagnosing connection issues, crashes, or unexpected behavior.
+Fluux writes daily-rotating log files automatically, named `fluux.YYYY-MM-DD.log` (one per day). In its default log folder Fluux keeps the 14 latest daily logs and removes older ones on the first line it writes after starting and on the first line of a new day. It removes nothing while another Fluux process, such as a development build or a launch whose `--log-file` points into that folder, is writing there, so more logs can accumulate until one runs alone. A Fluux version without this retention does not announce itself: on Linux a log it holds open is still kept, but on Windows and macOS an older version running at the same time is not detected. Logs dated after today, left by a clock change, are kept and not counted. Only files named exactly `fluux.YYYY-MM-DD.log` are removed, so a renamed copy stays. A folder chosen with `--log-file` is not pruned. These are useful for diagnosing connection issues, crashes, or unexpected behavior.
 
 ### Save Diagnostics for a Bug Report
 
