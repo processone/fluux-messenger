@@ -75,12 +75,13 @@ const shot = async (page: Page, name: string) => {
   })
   await page.screenshot({ path: `${evidence}/room-read-${before ? 'before' : 'after'}-${name}.png` })
 }
-async function app(browser: Browser, name: 'alice' | 'bob', touch = false): Promise<App> {
+async function app(browser: Browser, name: 'alice' | 'bob', touch = false, prepare?: (page: Page) => Promise<void>): Promise<App> {
   if (videoDir) mkdirSync(videoDir, { recursive: true })
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, hasTouch: touch,
     ...(videoDir ? { recordVideo: { dir: videoDir, size: { width: 1280, height: 800 } } } : {}) })
   const started = Date.now()
   const page = await context.newPage()
+  await prepare?.(page)
   const startupError = (error: Error) => console.error('Live app startup error:', error.message)
   const startupConsole = (message: ConsoleMessage) => { if (message.type() === 'error') console.error('Live app startup console error:', message.text()) }
   page.on('pageerror', startupError)
@@ -480,5 +481,311 @@ test('two real clients share only opted-in focused reading, keep identity and re
         owner.iqCaller.request(xml('iq', { type: 'set', to: roomJid }, xml('query', { xmlns: OWNER }, xml('destroy'))))])
     }
     await owner.stop().catch(() => {}); await member.stop().catch(() => {})
+  }
+})
+
+// Intent: a presence change in the room never drops a marker being sent or received,
+// and nothing the new checks reject is sent or shown. A third account changes presence, or the room
+// changes, while one chosen request from a real app session is held on the wire.
+// accounts.json also needs users.carol. FLUUX_ROOM_READ_BEFORE=1 stops after the
+// receiving view that the unchanged application gets wrong.
+interface Wire {
+  prepare: (page: Page) => Promise<void>
+  sent: string[]
+  received: string[]
+  trap?: { name: string; match: (frame: string) => boolean; action: () => Promise<void>; held?: { frame: string; from: number; done: Promise<void> } }
+  until: (match: (frame: string) => boolean, from?: number) => Promise<string>
+}
+function wire(): Wire {
+  const waiting = new Set<() => void>()
+  const self: Wire = {
+    sent: [], received: [],
+    until: (match, from = 0) => new Promise<string>((resolve, reject) => {
+      const check = () => {
+        const found = self.received.slice(from).find(match)
+        if (found === undefined) return
+        clearTimeout(timer); waiting.delete(check); resolve(found)
+      }
+      const timer = setTimeout(() => { waiting.delete(check); reject(new Error('Expected frame did not arrive')) }, 15_000)
+      waiting.add(check); check()
+    }),
+    prepare: page => page.routeWebSocket(config!.ws, socket => {
+      const server = socket.connectToServer()
+      // One queue keeps frame order while a trapped request is held.
+      let queue = Promise.resolve()
+      socket.onMessage(message => {
+        queue = queue.then(async () => {
+          const frame = String(message)
+          const trap = self.trap
+          if (trap && !trap.held && trap.match(frame)) {
+            const done = trap.action()
+            trap.held = { frame, from: self.received.length, done }
+            await done
+          }
+          self.sent.push(frame); server.send(message)
+        })
+      })
+      server.onMessage(message => {
+        self.received.push(String(message)); socket.send(message)
+        for (const check of waiting) check()
+      })
+    }),
+  }
+  return self
+}
+const attribute = (tag: string, name: string) => new RegExp(`\\s${name}=(["'])(.*?)\\1`).exec(tag)?.[2]
+const markersOf = (client: Wire, room: string, id: string) => client.sent.filter(frame => {
+  const message = /^<message\b[^>]*>/.exec(frame)?.[0]
+  const marker = /<displayed\b[^>]*>/.exec(frame)?.[0]
+  return !!message && !!marker && attribute(message, 'type') === 'groupchat' && attribute(message, 'to') === room
+    && attribute(marker, 'xmlns') === MARKERS && attribute(marker, 'id') === id
+})
+const roomCheck = (room: string) => (frame: string) => frame.startsWith('<iq') && frame.includes(DISCO) && frame.includes(room)
+const consentRead = (frame: string) => frame.startsWith('<iq') && /type=['"]get['"]/.test(frame) && frame.includes('urn:fluux:room-preferences')
+const orderProof = (room: string) => (frame: string) => frame.startsWith('<iq') && frame.includes(room) && frame.includes('urn:xmpp:mam:2')
+  && /<max>100<\/max>/.test(frame) && frame.includes('<after>')
+
+test('room read markers survive presence changes on both sides and still refuse a changed room', async ({ browser }) => {
+  const carolUser = (config!.users as Record<string, { jid: string; password: string }>).carol
+  test.skip(!carolUser, 'accounts.json has no carol')
+  if (carolUser.jid !== 'carol@localhost') throw new Error('Room proof refuses non-disposable accounts')
+  if (evidence) mkdirSync(evidence, { recursive: true })
+  const owner = await peer('alice'), member = await peer('bob')
+  const carol = xmppClient({ service: config!.ws, domain: 'localhost', username: 'carol', password: carolUser.password, resource: `room-proof-${randomUUID()}` })
+  carol.on('error', () => {})
+  await carol.start()
+  const room = `presence-${roomId()}@conference.localhost`
+  const clients: App[] = []
+  const crowd: Awaited<ReturnType<typeof peer>>[] = []
+  const log: string[] = []
+  const note = (line: string) => { log.push(line); console.log(line) }
+  try {
+    await provision(owner, room, title, false)
+    await joinControl(owner, room)
+    await owner.iqCaller.request(xml('iq', { type: 'set', to: room }, xml('query', { xmlns: ADMIN }, xml('item', { jid: carolUser.jid, affiliation: 'member' }))))
+    await bookmark(owner, room, title, 'Alice'); await bookmark(member, room, title, 'Bob')
+    await joinControl(carol, room, 'Carol')
+    await owner.send(xml('presence', { type: 'unavailable', to: `${room}/Setup` }))
+
+    const aliceWire = wire(), bobWire = wire()
+    const alice = await app(browser, 'alice', false, aliceWire.prepare); clients.push(alice)
+    let bob = await app(browser, 'bob', false, bobWire.prepare); clients.push(bob)
+    const away = (client: App) => client.page.getByRole('button', { name: 'Settings', exact: true }).click()
+    let changes = 0
+    /** Carol's status changes; resolves once the watching client has received it. */
+    const presence = async (watcher: Wire) => {
+      const status = `presence-change-${++changes}`, from = watcher.received.length
+      await carol.send(xml('presence', { to: `${room}/Carol` }, xml('show', {}, 'away'), xml('status', {}, status)))
+      await watcher.until(frame => frame.includes(status), from)
+    }
+    /** Carol posts; returns the room's archive ID once Alice and Bob hold the message. */
+    const post = async (body: string) => {
+      await carol.send(xml('message', { to: room, type: 'groupchat', id: randomUUID() }, xml('body', {}, body)))
+      const [frame] = await Promise.all([aliceWire.until(text => text.includes(body)), bobWire.until(text => text.includes(body))])
+      return /<stanza-id\b[^>]*\bid=['"]([^'"]+)['"]/.exec(frame)![1]
+    }
+    const arm = (client: Wire, name: string, match: (frame: string) => boolean, action: () => Promise<void>) => {
+      client.trap = { name, match, action }
+    }
+    /** The trap's change is complete and the server has answered the request it held. */
+    const fired = async (client: Wire) => {
+      await expect.poll(() => !!client.trap!.held, { message: `${client.trap!.name} trap` }).toBe(true)
+      const { frame, from, done } = client.trap!.held!
+      await done
+      const id = attribute(/^<iq\b[^>]*>/.exec(frame)![0], 'id')!
+      await client.until(reply => reply.startsWith('<iq') && attribute(/^<iq\b[^>]*>/.exec(reply)![0], 'id') === id, from)
+    }
+    // A finite window in which a late or duplicate stanza would show, not a retry.
+    const settle = () => new Promise(resolve => setTimeout(resolve, 3_000))
+    const sentOnce = async (id: string, step: string) => {
+      await expect.poll(() => markersOf(aliceWire, room, id).length, { message: step }).toBeGreaterThan(0)
+      await settle()
+      expect(markersOf(aliceWire, room, id), step).toHaveLength(1)
+      note(`${step}: Alice's app sent one displayed marker for ${id}`)
+    }
+    const readUnder = (client: App, body: string) => client.page.locator('[data-message-id]').filter({ hasText: body })
+      .locator('[data-read-marker-names]').filter({ hasText: 'Alice' })
+
+    await openRoom(alice); await roomConsent(alice, true)
+    await openRoom(bob); await roomConsent(bob, true)
+    await away(alice)
+    const first = await post('Release notes are ready')
+    await openRoom(alice)
+    await sentOnce(first, 'quiet room')
+    await expect(readUnder(bob, 'Release notes are ready')).toBeVisible()
+    await away(alice)
+
+    // Receiving, order proof: a fresh Bob has the restored position but no order up to a new message.
+    await bob.context.close(); clients.splice(clients.indexOf(bob), 1)
+    bobWire.received.length = 0; bobWire.sent.length = 0
+    bob = await app(browser, 'bob', false, bobWire.prepare); clients.push(bob)
+    await openRoom(bob)
+    await expect(readUnder(bob, 'Release notes are ready')).toBeVisible()
+    // Bob keeps the room mounted under its info dialog, so live markers arrive but
+    // Bob views (and orders) nothing, and no history query on reopening can restore a dropped one.
+    const cover = () => bob.page.getByTestId('room-info-area').getByRole('button').click()
+    const uncover = () => bob.page.keyboard.press('Escape')
+    await cover()
+    const second = await post('Hello')
+    arm(bobWire, 'receive order proof', orderProof(room), () => presence(bobWire))
+    await openRoom(alice)
+    await sentOnce(second, 'receive order proof: marker sent')
+    await bobWire.until(frame => frame.includes(MARKERS) && frame.includes(second))
+    await fired(bobWire)
+    await uncover()
+    if (before) {
+      // A bounded settle for the negative picture: the unchanged app never moves the line.
+      await bob.page.waitForTimeout(3_000)
+      await expect(readUnder(bob, 'Release notes are ready')).toBeVisible()
+      await expect(readUnder(bob, 'Hello')).toHaveCount(0)
+      await shot(bob.page, 'presence-receive')
+      note('before: presence during the receive order proof left the line under the older message')
+      return
+    }
+    await expect(readUnder(bob, 'Hello')).toBeVisible()
+    await shot(bob.page, 'presence-receive')
+    note("receive order proof: Bob's line moved to the new message")
+    await away(alice)
+    await cover()
+
+    // Receiving, room check: the marker arrives while Bob's room check is held, then presence changes again.
+    const third = await post('Second round')
+    arm(bobWire, 'receive room check', roomCheck(room), async () => {
+      const from = bobWire.received.length
+      await openRoom(alice)
+      await bobWire.until(frame => frame.includes(MARKERS) && frame.includes(third), from)
+      await presence(bobWire)
+    })
+    await presence(bobWire)
+    await fired(bobWire)
+    await uncover()
+    await expect(readUnder(bob, 'Second round')).toBeVisible()
+    await sentOnce(third, 'receive room check: marker sent')
+    note("receive room check: Bob's line moved to the new message")
+    await away(alice)
+
+    // Refusal, receiving: the twentieth occupant joins while Bob's room check is held, so the new check rejects it.
+    await cover()
+    const join = async () => {
+      const client = await peer('alice'), nick = `Crowd${crowd.length + 1}`
+      crowd.push(client)
+      const from = bobWire.received.length
+      await joinControl(client, room, nick)
+      await bobWire.until(frame => frame.startsWith('<presence') && frame.includes(`${room}/${nick}`), from)
+    }
+    // Alice, Bob, Carol and sixteen more: the largest room that still shares.
+    while (crowd.length < 16) await join()
+    const unshown = await post('Crowded round')
+    arm(bobWire, 'receive refused', roomCheck(room), async () => {
+      const from = bobWire.received.length
+      await openRoom(alice)
+      await bobWire.until(frame => frame.includes(MARKERS) && frame.includes(unshown), from)
+      await join()
+    })
+    await presence(bobWire)
+    await fired(bobWire)
+    const held = bobWire.trap!.held!
+    const heldId = attribute(/^<iq\b[^>]*>/.exec(held.frame)![0], 'id')
+    // The held reply is stale by then; a further room check must have seen twenty occupants.
+    await bobWire.until(reply => reply.startsWith('<iq') && attribute(/^<iq\b[^>]*>/.exec(reply)![0], 'id') !== heldId
+      && /muc#roominfo_occupants(?:(?!<\/field>)[\s\S])*<value>20<\/value>/.test(reply), held.from)
+    await settle()
+    // Eighteen sessions at once can raise the dev build's render-rate warning,
+    // which covers the controls the next steps click.
+    for (const client of clients) {
+      await client.page.addLocatorHandler(client.page.locator('#fluux-render-loop-warning'), async warning => {
+        note(`${client.name}: dismissed the dev build's render-rate warning`)
+        await warning.getByRole('button', { name: 'Dismiss', exact: true }).click()
+      })
+    }
+    await uncover()
+    await expect(readUnder(bob, 'Crowded round')).toHaveCount(0)
+    note('room filled during the receive room check: Bob rechecked at twenty and shows no line on the new message')
+    const leave = async () => {
+      const client = crowd[crowd.length - 1]
+      await client.stop()
+      crowd.pop()
+    }
+    await leave()
+    await expect(readUnder(bob, 'Second round')).toBeVisible()
+    await expect(readUnder(bob, 'Crowded round')).toHaveCount(0)
+    note("room qualifies again: Bob's line is still on the earlier message")
+    while (crowd.length) await leave()
+    await away(alice)
+
+    // Sending, room check.
+    const fourth = await post('Third round')
+    arm(aliceWire, 'send room check', roomCheck(room), async () => {
+      await openRoom(alice)
+      // Bounded wait so the view joins the held room check before the change.
+      await alice.page.waitForTimeout(500)
+      await presence(aliceWire)
+    })
+    await presence(aliceWire)
+    await fired(aliceWire)
+    await sentOnce(fourth, 'send room check')
+    await away(alice)
+
+    // Sending, consent read.
+    const fifth = await post('Fourth round')
+    arm(aliceWire, 'send consent read', consentRead, () => presence(aliceWire))
+    await openRoom(alice)
+    await fired(aliceWire)
+    await sentOnce(fifth, 'send consent read')
+
+    // Sending, order proof after a fresh session.
+    await alice.context.close(); clients.splice(clients.indexOf(alice), 1)
+    aliceWire.received.length = 0; aliceWire.sent.length = 0; aliceWire.trap = undefined
+    const fresh = await app(browser, 'alice', false, aliceWire.prepare); clients.push(fresh)
+    await openRoom(fresh)
+    await away(fresh)
+    const sixth = await post('Fifth round')
+    arm(aliceWire, 'send order proof', orderProof(room), () => presence(aliceWire))
+    await openRoom(fresh)
+    await fired(aliceWire)
+    await sentOnce(sixth, 'send order proof')
+    await away(fresh)
+
+    // Refusal: the room becomes listed while the consent read is held.
+    const configure = async (listed: boolean) => {
+      const from = aliceWire.received.length
+      await owner.iqCaller.request(xml('iq', { type: 'set', to: room }, xml('query', { xmlns: OWNER }, xml('x', { xmlns: DATA, type: 'submit' },
+        xml('field', { var: 'FORM_TYPE', type: 'hidden' }, xml('value', {}, `${MUC}#roomconfig`)),
+        xml('field', { var: 'muc#roomconfig_publicroom' }, xml('value', {}, listed ? '1' : '0'))))))
+      await aliceWire.until(frame => frame.startsWith('<message') && frame.includes(`${MUC}#user`) && frame.includes(room), from)
+    }
+    const quiet = async (client: Wire, id: string, step: string) => {
+      await settle()
+      expect(markersOf(client, room, id), step).toHaveLength(0)
+      note(`${step}: no displayed marker in 3 s`)
+    }
+    const seventh = await post('Sixth round')
+    arm(aliceWire, 'room listed during consent read', consentRead, () => configure(true))
+    await openRoom(fresh)
+    await fired(aliceWire)
+    await quiet(aliceWire, seventh, 'room became listed during the consent read')
+    await configure(false)
+    await away(fresh)
+
+    // Refusal: the viewer is removed from the room while their room check is held.
+    await away(bob)
+    const eighth = await post('Seventh round')
+    arm(bobWire, 'viewer removed during room check', roomCheck(room), async () => {
+      await openRoom(bob)
+      await bob.page.waitForTimeout(500)
+      const from = bobWire.received.length
+      await owner.iqCaller.request(xml('iq', { type: 'set', to: room }, xml('query', { xmlns: ADMIN }, xml('item', { jid: 'bob@localhost', affiliation: 'none' }))))
+      await bobWire.until(frame => frame.startsWith('<presence') && frame.includes(`${room}/Bob`) && frame.includes('unavailable'), from)
+    })
+    await presence(bobWire)
+    await fired(bobWire)
+    await quiet(bobWire, eighth, 'viewer removed during the room check')
+  } finally {
+    if (evidence) writeFileSync(`${evidence}/room-read-${before ? 'before' : 'after'}-presence.log`, log.join('\n') + '\n')
+    for (const client of clients) await client.context.close()
+    await Promise.allSettled(crowd.map(client => client.stop()))
+    await Promise.allSettled([bookmark(owner, room, '', '', true), bookmark(member, room, '', '', true),
+      owner.iqCaller.request(xml('iq', { type: 'set', to: room }, xml('query', { xmlns: OWNER }, xml('destroy'))))])
+    await Promise.allSettled([owner.stop(), member.stop(), carol.stop()])
   }
 })
