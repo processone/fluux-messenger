@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 
 export const identity = 'net.processone.fluux.dev.gui-test'
 export const driverVersion = '2.0.5'
 export const features = ['production-tls', 'windows-gui-test']
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+// Git's object id for file bytes: its object format's hash over a type-and-length header and the bytes.
+export const gitBlobId = (bytes, format) => createHash(format).update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
 export const psLiteral = value => `'${String(value).replaceAll("'", "''")}'`
 export const encodedPowerShell = script => ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')]
 
@@ -33,6 +35,21 @@ export async function cleanupProfiles(owned, token, shutdownConfirmed) {
     } catch (error) { errors.push({ path, error: error.message }) }
   }
   return { removed, retained: owned.filter(path => !removed.includes(path)), errors }
+}
+
+// Windows imports the module from the reviewed workspace export, so its name must stay inside that tree.
+export function checkJourney(journey) {
+  assert.ok(journey && typeof journey === 'object' && !Array.isArray(journey), 'A journey configuration must be a JSON object')
+  assert.ok(typeof journey.module === 'string' && /^[A-Za-z0-9_-]+(?:\/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*\.mjs$/.test(journey.module),
+    'Name the journey module by its repository-relative .mjs path')
+  assert.ok(typeof journey.ca === 'string' && isAbsolute(journey.ca), 'Supply the disposable CA certificate as an absolute path')
+  // The supervisor's deadline bounds the whole session, including a journey's own waits.
+  assert.ok(Number.isInteger(journey.deadlineSeconds) && journey.deadlineSeconds >= 60 && journey.deadlineSeconds <= 3600,
+    'Give the journey a whole-session deadlineSeconds from 60 to 3600')
+  const paths = journey.paths ?? {}
+  assert.ok(typeof paths === 'object' && !Array.isArray(paths), 'Journey paths must be an object')
+  for (const value of Object.values(paths)) assert.ok(typeof value === 'string' && isAbsolute(value), 'Journey paths must be absolute')
+  return journey
 }
 
 export function parseOptions(args, allowed) {
