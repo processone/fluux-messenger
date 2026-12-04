@@ -5,7 +5,7 @@ import { hash } from 'node:crypto'
 import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkBuild, cleanupProfiles, parseOptions } from './common.mjs'
+import { checkBuild, checkJourney, cleanupProfiles, parseOptions } from './common.mjs'
 
 const config = JSON.parse(await readFile(new URL('../../../apps/fluux/src-tauri/tauri.windows-gui.conf.json', import.meta.url), 'utf8'))
 const devConfig = JSON.parse(await readFile(new URL('../../../apps/fluux/src-tauri/tauri.dev.conf.json', import.meta.url), 'utf8'))
@@ -49,6 +49,27 @@ test('WSL entry-point options reject missing, duplicate and unknown inputs', () 
   assert.throws(() => parseOptions(['--evidence'], allowed), /needs a value/)
   assert.throws(() => parseOptions(['--workspace', 'C:\\Temp', '--workspace', 'C:\\Temp'], allowed), /Duplicate/)
   assert.throws(() => parseOptions(['--inherited-profile', 'C:\\Temp'], allowed), /Unknown/)
+})
+
+// The README admits only reviewed, committed source on Windows; a journey module is resolved inside that export.
+test('journey configuration names a module inside the source export and bounds the session', () => {
+  const journey = {
+    module: 'scripts/native-tests/windows-gui/tls-sign-in/tls-sign-in-journey.mjs',
+    ca: '/home/tester/scratch/windows-tls-sign-in.Xb12/ca.pem', deadlineSeconds: 300,
+    paths: { events: '/home/tester/scratch/windows-tls-sign-in.Xb12/server.jsonl' },
+    data: { port: 40123, domain: 'xmpp.fixture.test', expect: 'signed-in' },
+  }
+  assert.deepEqual(checkJourney(journey), journey)
+  for (const module of ['../outside/journey.mjs', 'scripts/../../outside.mjs', 'scripts/./journey.mjs', '/home/tester/journey.mjs',
+    'scripts\\journey.mjs', 'scripts/journey.js', 'C:/journey.mjs']) {
+    assert.throws(() => checkJourney({ ...journey, module }), /repository-relative/, module)
+  }
+  assert.throws(() => checkJourney({ ...journey, ca: 'ca.pem' }), /absolute path/)
+  for (const deadlineSeconds of [undefined, 59, 3601, 120.5]) {
+    assert.throws(() => checkJourney({ ...journey, deadlineSeconds }), /deadlineSeconds/)
+  }
+  assert.throws(() => checkJourney({ ...journey, paths: { events: 'server.jsonl' } }), /absolute/)
+  assert.throws(() => checkJourney([journey]), /JSON object/)
 })
 
 async function profiles(action) {

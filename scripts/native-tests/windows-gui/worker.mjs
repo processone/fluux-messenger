@@ -36,19 +36,29 @@ async function listenersOwned(driverPid) {
   log({ listeners: result.listeners, ownedBy: driverPid })
 }
 
-async function verifyWebViewProfile() {
-  const rows = JSON.parse(execFileSync('powershell.exe', encodedPowerShell(`$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name) | ConvertTo-Json -Compress`), { encoding: 'utf8', timeout: 10000 }))
-  const owned = pid => {
-    const seen = new Set()
-    while (pid && !seen.has(pid)) {
-      if (pid === process.pid) return true
-      seen.add(pid)
-      pid = rows.find(row => row.ProcessId === pid)?.ParentProcessId
-    }
-    return false
+const processes = () => JSON.parse(execFileSync('powershell.exe', encodedPowerShell(`$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; @(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath) | ConvertTo-Json -Compress`), { encoding: 'utf8', timeout: 10000 }))
+const descendant = (rows, pid) => {
+  const seen = new Set()
+  while (pid && !seen.has(pid)) {
+    if (pid === process.pid) return true
+    seen.add(pid)
+    pid = rows.find(row => row.ProcessId === pid)?.ParentProcessId
   }
+  return false
+}
+
+// Journeys bind their records to the one app process this worker's driver started.
+async function appPid() {
+  const rows = processes()
+  const matches = rows.filter(row => row.ExecutablePath && resolve(row.ExecutablePath).toLowerCase() === resolve(app).toLowerCase() && descendant(rows, row.ProcessId))
+  assert.equal(matches.length, 1, 'Expected exactly one owned native Fluux process')
+  return matches[0].ProcessId
+}
+
+async function verifyWebViewProfile() {
+  const rows = processes()
   const paths = new Set()
-  for (const row of rows.filter(row => row.Name.toLowerCase() === 'msedgewebview2.exe' && owned(row.ProcessId))) {
+  for (const row of rows.filter(row => row.Name.toLowerCase() === 'msedgewebview2.exe' && descendant(rows, row.ProcessId))) {
     // Read command lines only for this job's fresh WebView processes, never another app's browser.
     const commandLine = execFileSync('powershell.exe', encodedPowerShell(`$ErrorActionPreference='Stop'; (Get-CimInstance Win32_Process -Filter 'ProcessId=${row.ProcessId}').CommandLine`), { encoding: 'utf8', timeout: 10000 }).trim()
     const path = commandLine.match(/(?:"--user-data-dir=([^"]+)"|--user-data-dir="([^"]+)"|--user-data-dir=(\S+))/)
@@ -114,6 +124,10 @@ async function main() {
     await capture('login.png')
     log({ assertions: 'Actual Windows login input, Tab focus and read-only native IPC passed' })
     if (fail) assert.fail('Requested failure after native assertions')
+    if (config.journey) {
+      log({ journey: config.journey.module })
+      await (await import(config.journey.module)).run(client, config.journey, evidence, appPid, name => capture(`${name}.png`))
+    }
   } finally {
     try { await client.close() } finally { await pending; await nativeLog.close(); native?.unref() }
   }
