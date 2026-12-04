@@ -3,6 +3,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
 import { render, cleanup, fireEvent, act } from '@testing-library/react'
 import { ModalOverlay } from './ModalOverlay'
 import { MODAL_EXIT_MS } from '@/hooks/useModalTransition'
+import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
 
 beforeEach(() => { vi.useFakeTimers(); document.documentElement.setAttribute('data-motion', 'full') })
 afterEach(() => { cleanup(); vi.useRealTimers(); document.documentElement.removeAttribute('data-motion') })
@@ -64,6 +65,28 @@ describe('ModalOverlay dismissal', () => {
     act(() => { vi.advanceTimersByTime(MODAL_EXIT_MS) })
     expect(onClose).toHaveBeenCalledTimes(1)
     window.removeEventListener('keydown', behind)
+    opener.remove()
+  })
+
+  // One press, one overlay: a menu opened during the fade is newer than the closing modal.
+  it('lets a menu opened during the fade take the next Escape, then protects the opener again', () => {
+    const { opener } = open()
+    const behind = vi.fn()
+    opener.addEventListener('keydown', behind)
+    fireEvent.keyDown(document.querySelector('[role="dialog"]')!, { key: 'Escape' })
+    const closeMenu = vi.fn()
+    function Menu({ shown }: { shown: boolean }) {
+      useCloseOnEscape(closeMenu, shown)
+      return null
+    }
+    const menu = render(<Menu shown />)
+    fireEvent.keyDown(opener, { key: 'Escape' })
+    expect(closeMenu).toHaveBeenCalledTimes(1)
+    menu.rerender(<Menu shown={false} />)
+    behind.mockClear()
+    fireEvent.keyDown(opener, { key: 'Escape' })
+    expect(behind).not.toHaveBeenCalled()
+    expect(closeMenu).toHaveBeenCalledTimes(1)
     opener.remove()
   })
 

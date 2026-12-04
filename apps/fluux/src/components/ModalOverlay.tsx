@@ -1,6 +1,5 @@
 import {
   useCallback,
-  useLayoutEffect,
   useRef,
   useState,
   type HTMLAttributes,
@@ -11,7 +10,7 @@ import { useRestoreFocus } from '@/hooks/useRestoreFocus'
 import { useModalTransition } from '@/hooks/useModalTransition'
 import { useFocusTrap } from '@/hooks/useFocusTrap'
 import { useModalViewport } from '@/hooks/useModalViewport'
-import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
+import { useCloseOnEscape, useHoldEscape } from '@/hooks/useCloseOnEscape'
 
 /** A panel keyboard handler that also receives the transition-aware `close`. */
 type PanelKeyDown = (
@@ -133,8 +132,7 @@ export function ModalOverlay({
   // Cancel / X button via the children render-prop) — `dismissable` gates only
   // the implicit backdrop-click and Escape affordances below, not this.
   // Focus returns now, not when the exit timer unmounts the panel: that timer can
-  // fire seconds late. Escape stays registered so a second press during the fade is
-  // still consumed here instead of reaching the conversation's own Escape handling.
+  // fire seconds late.
   const close = useCallback(() => {
     onDismissRequest?.()
     if (returnFocus()) setReleased(true)
@@ -148,19 +146,8 @@ export function ModalOverlay({
 
   // Once focus is back on the opener, a repeated Escape would reach its handlers and
   // the app's shortcuts behind the fading panel, including for a panel that handles
-  // Escape itself. Capture on window runs before all of those.
-  useLayoutEffect(() => {
-    if (!released) return
-    const swallow = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      const modals = document.querySelectorAll('[data-modal="true"]')
-      if (modals[modals.length - 1] !== rootRef.current) return
-      e.preventDefault()
-      e.stopPropagation()
-    }
-    window.addEventListener('keydown', swallow, true)
-    return () => window.removeEventListener('keydown', swallow, true)
-  }, [released])
+  // Escape itself.
+  useHoldEscape(released, rootRef)
 
   return (
     <div
