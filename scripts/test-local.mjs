@@ -341,12 +341,16 @@ export function createPlan(changes, cwd = root) {
   }
 
   // SDK examples consume dist, including during graph discovery. Rebuild before selecting.
-  const needsSdk = full.has('sdk') || related.sdk.size || steps.has('test:platform') || [...steps.keys()].some(key => key.startsWith('test:package') || key.startsWith('test:node'))
+  // The plugin and app type checks resolve @fluux/sdk, and the OMEMO plugin resolves
+  // @fluux/omemo, through compiled declarations that a fresh install does not have.
+  const typecheck = steps.has('typecheck')
+  const needsSdk = typecheck || full.has('sdk') || related.sdk.size || steps.has('test:platform') || [...steps.keys()].some(key => key.startsWith('test:package') || key.startsWith('test:node'))
   const result = []
   if (steps.size || full.size || related.app.size || related.sdk.size || direct.app.size || direct.sdk.size) {
     result.push({ id: 'test:local:policy', command: 'npm', args: ['run', 'test:local:policy'], reasons: ['Validate the routing policy before selecting tests'] })
   }
   if (needsSdk) result.push({ id: 'build:sdk', command: 'npm', args: ['run', 'build:sdk'], reasons: ['SDK examples and package consumers require fresh dist'] })
+  if (typecheck) result.push({ id: 'build:omemo', command: 'npm', args: ['run', 'build', '--workspace=@fluux/omemo'], reasons: ['The OMEMO plugin type check resolves @fluux/omemo through its compiled declarations'] })
   for (const name of ['sdk', 'app']) {
     const sources = [...related[name]].filter(path => !/\.test\.tsx?$/.test(path)).map(path => resolve(cwd, path))
     const directPaths = [...direct[name]].map(path => resolve(cwd, path))

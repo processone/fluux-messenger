@@ -247,6 +247,20 @@ test('OpenPGP package sources select its own suite and the app consumers, fixtur
   assert.ok(!ids(createPlan([{ path: 'packages/openpgp-plugin/src/armorDetect.ts', status: 'D' }])).includes('build'))
 })
 
+// Intent: a fresh install, with no compiled workspace output, can run the broad gate and
+// every other selection that type-checks without missing @fluux/sdk or @fluux/omemo declarations.
+test('selections that type-check build the SDK and OMEMO library first; others build neither', () => {
+  for (const path of ['scripts/native-tests/linux-gui/run.mjs', 'packages/openpgp-plugin/tsconfig.json', 'apps/fluux/tsconfig.json']) {
+    const order = ids(planFor([path]))
+    const typecheck = order.indexOf('typecheck')
+    assert.ok(typecheck > 0, path)
+    for (const id of ['build:sdk', 'build:omemo']) assert.ok(order.includes(id) && order.indexOf(id) < typecheck, `${path}: ${id}`)
+  }
+  const omemo = planFor(['packages/openpgp-plugin/tsconfig.json']).steps.find(step => step.id === 'build:omemo')
+  assert.deepEqual([omemo.command, ...omemo.args], ['npm', 'run', 'build', '--workspace=@fluux/omemo'])
+  assert.ok(!ids(planFor(accessibility)).some(id => id.startsWith('build')))
+})
+
 test('--list prints commands/reasons and cannot invoke a build, discovery or test child', t => {
   const { cwd, write } = fixture(t)
   write('package.json', readFileSync(resolve(root, 'package.json')))
