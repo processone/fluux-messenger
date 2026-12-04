@@ -26,6 +26,7 @@ export const changelog: ChangelogEntry[] = [
       items: [
         'The login screen\'s Advanced mode is now an on/off switch on its own row under Remember me, the same switch as in Settings, with the server field opening right after it',
         'A search result preview now holds up to 300 messages, then says the earlier ones are in the conversation and offers Go to message. A message request preview shows the newest 300; accepting the request still moves every message to the chat',
+        'The account menu groups What\'s New, keyboard shortcuts (on desktop), Report an issue and About under one Help & info entry, with View profile next to Log out',
       ],
     }, {
       type: 'fixed',
@@ -60,7 +61,7 @@ export const changelog: ChangelogEntry[] = [
       items: [
         'Fluux has a refreshed look: the conversation floats inside a frame formed by the icon rail, sidebar and app bar, and everyone\'s messages share one flat layout, without a tinted bubble for your own. Sidebar rows leave more room for names',
         'Settings, contact profiles and the server overview now group their rows in cards. Room settings are a wide dialog with a list of sections',
-        'Invite, room management and saved messages are now in the conversation\'s ⋮ menu. Your profile, presence, status message and Log out share one account menu, with What\'s New, keyboard shortcuts, Report an issue and About in its Help & info submenu at the bottom of the sidebar, also opened with Alt+Y',
+        'Invite, room management and saved messages are now in the conversation\'s ⋮ menu. Your profile, presence, status message, What\'s New and Log out share one account menu at the bottom of the sidebar, also opened with Alt+Y',
         'Aurora is retuned in light and dark modes, and accent choices are easier to read in every built-in theme. An accent you picked before this update now follows it instead of keeping its old shade',
         'Capital I and lowercase l now look different everywhere in Fluux, so look-alike names such as Ilia and llia can no longer pass for one another',
         'Reply previews in conversation rows, the command palette and notifications now show what the sender wrote instead of repeating the quoted lines',

@@ -117,6 +117,92 @@ test.describe('account row (desktop)', () => {
     await expect(page.locator('[data-modal="true"]')).toBeVisible()
   })
 
+  test('every help item reaches its destination, and the console row follows advanced mode', async ({ page }) => {
+    await boot(page)
+    const flyout = page.getByRole('menu', { name: 'Help & info' })
+    const modal = page.locator('[data-modal="true"]')
+    const openHelp = async () => {
+      await row(page).click()
+      await page.getByRole('menuitem', { name: 'Help & info' }).click()
+      await expect(flyout).toBeVisible()
+    }
+    await openHelp()
+    await expect(flyout.getByRole('menuitem', { name: /console/i })).toHaveCount(0)
+    const report = flyout.getByRole('menuitem', { name: 'Report an issue' })
+    await expect(report).toHaveAttribute('href', 'https://github.com/processone/fluux-messenger/issues')
+    await expect(report).toHaveAttribute('target', '_blank')
+    for (const [item, dialog] of [["What's New", "What's New"], ['Keyboard Shortcuts', /shortcuts/i], ['About', 'About']] as const) {
+      await flyout.getByRole('menuitem', { name: item }).click()
+      await expect(page.getByRole('menu')).toHaveCount(0)
+      await expect(modal.filter({ hasText: dialog })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(modal).toHaveCount(0)
+      await openHelp()
+    }
+    await page.keyboard.press('Escape')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('menu')).toHaveCount(0)
+  })
+
+  test('with advanced mode on, the help flyout lists the console and toggles it', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('fluux-advanced-mode', 'true'))
+    await boot(page)
+    const flyout = page.getByRole('menu', { name: 'Help & info' })
+    const openHelp = async () => {
+      await row(page).click()
+      await page.getByRole('menuitem', { name: 'Help & info' }).click()
+      await expect(flyout).toBeVisible()
+    }
+    await openHelp()
+    const names = await flyout.getByRole('menuitem').evaluateAll(els => els.map(e => e.textContent?.trim()))
+    expect(names).toEqual(["What's New", 'Keyboard Shortcuts', 'Report an issue', 'Show Console', 'About'])
+    await flyout.getByRole('menuitem', { name: 'Show Console' }).click()
+    await expect(page.getByText('XMPP Console').first()).toBeVisible()
+    await openHelp()
+    await expect(flyout.getByRole('menuitem', { name: 'Hide Console' })).toBeVisible()
+  })
+
+  test('an open flyout stays beside the menu and inside the window when the window shrinks', async ({ page }) => {
+    await boot(page)
+    await row(page).click()
+    await page.getByRole('menuitem', { name: 'Help & info' }).click()
+    const menu = page.getByRole('menu').first()
+    const flyout = page.getByRole('menu', { name: 'Help & info' })
+    await expect(flyout).toBeVisible()
+    // Park the pointer outside the menu: pointing at another row would rightly dismiss the flyout.
+    await page.mouse.move(700, 60)
+    await page.setViewportSize({ width: 900, height: 420 })
+    await expect(async () => {
+      const [m, f] = [await menu.boundingBox(), await flyout.boundingBox()]
+      expect(f!.x).toBeCloseTo(m!.x + m!.width, 0)
+      expect(f!.y).toBeGreaterThanOrEqual(0)
+      expect(f!.y + f!.height).toBeLessThanOrEqual(420)
+      expect(f!.x + f!.width).toBeLessThanOrEqual(900)
+    }).toPass()
+    await shot(page, 'desktop-help-flyout-resized')
+  })
+
+  test('in a right-to-left script the flyout opens on the left and the arrow keys swap', async ({ page }) => {
+    await boot(page)
+    await page.evaluate(() => { document.documentElement.dir = 'rtl' })
+    await row(page).click()
+    const menu = page.getByRole('menu').first()
+    const help = menu.getByRole('menuitem', { name: 'Help & info' })
+    const flyout = page.getByRole('menu', { name: 'Help & info' })
+    await help.focus()
+    await page.keyboard.press('ArrowRight')
+    await expect(flyout).toHaveCount(0)
+    await page.keyboard.press('ArrowLeft')
+    await expect(flyout.getByRole('menuitem', { name: "What's New" })).toBeFocused()
+    const [m, f] = [await menu.boundingBox(), await flyout.boundingBox()]
+    expect(f!.x + f!.width).toBeLessThanOrEqual(m!.x + 1)
+    await page.keyboard.press('ArrowLeft')
+    await expect(flyout).toBeVisible()
+    await page.keyboard.press('ArrowRight')
+    await expect(flyout).toHaveCount(0)
+    await expect(help).toBeFocused()
+  })
+
   test('opening focus cannot steal status message input on the next frame', async ({ page }) => {
     await page.clock.install()
     await boot(page)
@@ -383,7 +469,19 @@ test.describe('account row (short phone viewport)', () => {
       await expect(item).toBeInViewport()
     }
     await expect(sheet.getByRole('menuitem', { name: /shortcuts|console/i })).toHaveCount(0)
+    // Tab wraps inside the help page: forward from About reaches Back, Shift+Tab from Back reaches About.
+    const about = sheet.getByRole('menuitem', { name: 'About' })
+    await about.focus()
+    await page.keyboard.press('Tab')
+    await expect(back).toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(about).toBeFocused()
     await back.tap()
     await expect(sheet.getByRole('menuitem', { name: 'Help & info' })).toBeFocused()
+    // Escape on the help page closes the whole sheet.
+    await sheet.getByRole('menuitem', { name: 'Help & info' }).tap()
+    await expect(back).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(sheet).toHaveCount(0)
   })
 })

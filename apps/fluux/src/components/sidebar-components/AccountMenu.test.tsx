@@ -111,14 +111,17 @@ function expectAccountMenuOrder(menu: HTMLElement) {
 }
 
 /** The help items, in a flyout on desktop and on the sheet's second page on a phone. */
-function expectHelpItemsOrder(menu: HTMLElement, { onPhone, advanced }: { onPhone: boolean; advanced: boolean }) {
+function expectHelpItemsOrder(
+  menu: HTMLElement,
+  { onPhone, advanced, narrowDesktop = false }: { onPhone: boolean; advanced: boolean; narrowDesktop?: boolean },
+) {
   const { getByRole } = within(menu)
   expect(Array.from(menu.querySelectorAll('button, a[href], input'))).toEqual([
     ...(onPhone ? [getByRole('menuitem', { name: 'common.back' })] : []),
     getByRole('menuitem', { name: 'menu.whatsNew' }),
-    ...(onPhone ? [] : [getByRole('menuitem', { name: 'menu.keyboardShortcuts' })]),
+    ...(onPhone && !narrowDesktop ? [] : [getByRole('menuitem', { name: 'menu.keyboardShortcuts' })]),
     getByRole('menuitem', { name: 'menu.reportIssue' }),
-    ...(!onPhone && advanced ? [getByRole('menuitem', { name: 'menu.showConsole' })] : []),
+    ...((!onPhone || narrowDesktop) && advanced ? [getByRole('menuitem', { name: 'menu.showConsole' })] : []),
     getByRole('menuitem', { name: 'menu.about' }),
   ])
 }
@@ -192,15 +195,42 @@ describe('AccountMenu row and menu', () => {
     fireEvent.click(row())
     helpRow().focus()
     fireEvent.keyDown(helpRow(), { key })
-    await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))) })
+    // No frame wait: an immediate next key must already find focus inside the flyout.
     expect(document.activeElement).toBe(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+    expect(document.activeElement).toBe(helpRow())
   })
 
-  it('walks the flyout with the arrow keys, closes it with ArrowLeft and keeps the menu open', async () => {
+  it('swaps the opening and closing arrows in a right-to-left script', () => {
+    render(<div dir="rtl" style={{ direction: 'rtl' }}><AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} /></div>)
+    fireEvent.click(row())
+    helpRow().focus()
+    fireEvent.keyDown(helpRow(), { key: 'ArrowRight' })
+    expect(screen.queryByRole('menu', { name: 'menu.helpAndInfo' })).not.toBeInTheDocument()
+    fireEvent.keyDown(helpRow(), { key: 'ArrowLeft' })
+    const first = within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' })
+    expect(document.activeElement).toBe(first)
+    fireEvent.keyDown(first, { key: 'ArrowLeft' })
+    expect(helpFlyout()).toBeInTheDocument()
+    fireEvent.keyDown(first, { key: 'ArrowRight' })
+    expect(screen.queryByRole('menu', { name: 'menu.helpAndInfo' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(helpRow())
+  })
+
+  it('hands focus back to the help row when pointer movement dismisses a flyout that owns it', () => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    fireEvent.keyDown(helpRow(), { key: 'Enter' })
+    expect(helpFlyout().contains(document.activeElement)).toBe(true)
+    fireEvent.mouseOver(screen.getByRole('menuitem', { name: 'menu.logOut' }))
+    expect(screen.queryByRole('menu', { name: 'menu.helpAndInfo' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(helpRow())
+  })
+
+  it('walks the flyout with the arrow keys, closes it with ArrowLeft and keeps the menu open', () => {
     render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
     fireEvent.click(row())
     fireEvent.keyDown(helpRow(), { key: 'ArrowRight' })
-    await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))) })
     const [first, , , last] = within(helpFlyout()).getAllByRole('menuitem')
     fireEvent.keyDown(first, { key: 'ArrowUp' })
     expect(document.activeElement).toBe(last)
@@ -224,6 +254,47 @@ describe('AccountMenu row and menu', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(row())
+  })
+
+  describe('in a desktop window too narrow for a second panel', () => {
+    const wide = window.innerWidth
+    beforeEach(() => {
+      window.innerWidth = 360
+      statusMessage = 'In a meeting'
+    })
+    afterEach(() => { window.innerWidth = wide })
+
+    it('shows help and info as a second page of the same menu, with Back first, and no flyout', () => {
+      useAdvancedModeStore.getState().setAdvancedMode(true)
+      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+      fireEvent.click(row())
+      fireEvent.mouseEnter(helpRow())
+      expect(screen.getAllByRole('menu')).toHaveLength(1)
+      fireEvent.click(helpRow())
+      expect(screen.getAllByRole('menu')).toHaveLength(1)
+      // Shortcuts and console stay on desktop; only the page differs from a wide window.
+      expectHelpItemsOrder(helpFlyout(), { onPhone: true, advanced: true, narrowDesktop: true })
+      expect(document.activeElement).toBe(within(helpFlyout()).getByRole('menuitem', { name: 'common.back' }))
+      fireEvent.click(within(helpFlyout()).getByRole('menuitem', { name: 'common.back' }))
+      expectAccountMenuOrder(screen.getByRole('menu'))
+      expect(document.activeElement).toBe(helpRow())
+    })
+
+    it('goes back from the help page with Escape or the closing arrow, keeping the menu open', () => {
+      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+      row().focus()
+      fireEvent.click(row())
+      fireEvent.keyDown(helpRow(), { key: 'Enter' })
+      expect(document.activeElement).toBe(within(helpFlyout()).getByRole('menuitem', { name: 'common.back' }))
+      fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+      expectAccountMenuOrder(screen.getByRole('menu'))
+      expect(document.activeElement).toBe(helpRow())
+      fireEvent.click(helpRow())
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expectAccountMenuOrder(screen.getByRole('menu'))
+      fireEvent.keyDown(document.body, { key: 'Escape' })
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    })
   })
 
   it('runs a help item from the flyout and closes the whole menu', () => {

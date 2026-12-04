@@ -43,6 +43,11 @@ const presenceOptions: { value: Exclude<PresenceStatus, 'offline'>; labelKey: st
   { value: 'dnd', labelKey: 'presence.dnd', color: PRESENCE_COLORS.dnd },
 ]
 
+/** The desktop menu's width (w-64), which the help flyout matches. */
+const MENU_WIDTH = 256
+/** Room kept between the flyout and the window edge. */
+const EDGE_GAP = 4
+
 /** Selector for every control the arrow keys walk through inside the open menu. */
 const ITEM_SELECTOR = '[data-account-item]:not(:disabled)'
 
@@ -51,6 +56,24 @@ interface AccountMenuProps {
   onOpenProfile: () => void
   /** Tab-cycling zone ref (the account row is the fourth keyboard area). */
   zoneRef?: React.MutableRefObject<HTMLElement | null>
+}
+
+/**
+ * ArrowUp/ArrowDown, Home/End and Tab over the enabled items of one menu, wrapping at both
+ * ends. Returns false, leaving the event alone, for any other key.
+ */
+function walkItems(e: React.KeyboardEvent, items: HTMLElement[]): boolean {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab'].includes(e.key) || items.length === 0) return false
+  e.preventDefault()
+  e.stopPropagation()
+  const index = items.indexOf(document.activeElement as HTMLElement)
+  let next = index
+  if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) next = (index + 1) % items.length
+  else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) next = (index - 1 + items.length) % items.length
+  else if (e.key === 'Home') next = 0
+  else if (e.key === 'End') next = items.length - 1
+  items[next].focus()
+  return true
 }
 
 type StatusTone = 'busy' | 'error' | 'muted'
@@ -148,12 +171,23 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   const helpRowRef = useRef<HTMLButtonElement>(null)
   const helpMenuRef = useRef<HTMLDivElement>(null)
   const backRef = useRef<HTMLButtonElement>(null)
+  // Set by a keyboard opening so the flyout takes focus in the commit that mounts it.
+  const focusFlyoutOnOpen = useRef(false)
+  const [viewport, setViewport] = useState(0)
   const [cleanLocalData, setCleanLocalData] = useState(() => localStorage.getItem('xmpp-remember-me') !== 'true')
   const wrapperRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const sheetBodyRef = useRef<HTMLDivElement>(null)
   const menu = useAnchoredMenu(isOpen && !isMobile, { direction: 'up' })
   const rowRef = useRef<HTMLButtonElement | null>(null)
+  // Help and info is a second page of the menu itself on a phone, and also in a desktop window
+  // too narrow for a second panel on either side of the menu. `viewport` re-renders on resize.
+  void viewport
+  const narrowDesktop =
+    !isMobile &&
+    menu.position.x + 2 * MENU_WIDTH > window.innerWidth - EDGE_GAP &&
+    menu.position.x - MENU_WIDTH < EDGE_GAP
+  const helpAsPage = isMobile || narrowDesktop
 
   // The row is both the menu's anchor and the account Tab zone.
   const setTrigger = useCallback(
@@ -197,12 +231,13 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   useCloseOnEscape(() => close(true), isOpen && !isMobile)
 
   // Escape closes the flyout first: it opens after the menu, so it is the overlay on top.
-  const helpFlyoutOpen = isOpen && !isMobile && helpOpen
+  const helpFlyoutOpen = isOpen && !helpAsPage && helpOpen
   const closeHelpFlyout = useCallback(() => {
     setHelpOpen(false)
     helpRowRef.current?.focus()
   }, [])
-  useCloseOnEscape(closeHelpFlyout, helpFlyoutOpen)
+  // On the desktop help page Escape also goes back, to the help row.
+  useCloseOnEscape(closeHelpFlyout, isOpen && !isMobile && helpOpen)
 
   // The menu can also be closed from outside (Alt+Y, a modal opening): start the next
   // opening on the main page.
@@ -210,22 +245,42 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
     if (!isOpen) setHelpOpen(false)
   }, [isOpen])
 
-  // Place the flyout flush against the menu's side, level with its row, inside the viewport.
+  // In a right-to-left script the flyout opens on the left, so the keys that open and close it swap.
+  const isRtl = () => !!helpRowRef.current && getComputedStyle(helpRowRef.current).direction === 'rtl'
+
+  // A resize can move the menu or shrink the room beside it: re-place the flyout then.
+  useEffect(() => {
+    if (!isOpen || isMobile) return
+    const onResize = () => setViewport((n) => n + 1)
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [isOpen, isMobile])
+
+  // Place the flyout flush against the menu's side, level with its row, inside the viewport:
+  // on the side the script reads towards, or the other when that side lacks room. The menu's
+  // own position is a dependency because the menu moves first when the window changes.
   useLayoutEffect(() => {
     if (!helpFlyoutOpen) {
       setHelpPos(null)
       return
     }
-    const rowRect = helpRowRef.current?.parentElement?.getBoundingClientRect()
+    const menuRect = helpRowRef.current?.parentElement?.getBoundingClientRect()
     const flyout = helpMenuRef.current
-    if (!rowRect || !flyout) return
+    if (!menuRect || !flyout) return
     const { width, height } = flyout.getBoundingClientRect()
-    const fitsRight = rowRect.right + width <= window.innerWidth - 4
+    const fitsRight = menuRect.right + width <= window.innerWidth - EDGE_GAP
+    const fitsLeft = menuRect.left - width >= EDGE_GAP
+    const onRight = isRtl() ? !fitsLeft : fitsRight
     setHelpPos({
-      left: fitsRight ? rowRect.right : Math.max(4, rowRect.left - width),
-      top: Math.max(4, Math.min(rowRect.top, window.innerHeight - height - 4)),
+      left: onRight ? menuRect.right : menuRect.left - width,
+      top: Math.max(EDGE_GAP, Math.min(menuRect.top, window.innerHeight - height - EDGE_GAP)),
     })
-  }, [helpFlyoutOpen])
+    // Keyboard opening focuses the first item in this same commit, so an immediate key lands in the flyout.
+    if (focusFlyoutOnOpen.current) {
+      focusFlyoutOnOpen.current = false
+      flyout.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus()
+    }
+  }, [helpFlyoutOpen, menu.position.x, menu.position.y, viewport])
 
   const getMenuEl = useCallback(
     () => (isMobile ? sheetBodyRef.current : menu.menuRef.current),
@@ -244,7 +299,7 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   // help page, the help row when returning.
   const sheetPageMounted = useRef(false)
   useLayoutEffect(() => {
-    if (!isOpen || !isMobile) {
+    if (!isOpen || !helpAsPage) {
       sheetPageMounted.current = false
       return
     }
@@ -253,60 +308,41 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
       return
     }
     ;(helpOpen ? backRef.current : helpRowRef.current)?.focus()
-  }, [helpOpen, isOpen, isMobile])
+  }, [helpOpen, isOpen, helpAsPage])
 
   const openHelpByKey = (e: React.KeyboardEvent) => {
     if (isMobile) return
-    if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+    if (e.key === (isRtl() ? 'ArrowLeft' : 'ArrowRight') || e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       e.stopPropagation()
+      // The help page takes focus on its Back row through the page effect instead.
+      focusFlyoutOnOpen.current = !helpAsPage
       setHelpOpen(true)
-      // The flyout mounts with this state change; focus its first item once it is in the DOM.
-      requestAnimationFrame(() => helpMenuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus())
     }
   }
 
   const handleHelpFlyoutKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowLeft') {
+    if (e.key === (isRtl() ? 'ArrowRight' : 'ArrowLeft')) {
       e.preventDefault()
       e.stopPropagation()
       closeHelpFlyout()
       return
     }
-    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab']
-    if (!keys.includes(e.key)) return
-    const items = Array.from(helpMenuRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? [])
-    if (items.length === 0) return
-    e.preventDefault()
-    e.stopPropagation()
-    const index = items.indexOf(document.activeElement as HTMLElement)
-    let next = index
-    if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) next = (index + 1) % items.length
-    else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) next = (index - 1 + items.length) % items.length
-    else if (e.key === 'Home') next = 0
-    else if (e.key === 'End') next = items.length - 1
-    items[next].focus()
+    walkItems(e, Array.from(helpMenuRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []))
   }
 
   const handleMenuKeyDown = (e: React.KeyboardEvent) => {
-    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab']
-    if (!keys.includes(e.key)) return
     // The phone sheet's own focus trap already wraps Tab; handling it again would skip an item.
     if (e.key === 'Tab' && isMobile) return
-    const items = Array.from(getMenuEl()?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? [])
-    if (items.length === 0) return
+    if (helpOpen && helpAsPage && !isMobile && e.key === (isRtl() ? 'ArrowRight' : 'ArrowLeft')) {
+      e.preventDefault()
+      e.stopPropagation()
+      setHelpOpen(false)
+      return
+    }
     // Typing in the status field keeps Home/End for the caret.
-    const inInput = e.target === inputRef.current
-    if (inInput && (e.key === 'Home' || e.key === 'End')) return
-    e.preventDefault()
-    e.stopPropagation()
-    const index = items.indexOf(document.activeElement as HTMLElement)
-    let next = index
-    if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) next = (index + 1) % items.length
-    else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) next = (index - 1 + items.length) % items.length
-    else if (e.key === 'Home') next = 0
-    else if (e.key === 'End') next = items.length - 1
-    items[next].focus()
+    if (e.target === inputRef.current && (e.key === 'Home' || e.key === 'End')) return
+    walkItems(e, Array.from(getMenuEl()?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []))
   }
 
   const choosePresence = (value: Exclude<PresenceStatus, 'offline'>) => {
@@ -380,7 +416,7 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
       data-account-item
       data-help-row
       onClick={() => setHelpOpen(true)}
-      onMouseEnter={() => !isMobile && setHelpOpen(true)}
+      onMouseEnter={() => !helpAsPage && setHelpOpen(true)}
       onKeyDown={openHelpByKey}
       className={itemClass}
     >
@@ -402,6 +438,14 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
       <ChevronLeft className="size-4 flex-shrink-0 rtl:rotate-180" aria-hidden="true" />
       <span className="truncate">{t('common.back')}</span>
     </button>
+  )
+
+  const helpPage = (
+    <>
+      {backRow}
+      <div className="my-1 border-t border-fluux-hover" role="separator" />
+      {helpItems}
+    </>
   )
 
   const menuBody = (
@@ -545,16 +589,19 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
           <div
             ref={menu.menuRef}
             role="menu"
-            aria-label={name}
+            aria-label={helpOpen && helpAsPage ? t('menu.helpAndInfo') : name}
             onKeyDown={handleMenuKeyDown}
             onMouseOver={(e) => {
               // Pointing at any row but the help row dismisses a hover-opened flyout.
-              if (helpOpen && !(e.target as HTMLElement).closest('[data-help-row]')) setHelpOpen(false)
+              if (!helpFlyoutOpen || (e.target as HTMLElement).closest('[data-help-row]')) return
+              // A flyout item may own keyboard focus: hand it back before the flyout unmounts.
+              if (helpMenuRef.current?.contains(document.activeElement)) helpRowRef.current?.focus()
+              setHelpOpen(false)
             }}
             style={{ left: menu.position.x, top: menu.position.y }}
             className="fixed w-64 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto fluux-popover rounded-lg py-1 z-50 outline-none"
           >
-            {menuBody}
+            {helpOpen && helpAsPage ? helpPage : menuBody}
           </div>
         )}
 
@@ -564,7 +611,7 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
             role="menu"
             aria-label={t('menu.helpAndInfo')}
             onKeyDown={handleHelpFlyoutKeyDown}
-            style={{ left: helpPos?.left ?? 0, top: helpPos?.top ?? 0, visibility: helpPos ? 'visible' : 'hidden' }}
+            style={{ left: helpPos?.left ?? 0, top: helpPos?.top ?? 0, opacity: helpPos ? 1 : 0 }}
             className="fixed w-64 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto fluux-popover rounded-lg py-1 z-50 outline-none"
           >
             {helpItems}
@@ -579,13 +626,7 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
           aria-label={helpOpen ? t('menu.helpAndInfo') : name}
           onKeyDown={handleMenuKeyDown}
         >
-          {helpOpen ? (
-            <>
-              {backRow}
-              <div className="my-1 border-t border-fluux-hover" role="separator" />
-              {helpItems}
-            </>
-          ) : menuBody}
+          {helpOpen ? helpPage : menuBody}
         </div>
       </BottomSheet>
 
