@@ -1,11 +1,11 @@
 /**
  * Proxy lifecycle manager.
  *
- * Manages the always-on proxy: started once and reused across reconnects.
- * DNS/SRV resolution is handled per-connection by the Rust proxy, so
- * the SDK only needs to ensure the proxy is running.
+ * No minimum reuses the proxy across reconnects. Numbered floors retire its
+ * listener each attempt so pending setup cannot reuse a stale policy.
+ * DNS/SRV resolution remains per upstream socket in Rust.
  *
- * Falls back to WebSocket if the proxy fails to start.
+ * Only No minimum permits WebSocket fallback; numbered floors fail closed.
  */
 
 import type { ProxyAdapter } from '../types'
@@ -31,14 +31,14 @@ export { PROXY_START_TIMEOUT_MS, PROXY_STOP_TIMEOUT_MS }
 type ProxyLifecycleState = 'stopped' | 'starting' | 'running' | 'stopping'
 
 /**
- * Manages the always-on proxy lifecycle.
- *
- * The proxy is started once and reused across reconnects. Each new
- * WebSocket connection to the proxy creates a fresh TCP/TLS connection
- * with independent DNS resolution (handled by the Rust side).
+ * Listener retirement isolates numbered floors by policy and attempt.
+ * Every local WebSocket still creates a fresh upstream TLS handshake.
  */
 export class ProxyManager {
   private deps: ProxyManagerDeps
+  private minimumLevel = 0
+  private proxyMinimumLevel = 0
+  private retirementUncertain = false
   private originalServer: string = ''
   private proxyUrl: string | null = null
   private lifecycleState: ProxyLifecycleState = 'stopped'
@@ -47,6 +47,20 @@ export class ProxyManager {
 
   constructor(deps: ProxyManagerDeps) {
     this.deps = deps
+  }
+
+  getMinimumLevel(): number { return this.minimumLevel }
+
+  hasCurrentPolicy(): boolean { return this.proxyMinimumLevel === this.minimumLevel }
+
+  setMinimumLevel(value: number): void {
+    if (!Number.isInteger(value) || value < 0 || value > 3) {
+      throw new Error('Minimum connection level is invalid; choose a supported minimum explicitly')
+    }
+    if (value > 0 && !this.deps.proxyAdapter?.supportsMinimumConnectionLevel) {
+      throw new Error('Minimum connection level requires a supported native TCP connection')
+    }
+    this.minimumLevel = value
   }
 
   // ── Accessors ─────────────────────────────────────────────────────────────
@@ -178,17 +192,19 @@ export class ProxyManager {
     })
   }
 
-  private async stopProxyUnlocked(): Promise<void> {
+  private async stopProxyUnlocked(requiredRetirement = false): Promise<void> {
     if (!this.deps.proxyAdapter) return
-    if (this.lifecycleState === 'stopped' && !this.proxyUrl) return
+    if (this.lifecycleState === 'stopped' && !this.proxyUrl && !this.retirementUncertain) return
 
     this.lifecycleState = 'stopping'
+    if (requiredRetirement) this.retirementUncertain = true
     try {
       await this.runWithTimeout(
         'stopProxy',
         PROXY_STOP_TIMEOUT_MS,
         this.deps.proxyAdapter.stopProxy()
       )
+      this.retirementUncertain = false
     } finally {
       this.proxyUrl = null
       this.lifecycleState = 'stopped'
@@ -200,9 +216,8 @@ export class ProxyManager {
   /**
    * Ensure the proxy is running for the given server.
    *
-   * If already running for the same server, returns the cached URL
-   * (the Rust side also checks this, but caching avoids the IPC round-trip).
-   * Falls back to WebSocket discovery if the proxy fails to start.
+   * Only No minimum reuses a same-target listener without an IPC round-trip.
+   * Only No minimum permits WebSocket discovery if proxy startup fails.
    *
    * @param server - Original server string (domain, tls://host:port, etc.)
    * @param domain - XMPP domain from the JID
@@ -214,16 +229,18 @@ export class ProxyManager {
     skipDiscovery?: boolean
   ): Promise<ServerResult> {
     const target = server || domain
+    const minimumLevel = this.minimumLevel
     return this.runSerialized(
       `ensureProxy(${target})`,
-      async () => this.ensureProxyUnlocked(server, domain, skipDiscovery)
+      async () => this.ensureProxyUnlocked(server, domain, skipDiscovery, minimumLevel)
     )
   }
 
   private async ensureProxyUnlocked(
     server: string,
     domain: string,
-    skipDiscovery?: boolean
+    skipDiscovery?: boolean,
+    minimumLevel = this.minimumLevel
   ): Promise<ServerResult> {
     if (!this.deps.proxyAdapter) {
       throw new Error('No proxy adapter available')
@@ -231,19 +248,26 @@ export class ProxyManager {
 
     const target = server || domain
 
-    // If we already have a proxy URL for the same server, reuse it
-    if (this.proxyUrl && this.originalServer === (server || domain)) {
+    if (minimumLevel > 0 && /^wss?:\/\//i.test(target)) {
+      throw new Error('Minimum connection level requires a native TCP endpoint, not WebSocket')
+    }
+
+    // Numbered minimums get an attempt-owned listener; no policy snapshot is reused.
+    if (minimumLevel === 0 && this.proxyMinimumLevel === 0 && this.proxyUrl && this.originalServer === target) {
       this.deps.console.addEvent(`Reusing proxy: ${this.proxyUrl}`, 'connection')
       this.lifecycleState = 'running'
       return { server: this.proxyUrl, connectionMethod: 'proxy' }
     }
 
-    // Different target while running: stop first so Rust side starts cleanly.
-    if (this.proxyUrl && this.originalServer !== target) {
+    // Retire setup from the previous policy or attempt before admitting a new listener.
+    if (this.proxyUrl || this.retirementUncertain) {
       this.deps.console.addEvent(`Proxy target changed: ${this.originalServer} -> ${target}, restarting`, 'connection')
       try {
-        await this.stopProxyUnlocked()
+        await this.stopProxyUnlocked(minimumLevel > 0)
       } catch (err) {
+        if (minimumLevel > 0) {
+          throw new Error('Minimum connection level could not retire the previous connection; retry without lowering it', { cause: err })
+        }
         const errorMsg = err instanceof Error ? err.message : String(err)
         this.deps.console.addEvent(`Failed to stop proxy before restart: ${errorMsg}`, 'error')
       }
@@ -256,8 +280,12 @@ export class ProxyManager {
       const proxyResult = await this.runWithTimeout(
         'startProxy',
         PROXY_START_TIMEOUT_MS,
-        this.deps.proxyAdapter.startProxy(target)
+        minimumLevel === 0
+          ? this.deps.proxyAdapter.startProxy(target)
+          : this.deps.proxyAdapter.startProxy(target, { minimumLevel })
       )
+      this.proxyMinimumLevel = minimumLevel
+      this.retirementUncertain = false
       this.proxyUrl = proxyResult.url
       this.originalServer = target
       this.lifecycleState = 'running'
@@ -270,7 +298,14 @@ export class ProxyManager {
         connectionMethod: 'proxy',
       }
     } catch (err) {
-      // Proxy failed — fall back to WebSocket
+      if (minimumLevel > 0) {
+        // A timed-out native start may still create a listener after its IPC result.
+        this.retirementUncertain = true
+        this.proxyUrl = null
+        this.lifecycleState = 'stopped'
+        throw new Error(`Minimum connection level could not be established: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
+      }
+      // Only No minimum retains the existing WebSocket recovery path.
       const errorMsg = err instanceof Error ? err.message : String(err)
       this.deps.console.addEvent(`Failed to start proxy: ${errorMsg}, falling back to WebSocket`, 'error')
       this.proxyUrl = null
@@ -299,6 +334,7 @@ export class ProxyManager {
     skipDiscovery?: boolean
   ): Promise<ServerResult> {
     const target = server || domain
+    const minimumLevel = this.minimumLevel
     return this.runSerialized(`restartProxy(${target})`, async () => {
       if (!this.deps.proxyAdapter) {
         throw new Error('No proxy adapter available')
@@ -307,13 +343,16 @@ export class ProxyManager {
       this.deps.console.addEvent(`Restarting proxy for: ${target}`, 'connection')
 
       try {
-        await this.stopProxyUnlocked()
+        await this.stopProxyUnlocked(minimumLevel > 0)
       } catch (err) {
+        if (minimumLevel > 0) {
+          throw new Error('Minimum connection level could not retire the previous connection; retry without lowering it', { cause: err })
+        }
         const errorMsg = err instanceof Error ? err.message : String(err)
         this.deps.console.addEvent(`Failed to stop proxy during restart: ${errorMsg}`, 'error')
       }
 
-      return this.ensureProxyUnlocked(target, domain, skipDiscovery)
+      return this.ensureProxyUnlocked(target, domain, skipDiscovery, minimumLevel)
     })
   }
 }

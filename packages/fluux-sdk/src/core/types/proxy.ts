@@ -57,7 +57,10 @@ export interface ProxyAdapter {
    * @param server - Server specification
    * @returns Local WebSocket URL and connection method
    */
-  startProxy(server: string): Promise<ProxyStartResult>
+  startProxy(server: string, policy?: { minimumLevel: number }): Promise<ProxyStartResult>
+
+  /** An adapter must opt in before the SDK delegates a numbered minimum. */
+  supportsMinimumConnectionLevel?: boolean
 
   /**
    * Stop the running proxy.

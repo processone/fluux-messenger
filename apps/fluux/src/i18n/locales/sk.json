@@ -2079,5 +2079,16 @@
         "saveFailed": "Voľbu sa na tomto zariadení nepodarilo uložiť. Zdieľanie je tu vypnuté, ale po opätovnom otvorení aplikácie môže pokračovať. Skontrolujte prístup k úložisku.",
         "sharedChoice": "Nastavenie sa synchronizuje medzi aktualizovanými aplikáciami tohto účtu. Staršie aplikácie môžu používať vlastné miestne nastavenie.",
         "syncFailed": "Zdieľanie je na tomto zariadení vypnuté. Voľbu účtu alebo poslednú zmenu sa nepodarilo potvrdiť. Iné zariadenia môžu naďalej zdieľať."
+    },
+    "connectionMinimum": {
+        "label": "Minimálna úroveň pripojenia",
+        "none": "Bez minima",
+        "atLeast": "Úroveň {{level}} alebo vyššia",
+        "only": "Iba úroveň 3",
+        "saveReconnect": "Uložiť a znovu pripojiť",
+        "description": "Platí pre tento účet na tomto zariadení.",
+        "invalid": "Uložené minimum je neplatné alebo nepodporované",
+        "failureTitle": "Minimum pripojenia nebolo splnené",
+        "failureBody": "Neboli odoslané žiadne prihlasovacie údaje. Skúste to znova alebo upravte server bez zmeny minima."
     }
 }

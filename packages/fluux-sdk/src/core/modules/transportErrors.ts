@@ -16,6 +16,7 @@
 
 /** Coarse connection-error kind the UI maps to localized error UX. */
 export type ConnectionErrorKind =
+  | 'connection-policy'
   | 'tls-certificate'
   | 'tls-other'
   | 'connection-refused'
@@ -25,6 +26,7 @@ export type ConnectionErrorKind =
 
 /** Clear, actionable wording for each transport class we expect to relay. */
 const TRANSPORT_ERROR_MESSAGES: Record<string, string> = {
+  'minimum-level': 'Minimum connection level was not met. No sign-in data was sent. Retry or edit the endpoint without lowering your minimum.',
   'certificate-expired':
     "The server's security certificate has expired. (certificate-expired)",
   'certificate-name-mismatch':
@@ -72,6 +74,7 @@ function isAuthErrorText(text: string): boolean {
  */
 export function classifyConnectionError(error: string): ConnectionErrorKind {
   if (!error) return 'unknown'
+  if (error.toLowerCase().includes('minimum connection level') || extractTransportErrorClass(error) === 'minimum-level') return 'connection-policy'
   const cls = extractTransportErrorClass(error)
   if (cls) {
     if (cls.startsWith('certificate')) return 'tls-certificate'

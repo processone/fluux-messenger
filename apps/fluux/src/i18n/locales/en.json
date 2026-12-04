@@ -2070,5 +2070,16 @@
         "saveFailed": "Could not save this choice on this device. Sharing is off here, but may resume after reopening the app. Check storage access.",
         "sharedChoice": "Syncs across updated apps on this account. Older apps may use their own setting.",
         "syncFailed": "Sharing is off on this device. Your account choice or latest change could not be confirmed. Other devices may still share."
+    },
+    "connectionMinimum": {
+        "label": "Minimum connection level",
+        "none": "No minimum",
+        "atLeast": "Level {{level}} or higher",
+        "only": "Level 3 only",
+        "saveReconnect": "Save and reconnect",
+        "description": "Applies to this account on this device.",
+        "invalid": "Stored minimum is invalid or unsupported",
+        "failureTitle": "Connection minimum not met",
+        "failureBody": "No sign-in data was sent. Retry or edit the server without changing your minimum."
     }
 }

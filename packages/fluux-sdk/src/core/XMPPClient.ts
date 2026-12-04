@@ -273,6 +273,7 @@ export class XMPPClient {
   private e2eeStorageBackend: StorageBackend = new InMemoryStorageBackend()
   private readonly e2eeStorageByPlugin = new Map<string, StorageBackend>()
   private proxyAdapter?: ProxyAdapter
+  private getMinimumConnectionLevel?: (jid: string) => number
   private streamManagementMaxSeconds?: number
   private privacyOptions?: PrivacyOptions
   private readonly e2eePlugins?: readonly string[]
@@ -541,6 +542,7 @@ export class XMPPClient {
     this.userAgentId = config.userAgentId
     this.shouldAutoReconnect = config.shouldAutoReconnect
     this.proxyAdapter = config.proxyAdapter
+    this.getMinimumConnectionLevel = config.getMinimumConnectionLevel
     this.streamManagementMaxSeconds = config.streamManagementMaxSeconds
     resolveSmRequestSeconds(this.streamManagementMaxSeconds) // reject invalid values before connecting
     // Store privacy options for avatar fetching behavior
@@ -770,6 +772,7 @@ export class XMPPClient {
       fastTokenStorage: this.fastTokenStorage,
       userAgentId: this.userAgentId,
       proxyAdapter: this.proxyAdapter,
+      getMinimumConnectionLevel: this.getMinimumConnectionLevel,
       streamManagementMaxSeconds: this.streamManagementMaxSeconds,
       registerMAMCollector: (queryId: string, collector: (stanza: Element) => void) => this.registerMAMCollector(queryId, collector),
       privacyOptions: this.privacyOptions,

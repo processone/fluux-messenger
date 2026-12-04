@@ -63,6 +63,8 @@ export interface XMPPProviderProps {
    * ```
    */
   proxyAdapter?: ProxyAdapter
+  /** Read the current per-account requirement before every new connection attempt; errors fail closed. */
+  getMinimumConnectionLevel?: (jid: string) => number
   /** Stream Management resumption duration to request, in seconds. See {@link XMPPClientConfig.streamManagementMaxSeconds}. */
   streamManagementMaxSeconds?: number
   /**
@@ -154,6 +156,7 @@ export function XMPPProvider({
   debug = false,
   storageAdapter = sessionStorageAdapter,
   proxyAdapter,
+  getMinimumConnectionLevel,
   streamManagementMaxSeconds,
   client,
   shouldAutoReconnect,
@@ -170,7 +173,7 @@ export function XMPPProvider({
     if (client) {
       clientRef.current = client
     } else {
-      const config: XMPPClientConfig = { debug, storageAdapter, proxyAdapter, streamManagementMaxSeconds, shouldAutoReconnect, e2eePlugins }
+      const config: XMPPClientConfig = { debug, storageAdapter, proxyAdapter, getMinimumConnectionLevel, streamManagementMaxSeconds, shouldAutoReconnect, e2eePlugins }
       clientRef.current = new XMPPClient(config)
     }
   }

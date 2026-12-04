@@ -1,4 +1,5 @@
 import type { ProxyAdapter, ProxyTlsSnapshot } from '@fluux/sdk'
+import { platform } from '@/platform'
 
 /**
  * Tauri proxy adapter for native TCP/TLS XMPP connections.
@@ -7,13 +8,14 @@ import type { ProxyAdapter, ProxyTlsSnapshot } from '@fluux/sdk'
  * to bridge between a local WebSocket (used by xmpp.js) and a remote
  * TCP/TLS connection to the XMPP server.
  *
- * The proxy is always-on: started once and reused across reconnects.
+ * No minimum reuses the listener; numbered floors isolate each new attempt.
  * DNS/SRV resolution happens per WebSocket connection in Rust.
  */
 let proxyCommandOpId = 0
 
 export const tauriProxyAdapter: ProxyAdapter = {
-  async startProxy(server: string) {
+  get supportsMinimumConnectionLevel() { return platform().shell === 'desktop' },
+  async startProxy(server: string, policy) {
     const { invoke } = await import('@tauri-apps/api/core')
     const startedAt = Date.now()
     const opId = ++proxyCommandOpId
@@ -21,7 +23,7 @@ export const tauriProxyAdapter: ProxyAdapter = {
     try {
       const result = await invoke<{ url: string }>(
         'start_xmpp_proxy',
-        { server },
+        policy ? { server, minimumLevel: policy.minimumLevel } : { server },
       )
       console.info(
         `[ProxyAdapter] op#${opId} start_xmpp_proxy ok in ${Date.now() - startedAt}ms url=${result.url}`

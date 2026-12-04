@@ -2080,5 +2080,16 @@
         "saveFailed": "Nie udało się zapisać wyboru na tym urządzeniu. Udostępnianie jest tu wyłączone, ale może wznowić się po ponownym otwarciu aplikacji. Sprawdź dostęp do pamięci.",
         "sharedChoice": "Ustawienie synchronizuje się między zaktualizowanymi aplikacjami na tym koncie. Starsze aplikacje mogą używać własnego ustawienia lokalnego.",
         "syncFailed": "Udostępnianie jest wyłączone na tym urządzeniu. Nie udało się potwierdzić wyboru konta lub ostatniej zmiany. Inne urządzenia mogą nadal udostępniać."
+    },
+    "connectionMinimum": {
+        "label": "Minimalny poziom połączenia",
+        "none": "Bez minimum",
+        "atLeast": "Poziom {{level}} lub wyższy",
+        "only": "Tylko poziom 3",
+        "saveReconnect": "Zapisz i połącz ponownie",
+        "description": "Dotyczy tego konta na tym urządzeniu.",
+        "invalid": "Zapisane minimum jest nieprawidłowe lub nieobsługiwane",
+        "failureTitle": "Nie spełniono minimum połączenia",
+        "failureBody": "Nie wysłano danych logowania. Spróbuj ponownie lub edytuj serwer bez zmiany minimum."
     }
 }

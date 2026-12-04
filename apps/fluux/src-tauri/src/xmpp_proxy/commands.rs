@@ -13,10 +13,15 @@ const STOP_XMPP_PROXY_COMMAND_TIMEOUT: std::time::Duration = std::time::Duration
 pub(crate) async fn start_xmpp_proxy(
     app: tauri::AppHandle,
     server: String,
+    minimum_level: Option<u8>,
 ) -> Result<xmpp_proxy::ProxyStartResult, String> {
     tokio::time::timeout(
         START_XMPP_PROXY_COMMAND_TIMEOUT,
-        xmpp_proxy::start_proxy(server, Some(app)),
+        xmpp_proxy::start_proxy_with_minimum(
+            server,
+            Some(app),
+            super::minimum::parse(minimum_level.unwrap_or(0))?,
+        ),
     )
     .await
     .map_err(|_| {

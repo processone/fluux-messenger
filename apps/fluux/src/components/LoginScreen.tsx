@@ -1,3 +1,4 @@
+import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
 import React, { useState, useEffect, useRef } from 'react'
@@ -568,6 +569,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               disabled={advancedSwitchDisabled}
             />
           </label>
+          {platform().shell === 'desktop' && <LoginMinimumConnectionLevel jid={jid} disabled={isLoading} />}
 
           {/* Server field — shown when advanced mode is on, or auto-revealed by
               a saved server, a deep-link prefill, or a non-auth connect error. */}

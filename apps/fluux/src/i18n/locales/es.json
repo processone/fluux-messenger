@@ -2074,5 +2074,16 @@
         "saveFailed": "No se pudo guardar esta elección en este dispositivo. Aquí no se comparte, pero podría volver a compartirse al abrir la aplicación de nuevo. Comprueba el acceso al almacenamiento.",
         "sharedChoice": "El ajuste se sincroniza entre las aplicaciones actualizadas de esta cuenta. Las antiguas pueden usar su propio ajuste local.",
         "syncFailed": "Aquí no se comparte. No se pudo confirmar la elección de tu cuenta o el último cambio. Otros dispositivos podrían seguir compartiendo."
+    },
+    "connectionMinimum": {
+        "label": "Nivel mínimo de conexión",
+        "none": "Sin mínimo",
+        "atLeast": "Nivel {{level}} o superior",
+        "only": "Solo nivel 3",
+        "saveReconnect": "Guardar y reconectar",
+        "description": "Se aplica a esta cuenta en este dispositivo.",
+        "invalid": "El mínimo guardado no es válido o no es compatible",
+        "failureTitle": "No se cumple el mínimo de conexión",
+        "failureBody": "No se enviaron datos de inicio de sesión. Reintenta o edita el servidor sin cambiar tu mínimo."
     }
 }

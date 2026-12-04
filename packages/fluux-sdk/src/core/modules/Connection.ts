@@ -72,7 +72,7 @@ import { ProxyManager } from './proxyManager'
 import { ConnectionSecurityTracker } from './connectionSecurity'
 import { isConnectionTraceEnabled } from './connectionDiagnostics'
 import { humanizeStreamError } from './streamErrors'
-import { humanizeTransportError } from './transportErrors'
+import { humanizeTransportError, classifyConnectionError } from './transportErrors'
 import { FastTokenLogoutError, ConnectionCancelledError } from '../errors'
 import { AuthenticationTracker } from './authentication'
 
@@ -731,7 +731,7 @@ export class Connection extends BaseModule {
     // tls:// and tcp:// URIs are explicit server specs for the proxy (not WebSocket URLs)
     const isExplicitTcpUri = server.startsWith('tls://') || server.startsWith('tcp://')
     const canUseProxy = this.proxyManager.hasProxy && !userProvidedWebSocketUrl
-    const preferWebSocketFirst = canUseProxy && !isExplicitTcpUri
+    let preferWebSocketFirst = canUseProxy && !isExplicitTcpUri
 
     // Debug logging
     this.stores.console.addEvent(
@@ -852,6 +852,14 @@ export class Connection extends BaseModule {
     }
 
     try {
+      const minimum = this.deps.getMinimumConnectionLevel?.(jid) ?? 0
+      this.proxyManager.setMinimumLevel(minimum)
+      if (minimum > 0) {
+        if (userProvidedWebSocketUrl || !canUseProxy) {
+          throw new Error('Minimum connection level requires a supported native TCP endpoint, not WebSocket')
+        }
+        preferWebSocketFirst = false
+      }
       // Preferred path on desktop for domain inputs:
       // 1) try a discovered or configured-fallback WebSocket first,
       // 2) then fall back to SRV/proxy only if direct WebSocket fails.
@@ -971,6 +979,11 @@ export class Connection extends BaseModule {
       if (error instanceof SuspendedConnectionAttemptError) {
         // Retry even a first login: the credentials were never tested.
         this.sendMachineEvent({ type: 'SET_RETRY_INITIAL', retry: true }, 'connect:suspended-attempt')
+      }
+      if (classifyConnectionError(error.message) === 'connection-policy') {
+        // Startup policy refusals may precede credentials installation. Leave a
+        // recoverable sign-in error, never a retry loop without an account.
+        this.sendMachineEvent({ type: 'SET_RETRY_INITIAL', retry: false }, 'connect:policy-refused')
       }
       // Signal machine: initial connection failed. The machine's `connecting`
       // state routes CONNECTION_ERROR either to terminal.initialFailure
@@ -1179,6 +1192,15 @@ export class Connection extends BaseModule {
   cancelReconnect(): void {
     // Signal machine: cancel reconnect → transitions to disconnected
     this.sendMachineEvent({ type: 'CANCEL_RECONNECT' }, 'cancelReconnect:user')
+  }
+
+  reconnectForPolicyChange(): void {
+    // Retire setup work as well as the live socket when the saved policy changes.
+    this.disconnectOperationSeq += 1
+    if (this.isInReconnectingState()) {
+      this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: 'Minimum connection level changed' }, 'connection-policy-change')
+    }
+    this.handleDeadSocket({ source: 'connection-policy-change', immediateReconnect: true })
   }
 
   /**
@@ -2183,7 +2205,21 @@ export class Connection extends BaseModule {
 
   private installXmppClient(options: ConnectOptions): Client {
     const server = this.connectionSecurity.start(this.connectionMethod, options.server)
+    const minimum = this.deps.getMinimumConnectionLevel?.(options.jid) ?? 0
+    if (minimum !== this.proxyManager.getMinimumLevel()) {
+      throw new Error('Minimum connection level changed during setup; retry with the saved requirement')
+    }
+    if (minimum > 0 && this.connectionMethod !== 'proxy') {
+      throw new Error('Minimum connection level requires a native TCP connection')
+    }
     const nextClient = this.createXmppClient({ ...options, server })
+    if (minimum > 0) {
+      const connect = nextClient.connect.bind(nextClient)
+      // xmpp.js follows see-other-host internally, outside the SDK routing funnel.
+      nextClient.connect = service => service === server
+        ? connect(service)
+        : Promise.reject(new Error('Minimum connection level forbids server-directed transport changes'))
+    }
     this.xmpp = nextClient
     this.connectionGeneration += 1
     this.csi.resetStream()
@@ -3056,6 +3092,8 @@ export class Connection extends BaseModule {
     let clientCreatedByThisAttempt: unknown = null
 
     try {
+      const minimum = this.deps.getMinimumConnectionLevel?.(this.credentials.jid) ?? 0
+      this.proxyManager.setMinimumLevel(minimum)
       // Capture rooms early so reconnect recovery can still rejoin them even if
       // we short-circuit because the transport is already back online.
       // Use live store first, but fall back to SM-persisted room list if the store
@@ -3135,6 +3173,15 @@ export class Connection extends BaseModule {
       }
 
       let reconnectOptions = this.credentials
+      if (minimum > 0 || !this.proxyManager.hasCurrentPolicy()) {
+        const domain = getDomain(reconnectOptions.jid)
+        const target = this.proxyManager.getOriginalServer() || domain
+        const fresh = await this.proxyManager.ensureProxy(target, domain)
+        if (cancelledByDisconnect('minimum connection setup')) return
+        reconnectOptions = { ...reconnectOptions, server: fresh.server }
+        this.credentials = reconnectOptions
+        this.setConnectionMethod('proxy')
+      }
       // Reconnect should reuse the previously selected endpoint (direct WS or
       // cached local proxy URL). This keeps reconnect fast and avoids repeating
       // discovery/SRV resolution on every retry.
@@ -3164,9 +3211,9 @@ export class Connection extends BaseModule {
         //      OS-level TCP connection and is far more resilient, so a single
         //      direct-WS failure should flip us onto the proxy permanently
         //      rather than retrying the same doomed URL forever.
-        const shouldRefreshProxy = reconnectUsesCachedProxy && !this.isInTerminalState()
+        const shouldRefreshProxy = minimum === 0 && reconnectUsesCachedProxy && !this.isInTerminalState()
         const shouldFallBackToProxy =
-          !reconnectUsesCachedProxy &&
+          minimum === 0 && !reconnectUsesCachedProxy &&
           this.proxyManager.hasProxy &&
           !this.isLocalProxyServer(reconnectOptions.server) &&
           !this.isInTerminalState()
