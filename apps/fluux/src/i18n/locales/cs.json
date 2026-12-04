@@ -135,6 +135,7 @@
         "deleteConfirmMessage": "Historie zpráv bude trvale smazána.",
         "draft": "Koncept",
         "messageRequestPreview": "Žádost o zprávu",
+        "messageRequestCapNotice": "Zobrazeno {{limit}} nejnovějších zpráv. Zbytek přejde do chatu po přijetí.",
         "messageRequestsHeading": "Žádosti o zprávy"
     },
     "contacts": {
@@ -1964,6 +1965,7 @@
         "previewBanner": "Prohlížíte náhled výsledku hledání",
         "goToMessage": "Přejít na zprávu",
         "loadingContext": "Načítání zpráv…",
+        "previewCapNotice": "Zobrazeno {{limit}} zpráv. Starší zprávy jsou v konverzaci.",
         "errors": {
             "serverNeedsWords": "Archiv serveru potřebuje slova k hledání, kromě konverzace mezi dvěma lidmi",
             "failed": "Hledání se nezdařilo",

@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "Meddelandehistoriken kommer att tas bort permanent.",
         "draft": "Utkast",
         "messageRequestPreview": "Meddelandeförfrågan",
+        "messageRequestCapNotice": "Visar de {{limit}} nyaste meddelandena. Resten flyttas till chatten när du accepterar.",
         "messageRequestsHeading": "Meddelandeförfrågningar"
     },
     "contacts": {
@@ -1958,6 +1959,7 @@
         "previewBanner": "Du ser en förhandsvisning av ett sökresultat",
         "goToMessage": "Gå till meddelandet",
         "loadingContext": "Laddar meddelanden…",
+        "previewCapNotice": "Visar {{limit}} meddelanden. Äldre meddelanden finns i konversationen.",
         "errors": {
             "serverNeedsWords": "Serverarkivet behöver ord att söka efter, utom i en konversation mellan två",
             "failed": "Sökningen misslyckades",

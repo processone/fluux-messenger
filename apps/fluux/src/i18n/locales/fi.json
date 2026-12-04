@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "Viestihistoria poistetaan pysyvästi.",
         "draft": "Luonnos",
         "messageRequestPreview": "Viestipyyntö",
+        "messageRequestCapNotice": "Näytetään {{limit}} uusinta viestiä. Loput siirtyvät keskusteluun, kun hyväksyt.",
         "messageRequestsHeading": "Viestipyynnöt"
     },
     "contacts": {
@@ -1958,6 +1959,7 @@
         "previewBanner": "Katselet hakutuloksen esikatselua",
         "goToMessage": "Siirry viestiin",
         "loadingContext": "Ladataan viestejä…",
+        "previewCapNotice": "Näytetään {{limit}} viestiä. Aiemmat viestit ovat keskustelussa.",
         "errors": {
             "serverNeedsWords": "Palvelimen arkisto tarvitsee hakusanoja, paitsi kahdenkeskisessä keskustelussa",
             "failed": "Haku epäonnistui",

@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "Skilaboðaferillinn verður endanlega eytt.",
         "draft": "Drög",
         "messageRequestPreview": "Skilaboðabeiðni",
+        "messageRequestCapNotice": "Sýni nýjustu {{limit}} skilaboðin. Hin færast í spjallið þegar þú samþykkir.",
         "messageRequestsHeading": "Skilaboðabeiðnir"
     },
     "contacts": {
@@ -1958,6 +1959,7 @@
         "previewBanner": "Þú ert að skoða forskoðun á leitarniðurstöðu",
         "goToMessage": "Fara í skilaboð",
         "loadingContext": "Hleð skilaboðum…",
+        "previewCapNotice": "Sýni {{limit}} skilaboð. Eldri skilaboð eru í samtalinu.",
         "errors": {
             "serverNeedsWords": "Skjalasafn þjónsins þarf orð til að leita að, nema innan samtals milli tveggja",
             "failed": "Leit mistókst",

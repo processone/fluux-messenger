@@ -133,7 +133,8 @@
         "deleteConfirmMessage": "The message history will be permanently deleted.",
         "draft": "Draft",
         "messageRequestsHeading": "Message requests",
-        "messageRequestPreview": "Message request"
+        "messageRequestPreview": "Message request",
+        "messageRequestCapNotice": "Showing the newest {{limit}} messages. The rest move to the chat when you accept."
     },
     "contacts": {
         "noContacts": "No contacts yet",
@@ -1958,6 +1959,7 @@
         "previewBanner": "You are viewing a search result preview",
         "goToMessage": "Go to message",
         "loadingContext": "Loading messages…",
+        "previewCapNotice": "Showing {{limit}} messages. Earlier messages are in the conversation.",
         "errors": {
             "serverNeedsWords": "The server archive needs words to search, except within a one-to-one conversation",
             "failed": "Search failed",

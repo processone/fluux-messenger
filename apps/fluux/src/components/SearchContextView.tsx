@@ -41,6 +41,7 @@ import { MessageBubble, MessageList, shouldShowAvatar, buildReplyContext } from 
 import { messageRowId, messageRowKey } from './conversation/messageRowIdentity'
 import type { StaticRows } from './conversation/messageListBoundary'
 import { resolveRoomAvatar } from './conversation/roomSenderResolution'
+import { PREVIEW_MESSAGE_LIMIT } from '@/utils/previewMessageLimit'
 import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
 import { useWindowDrag, useTimeFormat, useMode } from '@/hooks'
 import { auroraSenderColor, nickColorSeed } from '@/utils/senderColor'
@@ -204,6 +205,9 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
   // Load older messages on scroll to top
   const handleScrollToTop = useCallback(async () => {
     if (!previewResult || isLoadingOlder || isHistoryComplete || messages.length === 0) return
+    // The last press asks only for what still fits under the cap.
+    const limit = Math.min(CONTEXT_BATCH_SIZE, PREVIEW_MESSAGE_LIMIT - messages.length)
+    if (limit <= 0) return
 
     setIsLoadingOlder(true)
     try {
@@ -213,16 +217,16 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
       if (previewResult.isRoom) {
         older = await getMessages('room', previewResult.conversationId, {
           before: oldestTimestamp,
-          limit: CONTEXT_BATCH_SIZE,
+          limit,
         })
       } else {
         older = await getMessages('chat', previewResult.conversationId, {
           before: oldestTimestamp,
-          limit: CONTEXT_BATCH_SIZE,
+          limit,
         })
       }
 
-      if (older.length < CONTEXT_BATCH_SIZE) {
+      if (older.length < limit) {
         setIsHistoryComplete(true)
       }
 
@@ -259,6 +263,8 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
   }, [setPreviewResult, onBack])
 
   if (!previewResult || !highlightedMessage) return null
+
+  const isAtMessageLimit = messages.length >= PREVIEW_MESSAGE_LIMIT && !isHistoryComplete
 
   // Resolve conversation name
   const conversationName = previewResult.conversationName
@@ -297,6 +303,18 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
       </header>
 
       {/* Message list (read-only) */}
+      {isAtMessageLimit && (
+        <div className="px-4 py-2 border-b border-fluux-hover flex items-center justify-between gap-3 text-xs text-fluux-muted">
+          <span>{t('search.previewCapNotice', { limit: PREVIEW_MESSAGE_LIMIT })}</span>
+          <button
+            type="button"
+            onClick={handleGoToMessage}
+            className="px-2 py-1 font-medium rounded-md bg-fluux-brand/10 text-fluux-brand-on-tint hover:bg-fluux-brand/20 transition-colors flex-shrink-0"
+          >
+            {t('search.goToMessage')}
+          </button>
+        </div>
+      )}
       <div className="flex-1 flex flex-col min-h-0 p-1">
         <SearchContextMessageList
           messages={messages}
@@ -312,7 +330,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
           isDarkMode={isDarkMode}
           highlightTerms={highlightTerms}
           landOn={{ rowId: previewRowId, key: previewResult, holding: isLoading }}
-          onScrollToTop={handleScrollToTop}
+          onScrollToTop={isAtMessageLimit ? undefined : handleScrollToTop}
           isLoadingOlder={isLoadingOlder}
           isHistoryComplete={isHistoryComplete}
           isLoading={isLoading}

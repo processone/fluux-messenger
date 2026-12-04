@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "Az üzenetelőzmények véglegesen törlődnek.",
         "draft": "Piszkozat",
         "messageRequestPreview": "Üzenetkérés",
+        "messageRequestCapNotice": "A legújabb {{limit}} üzenet látható. A többi az elfogadáskor átkerül a csevegésbe.",
         "messageRequestsHeading": "Üzenetkérések"
     },
     "contacts": {
@@ -1958,6 +1959,7 @@
         "previewBanner": "Egy keresési találat előnézetét látja",
         "goToMessage": "Ugrás az üzenetre",
         "loadingContext": "Üzenetek betöltése…",
+        "previewCapNotice": "{{limit}} üzenet látható. A korábbi üzenetek a beszélgetésben vannak.",
         "errors": {
             "serverNeedsWords": "A szerver archívumában való kereséshez szavak kellenek, kivéve egy kétszemélyes beszélgetésen belül",
             "failed": "A keresés sikertelen",

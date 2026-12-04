@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "Scriosfar stair na dteachtaireachtaí go buan.",
         "draft": "Dréacht",
         "messageRequestPreview": "Iarratas teachtaireachta",
+        "messageRequestCapNotice": "Ag taispeáint na {{limit}} teachtaireacht is nuaí. Aistrítear an chuid eile go dtí an comhrá nuair a ghlacann tú leis.",
         "messageRequestsHeading": "Iarratais teachtaireachtaí"
     },
     "contacts": {
@@ -1964,6 +1965,7 @@
         "previewBanner": "Tá réamhamharc ar thoradh cuardaigh á fheiceáil agat",
         "goToMessage": "Téigh chuig an teachtaireacht",
         "loadingContext": "Teachtaireachtaí á lódáil…",
+        "previewCapNotice": "Ag taispeáint {{limit}} teachtaireacht. Tá teachtaireachtaí níos luaithe sa chomhrá.",
         "errors": {
             "serverNeedsWords": "Teastaíonn focail ó chartlann an fhreastalaí le cuardach a dhéanamh, ach amháin laistigh de chomhrá idir beirt",
             "failed": "Theip ar an gcuardach",

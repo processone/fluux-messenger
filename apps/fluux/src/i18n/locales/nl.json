@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "De berichtgeschiedenis wordt permanent verwijderd.",
         "draft": "Concept",
         "messageRequestPreview": "Berichtverzoek",
+        "messageRequestCapNotice": "De nieuwste {{limit}} berichten worden getoond. De rest gaat naar de chat zodra je accepteert.",
         "messageRequestsHeading": "Berichtverzoeken"
     },
     "contacts": {
@@ -1958,6 +1959,7 @@
         "previewBanner": "U bekijkt een voorbeeld van een zoekresultaat",
         "goToMessage": "Ga naar bericht",
         "loadingContext": "Berichten laden…",
+        "previewCapNotice": "{{limit}} berichten getoond. Eerdere berichten staan in het gesprek.",
         "errors": {
             "serverNeedsWords": "Het serverarchief heeft woorden nodig om te zoeken, behalve in een één-op-ééngesprek",
             "failed": "Zoeken mislukt",

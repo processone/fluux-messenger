@@ -135,6 +135,7 @@
         "deleteConfirmMessage": "El historial de mensajes será eliminado permanentemente.",
         "draft": "Borrador",
         "messageRequestPreview": "Solicitud de mensaje",
+        "messageRequestCapNotice": "Se muestran los {{limit}} mensajes más recientes. El resto pasa al chat cuando aceptas.",
         "messageRequestsHeading": "Solicitudes de mensaje"
     },
     "contacts": {
@@ -1962,6 +1963,7 @@
         "previewBanner": "Estás viendo una vista previa de un resultado de búsqueda",
         "goToMessage": "Ir al mensaje",
         "loadingContext": "Cargando mensajes…",
+        "previewCapNotice": "Se muestran {{limit}} mensajes. Los mensajes anteriores están en la conversación.",
         "errors": {
             "serverNeedsWords": "El archivo del servidor necesita palabras para buscar, salvo en una conversación individual",
             "failed": "La búsqueda falló",

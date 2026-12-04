@@ -7,6 +7,8 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+import { useEvents } from '@fluux/sdk'
+import { PREVIEW_MESSAGE_LIMIT } from '@/utils/previewMessageLimit'
 import { StrangerRequestPreviewView } from './StrangerRequestPreviewView'
 
 // ---------------------------------------------------------------------------
@@ -14,7 +16,7 @@ import { StrangerRequestPreviewView } from './StrangerRequestPreviewView'
 // ---------------------------------------------------------------------------
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, fallback?: string) => fallback ?? key,
+    t: (key: string, fallback?: unknown) => typeof fallback === 'string' ? fallback : key,
     i18n: { language: 'en', changeLanguage: vi.fn() },
   }),
   Trans: ({ children }: { children: React.ReactNode }) => children,
@@ -163,5 +165,32 @@ describe('StrangerRequestPreviewView', () => {
   it('shows the message-request subtitle', () => {
     renderView()
     expect(screen.getByText('Message request')).toBeInTheDocument()
+  })
+
+  // Intent: FLM-1027 plan, part cap-both-previews: the request preview shows the newest 300.
+  describe('with more than the preview limit', () => {
+    const many = Array.from({ length: PREVIEW_MESSAGE_LIMIT + 1 }, (_, index) => ({
+      id: `m${index}`, from: STRANGER_JID, body: `body ${index}`, timestamp: new Date(1_000_000 + index * 1000),
+    }))
+    const withMessages = (list: typeof many) => vi.mocked(useEvents).mockReturnValue({
+      ...vi.mocked(useEvents)(), strangerConversations: { [STRANGER_JID]: list },
+    })
+
+    it('renders the newest 300 without the oldest and shows the notice', () => {
+      withMessages(many)
+      renderView()
+      expect(screen.getAllByTestId('message-body')).toHaveLength(PREVIEW_MESSAGE_LIMIT)
+      expect(screen.queryByText('body 0')).toBeNull()
+      expect(screen.getByText('body 1')).toBeInTheDocument()
+      expect(screen.getByText('body 300')).toBeInTheDocument()
+      expect(screen.getByText('conversations.messageRequestCapNotice')).toBeInTheDocument()
+    })
+
+    it('shows no notice at exactly 300', () => {
+      withMessages(many.slice(1))
+      renderView()
+      expect(screen.getAllByTestId('message-body')).toHaveLength(PREVIEW_MESSAGE_LIMIT)
+      expect(screen.queryByText('conversations.messageRequestCapNotice')).toBeNull()
+    })
   })
 })

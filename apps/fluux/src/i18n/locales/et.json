@@ -135,6 +135,7 @@
         "deleteConfirmMessage": "Sõnumite ajalugu kustutatakse jäädavalt.",
         "draft": "Mustand",
         "messageRequestPreview": "Sõnumitaotlus",
+        "messageRequestCapNotice": "Kuvatakse {{limit}} uusimat sõnumit. Ülejäänud liiguvad vestlusesse, kui nõustud.",
         "messageRequestsHeading": "Sõnumitaotlused"
     },
     "contacts": {
@@ -1960,6 +1961,7 @@
         "previewBanner": "Vaatate otsingutulemuse eelvaadet",
         "goToMessage": "Ava sõnum",
         "loadingContext": "Sõnumite laadimine…",
+        "previewCapNotice": "Kuvatakse {{limit}} sõnumit. Varasemad sõnumid on vestluses.",
         "errors": {
             "serverNeedsWords": "Serveri arhiiv vajab otsimiseks sõnu, välja arvatud kahe inimese vestluses",
             "failed": "Otsing ebaõnnestus",
