@@ -130,7 +130,7 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
       try {
         const bound = getResidentWindowSize()
         const contextBefore = options.before ?? messageCache.AROUND_CONTEXT_BEFORE
-        const { slice, tailTruncated } = await readAroundBounded(options, bound, anchorRow,
+        const { slice, tailTruncated } = await measuredAsync(`cacheLoad:${kind}`, () => readAroundBounded(options, bound, anchorRow,
           (after) => messageCache.getMessagesAround(kind, entityId, anchorRow, { ...options, ...(after === undefined ? {} : { after }) })
             .then(messages => refreshCachedCorrections(messages as M[], canPublish)),
           (candidate) => {
@@ -139,7 +139,7 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
               adapter.reconcileAround(resident, candidate), candidate,
               (messages) => findMessageRowIndex(messages as never, anchorRow), contextBefore, adapter.timelineConfig(),
             ).newestEvicted
-          })
+          }))
         if (!canPublish()) return []
         if (slice.length > 0) {
           adapter.beforePublish?.(entityId)

@@ -5,11 +5,11 @@
  * only sees freezes of a second or more. This records, per gesture, the frame gaps and the time to
  * first movement, and writes ONE `[ScrollGesture]` line only when the gesture was visibly bad
  * (worst frame gap >= 50 ms or first movement >= 100 ms). A `[ScrollSummary]` line every ten
- * minutes carries counts, so mild lag shows up as numbers rather than lines.
+ * minutes carries frame-gap buckets, so mild lag shows up as numbers rather than lines.
  *
  * Cost shape: nothing but one pending summary timer runs while the list is idle. A gesture starts
- * a requestAnimationFrame loop that ends itself 200 ms after the last input or movement, and each
- * input or frame does a few integer updates. The row count is read only when a line is written.
+ * a requestAnimationFrame loop that ends itself 300 ms after the last input or movement, and each
+ * input or frame does a few updates. Rows are counted only when a line is written.
  *
  * The frame loop, not a timer, ends a gesture: after a long stall an expired timer runs before the
  * next frame and would close the gesture without the gap that made it slow.
@@ -26,26 +26,25 @@ export const GESTURE_LINE_COOLDOWN_MS = 5000
 /** Time from the first gesture of a window to its `[ScrollSummary]` line (ms). */
 export const SUMMARY_INTERVAL_MS = 10 * 60 * 1000
 /** A gesture ends when no input or movement has arrived for this long (ms). */
-export const GESTURE_IDLE_MS = 200
-/** A long gesture is split so its per-frame arrays stay bounded (ms). */
+export const GESTURE_IDLE_MS = 300
+/** A long gesture is split so its per-frame array stays bounded (ms). */
 export const GESTURE_MAX_MS = 10_000
-/** A gap this long means the page was suspended, not slow; the gesture is dropped (ms). */
-const SUSPENDED_GAP_MS = 2000
-const MAX_DELTAS = 256
-/** Gap histogram resolution: 1 ms buckets up to this value, one overflow bucket above. */
-const HIST_MAX_MS = 1000
+const MAX_SAMPLES = 1024
+/** Upper bounds (exclusive, ms) of the summary's frame-gap buckets; the last bucket is open. */
+const GAP_BUCKETS = [20, 50, 100, 250] as const
+const GAP_BUCKET_NAMES = ['gapsUnder20', 'gaps20to50', 'gaps50to100', 'gaps100to250', 'gaps250plus'] as const
 
 export type ScrollWriteCause = 'navigation' | 'measurement' | 'reconcile'
+export type ScrollInputKind = 'wheel' | 'touch' | 'scrollbar' | 'keyboard'
+export type ScrollOverlap = 'history' | 'arrival' | 'followNewest'
 
 export interface GestureContext {
-  /** Rows mounted or counted for the list; read only when a line is written. */
-  rows: () => number
-  /** Whether older/newer history is being loaded for the active conversation right now. */
+  /** Message rows in the DOM; read only when a line is written. */
+  mountedRows: () => number
+  /** Messages the list holds, mounted or not. */
+  residentMessages: () => number
+  /** Whether older/newer history is already being loaded when a gesture starts. */
   historyLoading: () => boolean
-  /** Whether the list is pinned to the newest message. */
-  atBottom: () => boolean
-  /** Total items the list holds, when cheap to read (virtualized list); null otherwise. */
-  itemCount: () => number | null
 }
 
 export interface ScrollGestureSamplerDeps {
@@ -53,21 +52,25 @@ export interface ScrollGestureSamplerDeps {
   requestFrame: (cb: () => void) => number
   cancelFrame: (id: number) => void
   setTimer: (cb: () => void, ms: number) => number
-  isHidden: () => boolean
   log: (line: string) => void
+  /** Told the time span of each gesture a line was written for. */
+  onSlowGesture?: (startMs: number, endMs: number) => void
 }
 
 export interface ScrollGestureSampler {
   /**
-   * One genuine input. `top` is the scroller's scrollTop as the handler sees it, and `eventAt`
-   * the event's own timestamp, so time spent queued behind a busy main thread counts toward the
-   * first movement.
+   * One genuine input. `top` is the scroller's scrollTop as the handler already read it, and
+   * `eventAt` the event's own timestamp, so time spent queued behind a busy main thread counts
+   * toward the first movement. `delta` and `deltaMode` are kept for wheel input only.
    */
-  input(context: GestureContext, deltaY: number, deltaMode: number, top: number, eventAt?: number): void
+  input(context: GestureContext, kind: ScrollInputKind, delta: number, deltaMode: number, top: number, eventAt?: number): void
   /** A scroll event from the scroller; `top` is its scrollTop. */
   scrolled(top: number): void
   noteScrollWrite(cause: ScrollWriteCause): void
   noteRemeasure(): void
+  noteOverlap(what: ScrollOverlap): void
+  /** The page changed visibility: frames stop while hidden, so the open gesture means nothing. */
+  cancel(): void
   /** The list behind `context` is going away: drop its open gesture without logging it. */
   release(context: GestureContext): void
 }
@@ -78,17 +81,14 @@ interface Gesture {
   startTop: number
   firstMoveMs: number | null
   inputs: number
-  modes: [number, number, number]
-  deltas: number[]
-  frames: number
+  kinds: Record<ScrollInputKind, number>
+  /** Wheel sizes per deltaMode: pixels, lines and pages are different units. */
+  wheel: [number[], number[], number[]]
+  gaps: number[]
   lastFrameAt: number
-  hist: Uint32Array
-  worstGap: number
   writes: Record<ScrollWriteCause, number>
   remeasures: number
-  historyLoading: boolean
-  atBottomStart: boolean
-  itemsStart: number | null
+  overlap: Record<ScrollOverlap, boolean>
   lastActivityAt: number
 }
 
@@ -96,47 +96,30 @@ interface Totals {
   windowStartedAt: number
   gestures: number
   slowGestures: number
-  frames: number
-  hist: Uint32Array
+  buckets: number[]
   worstGap: number
-  scrollingMs: number
-  writes: Record<ScrollWriteCause, number>
-  remeasures: number
-  worstFirstMoveMs: number
+  firstMoves: number[]
 }
-
-const emptyWrites = (): Record<ScrollWriteCause, number> => ({ navigation: 0, measurement: 0, reconcile: 0 })
 
 function emptyTotals(at: number): Totals {
-  return {
-    windowStartedAt: at, gestures: 0, slowGestures: 0, frames: 0, hist: new Uint32Array(HIST_MAX_MS + 2),
-    worstGap: 0, scrollingMs: 0, writes: emptyWrites(), remeasures: 0, worstFirstMoveMs: 0,
-  }
+  return { windowStartedAt: at, gestures: 0, slowGestures: 0, buckets: [0, 0, 0, 0, 0], worstGap: 0, firstMoves: [] }
 }
 
-function median(values: number[]): number {
-  if (values.length === 0) return 0
+/** Nearest-rank percentile; `null` for no values. */
+function percentile(values: number[], fraction: number): number | null {
+  if (values.length === 0) return null
   const sorted = [...values].sort((a, b) => a - b)
-  return sorted[Math.floor(sorted.length / 2)]
+  return sorted[Math.max(0, Math.ceil(sorted.length * fraction) - 1)]
 }
 
-function percentile95(hist: Uint32Array, total: number): number {
-  if (total === 0) return 0
-  const target = Math.ceil(total * 0.95)
-  let seen = 0
-  for (let ms = 0; ms < hist.length; ms++) {
-    seen += hist[ms]
-    if (seen >= target) return ms
-  }
-  return HIST_MAX_MS + 1
-}
+const rounded = (value: number | null) => (value === null ? 'none' : String(Math.round(value)))
 
 const MODE_NAMES = ['pixel', 'line', 'page'] as const
 
-function dominantMode(modes: [number, number, number]): string {
-  let best = 0
-  for (let i = 1; i < 3; i++) if (modes[i] > modes[best]) best = i
-  return MODE_NAMES[best]
+/** A size class says how large the conversation is without saying which it is. */
+function sizeClass(resident: number): string {
+  if (resident < 200) return 'small'
+  return resident < 1000 ? 'medium' : 'large'
 }
 
 export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): ScrollGestureSampler {
@@ -144,21 +127,22 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
   let frameId: number | null = null
   let summaryTimer: number | null = null
   let lastLineAt = Number.NEGATIVE_INFINITY
+  let skipped = 0
   let totals: Totals | null = null
 
   const newGesture = (context: GestureContext, at: number, frameBase: number, top: number): Gesture => ({
-    context, startedAt: at, startTop: top, firstMoveMs: null, inputs: 0, modes: [0, 0, 0], deltas: [],
-    frames: 0, lastFrameAt: frameBase, hist: new Uint32Array(HIST_MAX_MS + 2), worstGap: 0,
-    writes: emptyWrites(), remeasures: 0,
-    historyLoading: context.historyLoading(),
-    atBottomStart: context.atBottom(),
-    itemsStart: context.itemCount(),
+    context, startedAt: at, startTop: top, firstMoveMs: null, inputs: 0,
+    kinds: { wheel: 0, touch: 0, scrollbar: 0, keyboard: 0 }, wheel: [[], [], []],
+    gaps: [], lastFrameAt: frameBase,
+    writes: { navigation: 0, measurement: 0, reconcile: 0 }, remeasures: 0,
+    overlap: { history: context.historyLoading(), arrival: false, followNewest: false },
     lastActivityAt: frameBase,
   })
 
-  const stopLoop = () => {
+  const drop = () => {
     if (frameId !== null) deps.cancelFrame(frameId)
     frameId = null
+    gesture = null
   }
 
   const onFrame = () => {
@@ -167,15 +151,8 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
     if (!g) return
     const at = deps.now()
     const gap = at - g.lastFrameAt
-    if (deps.isHidden() || gap >= SUSPENDED_GAP_MS) {
-      // A hidden or suspended page stops frames: the gap measures absence, not slowness.
-      gesture = null
-      return
-    }
     g.lastFrameAt = at
-    g.frames++
-    g.hist[Math.min(HIST_MAX_MS + 1, Math.round(gap))]++
-    if (gap > g.worstGap) g.worstGap = gap
+    g.gaps.push(gap)
     if (at - g.lastActivityAt >= GESTURE_IDLE_MS || at - g.startedAt >= GESTURE_MAX_MS) {
       finish(at)
       return
@@ -192,50 +169,61 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
 
   const finish = (at: number) => {
     const g = gesture
-    stopLoop()
-    gesture = null
+    drop()
     if (!g) return
-    const slow = g.worstGap >= SLOW_GAP_MS || (g.firstMoveMs !== null && g.firstMoveMs >= SLOW_FIRST_MOVE_MS)
     if (!totals) {
       totals = emptyTotals(g.startedAt)
       summaryTimer ??= deps.setTimer(logSummary, SUMMARY_INTERVAL_MS - (at - g.startedAt))
     }
-    const t = totals
-    t.gestures++
-    if (slow) t.slowGestures++
-    t.frames += g.frames
-    for (let i = 0; i < g.hist.length; i++) t.hist[i] += g.hist[i]
-    if (g.worstGap > t.worstGap) t.worstGap = g.worstGap
-    t.scrollingMs += Math.max(0, g.lastActivityAt - g.startedAt)
-    for (const cause of Object.keys(g.writes) as ScrollWriteCause[]) t.writes[cause] += g.writes[cause]
-    t.remeasures += g.remeasures
-    if (g.firstMoveMs !== null && g.firstMoveMs > t.worstFirstMoveMs) t.worstFirstMoveMs = g.firstMoveMs
-
-    if (slow && at - lastLineAt >= GESTURE_LINE_COOLDOWN_MS) {
-      lastLineAt = at
-      deps.log(formatGesture(g))
+    let worstGap = 0
+    for (const gap of g.gaps) {
+      if (gap > worstGap) worstGap = gap
+      const bucket = GAP_BUCKETS.findIndex(limit => gap < limit)
+      totals.buckets[bucket < 0 ? GAP_BUCKETS.length : bucket]++
     }
+    const slow = worstGap >= SLOW_GAP_MS || (g.firstMoveMs !== null && g.firstMoveMs >= SLOW_FIRST_MOVE_MS)
+    totals.gestures++
+    if (worstGap > totals.worstGap) totals.worstGap = worstGap
+    if (g.firstMoveMs !== null && totals.firstMoves.length < MAX_SAMPLES) totals.firstMoves.push(g.firstMoveMs)
+    if (!slow) return
+    totals.slowGestures++
+    if (at - lastLineAt < GESTURE_LINE_COOLDOWN_MS) {
+      skipped++
+      return
+    }
+    lastLineAt = at
+    deps.log(formatGesture(g, worstGap))
+    skipped = 0
+    deps.onSlowGesture?.(g.startedAt, at)
   }
 
-  const formatGesture = (g: Gesture): string => {
-    const itemsEnd = g.context.itemCount()
-    const added = g.itemsStart !== null && itemsEnd !== null ? itemsEnd - g.itemsStart : null
+  const formatGesture = (g: Gesture, worstGap: number): string => {
+    const kinds = Object.keys(g.kinds) as ScrollInputKind[]
+    const kind = kinds.reduce((best, next) => (g.kinds[next] > g.kinds[best] ? next : best))
+    const mode = [1, 2].reduce((best, next) => (g.wheel[next].length > g.wheel[best].length ? next : best), 0)
+    const resident = g.context.residentMessages()
+    const yesNo = (value: boolean) => (value ? 'yes' : 'no')
     return '[ScrollGesture] ' + [
       `durationMs=${Math.round(g.lastActivityAt - g.startedAt)}`,
-      `firstMoveMs=${g.firstMoveMs === null ? 'none' : Math.round(g.firstMoveMs)}`,
+      `firstMoveMs=${rounded(g.firstMoveMs)}`,
+      `input=${kind}`,
       `inputs=${g.inputs}`,
-      `deltaMode=${dominantMode(g.modes)}`,
-      `medianDelta=${Math.round(median(g.deltas))}`,
-      `frames=${g.frames}`,
-      `worstGapMs=${Math.round(g.worstGap)}`,
-      `p95GapMs=${percentile95(g.hist, g.frames)}`,
+      ...(g.wheel[mode].length > 0
+        ? [`deltaMode=${MODE_NAMES[mode]}`, `medianWheelDelta=${rounded(percentile(g.wheel[mode], 0.5))}`]
+        : []),
+      `frames=${g.gaps.length}`,
+      `worstGapMs=${Math.round(worstGap)}`,
+      `p95GapMs=${rounded(percentile(g.gaps, 0.95))}`,
+      `framesOver50=${g.gaps.filter(gap => gap > SLOW_GAP_MS).length}`,
       `writes=navigation:${g.writes.navigation},measurement:${g.writes.measurement},reconcile:${g.writes.reconcile}`,
       `remeasures=${g.remeasures}`,
-      `rows=${g.context.rows()}`,
-      `historyLoad=${g.historyLoading || g.context.historyLoading() ? 'yes' : 'no'}`,
-      `followNewest=${g.atBottomStart ? 'yes' : 'no'}`,
-      // Arrivals and history pages both grow the list; historyLoad tells them apart.
-      `itemsAdded=${added === null ? 'unknown' : Math.max(0, added)}`,
+      `mountedRows=${g.context.mountedRows()}`,
+      `residentMessages=${resident}`,
+      `size=${sizeClass(resident)}`,
+      `historyLoad=${yesNo(g.overlap.history)}`,
+      `arrival=${yesNo(g.overlap.arrival)}`,
+      `followNewest=${yesNo(g.overlap.followNewest)}`,
+      `skipped=${skipped}`,
     ].join(' ')
   }
 
@@ -244,29 +232,29 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
       `windowMs=${Math.round(at - t.windowStartedAt)}`,
       `gestures=${t.gestures}`,
       `slowGestures=${t.slowGestures}`,
-      `scrollingMs=${Math.round(t.scrollingMs)}`,
-      `frames=${t.frames}`,
+      ...GAP_BUCKET_NAMES.map((name, i) => `${name}=${t.buckets[i]}`),
       `worstGapMs=${Math.round(t.worstGap)}`,
-      `p95GapMs=${percentile95(t.hist, t.frames)}`,
-      `worstFirstMoveMs=${Math.round(t.worstFirstMoveMs)}`,
-      `writes=navigation:${t.writes.navigation},measurement:${t.writes.measurement},reconcile:${t.writes.reconcile}`,
-      `remeasures=${t.remeasures}`,
+      `firstMoveMedianMs=${rounded(percentile(t.firstMoves, 0.5))}`,
+      `firstMoveP95Ms=${rounded(percentile(t.firstMoves, 0.95))}`,
     ].join(' ')
 
   return {
-    input(context, deltaY, deltaMode, top, eventAt) {
+    input(context, kind, delta, deltaMode, top, eventAt) {
       const at = deps.now()
       if (gesture && gesture.context !== context) finish(at)
       if (!gesture) {
-        const startedAt = eventAt !== undefined && eventAt <= at && at - eventAt < SUSPENDED_GAP_MS ? eventAt : at
+        // An event timestamp from another time base is ignored rather than trusted.
+        const startedAt = eventAt !== undefined && eventAt <= at && at - eventAt < GESTURE_MAX_MS ? eventAt : at
         gesture = newGesture(context, startedAt, at, top)
         frameId = deps.requestFrame(onFrame)
       }
       const g = gesture
       g.inputs++
+      g.kinds[kind]++
       g.lastActivityAt = at
-      g.modes[deltaMode === 1 || deltaMode === 2 ? deltaMode : 0]++
-      if (g.deltas.length < MAX_DELTAS) g.deltas.push(Math.abs(deltaY))
+      if (kind !== 'wheel') return
+      const sizes = g.wheel[deltaMode === 1 || deltaMode === 2 ? deltaMode : 0]
+      if (sizes.length < MAX_SAMPLES) sizes.push(Math.abs(delta))
     },
     scrolled(top) {
       const g = gesture
@@ -281,10 +269,12 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
     noteRemeasure() {
       if (gesture) gesture.remeasures++
     },
+    noteOverlap(what) {
+      if (gesture) gesture.overlap[what] = true
+    },
+    cancel: drop,
     release(context) {
-      if (gesture?.context !== context) return
-      stopLoop()
-      gesture = null
+      if (gesture?.context === context) drop()
     },
   }
 }

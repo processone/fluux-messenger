@@ -6,7 +6,7 @@
 
 ## Log Files
 
-Fluux writes daily-rotating log files automatically, named `fluux.YYYY-MM-DD.log` (one per day). In its default log folder Fluux keeps at most 14 files and removes older ones at startup and at the daily rotation; a folder chosen with `--log-file` is not pruned. These are useful for diagnosing connection issues, crashes, or unexpected behavior.
+Fluux writes daily-rotating log files automatically, named `fluux.YYYY-MM-DD.log` (one per day). In its default log folder Fluux keeps the 14 latest daily logs and removes older ones at startup and on the first line of a new day. Only files named exactly `fluux.YYYY-MM-DD.log` are removed, so a renamed copy stays. A folder chosen with `--log-file` is not pruned. These are useful for diagnosing connection issues, crashes, or unexpected behavior.
 
 ### Save Diagnostics for a Bug Report
 
@@ -32,15 +32,15 @@ You can also open the log directory from the app menu: **Reveal Logs in Finder**
 
 ### Slow-moment lines
 
-Desktop builds write these lines without any setting, so a report of slowness can be read after the fact. Each is rate-limited and records no message content or addresses.
+Desktop builds write these lines without any setting, so a report of slowness can be read after the fact. They record no message content or addresses. A line shows what happened around a slow moment; it does not by itself identify the cause.
 
 | Line | Written when | What it carries |
 |------|--------------|-----------------|
-| `[ScrollGesture]` | A message-list gesture had a frame gap of 50 ms or more, or took 100 ms or more to first move (at most one per 5 s) | Duration, input count, wheel/touch mode and median size, frame count, worst and 95th-percentile frame gap, scroll writes by cause, re-measures, rows, whether history was loading, items added, whether the list follows the newest message |
-| `[ScrollSummary]` | 10 minutes after a first gesture, covering that window | Gesture and slow-gesture counts, frame gaps, writes and re-measures across the window, so mild lag shows as counts |
-| `[LongFrame]` | A frame took 100 ms or more (WebView2 on Windows only; WebKit does not provide it) | Script, render and layout time, and the heaviest scripts by function and file |
-| `[Resources]` | 30 s after start, then every 5 minutes (Linux and Windows) | Fluux's resident memory, plus its swapped memory (Linux) or private memory (Windows); web engine helper processes (Linux only); system total and available memory and swap |
-| `[SlowStage]` | A store operation, cache read or conversation or room opening took 100 ms or more | Stage name (`persist`, `mergeArchive`, `cacheLoad:chat`, `cacheLoad:room`, `roomOpen:chat`, `roomOpen:room`) and duration |
+| `[ScrollGesture]` | A message-list gesture had a frame gap of 50 ms or more, or took 100 ms or more to first move (at most one per 5 s) | Duration, time to first movement, input kind and count, wheel unit and median size, frame count, worst and 95th-percentile frame gap, frames over 50 ms, scroll writes by cause, row re-measures, mounted rows, resident messages and size class, whether a history load, a live arrival or a follow-newest run overlapped, slow gestures skipped since the previous line |
+| `[ScrollSummary]` | 10 minutes after a first gesture, covering that window | Gesture and slow-gesture counts, frame gaps in buckets (under 20, 20-50, 50-100, 100-250, 250 ms and over), worst gap, median and 95th-percentile time to first movement |
+| `[LongFrame]` | Windows only (WebKit does not report long frames): a frame took 150 ms or more, or 50 ms or more during a reported gesture (at most one per 2 s) | Duration, blocking time, time before rendering, attributed script time, style and layout time, forced layout time, and the heaviest script's file and function |
+| `[Resources]` | Linux and Windows: at start, every 10 minutes, and beside a slow line (at most one a minute) | Fluux's resident memory (and swapped memory on Linux), the web engine's processes and their resident memory, total and available system memory, swap (Linux) or page file (Windows) size and use |
+| `[SlowStage]` | A store operation took 100 ms or more, or a cache read or conversation or room opening was awaited that long (at most one per 5 s for each) | Stage name and duration. `persist` and `mergeArchive` are time the interface was blocked; `cacheLoad:chat`, `cacheLoad:room`, `roomOpen:chat` and `roomOpen:room` are waiting time, during which it may have stayed responsive |
 
 ### Overriding the Log Directory
 

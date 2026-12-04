@@ -1158,6 +1158,8 @@ fn keepalive_display_active() -> bool {
 /// Only produces output when a tracing subscriber is active (--verbose or RUST_LOG).
 #[tauri::command]
 fn log_to_terminal(level: String, message: String) {
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    resources::note_webview_line(&message);
     match level.as_str() {
         "error" => tracing::error!(target: "webview", "{}", message),
         "warn" => tracing::warn!(target: "webview", "{}", message),
@@ -1185,22 +1187,96 @@ fn default_log_identity(identifier: &str) -> &str {
 }
 
 /// Daily log files kept in the default log folder, so a reporter's folder holds two weeks of
-/// context and never grows without bound. The appender prunes by file creation time.
+/// context and never grows without bound.
 const LOG_FILES_KEPT: usize = 14;
 
-/// The daily-rotating file appender (`fluux.YYYY-MM-DD.log`) that keeps [`LOG_FILES_KEPT`] files.
-fn build_log_appender(
+/// Whether `name` is exactly a daily log as the appender writes it, `fluux.YYYY-MM-DD.log`. A
+/// saved copy such as `fluux.support.log` is the user's file and never matches.
+fn is_daily_log_name(name: &str) -> bool {
+    name.strip_prefix("fluux.")
+        .and_then(|rest| rest.strip_suffix(".log"))
+        .is_some_and(|date| {
+            date.len() == 10
+                && date.bytes().enumerate().all(|(i, byte)| match i {
+                    4 | 7 => byte == b'-',
+                    _ => byte.is_ascii_digit(),
+                })
+        })
+}
+
+/// Remove all but the [`LOG_FILES_KEPT`] latest-dated daily logs. The date in the name orders
+/// them: creation times are coarse, absent on some file systems, and changed by copying.
+fn prune_daily_logs(log_dir: &std::path::Path) {
+    let Ok(entries) = std::fs::read_dir(log_dir) else {
+        return;
+    };
+    let mut names: Vec<String> = entries
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| is_daily_log_name(name))
+        .collect();
+    names.sort_unstable_by(|a, b| b.cmp(a));
+    for name in names.iter().skip(LOG_FILES_KEPT) {
+        // A file that cannot be removed now is tried again at the next start or day.
+        let _ = std::fs::remove_file(log_dir.join(name));
+    }
+}
+
+/// Days since the Unix epoch in UTC, the boundary the appender rotates on.
+fn utc_day() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() / 86_400)
+}
+
+/// The daily appender, pruning after the first write of each new day.
+struct LogWriter {
+    appender: tracing_appender::rolling::RollingFileAppender,
+    /// The folder to prune, or `None` to delete nothing.
+    prune: Option<std::path::PathBuf>,
+    pruned_on: u64,
+}
+
+impl std::io::Write for LogWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        let written = self.appender.write(buf)?;
+        let today = utc_day();
+        if today != self.pruned_on {
+            self.pruned_on = today;
+            if let Some(log_dir) = &self.prune {
+                prune_daily_logs(log_dir);
+            }
+        }
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.appender.flush()
+    }
+}
+
+/// The daily-rotating writer (`fluux.YYYY-MM-DD.log`). With `prune`, it keeps only the
+/// [`LOG_FILES_KEPT`] latest daily logs, today's included.
+fn build_log_writer(
     log_dir: &std::path::Path,
-    keep: Option<usize>,
-) -> Result<tracing_appender::rolling::RollingFileAppender, tracing_appender::rolling::InitError> {
-    let mut builder = tracing_appender::rolling::Builder::new()
+    prune: bool,
+) -> Result<LogWriter, tracing_appender::rolling::InitError> {
+    let appender = tracing_appender::rolling::Builder::new()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
         .filename_prefix("fluux")
-        .filename_suffix("log");
-    if let Some(keep) = keep {
-        builder = builder.max_log_files(keep);
+        .filename_suffix("log")
+        .build(log_dir)?;
+    let prune = prune.then(|| log_dir.to_path_buf());
+    // Today's file exists once the appender is built, so it counts among those kept.
+    if let Some(log_dir) = &prune {
+        prune_daily_logs(log_dir);
     }
-    builder.build(log_dir)
+    Ok(LogWriter {
+        appender,
+        prune,
+        pruned_on: utc_day(),
+    })
 }
 
 fn default_log_directory(identifier: &str) -> std::path::PathBuf {
@@ -1555,8 +1631,7 @@ fn main() {
         // double-click. `rolling::daily()` produces that trailing form, hence
         // the explicit builder.
         // A folder chosen with --log-file is the user's own: never delete files from it.
-        let keep = log_file_path.is_none().then_some(LOG_FILES_KEPT);
-        let file_appender = build_log_appender(&log_dir, keep)
+        let file_appender = build_log_writer(&log_dir, log_file_path.is_none())
             .expect("Initializing rolling file appender failed");
         let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
         let file_layer = tracing_subscriber::fmt::layer()
@@ -2872,37 +2947,72 @@ mod tests {
         assert_eq!(cloned.slept_ms, 0);
     }
 
-    #[test]
-    fn log_appender_keeps_the_fourteen_newest_daily_files_and_nothing_else_is_touched() {
-        // FLM-1041 part 2: logs were never pruned. Twenty old daily files plus an unrelated one.
-        let dir = std::env::temp_dir().join(format!("fluux-log-retention-{}", std::process::id()));
+    /// A folder holding twenty January daily logs and files a user might keep beside them.
+    fn log_folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("fluux-log-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        for day in 1..=20 {
+        // Newest first, so creation order disagrees with the dates in the names.
+        for day in (1..=20).rev() {
             std::fs::write(dir.join(format!("fluux.2026-01-{day:02}.log")), "old").unwrap();
-            // The appender orders by creation time, which file systems record coarsely.
-            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        std::fs::write(dir.join("notes.txt"), "keep").unwrap();
+        for kept in ["fluux.support.log", "fluux.2025-12-01.copy.log", "notes.txt"] {
+            std::fs::write(dir.join(kept), "keep").unwrap();
+        }
+        std::fs::create_dir(dir.join("fluux.2025-01-01.log")).unwrap();
+        dir
+    }
 
-        let _unpruned = build_log_appender(&dir, None).unwrap();
-        let count = || std::fs::read_dir(&dir).unwrap().count();
-        assert_eq!(count(), 22, "20 old files, today's and notes.txt all stay without a limit");
-
-        let _appender = build_log_appender(&dir, Some(LOG_FILES_KEPT)).unwrap();
-
-        let mut logs: Vec<String> = std::fs::read_dir(&dir)
+    fn dated_logs(dir: &std::path::Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
             .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n.starts_with("fluux.") && n.ends_with(".log"))
+            .map(|entry| entry.unwrap())
+            .filter(|entry| entry.file_type().unwrap().is_file())
+            .map(|entry| entry.file_name().into_string().unwrap())
+            .filter(|name| is_daily_log_name(name))
             .collect();
-        logs.sort();
-        // Today's file already existed, so pruning leaves one slot below the limit.
-        assert_eq!(logs.len(), LOG_FILES_KEPT - 1, "kept: {logs:?}");
-        // The oldest January days are gone and the newest remain.
-        assert!(!logs.contains(&"fluux.2026-01-01.log".to_string()));
-        assert!(logs.contains(&"fluux.2026-01-20.log".to_string()));
-        assert!(dir.join("notes.txt").exists());
+        names.sort();
+        names
+    }
+
+    // Intent: FLM-1041 part 2, "keep the last 14 daily fluux.*.log files", and the choice to do it
+    // with a filter that never deletes saved copies.
+    #[test]
+    fn startup_keeps_today_and_the_thirteen_latest_dated_logs_on_every_restart() {
+        let dir = log_folder("restart");
+
+        let first = build_log_writer(&dir, true).unwrap();
+        let after_first = dated_logs(&dir);
+        drop(first);
+        let _again = build_log_writer(&dir, true).unwrap();
+
+        assert_eq!(after_first.len(), 14, "kept: {after_first:?}");
+        assert_eq!(after_first[0], "fluux.2026-01-08.log");
+        assert_eq!(after_first[12], "fluux.2026-01-20.log");
+        assert_eq!(dated_logs(&dir), after_first);
+        for kept in ["fluux.support.log", "fluux.2025-12-01.copy.log", "notes.txt", "fluux.2025-01-01.log"] {
+            assert!(dir.join(kept).exists(), "{kept} is not a daily log");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_day_prunes_again_and_a_chosen_folder_is_never_pruned() {
+        use std::io::Write;
+        let dir = log_folder("rotation");
+
+        let mut chosen = build_log_writer(&dir, false).unwrap();
+        chosen.pruned_on = 0;
+        chosen.write_all(b"line\n").unwrap();
+        assert_eq!(dated_logs(&dir).len(), 21);
+
+        let mut writer = build_log_writer(&dir, true).unwrap();
+        std::fs::write(dir.join("fluux.2026-01-21.log"), "old").unwrap();
+        writer.write_all(b"same day\n").unwrap();
+        assert_eq!(dated_logs(&dir).len(), 15);
+        writer.pruned_on -= 1;
+        writer.write_all(b"next day\n").unwrap();
+        assert_eq!(dated_logs(&dir).len(), 14);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -7,6 +7,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
+import { LONG_FRAME_COOLDOWN_MS } from '../apps/fluux/src/utils/slowMomentLogs'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat, settle } from './harness/scrollHarness'
 import { publishWheelListener } from './harness/wheelInput'
@@ -50,17 +51,26 @@ test.describe('slow-moment [ScrollGesture] line', () => {
     expect(worst).toBeGreaterThanOrEqual(100)
     expect(gesture[0]).toMatch(/ inputs=[1-9]\d* /)
     expect(gesture[0]).toMatch(/deltaMode=(pixel|line|page)/)
-    expect(gesture[0]).toMatch(/rows=\d+/)
+    expect(gesture[0]).toMatch(/ input=wheel .*mountedRows=[1-9]\d* residentMessages=[1-9]\d* /)
   })
 
   test('a forced long frame is attributed in a [LongFrame] line where the engine reports them', async ({ page, browserName }) => {
     const lines: string[] = []
     await openChat(page, '1', lines)
-    await blockNextTask(page, 200)
+    // The page's own startup can hold a long frame, and its line starts the cooldown that would
+    // swallow the forced one.
+    await page.waitForTimeout(LONG_FRAME_COOLDOWN_MS + 500)
+    lines.length = 0
+    // Chromium names the function only for a script it loaded from a URL, as the app's bundle is;
+    // a task injected by evaluate has neither.
+    await page.route('**/forced-slow-task.js', route => route.fulfill({
+      contentType: 'text/javascript',
+      body: 'setTimeout(function forcedSlowTask() { const end = performance.now() + 200; while (performance.now() < end) {} }, 0)',
+    }))
+    await page.addScriptTag({ url: '/forced-slow-task.js' })
     const longFrames = () => lines.filter(line => line.startsWith('[LongFrame]'))
     if (browserName === 'chromium') {
-      await expect.poll(() => longFrames().length).toBeGreaterThan(0)
-      expect(longFrames().join('\n')).toMatch(/durationMs=\d{3,} .*scripts=/)
+      await expect.poll(() => longFrames().join('\n')).toMatch(/durationMs=\d{3,} .*topScript=forced-slow-task\.js#forcedSlowTask topScriptMs=\d{3}/)
     } else {
       // WebKit has no Long Animation Frames: starting the observer must be silent and harmless.
       await page.waitForTimeout(1000)
@@ -78,81 +88,112 @@ test.describe('slow-moment [ScrollGesture] line', () => {
   })
 })
 
-// Cost of the sampler per input, measured as the time to dispatch WheelEvents through the
-// scroller's listeners (a direct reading of the hot path), and the frame gaps of a real-wheel
-// scroll. The middle-button pan of scroll-native-pan.ts sends no wheel, touch or key input, so it
-// never starts the sampler and cannot measure it. Runs interleave off and on so machine drift lands on both.
+// Cost of the sampler. Three readings, with it on and off, interleaved so machine drift lands on
+// both: scripting per frame while real wheel input scrolls (every animation-frame callback and
+// every wheel and scroll listener, timed), frame gaps of that scroll, and frame gaps of a
+// middle-button pan, which sends the sampler no input and so is the control. An "on" run counts
+// only if a forced stall at its end produces a gesture line, which shows the sampler was live.
+function instrumentScripting() {
+  const store = window as unknown as { __scriptMs: number }
+  store.__scriptMs = 0
+  const timed = <A extends unknown[]>(fn: (...args: A) => void) => function (this: unknown, ...args: A) {
+    const from = performance.now()
+    try { fn.apply(this, args) } finally { store.__scriptMs += performance.now() - from }
+  }
+  const frame = window.requestAnimationFrame.bind(window)
+  window.requestAnimationFrame = callback => frame(timed(callback))
+  const listen = EventTarget.prototype.addEventListener
+  EventTarget.prototype.addEventListener = function (type, listener, options) {
+    const wrap = (type === 'wheel' || type === 'scroll') && typeof listener === 'function'
+    return listen.call(this, type, wrap ? timed(listener as (event: Event) => void) : listener, options)
+  }
+}
+
+/** Frame gaps, and scripting per frame, while `act` drives the page. */
+async function recordFrames(page: Page, act: () => Promise<void>) {
+  await page.evaluate(() => {
+    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number }
+    store.__gaps = []
+    store.__recording = true
+    let last = performance.now()
+    const tick = () => {
+      const now = performance.now()
+      store.__gaps.push(now - last)
+      last = now
+      if (store.__recording) requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
+    store.__scriptMs = 0
+  })
+  await act()
+  const { gaps, scriptMs } = await page.evaluate(() => {
+    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number }
+    store.__recording = false
+    return { gaps: store.__gaps.slice(1), scriptMs: store.__scriptMs }
+  })
+  const sorted = [...gaps].sort((a, b) => a - b)
+  return {
+    medianGapMs: sorted[Math.floor(sorted.length / 2)],
+    worstGapMs: sorted[sorted.length - 1],
+    scriptMsPerFrame: scriptMs / sorted.length,
+  }
+}
+
 test.describe('slow-moment sampler overhead', () => {
   const RUNS = 10
   const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
+  type Reading = { wheelMedianGapMs: number; wheelWorstGapMs: number; wheelScriptMsPerFrame: number; panMedianGapMs: number; panWorstGapMs: number }
 
   // A timing probe, not a gate: it can fail without a code change.
   test.skip(!process.env.FLUUX_E2E_OVERHEAD, 'set FLUUX_E2E_OVERHEAD=1 to measure')
 
-  test(`median per-input cost with the sampler on, over ${RUNS} runs against off`, async ({ browser, baseURL, browserName }, testInfo) => {
+  test(`scripting per active frame and worst gaps, over ${RUNS} runs with the sampler on and off`, async ({ browser, baseURL, browserName }, testInfo) => {
     test.setTimeout(10 * 60_000)
-    const results: Record<'off' | 'on', { perInputUs: number[]; medianGapMs: number[]; p95GapMs: number[] }> = {
-      off: { perInputUs: [], medianGapMs: [], p95GapMs: [] },
-      on: { perInputUs: [], medianGapMs: [], p95GapMs: [] },
-    }
+    const runs: Record<'off' | 'on', Reading[]> = { off: [], on: [] }
     for (let run = 0; run < RUNS; run++) {
       for (const condition of (run % 2 === 0 ? ['off', 'on'] : ['on', 'off']) as Array<'off' | 'on'>) {
         const page = await browser.newPage({ baseURL, viewport: { width: 1280, height: 800 } })
         try {
-          await openChat(page, condition === 'on' ? '1' : '0', [])
-          const reading = await page.evaluate(async () => {
-            const list = document.querySelector<HTMLElement>('[data-message-list]')!
-            const events = 3000
-            const startedAt = performance.now()
-            for (let i = 0; i < events; i++) {
-              list.dispatchEvent(new WheelEvent('wheel', { deltaY: i % 2 === 0 ? 40 : -40, deltaMode: 0, bubbles: true, cancelable: true }))
-            }
-            const perInputUs = ((performance.now() - startedAt) / events) * 1000
-            // Let the gesture the dispatch opened end before the frame-gap pass.
-            await new Promise(resolve => setTimeout(resolve, 400))
-            return perInputUs
+          const lines: string[] = []
+          await page.addInitScript(instrumentScripting)
+          await openChat(page, condition === 'on' ? '1' : '0', lines)
+          const wheel = await recordFrames(page, async () => {
+            for (let i = 0; i < 60; i++) await page.mouse.wheel(0, i < 30 ? -120 : 120)
           })
-          // Frame gaps while real wheel input scrolls the list: what a reader would feel.
-          await page.evaluate(() => {
-            const store = window as unknown as { __gaps: number[]; __recording: boolean }
-            store.__gaps = []
-            store.__recording = true
-            let last = performance.now()
-            const tick = () => {
-              const now = performance.now()
-              store.__gaps.push(now - last)
-              last = now
-              if (store.__recording) requestAnimationFrame(tick)
-            }
-            requestAnimationFrame(tick)
+          await page.waitForTimeout(500)
+          const box = (await page.locator('[data-message-list]').boundingBox())!
+          const pan = await recordFrames(page, async () => {
+            await page.mouse.down({ button: 'middle' })
+            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 40, { steps: 5 })
+            await page.waitForTimeout(1000)
+            await page.mouse.up({ button: 'middle' })
           })
-          for (let i = 0; i < 60; i++) await page.mouse.wheel(0, i < 30 ? -120 : 120)
-          const gaps = await page.evaluate(() => {
-            const store = window as unknown as { __gaps: number[]; __recording: boolean }
-            store.__recording = false
-            return store.__gaps.slice(1)
+          await page.waitForTimeout(5100)
+          lines.length = 0
+          await wheelBurst(page, 8, 20, () => blockNextTask(page, 140))
+          if (condition === 'on') {
+            await expect.poll(() => lines.filter(line => line.startsWith('[ScrollGesture]')).length).toBeGreaterThan(0)
+          }
+          runs[condition].push({
+            wheelMedianGapMs: wheel.medianGapMs, wheelWorstGapMs: wheel.worstGapMs, wheelScriptMsPerFrame: wheel.scriptMsPerFrame,
+            panMedianGapMs: pan.medianGapMs, panWorstGapMs: pan.worstGapMs,
           })
-          const sorted = [...gaps].sort((a, b) => a - b)
-          results[condition].perInputUs.push(reading)
-          results[condition].medianGapMs.push(sorted[Math.floor(sorted.length / 2)])
-          results[condition].p95GapMs.push(sorted[Math.floor(sorted.length * 0.95)])
         } finally {
           await page.close()
         }
       }
     }
-    const summary = {
-      browser: browserName, runs: RUNS,
-      off: { medianPerInputUs: median(results.off.perInputUs), medianScrollGapMs: median(results.off.medianGapMs), runs: results.off },
-      on: { medianPerInputUs: median(results.on.perInputUs), medianScrollGapMs: median(results.on.medianGapMs), runs: results.on },
-      addedPerInputUs: median(results.on.perInputUs) - median(results.off.perInputUs),
-    }
+    const medians = (condition: 'off' | 'on') => Object.fromEntries(
+      (Object.keys(runs[condition][0]) as (keyof Reading)[]).map(key => [key, median(runs[condition].map(r => r[key]))]),
+    ) as Reading
+    const off = medians('off')
+    const on = medians('on')
+    const summary = { browser: browserName, runs: RUNS, off: { medians: off, runs: runs.off }, on: { medians: on, runs: runs.on } }
     await mkdir(testInfo.outputDir, { recursive: true })
     const path = testInfo.outputPath('slow-moment-overhead.json')
     await writeFile(path, JSON.stringify(summary, null, 2))
     await testInfo.attach('slow-moment-overhead', { path, contentType: 'application/json' })
-    // Ceiling, not a target: an input handler adding a quarter of a millisecond would be visible
-    // at wheel rates of hundreds of events per second.
-    expect(summary.addedPerInputUs).toBeLessThan(250)
+    // Ceiling, not a target: a millisecond of added scripting would cost frames on slow machines.
+    expect(on.wheelScriptMsPerFrame - off.wheelScriptMsPerFrame).toBeLessThan(1)
   })
 })

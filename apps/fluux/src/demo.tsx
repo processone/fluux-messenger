@@ -1,4 +1,5 @@
 import { startSlowMomentLogs } from './utils/startSlowMomentLogs'
+import { enableSlowMomentSampling } from './components/conversation/scrollGestureTelemetry'
 import { startBadgeDiagnostics } from './utils/badgeDiagnostics'
 import { ShareInbox } from './components/ShareInbox'
 import { demoShareInbox } from './demo/shareInbox'
@@ -87,8 +88,9 @@ if (virtualizeParam === '1' || virtualizeParam === '0') {
 }
 // Query-param seam: ?slowMoments=1 turns on the slow-moment log lines, which only desktop builds
 // write by default.
+// Held in memory, so it never carries over to an app load on the same origin.
 if (params.get('slowMoments') === '1') {
-  localStorage.setItem('fluux:slow-moments', '1')
+  enableSlowMomentSampling()
 }
 startSlowMomentLogs()
 

@@ -1,3 +1,4 @@
+import { noteScrollWrite } from './scrollGestureTelemetry'
 import type { MessageVirtualizer } from './messageVirtualizer'
 import type {
   PositionExecutionLease,
@@ -135,6 +136,7 @@ export class UnreadMarkerBrowserAdapter {
         ? Math.max(0, offset - scroller.clientHeight / 3)
         : offset
       scroller.scrollTop = top
+      noteScrollWrite('navigation')
     }
 
     const scrollTop = scroller.scrollTop

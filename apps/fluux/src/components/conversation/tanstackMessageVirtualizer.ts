@@ -402,7 +402,6 @@ export function useTanstackMessageVirtualizer({
       if (queuedWrite || (queued !== null && command !== queued)) queuedWriteRef.current = null
       const source = currentWriteRef.current !== null || queuedWrite ? 'navigation'
         : options.adjustments !== undefined ? 'measurement' : 'reconcile'
-      noteScrollWrite(source)
       // The write's authority: the destination generation, scroller and row set it was decided under.
       // The observer below can hand the pixels to the reader (cancelPendingScroll) before we write.
       const generation = generationRef.current
@@ -438,6 +437,7 @@ export function useTanstackMessageVirtualizer({
           return
         }
         elementScroll(offset, options, instance)
+        if (scroller) noteScrollWrite(source)
         if (record) {
           settleWrite(record, scroller
             ? { status: 'applied', offset: scroller.scrollTop }
@@ -479,6 +479,7 @@ export function useTanstackMessageVirtualizer({
       const delta = above ? options.adjustments ?? 0 : 0
       retargetLibraryWrite(instance, base, delta)
       elementScroll(base - hold, { ...options, adjustments: delta }, instance)
+      if (scroller) noteScrollWrite(source)
       observer?.({ phase: 'after', source, behavior: options.behavior })
       if (instance.scrollElement) reportWritten(instance, instance.scrollElement.scrollTop)
     },

@@ -1,5 +1,5 @@
 /**
- * Opt-in timing for the store operations heavy enough to block a frame.
+ * Timing for the store operations heavy enough to block a frame, and for the waits a reader sees.
  *
  * The client's anomaly log can say WHEN the main thread stalled and for how long,
  * never what ran. These marks close that gap for the operations most able to cause
@@ -11,7 +11,11 @@
  * without any of this being wired up.
  *
  * Off by default. A consumer embedding the SDK gets no marks and no buffer growth
- * until it asks; `setMeasurementEnabled` is the only way in.
+ * until it asks with `setMeasurementEnabled`. `setSlowStageSink` is a second, mark-free
+ * path that only calls back for slow spans.
+ *
+ * {@link measured} spans are time the thread was blocked. {@link measuredAsync} spans are
+ * wall-clock waits, during which the thread may have been free.
  *
  * @module Utils/Measure
  */
@@ -35,17 +39,22 @@ export function setSlowStageSink(sink: SlowStageSink | null, thresholdMs = 100):
   slowStageThresholdMs = thresholdMs
 }
 
-function now(): number {
-  return typeof performance === 'undefined' ? Date.now() : performance.now()
+/** `null` when the host has no usable clock: the span is then not timed. */
+function readClock(): number | null {
+  try {
+    return typeof performance === 'undefined' ? Date.now() : performance.now()
+  } catch {
+    return null
+  }
 }
 
-function reportSlow(name: string, startedAt: number): void {
+function reportSlow(name: string, startedAt: number | null): void {
   const sink = slowStageSink
-  if (!sink) return
-  const elapsed = now() - startedAt
-  if (elapsed < slowStageThresholdMs) return
+  if (!sink || startedAt === null) return
+  const endedAt = readClock()
+  if (endedAt === null || endedAt - startedAt < slowStageThresholdMs) return
   try {
-    sink(name, elapsed)
+    sink(name, endedAt - startedAt)
   } catch {
     // A failing diagnostic sink must not change the timed operation's outcome.
   }
@@ -59,7 +68,7 @@ function reportSlow(name: string, startedAt: number): void {
 export function measuredAsync<T>(name: string, fn: () => Promise<T>): Promise<T> {
   // Not `async`: with no sink the caller gets `fn`'s own promise, with no added ticks.
   if (!slowStageSink) return fn()
-  const startedAt = now()
+  const startedAt = readClock()
   return fn().finally(() => reportSlow(name, startedAt))
 }
 
@@ -85,7 +94,7 @@ export function setMeasurementEnabled(on: boolean): void {
 export function measured<T>(name: string, fn: () => T): T {
   if (!enabled) {
     if (!slowStageSink) return fn()
-    const startedAt = now()
+    const startedAt = readClock()
     try {
       return fn()
     } finally {
@@ -95,7 +104,7 @@ export function measured<T>(name: string, fn: () => T): T {
   // Node without the global, a hardened embedder, a test that removed it: a
   // diagnostic must never be the reason a store write fails.
   if (typeof performance === 'undefined') return fn()
-  const slowStartedAt = slowStageSink ? now() : 0
+  const slowStartedAt = slowStageSink ? readClock() : null
 
   const startMark = `fluux:${name}:start`
   let marked = false

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createSlowStageLogger, formatLongFrame, formatSlowStage } from './slowMomentLogs'
+import { createLongFrameFilter, createSlowStageLogger, formatLongFrame, formatSlowStage } from './slowMomentLogs'
 
 describe('formatLongFrame', () => {
-  it('names the heaviest scripts with function, file and duration, and strips URL queries', () => {
+  it('names the top script by file and function, and strips URL queries', () => {
     // Shape follows a Chromium PerformanceLongAnimationFrameTiming entry.
     const line = formatLongFrame({
       startTime: 1000,
@@ -16,12 +16,12 @@ describe('formatLongFrame', () => {
       ],
     })
     expect(line).toBe(
-      '[LongFrame] durationMs=180 blockingMs=120 scriptMs=120 renderMs=60 styleLayoutMs=30 forcedLayoutMs=40 ' +
-      'scripts=event-listener:onScroll@index-abc.js:90ms,user-callback:FrameRequestCallback@inline:20ms',
+      '[LongFrame] durationMs=180 blockingMs=120 preRenderMs=120 scriptMs=110 styleLayoutMs=30 forcedLayoutMs=40 ' +
+      'topScript=index-abc.js#onScroll topScriptMs=90',
     )
   })
 
-  it('keeps addresses out of an element listener invoker and counts an unrendered frame as script time', () => {
+  it('keeps addresses out of an element listener invoker', () => {
     const line = formatLongFrame({
       startTime: 100,
       duration: 150,
@@ -29,13 +29,59 @@ describe('formatLongFrame', () => {
       scripts: [{ invokerType: 'event-listener', invoker: 'IMG[src=https://upload.example.org/a@b.example/cat.png].onload', duration: 80 },
         { invokerType: 'event-listener', invoker: 'DIV#room@conference.example.org.onclick', duration: 40 }],
     })
-    expect(line).toContain('scriptMs=150 renderMs=0')
-    expect(line).toContain('scripts=event-listener:IMG.onload@inline:80ms,event-listener:DIV.onclick@inline:40ms')
+    expect(line).toContain('topScript=inline#IMG.onload topScriptMs=80')
     expect(line).not.toContain('example')
   })
 
-  it('says scripts=none for a frame with no attributed script', () => {
-    expect(formatLongFrame({ startTime: 0, duration: 120 })).toContain('scripts=none')
+  it('names the timer that ran a script with no function name', () => {
+    expect(formatLongFrame({ duration: 200, scripts: [{ invokerType: 'user-callback', invoker: 'TimerHandler:setTimeout', sourceFunctionName: '', duration: 200 }] }))
+      .toContain('topScript=inline#TimerHandler:setTimeout topScriptMs=200')
+  })
+
+  it('does not present an unrendered frame with no attributed script as script work', () => {
+    expect(formatLongFrame({ startTime: 100, duration: 160, renderStart: 0 }))
+      .toContain('preRenderMs=160 scriptMs=0 styleLayoutMs=0 forcedLayoutMs=0 topScript=none')
+  })
+})
+
+describe('long frame filter', () => {
+  const setup = () => {
+    let t = 0
+    const lines: string[] = []
+    const filter = createLongFrameFilter((line) => lines.push(line), () => t)
+    return { filter, lines, at: (value: number) => { t = value } }
+  }
+
+  it.each([[149, 0], [150, 1]])('writes a %i ms frame outside any gesture from 150 ms', (duration, count) => {
+    const { filter, lines } = setup()
+    filter.frame({ startTime: 0, duration })
+    expect(lines).toHaveLength(count)
+  })
+
+  it('writes at most one line per 2 s', () => {
+    const { filter, lines, at } = setup()
+    filter.frame({ startTime: 0, duration: 200 })
+    at(1999); filter.frame({ startTime: 1999, duration: 200 })
+    expect(lines).toHaveLength(1)
+    at(2000); filter.frame({ startTime: 2000, duration: 200 })
+    expect(lines).toHaveLength(2)
+  })
+
+  it('writes the longest frame of 50 ms or more that overlaps a reported gesture', () => {
+    const { filter, lines } = setup()
+    filter.frame({ startTime: 100, duration: 60 })
+    filter.frame({ startTime: 300, duration: 80 })
+    filter.frame({ startTime: 5000, duration: 120 })
+    filter.gesture(0, 1000)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain('durationMs=80 ')
+  })
+
+  it.each([[49, 0], [50, 1]])('takes a %i ms frame delivered after its gesture from 50 ms', (duration, count) => {
+    const { filter, lines } = setup()
+    filter.gesture(0, 1000)
+    filter.frame({ startTime: 900, duration })
+    expect(lines).toHaveLength(count)
   })
 })
 

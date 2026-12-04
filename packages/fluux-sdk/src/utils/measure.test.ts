@@ -17,7 +17,7 @@ afterEach(() => {
 const names = () => performance.getEntriesByType('measure').map((e) => e.name)
 
 describe('measured', () => {
-  it('costs nothing and emits nothing while disabled, which is every release build', () => {
+  it('costs nothing and emits nothing while disabled with no slow-stage sink', () => {
     // The SDK ships to consumers who never enable this. A mark per persistence write
     // would grow the performance buffer for the life of their process.
     expect(measured('persist', () => 42)).toBe(42)
@@ -153,6 +153,18 @@ describe('a failed mark must not borrow another invocation timing', () => {
 })
 
 describe('slow-stage sink (always-on [SlowStage] source, FLM-1041 part 2)', () => {
+  it('keeps the real result and rejection when the clock throws', async () => {
+    vi.spyOn(performance, 'now').mockImplementation(() => { throw new Error('clock') })
+    const seen: string[] = []
+    setSlowStageSink((name) => seen.push(name), 0)
+    expect(measured('persist', () => 5)).toBe(5)
+    await expect(measuredAsync('cacheLoad:chat', () => Promise.resolve('rows'))).resolves.toBe('rows')
+    await expect(measuredAsync('cacheLoad:chat', () => Promise.reject(new Error('quota')))).rejects.toThrow('quota')
+    setMeasurementEnabled(true)
+    expect(measured('persist', () => 6)).toBe(6)
+    expect(seen).toEqual([])
+  })
+
   it('reports a 150 ms synchronous span and ignores a 40 ms one, without touching the performance buffer', () => {
     vi.useFakeTimers()
     const seen: Array<[string, number]> = []

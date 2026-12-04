@@ -1,3 +1,4 @@
+import { noteScrollOverlap, noteScrollWrite } from './scrollGestureTelemetry'
 import { createScrollAnimation } from './scrollAnimationStep'
 import type { MessageVirtualizer, ScrollWriteOwner } from './messageVirtualizer'
 import { messageRowElements } from './messageRowIdentity'
@@ -133,6 +134,7 @@ export class LiveEdgeBrowserAdapter {
       virtualizer.scrollToIndex(virtualizer.itemCount - 1, { align: 'end' })
     } else {
       scroller.scrollTop = scroller.scrollHeight
+      noteScrollWrite('reconcile')
     }
     this.options.recordProgrammaticWrite(this.options.getActiveConversationId())
     input.rememberBottomIntent()
@@ -249,6 +251,10 @@ export class LiveEdgeBrowserAdapter {
           scroller.scrollTop = ports.smoothNonVirtualized
             ? animate(before, target)
             : target
+          if (scroller.scrollTop !== before) {
+            noteScrollWrite('reconcile')
+            noteScrollOverlap('followNewest')
+          }
           options.recordProgrammaticWrite(request.conversationId)
           initialized = true
           const animating = ports.smoothNonVirtualized && scroller.scrollTop !== target
@@ -269,6 +275,7 @@ export class LiveEdgeBrowserAdapter {
             burst.note(now())
           }
           flushTailLayout()
+          noteScrollOverlap('followNewest')
           const held = writeVirtualizedPin(lease.owner)
           lastHeight = scroller.scrollHeight
           ports.rememberBottomIntent()
@@ -294,6 +301,7 @@ export class LiveEdgeBrowserAdapter {
         const distance = distanceFromBottom(scroller)
         const needsWrite =
           height !== lastHeight || distance > BOTTOM_PIN_TOLERANCE
+        if (needsWrite) noteScrollOverlap('followNewest')
         let held = false
         if (needsWrite) {
           const heightChanged = height !== lastHeight
