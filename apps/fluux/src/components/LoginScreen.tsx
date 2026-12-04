@@ -107,7 +107,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const setAdvancedMode = useAdvancedModeStore((s) => s.setAdvancedMode)
   // Off would hide a field that holds an address sign-in still uses, with no other reason
   // keeping it shown, so the switch stays on and disabled rather than conceal it.
-  const advancedModeHidesServerContent = advancedMode && !showServerField && server.trim() !== ''
+  // Same nonempty test as getConnectionServerOptions, so a whitespace override is protected too.
+  const advancedModeHidesServerContent = advancedMode && !showServerField && server !== ''
 
   // Login prefill from an xmpp: deep link (desktop) or URL params (web).
   useLoginPrefillDeepLink()
@@ -549,11 +550,11 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
           {/* Advanced mode switch on its own row: the server field opens directly after it, so
               reading and Tab order reach the field it reveals. The whole row is the label, so a
-              tap anywhere on it (44 px high) flips the switch. The same flag gates the XMPP
+              tap anywhere on it (44 px high on touch) flips the switch. The same flag gates the XMPP
               console. */}
           <label
             htmlFor="login-advanced-mode"
-            className="flex items-center justify-between gap-3 min-h-11 text-sm text-fluux-text cursor-pointer"
+            className={`flex items-center justify-between gap-3 touch:min-h-11 text-sm text-fluux-text ${(isLoading || advancedModeHidesServerContent) ? 'cursor-not-allowed' : 'cursor-pointer'}`}
           >
             <span className="min-w-0 flex-1 flex items-center gap-2">
               <Wrench className="size-4 shrink-0 text-fluux-muted" />

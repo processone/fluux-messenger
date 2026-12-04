@@ -749,6 +749,14 @@ describe('LoginScreen — advanced-mode toggle', () => {
       expect(screen.getByLabelText('login.serverLabel')).toHaveValue('wss://saved.example/ws')
     })
 
+    it('treats a whitespace-only address as an override the switch protects', () => {
+      localStorage.removeItem('xmpp-last-server')
+      render(<LoginScreen />)
+      fireEvent.change(screen.getByLabelText('login.serverLabel'), { target: { value: '  ' } })
+      fireEvent.keyDown(window, { key: ',', ctrlKey: true })
+      expect(screen.getByRole('switch', { name: 'login.advancedMode' })).toBeDisabled()
+    })
+
     it('shows the switch on but disabled when Off would hide the saved address', async () => {
       render(<LoginScreen />)
       await waitFor(() => expect(screen.getByLabelText('login.serverLabel')).toHaveValue('wss://saved.example/ws'))

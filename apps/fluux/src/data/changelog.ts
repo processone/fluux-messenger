@@ -19,7 +19,7 @@ export const changelog: ChangelogEntry[] = [
     sections: [{
       type: 'changed',
       items: [
-        "The login screen's Advanced mode is now an on/off switch on its own row under Remember me, the same switch as in Settings, with the server field opening right after it",
+        'The login screen\'s Advanced mode is now an on/off switch on its own row under Remember me, the same switch as in Settings, with the server field opening right after it',
       ],
     }],
   },
