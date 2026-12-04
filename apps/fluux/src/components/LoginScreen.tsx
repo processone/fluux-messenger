@@ -332,6 +332,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
   const isConnecting = status === 'connecting'
   const isLoading = isLoadingCredentials || isConnecting
+  const advancedSwitchDisabled = isLoading || advancedModeHidesServerContent
 
   // Local JID shape validation (UX_REVIEW §1.4) — gates Connect and shows
   // inline help on a malformed shape, before any network round-trip.
@@ -549,12 +550,12 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           </div>
 
           {/* Advanced mode switch on its own row: the server field opens directly after it, so
-              reading and Tab order reach the field it reveals. The whole row is the label, so a
-              tap anywhere on it (44 px high on touch) flips the switch. The same flag gates the XMPP
-              console. */}
+              reading and Tab order reach the field it reveals. The label spans the row so touch
+              screens get a 44 px target around the small switch; it activates the switch only
+              while the switch is enabled. The same flag gates the XMPP console. */}
           <label
             htmlFor="login-advanced-mode"
-            className={`flex items-center justify-between gap-3 touch:min-h-11 text-sm text-fluux-text ${(isLoading || advancedModeHidesServerContent) ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+            className={`flex items-center justify-between gap-3 touch:min-h-11 text-sm text-fluux-text ${advancedSwitchDisabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
           >
             <span className="min-w-0 flex-1 flex items-center gap-2">
               <Wrench className="size-4 shrink-0 text-fluux-muted" />
@@ -564,7 +565,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               id="login-advanced-mode"
               checked={advancedMode}
               onChange={setAdvancedMode}
-              disabled={isLoading || advancedModeHidesServerContent}
+              disabled={advancedSwitchDisabled}
             />
           </label>
 

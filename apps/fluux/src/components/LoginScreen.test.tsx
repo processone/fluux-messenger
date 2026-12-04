@@ -752,9 +752,13 @@ describe('LoginScreen — advanced-mode toggle', () => {
     it('treats a whitespace-only address as an override the switch protects', () => {
       localStorage.removeItem('xmpp-last-server')
       render(<LoginScreen />)
+      const sw = screen.getByRole('switch', { name: 'login.advancedMode' })
+      expect(sw).not.toBeDisabled()
       fireEvent.change(screen.getByLabelText('login.serverLabel'), { target: { value: '  ' } })
+      // The typed value reveals the field, so Off would keep it: still enabled.
+      expect(sw).not.toBeDisabled()
       fireEvent.keyDown(window, { key: ',', ctrlKey: true })
-      expect(screen.getByRole('switch', { name: 'login.advancedMode' })).toBeDisabled()
+      expect(sw).toBeDisabled()
     })
 
     it('shows the switch on but disabled when Off would hide the saved address', async () => {
