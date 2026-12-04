@@ -279,21 +279,74 @@ test('A dialog seen earlier, or only after the child settled, does not make a pr
   assert.equal(classifyStoreChange({...result,authority:'absent',expected:'present'}),'stall-owner-unverified')
 })
 
-// Probe requirement: trust prompt or stall is judged at the launcher's deadline, not while the launcher stops the child.
-test('A dialog that appears only after the deadline, while the launcher stops the child, does not make a prompt stall',async()=>{
-  let runStarted
-  const sample=async()=>reading(owned(performance.now()-runStarted<100?0:1))
+// The operation's monotonic clock, moved by hand so a reading can finish on either side of the deadline.
+function handClock(t) {
+  const clock={now:0}
+  t.mock.method(performance,'now',()=>clock.now)
+  return clock
+}
+
+// Probe requirement: trust prompt or stall is judged at the launcher's deadline, not while the launcher stops the child,
+// and no routine window helper starts once that deadline has passed.
+test('A dialog that appears only after the deadline, while the launcher stops the child, does not make a prompt stall',async t=>{
+  const clock=handClock(t)
+  let routine=0,survival=0,returned=false,lateSeen
+  const lateReading=new Promise(resolve=>{lateSeen=resolve})
+  const sample=async()=>{
+    if(returned){survival++;return reading({owner:'absent',startMs:null,dialogs:0,others:0})}
+    routine++
+    if(routine===1){clock.now=10;return reading(owned(0))}
+    // This helper starts before the 100 ms deadline and reports only after it, while the launcher stops the child.
+    clock.now=150
+    return reading(owned(1))
+  }
+  const record=async event=>{
+    safeEvent(event)
+    if(event.event==='owned-window'&&event.dialogs===1)lateSeen()
+  }
   const run=async(program,args,options)=>{
-    runStarted=performance.now()
     options.onStart({pid:6120})
-    // The deadline passes at 100 ms; the exit report arrives only after the launcher has stopped the child.
-    await pause(300)
+    await lateReading
+    // Several observation intervals of real time pass before the exit report, so a poll loop that ignored the
+    // deadline would start more helpers here.
+    await pause(60)
+    clock.now=300
+    returned=true
     return {exitCode:null,signal:'SIGTERM',timedOut:true,stdout:'',stderr:''}
   }
-  const result=await monitorOperation({run,record:async event=>{safeEvent(event)},operation:'trust',program:'powershell.exe',args:[],timeoutMs:100,sample,intervalMs:10})
+  const result=await monitorOperation({run,record,operation:'trust',program:'powershell.exe',args:[],timeoutMs:100,sample,intervalMs:10})
+  assert.equal(routine,2,'no routine helper starts after the deadline')
+  assert.equal(survival,1,'the survival check still reads once after the exit report')
   assert.equal(result.dialogsMax,1,'the late dialog was seen')
   assert.equal(result.atDeadline,'owned-no-dialog')
   assert.equal(classifyStoreChange({...result,authority:'absent',expected:'present'}),'stall-no-owned-dialog')
+})
+
+// Probe requirement: a trust prompt is judged at the launcher's deadline; a slow exit report after it changes nothing.
+test('A dialog read before the deadline still makes a prompt stall when the exit report arrives long after it',async t=>{
+  const clock=handClock(t)
+  let dialogSeen
+  const dialogRecorded=new Promise(resolve=>{dialogSeen=resolve})
+  const sample=async()=>{
+    if(clock.now>=100)return reading({owner:'absent',startMs:null,dialogs:0,others:0})
+    clock.now=50
+    return reading(owned(1))
+  }
+  const record=async event=>{
+    safeEvent(event)
+    if(event.event==='owned-window')dialogSeen()
+  }
+  const run=async(program,args,options)=>{
+    options.onStart({pid:6120})
+    await dialogRecorded
+    // The deadline was 100 ms; the launcher reports the stopped child 30 s later, beyond one observation cycle.
+    clock.now=30_100
+    return {exitCode:null,signal:'SIGTERM',timedOut:true,stdout:'',stderr:''}
+  }
+  const result=await monitorOperation({run,record,operation:'trust',program:'powershell.exe',args:[],timeoutMs:100,sample,intervalMs:10})
+  assert.equal(result.elapsedMs,30_100)
+  assert.equal(result.atDeadline,'owned-dialog')
+  assert.equal(classifyStoreChange({...result,authority:'absent',expected:'present'}),'prompt-stall')
 })
 
 // Probe requirement: bounded child operations with cleanup apply to every child, observation helpers included.

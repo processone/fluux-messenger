@@ -240,7 +240,7 @@ function stopper() {
 }
 
 // Runs one bounded child operation with persisted begin and end records. With sample, it also observes the owned
-// child's windows while it runs; with identities ({file, matches}), it times when the complete file first appears.
+// child's windows while it runs, up to its deadline; with identities ({file, matches}), it times when the complete file first appears.
 // sample(pid, startMs) resolves to {exited, reading}: exited says whether the observation helper's own exit was
 // reported, and reading is a parsed owned-window report or null for a failed reading.
 // Once the child may have started, an error is returned as result.failure so the caller still learns childGone.
@@ -262,7 +262,9 @@ export async function monitorOperation({run,record,operation,phase,program,args,
   const begin=performance.now(),elapsed=()=>Math.floor(performance.now()-begin)
   const observe=async()=>{
     let owner='unknown',counts={dialogs:0,others:0}
-    while(!loops.stopped) {
+    // No routine helper starts at or after the deadline: it could describe only the launcher stopping the child,
+    // and one left running would hold later steps. The survival check below reads once after the exit report.
+    while(!loops.stopped&&elapsed()<timeoutMs) {
       const startedMs=elapsed()
       const {exited,reading:value}=await take(result.startMs??0)
       result.polls++
@@ -356,7 +358,7 @@ export async function runWindowsPreServices(ctx) {
   if(typeof ctx.record!=='function'||typeof ctx.run!=='function')throw new TypeError('The pre-services probe needs record and run')
   const {root,artifactRoot,sourceRoot}=ctx
   let restoring=false,journalFailed=false,trustStarted=false,liveChild=false,helperHeld=false
-  const record=async value=>{
+  const append=async value=>{
     // After one rejected write the journal is not written again, so it never shows later events after a gap.
     if(journalFailed)return
     let event
@@ -373,6 +375,14 @@ export async function runWindowsPreServices(ctx) {
     // trust's child starts only after this begin is persisted; from then on the store may change, so no later
     // journal failure may stop the authority's removal.
     if(event.event==='operation-begin'&&event.operation==='trust')trustStarted=restoring=true
+  }
+  let journalTail=Promise.resolve()
+  // The inspect watcher and the window observer record concurrently; one write at a time means a rejected write
+  // sets the latch above before the next one starts, so nothing reaches the journal after a gap.
+  const record=value=>{
+    const write=journalTail.then(()=>append(value))
+    journalTail=write.catch(()=>{})
+    return write
   }
   const resources=join(sourceRoot,'scripts/native-tests/desktop-updates/windows-resources.ps1')
   const helper=fileURLToPath(new URL('./windows-pre-services.ps1',import.meta.url))
