@@ -432,7 +432,8 @@ impl Drop for ConnectionGuard {
 
 /// Result of starting the XMPP proxy, returned to the frontend.
 ///
-/// The proxy is always-on: started once and reused across reconnects.
+/// No minimum may reuse this listener across reconnects. A numbered minimum
+/// retires it and binds a fresh policy-specific listener for every attempt.
 /// DNS/SRV resolution happens per WebSocket connection, not at proxy start.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProxyStartResult {
@@ -442,9 +443,10 @@ pub struct ProxyStartResult {
 
 /// XMPP WebSocket-to-TCP proxy state.
 ///
-/// The proxy is always-on: it binds a local WebSocket listener once and keeps it
-/// running. Each incoming WebSocket connection independently resolves DNS/SRV and
-/// creates its own TCP/TLS connection to the XMPP server.
+/// No minimum may retain the listener across reconnects; numbered attempts
+/// require a fresh listener so an older policy cannot carry into a new attempt.
+/// Each incoming WebSocket connection independently resolves DNS/SRV and creates
+/// its own TCP/TLS connection to the XMPP server.
 pub struct XmppProxy {
     /// Server input string this proxy was started for (for idempotent reuse)
     server_input: String,
