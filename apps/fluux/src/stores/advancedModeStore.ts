@@ -2,7 +2,7 @@ import { create } from 'zustand'
 
 /**
  * Advanced mode — an opt-in flag that unlocks advanced/expert surfaces
- * throughout the app (e.g. the XMPP console, the "Advanced" settings category).
+ * throughout the app (e.g. the XMPP console).
  *
  * It is toggled by a switch on the login screen. The Advanced settings
  * category (always visible) also provides a toggle to turn it on or off at

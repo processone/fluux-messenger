@@ -102,10 +102,12 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const hasLoadedCredentials = useRef(false)
   const hasAutoConnected = useRef(false)
 
-  // Advanced mode: the login switch flips the flag that unlocks advanced surfaces
-  // (XMPP console, Advanced settings category).
+  // Advanced mode: the login switch flips the flag that unlocks the XMPP console.
   const advancedMode = useAdvancedModeStore((s) => s.advancedMode)
   const setAdvancedMode = useAdvancedModeStore((s) => s.setAdvancedMode)
+  // Off would hide a field that holds an address sign-in still uses, with no other reason
+  // keeping it shown, so the switch stays on and disabled rather than conceal it.
+  const advancedModeHidesServerContent = advancedMode && !showServerField && server.trim() !== ''
 
   // Login prefill from an xmpp: deep link (desktop) or URL params (web).
   useLoginPrefillDeepLink()
@@ -546,27 +548,24 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           </div>
 
           {/* Advanced mode switch on its own row: the server field opens directly after it, so
-              reading and Tab order reach the field it reveals. The same flag unlocks the app's
-              expert surfaces (XMPP console, Settings > Advanced). */}
-          <div className="flex items-center justify-between gap-3 tap-target">
-            <label htmlFor="login-advanced-mode" className="min-w-0 flex-1 text-sm text-fluux-text flex items-center gap-2">
+              reading and Tab order reach the field it reveals. The whole row is the label, so a
+              tap anywhere on it (44 px high) flips the switch. The same flag gates the XMPP
+              console. */}
+          <label
+            htmlFor="login-advanced-mode"
+            className="flex items-center justify-between gap-3 min-h-11 text-sm text-fluux-text cursor-pointer"
+          >
+            <span className="min-w-0 flex-1 flex items-center gap-2">
               <Wrench className="size-4 shrink-0 text-fluux-muted" />
               <span>{t('login.advancedMode')}</span>
-            </label>
+            </span>
             <Toggle
               id="login-advanced-mode"
               checked={advancedMode}
-              onChange={(next) => {
-                // Turning it off would not hide a field that something else revealed (saved
-                // server, link, error, shortcut) and Fluux would still use its address, so the
-                // switch stays visibly on and ignores input instead of looking inert.
-                if (advancedMode && showServerField) return
-                setAdvancedMode(next)
-              }}
-              disabled={isLoading}
+              onChange={setAdvancedMode}
+              disabled={isLoading || advancedModeHidesServerContent}
             />
-          </div>
-
+          </label>
 
           {/* Server field — shown when advanced mode is on, or auto-revealed by
               a saved server, a deep-link prefill, or a non-auth connect error. */}

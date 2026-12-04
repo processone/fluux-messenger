@@ -698,7 +698,7 @@ describe('LoginScreen — advanced-mode toggle', () => {
     expect(document.querySelector('#login-advanced-mode')).toHaveAttribute('role', 'switch')
   })
 
-  it('places the server field directly after the switch, after Remember me (reading and Tab order)', () => {
+  it('places the server field after the switch, after Remember me, in document order (not Tab traversal)', () => {
     useAdvancedModeStore.setState({ advancedMode: true })
     render(<LoginScreen />)
     const remember = document.querySelector('#remember') as HTMLElement
@@ -708,20 +708,13 @@ describe('LoginScreen — advanced-mode toggle', () => {
     expect(order).toEqual([remember, sw, server])
   })
 
-  it('keeps the switch on and ignores clicks while another reason keeps the server field shown', () => {
-    localStorage.setItem('xmpp-last-server', 'wss://saved.example/ws')
-    useAdvancedModeStore.setState({ advancedMode: true })
+  it('has no legacy pressed button for Advanced mode', () => {
     render(<LoginScreen />)
-    const sw = screen.getByRole('switch', { name: 'login.advancedMode' })
-    expect(screen.getByText('login.serverLabel')).toBeInTheDocument()
-    fireEvent.click(sw)
-    expect(sw).toHaveAttribute('aria-checked', 'true')
-    expect(sw).not.toBeDisabled()
-    expect(useAdvancedModeStore.getState().advancedMode).toBe(true)
-    localStorage.removeItem('xmpp-last-server')
+    expect(screen.queryByRole('button', { name: 'login.advancedMode' })).toBeNull()
+    expect(document.querySelector('#advanced-mode')).toBeNull()
   })
 
-  it('turns Advanced mode off again from the switch, hiding a field it alone revealed', async () => {
+  it('turns Advanced mode off from the switch, hiding a field it alone revealed', async () => {
     useAdvancedModeStore.setState({ advancedMode: true })
     render(<LoginScreen />)
     fireEvent.click(screen.getByRole('switch', { name: 'login.advancedMode' }))
@@ -731,15 +724,41 @@ describe('LoginScreen — advanced-mode toggle', () => {
     expect(useAdvancedModeStore.getState().advancedMode).toBe(false)
   })
 
-  it('reveals the server field when advanced mode is enabled via the toggle', async () => {
+  it('flips the switch when its label row is clicked', () => {
     render(<LoginScreen />)
-    fireEvent.click(screen.getByRole('switch', { name: 'login.advancedMode' }))
-
-    await waitFor(() => {
-      expect(screen.getByText('login.serverLabel')).toBeInTheDocument()
-    })
+    fireEvent.click(screen.getByText('login.advancedMode'))
     expect(useAdvancedModeStore.getState().advancedMode).toBe(true)
-    expect(screen.getByRole('switch', { name: 'login.advancedMode' })).toHaveAttribute('aria-checked', 'true')
+  })
+
+  describe('with a saved server address', () => {
+    beforeEach(() => {
+      localStorage.setItem('xmpp-last-server', 'wss://saved.example/ws')
+      useAdvancedModeStore.setState({ advancedMode: true })
+    })
+    afterEach(() => {
+      localStorage.removeItem('xmpp-last-server')
+    })
+
+    it('lets Off through while the saved server independently keeps the field shown', async () => {
+      render(<LoginScreen />)
+      const sw = screen.getByRole('switch', { name: 'login.advancedMode' })
+      await waitFor(() => expect(screen.getByLabelText('login.serverLabel')).toHaveValue('wss://saved.example/ws'))
+      expect(sw).not.toBeDisabled()
+      fireEvent.click(sw)
+      expect(useAdvancedModeStore.getState().advancedMode).toBe(false)
+      expect(screen.getByLabelText('login.serverLabel')).toHaveValue('wss://saved.example/ws')
+    })
+
+    it('shows the switch on but disabled when Off would hide the saved address', async () => {
+      render(<LoginScreen />)
+      await waitFor(() => expect(screen.getByLabelText('login.serverLabel')).toHaveValue('wss://saved.example/ws'))
+      fireEvent.keyDown(window, { key: ',', ctrlKey: true })
+      const sw = screen.getByRole('switch', { name: 'login.advancedMode' })
+      expect(sw).toHaveAttribute('aria-checked', 'true')
+      expect(sw).toBeDisabled()
+      fireEvent.click(sw)
+      expect(useAdvancedModeStore.getState().advancedMode).toBe(true)
+    })
   })
 })
 

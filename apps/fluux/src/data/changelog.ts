@@ -14,6 +14,16 @@ export interface ChangelogEntry {
 
 export const changelog: ChangelogEntry[] = [
   {
+    version: '0.20.0',
+    date: 'Unreleased',
+    sections: [{
+      type: 'changed',
+      items: [
+        "The login screen's Advanced mode is now an on/off switch on its own row under Remember me, the same switch as in Settings, with the server field opening right after it",
+      ],
+    }],
+  },
+  {
     version: '0.19.0',
     date: '2026-11-30',
     sections: [{
