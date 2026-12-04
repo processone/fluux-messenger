@@ -550,6 +550,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             </label>
           </div>
 
+          {platform().shell === 'desktop' && <LoginMinimumConnectionLevel jid={jid} disabled={isLoading} />}
+
           {/* Advanced mode switch on its own row: the server field opens directly after it, so
               reading and Tab order reach the field it reveals. The label spans the row so touch
               screens get a 44 px target around the small switch; it activates the switch only
@@ -569,7 +571,6 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               disabled={advancedSwitchDisabled}
             />
           </label>
-          {platform().shell === 'desktop' && <LoginMinimumConnectionLevel jid={jid} disabled={isLoading} />}
 
           {/* Server field — shown when advanced mode is on, or auto-revealed by
               a saved server, a deep-link prefill, or a non-auth connect error. */}
