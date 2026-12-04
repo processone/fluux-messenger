@@ -78,9 +78,20 @@ export function makeRecord(scope, env = process.env) {
     else if (scope !== 'omemo' && Array.isArray(plan.projects) && plan.projects.length === 0) outcome = 'not-applicable'
     else outcome = resultOutcome(counts, env.PILOT_RESULT)
   }
+  const expected = env.PILOT_EXPECTED_HEAD
+  const checkoutVersion = env.PILOT_CHECKOUT_HEAD || null
+  const identityProblems = []
+  const selectionMatches = !expected || [plan, inputs].every(value => !value || value.head === expected)
+  if (expected && checkoutVersion !== expected) identityProblems.push('Expected candidate checkout was not verified')
+  if (!selectionMatches) identityProblems.push('Selection belongs to a different candidate')
+  if (identityProblems.length) {
+    outcome = 'incomplete'
+    for (const project of projectOutcomes) project.outcome = 'incomplete'
+  }
   return {
-    version: plan?.head ?? inputs?.head ?? env.GITHUB_SHA ?? null,
-    mergeBase: plan?.mergeBase ?? inputs?.mergeBase ?? env.PILOT_BASE ?? null,
+    version: expected ?? plan?.head ?? inputs?.head ?? env.GITHUB_SHA ?? null,
+    checkoutVersion,
+    mergeBase: selectionMatches ? plan?.mergeBase ?? inputs?.mergeBase ?? env.PILOT_BASE ?? null : null,
     run: env.GITHUB_RUN_ID ?? null,
     attempt: env.GITHUB_RUN_ATTEMPT ?? null,
     scope, outcome, counts, projectOutcomes,
@@ -88,7 +99,7 @@ export function makeRecord(scope, env = process.env) {
     finished: new Date().toISOString(),
     projects,
     files: plan?.files ?? inputs?.files ?? [],
-    problems: [selection.error, plan?.error, ...reports.map(report => report.error), ...completions.map(completion => completion.error)].filter(Boolean),
+    problems: [...identityProblems, selection.error, plan?.error, ...reports.map(report => report.error), ...completions.map(completion => completion.error)].filter(Boolean),
   }
 }
 

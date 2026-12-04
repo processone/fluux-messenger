@@ -20,6 +20,8 @@ async function isolated(run) {
 
 function record(dir, scope, command) {
   const env = { ...process.env, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') }
+  delete env.PILOT_EXPECTED_HEAD
+  delete env.PILOT_CHECKOUT_HEAD
   if (command) env.PILOT_RESULT = command.status === 0 ? 'success' : 'failure'
   const result = spawnSync(process.execPath, [recorder, scope], { cwd: dir, encoding: 'utf8', env })
   assert.equal(result.status, 0, result.stderr)
@@ -33,6 +35,30 @@ test('missing and truncated discovery output retain an incomplete result without
   const result = record(dir, 'webkit')
   assert.equal(result.outcome, 'incomplete')
   assert.ok(result.problems.length > 0)
+}))
+
+// Detached runs must retain attribution before either checkout or plan download succeeds.
+test('all detached scopes retain expected identity without inventing a verified checkout', () => isolated(dir => {
+  for (const scope of ['selection', 'omemo', 'chromium', 'webkit']) {
+    const env = { ...process.env, GITHUB_SHA: inventory.source, PILOT_EXPECTED_HEAD: discovery.head, PILOT_CHECKOUT_HEAD: '', GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') }
+    function invoke() {
+      const command = spawnSync(process.execPath, [recorder, scope], { cwd: dir, encoding: 'utf8', env })
+      assert.equal(command.status, 0, command.stderr)
+      return JSON.parse(command.stdout)
+    }
+    const missing = invoke()
+    assert.equal(missing.version, discovery.head)
+    assert.equal(missing.checkoutVersion, null)
+    assert.equal(missing.outcome, 'incomplete')
+    const file = scope === 'selection' || scope === 'omemo' ? 'pilot-scope.json' : 'pilot-selection.json'
+    writeFileSync(path.join(dir, file), JSON.stringify({ status: 'complete', head: inventory.source, projects: [] }))
+    env.PILOT_CHECKOUT_HEAD = discovery.head
+    const mismatched = invoke()
+    assert.equal(mismatched.version, discovery.head)
+    assert.equal(mismatched.checkoutVersion, discovery.head)
+    assert.equal(mismatched.outcome, 'incomplete')
+    rmSync(path.join(dir, file))
+  }
 }))
 
 test('a captured single-engine selection records the other engine and exact comparison base', () => isolated(dir => {

@@ -15,15 +15,43 @@ not provide that isolation for a push-triggered workflow.
 
 GitHub activates a `workflow_run` workflow only after its file reaches the default
 branch. The introducing branch will not run this pilot; verify activation on the
-first eligible light run after merge. Find detached results on the Actions page
+first eligible ordinary light run after merge on a version containing the pilot
+scripts. The evaluation owner must compare the exact upstream light run/attempt,
+actual candidate checkout, pilot check association and candidate check set, then
+observe actual merge readiness and batch admission with required checks enforced.
+Keep unobserved pending, failed or incomplete states as gaps; ordinary checks on
+this introducing branch do not demonstrate activation. If no safe pre-merge
+alternative demonstrates that boundary, a recorded exception from the person
+approving the merge is required; inspection or review is not that exception.
+No independent test publication or manual dispatch is part of this pilot.
+Find detached results on the Actions page
 by the candidate version and upstream light run/attempt in the pilot's run name,
 not by the pilot workflow's default-branch version. No delivery-host change or
 check-filtering exemption is required.
 
-Only same-project push runs pass the job guard. Keep `contents: read`, disabled
-persisted checkout credentials and the same-project guard: `workflow_run` can
-otherwise acquire privileges that untrusted source must not receive. No secrets,
-write permissions, comments or deployments are needed.
+Only same-project push runs pass the job guard. The workflow loads its trusted
+controller at `github.workflow_sha` and checks out the candidate separately.
+Every candidate command, including selection, install hooks, tests and recording,
+runs through `branch-pilot-isolation.mjs` in a Bubblewrap filesystem and process
+namespace. The namespace receives only the candidate tree, a read-only Git
+directory, public system/toolchain files and explicit non-secret run metadata.
+It has a private home, npm cache, browser directory and temporary files. Runner
+credentials, environment-command files, home, other processes and sockets are not
+available there. Keep `contents: read` and non-persisted checkout credentials;
+these alone would not isolate cache-service credentials.
+
+Node setup does not save an npm cache. Browser cache restore runs in the trusted
+controller before candidate execution. Its seed is mounted read-only and copied
+to the candidate's private browser directory; no candidate cache is saved back.
+Trusted browser system dependencies come from the controller's locked Playwright
+version. Candidate results leave the namespace only through regular-file staging;
+file and parent-directory symlinks are excluded before artifact publication.
+Isolation tests use disposable credential/cache canaries, never real shared caches.
+
+Cancellation is keyed by branch and candidate version. A later attempt at the
+same version supersedes its earlier pilot; a rerun of an older version cannot
+enter the current candidate's cancellation group. Different versions can finish
+independently and remain separate observations.
 
 ## Selection
 
@@ -83,8 +111,12 @@ For local inspection, from a locked install with the SDK built:
 ```sh
 git diff --no-renames --name-only -z origin/main...HEAD | node scripts/branch-pilot.mjs --classify
 git diff --no-renames --name-only -z origin/main...HEAD | node scripts/branch-pilot.mjs
-node --test scripts/branch-pilot.test.mjs scripts/branch-pilot.integration.test.mjs scripts/branch-pilot-record.test.mjs
+node --test scripts/branch-pilot.test.mjs scripts/branch-pilot.integration.test.mjs scripts/branch-pilot-record.test.mjs scripts/branch-pilot-isolation.test.mjs
 ```
+
+The isolation tests require Bubblewrap on Linux. For the isolated command runner,
+use a normal disposable clone with its own Git directory, not a linked worktree
+whose Git state points outside the candidate namespace.
 
 ## Outcomes and time budget
 
@@ -122,7 +154,12 @@ extend nor weaken its required jobs. Both full batch workflows stay unchanged.
 
 Each artifact includes `pilot-upstream.json` with the triggering light run's id,
 attempt, candidate version, branch, event, start time and link. The pilot result
-records the actual checked-out candidate version and comparison merge-base,
+retains the expected candidate even when checkout or artifact download failed;
+`checkoutVersion` is null until checkout was verified. A mismatched or unverified
+checkout cannot receive passing coverage, and a mismatched selection supplies no
+comparison base. The trusted controller stages an incomplete receipt before any
+checkout so failure cannot substitute its default-branch version. A completed run
+records the checked-out candidate version and comparison merge-base,
 pilot run/attempt, selected projects, test counts and job start/finish. Match the
 candidate and light attempt using the upstream record, never the pilot workflow's
 own default-branch `head_sha`. Classification retains its comparison base before
@@ -142,9 +179,13 @@ The acceptance budget is at most three minutes added wait at the 95th percentile
 of matching branch runs. A timeout is not a guarantee of that budget. Measure it,
 including setup and queue delay, rather than comparing unrelated run medians.
 For each exact branch version with selected pilot work, pair its light and pilot
-runs and attempts. Light completion is the latest completion of the applicable
-blocking JavaScript and Rust light jobs, never the informational test-change report.
-Mixed-scope branches use whichever blocking light job finishes last.
+runs and attempts. Light completion is the latest completion of every applicable blocking light
+job: always-run TLS trust policy and scope detection, JavaScript/build/typecheck/
+lint/unit tests when selected, and Rust when selected. Exclude only the
+informational test-change report. Skipped jobs do not add a completion endpoint;
+failed or incomplete blocking jobs remain required, never a successful baseline.
+Keep this inventory current as blocking jobs change. Mixed-scope branches use
+whichever blocking job finishes last.
 
 Compute added feedback wait as `max(0, last pilot completion - light completion)`.
 This measures when all advisory results become available, not actual merge delay.

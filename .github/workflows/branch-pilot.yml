@@ -2,7 +2,6 @@ name: Branch pilot (advisory)
 run-name: Advisory pilot for ${{ github.event.workflow_run.head_sha }} (light run ${{ github.event.workflow_run.id }}, attempt ${{ github.event.workflow_run.run_attempt }})
 
 # workflow_run checks belong to the default branch, not the tested candidate.
-# Starting with the light run preserves parallel feedback without gating it.
 on:
   workflow_run:
     workflows: ['Branch check']
@@ -12,61 +11,113 @@ on:
 permissions:
   contents: read
 
+# Historical light reruns must not cancel the current candidate's feedback.
 concurrency:
-  group: branch-pilot-${{ github.event.workflow_run.head_branch }}
+  group: branch-pilot-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: true
+
+env:
+  PILOT_EXPECTED_HEAD: ${{ github.event.workflow_run.head_sha }}
 
 jobs:
   changes:
     if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     name: Pilot selection (advisory)
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 5
     continue-on-error: true
+    env:
+      PILOT_SCOPE: selection
     outputs:
       omemo: ${{ steps.scope.outputs.omemo }}
       browser: ${{ steps.scope.outputs.browser }}
     steps:
-      - name: Record start
-        run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-      - name: Retain upstream light identity
+      - &start
+        name: Retain upstream identity before checkout
+        shell: bash
         run: |
+          echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
           node - <<'JS'
           const fs = require('node:fs')
           const { workflow_run: run } = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
           const { id, run_attempt, head_sha, head_branch, event, created_at, run_started_at, html_url } = run
-          fs.writeFileSync('pilot-upstream.json', JSON.stringify({ id, run_attempt, head_sha, head_branch, event, created_at, run_started_at, html_url }, null, 2))
+          const dir = `${process.env.RUNNER_TEMP}/pilot-artifacts`
+          fs.mkdirSync(dir, { recursive: true })
+          fs.writeFileSync(`${dir}/pilot-upstream.json`, JSON.stringify({ id, run_attempt, head_sha, head_branch, event, created_at, run_started_at, html_url }, null, 2))
+          const scope = process.env.PILOT_SCOPE
+          const file = scope === 'selection' ? 'pilot-selection-result.json' : 'pilot-result.json'
+          fs.writeFileSync(`${dir}/${file}`, JSON.stringify({ version: head_sha, checkoutVersion: null, mergeBase: null, run: process.env.GITHUB_RUN_ID, attempt: process.env.GITHUB_RUN_ATTEMPT, scope, outcome: 'incomplete', counts: null, projects: [], projectOutcomes: [], problems: ['Candidate execution did not complete'], started: new Date().toISOString(), finished: null }, null, 2))
           JS
-      - name: Test selection policy
-        run: node --test scripts/branch-pilot.test.mjs
+      - &controller
+        name: Checkout trusted controller
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - &candidate
+        name: Checkout candidate
+        id: candidate
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - &isolation
+        name: Install process and filesystem isolation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+      - name: Test selection and isolation policy
+        run: node scripts/branch-pilot-isolation.mjs run node --test scripts/branch-pilot.test.mjs scripts/branch-pilot-isolation.test.mjs
       - name: Select advisory scopes
-        id: scope
+        run: |
+          node scripts/branch-pilot-isolation.mjs run bash -e -c '
+            export PILOT_BASE=$(git merge-base origin/main HEAD)
+            git diff --no-renames --name-only -z "$PILOT_BASE" HEAD > pilot-files.bin
+            node scripts/branch-pilot.mjs --classify --output=pilot-scope.json < pilot-files.bin
+          '
+      - &record
+        name: Record and stage advisory outcome
+        if: always()
+        env:
+          PILOT_CHECKOUT_HEAD: ${{ steps.candidate.outputs.commit }}
+          PILOT_RESULT: ${{ steps.tests.outcome }}
         shell: bash
         run: |
-          base=$(git merge-base origin/main HEAD)
-          echo "PILOT_BASE=$base" >> "$GITHUB_ENV"
-          git diff --no-renames --name-only -z "$base" HEAD > pilot-files.bin
-          PILOT_BASE="$base" node scripts/branch-pilot.mjs --classify --output=pilot-scope.json < pilot-files.bin >> "$GITHUB_OUTPUT"
-      - name: Record selection outcome
+          if test -f scripts/branch-pilot-isolation.mjs && test -d candidate/.git; then
+            if node scripts/branch-pilot-isolation.mjs run node /pilot-record.mjs "$PILOT_SCOPE"; then
+              node scripts/branch-pilot-isolation.mjs collect --records
+            else
+              node scripts/branch-pilot-isolation.mjs collect
+            fi
+          fi
+          if test -f "$RUNNER_TEMP/pilot-artifacts/pilot-summary.md"; then
+            cat "$RUNNER_TEMP/pilot-artifacts/pilot-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Export classified scopes
+        id: scope
         if: always()
-        run: node scripts/branch-pilot-record.mjs selection
+        run: |
+          node - <<'JS' >> "$GITHUB_OUTPUT"
+          const fs = require('node:fs')
+          const file = `${process.env.RUNNER_TEMP}/pilot-artifacts/pilot-scope.json`
+          if (fs.existsSync(file)) {
+            const scope = JSON.parse(fs.readFileSync(file, 'utf8'))
+            if (scope.status === 'complete' && scope.head === process.env.PILOT_EXPECTED_HEAD) {
+              console.log(`omemo=${scope.omemo === true}\nbrowser=${scope.browser === true}`)
+            }
+          }
+          JS
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: pilot-inputs
-          path: |
-            pilot-files.bin
-            pilot-upstream.json
-            pilot-scope.json
-            pilot-selection-result.json
+          path: ${{ runner.temp }}/pilot-artifacts/
           retention-days: 7
 
   omemo:
@@ -76,40 +127,29 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: true
+    env:
+      PILOT_SCOPE: omemo
     steps:
-      - name: Record start
-        run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: npm
+      - *start
+      - *controller
+      - *candidate
+      - *node
+      - *isolation
       - uses: actions/download-artifact@v8
         with:
           name: pilot-inputs
-      - run: npm ci
+          path: candidate
+      - run: node scripts/branch-pilot-isolation.mjs run npm ci
       - name: Existing OMEMO workspace suite
         id: tests
         continue-on-error: true
-        run: npm run test:run --workspace=@fluux/omemo -- --reporter=json --outputFile="$GITHUB_WORKSPACE/pilot-tests.json"
-      - name: Record advisory outcome
-        if: always()
-        env:
-          PILOT_RESULT: ${{ steps.tests.outcome }}
-        run: |
-          node scripts/branch-pilot-record.mjs omemo
+        run: node scripts/branch-pilot-isolation.mjs run npm run test:run --workspace=@fluux/omemo -- --reporter=json --outputFile=/work/pilot-tests.json
+      - *record
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: pilot-omemo
-          path: |
-            pilot-result.json
-            pilot-upstream.json
-            pilot-scope.json
-            pilot-tests.json
+          path: ${{ runner.temp }}/pilot-artifacts/
           retention-days: 7
 
   browser:
@@ -119,78 +159,77 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     continue-on-error: true
+    env:
+      PILOT_SCOPE: ${{ matrix.engine }}
+      PILOT_BROWSER_SEED: ${{ runner.temp }}/pilot-browser-seed
     strategy:
       fail-fast: false
       matrix:
         engine: [chromium, webkit]
     steps:
-      - name: Record start
-        run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
+      - *start
+      - *controller
+      - *candidate
+      - *node
+      - *isolation
+      - name: Compute trusted browser cache prefix
+        id: browser-cache-key
+        run: echo "prefix=$RUNNER_OS-$ImageOS-playwright-" >> "$GITHUB_OUTPUT"
+      - name: Restore trusted browser seed before candidate execution
+        uses: actions/cache/restore@v6
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '26'
-          cache: npm
+          path: ${{ runner.temp }}/pilot-browser-seed
+          key: ${{ steps.browser-cache-key.outputs.prefix }}${{ hashFiles('candidate/package-lock.json') }}
+          restore-keys: |
+            ${{ steps.browser-cache-key.outputs.prefix }}
+      - name: Install trusted browser system dependencies
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")
+          npx --yes --package="playwright@$version" playwright install-deps ${{ matrix.engine }}
       - uses: actions/download-artifact@v8
         with:
           name: pilot-inputs
-      - run: npm ci
+          path: candidate
+      - run: node scripts/branch-pilot-isolation.mjs run npm ci
       - name: Discover configured projects once
-        run: node scripts/branch-pilot.mjs --discover --output=pilot-discovery.json
+        run: node scripts/branch-pilot-isolation.mjs run node scripts/branch-pilot.mjs --discover --output=pilot-discovery.json
       - name: Test actual project ownership
         env:
-          PILOT_DISCOVERY: ${{ github.workspace }}/pilot-discovery.json
-        run: node --test scripts/branch-pilot.integration.test.mjs scripts/branch-pilot-record.test.mjs
+          PILOT_DISCOVERY: /work/pilot-discovery.json
+        run: node scripts/branch-pilot-isolation.mjs run node --test scripts/branch-pilot.integration.test.mjs scripts/branch-pilot-record.test.mjs
       - name: Resolve owning projects
         id: selection
         env:
-          PILOT_DISCOVERY: ${{ github.workspace }}/pilot-discovery.json
+          PILOT_DISCOVERY: /work/pilot-discovery.json
         run: |
-          export PILOT_BASE=$(node -e 'console.log(JSON.parse(require("fs").readFileSync("pilot-scope.json")).mergeBase)')
-          node scripts/branch-pilot.mjs --engine=${{ matrix.engine }} --output=pilot-selection.json < pilot-files.bin
-          node -e 'const s = JSON.parse(require("fs").readFileSync("pilot-selection.json")); console.log(`selected=${s.projects.length > 0}`)' >> "$GITHUB_OUTPUT"
-      - name: Compute browser cache prefix
-        id: browser-cache-key
-        run: echo "prefix=$RUNNER_OS-$ImageOS-playwright-" >> "$GITHUB_OUTPUT"
-      - name: Restore browser cache
+          node scripts/branch-pilot-isolation.mjs run bash -e -c '
+            export PILOT_BASE=$(node -e '\''console.log(JSON.parse(require("fs").readFileSync("pilot-scope.json")).mergeBase)'\'')
+            node scripts/branch-pilot.mjs --engine=${{ matrix.engine }} --output=pilot-selection.json < pilot-files.bin
+          '
+          node - <<'JS' >> "$GITHUB_OUTPUT"
+          const fs = require('node:fs')
+          const file = 'candidate/pilot-selection.json'
+          if (!fs.lstatSync(file).isFile()) throw new Error('Missing regular selection record')
+          const plan = JSON.parse(fs.readFileSync(file, 'utf8'))
+          console.log(`selected=${plan.head === process.env.PILOT_EXPECTED_HEAD && plan.status === 'complete' && plan.projects.length > 0}`)
+          JS
+      - name: Install selected engine in private candidate storage
         if: steps.selection.outputs.selected == 'true'
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ steps.browser-cache-key.outputs.prefix }}${{ hashFiles('package-lock.json') }}
-          restore-keys: |
-            ${{ steps.browser-cache-key.outputs.prefix }}
-      - name: Install selected engine
-        if: steps.selection.outputs.selected == 'true'
-        run: npx playwright install --with-deps ${{ matrix.engine }}
+        run: |
+          node scripts/branch-pilot-isolation.mjs run bash -e -c '
+            mkdir -p .pilot-browsers
+            if test -d /browser-seed; then cp -a /browser-seed/. .pilot-browsers/; fi
+            npx playwright install ${{ matrix.engine }}
+          '
       - name: Run owning browser projects without retries
         if: steps.selection.outputs.selected == 'true'
         id: tests
         continue-on-error: true
-        run: node scripts/branch-pilot.mjs --run --plan=pilot-selection.json
-      - name: Record advisory outcome
-        if: always()
-        env:
-          PILOT_RESULT: ${{ steps.tests.outcome }}
-        run: node scripts/branch-pilot-record.mjs ${{ matrix.engine }}
+        run: node scripts/branch-pilot-isolation.mjs run node scripts/branch-pilot.mjs --run --plan=pilot-selection.json
+      - *record
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: pilot-${{ matrix.engine }}
-          path: |
-            pilot-result.json
-            pilot-selection.json
-            pilot-discovery.json
-            pilot-upstream.json
-            pilot-scope.json
-            pilot-tests.json
-            pilot-tests.json.completion.json
-            pilot-modal-keyboard-tests.json
-            pilot-modal-keyboard-tests.json.completion.json
-            e2e/playwright-report/
-            e2e/playwright-modal-keyboard-report/
+          path: ${{ runner.temp }}/pilot-artifacts/
           retention-days: 7

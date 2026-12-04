@@ -1,7 +1,8 @@
 name: Branch check
 
-# The light check for a task branch: build, typecheck, lint and unit tests,
-# plus Rust when native inputs changed. The full browser suites run on the
+# The light check for a task branch always runs TLS trust policy and scope
+# detection, plus build, typecheck, lint and unit tests for JavaScript inputs
+# and Rust for native inputs. The full browser suites run on the
 # batch pull request (ci.yml and platform-native.yml); selected advisory
 # browser coverage is defined separately in branch-pilot.yml.
 #
