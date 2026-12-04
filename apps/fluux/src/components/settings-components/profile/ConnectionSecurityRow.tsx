@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight } from 'lucide-react'
 import { useConnection, type TlsAlgorithm } from '@fluux/sdk'
@@ -9,6 +9,10 @@ export function ConnectionSecurityRow() {
   const { t } = useTranslation()
   const { status, isConnected, connectionMethod, connectionSecurity } = useConnection()
   const [detailsOpen, setDetailsOpen] = useState(false)
+  const openerRef = useRef<HTMLButtonElement | null>(null)
+  const restoreOpener = useCallback(() => {
+    if (openerRef.current?.isConnected) openerRef.current.focus({ preventScroll: true })
+  }, [])
   const live = isConnected && connectionSecurity?.status !== 'disconnected' ? connectionSecurity : null
   const state = isConnected ? connectionSecurity?.status ?? 'unavailable'
     : status === 'connecting' || status === 'reconnecting' ? 'checking' : 'disconnected'
@@ -27,14 +31,18 @@ export function ConnectionSecurityRow() {
 
   return (
     <>
-      <SettingsRow label={t('profile.connection')} description={label} onClick={() => setDetailsOpen(true)}>
+      <SettingsRow label={t('profile.connection')} description={label} onClick={event => {
+        // WebKit pointer activation need not focus the button; activeElement may be a different control.
+        openerRef.current = event.currentTarget
+        setDetailsOpen(true)
+      }}>
         <div className="flex items-center gap-2 text-sm text-fluux-muted">
           {connectionMethod && <span>{t(`profile.connectionMethod_${connectionMethod}`)}</span>}
           <ChevronRight className="size-4 rtl-mirror" aria-hidden />
         </div>
       </SettingsRow>
       {detailsOpen && (
-        <ModalShell title={t('profile.tls.details')} dialogLabel={t('profile.tls.details')} onClose={() => setDetailsOpen(false)} width="max-w-lg" panelClassName="max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden" initialFocus="panel">
+        <ModalShell title={t('profile.tls.details')} dialogLabel={t('profile.tls.details')} onClose={() => setDetailsOpen(false)} width="max-w-lg" panelClassName="max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden" initialFocus="panel" restoreFocus={restoreOpener}>
           <div role="region" aria-label={t('profile.tls.details')} tabIndex={0} className="min-h-0 px-4 py-4 space-y-4 overflow-y-auto">
             <p className="text-sm font-medium text-fluux-text" role="status">{label}</p>
             <dl className="space-y-3 text-sm">

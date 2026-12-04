@@ -68,6 +68,26 @@ for (const [width, height] of [[1280, 800], [390, 800], [800, 320]]) {
   })
 }
 
+// Review requires pointer opening to restore the actual row in WebKit, where clicking need not focus buttons.
+test('pointer-opened Connection details restore the row after Escape and Close', async ({ page }) => {
+  await boot(page)
+  await nativeReading(page)
+  const row = page.getByRole('button', { name: /Connection Level 3/ })
+  const dialog = page.getByRole('dialog', { name: 'Connection security' })
+  for (const dismissal of ['Escape', 'Close']) {
+    await page.getByRole('button', { name: 'Profile', exact: true }).focus()
+    // Preserve pre-click focus to cover WebKit's non-focusing button behavior on every runner.
+    await row.evaluate(element => element.addEventListener('mousedown', event => event.preventDefault(), { once: true }))
+    await row.getByText('TCP/TLS', { exact: true }).click()
+    await expect(dialog).toBeVisible()
+    if (dismissal === 'Escape') await page.keyboard.press('Escape')
+    else await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await capture(page, `pointer-closed-${dismissal}`)
+    await expect(row).toBeFocused()
+  }
+})
+
 test('an open Connection detail follows checking and disconnect rather than keeping its previous level', async ({ page }) => {
   await boot(page)
   await nativeReading(page)

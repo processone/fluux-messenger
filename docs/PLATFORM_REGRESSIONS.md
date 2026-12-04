@@ -165,11 +165,19 @@ unknown algorithms rather than an inferred level; plaintext and
 identity-verification bypass remain distinct.
 
 For direct TLS and STARTTLS, use a disposable endpoint whose address differs from
-the XMPP certificate identity. With verification enabled, a certificate trusted
-only in the isolated app profile and valid for that XMPP identity must succeed;
-a wrong-identity certificate and an untrusted certificate must fail before XMPP
-authentication, without a ranked report. Test the debug bypass separately: it
-must report unverified identity, not turn a rejection control into a pass.
+the XMPP certificate identity. With verification enabled, a certificate valid for
+that XMPP identity and trusted by the platform's actual native verifier must
+succeed. Where that verifier supports isolated disposable trust, supply the
+fixture root through that mechanism; an app profile alone does not establish
+native trust. Android instead uses bundled Mozilla roots, not private roots
+installed on the device: its successful fixture needs a chain trusted by those
+bundled roots, or the successful native-verifier case remains untested. Do not
+change the verifier or bypass verification to count that case as passing.
+
+On each qualified platform, a wrong-identity certificate and an untrusted
+certificate must fail before XMPP authentication, without a ranked report. Test
+the desktop-only debug bypass separately: it must report unverified identity,
+not turn a rejection control into a pass. It is not a mobile qualification step.
 
 For browser WSS, require a successful disposable trusted connection and actual
 browser rejection of wrong-name and untrusted certificates. Keep browser
