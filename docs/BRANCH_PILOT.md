@@ -5,17 +5,33 @@ The pilot must add early information, not a merge requirement. `branch-check.yml
 sent back from a batch still needs both full workflows at its repaired version.
 Do not make pilot checks required without a separate decision.
 
-Activation is held until the delivery integration proves that pending, failed
-and incomplete pilot work cannot hold merge readiness or batch admission. Tolerant
-GitHub conclusions alone do not establish that: a pending workflow still appears
-in the task version's checks.
+The pilot uses GitHub's `workflow_run` event when the existing `Branch check`
+workflow enters `in_progress` on an `inf/**` branch. GitHub associates this
+workflow's checks with the default branch, not the tested candidate. Every pilot
+job explicitly checks out the triggering light run's exact `head_sha`. Pending,
+failed, cancelled and incomplete pilot work therefore does not add a candidate
+check or become a light or batch requirement. `continue-on-error` alone would
+not provide that isolation for a push-triggered workflow.
+
+GitHub activates a `workflow_run` workflow only after its file reaches the default
+branch. The introducing branch will not run this pilot; verify activation on the
+first eligible light run after merge. Find detached results on the Actions page
+by the candidate version and upstream light run/attempt in the pilot's run name,
+not by the pilot workflow's default-branch version. No delivery-host change or
+check-filtering exemption is required.
+
+Only same-project push runs pass the job guard. Keep `contents: read`, disabled
+persisted checkout credentials and the same-project guard: `workflow_run` can
+otherwise acquire privileges that untrusted source must not receive. No secrets,
+write permissions, comments or deployments are needed.
 
 ## Selection
 
-`branch-pilot.yml` runs alongside the light workflow on `inf/**` pushes only.
-It compares the branch to its merge base with current main, retaining both sides
-of renames. Fetch, diff and discovery failures are visible incomplete coverage,
-not an empty passing selection.
+`branch-pilot.yml` starts alongside eligible light runs, including their reruns,
+without adding work to the light workflow itself. It compares the exact triggering
+candidate to its merge base with main as fetched by the full-history checkout,
+retaining both sides of renames. Fetch, diff and discovery failures are visible
+incomplete coverage, not an empty passing selection.
 
 - OMEMO: the existing complete `@fluux/omemo` workspace suite runs for library,
   plugin or SDK inputs, root dependency/lockfile/patch and TypeScript build inputs.
@@ -101,12 +117,16 @@ setup or execution begins, a rerun clears reports and completion records for eve
 selected group, including groups that a setup or earlier spawn failure leaves
 unstarted.
 Setup failures, cancellations, timeouts and missing artifacts never count as passes.
-The separate jobs neither weaken nor depend on the light check; the delivery
-integration requirement above must also hold before activation.
+The separate jobs start from the light run's event, not its success, and neither
+extend nor weaken its required jobs. Both full batch workflows stay unchanged.
 
-The pilot result records the exact tested version and comparison merge-base,
-run/attempt, selected projects, test counts and job start/finish. Classification
-retains its comparison base before testing, so a moving main cannot change what
+Each artifact includes `pilot-upstream.json` with the triggering light run's id,
+attempt, candidate version, branch, event, start time and link. The pilot result
+records the actual checked-out candidate version and comparison merge-base,
+pilot run/attempt, selected projects, test counts and job start/finish. Match the
+candidate and light attempt using the upstream record, never the pilot workflow's
+own default-branch `head_sha`. Classification retains its comparison base before
+testing, so a moving main cannot change what
 was compared. GitHub's job timestamps are authoritative for queue and complete
 job durations, including upload time; a timed-out job may have no result artifact.
 Do not infer success from the workflow's tolerant overall conclusion.
@@ -128,8 +148,11 @@ Mixed-scope branches use whichever blocking light job finishes last.
 
 Compute added feedback wait as `max(0, last pilot completion - light completion)`.
 This measures when all advisory results become available, not actual merge delay.
-Record observed merge-card readiness and batch admission separately: the host
-integration must make pending, failed and incomplete pilot work add no gate delay.
+Record observed merge readiness and batch admission separately: the detached
+pilot must add no candidate check and no gate delay, even while pending, failed
+or incomplete. On first activation, verify the upstream/candidate identities and
+that the pilot's workflow checks belong to the default branch; pause the pilot
+if it attaches to a candidate instead.
 Keep the three-minute p95 budget on feedback wait visible when recommending any
 future blocking transition; do not claim an unmeasured merge saving.
 Exclude superseded/cancelled versions from completed latency statistics but list

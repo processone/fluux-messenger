@@ -1,18 +1,24 @@
 name: Branch pilot (advisory)
+run-name: Advisory pilot for ${{ github.event.workflow_run.head_sha }} (light run ${{ github.event.workflow_run.id }}, attempt ${{ github.event.workflow_run.run_attempt }})
 
+# workflow_run checks belong to the default branch, not the tested candidate.
+# Starting with the light run preserves parallel feedback without gating it.
 on:
-  push:
+  workflow_run:
+    workflows: ['Branch check']
+    types: [in_progress]
     branches: ['inf/**']
 
 permissions:
   contents: read
 
 concurrency:
-  group: branch-pilot-${{ github.ref }}
+  group: branch-pilot-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: true
 
 jobs:
   changes:
+    if: github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
     name: Pilot selection (advisory)
     runs-on: ubuntu-latest
     timeout-minutes: 3
@@ -25,17 +31,26 @@ jobs:
         run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
+      - name: Retain upstream light identity
+        run: |
+          node - <<'JS'
+          const fs = require('node:fs')
+          const { workflow_run: run } = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'))
+          const { id, run_attempt, head_sha, head_branch, event, created_at, run_started_at, html_url } = run
+          fs.writeFileSync('pilot-upstream.json', JSON.stringify({ id, run_attempt, head_sha, head_branch, event, created_at, run_started_at, html_url }, null, 2))
+          JS
       - name: Test selection policy
         run: node --test scripts/branch-pilot.test.mjs
       - name: Select advisory scopes
         id: scope
         shell: bash
         run: |
-          git fetch --no-tags origin main:refs/remotes/origin/main
           base=$(git merge-base origin/main HEAD)
           echo "PILOT_BASE=$base" >> "$GITHUB_ENV"
           git diff --no-renames --name-only -z "$base" HEAD > pilot-files.bin
@@ -49,6 +64,7 @@ jobs:
           name: pilot-inputs
           path: |
             pilot-files.bin
+            pilot-upstream.json
             pilot-scope.json
             pilot-selection-result.json
           retention-days: 7
@@ -64,6 +80,9 @@ jobs:
       - name: Record start
         run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
@@ -88,6 +107,7 @@ jobs:
           name: pilot-omemo
           path: |
             pilot-result.json
+            pilot-upstream.json
             pilot-scope.json
             pilot-tests.json
           retention-days: 7
@@ -108,7 +128,9 @@ jobs:
         run: echo "PILOT_STARTED=$(date -u +%FT%TZ)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
@@ -163,6 +185,7 @@ jobs:
             pilot-result.json
             pilot-selection.json
             pilot-discovery.json
+            pilot-upstream.json
             pilot-scope.json
             pilot-tests.json
             pilot-tests.json.completion.json
