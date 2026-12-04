@@ -68,8 +68,14 @@ Downstream jobs allocate fresh runner-owned input directories before artifact
 download; extraction never targets a candidate checkout. Only regular
 `pilot-files.bin` and `pilot-scope.json` inputs enter the sandbox as read-only files
 under `/pilot-inputs`. The selector and recorder read that immutable scope through
-`PILOT_SCOPE_FILE`, not a candidate-owned substitute. Downstream publication also
-uses those protected upstream bytes, not candidate replacements. Publication rejects
+`PILOT_SCOPE_FILE`, not a candidate-owned substitute. Both hosted downstream job
+families set `PILOT_REQUIRE_INPUTS=true` for execution and publication; a missing
+environment handoff fails closed instead of using local candidate files. Local
+recorder calls without protected inputs retain their separate fallback. Browser plans must match
+the protected comparison base before any coverage receives credit. Downstream
+receipts take their base and file list from those upstream inputs. Downstream
+publication also uses those protected upstream bytes, not candidate replacements.
+Publication rejects
 dynamic path components outside ASCII letters, digits, dot, underscore and hyphen,
 components longer than 128 bytes and relative paths longer than 1024 bytes. Host projections
 accept only regular JSON files up to one MiB. The collector and both host projections

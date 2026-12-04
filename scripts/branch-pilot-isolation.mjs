@@ -101,7 +101,13 @@ function regularInputs(directory) {
   })
 }
 
+function inputDirectory(env) {
+  if (env.PILOT_REQUIRE_INPUTS === 'true' && !env.PILOT_INPUTS) throw new Error('Hosted downstream execution requires staged inputs')
+  return env.PILOT_INPUTS
+}
+
 export async function runCandidate(command, source, env = process.env) {
+  const inputs = inputDirectory(env)
   const root = path.resolve(source)
   if (lstatSync(root).isSymbolicLink() || !existsSync(path.join(root, '.git')) || !lstatSync(path.join(root, '.git')).isDirectory()) throw new Error('Candidate needs a normal checkout with its own Git directory')
   const nodeRoot = path.resolve(path.dirname(realpathSync(process.execPath)), '..')
@@ -114,8 +120,8 @@ export async function runCandidate(command, source, env = process.env) {
   }
   if (env.PILOT_BROWSER_SEED && existsSync(env.PILOT_BROWSER_SEED)) args.push('--ro-bind', realpathSync(env.PILOT_BROWSER_SEED), '/browser-seed')
   args.push('--bind', root, '/work', '--ro-bind', path.join(root, '.git'), '/work/.git')
-  if (env.PILOT_INPUTS) {
-    for (const { name, file } of regularInputs(env.PILOT_INPUTS)) args.push('--ro-bind', file, `/pilot-inputs/${name}`)
+  if (inputs) {
+    for (const { name, file } of regularInputs(inputs)) args.push('--ro-bind', file, `/pilot-inputs/${name}`)
     args.push('--setenv', 'PILOT_SCOPE_FILE', '/pilot-inputs/pilot-scope.json')
   }
   args.push('--ro-bind', fileURLToPath(new URL('./branch-pilot-record.mjs', import.meta.url)), '/pilot-record.mjs')
@@ -177,7 +183,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
       const directory = await mkdtemp(path.join(process.env.RUNNER_TEMP, 'pilot-inputs-'))
       appendFileSync(process.env.GITHUB_ENV, `PILOT_INPUTS=${directory}\n`)
       console.log(`path=${directory}`)
-    } else if (mode === 'collect') collectReports(path.join(process.env.GITHUB_WORKSPACE, 'candidate'), path.join(process.env.RUNNER_TEMP, 'pilot-artifacts'), args.includes('--records'), process.env.PILOT_INPUTS)
+    } else if (mode === 'collect') collectReports(path.join(process.env.GITHUB_WORKSPACE, 'candidate'), path.join(process.env.RUNNER_TEMP, 'pilot-artifacts'), args.includes('--records'), inputDirectory(process.env))
     else if (mode === 'scopes') {
       const file = path.join(process.env.RUNNER_TEMP, 'pilot-artifacts', 'pilot-scope.json')
       if (existsSync(file)) {

@@ -14,8 +14,8 @@ async function isolated(run) {
   try { await run(dir) } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 
-async function controller(mode, env) {
-  const child = spawn(process.execPath, [fileURLToPath(new URL('./branch-pilot-isolation.mjs', import.meta.url)), mode], { env: { PATH: process.env.PATH, ...env } })
+async function controller(mode, env, command = []) {
+  const child = spawn(process.execPath, [fileURLToPath(new URL('./branch-pilot-isolation.mjs', import.meta.url)), mode, ...command], { env: { PATH: process.env.PATH, ...env } })
   let stdout = '', stderr = ''
   child.stdout.setEncoding('utf8').on('data', chunk => { stdout += chunk })
   child.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk })
@@ -128,10 +128,13 @@ test('both downstream paths allocate private inputs and expose only regular read
   assert.equal(classified.status, 0, classified.stderr)
   const scopeBytes = readFileSync(artifact, 'utf8'), allocated = new Set()
   for (const scope of ['omemo', 'chromium', 'webkit']) {
-    const allocatedInput = await controller('inputs', { GITHUB_WORKSPACE: dir, RUNNER_TEMP: runner, GITHUB_ENV: path.join(dir, 'environment') })
+    const jobEnv = { GITHUB_WORKSPACE: dir, RUNNER_TEMP: runner, GITHUB_ENV: path.join(dir, `environment-${scope}`), PILOT_REQUIRE_INPUTS: 'true' }
+    const allocatedInput = await controller('inputs', jobEnv)
     assert.equal(allocatedInput.status, 0, allocatedInput.stderr)
     assert.ok(allocatedInput.stdout.startsWith('path='))
     const inputs = allocatedInput.stdout.trim().slice('path='.length)
+    const handed = Object.fromEntries(readFileSync(jobEnv.GITHUB_ENV, 'utf8').trim().split('\n').map(line => { const split = line.indexOf('='); return [line.slice(0, split), line.slice(split + 1)] }))
+    const commandEnv = { ...jobEnv, ...handed }
     allocated.add(inputs)
     assert.equal(path.dirname(inputs), runner)
     writeFileSync(path.join(inputs, 'pilot-files.bin'), files.stdout)
@@ -143,18 +146,23 @@ test('both downstream paths allocate private inputs and expose only regular read
       assert.equal(fs.readFileSync('/pilot-inputs/pilot-files.bin', 'utf8'), ${JSON.stringify(files.stdout)})
       assert.equal(fs.existsSync('/pilot-inputs/unneeded.json'), false)
       for (const file of ['pilot-scope.json', 'pilot-files.bin']) assert.throws(() => fs.writeFileSync('/pilot-inputs/' + file, 'changed'), { code: 'EROFS' })
-      if (${JSON.stringify(scope)} !== 'omemo') fs.writeFileSync('pilot-selection.json', JSON.stringify({ status: 'complete', head: ${JSON.stringify(head.stdout.trim())}, projects: [] }))
+      if (${JSON.stringify(scope)} !== 'omemo') fs.writeFileSync('pilot-selection.json', JSON.stringify({ status: 'complete', head: ${JSON.stringify(head.stdout.trim())}, mergeBase: ${JSON.stringify(head.stdout.trim())}, projects: [] }))
       const recorded = require('node:child_process').spawnSync(process.execPath, ['/pilot-record.mjs', ${JSON.stringify(scope)}], { encoding: 'utf8' })
       assert.equal(recorded.status, 0, recorded.stderr)
       assert.equal(JSON.parse(recorded.stdout).mergeBase, ${JSON.stringify(head.stdout.trim())})
     `
-    const result = await runCandidate(['node', '-e', code], source, { PATH: process.env.PATH, PILOT_INPUTS: inputs })
-    assert.equal(result.status, 0)
-    const staged = await controller('collect', { GITHUB_WORKSPACE: dir, RUNNER_TEMP: runner, PILOT_INPUTS: inputs })
+    const result = await controller('run', commandEnv, ['node', '-e', code])
+    assert.equal(result.status, 0, result.stderr)
+    const staged = await controller('collect', commandEnv)
     assert.equal(staged.status, 0, staged.stderr)
     assert.equal(readFileSync(path.join(runner, 'pilot-artifacts/pilot-scope.json'), 'utf8'), scopeBytes)
     assert.equal(readFileSync(path.join(runner, 'pilot-artifacts/pilot-files.bin'), 'utf8'), files.stdout)
     assert.equal(readFileSync(sentinel, 'utf8'), before)
+    for (const mode of ['run', 'collect']) {
+      const missing = await controller(mode, jobEnv, mode === 'run' ? ['node', '-e', ''] : [])
+      assert.equal(missing.status, 1)
+      assert.equal(missing.stdout, '')
+    }
   }
   assert.equal(allocated.size, 3)
   const inputs = [...allocated].at(-1)

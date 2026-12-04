@@ -80,6 +80,44 @@ test('a captured single-engine selection records the other engine and exact comp
   assert.equal(actual.mergeBase, base.stdout.trim())
 }))
 
+// Exact-base evaluation must not credit a writable plan against different protected upstream inputs.
+test('downstream browser coverage requires the protected comparison base and retains its file list', () => isolated(dir => {
+  const base = spawnSync('git', ['merge-base', 'origin/main', 'HEAD'], { encoding: 'utf8' })
+  assert.equal(base.status, 0, base.stderr)
+  const changed = spawnSync('git', ['diff', '--name-only', '-z', base.stdout.trim(), 'HEAD'], { encoding: 'utf8' })
+  assert.equal(changed.status, 0, changed.stderr)
+  const scopeFile = path.join(dir, 'upstream.json')
+  const classified = spawnSync(process.execPath, [selector, '--classify', '--output=' + scopeFile], { input: changed.stdout, encoding: 'utf8', env: { ...process.env, PILOT_BASE: base.stdout.trim() } })
+  assert.equal(classified.status, 0, classified.stderr)
+  const upstream = JSON.parse(readFileSync(scopeFile, 'utf8'))
+  const plan = { status: 'complete', head: upstream.head, mergeBase: upstream.mergeBase, files: [], ...executionPlan(['modal-keyboard-webkit'], projects, 'webkit') }
+  const passed = runReport(dir, 'pilot-modal-keyboard-tests.json', engineFixture(dir, 'webkit'))
+  assert.equal(passed.status, 0, passed.stderr)
+  const env = { ...process.env, PILOT_SCOPE_FILE: scopeFile, PILOT_RESULT: 'success', PILOT_EXPECTED_HEAD: upstream.head, PILOT_CHECKOUT_HEAD: upstream.head, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') }
+  function invoke() {
+    writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify(plan))
+    const result = spawnSync(process.execPath, [recorder, 'webkit'], { cwd: dir, encoding: 'utf8', env })
+    assert.equal(result.status, 0, result.stderr)
+    return JSON.parse(result.stdout)
+  }
+  const matched = invoke()
+  assert.equal(matched.outcome, 'passed')
+  assert.deepEqual(matched.files, upstream.files)
+  assert.equal(matched.mergeBase, base.stdout.trim())
+  plan.mergeBase = upstream.mergeBase === upstream.head ? inventory.source : upstream.head
+  assert.notEqual(plan.mergeBase, upstream.mergeBase)
+  const mismatch = invoke()
+  assert.equal(mismatch.outcome, 'incomplete')
+  assert.ok(mismatch.projectOutcomes.every(project => project.outcome === 'incomplete'))
+  assert.equal(mismatch.mergeBase, upstream.mergeBase)
+  assert.deepEqual(mismatch.files, upstream.files)
+  rmSync(scopeFile)
+  const missing = invoke()
+  assert.equal(missing.outcome, 'incomplete')
+  assert.equal(missing.mergeBase, null)
+  assert.deepEqual(missing.files, [])
+}))
+
 test('listing actual browser tests is not evidence that any test passed', () => isolated(async dir => {
   const selected = ['gpu-termination-webkit']
   writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(selected, projects, 'webkit') }))

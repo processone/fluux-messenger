@@ -82,9 +82,12 @@ export function makeRecord(scope, env = process.env) {
   const expected = env.PILOT_EXPECTED_HEAD
   const checkoutVersion = env.PILOT_CHECKOUT_HEAD || null
   const identityProblems = []
+  const protectedInputs = scope !== 'selection' && Boolean(env.PILOT_SCOPE_FILE)
+  const comparisonMatches = !protectedInputs || (inputs?.status === 'complete' && typeof inputs.mergeBase === 'string' && plan?.mergeBase === inputs.mergeBase)
   const selectionMatches = !expected || [plan, inputs].every(value => !value || value.head === expected)
   if (expected && checkoutVersion !== expected) identityProblems.push('Expected candidate checkout was not verified')
   if (!selectionMatches) identityProblems.push('Selection belongs to a different candidate')
+  if (!comparisonMatches) identityProblems.push('Selection comparison base does not match protected upstream inputs')
   if (identityProblems.length) {
     outcome = 'incomplete'
     for (const project of projectOutcomes) project.outcome = 'incomplete'
@@ -92,14 +95,14 @@ export function makeRecord(scope, env = process.env) {
   return {
     version: expected ?? plan?.head ?? inputs?.head ?? env.GITHUB_SHA ?? null,
     checkoutVersion,
-    mergeBase: selectionMatches ? plan?.mergeBase ?? inputs?.mergeBase ?? env.PILOT_BASE ?? null : null,
+    mergeBase: selectionMatches ? (protectedInputs ? inputs?.mergeBase ?? null : plan?.mergeBase ?? inputs?.mergeBase ?? env.PILOT_BASE ?? null) : null,
     run: env.GITHUB_RUN_ID ?? null,
     attempt: env.GITHUB_RUN_ATTEMPT ?? null,
     scope, outcome, counts, projectOutcomes,
     started: env.PILOT_STARTED ?? null,
     finished: new Date().toISOString(),
     projects,
-    files: plan?.files ?? inputs?.files ?? [],
+    files: protectedInputs ? inputs?.files ?? [] : plan?.files ?? inputs?.files ?? [],
     problems: [...identityProblems, selection.error, plan?.error, ...reports.map(report => report.error), ...completions.map(completion => completion.error)].filter(Boolean),
   }
 }
