@@ -251,8 +251,8 @@ test.describe('slow-moment sampler overhead', () => {
     const path = testInfo.outputPath('slow-moment-overhead.json')
     await writeFile(path, JSON.stringify(summary, null, 2))
     await testInfo.attach('slow-moment-overhead', { path, contentType: 'application/json' })
+    for (const [key, gap] of Object.entries(frameGaps)) expect.soft(gap.withinNoise, `${key} ${JSON.stringify(gap)}`).toBe(true)
     // Ceiling, not a target: a millisecond of added scripting would cost frames on slow machines.
     expect(paired.wheelScriptMsPerFrame).toBeLessThan(1)
-    for (const [key, gap] of Object.entries(frameGaps)) expect.soft(gap.withinNoise, `${key} ${JSON.stringify(gap)}`).toBe(true)
   })
 })

@@ -1240,9 +1240,8 @@ fn daily_log_name(day: u64) -> String {
 /// latest-dated ones before it. The date in the name orders them: creation times are coarse,
 /// absent on some file systems, and changed by copying.
 ///
-/// A log dated after `active` is never removed. Ordinary and development builds share the default
-/// folder, so another process may still hold the previous day's file open: were files left ahead
-/// by a clock change counted, they would push that file out and Linux would unlink it.
+/// A log dated after `active` is never removed: files left ahead by a clock change are not
+/// ordered against today's by anything that can be trusted.
 fn prune_daily_logs(log_dir: &std::path::Path, active: &str) {
     let Ok(entries) = std::fs::read_dir(log_dir) else {
         return;
@@ -1267,11 +1266,66 @@ fn utc_day() -> u64 {
         .map_or(0, |since| since.as_secs() / 86_400)
 }
 
+/// Every pruning writer holds this file shared for as long as it lives.
+const LOG_WRITERS_LOCK: &str = ".writers.lock";
+/// Held while a writer gives up its share to ask whether it is alone, so that two writers asking
+/// at once cannot each find the other's share gone.
+const LOG_PRUNE_LOCK: &str = ".prune.lock";
+
+/// This writer's registration in a folder it may prune. Ordinary and development builds share the
+/// default folder, and which older file another one holds open cannot be known: it may be any
+/// date once a clock has been changed. So logs are removed only by a writer that is alone there,
+/// since Linux would unlink an open file and its owner would go on writing into nothing.
+struct Pruner {
+    log_dir: std::path::PathBuf,
+    writers: std::fs::File,
+}
+
+impl Pruner {
+    /// `None`, and so no pruning, where the folder cannot take locks.
+    fn register(log_dir: &std::path::Path) -> Option<Self> {
+        std::fs::create_dir_all(log_dir).ok()?;
+        let writers = open_lock_file(&log_dir.join(LOG_WRITERS_LOCK))?;
+        writers.lock_shared().ok()?;
+        Some(Self {
+            log_dir: log_dir.to_path_buf(),
+            writers,
+        })
+    }
+
+    /// Prune around `active` if no other writer is registered. False leaves it for a later day.
+    fn prune_if_alone(&self, active: &str) -> bool {
+        let Some(gate) = open_lock_file(&self.log_dir.join(LOG_PRUNE_LOCK)) else {
+            return false;
+        };
+        if gate.lock().is_err() || self.writers.unlock().is_err() {
+            return false;
+        }
+        let alone = self.writers.try_lock().is_ok();
+        if alone {
+            prune_daily_logs(&self.log_dir, active);
+            let _ = self.writers.unlock();
+        }
+        let _ = self.writers.lock_shared();
+        alone
+    }
+}
+
+fn open_lock_file(path: &std::path::Path) -> Option<std::fs::File> {
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .ok()
+}
+
 /// The daily appender, pruning once a line has reached a new day's file.
 struct LogWriter {
     appender: tracing_appender::rolling::RollingFileAppender,
     /// The folder to prune, or `None` to delete nothing.
-    prune: Option<std::path::PathBuf>,
+    prune: Option<Pruner>,
     pruned_on: u64,
 }
 
@@ -1285,15 +1339,16 @@ impl LogWriter {
             .prune
             .as_ref()
             .filter(|_| today != self.pruned_on)
-            .map(|log_dir| {
-                let path = log_dir.join(daily_log_name(today));
+            .map(|pruner| {
+                let path = pruner.log_dir.join(daily_log_name(today));
                 let size = std::fs::metadata(&path).map_or(0, |file| file.len());
-                (log_dir.clone(), path, size)
+                (pruner, path, size)
             });
         let written = std::io::Write::write(&mut self.appender, buf)?;
-        if let Some((log_dir, path, size)) = due {
+        if let Some((pruner, path, size)) = due {
             if std::fs::metadata(path).is_ok_and(|file| file.len() > size) {
-                prune_daily_logs(&log_dir, &daily_log_name(today));
+                // Asked once a day, whether or not another writer made this one defer.
+                pruner.prune_if_alone(&daily_log_name(today));
                 self.pruned_on = today;
             }
         }
@@ -1317,6 +1372,8 @@ fn build_log_writer(
     log_dir: &std::path::Path,
     prune: bool,
 ) -> Result<LogWriter, tracing_appender::rolling::InitError> {
+    // Registered before the appender opens a file, so no other writer can remove it meanwhile.
+    let prune = prune.then(|| Pruner::register(log_dir)).flatten();
     let appender = tracing_appender::rolling::Builder::new()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
         .filename_prefix("fluux")
@@ -1324,7 +1381,7 @@ fn build_log_writer(
         .build(log_dir)?;
     Ok(LogWriter {
         appender,
-        prune: prune.then(|| log_dir.to_path_buf()),
+        prune,
         // No day yet, so the first write prunes.
         pruned_on: u64::MAX,
     })
@@ -3051,27 +3108,23 @@ mod tests {
         assert_eq!(daily_log_name(20_454), "fluux.2026-01-01.log");
     }
 
-    // Two builds share the folder, and one has not rotated yet when the other starts a new day.
     #[test]
-    fn logs_dated_after_today_do_not_push_out_the_file_another_writer_holds() {
+    fn logs_dated_after_today_are_neither_removed_nor_counted() {
         use std::io::Write;
         let dir = log_folder("future");
         for day in 1..=20 {
             std::fs::write(dir.join(format!("fluux.2999-01-{day:02}.log")), "ahead").unwrap();
         }
         let today = daily_log_name(utc_day());
-        let yesterday = daily_log_name(utc_day() - 1);
-        let mut other = std::fs::File::create(dir.join(&yesterday)).unwrap();
-        other.write_all(b"still open\n").unwrap();
 
         let mut writer = build_log_writer(&dir, true).unwrap();
         writer.write_all(b"started\n").unwrap();
 
         let kept = dated_logs(&dir);
-        assert!(kept.contains(&yesterday), "{yesterday} is open elsewhere: {kept:?}");
         assert!(kept.contains(&today), "{today} is being written: {kept:?}");
         // Today and the 13 latest before it, plus the 20 dated ahead.
         assert_eq!(kept.len(), 34, "kept: {kept:?}");
+        assert_eq!(kept[0], "fluux.2026-01-08.log");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3111,6 +3164,31 @@ mod tests {
         for kept in ["fluux.support.log", "fluux.2025-12-01.copy.log", "notes.txt", "fluux.2025-01-01.log"] {
             assert!(dir.join(kept).exists(), "{kept} is not a daily log");
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Intent: the retention filter never unlinks a log another build still holds open.
+    #[test]
+    fn nothing_is_removed_while_another_writer_shares_the_folder() {
+        use std::io::Write;
+        let dir = log_folder("shared");
+        let mut other = build_log_writer(&dir, true).unwrap();
+        // Older than anything the 14 would keep, as after a jump of the clock.
+        let mut held = std::fs::OpenOptions::new()
+            .append(true)
+            .open(dir.join("fluux.2026-01-01.log"))
+            .unwrap();
+        let mut writer = build_log_writer(&dir, true).unwrap();
+
+        writer.write_all(b"started\n").unwrap();
+        held.write_all(b"still read\n").unwrap();
+        assert_eq!(dated_logs(&dir).len(), 21);
+        assert!(dir.join("fluux.2026-01-01.log").exists());
+
+        // Alone again, the next day prunes, and either writer may be the one left.
+        drop((writer, held));
+        other.write_all(b"alone\n").unwrap();
+        assert_eq!(dated_logs(&dir).len(), 14);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
