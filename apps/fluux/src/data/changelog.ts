@@ -19,7 +19,7 @@ export const changelog: ChangelogEntry[] = [
     sections: [{
       type: 'added',
       items: [
-        'Profile settings now show the live connection security level and measured TLS details where available. Browser-managed connections keep an unknown level instead of guessing; sign-in and encryption negotiation are unchanged',
+        'Profile settings now show the live connection security level and measured TLS details where available. Over a WebSocket, a secure connection shows an unknown level instead of a guess and a plain one shows Not encrypted; sign-in and encryption negotiation are unchanged',
       ],
     }, {
       type: 'changed',
