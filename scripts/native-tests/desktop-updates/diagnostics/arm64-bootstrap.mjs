@@ -162,8 +162,8 @@ export function interpret(phases) {
   if([first,control,after].some(item=>item.category==='inconsistent'))return 'inconclusive'
   if(control.category!=='passed')return control.category==='launch-failed'?'inconclusive':'control-failed'
   // A comparison holds only when the owned driver resolved and the production identifier did not.
-  // The first original may have failed before its lookup; one that resolved breaks the comparison.
-  if(control.resolvable!==true||first.resolvable===true||after.resolvable!==false)return 'inconclusive'
+  // A missing first reading cannot establish an identifier or order comparison.
+  if(control.resolvable!==true||first.resolvable!==false||after.resolvable!==false)return 'inconclusive'
   if(first.category==='passed'&&after.category==='passed')return 'not-reproduced'
   if(LOCATED_FAILURES.includes(first.category)&&after.category==='passed')return 'order-dependent'
   if(LOCATED_FAILURES.includes(first.category)&&first.category===after.category)return 'original-specific'
@@ -201,7 +201,7 @@ export function ownedPids(listing,folder,self=process.pid) {
     return match?[{pid:Number(match[1]),path:match[2]}]:[]
   })
   if(!rows.some(row=>row.pid===self&&row.path.startsWith('/')))throw new Error('Unverified process listing')
-  return rows.filter(row=>row.path.startsWith(folder+sep)).map(row=>row.pid)
+  return rows.filter(row=>row.path.startsWith(folder+'/')).map(row=>row.pid)
 }
 
 const exitCodeOf=result=>Number.isSafeInteger(result?.exitCode)?result.exitCode:null
@@ -233,7 +233,7 @@ export async function runArm64Bootstrap(ctx) {
   const {createDriverBridge}=await import(pathToFileURL(join(original,'driver-bridge.mjs')).href)
   const source=join(root,'arm64-bootstrap-source'),derived=join(root,'arm64-bootstrap-derived'),products=join(derived,'Build','Products')
   const created=[]
-  const summary={probe:'arm64-bootstrap',prepare:{outcome:'ok'},phases:[],interpretation:'prepare-failed',cleanup:'failed',ownedProcesses:0,limitations:[...LIMITATIONS]}
+  const summary={probe:'arm64-bootstrap',prepare:{outcome:'ok'},phases:[],interpretation:'prepare-failed',cleanup:'failed',privateCleanup:'held-live-child',ownedProcesses:0,limitations:[...LIMITATIONS]}
 
   const invoke=async(program,args,options)=>{
     const result=await run(program,args,{cwd:root,env:environment,...options})
@@ -241,7 +241,7 @@ export async function runArm64Bootstrap(ctx) {
     return result
   }
   const sweep=async()=>{
-    const listing=await invoke('/bin/ps',['-axo','pid=,comm='],{timeoutMs:TIMEOUTS.processes,capture:true})
+    const listing=await invoke('/bin/ps',['-axo','pid=,comm='],{timeoutMs:TIMEOUTS.processes,capture:true,restoration:true})
     const pids=ownedPids(String(listing.stdout??''),derived)
     // Listed moments earlier from our private folder; macOS does not reuse a process number that quickly.
     for(const pid of pids)try{process.kill(pid,'SIGKILL')}catch(error){if(error.code!=='ESRCH')throw error}
@@ -322,7 +322,7 @@ export async function runArm64Bootstrap(ctx) {
         const outcome=await settled
         if(outcome.error){observation.launchFailed=true;observe('exited')}
         else {
-          Object.assign(observation,{exitCode:exitCodeOf(outcome.result),signal:signalOf(outcome.result),timedOut:outcome.result.timedOut===true})
+          Object.assign(observation,{launchFailed:outcome.result.launchFailed===true,exitCode:exitCodeOf(outcome.result),signal:signalOf(outcome.result),timedOut:outcome.result.timedOut===true})
           observe('exited',{exitCode:observation.exitCode,signal:observation.signal,timedOut:observation.timedOut})
           output=parseTestOutput(`${outcome.result.stdout??''}\n${outcome.result.stderr??''}`)
         }
@@ -372,6 +372,8 @@ export async function runArm64Bootstrap(ctx) {
     }
     if(prepared) {
       for(const phase of PHASES) {
+        // A new phase must fit before the active cutoff; read-only sweeps cannot extend it.
+        if(ctx.admit&&!ctx.admit(TIMEOUTS.plist+TIMEOUTS.phase))break
         const result=await runPhase(phase)
         summary.phases.push(result)
         // A runner that may still be alive could disturb the next phase, so the comparison stops here.
@@ -383,7 +385,9 @@ export async function runArm64Bootstrap(ctx) {
     // A phase whose runner was never confirmed gone keeps cleanup failed, whatever the last sweep finds.
     let clean=summary.phases.every(phase=>phase.processesCleared)
     try {summary.ownedProcesses=await clearOwnedProcesses()}catch{clean=false}
-    for(const path of created.reverse())try{await rm(path,{recursive:true,force:true})}catch{clean=false}
+    summary.privateCleanup=clean?'complete':'held-live-child'
+    // An unverifiable runner sweep must not erase configuration or products a runner may still use.
+    if(clean)for(const path of created.reverse())try{await rm(path,{recursive:true,force:true})}catch{clean=false;summary.privateCleanup='incomplete'}
     summary.cleanup=clean?'complete':'failed'
     await emit('arm64-bootstrap-result',{interpretation:summary.interpretation,cleanup:summary.cleanup,ownedProcesses:summary.ownedProcesses})
   }

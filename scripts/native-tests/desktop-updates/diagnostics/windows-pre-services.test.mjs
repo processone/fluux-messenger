@@ -1,11 +1,12 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,rm,writeFile} from 'node:fs/promises'
+import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises'
+import {rootCertificates} from 'node:tls'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {
   inspectionPackages,identitiesMatch,resourceArguments,helperArguments,parseAuthorityReport,parseOwnedWindows,parseResourceDiagnostic,
-  safeEvent,classifyInspect,classifyStoreChange,firstDivergence,restorationState,requireHostedWindows,monitorOperation,
+  safeEvent,classifyInspect,classifyStoreChange,firstDivergence,restorationState,requireHostedWindows,monitorOperation,runWindowsPreServices,
 } from './windows-pre-services.mjs'
 
 // package-identities.json exactly as hosted run 47085909725's inspect wrote it on its Windows job, CRLF layout kept.
@@ -305,7 +306,7 @@ test('A dialog that appears only after the deadline, while the launcher stops th
     if(event.event==='owned-window'&&event.dialogs===1)lateSeen()
   }
   const run=async(program,args,options)=>{
-    options.onStart({pid:6120})
+    options.onStart({pid:6120,deadlineAt:performance.now()+100})
     await lateReading
     // Several observation intervals of real time pass before the exit report, so a poll loop that ignored the
     // deadline would start more helpers here.
@@ -314,7 +315,7 @@ test('A dialog that appears only after the deadline, while the launcher stops th
     returned=true
     return {exitCode:null,signal:'SIGTERM',timedOut:true,stdout:'',stderr:''}
   }
-  const result=await monitorOperation({run,record,operation:'trust',program:'powershell.exe',args:[],timeoutMs:100,sample,intervalMs:10})
+  const result=await monitorOperation({run,record,operation:'trust',program:'powershell.exe',args:[],timeoutMs:45_000,sample,intervalMs:10})
   assert.equal(routine,2,'no routine helper starts after the deadline')
   assert.equal(survival,1,'the survival check still reads once after the exit report')
   assert.equal(result.dialogsMax,1,'the late dialog was seen')
@@ -404,4 +405,51 @@ test('Identities count as written before a stall only when the complete set appe
   assert.equal(late.result.identitiesMs,null)
   assert.equal(late.journal.some(entry=>entry.event==='identities-complete'),false)
   assert.equal(classifyInspect({...late.result,identities:'valid'}),'timeout-identities-unconfirmed')
+})
+
+// Intent: the diagnostic safety contract stops trust at the first inspect divergence. OS children
+// are stand-ins; the public certificate comes from Node's bundled roots, never a person's store.
+for(const mode of ['failed-inspect','timed-out-inspect','cutoff-after-store-read','clean-inspect'])test(`first-failure trust ordering and admission: ${mode}`,async t=>{
+  const root=await mkdtemp(join(tmpdir(),'windows-first-failure-'))
+  t.after(()=>rm(root,{recursive:true,force:true}))
+  const sourceRoot=join(root,'source'),privateRoot=join(root,'private'),scripts=join(sourceRoot,'scripts/native-tests/desktop-updates')
+  await mkdir(scripts,{recursive:true});await mkdir(privateRoot)
+  await writeFile(join(scripts,'windows-resources.ps1'),'')
+  await writeFile(join(scripts,'candidate-catalog.mjs'),`export async function candidateCatalog(){return ${JSON.stringify(recordedCandidates())}}`)
+  const savedPlatform=Object.getOwnPropertyDescriptor(process,'platform'),savedEnv={...process.env}
+  Object.defineProperty(process,'platform',{...savedPlatform,value:'win32'})
+  Object.assign(process.env,{GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted'})
+  t.after(()=>{
+    Object.defineProperty(process,'platform',savedPlatform)
+    for(const name of Object.keys(process.env))if(!Object.hasOwn(savedEnv,name))delete process.env[name]
+    Object.assign(process.env,savedEnv)
+  })
+  const actions=[],records=[]
+  let storeReads=0,trusted=false
+  const ok=stdout=>({exitCode:0,signal:null,timedOut:false,stdout:stdout??'',stderr:''})
+  const run=async(program,args)=>{
+    if(args[0]==='req') {await writeFile(args[args.indexOf('-out')+1],rootCertificates[0]);return ok()}
+    const action=args[args.indexOf('-Action')+1]
+    if(action==='authority') {
+      storeReads++
+      return ok(JSON.stringify({thumbprint:args[args.indexOf('-Thumbprint')+1],count:trusted?1:0}))
+    }
+    actions.push(action)
+    if(action==='inspect') {
+      const config=JSON.parse(await readFile(args[args.indexOf('-Configuration')+1],'utf8'))
+      await writeFile(config.identities,RECORDED_IDENTITIES)
+      return mode==='timed-out-inspect'?{exitCode:null,signal:'SIGTERM',timedOut:true,stdout:'',stderr:''}:mode==='failed-inspect'?{exitCode:1,signal:null,timedOut:false,stdout:'',stderr:''}:ok()
+    }
+    if(action==='trust')trusted=true
+    else if(action==='untrust')trusted=false
+    else assert.fail('Unexpected native action')
+    return ok()
+  }
+  const summary=await runWindowsPreServices({root:privateRoot,evidence:root,artifactRoot:root,sourceRoot,record:async event=>{records.push(event)},run,admit:()=>mode!=='cutoff-after-store-read'||storeReads===0})
+  assert.deepEqual(actions,mode==='clean-inspect'?['inspect','trust','untrust']:['inspect'])
+  assert.equal(summary.trust.outcome,mode==='clean-inspect'?'exited-clean':'not-run')
+  assert.equal(summary.restoration,mode==='clean-inspect'?'verified-absent':'not-applicable')
+  assert.equal(summary.privateCleanup,'complete')
+  assert.equal(summary.stopped,mode==='cutoff-after-store-read'?'job-deadline':null)
+  assert.equal(records.some(event=>event.event==='operation-begin'&&event.operation==='trust'),mode==='clean-inspect')
 })

@@ -65,8 +65,8 @@ test('Each phase keeps the original single-target FLUUX_PROOF_CONFIG injection w
 })
 
 test('The positive control names only the driver built into this probe\'s products (goal: owned control bundle)',()=>{
-  const products='/private/arm64-bootstrap-derived/Build/Products'
-  assert.equal(controlApplication(XCTESTRUN,products),`${products}/Debug/ProofDriver.app`)
+  const products=join(tmpdir(),'arm64-bootstrap-derived','Build','Products')
+  assert.equal(controlApplication(XCTESTRUN,products),join(products,'Debug','ProofDriver.app'))
   for(const path of ['__TESTROOT__/../../Applications/ProofDriver.app','/Applications/ProofDriver.app','__TESTROOT__/Debug/Fluux Messenger.app']) {
     const run=structuredClone(XCTESTRUN)
     run.TestConfigurations[0].TestTargets[0].UITargetAppPath=path
@@ -145,7 +145,7 @@ test('The interpretation compares both original-identifier phases with the owned
   assert.equal(interpret(phases('passed','passed','passed')),'not-reproduced')
   assert.equal(interpret(phases('application-proxy-failure','passed','application-proxy-failure')),'original-specific')
   assert.equal(interpret(phases('application-proxy-failure','passed','passed')),'order-dependent')
-  assert.equal(interpret(phases('runner-failure','passed','passed',[null,true,false])),'order-dependent')
+  assert.equal(interpret(phases('runner-failure','passed','passed',[null,true,false])),'inconclusive')
   assert.equal(interpret(phases('runner-failure','runner-failure','runner-failure',[null,null,null])),'control-failed')
   assert.equal(interpret(phases('application-proxy-failure','passed','exchange-failure')),'inconclusive')
   assert.equal(interpret(phases('inconsistent','passed','inconsistent')),'inconclusive')
@@ -196,7 +196,7 @@ test('Child processes get the original private environment without credential-li
 async function standInRun(runner,{records,failures={}}) {
   const calls=[],tokens=[],count={xml1:0,ps:0}
   const ok=(stdout='')=>({exitCode:0,signal:null,timedOut:false,stdout,stderr:''})
-  const listing=`    1 /sbin/launchd\n  612 /usr/libexec/testmanagerd\n ${process.pid} ${process.execPath}\n`
+  const listing=`    1 /sbin/launchd\n  612 /usr/libexec/testmanagerd\n ${process.pid} /usr/local/bin/node\n`
   const run=async(program,args,options)=>{
     calls.push({program,args:[...args],timeoutMs:options.timeoutMs,env:options.env})
     if(program==='xcodegen'){await mkdir(join(options.cwd,'DesktopUpdateProof.xcodeproj'));return ok()}
@@ -242,7 +242,7 @@ async function bootstrapRunner({config,stage,results}) {
   return {exitCode:0,signal:null,timedOut:false,stdout:results.passed,stderr:''}
 }
 
-async function hostedProbe(t,runner,failures) {
+async function hostedProbe(t,runner,failures,admit=()=>true) {
   const root=await mkdtemp(join(tmpdir(),'arm64-bootstrap-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const saved={platform:Object.getOwnPropertyDescriptor(process,'platform'),arch:Object.getOwnPropertyDescriptor(process,'arch'),env:{...process.env}}
@@ -257,7 +257,7 @@ async function hostedProbe(t,runner,failures) {
   const records=[],host=await standInRun(runner,{records,failures})
   // The reviewed source holding the original driver bridge and ProofDriver app is this repository.
   const sourceRoot=fileURLToPath(new URL('../../../../',import.meta.url))
-  const summary=await runArm64Bootstrap({root,evidence:join(root,'unused-evidence'),sourceRoot,record:event=>{records.push(event)},run:host.run})
+  const summary=await runArm64Bootstrap({root,evidence:join(root,'unused-evidence'),sourceRoot,record:event=>{records.push(event)},run:host.run,admit})
   return {root,summary,records,...host}
 }
 
@@ -327,6 +327,20 @@ test('A process sweep that cannot be verified stops the comparison and keeps cle
   assert.equal(summary.ownedProcesses,0)
   assert.equal(summary.interpretation,'inconclusive')
   assert.equal(summary.cleanup,'failed')
+  assert.equal(summary.privateCleanup,'held-live-child')
   assert.deepEqual(records.at(-1),{event:'arm64-bootstrap-result',interpretation:'inconclusive',cleanup:'failed',ownedProcesses:0})
-  assert.deepEqual(await readdir(root),[])
+  const held=await readdir(root)
+  assert.ok(held.includes('arm64-bootstrap-source'))
+  assert.ok(held.includes('arm64-bootstrap-derived'))
+  assert.ok(held.includes('arm64-bootstrap-original-first-config.json'))
+})
+
+test('a completed sweep cannot admit another phase after the active job cutoff',async t=>{
+  let requests=0
+  const {summary,calls}=await hostedProbe(t,bootstrapRunner,undefined,()=>requests++===0)
+  assert.equal(requests,2)
+  assert.equal(calls.filter(call=>call.program==='xcodebuild'&&call.args[0]==='test-without-building').length,1)
+  assert.equal(summary.phases.length,1)
+  assert.equal(summary.interpretation,'inconclusive')
+  assert.equal(summary.cleanup,'complete')
 })

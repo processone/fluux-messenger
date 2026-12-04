@@ -610,9 +610,25 @@ Root authority. It does not claim, install, reset or uninstall anything, map hos
 start services, access credentials or use production signing material.
 
 These diagnostics require independent source review and separate consent per
-check. Their 15-minute job cancellation trigger is not an all-in spending cap:
-include provisioning, retrieval, process shutdown, restoration and finalization
-in each approved figure. The diagnostic lane has no cancellation-immune jobs;
+check. Read the selected attempt's exact-head provider job start before native
+setup; checkout and tool setup do not reset its clock. Active work stops by job
+minute 10, with five seconds inside that cutoff reserved for child termination.
+Only explicit process reads, authority reads and untrust may use the restoration
+window ending at minute 13. A new Mac phase or Windows trust operation must fit
+its remaining active time, and trust must also leave room for verified removal.
+Inspection must complete cleanly before trust. A process sweep cannot extend
+later active work. The monitor uses the supervisor's effective cutoff, not an
+unclipped nominal timeout.
+
+The launcher watchdog starts final shutdown at minute 13:25, targeting exit by
+minute 13:30. This reserves one upload minute and thirty seconds for in-job
+finalization before the 15-minute cancellation trigger. Missing or
+failed setup stays incomplete even if scratch cleanup succeeds. An unverified
+runner sweep holds private staging at both cleanup layers, without uploading it.
+The 15-minute trigger is still not an all-in spending cap: account separately for
+provider provisioning and post-cancellation finalization in each approved figure.
+An extra provider reserve is an estimate, not a demonstrated guaranteed ceiling.
+The diagnostic lane has no cancellation-immune jobs;
 its one-minute selected-facts upload is skipped after cancellation. A cancellation
 may therefore leave no retained diagnostic evidence, which remains incomplete,
 not a reason to retry without approval. Only allowlisted facts and a receipt are
@@ -621,6 +637,14 @@ xcresult are excluded. Neither a clean diagnostic nor VM disposal establishes
 installer qualification, historical root cause or the earlier runs' resource
 restoration. A Windows result may establish removal of its own disposable
 certificate only when the exact-thumbprint check confirms absence.
+
+Publish diagnostic source only with an atomic expected-absent lease on the exact
+temporary ref. A successful read does not reserve the name. Require a successful
+porcelain new-ref creation receipt before claiming ownership; an up-to-date ref
+grants none. Delete only a ref this process recorded as newly created, with an
+expected-head lease. Refuse an occupied or unknown ref and reconcile unknown
+writes without replaying them. Neither diagnostic nor ref operation starts
+without its separately reviewed effect and consent.
 
 The hosted-only lifecycle claims previously absent application profiles and
 Windows credential namespaces. Mac launches use a private persistent default

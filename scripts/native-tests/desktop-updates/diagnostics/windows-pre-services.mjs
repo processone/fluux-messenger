@@ -66,7 +66,7 @@ const ENUMS={
   atDeadline:['owned-dialog','owned-no-dialog','unverified','not-observed'],
   authority:['present','absent','unknown'],
   errorKind:ERROR_KINDS,
-  reason:['candidates-invalid','child-not-exited','journal-failed','unexpected-error'],
+  reason:['candidates-invalid','child-not-exited','journal-failed','unexpected-error','job-deadline'],
   finding:FINDINGS,
   restoration:['verified-absent','authority-present','unverified','not-applicable'],
   privateCleanup:['complete','incomplete','held-live-child'],
@@ -244,7 +244,7 @@ function stopper() {
 // sample(pid, startMs) resolves to {exited, reading}: exited says whether the observation helper's own exit was
 // reported, and reading is a parsed owned-window report or null for a failed reading.
 // Once the child may have started, an error is returned as result.failure so the caller still learns childGone.
-export async function monitorOperation({run,record,operation,phase,program,args,cwd,timeoutMs,capture=false,sample,identities,intervalMs=OBSERVE_INTERVAL_MS}) {
+export async function monitorOperation({run,record,operation,phase,program,args,cwd,timeoutMs,capture=false,sample,identities,restoration=false,intervalMs=OBSERVE_INTERVAL_MS}) {
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0)throw new Error('Every pre-services operation needs a finite deadline')
   const tag=phase?{operation,phase}:{operation}
   const result={owner:'unknown',ownerSeen:false,startMs:null,dialogsMax:0,othersMax:0,polls:0,failedPolls:0,identitiesMs:null,atDeadline:'not-observed',afterEnd:'not-checked',helpersExited:true}
@@ -257,20 +257,21 @@ export async function monitorOperation({run,record,operation,phase,program,args,
     catch{return {exited:false,reading:null}}
   }
   await record({event:'operation-begin',...tag})
-  // The launcher cannot start its timer before run is called, so begin+timeoutMs on this monotonic clock is never
-  // later than the moment it stops the child; a reading finished before then saw the child before any kill.
+  // The supervisor may clip this operation to the remaining job time. Its monotonic cutoff
+  // keeps windows seen during forced shutdown out of the original operation's observations.
   const begin=performance.now(),elapsed=()=>Math.floor(performance.now()-begin)
+  let cutoffMs=timeoutMs
   const observe=async()=>{
     let owner='unknown',counts={dialogs:0,others:0}
     // No routine helper starts at or after the deadline: it could describe only the launcher stopping the child,
     // and one left running would hold later steps. The survival check below reads once after the exit report.
-    while(!loops.stopped&&elapsed()<timeoutMs) {
+    while(!loops.stopped&&elapsed()<cutoffMs) {
       const startedMs=elapsed()
       const {exited,reading:value}=await take(result.startMs??0)
       result.polls++
       // Only a reading finished before the deadline and before the child settled can describe it at its deadline,
       // failed readings included.
-      if(!settled&&elapsed()<timeoutMs)latest={owner:value?.owner??'unknown',dialogs:value?.dialogs??0,startedMs}
+      if(!settled&&elapsed()<cutoffMs)latest={owner:value?.owner??'unknown',dialogs:value?.dialogs??0,startedMs}
       if(!value||value.owner==='unknown')result.failedPolls++
       // No second helper starts while one whose exit was not reported may still be running.
       if(!exited){result.helpersExited=false;return}
@@ -297,7 +298,7 @@ export async function monitorOperation({run,record,operation,phase,program,args,
       if(!settled&&text!==undefined&&identities.matches(text)) {
         const at=elapsed()
         // Only a complete set seen before the deadline places the write before a stalled exit.
-        if(at>=timeoutMs)return
+        if(at>=cutoffMs)return
         result.identitiesMs=at
         await record({event:'identities-complete',elapsedMs:at})
         return
@@ -308,8 +309,9 @@ export async function monitorOperation({run,record,operation,phase,program,args,
   if(identities)tasks.push(guarded(watch))
   let outcome,elapsedMs
   try {
-    outcome=await run(program,args,{cwd,timeoutMs,capture,onStart:info=>{
+    outcome=await run(program,args,{cwd,timeoutMs,capture,restoration,onStart:info=>{
       started=true
+      if(Number.isFinite(info?.deadlineAt))cutoffMs=Math.max(0,Math.min(timeoutMs,info.deadlineAt-begin))
       if(pid!==undefined||!Number.isSafeInteger(info?.pid))return
       pid=info.pid
       if(sample)tasks.push(guarded(observe))
@@ -326,7 +328,7 @@ export async function monitorOperation({run,record,operation,phase,program,args,
   const childGone=exitReported(outcome,started)
   // The last eligible reading must have started within one observation cycle of the deadline, or of settling
   // when the child ended first, to describe the child then.
-  const fresh=latest!==undefined&&latest.startedMs>=Math.min(elapsedMs,timeoutMs)-(intervalMs+TIMEOUTS_MS.observe)
+  const fresh=latest!==undefined&&latest.startedMs>=Math.min(elapsedMs,cutoffMs)-(intervalMs+TIMEOUTS_MS.observe)
   if(sample)result.atDeadline=fresh&&latest.owner==='owned'?(latest.dialogs>0?'owned-dialog':'owned-no-dialog'):'unverified'
   Object.assign(result,{exitCode:Number.isSafeInteger(outcome.exitCode)?outcome.exitCode:null,timedOut:outcome.timedOut===true,signalled:typeof outcome.signal==='string',launchFailed:outcome.launchFailed===true,childGone,elapsedMs,stdout:capture?outcome.stdout:undefined})
   try {
@@ -398,7 +400,7 @@ export async function runWindowsPreServices(ctx) {
   let packages
   const sample=async(pid,startMs)=>{
     let started=false,outcome
-    try{outcome=await ctx.run('powershell.exe',helperArguments(helper,{action:'owned-windows',ownerPid:pid,parentPid:process.pid,startMs}),{cwd:root,timeoutMs:TIMEOUTS_MS.observe,capture:true,onStart:()=>{started=true}})}
+    try{outcome=await ctx.run('powershell.exe',helperArguments(helper,{action:'owned-windows',ownerPid:pid,parentPid:process.pid,startMs}),{cwd:root,timeoutMs:TIMEOUTS_MS.observe,capture:true,restoration:true,onStart:()=>{started=true}})}
     catch{outcome={launchFailed:true}}
     // Observation helpers follow the same exit rule as every other child.
     if(!exitReported(outcome,started))return {exited:false,reading:null}
@@ -415,7 +417,7 @@ export async function runWindowsPreServices(ctx) {
   // A child that may still be running could still read or write the private files, so no further step starts.
   const advance=()=>{if(liveChild)throw new ProbeStop('child-not-exited')}
   // Once an observation helper may still be running, later operations go unobserved rather than start another.
-  const resourceAction=action=>operate({operation:action,timeoutMs:TIMEOUTS_MS[action],sample:helperHeld?undefined:sample,
+  const resourceAction=action=>operate({operation:action,timeoutMs:TIMEOUTS_MS[action],restoration:action==='untrust',sample:helperHeld?undefined:sample,
     identities:action==='inspect'?{file:files['identities.json'],matches:text=>identitiesMatch(text,packages)}:undefined,
     args:resourceArguments({script:resources,configuration:files['resources.json'],action,diagnostic:files[`${action}-failure.json`]})})
   const failureDetails=async(action,result)=>{
@@ -436,7 +438,7 @@ export async function runWindowsPreServices(ctx) {
   }
   let thumbprint,trust,trustGone=false,failure
   const checkAuthority=async phase=>{
-    const result=await operate({operation:'check-authority',phase,timeoutMs:TIMEOUTS_MS.check,capture:true,args:helperArguments(helper,{action:'authority',thumbprint})})
+    const result=await operate({operation:'check-authority',phase,timeoutMs:TIMEOUTS_MS.check,restoration:phase!=='before-trust',capture:true,args:helperArguments(helper,{action:'authority',thumbprint})})
     let state='unknown'
     // An unreadable report leaves the state unknown, which restoration treats as unverified.
     if(result.exitCode===0&&!result.timedOut)try{state=parseAuthorityReport(result.stdout,thumbprint)}catch{}
@@ -465,6 +467,7 @@ export async function runWindowsPreServices(ctx) {
     // Catalog assertions can quote private paths and digests, so only the typed reason leaves this function.
     catch{throw new ProbeStop('candidates-invalid')}
     await record({event:'candidates-validated',packages:packages.length})
+    if(ctx.admit&&!ctx.admit(TIMEOUTS_MS.authority+monitoredBudget('inspect')))throw new ProbeStop('job-deadline')
     thumbprint=await generateAuthority()
     advance()
     await writeFile(files['resources.json'],JSON.stringify({authority:thumbprint?files['authority.pem']:null,identities:files['identities.json'],packages}),{flag:'wx',mode:0o600})
@@ -477,11 +480,15 @@ export async function runWindowsPreServices(ctx) {
     summary.inspect={outcome:classifyInspect({...inspect,identities}),identities,identitiesMs:inspect.identitiesMs,...operationBlock(inspect,await failureDetails('inspect',inspect))}
     await record({event:'operation-outcome',operation:'inspect',outcome:summary.inspect.outcome})
     advance()
-    if(thumbprint) {
+    // A failed or stalled inspection is already the first divergence; trust would add no evidence.
+    if(thumbprint&&summary.inspect.outcome==='exited-clean') {
+      if(ctx.admit&&(!ctx.admit(TIMEOUTS_MS.check+monitoredBudget('trust'))||!ctx.admit(monitoredBudget('trust')+2*TIMEOUTS_MS.check+monitoredBudget('untrust'),{restoration:true})))throw new ProbeStop('job-deadline')
       summary.authority.beforeTrust=await checkAuthority('before-trust')
       advance()
       // Only an authority this probe just created and saw absent is ever trusted, so removal never touches another one.
       if(summary.authority.beforeTrust==='absent') {
+        // Recheck after the store read: setup or observation latency cannot spend the removal reserve.
+        if(ctx.admit&&(!ctx.admit(monitoredBudget('trust'))||!ctx.admit(monitoredBudget('trust')+2*TIMEOUTS_MS.check+monitoredBudget('untrust'),{restoration:true})))throw new ProbeStop('job-deadline')
         trust=await resourceAction('trust')
         trustGone=trust.childGone
       }

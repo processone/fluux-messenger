@@ -329,6 +329,13 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
+      - name: Read the current attempt's provider job clock before native setup
+        timeout-minutes: 1
+        run: node scripts/native-tests/desktop-updates/diagnostics/run-diagnostic.mjs --clock
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DESKTOP_UPDATE_DIAGNOSTIC: ${{ inputs.desktop_update_diagnostic }}
+          EXPECTED_DIAGNOSTIC_HEAD: ${{ inputs.expected_commit }}
       - name: Prepare only the tiny Mac driver generator
         if: inputs.desktop_update_diagnostic == 'arm64-bootstrap'
         timeout-minutes: 2

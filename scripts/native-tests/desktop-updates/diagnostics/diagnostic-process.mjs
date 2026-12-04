@@ -6,14 +6,18 @@ export function privateEnvironment(env) {
 
 // A timeout is a request to stop, not an exit report. Unconfirmed children must leave the
 // probe's ownership/restoration checks failed, rather than permitting a later operation.
-export function processRunner({activeMs,cleanupMs,platform=process.platform,maxBytes=8*1024*1024}) {
-  if(!Number.isSafeInteger(activeMs)||activeMs<=0||!Number.isSafeInteger(cleanupMs)||cleanupMs<=0)throw new Error('Invalid diagnostic deadline')
-  const start=performance.now(),children=new Set()
-  let closing=false,unconfirmed=false
-  const remaining=()=>Math.max(0,activeMs+(closing?cleanupMs:0)-(performance.now()-start))
-  const run=(program,args,{cwd,env=process.env,timeoutMs,capture=false,onStart}={})=>new Promise(resolve=>{
-    const budget=Math.min(timeoutMs,remaining())
+export const JOB_BUDGET=Object.freeze({activeMs:600_000,restoreMs:780_000,evidenceMs:810_000,jobMs:900_000,killMs:5000})
+
+export function processRunner({jobStartedAt,now=Date.now,activeMs=JOB_BUDGET.activeMs,restoreMs=JOB_BUDGET.restoreMs,platform=process.platform,maxBytes=8*1024*1024}) {
+  if(!Number.isSafeInteger(jobStartedAt)||jobStartedAt>now()||!Number.isSafeInteger(activeMs)||activeMs<=0||!Number.isSafeInteger(restoreMs)||restoreMs<=activeMs)throw new Error('Invalid diagnostic deadline')
+  const children=new Set()
+  let unconfirmed=false
+  // Setup has already spent this clock. No phase or sweep can move either cutoff.
+  const remaining=(restoration=false)=>Math.max(0,jobStartedAt+(restoration?restoreMs:activeMs)-now()-JOB_BUDGET.killMs)
+  const run=(program,args,{cwd,env=process.env,timeoutMs,capture=false,onStart,restoration=false}={})=>new Promise(resolve=>{
+    const budget=Math.min(timeoutMs,remaining(restoration))
     if(!Number.isFinite(budget)||budget<=0)return resolve({exitCode:null,signal:null,timedOut:true,launchFailed:true,stdout:'',stderr:''})
+    const deadlineAt=performance.now()+budget
     let child,ended=false,stopping=false,timedOut=false,launchFailed=false,bytes=0,overflow=false
     const output={stdout:[],stderr:[]}
     let timer,killTimer
@@ -39,7 +43,7 @@ export function processRunner({activeMs,cleanupMs,platform=process.platform,maxB
       } else {
         try{process.kill(-child.pid,'SIGKILL')}catch{child.kill('SIGKILL')}
       }
-      killTimer=setTimeout(()=>finish(null,null),5000)
+      killTimer=setTimeout(()=>finish(null,null),JOB_BUDGET.killMs)
     }
     try {
       child=spawn(program,args,{cwd,env:privateEnvironment(env),shell:false,detached:platform!=='win32',windowsHide:true,stdio:['ignore','pipe','pipe']})
@@ -52,15 +56,16 @@ export function processRunner({activeMs,cleanupMs,platform=process.platform,maxB
       child.once('error',()=>{launchFailed=true;if(!child.pid)finish(null,null)})
       child.once('close',(code,signal)=>finish(code,signal))
       child.once('spawn',()=>{
-        try{onStart?.({pid:child.pid})}catch{stop()}
+        try{onStart?.({pid:child.pid,deadlineAt})}catch{stop()}
       })
       timer=setTimeout(stop,budget)
     } catch {launchFailed=true;finish(null,null)}
   })
   return {
     run,
-    beginCleanup(){closing=true},
-    async stop(){closing=true;for(const stop of [...children])stop();while(children.size)await new Promise(resolve=>setTimeout(resolve,10))},
+    remainingMs:remaining,
+    admit(duration,{restoration=false}={}){return Number.isFinite(duration)&&duration>=0&&remaining(restoration)>=duration},
+    async stop(){for(const stop of [...children])stop();while(children.size)await new Promise(resolve=>setTimeout(resolve,10))},
     get pending(){return children.size},
     get unconfirmed(){return unconfirmed},
   }
