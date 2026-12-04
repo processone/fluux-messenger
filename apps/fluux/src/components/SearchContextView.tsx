@@ -336,7 +336,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
           isDarkMode={isDarkMode}
           highlightTerms={highlightTerms}
           landOn={{ rowId: previewRowId, key: previewResult, holding: isLoading }}
-          onScrollToTop={isAtMessageLimit ? undefined : handleScrollToTop}
+          onScrollToTop={messages.length >= PREVIEW_MESSAGE_LIMIT ? undefined : handleScrollToTop}
           isLoadingOlder={isLoadingOlder}
           isHistoryComplete={isHistoryComplete}
           isLoading={isLoading}

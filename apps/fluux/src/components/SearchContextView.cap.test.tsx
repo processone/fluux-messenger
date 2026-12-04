@@ -126,9 +126,14 @@ it('never shows the previous result\'s cap notice under a newly selected result'
     vi.mocked(useSearch).mockReturnValue({ ...searchState, previewResult, query: '', setPreviewResult: vi.fn() })
   // Sampled at every commit: the stale frame is replaced before an assertion after the update could see it.
   const noticeUnderSecondResult: boolean[] = []
+  const loadEarlierOverCappedRows: boolean[] = []
   const view = () => (
     <Profiler id="preview" onRender={() => {
-      if (screen.queryByText('Second result')) noticeUnderSecondResult.push(!!screen.queryByText('search.previewCapNotice'))
+      if (!screen.queryByText('Second result')) return
+      noticeUnderSecondResult.push(!!screen.queryByText('search.previewCapNotice'))
+      if (rowCount() === PREVIEW_MESSAGE_LIMIT) {
+        loadEarlierOverCappedRows.push(!!screen.queryByRole('button', { name: /chat\.loadEarlierMessages/ }))
+      }
     }}>
       <SearchContextView />
     </Profiler>
@@ -148,4 +153,6 @@ it('never shows the previous result\'s cap notice under a newly selected result'
   await screen.findByText(all[300].body, undefined, waitSlow)
   expect(noticeUnderSecondResult.length).toBeGreaterThan(1)
   expect(noticeUnderSecondResult).not.toContain(true)
+  expect(loadEarlierOverCappedRows.length).toBeGreaterThan(0)
+  expect(loadEarlierOverCappedRows).not.toContain(true)
 })
