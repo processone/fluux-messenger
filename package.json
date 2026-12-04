@@ -89,7 +89,7 @@
     "tauri:android:build": "npm run build:sdk && npm run tauri:android:build -w @xmpp/fluux --",
     "test:platform": "npm run test:platform-policy && npm exec -w @xmpp/fluux -- vitest run src/platform src/utils/tauriProxyAdapter.test.ts src/utils/reconnectIntent.test.ts src/hooks/useSessionPersistence.reconnectIntent.test.tsx && npm exec -w @fluux/sdk -- vitest run src/core/modules/proxyManager.test.ts src/core/modules/Connection.test.ts",
     "platform:qualify": "node scripts/platform-qualification.mjs",
-    "test:platform-policy": "node --test scripts/platform-qualification.test.mjs"
+    "test:platform-policy": "node --test scripts/platform-qualification.test.mjs scripts/native-tests/windows-gui/connection-minimum/fixture.test.mjs"
   },
   "devDependencies": {
     "@iarna/toml": "^2.2.5",

@@ -1,7 +1,9 @@
+#define _POSIX_C_SOURCE 200809L
 #include <openssl/ssl.h>
 #include <openssl/err.h>
 #include <arpa/inet.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -176,8 +178,15 @@ int main(int argc,char **argv) {
   else if (!strcmp(argv[3],"1.3")) version=TLS1_3_VERSION;
   else { fprintf(stderr,"version must be 1.2 or 1.3\n"); return 2; }
   signal(SIGPIPE,SIG_IGN);
-  signal(SIGUSR1,drop_connection);
-  signal(SIGUSR2,restore_hybrid); signal(SIGURG,toggle_handshake);
+  /* Strict C17 can give signal() resetting, non-restarting semantics; controls must survive repeated use and blocked accept(). */
+  struct sigaction controls={.sa_flags=SA_RESTART};
+  if (sigemptyset(&controls.sa_mask)!=0) return 2;
+  controls.sa_handler=drop_connection;
+  if (sigaction(SIGUSR1,&controls,NULL)!=0) return 2;
+  controls.sa_handler=restore_hybrid;
+  if (sigaction(SIGUSR2,&controls,NULL)!=0) return 2;
+  controls.sa_handler=toggle_handshake;
+  if (sigaction(SIGURG,&controls,NULL)!=0) return 2;
   SSL_CTX *ctx=SSL_CTX_new(TLS_server_method());
   if (!ctx || SSL_CTX_set_min_proto_version(ctx,version)!=1 || SSL_CTX_set_max_proto_version(ctx,version)!=1 || SSL_CTX_set1_groups_list(ctx,argv[4])!=1 || SSL_CTX_use_certificate_file(ctx,argv[1],SSL_FILETYPE_PEM)!=1 || SSL_CTX_use_PrivateKey_file(ctx,argv[2],SSL_FILETYPE_PEM)!=1) { ERR_print_errors_fp(stderr); return 2; }
   SSL_CTX_set_client_hello_cb(ctx,hello,NULL);

@@ -39,6 +39,15 @@ exposes real server events and can drop the native connection to classical TLS,
 restore hybrid TLS, or hold the next handshake. SIGTERM shuts down the controller,
 XMPP process and WebSocket service. Retain `fixture-cleanup.json`.
 
+## Signal regression
+
+`npm run test:platform-policy` includes a Linux fixture-control regression. It
+requires `cc`, the OpenSSL CLI and OpenSSL development headers. The check compiles
+in strict C17 mode, repeats restore/hold controls, then opens a real
+certificate-verified TLS connection. It uses classical X25519, so hybrid support
+is not required for this control-lifetime check. Its temporary certificate, key,
+executable and process are removed afterward.
+
 ## Journey
 
 Use the existing Windows GUI harness's `--journey` option. Set `module` to
