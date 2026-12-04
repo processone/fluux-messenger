@@ -56,14 +56,19 @@ fn known<T: ToString>(value: Option<T>) -> String {
     value.map_or_else(|| "unknown".into(), |v| v.to_string())
 }
 
-/// A version number shaped like an IPv4 address, such as a four-part kernel
-/// release, written with `_` before its fourth part. The export replaces
-/// addresses in every line of the log, earlier launches' setup lines included,
-/// and nothing in a line proves it is one, so the difference is made here.
+/// A version number the export would take for an IPv4 address, such as a
+/// four-part kernel release, is written with `_` before its fourth part. The
+/// export replaces addresses in every line of the log, earlier launches' setup
+/// lines included, and nothing in a line proves it is one, so the difference is
+/// made here.
 fn version_notation(value: &str) -> String {
     IP_V4
-        .replace_all(value, |found: &regex::Captures| {
-            let (head, last) = found[0].rsplit_once('.').expect("four parts");
+        .replace_all(value, |captures: &regex::Captures| {
+            let found = captures.get(0).expect("a match has a whole group");
+            if !is_remote_ip(value, found.start(), found.end()) {
+                return found.as_str().to_string();
+            }
+            let (head, last) = found.as_str().rsplit_once('.').expect("four parts");
             format!("{head}_{last}")
         })
         .into_owned()
@@ -1222,6 +1227,17 @@ INFO webview: start server=tls://{addr}:00005223"#,
         );
     }
 
+    // A reader copies a version to search for it; WKWebView's has five parts
+    // and the export leaves it alone.
+    #[test]
+    fn a_version_the_export_leaves_alone_is_written_exactly() {
+        let line = format_environment_line(&NativeFacts {
+            webview: Some("22625.2.8.11.9".into()),
+            ..sample_native()
+        });
+        assert!(line.contains(" webview=22625.2.8.11.9 "));
+    }
+
     // An update changes the kernel or engine; the week still holds the earlier
     // launch's record, and any logged text can imitate one.
     #[test]
@@ -1249,8 +1265,9 @@ INFO webview: start server=tls://{addr}:00005223"#,
         let saved = dir.join("diagnostics.txt");
         save_export(&saved, &setup("6.18.58.2"), &dir, now(), "").unwrap();
         let saved = std::fs::read_to_string(saved).unwrap();
-        assert!(!saved.contains("chat.test"));
-        assert!(!saved.contains("corp.test"));
+        let whole = |pattern: &str| Regex::new(pattern).unwrap().is_match(&saved);
+        assert!(whole(r#"os="addr:[0-9a-f]{8}" webview=1"#));
+        assert!(whole(r#"os="server=addr:[0-9a-f]{8}" webview=1"#));
         assert!(!saved.contains("192.0.2.44"));
         assert!(saved.contains("kernel 6.18.58_1-microsoft-standard-WSL2"));
         assert!(saved.contains("kernel 6.18.58_2-microsoft-standard-WSL2"));
