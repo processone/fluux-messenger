@@ -35,8 +35,8 @@ vi.mock('@/hooks', () => ({
 // doesn't have to boot the full virtualizer / MessageBubble tree.
 // ---------------------------------------------------------------------------
 vi.mock('./SearchContextView', () => ({
-  SearchContextMessageList: ({ messages }: { messages: { body: string; id: string }[] }) => (
-    <div data-testid="message-list">
+  SearchContextMessageList: ({ messages, isHistoryComplete }: { messages: { body: string; id: string }[]; isHistoryComplete?: boolean }) => (
+    <div data-testid="message-list" data-history-complete={String(!!isHistoryComplete)}>
       {messages.map((m) => (
         <div key={m.id} data-testid="message-body">
           {m.body}
@@ -185,6 +185,8 @@ describe('StrangerRequestPreviewView', () => {
       expect(screen.getByText('body 1')).toBeInTheDocument()
       expect(screen.getByText('body 300')).toBeInTheDocument()
       expect(screen.getByText('conversations.messageRequestCapNotice')).toBeInTheDocument()
+      // A complete history draws "Beginning of conversation", false above a hidden older message.
+      expect(screen.getByTestId('message-list')).toHaveAttribute('data-history-complete', 'false')
     })
 
     it('shows no notice at exactly 300', () => {
@@ -192,6 +194,7 @@ describe('StrangerRequestPreviewView', () => {
       renderView()
       expect(screen.getAllByTestId('message-body')).toHaveLength(PREVIEW_MESSAGE_LIMIT)
       expect(screen.queryByText('conversations.messageRequestCapNotice')).toBeNull()
+      expect(screen.getByTestId('message-list')).toHaveAttribute('data-history-complete', 'true')
     })
   })
 })

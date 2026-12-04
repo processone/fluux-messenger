@@ -132,7 +132,7 @@ export function StrangerRequestPreviewView({
           isDarkMode={isDarkMode}
           highlightTerms={[]}
           isLoading={false}
-          isHistoryComplete={true}
+          isHistoryComplete={hiddenCount === 0}
         />
       </div>
 
