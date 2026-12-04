@@ -161,7 +161,10 @@ when native behavior changes; see [Platform regression coverage](PLATFORM_REGRES
 
 Keep type checks at the changed workspace level (`npm run typecheck -w @xmpp/fluux`
 or `npm run typecheck -w @fluux/sdk`), adding API consumers when needed. Build the
-SDK first for its compiled example/consumer checks. Run relevant builds and
+SDK first for its compiled example/consumer checks, and the OMEMO library
+(`npm run build --workspace=@fluux/omemo`) before type-checking or testing
+`@fluux/omemo-plugin`, which resolves it through its compiled output. Selections
+that run `npm run typecheck` add both builds themselves. Run relevant builds and
 browser journeys for changed surfaces. Before release, or for unknown scope,
 keep the complete gate in [Contributing](../CONTRIBUTING.md#3-test-your-changes).
 The import graph cannot see computed imports, arbitrary file reads, IPC, generated

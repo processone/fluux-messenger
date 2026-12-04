@@ -142,7 +142,8 @@ test('a changed test alone is planned and executed directly, without production 
 test('ordinary SDK sources select both workspaces with the same absolute path and rebuild dist first', () => {
   const source = 'packages/fluux-sdk/src/utils/xmppUri.ts'
   const plan = planFor([source])
-  assert.ok(ids(plan).indexOf('build:sdk') < ids(plan).indexOf('related:sdk'))
+  assert.ok(ids(plan).includes('build:sdk') && ids(plan).indexOf('build:sdk') < ids(plan).indexOf('related:sdk'))
+  assert.ok(!ids(plan).includes('build:omemo'))
   const selections = plan.steps.filter(step => step.kind === 'related')
   assert.deepEqual(selections.map(step => step.workspace), ['sdk', 'app'])
   for (const step of selections) assert.deepEqual(step.sources, [resolve(root, source)])
@@ -245,6 +246,20 @@ test('OpenPGP package sources select its own suite and the app consumers, fixtur
   assert.ok(ids(planFor(['packages/openpgp-plugin/package.json'])).includes('typecheck'))
   // A removed package file is never a documentation or unknown-path fallback to the whole gate.
   assert.ok(!ids(createPlan([{ path: 'packages/openpgp-plugin/src/armorDetect.ts', status: 'D' }])).includes('build'))
+})
+
+// Intent: a fresh install, with no compiled workspace output, can run the broad gate and
+// every other selection that type-checks without missing @fluux/sdk or @fluux/omemo declarations.
+test('selections that type-check build the SDK and OMEMO library first; an ordinary app change builds neither', () => {
+  for (const path of ['scripts/test-local.mjs', 'packages/openpgp-plugin/tsconfig.json', 'apps/fluux/tsconfig.json']) {
+    const order = ids(planFor([path]))
+    const typecheck = order.indexOf('typecheck')
+    assert.ok(typecheck > 0, path)
+    for (const id of ['build:sdk', 'build:omemo']) assert.ok(order.includes(id) && order.indexOf(id) < typecheck, `${path}: ${id}`)
+  }
+  const omemo = planFor(['packages/openpgp-plugin/tsconfig.json']).steps.find(step => step.id === 'build:omemo')
+  assert.deepEqual([omemo.command, ...omemo.args], ['npm', 'run', 'build', '--workspace=@fluux/omemo'])
+  assert.ok(!ids(planFor(accessibility)).some(id => id.startsWith('build')))
 })
 
 test('--list prints commands/reasons and cannot invoke a build, discovery or test child', t => {
