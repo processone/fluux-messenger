@@ -171,11 +171,14 @@ static void session(SSL *ssl, const char *domain) {
 }
 int main(int argc,char **argv) {
   if (argc!=8) { fprintf(stderr,"certificate key version group mode port domain\n"); return 2; }
+  int version;
+  if (!strcmp(argv[3],"1.2")) version=TLS1_2_VERSION;
+  else if (!strcmp(argv[3],"1.3")) version=TLS1_3_VERSION;
+  else { fprintf(stderr,"version must be 1.2 or 1.3\n"); return 2; }
   signal(SIGPIPE,SIG_IGN);
   signal(SIGUSR1,drop_connection);
   signal(SIGUSR2,restore_hybrid); signal(SIGURG,toggle_handshake);
   SSL_CTX *ctx=SSL_CTX_new(TLS_server_method());
-  int version=!strcmp(argv[3],"1.2") ? TLS1_2_VERSION : TLS1_3_VERSION;
   if (!ctx || SSL_CTX_set_min_proto_version(ctx,version)!=1 || SSL_CTX_set_max_proto_version(ctx,version)!=1 || SSL_CTX_set1_groups_list(ctx,argv[4])!=1 || SSL_CTX_use_certificate_file(ctx,argv[1],SSL_FILETYPE_PEM)!=1 || SSL_CTX_use_PrivateKey_file(ctx,argv[2],SSL_FILETYPE_PEM)!=1) { ERR_print_errors_fp(stderr); return 2; }
   SSL_CTX_set_client_hello_cb(ctx,hello,NULL);
   int listener=socket(AF_INET,SOCK_STREAM,0); int yes=1; setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof(yes));

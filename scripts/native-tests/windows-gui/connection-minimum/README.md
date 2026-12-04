@@ -28,7 +28,7 @@ node scripts/native-tests/windows-gui/connection-minimum/fixture-controller.mjs 
 ```
 
 Configuration fields are `fixture` (compiled executable), `cert`, `key`,
-`version` (`12` or `13`), `group` (OpenSSL group name), `mode` (`direct` or
+`version` (`1.2` or `1.3`; other values are rejected), `group` (OpenSSL group name), `mode` (`direct` or
 `starttls`) and `domain`. Paths are absolute. Keep configuration and generated
 material outside the checkout.
 
