@@ -85,6 +85,89 @@ The screenshot shows the test address and focused password field. Additional
 log records the actual input, focus and native-response assertions. No password,
 account sign-in, message or remote XMPP service is used.
 
+## Journeys
+
+The keyboard smoke proves only input, focus and a read-only native command. To
+check behavior such as signing in, `run` accepts a JSON journey configuration
+with the same module contract as the
+[Linux harness](../linux-gui/README.md): after the smoke's assertions the worker
+calls the module's `run(client, config, evidence, appPid, picture)` inside the
+same owned job, profiles and cleanup.
+
+```json
+{
+  "module": "scripts/native-tests/windows-gui/tls-sign-in/tls-sign-in-journey.mjs",
+  "ca": "/absolute/wsl/path/disposable-ca.pem",
+  "deadlineSeconds": 300,
+  "paths": { "events": "/absolute/wsl/path/server.jsonl" },
+  "data": { "any": "journey-specific values" }
+}
+```
+
+- `module` is a repository-relative path to a regular file committed in the
+  version the workspace was built from. The WSL entry point records its Git blob
+  id; Windows refuses the run unless the exported file, reached without links or
+  junctions, has exactly those bytes, so an edited export cannot run a journey
+  under the original build identity.
+- `ca` is the only trust root the app uses: the supervisor sets `SSL_CERT_FILE`
+  for the app and removes every other spelling of `SSL_CERT_FILE` and
+  `SSL_CERT_DIR`, since Windows names ignore case. Nothing is added to a Windows
+  certificate store.
+- `deadlineSeconds` (60 to 3600) replaces the smoke's 150-second supervisor
+  deadline for the whole session, including the journey's own waits.
+- Each `paths` entry, and `ca`, is converted to its Windows path. The translated
+  configuration, with the module's blob id, is saved as `journey.json` in the
+  evidence directory.
+
+The journey receives `config.webdriver`, the shared WebDriver helper's URL,
+`appPid()`, which returns the one owned Fluux process, and `picture(name)`, which
+saves `name.png` in the evidence directory. A journey assertion failure fails the
+run like a smoke failure; cleanup is unchanged.
+
+### Disposable TLS sign-in
+
+This journey shows that the actual Windows app can reach a disposable XMPP
+service in WSL and sign in through a disposable certificate authority. It reuses
+the Linux [Cancel journey's fixture](../linux-gui/cancel/README.md), which
+offers only TLS 1.3 with the `X25519MLKEM768` hybrid group and accepts one
+fixture account. Build the workspace first, then run from WSL:
+
+```sh
+bash scripts/native-tests/windows-gui/tls-sign-in/run-tls-sign-in.sh \
+  /absolute/temp-directory "$WORK" /absolute/output/windows-tls-sign-in
+bash scripts/native-tests/windows-gui/tls-sign-in/run-tls-sign-in.sh \
+  /absolute/temp-directory "$WORK" /absolute/output/windows-tls-untrusted --untrusted-ca
+```
+
+WSL needs a C compiler, OpenSSL 3.5 or later with development files, and Node.
+The launcher compiles the fixture, creates a CA and server certificate for
+`xmpp.fixture.test` that expire in two days, and starts the fixture on WSL's
+`127.0.0.1`. With WSL's mirrored networking, Windows reaches that loopback
+listener directly; no firewall rule, port proxy or Windows setting changes. Any
+local process could connect to the fixture while it runs; it holds no personal
+data. The app signs in through `tls://127.0.0.1:<port>`, so the certificate is
+still checked against the XMPP domain.
+
+The normal run expects the fixture's independent `negotiated` event to show
+TLS 1.3 and `X25519MLKEM768`, followed by authentication, presence and the
+signed-in view (`signed-in.png`). `--untrusted-ca` gives the app a valid root that
+did not issue the server certificate: the attempt must end at login with every
+fixture connection closed, no completed handshake and no authentication during a
+five-second observation (`untrusted-refused.png`). The app's own log must also
+classify every refused handshake as `certificate-untrusted`, so an unreadable CA
+or another TLS failure does not pass as a certificate refusal; those log lines are
+kept as `native-handshake-failures.log`.
+
+The launcher creates the output directory itself and refuses one that exists. The
+harness evidence, including `result.json` and `journey.jsonl`, goes in its
+`harness` subdirectory; the fixture's `server.jsonl` and `server-errors.log` sit
+beside it. If setup fails, the launcher prints its certificate and fixture logs.
+Certificates, keys and the compiled fixture are deleted when the launcher exits.
+
+This route qualifies reachability and certificate trust for a journey, not any
+TLS policy. A journey for another feature supplies its own fixture and
+assertions through the same configuration.
+
 ## Isolation and ownership
 
 A fresh browser profile alone is insufficient for the ordinary Dev executable:
@@ -136,8 +219,9 @@ Expect nonzero after native assertions and screenshot capture. Both success and
 failure must leave `job.json` with `remaining: 0` and `cleanup.json` without an
 error, with every owned directory removed. A nonempty `retained` or `errors` list is a
 cleanup failure, not a pass. Protocol calls have 30-second
-bounds; the supervisor allows 150 seconds for the worker and ten seconds for
-job shutdown. The WSL entry point converts SIGINT/SIGTERM to a cancellation file;
+bounds. The supervisor allows the smoke's worker 150 seconds by default; a
+journey's `deadlineSeconds` replaces that limit (see [Journeys](#journeys)). Job
+shutdown has ten seconds. The WSL entry point converts SIGINT/SIGTERM to a cancellation file;
 writing an empty `cancel` file in the run's evidence directory requests the same
 shutdown. Cancellation and the deadline produce nonzero status.
 

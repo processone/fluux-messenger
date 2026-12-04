@@ -5,7 +5,7 @@ import { hash } from 'node:crypto'
 import { appendFile, chmod, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { checkBuild, cleanupProfiles, parseOptions } from './common.mjs'
+import { checkBuild, checkJourney, cleanupProfiles, gitBlobId, parseOptions } from './common.mjs'
 
 const config = JSON.parse(await readFile(new URL('../../../apps/fluux/src-tauri/tauri.windows-gui.conf.json', import.meta.url), 'utf8'))
 const devConfig = JSON.parse(await readFile(new URL('../../../apps/fluux/src-tauri/tauri.dev.conf.json', import.meta.url), 'utf8'))
@@ -51,6 +51,27 @@ test('WSL entry-point options reject missing, duplicate and unknown inputs', () 
   assert.throws(() => parseOptions(['--inherited-profile', 'C:\\Temp'], allowed), /Unknown/)
 })
 
+// The README admits only reviewed, committed source on Windows; a journey module is resolved inside that export.
+test('journey configuration names a module inside the source export and bounds the session', () => {
+  const journey = {
+    module: 'scripts/native-tests/windows-gui/tls-sign-in/tls-sign-in-journey.mjs',
+    ca: '/home/tester/scratch/windows-tls-sign-in.Xb12/ca.pem', deadlineSeconds: 300,
+    paths: { events: '/home/tester/scratch/windows-tls-sign-in.Xb12/server.jsonl' },
+    data: { port: 40123, domain: 'xmpp.fixture.test', expect: 'signed-in' },
+  }
+  assert.deepEqual(checkJourney(journey), journey)
+  for (const module of ['../outside/journey.mjs', 'scripts/../../outside.mjs', 'scripts/./journey.mjs', '/home/tester/journey.mjs',
+    'scripts\\journey.mjs', 'scripts/journey.js', 'C:/journey.mjs']) {
+    assert.throws(() => checkJourney({ ...journey, module }), /repository-relative/, module)
+  }
+  assert.throws(() => checkJourney({ ...journey, ca: 'ca.pem' }), /absolute path/)
+  for (const deadlineSeconds of [undefined, 59, 3601, 120.5]) {
+    assert.throws(() => checkJourney({ ...journey, deadlineSeconds }), /deadlineSeconds/)
+  }
+  assert.throws(() => checkJourney({ ...journey, paths: { events: 'server.jsonl' } }), /absolute/)
+  assert.throws(() => checkJourney([journey]), /JSON object/)
+})
+
 async function profiles(action) {
   const directory = await mkdtemp(join(tmpdir(), 'fluux-cleanup-'))
   const local = join(directory, 'Local', config.identifier)
@@ -64,6 +85,15 @@ async function profiles(action) {
     await action({ local, roaming, token })
   } finally { await rm(directory, { recursive: true }) }
 }
+
+test('journey blob id matches Git for the exported bytes and changes with them', () => {
+  const module = 'scripts/native-tests/windows-gui/tls-sign-in/tls-sign-in-journey.mjs'
+  const cwd = new URL('.', import.meta.url)
+  const bytes = execFileSync('git', ['show', `HEAD:${module}`], { cwd })
+  const id = execFileSync('git', ['rev-parse', `HEAD:${module}`], { cwd, encoding: 'utf8' }).trim()
+  assert.equal(gitBlobId(bytes, 'sha1'), id)
+  assert.notEqual(gitBlobId(Buffer.concat([bytes, Buffer.from('\n')]), 'sha1'), id)
+})
 
 test('unconfirmed shutdown retains every profile without touching its marker', async () => {
   await profiles(async ({ local, roaming, token }) => {

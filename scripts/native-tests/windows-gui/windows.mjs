@@ -3,11 +3,11 @@ import { spawn, spawnSync, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import { createServer } from 'node:net'
-import { mkdir, readFile, writeFile, rm, access } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm, access, realpath } from 'node:fs/promises'
 import { appendFileSync, closeSync, openSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import { checkBuild, cleanupProfiles, driverVersion, encodedPowerShell, features, identity, parseOptions, psLiteral, sha256 } from './common.mjs'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { checkBuild, checkJourney, cleanupProfiles, driverVersion, encodedPowerShell, features, gitBlobId, identity, parseOptions, psLiteral, sha256 } from './common.mjs'
 import { confirmWorkspaceStopped, leaseFile, requireWorkspaceJob } from './workspace.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -119,7 +119,22 @@ async function port() {
   return value
 }
 
-async function run(workspace, evidence, fail, expectedCommit) {
+async function loadJourney(file) {
+  const journey = checkJourney(JSON.parse(await readFile(file, 'utf8')))
+  // In run mode this file executes from the workspace export, so the module resolves inside reviewed source.
+  const source = await realpath(resolve(here, '../../..'))
+  const module = join(source, ...journey.module.split('/'))
+  // A link or junction anywhere on the way would import a file other than the one checked here.
+  assert.equal(await realpath(module), module, 'Journey module must be a file of the source export itself')
+  assert.match(journey.blob, /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'The launcher must name the committed journey blob')
+  assert.equal(gitBlobId(await readFile(module), journey.blob.length === 64 ? 'sha256' : 'sha1'), journey.blob,
+    'Journey module differs from the reviewed commit')
+  await access(journey.ca)
+  return { ...journey, module: pathToFileURL(module).href, webdriver: pathToFileURL(join(source, 'scripts/native-tests/linux-gui/webdriver.mjs')).href }
+}
+
+async function run(workspace, evidence, fail, expectedCommit, journeyFile) {
+  const journey = journeyFile ? await loadJourney(journeyFile) : undefined
   const info = await inventory(workspace, expectedCommit)
   await writeFile(join(evidence, 'identity.json'), JSON.stringify(info, null, 2), { flag: 'wx' })
   const owned = []
@@ -139,11 +154,17 @@ async function run(workspace, evidence, fail, expectedCommit) {
     const driverPort = await port()
     let nativePort = await port()
     while (nativePort === driverPort) nativePort = await port()
-    await writeFile(config, JSON.stringify({ ...info, profile, evidence, driverPort, nativePort, fail }))
+    await writeFile(config, JSON.stringify({ ...info, profile, evidence, driverPort, nativePort, fail, journey }))
     const env = { ...process.env, FLUUX_GUI_TEST_TOKEN: token, WEBVIEW2_USER_DATA_FOLDER: join(profile, 'webview') }
+    if (journey) {
+      // rustls-native-certs reads these instead of the Windows stores, so the disposable CA is the only trust root.
+      // Windows names are case-insensitive, so an inherited variant in any case would still add roots.
+      for (const name of Object.keys(env)) if (/^SSL_CERT_(?:FILE|DIR)$/i.test(name)) delete env[name]
+      env.SSL_CERT_FILE = journey.ca
+    }
     // Inline commands work under Restricted script policy; no execution-policy setting is changed.
     const result = await ownedJob({ script: join(here, 'worker.mjs'), args: [config], workspace, env,
-      cancelFile: join(evidence, 'cancel'), record: join(evidence, 'job.json'), timeout: 150000 })
+      cancelFile: join(evidence, 'cancel'), record: join(evidence, 'job.json'), timeout: journey ? journey.deadlineSeconds * 1000 : 150000 })
     supervisorCode = result.code
     shutdownConfirmed = result.shutdownConfirmed
     assert.equal(supervisorCode, 0, 'Windows smoke failed; inspect worker-result.json and native.log')
@@ -159,7 +180,7 @@ async function main() {
   assert.equal(process.platform, 'win32', 'The Windows worker requires native Windows Node')
   const [mode, ...args] = process.argv.slice(2)
   internalWorker = mode === 'build-worker'
-  const options = parseOptions(args, { '--workspace': 'path', '--evidence': 'path', '--fail-after-session': 'flag', '--commit': 'value', '--lease-token': 'value' })
+  const options = parseOptions(args, { '--workspace': 'path', '--evidence': 'path', '--fail-after-session': 'flag', '--commit': 'value', '--lease-token': 'value', '--journey': 'path' })
   const workspace = resolve(options['--workspace'])
   workspaceLease = { file: leaseFile(workspace), token: options['--lease-token'] }
   await requireWorkspaceJob(workspaceLease)
@@ -184,7 +205,7 @@ async function main() {
   }
   if (mode === 'preflight') { console.log(JSON.stringify(await inventory(workspace, options['--commit']), null, 2)); return }
   assert.equal(mode, 'run')
-  await run(workspace, resolve(options['--evidence']), options['--fail-after-session'] ?? false, options['--commit'])
+  await run(workspace, resolve(options['--evidence']), options['--fail-after-session'] ?? false, options['--commit'], options['--journey'] && resolve(options['--journey']))
 }
 main().catch(error => {
   if (buildLog) appendFileSync(buildLog, `${error.stack}\n`)

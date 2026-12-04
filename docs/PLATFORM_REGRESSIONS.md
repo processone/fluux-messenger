@@ -73,6 +73,10 @@ including a forced failure, with versioned evidence outside the checkout.
 It requires an interactive Windows desktop and matching WebView2/Edge drivers;
 missing prerequisites fail rather than skip. It does not qualify credentials,
 tray behavior, focus after switching windows, installers or releases.
+Committed journeys extend the same session for feature checks; the disposable
+TLS sign-in journey shows the Windows app reaching a WSL-hosted XMPP fixture
+through a disposable CA and refusing an unrelated one, without changing Windows
+certificate stores or firewall settings.
 
 ## Shared application scenarios
 
