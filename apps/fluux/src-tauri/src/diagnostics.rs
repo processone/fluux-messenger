@@ -395,19 +395,18 @@ fn is_local_name(host: &str) -> bool {
         .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
 }
 
-/// Whether `text` starts with a token this export wrote. A port has at most five
-/// digits, so a server named `addr` is not taken for one.
-fn starts_with_token(text: &str) -> bool {
-    text.strip_prefix("addr:")
-        .is_some_and(|rest| rest.len() >= 8 && rest.bytes().take(8).all(|b| b.is_ascii_hexdigit()))
-}
+/// Put before each token the route and address rules write, until the line is
+/// done. A token's shape proves nothing: `addr:00005223` is a server and a port.
+const WRITTEN: char = '\u{E000}';
 
-/// Whether an emitter wrote `value` after `before` to say there is no server:
-/// an absent `Option` field, or the SDK's connection-failure fallback. The same
-/// words anywhere else are server names.
-fn marks_absence(before: &str, value: &str) -> bool {
-    (value == "None" && before.ends_with("domain="))
-        || (value == "unknown" && before.ends_with("Server: "))
+/// Whether an emitter wrote the whole `value` to say there is no server: an
+/// absent `Option` field, or the SDK's connection-failure fallback. The same
+/// words with a port, in a query or anywhere else are server names.
+fn marks_absence(before: &str, value: &str, after: &str) -> bool {
+    let ends_field = after.is_empty() || after.starts_with(char::is_whitespace);
+    ends_field
+        && ((value == "None" && before.ends_with(" domain="))
+            || (value == "unknown" && before.ends_with("Server: ")))
 }
 
 /// Where the host lies within a raw value, splitting off a port as
@@ -446,7 +445,9 @@ fn labelled_hosts(line: &str) -> Vec<Range<usize>> {
         for value in pattern.captures_iter(line).filter_map(|c| c.get(1)) {
             let text = value.as_str();
             // The scheme of a URL, which the URL rule reads.
-            if line[value.end()..].starts_with("//") {
+            if line[value.end()..].starts_with("//")
+                || marks_absence(&line[..value.start()], text, &line[value.end()..])
+            {
                 continue;
             }
             let host = host_in(text, is_input);
@@ -455,10 +456,7 @@ fn labelled_hosts(line: &str) -> Vec<Range<usize>> {
     }
     hosts.retain(|range| {
         let host = &line[range.clone()];
-        !host.is_empty()
-            && !starts_with_token(&line[range.start..])
-            && !marks_absence(&line[..range.start], host)
-            && !is_local_name(host)
+        !host.is_empty() && !host.starts_with(WRITTEN) && !is_local_name(host)
     });
     hosts.sort_by_key(|range| (range.start, usize::MAX - range.end));
     let mut copied = 0;
@@ -571,7 +569,7 @@ impl AddressScrubber {
         let line = ROUTE.replace_all(line, |c: &Captures| {
             let decoded = percent_decode(&c[2]);
             let bare = decoded.split('/').next().unwrap_or_default();
-            format!("{}{}", &c[1], self.token(bare))
+            format!("{}{WRITTEN}{}", &c[1], self.token(bare))
         });
         let mut line = self.scrub_addresses(&line);
         // From the end, so earlier ranges stay valid.
@@ -596,7 +594,7 @@ impl AddressScrubber {
                     c[0].to_string()
                 }
             })
-            .into_owned()
+            .replace(WRITTEN, "")
     }
 
     fn scrub_ips(&self, pattern: &Regex, line: &str) -> String {
@@ -630,6 +628,7 @@ impl AddressScrubber {
             }
             let end = whole.end() + resource_length(&line[..whole.start()], &line[whole.end()..]);
             out.push_str(&line[copied..whole.start()]);
+            out.push(WRITTEN);
             out.push_str(&self.token(&format!("{}@{}", &c[1], &c[2])));
             copied = end;
         }
@@ -1115,7 +1114,10 @@ INFO fluux::xmpp_proxy: Using explicit endpoint host=none port=5222 domain=None
 INFO webview: start_xmpp_proxy start server=tls://addr:5223
 ERROR fluux: TCP connect failed to addr:5223: refused
   - unknown:5222 (Tcp): timed out after 10s
-WARN webview: reason: unknown). Server: unknown"#,
+WARN webview: reason: unknown). Server: unknown
+WARN webview: reason: unknown). Server: unknown:5223
+INFO webview: start server=tls://edge:5223?domain=None
+INFO webview: start server=tls://addr:00005223"#,
         );
         let (unknown, none, addr) = (s.token("unknown"), s.token("none"), s.token("addr"));
         assert_eq!(
@@ -1126,7 +1128,12 @@ INFO fluux::xmpp_proxy: Using explicit endpoint host={none} port=5222 domain=Non
 INFO webview: start_xmpp_proxy start server=tls://{addr}:5223
 ERROR fluux: TCP connect failed to {addr}:5223: refused
   - {unknown}:5222 (Tcp): timed out after 10s
-WARN webview: reason: unknown). Server: unknown"#
+WARN webview: reason: unknown). Server: unknown
+WARN webview: reason: unknown). Server: {unknown}:5223
+INFO webview: start server=tls://{}:5223?domain={}
+INFO webview: start server=tls://{addr}:00005223"#,
+                s.token("edge"),
+                s.token("none"),
             )
         );
     }
