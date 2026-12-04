@@ -103,6 +103,8 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
   const [isLoading, setIsLoading] = useState(true)
   const [isLoadingOlder, setIsLoadingOlder] = useState(false)
   const [isHistoryComplete, setIsHistoryComplete] = useState(false)
+  // The first render after switching results still holds the previous result's messages and flags.
+  const [loadedResult, setLoadedResult] = useState<typeof previewResult>(null)
 
   const highlightedMessage = useMemo(() => {
     if (!previewResult) return null
@@ -195,7 +197,10 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
         console.warn('Failed to load search context messages:', err)
         if (!cancelled) setMessages([])
       } finally {
-        if (!cancelled) setIsLoading(false)
+        if (!cancelled) {
+          setIsLoading(false)
+          setLoadedResult(previewResult)
+        }
       }
     }
 
@@ -265,7 +270,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
 
   if (!previewResult || !highlightedMessage) return null
 
-  const isAtMessageLimit = !isLoading && messages.length >= PREVIEW_MESSAGE_LIMIT && !isHistoryComplete
+  const isAtMessageLimit = !isLoading && loadedResult === previewResult && messages.length >= PREVIEW_MESSAGE_LIMIT && !isHistoryComplete
 
   // Resolve conversation name
   const conversationName = previewResult.conversationName

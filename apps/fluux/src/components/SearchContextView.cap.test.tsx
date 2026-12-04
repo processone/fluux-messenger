@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 import 'fake-indexeddb/auto'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { Profiler } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { clearAllMessages, saveMessages } from '@fluux/sdk/cache'
 import * as cache from '@fluux/sdk/cache'
@@ -112,4 +113,39 @@ it('ends history below the cap with no notice when a short page exhausts the cac
   await waitFor(() => expect(screen.getByText('chat.historyStart')).toBeInTheDocument(), waitSlow)
   expect(screen.queryByRole('button', { name: /chat\.loadEarlierMessages/ })).toBeNull()
   expect(screen.queryByText('search.previewCapNotice')).toBeNull()
+})
+
+it('never shows the previous result\'s cap notice under a newly selected result', slow, async () => {
+  const all = roomMessages(1000)
+  await saveMessages('room', all)
+  const resultFor = (index: number, conversationName: string): SearchResult => ({ indexId: `switch-${index}`,
+    messageId: all[index].id, isRoom: true, conversationId: roomJid, conversationName, from: all[index].from,
+    stanzaId: all[index].stanzaId, body: all[index].body, timestamp: +all[index].timestamp, source: 'local', matchSnippet: null })
+  const searchState = vi.mocked(useSearch).getMockImplementation()!()
+  const select = (previewResult: SearchResult) =>
+    vi.mocked(useSearch).mockReturnValue({ ...searchState, previewResult, query: '', setPreviewResult: vi.fn() })
+  // Sampled at every commit: the stale frame is replaced before an assertion after the update could see it.
+  const noticeUnderSecondResult: boolean[] = []
+  const view = () => (
+    <Profiler id="preview" onRender={() => {
+      if (screen.queryByText('Second result')) noticeUnderSecondResult.push(!!screen.queryByText('search.previewCapNotice'))
+    }}>
+      <SearchContextView />
+    </Profiler>
+  )
+
+  select(resultFor(900, 'First result'))
+  const { rerender } = render(view())
+  await screen.findByText(all[900].body)
+  for (let press = 1; press <= 4; press++) {
+    fireEvent.click(screen.getByRole('button', { name: /chat\.loadEarlierMessages/ }))
+    await waitFor(() => expect(rowCount()).toBe(100 + press * 50), waitSlow)
+  }
+  expect(screen.getByText('search.previewCapNotice')).toBeInTheDocument()
+
+  select(resultFor(300, 'Second result'))
+  rerender(view())
+  await screen.findByText(all[300].body, undefined, waitSlow)
+  expect(noticeUnderSecondResult.length).toBeGreaterThan(1)
+  expect(noticeUnderSecondResult).not.toContain(true)
 })
