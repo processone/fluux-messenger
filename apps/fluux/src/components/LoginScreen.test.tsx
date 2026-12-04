@@ -208,7 +208,7 @@ describe('LoginScreen', () => {
             render(<LoginScreen />)
 
             // Turn on Advanced mode
-            fireEvent.click(screen.getByRole('button', { name: 'login.advancedMode' }))
+            fireEvent.click(screen.getByRole('switch', { name: 'login.advancedMode' }))
 
             // Server input should now be visible
             expect(await screen.findByPlaceholderText('login.serverPlaceholder')).toBeInTheDocument()
@@ -361,7 +361,7 @@ describe('LoginScreen', () => {
 
             fireEvent.change(screen.getByLabelText('login.jidLabel'), { target: { value: 'alice@process-one.net' } })
             fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'secret' } })
-            fireEvent.click(screen.getByRole('button', { name: 'login.advancedMode' }))
+            fireEvent.click(screen.getByRole('switch', { name: 'login.advancedMode' }))
             const serverInput = await screen.findByPlaceholderText('login.serverPlaceholder')
             fireEvent.change(serverInput, { target: { value: 'chat.custom.net' } })
             fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
@@ -427,8 +427,8 @@ describe('LoginScreen', () => {
 
             fireEvent.change(screen.getByLabelText('login.jidLabel'), { target: { value: 'alice@example.com' } })
             fireEvent.change(screen.getByLabelText('login.passwordLabel'), { target: { value: 'secret' } })
-            // Show and fill server field via the kebab menu
-            fireEvent.click(screen.getByRole('button', { name: 'login.advancedMode' }))
+            // Show and fill server field via the Advanced mode switch
+            fireEvent.click(screen.getByRole('switch', { name: 'login.advancedMode' }))
             const serverInput = await screen.findByPlaceholderText('login.serverPlaceholder')
             fireEvent.change(serverInput, { target: { value: 'wss://custom.example.com/ws' } })
             fireEvent.click(screen.getByRole('button', { name: 'login.connect' }))
@@ -693,21 +693,84 @@ describe('LoginScreen — advanced-mode toggle', () => {
 
   it('renders the toggle off and hides the server field by default', () => {
     render(<LoginScreen />)
-    expect(screen.getByRole('button', { name: 'login.advancedMode' })).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.getByRole('switch', { name: 'login.advancedMode' })).toHaveAttribute('aria-checked', 'false')
     expect(screen.queryByText('login.serverLabel')).not.toBeInTheDocument()
-    // The old inline advanced-mode checkbox is gone.
+    expect(document.querySelector('#login-advanced-mode')).toHaveAttribute('role', 'switch')
+  })
+
+  it('places the server field after the switch, after Remember me, in document order (not Tab traversal)', () => {
+    useAdvancedModeStore.setState({ advancedMode: true })
+    render(<LoginScreen />)
+    const remember = document.querySelector('#remember') as HTMLElement
+    const sw = document.querySelector('#login-advanced-mode') as HTMLElement
+    const server = document.querySelector('#server') as HTMLElement
+    const order = Array.from(document.querySelectorAll('#remember, #login-advanced-mode, #server'))
+    expect(order).toEqual([remember, sw, server])
+  })
+
+  it('has no legacy pressed button for Advanced mode', () => {
+    render(<LoginScreen />)
+    expect(screen.queryByRole('button', { name: 'login.advancedMode' })).toBeNull()
     expect(document.querySelector('#advanced-mode')).toBeNull()
   })
 
-  it('reveals the server field when advanced mode is enabled via the toggle', async () => {
+  it('turns Advanced mode off from the switch, hiding a field it alone revealed', async () => {
+    useAdvancedModeStore.setState({ advancedMode: true })
     render(<LoginScreen />)
-    fireEvent.click(screen.getByRole('button', { name: 'login.advancedMode' }))
-
+    fireEvent.click(screen.getByRole('switch', { name: 'login.advancedMode' }))
     await waitFor(() => {
-      expect(screen.getByText('login.serverLabel')).toBeInTheDocument()
+      expect(screen.queryByText('login.serverLabel')).not.toBeInTheDocument()
     })
+    expect(useAdvancedModeStore.getState().advancedMode).toBe(false)
+  })
+
+  it('flips the switch when its label row is clicked', () => {
+    render(<LoginScreen />)
+    fireEvent.click(screen.getByText('login.advancedMode'))
     expect(useAdvancedModeStore.getState().advancedMode).toBe(true)
-    expect(screen.getByRole('button', { name: 'login.advancedMode' })).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  describe('with a saved server address', () => {
+    beforeEach(() => {
+      localStorage.setItem('xmpp-last-server', 'wss://saved.example/ws')
+      useAdvancedModeStore.setState({ advancedMode: true })
+    })
+    afterEach(() => {
+      localStorage.removeItem('xmpp-last-server')
+    })
+
+    it('lets Off through while the saved server independently keeps the field shown', async () => {
+      render(<LoginScreen />)
+      const sw = screen.getByRole('switch', { name: 'login.advancedMode' })
+      await waitFor(() => expect(screen.getByLabelText('login.serverLabel')).toHaveValue('wss://saved.example/ws'))
+      expect(sw).not.toBeDisabled()
+      fireEvent.click(sw)
+      expect(useAdvancedModeStore.getState().advancedMode).toBe(false)
+      expect(screen.getByLabelText('login.serverLabel')).toHaveValue('wss://saved.example/ws')
+    })
+
+    it('treats a whitespace-only address as an override the switch protects', () => {
+      localStorage.removeItem('xmpp-last-server')
+      render(<LoginScreen />)
+      const sw = screen.getByRole('switch', { name: 'login.advancedMode' })
+      expect(sw).not.toBeDisabled()
+      fireEvent.change(screen.getByLabelText('login.serverLabel'), { target: { value: '  ' } })
+      // The typed value reveals the field, so Off would keep it: still enabled.
+      expect(sw).not.toBeDisabled()
+      fireEvent.keyDown(window, { key: ',', ctrlKey: true })
+      expect(sw).toBeDisabled()
+    })
+
+    it('shows the switch on but disabled when Off would hide the saved address', async () => {
+      render(<LoginScreen />)
+      await waitFor(() => expect(screen.getByLabelText('login.serverLabel')).toHaveValue('wss://saved.example/ws'))
+      fireEvent.keyDown(window, { key: ',', ctrlKey: true })
+      const sw = screen.getByRole('switch', { name: 'login.advancedMode' })
+      expect(sw).toHaveAttribute('aria-checked', 'true')
+      expect(sw).toBeDisabled()
+      fireEvent.click(sw)
+      expect(useAdvancedModeStore.getState().advancedMode).toBe(true)
+    })
   })
 })
 
