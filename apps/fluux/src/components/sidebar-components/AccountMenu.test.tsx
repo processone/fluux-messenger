@@ -128,7 +128,7 @@ function expectHelpItemsOrder(
 
 const helpRow = () => screen.getByRole('menuitem', { name: 'menu.helpAndInfo' })
 const helpFlyout = () => screen.getByRole('menu', { name: 'menu.helpAndInfo' })
-const openHelp = () => fireEvent.click(helpRow())
+const openHelp = () => fireEvent.click(helpRow(), { detail: 1 })
 
 beforeEach(() => {
   mobile = false
@@ -357,16 +357,35 @@ describe('AccountMenu row and menu', () => {
     })
   })
 
-  it('focuses the flyout when Enter, Space or the opening arrow reach a row whose flyout hover already opened', () => {
+  it.each(['Enter', ' ', 'ArrowRight'])('focuses the flyout when %j reaches a row whose flyout hover already opened', (key) => {
     render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
     fireEvent.click(row())
-    fireEvent.mouseEnter(helpRow())
-    expect(document.activeElement).not.toBe(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
     helpRow().focus()
-    fireEvent.keyDown(helpRow(), { key: 'Enter' })
+    fireEvent.mouseEnter(helpRow())
+    expect(document.activeElement).toBe(helpRow())
+    fireEvent.keyDown(helpRow(), { key })
     expect(document.activeElement).toBe(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
     expect(screen.queryByRole('menu', { name: 'menu.helpAndInfo' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(helpRow())
+  })
+
+  // Review: an activation delivered as a click alone, as assistive technology sends it.
+  it.each([false, true])('focuses the flyout on a click with no pointer behind it (hover first %s)', (hoverFirst) => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    helpRow().focus()
+    if (hoverFirst) fireEvent.mouseEnter(helpRow())
+    fireEvent.click(helpRow(), { detail: 0 })
+    expect(document.activeElement).toBe(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
+  })
+
+  it('leaves focus on the row for a pointer click', () => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    helpRow().focus()
+    fireEvent.click(helpRow(), { detail: 1 })
+    expect(helpFlyout()).toBeInTheDocument()
     expect(document.activeElement).toBe(helpRow())
   })
 

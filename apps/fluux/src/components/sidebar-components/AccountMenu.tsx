@@ -339,20 +339,26 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
     ;(helpOpen ? backRef.current : helpRowRef.current)?.focus()
   }, [helpOpen, isOpen, helpAsPage])
 
+  // Opening without a pointer moves focus in: the parent's key handler keeps Tab and arrows to
+  // its own rows, so a flyout left unfocused could not be reached.
+  const openHelpWithFocus = () => {
+    if (helpFlyoutOpen) {
+      // Hover already opened it: the flyout is mounted, so focus its first item now.
+      helpMenuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus()
+      return
+    }
+    // A flyout mounted here takes focus in its own commit; the help page takes it on its Back
+    // row through the page effect.
+    focusFlyoutOnOpen.current = !helpAsPage
+    setHelpOpen(true)
+  }
+
   const openHelpByKey = (e: React.KeyboardEvent) => {
     if (isMobile) return
     if (e.key === (isRtl() ? 'ArrowLeft' : 'ArrowRight') || e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       e.stopPropagation()
-      if (helpFlyoutOpen) {
-        // Hover already opened it: the flyout is mounted, so focus its first item now.
-        helpMenuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus()
-        return
-      }
-      // A flyout mounted by this key takes focus in its own commit; the help page takes it on
-      // its Back row through the page effect.
-      focusFlyoutOnOpen.current = !helpAsPage
-      setHelpOpen(true)
+      openHelpWithFocus()
     }
   }
 
@@ -450,7 +456,8 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
       aria-expanded={helpOpen}
       data-account-item
       data-help-row
-      onClick={() => setHelpOpen(true)}
+      // detail 0 is an activation with no pointer behind it, as assistive technology sends.
+      onClick={(e) => (e.detail === 0 ? openHelpWithFocus() : setHelpOpen(true))}
       onMouseEnter={() => !helpAsPage && setHelpOpen(true)}
       onKeyDown={openHelpByKey}
       className={itemClass}

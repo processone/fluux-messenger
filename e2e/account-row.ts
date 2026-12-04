@@ -117,6 +117,28 @@ test.describe('account row (desktop)', () => {
     await expect(page.locator('[data-modal="true"]')).toBeVisible()
   })
 
+  test('focus follows a hover-opened flyout into a key press or a pointerless click, and back out', async ({ page }) => {
+    await boot(page)
+    await row(page).click()
+    const menu = page.getByRole('menu').first()
+    const help = menu.getByRole('menuitem', { name: 'Help & info' })
+    const flyout = page.getByRole('menu', { name: 'Help & info' })
+    const first = flyout.getByRole('menuitem', { name: "What's New" })
+    const away = menu.getByRole('menuitemradio', { name: 'Away' })
+    for (const activate of [() => page.keyboard.press('Enter'), () => help.evaluate((el: HTMLElement) => el.click())]) {
+      await help.focus()
+      await help.hover()
+      await expect(flyout).toBeVisible()
+      await expect(help).toBeFocused()
+      await activate()
+      await expect(first).toBeFocused()
+      // The pointer moves on while the flyout owns focus: the row takes it back.
+      await away.hover()
+      await expect(flyout).toHaveCount(0)
+      await expect(help).toBeFocused()
+    }
+  })
+
   test('every help item reaches its destination, and the console row follows advanced mode', async ({ page }) => {
     await boot(page)
     const flyout = page.getByRole('menu', { name: 'Help & info' })
