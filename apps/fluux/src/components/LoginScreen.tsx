@@ -19,6 +19,7 @@ import { isShuttingDown } from '@/utils/appShutdown'
 import { prewarmOpenpgpUnlock } from '@/utils/openpgpPrewarm'
 import { ensureDeepLinkRouter } from '@/utils/deepLinkRouter'
 import { LoginErrorPanel } from './LoginErrorPanel'
+import { Toggle } from '@/components/ui/Toggle'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
 import { useLoginPrefillDeepLink } from '@/hooks/useLoginPrefillDeepLink'
@@ -101,8 +102,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const hasLoadedCredentials = useRef(false)
   const hasAutoConnected = useRef(false)
 
-  // Advanced mode: a corner kebab menu on the login screen provides the toggle
-  // that unlocks advanced surfaces (XMPP console, Advanced settings category).
+  // Advanced mode: the login switch flips the flag that unlocks advanced surfaces
+  // (XMPP console, Advanced settings category).
   const advancedMode = useAdvancedModeStore((s) => s.advancedMode)
   const setAdvancedMode = useAdvancedModeStore((s) => s.setAdvancedMode)
 
@@ -522,6 +523,51 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             </div>
           </div>
 
+          {/* Remember Me */}
+          <div className="flex items-center gap-3">
+            <input
+              id="remember"
+              type="checkbox"
+              checked={rememberMe}
+              onChange={(e) => setRememberMe(e.target.checked)}
+              disabled={isLoading}
+              className="size-4 shrink-0 rounded border border-fluux-border bg-fluux-bg
+                         checked:bg-fluux-brand checked:border-fluux-brand"
+            />
+            <label htmlFor="remember" className="min-w-0 flex-1 text-sm text-fluux-text flex items-center gap-2">
+              <KeyRound className="size-4 shrink-0 text-fluux-muted" />
+              <span>
+                {t('login.rememberMe')}
+                <span className="block sm:inline sm:ms-1 text-xs text-fluux-muted">
+                  {t(usesKeychain ? 'login.storedInKeychain' : 'login.staySignedIn')}
+                </span>
+              </span>
+            </label>
+          </div>
+
+          {/* Advanced mode switch on its own row: the server field opens directly after it, so
+              reading and Tab order reach the field it reveals. The same flag unlocks the app's
+              expert surfaces (XMPP console, Settings > Advanced). */}
+          <div className="flex items-center justify-between gap-3 tap-target">
+            <label htmlFor="login-advanced-mode" className="min-w-0 flex-1 text-sm text-fluux-text flex items-center gap-2">
+              <Wrench className="size-4 shrink-0 text-fluux-muted" />
+              <span>{t('login.advancedMode')}</span>
+            </label>
+            <Toggle
+              id="login-advanced-mode"
+              checked={advancedMode}
+              onChange={(next) => {
+                // Turning it off would not hide a field that something else revealed (saved
+                // server, link, error, shortcut) and Fluux would still use its address, so the
+                // switch stays visibly on and ignores input instead of looking inert.
+                if (advancedMode && showServerField) return
+                setAdvancedMode(next)
+              }}
+              disabled={isLoading}
+            />
+          </div>
+
+
           {/* Server field — shown when advanced mode is on, or auto-revealed by
               a saved server, a deep-link prefill, or a non-auth connect error. */}
           {(showServerField || advancedMode) && (
@@ -553,44 +599,6 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               )}
             </div>
           )}
-
-          {/* Remember Me — checkbox on the left, advanced-mode kebab right-aligned
-              on the same line to keep the header clean. The toggle reveals the
-              custom-server field below and unlocks the app's expert surfaces. */}
-          <div className="flex items-center gap-3">
-            <input
-              id="remember"
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) => setRememberMe(e.target.checked)}
-              disabled={isLoading}
-              className="size-4 shrink-0 rounded border border-fluux-border bg-fluux-bg
-                         checked:bg-fluux-brand checked:border-fluux-brand"
-            />
-            <label htmlFor="remember" className="min-w-0 flex-1 text-sm text-fluux-text flex items-center gap-2">
-              <KeyRound className="size-4 shrink-0 text-fluux-muted" />
-              <span>
-                {t('login.rememberMe')}
-                <span className="block sm:inline sm:ms-1 text-xs text-fluux-muted">
-                  {t(usesKeychain ? 'login.storedInKeychain' : 'login.staySignedIn')}
-                </span>
-              </span>
-            </label>
-            {/* A visible toggle rather than a menu: it is the form's only option, and it reveals
-                the server field below. */}
-            <button
-              type="button"
-              aria-pressed={advancedMode}
-              onClick={() => setAdvancedMode(!advancedMode)}
-              disabled={isLoading}
-              className={`ms-auto shrink-0 inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-xs transition-colors tap-target
-                         hover:bg-fluux-hover disabled:opacity-50
-                         ${advancedMode ? 'text-fluux-brand-on-tint bg-fluux-brand/10' : 'text-fluux-muted hover:text-fluux-text'}`}
-            >
-              <Wrench className="size-3.5" />
-              {t('login.advancedMode')}
-            </button>
-          </div>
 
           {/* Keychain indicator */}
           {loadedFromKeychain && (
