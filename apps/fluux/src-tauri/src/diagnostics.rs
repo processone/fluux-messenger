@@ -385,6 +385,12 @@ static IP_V6: LazyLock<Regex> =
     LazyLock::new(|| regex(r"[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?:\.\d{1,3}){3})?"));
 static HOSTNAME: LazyLock<Regex> =
     LazyLock::new(|| regex(r"[\p{L}\p{N}_\-]+(?:\.[\p{L}\p{N}_\-]+)+"));
+/// The OS and engine versions in a setup record the native side logged: dotted
+/// numbers there, such as a four-part kernel release, are not IP addresses.
+/// Anchored on the target so a webview message cannot claim the exemption.
+static NATIVE_VERSIONS: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r#"^\S+\s+INFO fluux: \[Environment\] app=.*? os=("[^"]*"|\S+).*? webview=("[^"]*"|\S+)"#)
+});
 
 fn is_local_name(host: &str) -> bool {
     matches!(
@@ -565,6 +571,12 @@ impl AddressScrubber {
     /// the text, so no rule can take a character of the line for its own mark.
     pub fn scrub(&self, line: &str) -> String {
         let mut spans = Spans::default();
+        // Claimed first, as themselves, so no later rule reads them.
+        if let Some(record) = NATIVE_VERSIONS.captures(line) {
+            for version in record.iter().skip(1).flatten() {
+                spans.claim(version.range(), version.as_str().to_string());
+            }
+        }
         for route in ROUTE.captures_iter(line) {
             let id = route.get(2).expect("a route names an id");
             let decoded = percent_decode(id.as_str());
@@ -1203,6 +1215,22 @@ INFO webview: start server=tls://{addr}:00005223"#,
                 s.token("room@conf.test"),
                 s.token("alice@team.test")
             )
+        );
+    }
+
+    // An earlier launch's record is the only trace of the kernel it ran on.
+    #[test]
+    fn native_record_versions_are_kept_and_addresses_still_replaced() {
+        let mut s = AddressScrubber::new(RandomState::new());
+        let record = "2026-12-04T12:28:03.236501Z  INFO fluux: [Environment] app=0.19.0 commit=a52f86343 package=unknown os=\"Ubuntu 26.04.1 LTS kernel 6.18.58.1-microsoft-standard-WSL2\" arch=x86_64 webview=2.52.6 displays=1";
+        let out = scrubbed(
+            &mut s,
+            &format!("{record}\nconnect 192.0.2.44:5223\nINFO webview: [Environment] app=1 os=\"192.0.2.44\" webview=1"),
+        );
+        let token = s.token("192.0.2.44");
+        assert_eq!(
+            out,
+            format!("{record}\nconnect {token}:5223\nINFO webview: [Environment] app=1 os=\"{token}\" webview=1")
         );
     }
 
