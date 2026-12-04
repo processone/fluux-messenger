@@ -1212,26 +1212,29 @@ async fn save_diagnostics(
 ) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
 
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    app.dialog()
-        .file()
-        .set_file_name(format!(
-            "fluux-diagnostics-{}.txt",
-            time::OffsetDateTime::now_utc().date()
-        ))
-        .add_filter("Text", &["txt"])
-        .save_file(move |path| {
-            let _ = tx.send(path);
-        });
-    let Some(path) = rx.await.map_err(|error| error.to_string())? else {
+    let chosen = diagnostics::choose_then_stamp(time::OffsetDateTime::now_utc, |name| async {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.dialog()
+            .file()
+            .set_file_name(name)
+            .add_filter("Text", &["txt"])
+            .save_file(move |path| {
+                let _ = tx.send(path);
+            });
+        let Some(path) = rx.await.map_err(|error| error.to_string())? else {
+            return Ok(None);
+        };
+        path.into_path()
+            .map(Some)
+            .map_err(|error| error.to_string())
+    })
+    .await?;
+    let Some((path, now)) = chosen else {
         return Ok(false);
     };
-    let path = path.into_path().map_err(|error| error.to_string())?;
     let dir = log_directory.0.clone();
     let environment = diagnostics::logged_environment_line();
     let note = export_note.unwrap_or_default();
-    // Read once the dialog is confirmed, which may be after midnight.
-    let now = time::OffsetDateTime::now_utc();
     tauri::async_runtime::spawn_blocking(move || {
         diagnostics::save_export(&path, &environment, &dir, now, &note)
     })

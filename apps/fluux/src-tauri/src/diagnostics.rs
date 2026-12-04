@@ -344,8 +344,19 @@ static URL_HOST: LazyLock<Regex> = LazyLock::new(|| {
 /// Places where the app's and the proxy's log lines print a server name or address.
 static SERVER_FIELD: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r#"((?i:\b(?:domain|host|server|server_input|srv|peer|tls_name)=(?:Some\()?"?|\bServer: |MUC service: |HTTP Upload service: |component\(s\) on |start\(\) \(|TCP connect failed to |DNS resolution failed for |no addresses resolved for |TLS handshake failed with |DnsName\(\\?"))(\[[0-9A-Fa-f:.]+\]|[^\s"'()\[\],;\\:/]+)(://)?"#,
+        r#"((?i:\b(?:domain|host|server|server_input|srv|peer|tls_name)=(?:Some\()?"?|\bServer: |MUC service: |HTTP Upload service: |component\(s\) on |start\(\) \(|TLS handshake failed with |internationalized domain name '|DnsName\(\\?"))(\[[0-9A-Fa-f:.]+\]|[^\s"'()\[\],;\\:/]+)(://)?"#,
     )
+});
+/// `host:port` the proxy prints without a field name, in its DNS and connect
+/// errors and in each entry of the failed-endpoint list. The port ends the
+/// host, so an unbracketed IPv6 host is split from it here and nowhere else.
+static ENDPOINT: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+    [
+        regex(
+            r#"(?:TCP connect failed to |DNS resolution failed for |no addresses resolved for )([^\s"'()\[\],;\\]+):\d{1,5}\b"#,
+        ),
+        regex(r#"- ([^\s"'()\[\],;\\]+):\d{1,5} \((?:DirectTls|Tcp)\)"#),
+    ]
 });
 /// Candidate IP literals; [`is_remote_ip`] decides which are addresses.
 static IP_V4: LazyLock<Regex> = LazyLock::new(|| regex(r"\d{1,3}(?:\.\d{1,3}){3}"));
@@ -423,12 +434,12 @@ impl AddressScrubber {
     }
 
     fn token(&self, address: &str) -> String {
-        format!(
-            "addr:{:08x}",
-            // `[v6]` and `v6` are one address.
-            self.key
-                .hash_one(address.trim_matches(['[', ']']).to_lowercase()) as u32
-        )
+        // Every spelling of one IP address gets one token.
+        let bare = address.trim_matches(['[', ']']);
+        let canonical = bare
+            .parse::<IpAddr>()
+            .map_or_else(|_| bare.to_lowercase(), |ip| ip.to_string());
+        format!("addr:{:08x}", self.key.hash_one(canonical) as u32)
     }
 
     fn remember(&mut self, domain: &str) {
@@ -454,6 +465,9 @@ impl AddressScrubber {
         for url in URL_HOST.captures_iter(line) {
             self.remember(&url[2]);
         }
+        for endpoint in ENDPOINT.iter().flat_map(|p| p.captures_iter(line)) {
+            self.remember(&endpoint[1]);
+        }
         for named in SERVER_FIELD.captures_iter(line) {
             if named.get(3).is_none() {
                 self.remember(&named[2]);
@@ -467,7 +481,22 @@ impl AddressScrubber {
             let bare = decoded.split('/').next().unwrap_or_default();
             format!("{}{}", &c[1], self.token(bare))
         });
-        let line = self.scrub_addresses(&line);
+        let mut line = self.scrub_addresses(&line);
+        for pattern in ENDPOINT.iter() {
+            line = pattern
+                .replace_all(&line, |c: &Captures| {
+                    let (all, host) = (&c[0], &c[1]);
+                    if is_local_name(host) {
+                        all.to_string()
+                    } else {
+                        all.replacen(host, &self.token(host), 1)
+                    }
+                })
+                .into_owned();
+        }
+        // Whole IP literals go before the rules below, which stop at a colon.
+        let line = self.scrub_ips(&IP_V6, &line);
+        let line = self.scrub_ips(&IP_V4, &line);
         let line = URL_HOST.replace_all(&line, |c: &Captures| {
             if is_local_name(&c[2]) {
                 c[0].to_string()
@@ -484,8 +513,6 @@ impl AddressScrubber {
                 format!("{}{}", &c[1], self.token(value))
             }
         });
-        let line = self.scrub_ips(&IP_V6, &line);
-        let line = self.scrub_ips(&IP_V4, &line);
         HOSTNAME
             .replace_all(&line, |c: &Captures| {
                 let name = c[0].to_lowercase();
@@ -507,10 +534,17 @@ impl AddressScrubber {
         pattern
             .replace_all(line, |c: &Captures| {
                 let found = c.get(0).expect("a match has a whole group");
-                if is_remote_ip(line, found.start(), found.end()) {
-                    self.token(found.as_str())
+                let text = found.as_str();
+                // A colon after an address, as in `…::7: timed out`, is not part of it.
+                let trimmed = match text.strip_suffix(':') {
+                    Some(rest) if !rest.ends_with(':') => rest,
+                    _ => text,
+                };
+                let end = found.start() + trimmed.len();
+                if is_remote_ip(line, found.start(), end) {
+                    format!("{}{}", self.token(trimmed), &text[trimmed.len()..])
                 } else {
-                    found.as_str().to_string()
+                    text.to_string()
                 }
             })
             .into_owned()
@@ -663,6 +697,19 @@ pub fn write_export(
         })?;
     }
     Ok(())
+}
+
+/// Asks `choose` for a destination, proposing a name dated now, and reads the
+/// clock again once it answers: the dialog may stay open past midnight.
+pub async fn choose_then_stamp<F>(
+    clock: impl Fn() -> OffsetDateTime,
+    choose: impl FnOnce(String) -> F,
+) -> Result<Option<(PathBuf, OffsetDateTime)>, String>
+where
+    F: std::future::Future<Output = Result<Option<PathBuf>, String>>,
+{
+    let proposed = format!("fluux-diagnostics-{}.txt", clock().date());
+    Ok(choose(proposed).await?.map(|path| (path, clock())))
 }
 
 /// Writes the export of `log_dir` to `destination`. A daily log is refused as
@@ -869,6 +916,10 @@ ERROR webview: render@tauri://localhost/assets/index.js:1:2 (fluux.log, main.rs,
   - [2001:db8::7]:5223: Network is unreachable (os error 101)
   - 192.0.2.44:5223: Connection refused (os error 111)
   - 2001:db8:0:0:0:0:0:9: timed out
+ERROR fluux::xmpp_proxy: Upstream connection failed; closing WebSocket with reason error=All 2 endpoint(s) failed:
+  - nas:5223 (DirectTls): TLS handshake failed with nas (tls-error: cert): bad certificate
+  - printer:5222 (Tcp): timed out after 10s
+  - fd00::5:5222 (Tcp): TCP connect failed to fd00::5:5222: connection refused
 INFO fluux::xmpp_proxy: Trying endpoint host=edge tls_name="intranet"
 ERROR fluux::xmpp_proxy: DNS resolution failed for mailhub:5222: failed to lookup address information
 INFO webview: ua=Mozilla/5.0 Chrome/130.0.0.0 at 12:34:56 in std::fs::read, bound to [::1]:5222 and 127.0.0.1"#;
@@ -879,13 +930,74 @@ INFO webview: ua=Mozilla/5.0 Chrome/130.0.0.0 at 12:34:56 in std::fs::read, boun
             &mut AddressScrubber::new(RandomState::new()),
             FAILED_ENDPOINTS,
         );
-        for secret in ["edge", "2001:db8", "192.0.2.44", "intranet", "mailhub"] {
+        for secret in [
+            "edge",
+            "2001:db8",
+            "192.0.2.44",
+            "intranet",
+            "mailhub",
+            "nas",
+            "printer",
+            "fd00",
+        ] {
             assert!(!out.contains(secret), "{secret} survived in:\n{out}");
         }
         assert!(out.contains("]:5223: Network is unreachable (os error 101)"));
         assert!(out.ends_with(
             "ua=Mozilla/5.0 Chrome/130.0.0.0 at 12:34:56 in std::fs::read, bound to [::1]:5222 and 127.0.0.1"
         ));
+    }
+
+    // An unbracketed IPv6 host, as `debracket` leaves it for fields and errors.
+    #[test]
+    fn one_ipv6_server_has_one_token_in_every_form_and_keeps_its_port() {
+        let mut s = AddressScrubber::new(RandomState::new());
+        let out = scrubbed(
+            &mut s,
+            r#"INFO fluux::xmpp_proxy: Using explicit endpoint host=2001:db8::7 port=5223
+INFO fluux::xmpp_proxy: Connected (direct TLS) tls_name="2001:db8::7"
+INFO fluux::xmpp_proxy: server_input=tls://[2001:db8::7]:5223
+ERROR fluux: TCP connect failed to 2001:db8::7:5223: DNS resolution failed for 2001:db8:0::7:5223: none
+ERROR fluux: TLS handshake failed with 2001:db8::7 (tls-error: cert)
+  - 2001:DB8::7: timed out"#,
+        );
+        let t = s.token("2001:db8::7");
+        assert_eq!(
+            out,
+            format!(
+                r#"INFO fluux::xmpp_proxy: Using explicit endpoint host={t} port=5223
+INFO fluux::xmpp_proxy: Connected (direct TLS) tls_name="{t}"
+INFO fluux::xmpp_proxy: server_input=tls://[{t}]:5223
+ERROR fluux: TCP connect failed to {t}:5223: DNS resolution failed for {t}:5223: none
+ERROR fluux: TLS handshake failed with {t} (tls-error: cert)
+  - {t}: timed out"#
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn export_is_dated_when_the_dialog_is_confirmed_not_opened() {
+        let dir = temp_dir("midnight");
+        write(&dir, "fluux.2026-03-24.log", "leaves the window\n");
+        write(&dir, "fluux.2026-03-31.log", "new day\n");
+        let clock = std::cell::Cell::new(now());
+        let destination = dir.join("out.txt");
+        let (path, stamped) = choose_then_stamp(
+            || clock.get(),
+            |proposed| {
+                assert_eq!(proposed, "fluux-diagnostics-2026-03-30.txt");
+                clock.set(now() + Duration::days(1));
+                std::future::ready(Ok(Some(destination.clone())))
+            },
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        save_export(&path, "[Environment]", &dir, stamped, "").unwrap();
+        let text = std::fs::read_to_string(&destination).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(text.contains("Exported 2026-03-31T10:20:30Z"));
+        assert!(text.contains("new day") && !text.contains("leaves the window"));
     }
 
     // The save dialog offers any file, including the logs being exported.
