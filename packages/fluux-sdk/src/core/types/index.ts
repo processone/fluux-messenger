@@ -199,6 +199,9 @@ export type {
 
 // Proxy types
 export type {
+  ConnectionSecurity,
+  TlsAlgorithm,
+  ProxyTlsSnapshot,
   ProxyStartResult,
   ProxyAdapter,
 } from './proxy'

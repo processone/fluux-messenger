@@ -13,6 +13,7 @@ const native = `${app}/src-tauri`
 const openpgpPlugin = 'packages/openpgp-plugin'
 const mainManifest = `${native}/Cargo.toml`
 const nseManifest = `${native}/nse-openpgp/Cargo.toml`
+const tlsPolicyManifest = `${native}/tls-trust-policy/Cargo.toml`
 const workspaces = { app: '@xmpp/fluux', sdk: '@fluux/sdk' }
 
 function git(cwd, args) {
@@ -127,6 +128,7 @@ export function createPlan(changes, cwd = root) {
       '--features', 'macos-communication'], reason, { requires: 'mac' })
   }
   const nativeConfig = reason => {
+    cargo(tlsPolicyManifest, reason)
     communication(reason)
     fullJs(reason); platform(reason)
     cargo(mainManifest, reason)
@@ -152,6 +154,7 @@ export function createPlan(changes, cwd = root) {
 
   for (const { path, status } of changes) {
     const reason = `${status} ${path}`
+    if (path === 'scripts/test-tls-policy-selection.test.mjs') { gate(reason); continue }
     if (/macos\/CommunicationNotification\.[mh]$|scripts\/(macos-communication\.test\.mjs|native-tests\/MacCommunicationTests\.m)$/.test(path)) {
       communication(reason)
       platform(reason)
@@ -260,6 +263,10 @@ export function createPlan(changes, cwd = root) {
       }
       continue
     }
+    if (path.startsWith(`${native}/tls-trust-policy/`)) {
+      nativeConfig(reason)
+      continue
+    }
     if (path.startsWith(`${native}/nse-openpgp/`)) {
       cargo(nseManifest, reason)
       cargo(mainManifest, reason)
@@ -276,7 +283,7 @@ export function createPlan(changes, cwd = root) {
       if (['macos.rs', 'mod.rs', 'backend.rs'].some(name => path === `${native}/src/notifications/${name}`)) communication(reason)
       platform(reason)
       if (/build\.rs$/.test(path)) nativeConfig(reason)
-      if (/tls|xmpp_proxy/.test(path)) { cargo(mainManifest, reason, undefined, true); npm('check:tls-build', reason) }
+      if (/tls|xmpp_proxy/.test(path)) { cargo(tlsPolicyManifest, reason); cargo(mainManifest, reason, undefined, true); npm('check:tls-build', reason) }
       if (/openpgp|crypto|keychain|identity|session|auth/i.test(path)) fullJs(reason)
       continue
     }

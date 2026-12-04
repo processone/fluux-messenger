@@ -12,6 +12,20 @@ on:
     - cron: "17 3 * * 1"
 
 jobs:
+  tls-policy:
+    name: TLS trust policy
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Test policy suite selection
+        run: node --test scripts/test-tls-policy-selection.test.mjs
+      - name: Test classification and minimum rules
+        run: cargo test --locked --manifest-path apps/fluux/src-tauri/tls-trust-policy/Cargo.toml
+
   # Decide which of the jobs below the diff can actually affect. The workflow
   # still triggers on every PR and the jobs are suppressed with `if:` rather
   # than a workflow-level `paths:` filter — a skipped job reports a conclusion,

@@ -69,6 +69,7 @@ import { fetchFastToken, saveFastToken, deleteFastToken } from '../fastTokenStor
 import { invalidateFastTokenOnServer } from '../fastTokenInvalidation'
 import { buildUserAgentElement } from '../userAgent'
 import { ProxyManager } from './proxyManager'
+import { ConnectionSecurityTracker } from './connectionSecurity'
 import { isConnectionTraceEnabled } from './connectionDiagnostics'
 import { humanizeStreamError } from './streamErrors'
 import { humanizeTransportError } from './transportErrors'
@@ -221,6 +222,8 @@ export class Connection extends BaseModule {
    */
   private connectionActor: ConnectionActor
 
+  private connectionMethod: ConnectionMethod | null = null
+  private connectionSecurity: ConnectionSecurityTracker
   // Proxy lifecycle manager (start / restart / stop with fallback chain)
   private proxyManager: ProxyManager
 
@@ -351,7 +354,7 @@ export class Connection extends BaseModule {
       this.shouldAutoReconnect = deps.shouldAutoReconnect
     }
 
-    // Create proxy manager
+    this.connectionSecurity = new ConnectionSecurityTracker(this.deps.proxyAdapter, report => this.stores.connection.setConnectionSecurity?.(report))
     this.proxyManager = new ProxyManager({
       proxyAdapter: deps.proxyAdapter,
       console: { addEvent: (msg, cat) => this.stores.console.addEvent(msg, cat) },
@@ -387,6 +390,10 @@ export class Connection extends BaseModule {
       if (previousText !== currentText) {
         const transitionMessage = `Machine transition: ${previousText} -> ${currentText} (attempt=${attempt}, target=${reconnectTargetTime ?? 'none'}, error=${snapshot.context.lastError ?? 'none'})`
         this.logTrace(transitionMessage)
+      }
+
+      if (status !== 'online' && status !== 'connecting' && !this.isReconnectingSubstate(stateValue, 'attempting')) {
+        this.connectionSecurity.clear()
       }
 
       // Sync status to store
@@ -825,7 +832,7 @@ export class Connection extends BaseModule {
           transport: connectionMethod === 'proxy' ? 'native-tcp' : 'websocket',
         }
       }
-      this.stores.connection.setConnectionMethod(connectionMethod)
+      this.setConnectionMethod(connectionMethod)
       requestCredentials.server = resolvedServer
       this.credentials = requestCredentials
       this.installXmppClient({ jid, password: requestCredentials.password, server: resolvedServer, resource, lang, rememberSession })
@@ -1054,7 +1061,7 @@ export class Connection extends BaseModule {
 
     this.stores.connection.setStatus('disconnected')
     this.stores.connection.setJid(null)
-    this.stores.connection.setConnectionMethod(null)
+    this.setConnectionMethod(null)
     this.stores.connection.setAuthMechanism(null)
     this.stores.console.addEvent('Disconnected', 'connection')
     this.deps.emitSDK('connection:status', { status: 'offline' })
@@ -2168,8 +2175,15 @@ export class Connection extends BaseModule {
     return xmppClient
   }
 
+  private setConnectionMethod(method: ConnectionMethod | null): void {
+    if (method === null) this.connectionSecurity.clear()
+    this.connectionMethod = method
+    this.stores.connection.setConnectionMethod(method)
+  }
+
   private installXmppClient(options: ConnectOptions): Client {
-    const nextClient = this.createXmppClient(options)
+    const server = this.connectionSecurity.start(this.connectionMethod, options.server)
+    const nextClient = this.createXmppClient({ ...options, server })
     this.xmpp = nextClient
     this.connectionGeneration += 1
     this.csi.resetStream()
@@ -3187,7 +3201,7 @@ export class Connection extends BaseModule {
         const proxyMs = Date.now() - proxyStart
         reconnectOptions = { ...reconnectOptions, server: refreshed.server }
         this.credentials = reconnectOptions
-        this.stores.connection.setConnectionMethod(refreshed.connectionMethod)
+        this.setConnectionMethod(refreshed.connectionMethod)
         this.stores.console.addEvent(
           shouldRefreshProxy
             ? `Reconnect: proxy refreshed in ${proxyMs}ms -> ${refreshed.server}`
@@ -3256,6 +3270,7 @@ export class Connection extends BaseModule {
    * - This avoids hangs when xmpp.js stop() blocks on a dead socket
    */
   private cleanupClient(): void {
+    this.connectionSecurity.clear()
     const clientToClean = this.xmpp
     if (!clientToClean) {
       logInfo('cleanupClient: no client to clean')
