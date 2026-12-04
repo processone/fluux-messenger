@@ -296,29 +296,49 @@ for (const virtualized of [false, true]) {
   })
 }
 
-// Source: held batch PR 2184. On a loaded CI WebKit the main thread was blocked for
-// about 5.8 s right after Escape, so the dialog's 150 ms exit timer ran late. Focus must
-// not depend on that timer: it returns to the opener when the close is requested, and the
-// dialog still goes once the thread is free.
-test('room read dialog returns focus to its opener when the exit timer is delayed by a blocked main thread', async ({ page }) => {
-  const fixture = await openRoom(page, 1280, false, false)
-  await showReaders(page, fixture.actors, fixture.old)
-  const opener = page.locator(`[data-read-marker-row="${fixture.old}"]`).getByRole('button')
-  const dialog = page.getByRole('dialog', { name: 'Read through this message' })
-  await opener.click()
-  await expect(dialog).toBeVisible()
-  await page.evaluate(blockMs => {
-    document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape') return
-      // After the key was handled and before the 150 ms exit timer is due.
-      setTimeout(() => { const end = performance.now() + blockMs; while (performance.now() < end) { /* block the thread */ } }, 60)
-    }, { capture: true, once: true })
-  }, 5800)
-  await page.keyboard.press('Escape')
-  await expect(opener).toBeFocused()
-  await expect(dialog).toHaveCount(0, { timeout: 30_000 })
-  await expect(opener).toBeFocused()
-})
+// A modal unmounts on a 150 ms exit timer, and a loaded WebKit has fired that timer
+// seconds late. Focus and modal ownership must not depend on it, so this holds the
+// timer until the opener is checked, then releases it.
+for (const open of ['click', 'keyboard'] as const) {
+  test(`room read dialog hands focus to its opener at Escape while its exit timer is held, opened by ${open}`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __holdExit: boolean; __held: Array<() => void> }
+      w.__holdExit = false
+      w.__held = []
+      const native = window.setTimeout.bind(window)
+      window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+        if (delay !== 150 || !w.__holdExit || typeof handler !== 'function') return native(handler, delay, ...args)
+        w.__held.push(() => handler(...args))
+        return 0
+      }) as typeof window.setTimeout
+    })
+    const fixture = await openRoom(page, 1280, false, false)
+    await showReaders(page, fixture.actors, fixture.old)
+    const opener = page.locator(`[data-read-marker-row="${fixture.old}"]`).getByRole('button')
+    const dialog = page.getByRole('dialog', { name: 'Read through this message' })
+    if (open === 'click') await opener.click()
+    else { await opener.focus(); await opener.press('Space') }
+    await expect(dialog).toBeVisible()
+    await page.evaluate(() => { (window as unknown as { __holdExit: boolean }).__holdExit = true })
+    await page.keyboard.press('Escape')
+    await expect(opener).toBeFocused()
+    const overlay = page.locator('[data-modal="true"]')
+    await expect(overlay).toHaveCount(1)
+    await expect(overlay.locator('.fluux-glass')).toHaveAttribute('inert', '')
+    // A press while the overlay is still up must not take focus off the opener.
+    const box = (await opener.boundingBox())!
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(opener).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(overlay.locator(':focus')).toHaveCount(0)
+    await page.evaluate(() => {
+      const w = window as unknown as { __holdExit: boolean; __held: Array<() => void> }
+      w.__holdExit = false
+      for (const release of w.__held.splice(0)) release()
+    })
+    await expect(overlay).toHaveCount(0)
+  })
+}
 
 for (const virtualized of [false, true]) {
   test(`room read line height changes preserve live edge and history with virtualization ${virtualized}`, async ({ page }) => {

@@ -37,7 +37,8 @@ interface FocusTrapOptions {
  * receives the event because focus lives in the top one.
  *
  * The returned function restores the default opener early, once, and cleanup then
- * leaves focus alone; a custom `restoreFocus` is never called early.
+ * leaves focus alone. It reports whether focus now sits on the opener; a custom
+ * `restoreFocus` is never called early, so it reports false.
  *
  * Complements {@link useRestoreFocus}, which reclaims focus across OS window
  * blur; this hook owns entering and leaving the trap.
@@ -47,7 +48,7 @@ export function useFocusTrap<T extends HTMLElement>(
   { initialFocusRef, restoreFocus, active = true, includeShadowRoots = false }: FocusTrapOptions = {},
 ) {
   const openerRef = useRef<HTMLElement | null>(null)
-  const returnNowRef = useRef<() => void>(() => {})
+  const returnNowRef = useRef<() => boolean>(() => false)
   useLayoutEffect(() => {
     if (!active) return
     const container = containerRef.current
@@ -78,14 +79,16 @@ export function useFocusTrap<T extends HTMLElement>(
     }
     trapRestorers.set(container, restoreOpener)
 
-    // An exit animation keeps the trap mounted until a timer fires, and a blocked
-    // main thread delays that timer. Default restoration can therefore run at
-    // close request and be skipped at cleanup; a custom restorer keeps its own timing.
+    // An exit animation keeps the trap mounted until a timer fires, and a timer can
+    // fire seconds late, so the default restoration must not wait for it. It runs once
+    // at close request and is skipped at cleanup; a custom restorer keeps its own timing.
     let returned = false
     returnNowRef.current = () => {
-      if (returned || restoreFocus || !previouslyFocused?.isConnected) return
+      if (returned) return true
+      if (restoreFocus || !previouslyFocused?.isConnected) return false
       returned = true
       previouslyFocused.focus({ preventScroll: true })
+      return true
     }
 
     // Let the container hold focus itself when it has no focusable children, so
@@ -120,7 +123,7 @@ export function useFocusTrap<T extends HTMLElement>(
     return () => {
       container.removeEventListener('keydown', handleKeyDown, capture)
       trapRestorers.delete(container)
-      returnNowRef.current = () => {}
+      returnNowRef.current = () => false
       if (returned) return
       if (restoreFocus || previouslyFocused?.isConnected) restoreOpener()
       else if (inheritedRestore) {
