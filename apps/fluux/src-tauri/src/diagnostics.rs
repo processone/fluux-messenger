@@ -574,7 +574,7 @@ impl AddressScrubber {
         self.claim_addresses(line, &mut spans);
         for host in labelled_hosts(line) {
             let token = self.token(&line[host.clone()]);
-            spans.cover(host, token);
+            spans.claim(host, token);
         }
         // What no label introduces: socket addresses in lists and free text.
         self.claim_ips(&IP_V6, line, &mut spans);
@@ -628,19 +628,9 @@ impl AddressScrubber {
 struct Spans(Vec<(Range<usize>, String)>);
 
 impl Spans {
-    fn claim(&mut self, range: Range<usize>, token: String) {
-        let free = self
-            .0
-            .iter()
-            .all(|(taken, _)| range.end <= taken.start || range.start >= taken.end);
-        if free {
-            self.0.push((range, token));
-        }
-    }
-
-    /// A labelled value replaces whatever was claimed inside it, so none of it
-    /// stays around the smaller span. One that starts in a claim is left alone.
-    fn cover(&mut self, mut range: Range<usize>, token: String) {
+    /// A span enclosing earlier ones replaces them, so none of it stays around
+    /// the smaller span. One that starts in an earlier span is left alone.
+    fn claim(&mut self, mut range: Range<usize>, token: String) {
         if self.0.iter().any(|(taken, _)| taken.contains(&range.start)) {
             return;
         }
@@ -1195,6 +1185,24 @@ INFO webview: start server=tls://{addr}:00005223"#,
         assert_eq!(
             out,
             format!("start server={}:5222 done", s.token("my&edge@corp.test"))
+        );
+    }
+
+    // A room presence error names a full address whose resource is free text.
+    #[test]
+    fn a_route_in_a_resource_does_not_hide_the_enclosing_address() {
+        let mut s = AddressScrubber::new(RandomState::new());
+        let out = scrubbed(
+            &mut s,
+            "[MUC] Presence error for room@conf.test/#/messages/alice%40team.test\nat #/messages/alice%40team.test",
+        );
+        assert_eq!(
+            out,
+            format!(
+                "[MUC] Presence error for {}\nat #/messages/{}",
+                s.token("room@conf.test"),
+                s.token("alice@team.test")
+            )
         );
     }
 
