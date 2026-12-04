@@ -34,6 +34,7 @@ function harness(retire: (account: string, isCurrent: () => boolean) => Promise<
   let entry: Element | undefined
   let held: ReturnType<typeof gate> | undefined
   let heldPublish: ReturnType<typeof gate> | undefined
+  let heldPublication: ReturnType<typeof gate> | undefined
   let heldRefusal: ReturnType<typeof gate> | undefined
   let heldInspection: ReturnType<typeof gate> | undefined
   let writes: 'accept' | 'refuse' | 'lose-accepted' = 'accept'
@@ -59,6 +60,7 @@ function harness(retire: (account: string, isCurrent: () => boolean) => Promise<
       if (command.is('affiliations', OWNER)) return result(xml('pubsub', { xmlns: OWNER }, xml('affiliations', { node: NODE },
         xml('affiliation', { jid: 'alice@localhost', affiliation: 'owner' }))))
       if (command.is('publish', PUBSUB)) {
+        if (heldPublication) { const pending = heldPublication; heldPublication = undefined; pending.reached(); await pending.held }
         if (writes === 'refuse') {
           if (heldRefusal) { const pending = heldRefusal; heldRefusal = undefined; pending.reached(); await pending.held }
           throw Object.assign(new Error('Refused'), { condition: 'forbidden' })
@@ -87,6 +89,7 @@ function harness(retire: (account: string, isCurrent: () => boolean) => Promise<
     reads: (value: typeof reads) => { reads = value },
     holdRead: () => { held = gate(); return held },
     holdPublishReply: () => { heldPublish = gate(); return heldPublish },
+    holdPublication: () => { heldPublication = gate(); return heldPublication },
     holdRefusal: () => { heldRefusal = gate(); return heldRefusal },
     refuseInspection: () => { heldInspection = gate(); return heldInspection },
     setJid: (value: string | null) => { jid = value },
@@ -256,8 +259,11 @@ describe('RoomReadConsentController', () => {
     expect(h.publications()).toHaveLength(1)
     expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'off', legacyRetired: false, error: 'upgrade' })
   })
+  // Intent: overlapping choices must distinguish a stale On read with newer pending
+  // Off from a read of accepted Off, without weakening fail-closed suppression.
   it.each(([false, true] as const).flatMap(first =>
-    (['publication', 'readback', 'settled'] as const).map(point => [first, point] as const)))('converges on the later accepted opposite choice with own %s and peer starts at %s', async (first, point) => {
+    (first ? ['publication', 'readback', 'settled', 'pending-off'] as const
+      : ['publication', 'readback', 'settled'] as const).map(point => [first, point] as const)))('converges on the later accepted opposite choice with own %s and peer starts at %s', async (first, point) => {
     const h = setup(); h.seed(first ? 'off' : 'on')
     const firstReply = h.holdPublishReply()
     const firstSaving = h.controller.setRoomEnabled(room, first)
@@ -265,11 +271,22 @@ describe('RoomReadConsentController', () => {
     const firstRead = point === 'readback' ? h.holdRead() : undefined
     if (firstRead) { firstReply.release(); await firstRead.reading }
     if (point === 'settled') { firstReply.release(); expect(await firstSaving).toBe(true) }
+    const secondPublication = point === 'pending-off' ? h.holdPublication() : undefined
     const secondReply = h.holdPublishReply()
     const peer = h.peer()
     const secondSaving = peer.setRoomEnabled(room, !first)
+    if (secondPublication) await secondPublication.reading
+    else if (first) await secondReply.reading
+    const peerDenial = localStorage.getItem(key)
+    if (first && point !== 'settled') expect(peerDenial ?? '').toMatch(/^p:/)
     firstReply.release(); firstRead?.release()
-    expect(await firstSaving).toBe(true)
+    const suppressedOn = first && (point === 'readback' || point === 'pending-off')
+    expect(await firstSaving).toBe(!suppressedOn)
+    if (suppressedOn) {
+      expect(h.controller.state(room)).toMatchObject({ enabled: false, server: 'on', suppressionSaved: true, error: 'remote' })
+      expect(localStorage.getItem(key)).toBe(peerDenial)
+    }
+    secondPublication?.release()
     await secondReply.reading
     secondReply.release(); expect(await secondSaving).toBe(true)
     expect(await h.controller.refresh(room)).toBe(!first)
