@@ -105,17 +105,7 @@ jobs:
       - name: Export classified scopes
         id: scope
         if: always()
-        run: |
-          node - <<'JS' >> "$GITHUB_OUTPUT"
-          const fs = require('node:fs')
-          const file = `${process.env.RUNNER_TEMP}/pilot-artifacts/pilot-scope.json`
-          if (fs.existsSync(file)) {
-            const scope = JSON.parse(fs.readFileSync(file, 'utf8'))
-            if (scope.status === 'complete' && scope.head === process.env.PILOT_EXPECTED_HEAD) {
-              console.log(`omemo=${scope.omemo === true}\nbrowser=${scope.browser === true}`)
-            }
-          }
-          JS
+        run: node scripts/branch-pilot-isolation.mjs scopes >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -138,10 +128,15 @@ jobs:
       - *candidate
       - *node
       - *isolation
-      - uses: actions/download-artifact@v8
+      - &prepare-inputs
+        name: Allocate private upstream input staging
+        id: inputs
+        run: node scripts/branch-pilot-isolation.mjs inputs >> "$GITHUB_OUTPUT"
+      - &download-inputs
+        uses: actions/download-artifact@v8
         with:
           name: pilot-inputs
-          path: candidate
+          path: ${{ steps.inputs.outputs.path }}
       - run: node scripts/branch-pilot-isolation.mjs run npm ci
       - name: Existing OMEMO workspace suite
         id: tests
@@ -174,10 +169,8 @@ jobs:
       - *candidate
       - *node
       - *isolation
-      - uses: actions/download-artifact@v8
-        with:
-          name: pilot-inputs
-          path: candidate
+      - *prepare-inputs
+      - *download-inputs
       - run: node scripts/branch-pilot-isolation.mjs run npm ci
       - name: Discover configured projects once
         run: node scripts/branch-pilot-isolation.mjs run node scripts/branch-pilot.mjs --discover --output=pilot-discovery.json
@@ -191,16 +184,10 @@ jobs:
           PILOT_DISCOVERY: /work/pilot-discovery.json
         run: |
           node scripts/branch-pilot-isolation.mjs run bash -e -c '
-            export PILOT_BASE=$(node -e '\''console.log(JSON.parse(require("fs").readFileSync("pilot-scope.json")).mergeBase)'\'')
-            node scripts/branch-pilot.mjs --engine=${{ matrix.engine }} --output=pilot-selection.json < pilot-files.bin
+            export PILOT_BASE=$(node -e '\''console.log(JSON.parse(require("fs").readFileSync(process.env.PILOT_SCOPE_FILE)).mergeBase)'\'')
+            node scripts/branch-pilot.mjs --engine=${{ matrix.engine }} --output=pilot-selection.json < /pilot-inputs/pilot-files.bin
           '
-          node - <<'JS' >> "$GITHUB_OUTPUT"
-          const fs = require('node:fs')
-          const file = 'candidate/pilot-selection.json'
-          if (!fs.lstatSync(file).isFile()) throw new Error('Missing regular selection record')
-          const plan = JSON.parse(fs.readFileSync(file, 'utf8'))
-          console.log(`selected=${plan.head === process.env.PILOT_EXPECTED_HEAD && plan.status === 'complete' && plan.projects.length > 0}`)
-          JS
+          node scripts/branch-pilot-isolation.mjs selected >> "$GITHUB_OUTPUT"
       - name: Compute trusted browser cache prefix
         id: browser-cache-key
         if: steps.selection.outputs.selected == 'true'

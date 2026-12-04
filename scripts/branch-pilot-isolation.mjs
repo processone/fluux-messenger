@@ -6,7 +6,7 @@ import net from 'node:net'
 import os from 'node:os'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { StringDecoder } from 'node:string_decoder'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -41,6 +41,14 @@ function joinSockets(left, right) {
   left.pipe(right).pipe(left)
 }
 
+// These are the locked npm/Playwright origins, including the observed Chrome download redirect.
+const dependencyHosts = new Set(['registry.npmjs.org', 'cdn.playwright.dev', 'playwright.download.prss.microsoft.com', 'storage.googleapis.com'])
+
+export function dependencyEndpoint(url) {
+  if (!dependencyHosts.has(url.hostname) || url.protocol !== 'https:' || (url.port && Number(url.port) !== 443) || url.username || url.password) throw new Error('Unsupported dependency destination')
+  return { hostname: url.hostname, port: 443 }
+}
+
 async function publicGateway(socket) {
   const blocked = new net.BlockList()
   for (const [address, prefix] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 4], ['240.0.0.0', 4]]) blocked.addSubnet(address, prefix)
@@ -50,10 +58,11 @@ async function publicGateway(socket) {
   const server = http.createServer()
   server.on('connection', keep)
   async function target(url) {
-    const addresses = await lookup(url.hostname, { family: 4, all: true })
+    const endpoint = dependencyEndpoint(url)
+    const addresses = await lookup(endpoint.hostname, { family: 4, all: true })
     if (!server.listening || !addresses.length || addresses.some(({ address }) => blocked.check(address))) throw new Error('Public targets only')
     // Connect to the checked numeric address; resolving again would permit DNS rebinding.
-    return { host: addresses[0].address, port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)) }
+    return { host: addresses[0].address, port: endpoint.port }
   }
   server.on('connect', async (request, client, head) => {
     try {
@@ -63,23 +72,8 @@ async function publicGateway(socket) {
       upstream.once('connect', () => { client.write('HTTP/1.1 200 Connection Established\r\n\r\n'); upstream.write(head); joinSockets(client, upstream) })
     } catch { client.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n') }
   })
-  server.on('request', async (request, response) => {
-    try {
-      const url = new URL(request.url)
-      if (url.protocol !== 'http:') throw new Error('HTTP proxy target required')
-      const address = await target(url)
-      const headers = { ...request.headers, host: url.host }
-      delete headers['proxy-authorization']
-      delete headers['proxy-connection']
-      const upstream = http.request({ ...address, method: request.method, path: url.pathname + url.search, headers }, result => {
-        response.writeHead(result.statusCode, result.headers); result.pipe(response)
-      })
-      upstream.on('socket', keep)
-      upstream.on('error', () => response.destroy())
-      request.on('aborted', () => upstream.destroy())
-      request.pipe(upstream)
-    } catch { response.writeHead(403); response.end() }
-  })
+  // Locked dependency URLs are HTTPS; plain proxy requests need no forwarding path.
+  server.on('request', (_request, response) => { response.writeHead(403, { connection: 'close' }); response.end() })
   server.listen(socket)
   await once(server, 'listening')
   return () => { for (const connection of sockets) connection.destroy(); server.close() }
@@ -98,6 +92,15 @@ async function inside(command) {
   finally { for (const socket of sockets) socket.destroy(); bridge.close() }
 }
 
+function regularInputs(directory) {
+  if (!lstatSync(directory).isDirectory()) throw new Error('Regular advisory input directory required')
+  return ['pilot-files.bin', 'pilot-scope.json'].map(name => {
+    const file = path.join(directory, name)
+    if (!lstatSync(file).isFile()) throw new Error('Regular advisory input required')
+    return { name, file }
+  })
+}
+
 export async function runCandidate(command, source, env = process.env) {
   const root = path.resolve(source)
   if (lstatSync(root).isSymbolicLink() || !existsSync(path.join(root, '.git')) || !lstatSync(path.join(root, '.git')).isDirectory()) throw new Error('Candidate needs a normal checkout with its own Git directory')
@@ -111,6 +114,10 @@ export async function runCandidate(command, source, env = process.env) {
   }
   if (env.PILOT_BROWSER_SEED && existsSync(env.PILOT_BROWSER_SEED)) args.push('--ro-bind', realpathSync(env.PILOT_BROWSER_SEED), '/browser-seed')
   args.push('--bind', root, '/work', '--ro-bind', path.join(root, '.git'), '/work/.git')
+  if (env.PILOT_INPUTS) {
+    for (const { name, file } of regularInputs(env.PILOT_INPUTS)) args.push('--ro-bind', file, `/pilot-inputs/${name}`)
+    args.push('--setenv', 'PILOT_SCOPE_FILE', '/pilot-inputs/pilot-scope.json')
+  }
   args.push('--ro-bind', fileURLToPath(new URL('./branch-pilot-record.mjs', import.meta.url)), '/pilot-record.mjs')
   for (const [key, value] of Object.entries({ PATH: '/opt/node/bin:/usr/bin:/bin', HOME: '/work/.pilot-home', XDG_CACHE_HOME: '/work/.pilot-home/cache', PLAYWRIGHT_BROWSERS_PATH: '/work/.pilot-browsers', CI: 'true', GITHUB_STEP_SUMMARY: '/work/pilot-summary.md' })) args.push('--setenv', key, value)
   for (const key of metadata) if (env[key] !== undefined) args.push('--setenv', key, env[key])
@@ -125,11 +132,12 @@ export async function runCandidate(command, source, env = process.env) {
   } finally { close?.(); await rm(temporary, { recursive: true, force: true }) }
 }
 
-export function collectReports(source, destination, records = false) {
+export function collectReports(source, destination, records = false, inputs) {
   const root = path.resolve(source), target = path.resolve(destination)
   if (lstatSync(root).isSymbolicLink() || target === root || target.startsWith(root + path.sep)) throw new Error('Artifact staging must be outside the candidate')
   function copy(relative) {
     const parts = relative.split(path.sep)
+    if (Buffer.byteLength(relative) > 1024 || parts.some(part => part === '.' || part === '..' || !/^[a-zA-Z0-9._-]{1,128}$/.test(part))) return
     let input = root
     for (const part of parts) {
       input = path.join(input, part)
@@ -146,16 +154,43 @@ export function collectReports(source, destination, records = false) {
   }
   // A candidate can plant symlinks aimed at runner files that do not exist in its namespace.
   // Publish only regular files after its namespace has exited, never its original tree.
-  for (const report of reports) copy(report)
+  const upstream = inputs ? regularInputs(inputs) : []
+  for (const report of reports) if (!upstream.some(input => input.name === report)) copy(report)
+  for (const { name, file } of upstream) { mkdirSync(target, { recursive: true }); copyFileSync(file, path.join(target, name)) }
   if (records) for (const report of ['pilot-result.json', 'pilot-selection-result.json']) copy(report)
 }
 
+function readControl(file) {
+  const stat = lstatSync(file)
+  if (!stat.isFile() || stat.size > 1024 * 1024) throw new Error('Bounded regular advisory record required')
+  return JSON.parse(readFileSync(file, 'utf8'))
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-  const [mode, ...args] = process.argv.slice(2)
-  if (mode === 'run' || mode === 'inside') {
-    const result = mode === 'inside' ? await inside(args) : await runCandidate(args, path.join(process.env.GITHUB_WORKSPACE, 'candidate'))
-    if (result.error) console.error(result.error.message)
-    process.exitCode = result.status ?? 1
-  } else if (mode === 'collect') collectReports(path.join(process.env.GITHUB_WORKSPACE, 'candidate'), path.join(process.env.RUNNER_TEMP, 'pilot-artifacts'), args.includes('--records'))
-  else throw new Error(`Unknown isolation command: ${mode}`)
+  try {
+    const [mode, ...args] = process.argv.slice(2)
+    if (mode === 'run' || mode === 'inside') {
+      const result = mode === 'inside' ? await inside(args) : await runCandidate(args, path.join(process.env.GITHUB_WORKSPACE, 'candidate'))
+      if (result.error) console.error('Advisory command could not start')
+      process.exitCode = result.status ?? 1
+    } else if (mode === 'inputs') {
+      const directory = await mkdtemp(path.join(process.env.RUNNER_TEMP, 'pilot-inputs-'))
+      appendFileSync(process.env.GITHUB_ENV, `PILOT_INPUTS=${directory}\n`)
+      console.log(`path=${directory}`)
+    } else if (mode === 'collect') collectReports(path.join(process.env.GITHUB_WORKSPACE, 'candidate'), path.join(process.env.RUNNER_TEMP, 'pilot-artifacts'), args.includes('--records'), process.env.PILOT_INPUTS)
+    else if (mode === 'scopes') {
+      const file = path.join(process.env.RUNNER_TEMP, 'pilot-artifacts', 'pilot-scope.json')
+      if (existsSync(file)) {
+        const scope = readControl(file)
+        if (scope.status === 'complete' && scope.head === process.env.PILOT_EXPECTED_HEAD) console.log(`omemo=${scope.omemo === true}\nbrowser=${scope.browser === true}`)
+      }
+    } else if (mode === 'selected') {
+      const plan = readControl(path.join(process.env.GITHUB_WORKSPACE, 'candidate', 'pilot-selection.json'))
+      console.log(`selected=${plan.head === process.env.PILOT_EXPECTED_HEAD && plan.status === 'complete' && Array.isArray(plan.projects) && plan.projects.length > 0}`)
+    } else throw new Error('Unknown advisory operation')
+  } catch {
+    // Native filesystem and JSON diagnostics can contain candidate-authored Actions commands.
+    console.error('Advisory controller operation failed')
+    process.exitCode = 1
+  }
 }

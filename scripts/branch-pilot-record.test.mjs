@@ -22,6 +22,7 @@ function record(dir, scope, command) {
   const env = { ...process.env, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') }
   delete env.PILOT_EXPECTED_HEAD
   delete env.PILOT_CHECKOUT_HEAD
+  delete env.PILOT_SCOPE_FILE
   if (command) env.PILOT_RESULT = command.status === 0 ? 'success' : 'failure'
   const result = spawnSync(process.execPath, [recorder, scope], { cwd: dir, encoding: 'utf8', env })
   assert.equal(result.status, 0, result.stderr)
@@ -41,6 +42,7 @@ test('missing and truncated discovery output retain an incomplete result without
 test('all detached scopes retain expected identity without inventing a verified checkout', () => isolated(dir => {
   for (const scope of ['selection', 'omemo', 'chromium', 'webkit']) {
     const env = { ...process.env, GITHUB_SHA: inventory.source, PILOT_EXPECTED_HEAD: discovery.head, PILOT_CHECKOUT_HEAD: '', GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') }
+    delete env.PILOT_SCOPE_FILE
     function invoke() {
       const command = spawnSync(process.execPath, [recorder, scope], { cwd: dir, encoding: 'utf8', env })
       assert.equal(command.status, 0, command.stderr)

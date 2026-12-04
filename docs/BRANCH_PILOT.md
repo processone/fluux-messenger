@@ -37,9 +37,14 @@ network namespace. The namespace receives only the candidate tree, a read-only G
 directory, public system/toolchain files and explicit non-secret run metadata.
 It has a private home, npm cache, browser directory and temporary files. Runner
 credentials, environment-command files, home, other processes and services are not
-available there. A dedicated Unix socket provides HTTP(S) dependency access through
-a controller-owned proxy: it rejects non-public IPv4 and runner-interface addresses,
-and connects to the checked numeric address without a second DNS lookup. Direct
+available there. A dedicated Unix socket provides HTTPS dependency access through
+a controller-owned proxy. Only the locked npm registry, Playwright mirrors and
+observed Chrome download redirect are allowed, on port 443: `registry.npmjs.org`,
+`cdn.playwright.dev`, `playwright.download.prss.microsoft.com` and
+`storage.googleapis.com`. Plain HTTP forwarding, other authorities and other ports
+are denied before DNS or connection. The proxy also rejects non-public IPv4 and
+runner-interface addresses and connects to the checked numeric address without a
+second DNS lookup. New dependency origins need an explicit policy update. Direct
 outbound networking is unavailable; local application servers share only the
 candidate's private loopback. Candidate stdout and stderr escape ASCII command
 delimiters before reaching the Actions log interpreter. Keep `contents: read` and
@@ -58,6 +63,18 @@ symlinks are excluded before artifact publication. The committed controller runs
 its isolation probe from the runner, not from a nested candidate sandbox, before
 running the candidate's selection-policy tests privately. Probes use disposable
 credential, service and cache canaries, never real shared caches.
+
+Downstream jobs allocate fresh runner-owned input directories before artifact
+download; extraction never targets a candidate checkout. Only regular
+`pilot-files.bin` and `pilot-scope.json` inputs enter the sandbox as read-only files
+under `/pilot-inputs`. The selector and recorder read that immutable scope through
+`PILOT_SCOPE_FILE`, not a candidate-owned substitute. Downstream publication also
+uses those protected upstream bytes, not candidate replacements. Publication rejects
+dynamic path components outside ASCII letters, digits, dot, underscore and hyphen,
+components longer than 128 bytes and relative paths longer than 1024 bytes. Host projections
+accept only regular JSON files up to one MiB. The collector and both host projections
+use fixed failure diagnostics so parser or filesystem errors cannot become Actions
+commands.
 
 Cancellation is keyed by branch and candidate version. A later attempt at the
 same version supersedes its earlier pilot; a rerun of an older version cannot

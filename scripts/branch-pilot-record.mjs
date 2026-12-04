@@ -45,10 +45,11 @@ function resultOutcome(counts, status) {
 }
 
 export function makeRecord(scope, env = process.env) {
-  const selectionFile = scope === 'selection' || scope === 'omemo' ? 'pilot-scope.json' : 'pilot-selection.json'
+  const inputFile = env.PILOT_SCOPE_FILE || 'pilot-scope.json'
+  const selectionFile = scope === 'selection' || scope === 'omemo' ? inputFile : 'pilot-selection.json'
   const selection = readJson(selectionFile)
   const plan = selection.value
-  const inputs = selectionFile === 'pilot-scope.json' ? plan : readJson('pilot-scope.json').value
+  const inputs = selectionFile === inputFile ? plan : readJson(inputFile).value
   const projects = Array.isArray(plan?.projects) && plan.projects.every(project => typeof project === 'string') ? plan.projects : []
   const reportFiles = scope === 'selection' ? [] : scope === 'omemo' ? ['pilot-tests.json'] : (plan?.runs ?? []).map(run => run.report)
   const reports = reportFiles.map(readJson)
