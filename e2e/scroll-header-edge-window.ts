@@ -43,6 +43,7 @@ async function frameRows(page: Page, frames: Buffer[], clip: { x: number, y: num
     }
     const [visible, imgHidden, dividerHidden] = await Promise.all((list as string[]).map(decode))
     const c = clip as { x: number, y: number, width: number, height: number }
+    // The divider is located between two image-hidden frames, so nothing else differs between them.
     const diff = (a: ImageData, b: ImageData) => Array.from({ length: c.height }, (_, r) => {
       let max = 0
       for (let x = c.x; x < c.x + c.width; ++x) {
@@ -51,7 +52,7 @@ async function frameRows(page: Page, frames: Buffer[], clip: { x: number, y: num
       }
       return max
     })
-    return { image: diff(visible, imgHidden), divider: diff(visible, dividerHidden) }
+    return { image: diff(visible, imgHidden), divider: diff(imgHidden, dividerHidden) }
   }, [frames.map(f => f.toString('base64')), clip] as const)
 }
 
@@ -100,7 +101,7 @@ async function readWindowBleed(page: Page, kind: Kind, font: number, style?: str
   })
 
   const frames: Buffer[] = []
-  await page.screencast.start({ onFrame: ({ data }) => { frames.push(data) }, size: { width: WIDTH, height: HEIGHT }, quality: 100, fps: 10 })
+  await page.screencast.start({ onFrame: ({ data }) => { frames.push(data) }, size: { width: WIDTH, height: HEIGHT }, quality: 100 })
   // Frames trail the page by a few hundred milliseconds, and a still window sends few: wait at least 1.5 s.
   const grab = async () => {
     const start = frames.length
@@ -113,11 +114,10 @@ async function readWindowBleed(page: Page, kind: Kind, font: number, style?: str
   let visible: Buffer, imgHidden: Buffer, dividerHidden: Buffer
   try {
     visible = await grab()
-    // opacity, not visibility: visibility:hidden on the image never reached a window frame in time.
-    const hideImg = await page.addStyleTag({ content: `${imgSel} { opacity: 0 !important; }` })
+    // opacity, not visibility, for both: a visibility:hidden change can fail to reach a window frame in time.
+    await page.addStyleTag({ content: `${imgSel} { opacity: 0 !important; }` })
     imgHidden = await grab()
-    await hideImg.evaluate(el => el.remove())
-    await page.addStyleTag({ content: 'header.aurora-horizon::after { visibility: hidden !important; }' })
+    await page.addStyleTag({ content: 'header.aurora-horizon::after { opacity: 0 !important; }' })
     dividerHidden = await grab()
   } finally {
     await page.screencast.stop()

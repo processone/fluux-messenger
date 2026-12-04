@@ -219,7 +219,8 @@ npm run test:run -w @fluux/sdk -- --maxWorkers=1
   never shows a message row between the divider and the fade at fractional text sizes. It is opt-in
   and not part of `test:scroll` or `test:e2e`: each frame stream takes a window-server buffer, and
   several at once can end the login session. `npm run test:scroll-header-window` runs it through
-  `e2e/playwright.window.config.ts`, which enforces one worker.
+  `e2e/playwright.window.config.ts`, which caps it at one worker and always builds and serves this
+  checkout. If port 4173 is taken, set `FLUUX_E2E_PORT` to a free one.
 
 The reading and live-edge suites share their setup, geometry helpers, and after-test
 scroll diagnostics in `e2e/harness/scrollHarness.ts`. Discovery lists tests within

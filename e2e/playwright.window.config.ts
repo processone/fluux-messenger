@@ -17,17 +17,18 @@ export default defineConfig({
   testDir: '.',
   testMatch: 'scroll-header-edge-window.ts',
   timeout: 180_000,
-  workers: 1,
   fullyParallel: false,
   retries: 0,
   reporter: 'list',
   use: { baseURL: `http://127.0.0.1:${port}`, trace: { mode: 'retain-on-failure', screenshots: false } },
-  projects: [{ name: 'webkit', use: devices['Desktop Safari'] }],
+  // The cap is on the project, which `--workers` on the command line cannot raise.
+  projects: [{ name: 'webkit', workers: 1, use: devices['Desktop Safari'] }],
   webServer: {
     cwd: '..',
     command: `npm run build:e2e && npm run preview -w @xmpp/fluux -- --host 127.0.0.1 --port ${port} --strictPort`,
     url: `http://127.0.0.1:${port}/demo.html`,
-    reuseExistingServer: !process.env.CI,
+    // Never adopt a server already on the port: it may serve another checkout's build.
+    reuseExistingServer: false,
     timeout: 240_000,
   },
 })

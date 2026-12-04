@@ -2003,11 +2003,10 @@ input[type="range"]::-moz-range-thumb {
 }
 
 /* Owner of the conversation headers' height (ChatHeader, RoomHeader): 3.5rem, rounded to a whole pixel.
-   The list below starts at the header's bottom, so a fractional height (any text size other than 100%)
-   puts the list top on a fractional pixel. macOS WebKit then paints the scroller's clip from the pixel
-   above while the top fade starts on the pixel below, and one row of the first message shows between
-   the divider and the fade. This holds while the header's top is itself on a whole pixel, as under the
-   app bar's pixel height; if that origin becomes fractional, round the header's bottom edge instead.
+   When the header's origin and the offset from its bottom to the message list are pixel-aligned, a
+   fractional header height puts the list top on a fractional pixel. macOS WebKit can then paint the
+   scroller's clip from the pixel above while the top fade starts on the pixel below, showing one row of
+   the first message between the divider and the fade.
    The first declaration is the fallback for engines without round(). */
 .aurora-horizon {
   height: 3.5rem;
