@@ -385,12 +385,42 @@ static IP_V6: LazyLock<Regex> =
     LazyLock::new(|| regex(r"[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?:\.\d{1,3}){3})?"));
 static HOSTNAME: LazyLock<Regex> =
     LazyLock::new(|| regex(r"[\p{L}\p{N}_\-]+(?:\.[\p{L}\p{N}_\-]+)+"));
-/// The OS and engine versions in a setup record the native side logged: dotted
-/// numbers there, such as a four-part kernel release, are not IP addresses.
-/// Anchored on the target so a webview message cannot claim the exemption.
+/// The OS and engine values of a setup record the native side logged. A line
+/// can only start this way if the native side wrote it: [`IndentContinuations`]
+/// indents every further line of a logged message.
 static NATIVE_VERSIONS: LazyLock<Regex> = LazyLock::new(|| {
     regex(r#"^\S+\s+INFO fluux: \[Environment\] app=.*? os=("[^"]*"|\S+).*? webview=("[^"]*"|\S+)"#)
 });
+/// Dotted numbers in those values, such as a four-part kernel release, are
+/// versions and not IP addresses.
+static VERSION_NUMBER: LazyLock<Regex> = LazyLock::new(|| regex(r"\d+(?:\.\d+)+"));
+
+/// Writer for the log file that indents the continuation lines of an event, so
+/// logged text cannot pass for a record of its own when the export reads the
+/// file line by line. Each `write` must receive one whole event, which is how
+/// the tracing formatter writes.
+pub struct IndentContinuations<W>(pub W);
+
+impl<W: Write> Write for IndentContinuations<W> {
+    fn write(&mut self, event: &[u8]) -> io::Result<usize> {
+        let body = event.strip_suffix(b"\n").unwrap_or(event);
+        let mut indented = Vec::with_capacity(event.len());
+        for &byte in body {
+            indented.push(byte);
+            if byte == b'\n' {
+                indented.extend_from_slice(b"  ");
+            }
+        }
+        indented.extend_from_slice(&event[body.len()..]);
+        // One write, so the non-blocking appender queues the event whole.
+        self.0.write_all(&indented)?;
+        Ok(event.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.0.flush()
+    }
+}
 
 fn is_local_name(host: &str) -> bool {
     matches!(
@@ -573,8 +603,11 @@ impl AddressScrubber {
         let mut spans = Spans::default();
         // Claimed first, as themselves, so no later rule reads them.
         if let Some(record) = NATIVE_VERSIONS.captures(line) {
-            for version in record.iter().skip(1).flatten() {
-                spans.claim(version.range(), version.as_str().to_string());
+            for value in record.iter().skip(1).flatten() {
+                for version in VERSION_NUMBER.find_iter(value.as_str()) {
+                    let range = value.start() + version.start()..value.start() + version.end();
+                    spans.claim(range, version.as_str().to_string());
+                }
             }
         }
         for route in ROUTE.captures_iter(line) {
@@ -1232,6 +1265,33 @@ INFO webview: start server=tls://{addr}:00005223"#,
             out,
             format!("{record}\nconnect {token}:5223\nINFO webview: [Environment] app=1 os=\"{token}\" webview=1")
         );
+    }
+
+    // Webview and proxy messages can span lines, and the export replaces
+    // addresses in all of them; only the native record keeps its versions.
+    #[test]
+    fn a_logged_continuation_cannot_pass_for_the_native_record() {
+        let dir = temp_dir("continuation");
+        let path = dir.join("fluux.2026-03-30.log");
+        let file = std::fs::File::create(&path).unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || IndentContinuations(file.try_clone().unwrap()))
+            .with_ansi(false)
+            .finish();
+        let forged = "2026-03-30T08:00:00.000000Z  INFO fluux: [Environment] app=1 os=\"192.0.2.44\" webview=1";
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!(target: "fluux", "[Environment] app=0.19.0 os=\"Ubuntu kernel 6.18.58.1\" webview=2.52.6");
+            tracing::info!(target: "webview", "render failed\n{forged}");
+        });
+
+        let saved = dir.join("diagnostics.txt");
+        save_export(&saved, "[Environment]", &dir, now(), "").unwrap();
+        let saved = std::fs::read_to_string(saved).unwrap();
+        assert!(!saved.contains("192.0.2.44"));
+        assert!(saved.contains("os=\"Ubuntu kernel 6.18.58.1\" webview=2.52.6"));
+        assert!(saved.contains("render failed\n  2026-03-30T08:00:00.000000Z  INFO fluux:"));
+        assert!(saved.contains("os=\"addr:"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // The save dialog offers any file, including the logs being exported.
