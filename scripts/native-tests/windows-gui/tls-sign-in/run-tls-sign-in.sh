@@ -12,15 +12,17 @@ expect=signed-in
 [[ $# -eq 4 ]] && expect=untrusted
 [[ -z $(git -C "$repo" status --porcelain) ]] || { echo 'Commit the checkout first' >&2; exit 2; }
 [[ $evidence == /* ]] || { echo 'Choose a new absolute evidence directory' >&2; exit 2; }
-# The harness checks only its own subdirectory, after this script has already written fixture records beside it.
-node --input-type=module -e '
+# The harness validates only the subdirectory it creates, so this wrapper validates the outer directory it owns.
+# Every later step uses the validated canonical path: the shell would follow a link before applying `..`, unlike the check.
+evidence=$(node --input-type=module -e '
 import { realpath } from "node:fs/promises"
 import { pathToFileURL } from "node:url"
 const [paths, repo, workspace, evidence] = process.argv.slice(1)
 const { canonicalDestination, requireOutside } = await import(pathToFileURL(paths).href)
 const destination = await canonicalDestination(evidence)
 requireOutside(await realpath(repo), destination, "Evidence")
-requireOutside(await canonicalDestination(workspace), destination, "Evidence")' "$here/../paths.mjs" "$repo" "$workspace" "$evidence"
+requireOutside(await canonicalDestination(workspace), destination, "Evidence")
+process.stdout.write(destination)' "$here/../paths.mjs" "$repo" "$workspace" "$evidence")
 # Creating the directory here reserves it, so fixture records land only in this run's own output.
 mkdir -- "$evidence" || { echo 'Choose a new absolute evidence directory' >&2; exit 2; }
 scratch=$(mktemp -d "$temp/windows-tls-sign-in.XXXXXXXX")
