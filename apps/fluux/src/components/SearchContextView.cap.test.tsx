@@ -109,6 +109,7 @@ it('ends history below the cap with no notice when a short page exhausts the cac
   expect(rowCount()).toBe(100)
   fireEvent.click(screen.getByRole('button', { name: /chat\.loadEarlierMessages/ }))
   await waitFor(() => expect(rowCount()).toBe(120), waitSlow)
-  await waitFor(() => expect(screen.queryByRole('button', { name: /chat\.loadEarlierMessages/ })).toBeNull(), waitSlow)
+  await waitFor(() => expect(screen.getByText('chat.historyStart')).toBeInTheDocument(), waitSlow)
+  expect(screen.queryByRole('button', { name: /chat\.loadEarlierMessages/ })).toBeNull()
   expect(screen.queryByText('search.previewCapNotice')).toBeNull()
 })
