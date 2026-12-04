@@ -51,16 +51,34 @@ test.describe('account row (desktop)', () => {
     await expect(row(page).locator('xpath=ancestor::div[contains(@class,"pb-safe-2")]').getByRole('button')).toHaveCount(1)
     await shot(page, 'desktop-row')
     await row(page).click()
-    const menu = page.getByRole('menu')
+    const menu = page.getByRole('menu').first()
     await expect(menu).toBeVisible()
     await shot(page, 'desktop-menu')
     for (const name of ['Online', 'Away', 'Do Not Disturb']) {
       await expect(menu.getByRole('menuitemradio', { name })).toBeVisible()
     }
     await expect(menu.getByLabel('Status Message')).toBeVisible()
-    for (const name of ['View profile', "What's New", 'Keyboard Shortcuts', 'Report an Issue', 'About', 'Log out']) {
+    for (const name of ['Help & info', 'View profile', 'Log out']) {
       await expect(menu.getByRole('menuitem', { name: new RegExp(name, 'i') })).toBeVisible()
     }
+    // The menu reads help, presence, status message, then profile beside Log out.
+    const order = await menu.locator('[role=menuitem], [role=menuitemradio], input').evaluateAll(els => els.map(e => e instanceof HTMLInputElement ? 'status message' : e.textContent?.trim()))
+    expect(order).toEqual(['Help & info', 'Online', 'Away', 'Do Not Disturb', 'status message', 'View profile', 'Log out'])
+    // Help items sit one step further: hover, Enter, Space or ArrowRight open the flyout.
+    await expect(page.getByRole('menuitem', { name: "What's New" })).toHaveCount(0)
+    await menu.getByRole('menuitem', { name: 'Help & info' }).hover()
+    const flyout = page.getByRole('menu', { name: 'Help & info' })
+    await expect(flyout).toBeVisible()
+    for (const name of ["What's New", 'Keyboard Shortcuts', 'Report an issue', 'About']) {
+      await expect(flyout.getByRole('menuitem', { name })).toBeVisible()
+    }
+    await expect(flyout.getByRole('menuitem', { name: /console/i })).toHaveCount(0)
+    const [menuBox, flyBox] = [await menu.boundingBox(), await flyout.boundingBox()]
+    expect(flyBox!.x).toBeGreaterThanOrEqual(menuBox!.x + menuBox!.width - 1)
+    expect(flyBox!.y + flyBox!.height).toBeLessThanOrEqual(800)
+    await shot(page, 'desktop-help-flyout')
+    await menu.getByRole('menuitemradio', { name: 'Away' }).hover()
+    await expect(flyout).toHaveCount(0)
     await menu.getByRole('menuitemradio', { name: 'Away' }).click()
     await expect(menu).toHaveCount(0)
     await expect(row(page)).toContainText('Away')
@@ -72,6 +90,31 @@ test.describe('account row (desktop)', () => {
     await page.getByRole('menuitem', { name: /view profile/i }).click()
     await expect(page.getByRole('menu')).toHaveCount(0)
     await expect(page).toHaveURL(/settings\/profile/)
+  })
+
+  test('the help flyout opens from the keyboard, Escape and ArrowLeft close only the flyout, and the items work', async ({ page }) => {
+    await boot(page)
+    await row(page).click()
+    const menu = page.getByRole('menu').first()
+    const help = menu.getByRole('menuitem', { name: 'Help & info' })
+    const flyout = page.getByRole('menu', { name: 'Help & info' })
+    for (const key of ['Enter', 'Space', 'ArrowRight']) {
+      await help.focus()
+      await page.keyboard.press(key)
+      await expect(flyout.getByRole('menuitem', { name: "What's New" })).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(flyout).toHaveCount(0)
+      await expect(help).toBeFocused()
+      await expect(menu).toBeVisible()
+    }
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowLeft')
+    await expect(flyout).toHaveCount(0)
+    await expect(help).toBeFocused()
+    await page.keyboard.press('Enter')
+    await flyout.getByRole('menuitem', { name: 'About' }).click()
+    await expect(page.getByRole('menu')).toHaveCount(0)
+    await expect(page.locator('[data-modal="true"]')).toBeVisible()
   })
 
   test('opening focus cannot steal status message input on the next frame', async ({ page }) => {
@@ -278,7 +321,7 @@ test.describe('account row (phone)', () => {
       await page.waitForTimeout(600)
       await shot(page, `phone-sheet-${online ? 'online' : 'offline'}`)
       const rows = await sheet.getByRole('menuitem').evaluateAll(els => els.map(el => el.getBoundingClientRect().height))
-      expect(rows.length).toBeGreaterThan(3)
+      expect(rows.length).toBe(3)
       for (const h of rows) expect(h).toBeGreaterThanOrEqual(44)
       const box = await sheet.boundingBox()
       expect(box!.y + box!.height).toBeGreaterThan(844 - 2)
@@ -325,9 +368,22 @@ test.describe('account row (short phone viewport)', () => {
     const logout = sheet.getByRole('menuitem', { name: /log out/i })
     await logout.scrollIntoViewIfNeeded()
     await expect(logout).toBeInViewport()
-    await sheet.getByRole('menuitem', { name: "What's New" }).focus()
+    await sheet.getByRole('menuitem', { name: 'Help & info' }).focus()
     await page.keyboard.press('Shift+Tab')
     await expect(logout).toBeFocused()
     await expect(logout).toBeInViewport()
+    // Help and info is a second page, with a back row first, and its items are reachable too.
+    await sheet.getByRole('menuitem', { name: 'Help & info' }).tap()
+    const back = sheet.getByRole('menuitem', { name: 'Back' })
+    await expect(back).toBeFocused()
+    await shot(page, 'phone-short-help')
+    for (const name of ["What's New", 'Report an issue', 'About']) {
+      const item = sheet.getByRole('menuitem', { name })
+      await item.scrollIntoViewIfNeeded()
+      await expect(item).toBeInViewport()
+    }
+    await expect(sheet.getByRole('menuitem', { name: /shortcuts|console/i })).toHaveCount(0)
+    await back.tap()
+    await expect(sheet.getByRole('menuitem', { name: 'Help & info' })).toBeFocused()
   })
 })

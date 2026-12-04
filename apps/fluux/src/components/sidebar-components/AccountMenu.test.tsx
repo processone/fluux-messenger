@@ -94,23 +94,38 @@ vi.mock('../Tooltip', () => ({
 
 const row = () => screen.getByTestId('account-row')
 
-function expectAccountMenuOrder(menu: HTMLElement, onPhone: boolean) {
+/** The main page: one help row, presence, status message, then the account actions. */
+function expectAccountMenuOrder(menu: HTMLElement) {
   const { getByRole } = within(menu)
   expect(Array.from(menu.querySelectorAll('button, a[href], input'))).toEqual([
-    getByRole('menuitem', { name: 'menu.whatsNew' }),
-    ...(onPhone ? [] : [getByRole('menuitem', { name: 'menu.keyboardShortcuts' })]),
-    getByRole('menuitem', { name: 'menu.reportIssue' }),
-    getByRole('menuitem', { name: 'menu.about' }),
-    getByRole('menuitem', { name: 'sidebar.viewProfile' }),
+    getByRole('menuitem', { name: 'menu.helpAndInfo' }),
     getByRole('menuitemradio', { name: 'presence.online' }),
     getByRole('menuitemradio', { name: 'presence.away' }),
     getByRole('menuitemradio', { name: 'presence.dnd' }),
     getByRole('textbox', { name: 'presence.statusMessage' }),
     getByRole('button', { name: 'common.save' }),
     getByRole('button', { name: 'common.clear' }),
+    getByRole('menuitem', { name: 'sidebar.viewProfile' }),
     getByRole('menuitem', { name: 'menu.logOut' }),
   ])
 }
+
+/** The help items, in a flyout on desktop and on the sheet's second page on a phone. */
+function expectHelpItemsOrder(menu: HTMLElement, { onPhone, advanced }: { onPhone: boolean; advanced: boolean }) {
+  const { getByRole } = within(menu)
+  expect(Array.from(menu.querySelectorAll('button, a[href], input'))).toEqual([
+    ...(onPhone ? [getByRole('menuitem', { name: 'common.back' })] : []),
+    getByRole('menuitem', { name: 'menu.whatsNew' }),
+    ...(onPhone ? [] : [getByRole('menuitem', { name: 'menu.keyboardShortcuts' })]),
+    getByRole('menuitem', { name: 'menu.reportIssue' }),
+    ...(!onPhone && advanced ? [getByRole('menuitem', { name: 'menu.showConsole' })] : []),
+    getByRole('menuitem', { name: 'menu.about' }),
+  ])
+}
+
+const helpRow = () => screen.getByRole('menuitem', { name: 'menu.helpAndInfo' })
+const helpFlyout = () => screen.getByRole('menu', { name: 'menu.helpAndInfo' })
+const openHelp = () => fireEvent.click(helpRow())
 
 beforeEach(() => {
   mobile = false
@@ -144,18 +159,98 @@ describe('AccountMenu row and menu', () => {
     expect(row()).toHaveAccessibleName('Mickaël, In a meeting')
   })
 
-  it('opens one menu with help first and the status message below presence', () => {
+  it('opens one menu with a single help row first and the profile beside log out', () => {
     statusMessage = 'In a meeting'
     render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
     fireEvent.click(row())
-    expectAccountMenuOrder(screen.getByRole('menu'), false)
+    expectAccountMenuOrder(screen.getByRole('menu'))
+    expect(helpRow()).toHaveAttribute('aria-haspopup', 'menu')
+    expect(helpRow()).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText('menu.whatsNew')).not.toBeInTheDocument()
+  })
+
+  it.each([false, true])('opens the help flyout with its items in order, console only with advanced mode (advanced %s)', (advanced) => {
+    useAdvancedModeStore.getState().setAdvancedMode(advanced)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    openHelp()
+    expect(helpRow()).toHaveAttribute('aria-expanded', 'true')
+    expectHelpItemsOrder(helpFlyout(), { onPhone: false, advanced })
+  })
+
+  it('opens the help flyout when the pointer reaches the row and closes it when the pointer moves to another row', () => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    fireEvent.mouseEnter(helpRow())
+    expect(helpFlyout()).toBeInTheDocument()
+    fireEvent.mouseOver(screen.getByRole('menuitem', { name: 'menu.logOut' }))
+    expect(screen.queryByRole('menu', { name: 'menu.helpAndInfo' })).not.toBeInTheDocument()
+  })
+
+  it.each(['Enter', ' ', 'ArrowRight'])('opens the help flyout from the keyboard with %j and focuses its first item', async (key) => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    helpRow().focus()
+    fireEvent.keyDown(helpRow(), { key })
+    await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))) })
+    expect(document.activeElement).toBe(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
+  })
+
+  it('walks the flyout with the arrow keys, closes it with ArrowLeft and keeps the menu open', async () => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    fireEvent.keyDown(helpRow(), { key: 'ArrowRight' })
+    await act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))) })
+    const [first, , , last] = within(helpFlyout()).getAllByRole('menuitem')
+    fireEvent.keyDown(first, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(last)
+    fireEvent.keyDown(last, { key: 'Home' })
+    expect(document.activeElement).toBe(first)
+    fireEvent.keyDown(first, { key: 'ArrowLeft' })
+    expect(screen.queryByRole('menu', { name: 'menu.helpAndInfo' })).not.toBeInTheDocument()
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    expect(document.activeElement).toBe(helpRow())
+  })
+
+  it('closes only the flyout on the first Escape and the menu on the second', () => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    row().focus()
+    fireEvent.click(row())
+    openHelp()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('menu', { name: 'menu.helpAndInfo' })).not.toBeInTheDocument()
+    expect(screen.getByRole('menu')).toBeInTheDocument()
+    expect(document.activeElement).toBe(helpRow())
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(row())
+  })
+
+  it('runs a help item from the flyout and closes the whole menu', () => {
+    useAdvancedModeStore.getState().setAdvancedMode(true)
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    openHelp()
+    fireEvent.click(within(helpFlyout()).getByRole('menuitem', { name: 'menu.showConsole' }))
+    expect(toggleConsoleSpy).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  })
+
+  it('marks Report an issue as an outside link', () => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    openHelp()
+    const link = within(helpFlyout()).getByRole('menuitem', { name: 'menu.reportIssue' })
+    expect(link).toHaveAttribute('target', '_blank')
+    expect(link.querySelector('svg.lucide-external-link')).not.toBeNull()
   })
 
   it('loads the What\'s New window when it is chosen from the menu', async () => {
     render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
     expect(screen.queryByText('changelog-modal')).not.toBeInTheDocument()
     fireEvent.click(row())
-    fireEvent.click(screen.getByRole('menuitem', { name: 'menu.whatsNew' }))
+    openHelp()
+    fireEvent.click(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
     expect(await screen.findByText('changelog-modal')).toBeInTheDocument()
   })
 
@@ -178,13 +273,14 @@ describe('AccountMenu row and menu', () => {
     fireEvent.keyDown(away, { key: 'ArrowUp' })
     expect(document.activeElement).toBe(online)
     fireEvent.keyDown(online, { key: 'ArrowUp' })
-    const profile = screen.getByRole('menuitem', { name: 'sidebar.viewProfile' })
-    expect(document.activeElement).toBe(profile)
-    fireEvent.keyDown(profile, { key: 'Home' })
-    const whatsNew = screen.getByRole('menuitem', { name: 'menu.whatsNew' })
-    expect(document.activeElement).toBe(whatsNew)
-    fireEvent.keyDown(whatsNew, { key: 'ArrowUp' })
-    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'menu.logOut' }))
+    expect(document.activeElement).toBe(helpRow())
+    fireEvent.keyDown(helpRow(), { key: 'End' })
+    const logOut = screen.getByRole('menuitem', { name: 'menu.logOut' })
+    expect(document.activeElement).toBe(logOut)
+    fireEvent.keyDown(logOut, { key: 'ArrowUp' })
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: 'sidebar.viewProfile' }))
+    fireEvent.keyDown(logOut, { key: 'Home' })
+    expect(document.activeElement).toBe(helpRow())
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     expect(document.activeElement).toBe(row())
@@ -226,13 +322,31 @@ describe('AccountMenu row and menu', () => {
     expect(onLogout).toHaveBeenCalledTimes(1)
   })
 
-  it('opens as a bottom sheet on a phone, without console and shortcut entries', () => {
+  it('opens as a bottom sheet on a phone whose help row opens a second page without console and shortcuts', () => {
     mobile = true
     statusMessage = 'In a meeting'
     useAdvancedModeStore.getState().setAdvancedMode(true)
     render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
     fireEvent.click(row())
-    expectAccountMenuOrder(within(screen.getByRole('dialog')).getByRole('menu'), true)
+    const sheet = () => within(screen.getByRole('dialog'))
+    expectAccountMenuOrder(sheet().getByRole('menu'))
+    fireEvent.click(sheet().getByRole('menuitem', { name: 'menu.helpAndInfo' }))
+    expectHelpItemsOrder(sheet().getByRole('menu', { name: 'menu.helpAndInfo' }), { onPhone: true, advanced: true })
+    expect(document.activeElement).toBe(sheet().getByRole('menuitem', { name: 'common.back' }))
+    fireEvent.click(sheet().getByRole('menuitem', { name: 'common.back' }))
+    expectAccountMenuOrder(sheet().getByRole('menu'))
+    expect(document.activeElement).toBe(sheet().getByRole('menuitem', { name: 'menu.helpAndInfo' }))
+  })
+
+  it('reopens the phone sheet on its main page after closing from the help page', () => {
+    mobile = true
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    fireEvent.click(helpRow())
+    fireEvent.click(screen.getByRole('menuitem', { name: 'menu.about' }))
+    expect(screen.getByText('about-modal')).toBeInTheDocument()
+    fireEvent.click(row())
+    expect(within(screen.getByRole('dialog')).getByRole('menuitem', { name: 'menu.helpAndInfo' })).toBeInTheDocument()
   })
 })
 
@@ -297,12 +411,14 @@ describe('AccountMenu console gating', () => {
   it('hides the console toggle when advanced mode is off and shows it when on', () => {
     const { unmount } = render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
     fireEvent.click(row())
+    openHelp()
     expect(screen.queryByText('menu.showConsole')).not.toBeInTheDocument()
     unmount()
     act(() => useModalStore.getState().close('presenceMenu'))
     useAdvancedModeStore.getState().setAdvancedMode(true)
     render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
     fireEvent.click(row())
+    openHelp()
     expect(screen.getByText('menu.showConsole')).toBeInTheDocument()
   })
 
@@ -333,12 +449,12 @@ describe('AccountMenu Escape', () => {
     rerender(<Page help />)
     fireEvent.keyDown(document.body, { key: 'Escape' })
     expect(closeHelp).toHaveBeenCalledTimes(1)
-    expect(screen.getByText('menu.about')).toBeInTheDocument()
+    expect(screen.getByText('menu.helpAndInfo')).toBeInTheDocument()
     rerender(<Page help={false} />)
     window.addEventListener('keydown', windowKeydown)
     try {
       fireEvent.keyDown(document.body, { key: 'Escape' })
-      expect(screen.queryByText('menu.about')).not.toBeInTheDocument()
+      expect(screen.queryByText('menu.helpAndInfo')).not.toBeInTheDocument()
       expect(windowKeydown).not.toHaveBeenCalled()
     } finally {
       window.removeEventListener('keydown', windowKeydown)

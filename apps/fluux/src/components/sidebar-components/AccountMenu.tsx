@@ -18,6 +18,10 @@ import {
   Keyboard,
   User,
   X,
+  ChevronRight,
+  ChevronLeft,
+  ExternalLink,
+  CircleHelp,
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
 import { Tooltip } from '../Tooltip'
@@ -137,6 +141,13 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   const [showAbout, setShowAbout] = useState(false)
   const [showChangelog, setShowChangelog] = useState(false)
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
+  // Help and app info live behind one row: a flyout beside the menu on desktop, a second
+  // page of the sheet on a phone.
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [helpPos, setHelpPos] = useState<{ left: number; top: number } | null>(null)
+  const helpRowRef = useRef<HTMLButtonElement>(null)
+  const helpMenuRef = useRef<HTMLDivElement>(null)
+  const backRef = useRef<HTMLButtonElement>(null)
   const [cleanLocalData, setCleanLocalData] = useState(() => localStorage.getItem('xmpp-remember-me') !== 'true')
   const wrapperRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -174,6 +185,7 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
 
   const close = useCallback(
     (restoreFocus = false) => {
+      setHelpOpen(false)
       modalClose('presenceMenu')
       if (restoreFocus) rowRef.current?.focus()
     },
@@ -183,6 +195,37 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   // Escape closes the menu when it is the overlay on top and goes no further (see useCloseOnEscape).
   // The phone sheet handles its own Escape.
   useCloseOnEscape(() => close(true), isOpen && !isMobile)
+
+  // Escape closes the flyout first: it opens after the menu, so it is the overlay on top.
+  const helpFlyoutOpen = isOpen && !isMobile && helpOpen
+  const closeHelpFlyout = useCallback(() => {
+    setHelpOpen(false)
+    helpRowRef.current?.focus()
+  }, [])
+  useCloseOnEscape(closeHelpFlyout, helpFlyoutOpen)
+
+  // The menu can also be closed from outside (Alt+Y, a modal opening): start the next
+  // opening on the main page.
+  useEffect(() => {
+    if (!isOpen) setHelpOpen(false)
+  }, [isOpen])
+
+  // Place the flyout flush against the menu's side, level with its row, inside the viewport.
+  useLayoutEffect(() => {
+    if (!helpFlyoutOpen) {
+      setHelpPos(null)
+      return
+    }
+    const rowRect = helpRowRef.current?.parentElement?.getBoundingClientRect()
+    const flyout = helpMenuRef.current
+    if (!rowRect || !flyout) return
+    const { width, height } = flyout.getBoundingClientRect()
+    const fitsRight = rowRect.right + width <= window.innerWidth - 4
+    setHelpPos({
+      left: fitsRight ? rowRect.right : Math.max(4, rowRect.left - width),
+      top: Math.max(4, Math.min(rowRect.top, window.innerHeight - height - 4)),
+    })
+  }, [helpFlyoutOpen])
 
   const getMenuEl = useCallback(
     () => (isMobile ? sheetBodyRef.current : menu.menuRef.current),
@@ -196,6 +239,54 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
     const checked = el?.querySelector<HTMLElement>('[aria-checked="true"]:not(:disabled)')
     ;(checked ?? el?.querySelector<HTMLElement>(ITEM_SELECTOR))?.focus()
   }, [isOpen, getMenuEl])
+
+  // Moving between the sheet's two pages keeps focus inside the sheet: the back row on the
+  // help page, the help row when returning.
+  const sheetPageMounted = useRef(false)
+  useLayoutEffect(() => {
+    if (!isOpen || !isMobile) {
+      sheetPageMounted.current = false
+      return
+    }
+    if (!sheetPageMounted.current) {
+      sheetPageMounted.current = true
+      return
+    }
+    ;(helpOpen ? backRef.current : helpRowRef.current)?.focus()
+  }, [helpOpen, isOpen, isMobile])
+
+  const openHelpByKey = (e: React.KeyboardEvent) => {
+    if (isMobile) return
+    if (e.key === 'ArrowRight' || e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault()
+      e.stopPropagation()
+      setHelpOpen(true)
+      // The flyout mounts with this state change; focus its first item once it is in the DOM.
+      requestAnimationFrame(() => helpMenuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus())
+    }
+  }
+
+  const handleHelpFlyoutKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      e.stopPropagation()
+      closeHelpFlyout()
+      return
+    }
+    const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab']
+    if (!keys.includes(e.key)) return
+    const items = Array.from(helpMenuRef.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? [])
+    if (items.length === 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const index = items.indexOf(document.activeElement as HTMLElement)
+    let next = index
+    if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) next = (index + 1) % items.length
+    else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) next = (index - 1 + items.length) % items.length
+    else if (e.key === 'Home') next = 0
+    else if (e.key === 'End') next = items.length - 1
+    items[next].focus()
+  }
 
   const handleMenuKeyDown = (e: React.KeyboardEvent) => {
     const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab']
@@ -241,7 +332,7 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
     fn()
   }
 
-  const menuBody = (
+  const helpItems = (
     <>
       <button type="button" role="menuitem" data-account-item onClick={run(() => setShowChangelog(true))} className={itemClass}>
         <Sparkles className="size-4 flex-shrink-0" aria-hidden="true" />
@@ -263,26 +354,59 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
         className={itemClass}
       >
         <Bug className="size-4 flex-shrink-0" aria-hidden="true" />
-        <span className="truncate">{t('menu.reportIssue')}</span>
+        <span className="flex-1 min-w-0 truncate">{t('menu.reportIssue')}</span>
+        <ExternalLink className="size-3.5 flex-shrink-0 text-fluux-muted" aria-hidden="true" />
       </a>
-      <button type="button" role="menuitem" data-account-item onClick={run(() => setShowAbout(true))} className={itemClass}>
-        <Info className="size-4 flex-shrink-0" aria-hidden="true" />
-        <span className="truncate">{t('menu.about')}</span>
-      </button>
-
-      <div className="my-1 border-t border-fluux-hover" role="separator" />
-
-      <button type="button" role="menuitem" data-account-item onClick={run(onOpenProfile)} className={itemClass}>
-        <User className="size-4 flex-shrink-0" aria-hidden="true" />
-        <span className="truncate">{t('sidebar.viewProfile')}</span>
-      </button>
-
       {!isMobile && advancedMode && (
         <button type="button" role="menuitem" data-account-item onClick={run(toggleConsole)} className={itemClass}>
           <Terminal className="size-4 flex-shrink-0" aria-hidden="true" />
           <span className="truncate">{consoleOpen ? t('menu.hideConsole') : t('menu.showConsole')}</span>
         </button>
       )}
+      <button type="button" role="menuitem" data-account-item onClick={run(() => setShowAbout(true))} className={itemClass}>
+        <Info className="size-4 flex-shrink-0" aria-hidden="true" />
+        <span className="truncate">{t('menu.about')}</span>
+      </button>
+    </>
+  )
+
+  const helpRow = (
+    <button
+      type="button"
+      ref={helpRowRef}
+      role="menuitem"
+      aria-haspopup="menu"
+      aria-expanded={helpOpen}
+      data-account-item
+      data-help-row
+      onClick={() => setHelpOpen(true)}
+      onMouseEnter={() => !isMobile && setHelpOpen(true)}
+      onKeyDown={openHelpByKey}
+      className={itemClass}
+    >
+      <CircleHelp className="size-4 flex-shrink-0" aria-hidden="true" />
+      <span className="flex-1 min-w-0 truncate">{t('menu.helpAndInfo')}</span>
+      <ChevronRight className="size-4 flex-shrink-0 opacity-70 rtl:rotate-180" aria-hidden="true" />
+    </button>
+  )
+
+  const backRow = (
+    <button
+      type="button"
+      ref={backRef}
+      role="menuitem"
+      data-account-item
+      onClick={() => setHelpOpen(false)}
+      className={itemClass}
+    >
+      <ChevronLeft className="size-4 flex-shrink-0 rtl:rotate-180" aria-hidden="true" />
+      <span className="truncate">{t('common.back')}</span>
+    </button>
+  )
+
+  const menuBody = (
+    <>
+      {helpRow}
 
       <div className="my-1 border-t border-fluux-hover" role="separator" />
 
@@ -347,6 +471,11 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
       </form>
 
       <div className="my-1 border-t border-fluux-hover" role="separator" />
+
+      <button type="button" role="menuitem" data-account-item onClick={run(onOpenProfile)} className={itemClass}>
+        <User className="size-4 flex-shrink-0" aria-hidden="true" />
+        <span className="truncate">{t('sidebar.viewProfile')}</span>
+      </button>
 
       <button
         type="button"
@@ -418,17 +547,45 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
             role="menu"
             aria-label={name}
             onKeyDown={handleMenuKeyDown}
+            onMouseOver={(e) => {
+              // Pointing at any row but the help row dismisses a hover-opened flyout.
+              if (helpOpen && !(e.target as HTMLElement).closest('[data-help-row]')) setHelpOpen(false)
+            }}
             style={{ left: menu.position.x, top: menu.position.y }}
             className="fixed w-64 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto fluux-popover rounded-lg py-1 z-50 outline-none"
           >
             {menuBody}
           </div>
         )}
+
+        {helpFlyoutOpen && (
+          <div
+            ref={helpMenuRef}
+            role="menu"
+            aria-label={t('menu.helpAndInfo')}
+            onKeyDown={handleHelpFlyoutKeyDown}
+            style={{ left: helpPos?.left ?? 0, top: helpPos?.top ?? 0, visibility: helpPos ? 'visible' : 'hidden' }}
+            className="fixed w-64 max-w-[calc(100vw-1rem)] max-h-[calc(100vh-1rem)] overflow-y-auto fluux-popover rounded-lg py-1 z-50 outline-none"
+          >
+            {helpItems}
+          </div>
+        )}
       </div>
 
       <BottomSheet open={isOpen && isMobile} onClose={() => close(true)} ariaLabel={name}>
-        <div ref={sheetBodyRef} role="menu" aria-label={name} onKeyDown={handleMenuKeyDown}>
-          {menuBody}
+        <div
+          ref={sheetBodyRef}
+          role="menu"
+          aria-label={helpOpen ? t('menu.helpAndInfo') : name}
+          onKeyDown={handleMenuKeyDown}
+        >
+          {helpOpen ? (
+            <>
+              {backRow}
+              <div className="my-1 border-t border-fluux-hover" role="separator" />
+              {helpItems}
+            </>
+          ) : menuBody}
         </div>
       </BottomSheet>
 

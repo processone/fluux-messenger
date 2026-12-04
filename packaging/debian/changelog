@@ -14,7 +14,7 @@ fluux-messenger (0.19.0-1) unstable; urgency=medium
   * Drop a file on a conversation in the sidebar to add it to that conversation's composer. Nothing is uploaded until you press Send
   * Fluux has a refreshed look: the conversation floats inside a frame formed by the icon rail, sidebar and app bar, and everyone's messages share one flat layout, without a tinted bubble for your own. Sidebar rows leave more room for names
   * Settings, contact profiles and the server overview now group their rows in cards. Room settings are a wide dialog with a list of sections
-  * Invite, room management and saved messages are now in the conversation's ⋮ menu. Your profile, presence, status message, What's New and Log out share one account menu at the bottom of the sidebar, also opened with Alt+Y
+  * Invite, room management and saved messages are now in the conversation's ⋮ menu. Your profile, presence, status message and Log out share one account menu, with What's New, keyboard shortcuts, Report an issue and About in its Help & info submenu at the bottom of the sidebar, also opened with Alt+Y
   * Aurora is retuned in light and dark modes, and accent choices are easier to read in every built-in theme. An accent you picked before this update now follows it instead of keeping its old shade
   * Capital I and lowercase l now look different everywhere in Fluux, so look-alike names such as Ilia and llia can no longer pass for one another
   * Reply previews in conversation rows, the command palette and notifications now show what the sender wrote instead of repeating the quoted lines
