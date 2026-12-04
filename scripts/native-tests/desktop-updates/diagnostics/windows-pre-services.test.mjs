@@ -168,6 +168,8 @@ test('Outcomes separate a stalled inspect after its write, a trust prompt, a sta
   assert.equal(classifyInspect({exitCode:null,timedOut:true,identities:'missing',identitiesMs:null}),'timeout-before-identities')
   assert.equal(classifyInspect({exitCode:0,timedOut:false,identities:'valid',identitiesMs:null}),'exited-clean')
   assert.equal(classifyInspect({exitCode:0,timedOut:false,identities:'missing',identitiesMs:null}),'identities-invalid')
+  assert.equal(classifyInspect({exitCode:0,timedOut:false,identities:'unreadable',identitiesMs:null}),'exited-unconfirmed')
+  assert.equal(classifyInspect({exitCode:null,timedOut:true,identities:'unreadable',identitiesMs:null}),'timeout-identities-unconfirmed')
   assert.equal(classifyInspect({exitCode:1,timedOut:false,identities:'missing',identitiesMs:null}),'failed')
   const stalled={exitCode:null,timedOut:true,authority:'absent',expected:'present'}
   assert.equal(classifyStoreChange({...stalled,atDeadline:'owned-dialog'}),'prompt-stall')
@@ -175,17 +177,21 @@ test('Outcomes separate a stalled inspect after its write, a trust prompt, a sta
   assert.equal(classifyStoreChange({...stalled,atDeadline:'unverified'}),'stall-owner-unverified')
   assert.equal(classifyStoreChange({...stalled,atDeadline:'not-observed'}),'stall-owner-unverified')
   assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'present',expected:'present'}),'exited-clean')
-  assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'absent',expected:'present'}),'exited-unconfirmed')
+  assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'absent',expected:'present'}),'exited-without-change')
   assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'unknown',expected:'present'}),'exited-unconfirmed')
   assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'absent',expected:'absent'}),'exited-clean')
+  assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'present',expected:'absent'}),'exited-without-change')
+  assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'unknown',expected:'absent'}),'exited-unconfirmed')
   assert.equal(classifyStoreChange({exitCode:1,timedOut:false,atDeadline:'unverified',authority:'absent',expected:'present'}),'failed')
   assert.equal(firstDivergence({inspect:'write-before-exit-timeout',trust:'prompt-stall'}),'inspect-write-before-child-exit')
   assert.equal(firstDivergence({inspect:'timeout-identities-unconfirmed',trust:'exited-clean'}),'inspect-stall-identities-unconfirmed')
   assert.equal(firstDivergence({inspect:'timeout-before-identities',trust:'prompt-stall'}),'inspect-stall-before-identities')
   assert.equal(firstDivergence({inspect:'identities-invalid',trust:'exited-clean'}),'inspect-failed')
+  assert.equal(firstDivergence({inspect:'exited-unconfirmed',trust:'exited-clean'}),'inspect-exit-unconfirmed')
   assert.equal(firstDivergence({inspect:'exited-clean',trust:'prompt-stall'}),'trust-prompt-stall')
   assert.equal(firstDivergence({inspect:'exited-clean',trust:'stall-owner-unverified'}),'trust-stall-without-owned-prompt')
-  assert.equal(firstDivergence({inspect:'exited-clean',trust:'exited-unconfirmed'}),'trust-exit-without-authority')
+  assert.equal(firstDivergence({inspect:'exited-clean',trust:'exited-without-change'}),'trust-exit-without-authority')
+  assert.equal(firstDivergence({inspect:'exited-clean',trust:'exited-unconfirmed'}),'trust-exit-unconfirmed')
   assert.equal(firstDivergence({inspect:'exited-clean',trust:'not-run'}),'trust-not-run')
   assert.equal(firstDivergence({inspect:'exited-clean',trust:'exited-clean'}),'clean-exits-next-stage-unresolved')
   assert.equal(firstDivergence({inspect:'not-run',trust:'not-run'}),'not-started')
@@ -209,6 +215,7 @@ test('Only a GitHub-hosted Windows runner passes the probe guard',()=>{
 })
 
 const owned=dialogs=>({owner:'owned',startMs:1796400000123,dialogs,others:0})
+const reading=value=>({exited:true,reading:value})
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
 
 // Probe requirement: bounded child operations with persisted begin and end, observing only the owned child while it runs.
@@ -225,21 +232,23 @@ test('An operation records begin before its child starts, reads the owned dialog
   }
   const sample=async(pid,startMs)=>{
     assert.equal(pid,6120)
-    if(ended){afterEnd++;return {owner:'absent',startMs:null,dialogs:0,others:0}}
+    if(ended){afterEnd++;return reading({owner:'absent',startMs:null,dialogs:0,others:0})}
     // After the first verified sample, every later one is bound to that start time.
     if(pollIndex>0)assert.equal(startMs,1796400000123)
-    return polls[Math.min(pollIndex++,polls.length-1)]
+    return reading(polls[Math.min(pollIndex++,polls.length-1)])
   }
   const result=await monitorOperation({run,record:async event=>{journal.push(safeEvent(event))},operation:'trust',program:'powershell.exe',args:[],cwd:'C:\\scratch',timeoutMs:45_000,sample,intervalMs:10})
   assert.deepEqual(journal[0],{event:'operation-begin',operation:'trust'})
   assert.deepEqual(journal[1],{child:'started',timeoutMs:45_000})
   assert.deepEqual(journal.filter(entry=>entry.event==='owned-window').map(({dialogs,others})=>({dialogs,others})),[{dialogs:1,others:0}])
   assert.equal(afterEnd,1,'Only the deliberate survival check may sample after the child ended')
-  assert.deepEqual(journal.at(-1),{event:'child-after-end',operation:'trust',owner:'absent'})
+  assert.deepEqual(journal.find(entry=>entry.event==='child-after-end'),{event:'child-after-end',operation:'trust',owner:'absent'})
   const end=journal.find(entry=>entry.event==='operation-end')
   assert.equal(end.timedOut,true)
   assert.equal(end.childGone,true)
-  assert.equal(journal.find(entry=>entry.event==='observer-summary').atDeadline,'owned-dialog')
+  const observer=journal.find(entry=>entry.event==='observer-summary')
+  assert.equal(observer.atDeadline,'owned-dialog')
+  assert.equal(observer.helpersExited,true)
   assert.equal(classifyStoreChange({...result,authority:'absent',expected:'present'}),'prompt-stall')
   let started=false
   await assert.rejects(monitorOperation({run:async()=>{started=true},record:async()=>{},operation:'trust',program:'powershell.exe',args:[],timeoutMs:Infinity}),/finite deadline/)
@@ -251,11 +260,12 @@ test('A dialog seen earlier, or only after the child settled, does not make a pr
   const runMayEnd=new Promise(resolve=>{releaseRun=resolve})
   const sample=async()=>{
     polls++
-    if(polls===1)return owned(1)
-    if(polls===2)throw new Error('helper timed out')
+    if(polls===1)return reading(owned(1))
+    // A helper the launcher stopped at its own deadline: its exit is reported, its reading failed.
+    if(polls===2)return reading(null)
     // This reading is still in flight when the child settles and only then reports a dialog.
     if(polls===3){releaseRun();await pause(30)}
-    return owned(1)
+    return reading(owned(1))
   }
   const run=async(program,args,options)=>{
     options.onStart({pid:6120})
@@ -267,6 +277,47 @@ test('A dialog seen earlier, or only after the child settled, does not make a pr
   assert.equal(result.atDeadline,'unverified')
   assert.equal(result.childGone,false)
   assert.equal(classifyStoreChange({...result,authority:'absent',expected:'present'}),'stall-owner-unverified')
+})
+
+// Probe requirement: trust prompt or stall is judged at the launcher's deadline, not while the launcher stops the child.
+test('A dialog that appears only after the deadline, while the launcher stops the child, does not make a prompt stall',async()=>{
+  let runStarted
+  const sample=async()=>reading(owned(performance.now()-runStarted<100?0:1))
+  const run=async(program,args,options)=>{
+    runStarted=performance.now()
+    options.onStart({pid:6120})
+    // The deadline passes at 100 ms; the exit report arrives only after the launcher has stopped the child.
+    await pause(300)
+    return {exitCode:null,signal:'SIGTERM',timedOut:true,stdout:'',stderr:''}
+  }
+  const result=await monitorOperation({run,record:async event=>{safeEvent(event)},operation:'trust',program:'powershell.exe',args:[],timeoutMs:100,sample,intervalMs:10})
+  assert.equal(result.dialogsMax,1,'the late dialog was seen')
+  assert.equal(result.atDeadline,'owned-no-dialog')
+  assert.equal(classifyStoreChange({...result,authority:'absent',expected:'present'}),'stall-no-owned-dialog')
+})
+
+// Probe requirement: bounded child operations with cleanup apply to every child, observation helpers included.
+test('An observation helper without a reported exit ends observation and marks the operation as holding a child',async()=>{
+  const observed=async samples=>{
+    const journal=[],state={calls:0,ended:false}
+    const run=async(program,args,options)=>{
+      options.onStart({pid:6120})
+      await pause(100)
+      state.ended=true
+      return {exitCode:null,signal:'SIGTERM',timedOut:true,stdout:'',stderr:''}
+    }
+    const result=await monitorOperation({run,record:async event=>{journal.push(safeEvent(event))},operation:'trust',program:'powershell.exe',args:[],timeoutMs:45_000,sample:async()=>samples(++state.calls,state),intervalMs:10})
+    return {result,journal,calls:state.calls}
+  }
+  const during=await observed(call=>call===1?reading(owned(0)):{exited:false,reading:null})
+  assert.equal(during.calls,2,'no helper starts after one whose exit was not reported, not even the survival check')
+  assert.equal(during.result.helpersExited,false)
+  assert.equal(during.result.afterEnd,'not-checked')
+  assert.equal(during.journal.find(entry=>entry.event==='observer-summary').helpersExited,false)
+  const survival=await observed((call,state)=>state.ended?{exited:false,reading:null}:reading(owned(0)))
+  assert.equal(survival.result.helpersExited,false,'the survival check helper follows the same exit rule')
+  assert.equal(survival.result.afterEnd,'unknown')
+  assert.equal(survival.journal.find(entry=>entry.event==='observer-summary').helpersExited,false)
 })
 
 test('Only a launcher report or a launch that never started counts as the child being gone',async()=>{

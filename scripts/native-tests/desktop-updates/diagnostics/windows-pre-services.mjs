@@ -13,11 +13,12 @@
 //   neither, or a rejection after onStart, counts as a child that may still be running.
 // - run must pass GITHUB_ACTIONS and RUNNER_ENVIRONMENT to children; both PowerShell scripts refuse to run without them.
 // The returned summary holds only enums, integers, booleans and null; nothing is written to evidence.
-// A child that may still be running stops every further step except the authority's removal, and leaves the
-// private files in root (privateCleanup held-live-child).
-// Once trust may have changed the store, a failed journal write never stops the authority's removal, and the
-// probe returns its summary with stopped journal-failed because the journal can no longer carry it. Any other
-// unexpected error is thrown after restoration and cleanup.
+// A child that may still be running, an observation helper included, stops every further step except the
+// authority's removal, and leaves the private files in root (privateCleanup held-live-child).
+// A failed journal write, from probe-begin to probe-end, returns the summary with journal failed and, unless an
+// earlier stop gave its own reason, stopped journal-failed; nothing more is written to the journal, and once trust
+// may have changed the store, the failure never stops the authority's removal. Any other unexpected error is
+// thrown after restoration and cleanup.
 import {lstat,readFile,rm,writeFile} from 'node:fs/promises'
 import {existsSync} from 'node:fs'
 import {X509Certificate} from 'node:crypto'
@@ -41,7 +42,7 @@ const monitoredBudget=name=>TIMEOUTS_MS[name]+2*TIMEOUTS_MS.observe
 export const WORST_CASE_MS=TIMEOUTS_MS.authority+3*TIMEOUTS_MS.check+monitoredBudget('inspect')+monitoredBudget('trust')+monitoredBudget('untrust')
 
 const RESOURCE_ACTIONS=['inspect','trust','untrust']
-const ERROR_KINDS=['diagnostic-missing','diagnostic-invalid','msi-version-missing','package-version-mismatch','authority-exists','authority-install-failed','authority-ownership-changed','authority-removal-failed','script-other','com-exception','managed-exception']
+const ERROR_KINDS=['diagnostic-missing','diagnostic-invalid','msi-version-missing','package-version-mismatch','authority-exists','authority-install-failed','authority-ownership-changed','authority-removal-failed','script-other','com-exception','managed-exception','diagnostic-unreadable']
 // Messages windows-resources.ps1 itself throws for these actions; any other native text stays private.
 const SCRIPT_FAILURES={
   'MSI version is missing':'msi-version-missing',
@@ -51,7 +52,7 @@ const SCRIPT_FAILURES={
   'Authority ownership changed':'authority-ownership-changed',
   'Authority removal failed':'authority-removal-failed',
 }
-const FINDINGS=['not-started','inspect-write-before-child-exit','inspect-stall-identities-unconfirmed','inspect-stall-before-identities','inspect-failed','trust-not-run','trust-prompt-stall','trust-stall-without-owned-prompt','trust-exit-without-authority','trust-failed','clean-exits-next-stage-unresolved','probe-error']
+const FINDINGS=['not-started','inspect-write-before-child-exit','inspect-stall-identities-unconfirmed','inspect-stall-before-identities','inspect-exit-unconfirmed','inspect-failed','trust-not-run','trust-prompt-stall','trust-stall-without-owned-prompt','trust-exit-without-authority','trust-exit-unconfirmed','trust-failed','clean-exits-next-stage-unresolved','probe-error']
 // Every summary carries these, so a clean pass is never read as an explanation of the original run.
 const LIMITS=Object.freeze(['fresh-runner-not-original-run','original-controller-exception-state-unknown','feed-mapping-and-services-not-exercised','claim-reset-uninstall-and-installers-not-run','windows-outside-owned-child-not-observed'])
 
@@ -59,8 +60,8 @@ const ENUMS={
   event:['probe-begin','candidates-validated','probe-stopped','operation-begin','operation-end','operation-outcome','identities-complete','identities-checked','owner-state','owned-window','observer-summary','child-after-end','resource-error','authority-state','private-cleanup','probe-end'],
   operation:['generate-authority','check-authority','inspect','trust','untrust'],
   phase:['before-trust','after-trust','final'],
-  outcome:['exited-clean','exited-unconfirmed','failed','write-before-exit-timeout','timeout-identities-unconfirmed','timeout-before-identities','identities-invalid','prompt-stall','stall-no-owned-dialog','stall-owner-unverified'],
-  identities:['valid','invalid','missing'],
+  outcome:['exited-clean','exited-unconfirmed','exited-without-change','failed','write-before-exit-timeout','timeout-identities-unconfirmed','timeout-before-identities','identities-invalid','prompt-stall','stall-no-owned-dialog','stall-owner-unverified'],
+  identities:['valid','invalid','missing','unreadable'],
   owner:['owned','absent','foreign','unknown'],
   atDeadline:['owned-dialog','owned-no-dialog','unverified','not-observed'],
   authority:['present','absent','unknown'],
@@ -72,7 +73,7 @@ const ENUMS={
 }
 const COUNTS=['elapsedMs','packages','polls','failedPolls','dialogs','others']
 const OPTIONAL_INTEGERS=['exitCode','hresult']
-const FLAGS=['timedOut','signalled','launchFailed','childGone']
+const FLAGS=['timedOut','signalled','launchFailed','childGone','helpersExited']
 export const RECORD_SCHEMA=Object.freeze({enums:ENUMS,counts:COUNTS,optionalIntegers:OPTIONAL_INTEGERS,flags:FLAGS})
 
 const AUTHORITY_CONFIGURATION=`[req]
@@ -187,21 +188,31 @@ export function classifyInspect({exitCode,timedOut,identities,identitiesMs}) {
     return identities==='missing'?'timeout-before-identities':'timeout-identities-unconfirmed'
   }
   if(exitCode!==0)return 'failed'
-  return identities==='valid'?'exited-clean':'identities-invalid'
+  if(identities==='valid')return 'exited-clean'
+  // A file that could not be read neither confirms nor contradicts the write.
+  return identities==='unreadable'?'exited-unconfirmed':'identities-invalid'
 }
 
 export function classifyStoreChange({exitCode,timedOut,atDeadline,authority,expected}) {
   if(timedOut)return {'owned-dialog':'prompt-stall','owned-no-dialog':'stall-no-owned-dialog'}[atDeadline]??'stall-owner-unverified'
   if(exitCode!==0)return 'failed'
-  // A zero exit is clean only when a later read of the store shows the change the action reports.
-  return authority===expected?'exited-clean':'exited-unconfirmed'
+  // A zero exit is clean only when a later read of the store shows the change the action reports; only a
+  // successful read of the opposite state shows the change did not happen.
+  if(authority===expected)return 'exited-clean'
+  return ['present','absent'].includes(authority)?'exited-without-change':'exited-unconfirmed'
 }
 
 // The original controller stops at its first stalled or failed step, so later steps cannot explain the run.
 export function firstDivergence({inspect,trust}) {
-  const byInspect={'not-run':'not-started','write-before-exit-timeout':'inspect-write-before-child-exit','timeout-identities-unconfirmed':'inspect-stall-identities-unconfirmed','timeout-before-identities':'inspect-stall-before-identities','failed':'inspect-failed','identities-invalid':'inspect-failed'}
+  const byInspect={'not-run':'not-started','write-before-exit-timeout':'inspect-write-before-child-exit','timeout-identities-unconfirmed':'inspect-stall-identities-unconfirmed','timeout-before-identities':'inspect-stall-before-identities','exited-unconfirmed':'inspect-exit-unconfirmed','failed':'inspect-failed','identities-invalid':'inspect-failed'}
   if(Object.hasOwn(byInspect,inspect))return byInspect[inspect]
-  return {'not-run':'trust-not-run','prompt-stall':'trust-prompt-stall','stall-no-owned-dialog':'trust-stall-without-owned-prompt','stall-owner-unverified':'trust-stall-without-owned-prompt','exited-unconfirmed':'trust-exit-without-authority','failed':'trust-failed','exited-clean':'clean-exits-next-stage-unresolved'}[trust]
+  return {'not-run':'trust-not-run','prompt-stall':'trust-prompt-stall','stall-no-owned-dialog':'trust-stall-without-owned-prompt','stall-owner-unverified':'trust-stall-without-owned-prompt','exited-without-change':'trust-exit-without-authority','exited-unconfirmed':'trust-exit-unconfirmed','failed':'trust-failed','exited-clean':'clean-exits-next-stage-unresolved'}[trust]
+}
+
+// Only the launcher's report of how a child ended shows it is gone; a deadline alone only stops waiting, and a
+// launch rejected after it started may have left the child running.
+function exitReported(outcome,started) {
+  return Number.isSafeInteger(outcome?.exitCode)||typeof outcome?.signal==='string'||(outcome?.launchFailed===true&&!started)
 }
 
 export function restorationState({trustAttempted,trustGone,final}) {
@@ -230,26 +241,37 @@ function stopper() {
 
 // Runs one bounded child operation with persisted begin and end records. With sample, it also observes the owned
 // child's windows while it runs; with identities ({file, matches}), it times when the complete file first appears.
+// sample(pid, startMs) resolves to {exited, reading}: exited says whether the observation helper's own exit was
+// reported, and reading is a parsed owned-window report or null for a failed reading.
 // Once the child may have started, an error is returned as result.failure so the caller still learns childGone.
 export async function monitorOperation({run,record,operation,phase,program,args,cwd,timeoutMs,capture=false,sample,identities,intervalMs=OBSERVE_INTERVAL_MS}) {
   if(!Number.isFinite(timeoutMs)||timeoutMs<=0)throw new Error('Every pre-services operation needs a finite deadline')
   const tag=phase?{operation,phase}:{operation}
-  const result={owner:'unknown',ownerSeen:false,startMs:null,dialogsMax:0,othersMax:0,polls:0,failedPolls:0,identitiesMs:null,atDeadline:'not-observed',afterEnd:'not-checked'}
+  const result={owner:'unknown',ownerSeen:false,startMs:null,dialogsMax:0,othersMax:0,polls:0,failedPolls:0,identitiesMs:null,atDeadline:'not-observed',afterEnd:'not-checked',helpersExited:true}
   const loops=stopper(),tasks=[]
   let failure,pid,latest,started=false,settled=false
   const guarded=work=>work().catch(error=>{failure??=error;loops.stop()})
-  const take=async startMs=>{try{return await sample(pid,startMs)}catch{return null}}
+  const take=async startMs=>{
+    try{return await sample(pid,startMs)}
+    // A sample that failed without reporting its helper's exit may have left that helper running.
+    catch{return {exited:false,reading:null}}
+  }
   await record({event:'operation-begin',...tag})
-  const begin=Date.now(),elapsed=()=>Date.now()-begin
+  // The launcher cannot start its timer before run is called, so begin+timeoutMs on this monotonic clock is never
+  // later than the moment it stops the child; a reading finished before then saw the child before any kill.
+  const begin=performance.now(),elapsed=()=>Math.floor(performance.now()-begin)
   const observe=async()=>{
     let owner='unknown',counts={dialogs:0,others:0}
     while(!loops.stopped) {
       const startedMs=elapsed()
-      const value=await take(result.startMs??0)
+      const {exited,reading:value}=await take(result.startMs??0)
       result.polls++
-      // Only a reading completed before the child settled can describe it at its deadline, failed readings included.
-      if(!settled)latest={owner:value?.owner??'unknown',dialogs:value?.dialogs??0,startedMs}
+      // Only a reading finished before the deadline and before the child settled can describe it at its deadline,
+      // failed readings included.
+      if(!settled&&elapsed()<timeoutMs)latest={owner:value?.owner??'unknown',dialogs:value?.dialogs??0,startedMs}
       if(!value||value.owner==='unknown')result.failedPolls++
+      // No second helper starts while one whose exit was not reported may still be running.
+      if(!exited){result.helpersExited=false;return}
       if(value&&value.owner!==owner)await record({event:'owner-state',operation,owner:value.owner,elapsedMs:elapsed()})
       if(value)owner=result.owner=value.owner
       if(value?.owner==='owned') {
@@ -268,8 +290,8 @@ export async function monitorOperation({run,record,operation,phase,program,args,
   const watch=async()=>{
     while(!loops.stopped) {
       let text
-      // A sharing violation while the child writes surfaces as EBUSY and, like a partial file, is read again.
-      try{text=await readFile(identities.file,'utf8')}catch(error){if(!['ENOENT','EBUSY'].includes(error.code))throw error}
+      // A missing, locked or partial file is read again; the read after the child settles reports what remains.
+      try{text=await readFile(identities.file,'utf8')}catch{}
       if(!settled&&text!==undefined&&identities.matches(text)) {
         const at=elapsed()
         // Only a complete set seen before the deadline places the write before a stalled exit.
@@ -299,20 +321,22 @@ export async function monitorOperation({run,record,operation,phase,program,args,
     loops.stop()
     await Promise.all(tasks)
   }
-  // Only the launcher's report of how the child ended shows it is gone; a deadline alone only stops waiting.
-  const childGone=Number.isSafeInteger(outcome.exitCode)||typeof outcome.signal==='string'||(outcome.launchFailed===true&&!started)
-  // The last reading must have started within one observation cycle of settling to describe the child then.
-  const fresh=latest!==undefined&&latest.startedMs>=elapsedMs-(intervalMs+TIMEOUTS_MS.observe)
+  const childGone=exitReported(outcome,started)
+  // The last eligible reading must have started within one observation cycle of the deadline, or of settling
+  // when the child ended first, to describe the child then.
+  const fresh=latest!==undefined&&latest.startedMs>=Math.min(elapsedMs,timeoutMs)-(intervalMs+TIMEOUTS_MS.observe)
   if(sample)result.atDeadline=fresh&&latest.owner==='owned'?(latest.dialogs>0?'owned-dialog':'owned-no-dialog'):'unverified'
   Object.assign(result,{exitCode:Number.isSafeInteger(outcome.exitCode)?outcome.exitCode:null,timedOut:outcome.timedOut===true,signalled:typeof outcome.signal==='string',launchFailed:outcome.launchFailed===true,childGone,elapsedMs,stdout:capture?outcome.stdout:undefined})
   try {
     await record({event:'operation-end',...tag,exitCode:result.exitCode,timedOut:result.timedOut,signalled:result.signalled,launchFailed:result.launchFailed,childGone,elapsedMs})
-    if(sample)await record({event:'observer-summary',operation,atDeadline:result.atDeadline,polls:result.polls,failedPolls:result.failedPolls})
-    if(result.timedOut&&pid!==undefined&&sample) {
+    if(result.timedOut&&pid!==undefined&&sample&&result.helpersExited) {
       // The launcher's report decides whether the child is gone; this reading only shows what Windows still lists.
-      result.afterEnd=(await take(result.startMs??0))?.owner??'unknown'
+      const {exited,reading}=await take(result.startMs??0)
+      if(!exited)result.helpersExited=false
+      result.afterEnd=reading?.owner??'unknown'
       await record({event:'child-after-end',operation,owner:result.afterEnd})
     }
+    if(sample)await record({event:'observer-summary',operation,atDeadline:result.atDeadline,polls:result.polls,failedPolls:result.failedPolls,helpersExited:result.helpersExited})
   } catch(error) {failure??=error}
   result.failure=failure
   return result
@@ -324,15 +348,17 @@ function opensslProgram(env=process.env) {
   return candidates.find(path=>existsSync(path))??'openssl'
 }
 
-const operationBlock=(result,details)=>({exitCode:result.exitCode,timedOut:result.timedOut,launchFailed:result.launchFailed,childGone:result.childGone,elapsedMs:result.elapsedMs,owner:result.owner,atDeadline:result.atDeadline,dialogsMax:result.dialogsMax,othersMax:result.othersMax,polls:result.polls,failedPolls:result.failedPolls,afterEnd:result.afterEnd,errorKind:details.errorKind,hresult:details.hresult})
+const operationBlock=(result,details)=>({exitCode:result.exitCode,timedOut:result.timedOut,launchFailed:result.launchFailed,childGone:result.childGone,elapsedMs:result.elapsedMs,owner:result.owner,atDeadline:result.atDeadline,dialogsMax:result.dialogsMax,othersMax:result.othersMax,polls:result.polls,failedPolls:result.failedPolls,helpersExited:result.helpersExited,afterEnd:result.afterEnd,errorKind:details.errorKind,hresult:details.hresult})
 
 export async function runWindowsPreServices(ctx) {
   requireHostedWindows()
   for(const name of ['root','evidence','artifactRoot','sourceRoot'])if(typeof ctx?.[name]!=='string'||!isAbsolute(ctx[name]))throw new TypeError(`The pre-services probe needs an absolute ${name}`)
   if(typeof ctx.record!=='function'||typeof ctx.run!=='function')throw new TypeError('The pre-services probe needs record and run')
   const {root,artifactRoot,sourceRoot}=ctx
-  let restoring=false,journalFailed=false,trustStarted=false,liveChild=false
+  let restoring=false,journalFailed=false,trustStarted=false,liveChild=false,helperHeld=false
   const record=async value=>{
+    // After one rejected write the journal is not written again, so it never shows later events after a gap.
+    if(journalFailed)return
     let event
     try {
       event=safeEvent(value)
@@ -359,33 +385,27 @@ export async function runWindowsPreServices(ctx) {
   // A leftover identities or diagnostic file would pass for this run's output, and cleanup would delete what it did not create.
   for(const file of Object.values(files))if(existsSync(file))throw new Error('The private scratch folder must start without pre-services files')
   const summary={probe:'windows-pre-services',finding:'not-started',stopped:null,journal:'complete',inspect:{outcome:'not-run'},trust:{outcome:'not-run'},untrust:{outcome:'not-run'},authority:{beforeTrust:'not-checked',afterTrust:'not-checked',final:'not-checked'},restoration:'not-applicable',privateCleanup:'complete',limits:LIMITS}
-  await record({event:'probe-begin'})
   let packages
-  try {
-    // The reviewed catalog checks each package's digest and updater signature before any native step.
-    packages=inspectionPackages(await candidateCatalog(artifactRoot,{head:PINNED_CANDIDATE_HEAD,platform:'win32',arch:'x64'}))
-  } catch {
-    // Catalog assertions can quote private paths and digests, so only the typed reason leaves this function.
-    summary.stopped='candidates-invalid'
-    await record({event:'probe-stopped',reason:'candidates-invalid'})
-    await record({event:'probe-end',finding:'not-started',restoration:'not-applicable',privateCleanup:'complete'})
-    return summary
-  }
-  await record({event:'candidates-validated',packages:packages.length})
-
   const sample=async(pid,startMs)=>{
-    const result=await ctx.run('powershell.exe',helperArguments(helper,{action:'owned-windows',ownerPid:pid,parentPid:process.pid,startMs}),{cwd:root,timeoutMs:TIMEOUTS_MS.observe,capture:true})
-    return result.timedOut||result.exitCode!==0?null:parseOwnedWindows(result.stdout)
+    let started=false,outcome
+    try{outcome=await ctx.run('powershell.exe',helperArguments(helper,{action:'owned-windows',ownerPid:pid,parentPid:process.pid,startMs}),{cwd:root,timeoutMs:TIMEOUTS_MS.observe,capture:true,onStart:()=>{started=true}})}
+    catch{outcome={launchFailed:true}}
+    // Observation helpers follow the same exit rule as every other child.
+    if(!exitReported(outcome,started))return {exited:false,reading:null}
+    if(outcome.timedOut||outcome.exitCode!==0)return {exited:true,reading:null}
+    try{return {exited:true,reading:parseOwnedWindows(outcome.stdout)}}catch{return {exited:true,reading:null}}
   }
   const operate=async options=>{
     const result=await monitorOperation({run:ctx.run,record,cwd:root,program:'powershell.exe',...options})
-    if(!result.childGone)liveChild=true
+    if(!result.childGone||!result.helpersExited)liveChild=true
+    if(!result.helpersExited)helperHeld=true
     if(result.failure)throw result.failure
     return result
   }
   // A child that may still be running could still read or write the private files, so no further step starts.
   const advance=()=>{if(liveChild)throw new ProbeStop('child-not-exited')}
-  const resourceAction=action=>operate({operation:action,timeoutMs:TIMEOUTS_MS[action],sample,
+  // Once an observation helper may still be running, later operations go unobserved rather than start another.
+  const resourceAction=action=>operate({operation:action,timeoutMs:TIMEOUTS_MS[action],sample:helperHeld?undefined:sample,
     identities:action==='inspect'?{file:files['identities.json'],matches:text=>identitiesMatch(text,packages)}:undefined,
     args:resourceArguments({script:resources,configuration:files['resources.json'],action,diagnostic:files[`${action}-failure.json`]})})
   const failureDetails=async(action,result)=>{
@@ -393,9 +413,9 @@ export async function runWindowsPreServices(ctx) {
     let details
     try{details=parseResourceDiagnostic(await readFile(files[`${action}-failure.json`],'utf8'),action)}
     catch(error) {
-      if(error.code!=='ENOENT')throw error
-      // A child stopped at its deadline had no chance to write a diagnostic.
-      details=result.timedOut||result.launchFailed?{errorKind:null,hresult:null}:{errorKind:'diagnostic-missing',hresult:null}
+      // A child stopped at its deadline had no chance to write a diagnostic; one that may still run can hold it open.
+      if(error.code!=='ENOENT')details={errorKind:'diagnostic-unreadable',hresult:null}
+      else details=result.timedOut||result.launchFailed?{errorKind:null,hresult:null}:{errorKind:'diagnostic-missing',hresult:null}
     }
     if(details.errorKind)await record({event:'resource-error',operation:action,errorKind:details.errorKind,hresult:details.hresult})
     return details
@@ -429,13 +449,20 @@ export async function runWindowsPreServices(ctx) {
     return /^[0-9A-F]{40}$/.test(value)?value:undefined
   }
   try {
+    await record({event:'probe-begin'})
+    // The reviewed catalog checks each package's digest and updater signature before any native step.
+    try{packages=inspectionPackages(await candidateCatalog(artifactRoot,{head:PINNED_CANDIDATE_HEAD,platform:'win32',arch:'x64'}))}
+    // Catalog assertions can quote private paths and digests, so only the typed reason leaves this function.
+    catch{throw new ProbeStop('candidates-invalid')}
+    await record({event:'candidates-validated',packages:packages.length})
     thumbprint=await generateAuthority()
     advance()
     await writeFile(files['resources.json'],JSON.stringify({authority:thumbprint?files['authority.pem']:null,identities:files['identities.json'],packages}),{flag:'wx',mode:0o600})
     const inspect=await resourceAction('inspect')
-    let identities='missing'
+    let identities
     try{identities=identitiesMatch(await readFile(files['identities.json'],'utf8'),packages)?'valid':'invalid'}
-    catch(error){if(error.code!=='ENOENT')throw error}
+    // A child that may still run can hold the file open; that leaves the write unconfirmed, not the probe failed.
+    catch(error){identities=error.code==='ENOENT'?'missing':'unreadable'}
     await record({event:'identities-checked',identities})
     summary.inspect={outcome:classifyInspect({...inspect,identities}),identities,identitiesMs:inspect.identitiesMs,...operationBlock(inspect,await failureDetails('inspect',inspect))}
     await record({event:'operation-outcome',operation:'inspect',outcome:summary.inspect.outcome})
@@ -462,7 +489,7 @@ export async function runWindowsPreServices(ctx) {
           // untrust removes only a single exact-thumbprint match, so an unknown state is safe to attempt.
           untrust=await resourceAction('untrust')
           final=await checkAuthority('final')
-        }
+        } else await record({event:'authority-state',phase:'final',authority:final})
         summary.authority.final=final
         summary.restoration=restorationState({trustAttempted:true,trustGone,final})
         if(trust)await storeOutcome('trust',trust,afterTrust,'present')
@@ -478,12 +505,17 @@ export async function runWindowsPreServices(ctx) {
       if(await lstat(file).then(()=>true,error=>error.code!=='ENOENT'))left++
     }
     summary.privateCleanup=liveChild?'held-live-child':left?'incomplete':'complete'
-    summary.stopped=failure instanceof ProbeStop?failure.reason:failure?'unexpected-error':journalFailed?'journal-failed':null
-    summary.finding=summary.stopped===null||summary.stopped==='child-not-exited'?firstDivergence({inspect:summary.inspect.outcome,trust:summary.trust.outcome}):'probe-error'
+    const settle=()=>{
+      summary.stopped=failure instanceof ProbeStop?failure.reason:failure?'unexpected-error':journalFailed?'journal-failed':null
+      summary.finding=['journal-failed','unexpected-error'].includes(summary.stopped)?'probe-error':firstDivergence({inspect:summary.inspect.outcome,trust:summary.trust.outcome})
+      summary.journal=journalFailed?'failed':'complete'
+    }
+    settle()
     await record({event:'private-cleanup',privateCleanup:summary.privateCleanup})
     if(summary.stopped)await record({event:'probe-stopped',reason:summary.stopped})
     await record({event:'probe-end',finding:summary.finding,restoration:summary.restoration,privateCleanup:summary.privateCleanup})
-    summary.journal=journalFailed?'failed':'complete'
+    // A rejected closing record leaves the journal without its end, which the summary must then report too.
+    settle()
   }
   if(failure&&!(failure instanceof ProbeStop))throw failure
   return summary
