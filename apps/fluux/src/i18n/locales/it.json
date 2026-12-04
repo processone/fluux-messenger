@@ -1963,7 +1963,7 @@
         "previewBanner": "Stai visualizzando l'anteprima di un risultato di ricerca",
         "goToMessage": "Vai al messaggio",
         "loadingContext": "Caricamento dei messaggi…",
-        "previewCapNotice": "Vengono mostrati {{limit}} messaggi. I messaggi precedenti sono nella conversazione.",
+        "previewCapNotice": "L’anteprima è limitata a {{limit}} messaggi. I messaggi precedenti sono nella conversazione.",
         "errors": {
             "serverNeedsWords": "L'archivio del server ha bisogno di parole da cercare, tranne in una conversazione a due",
             "failed": "Ricerca non riuscita",

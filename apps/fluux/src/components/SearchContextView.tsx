@@ -8,7 +8,9 @@ import { isSpamModerated } from '@/utils/spamModeration'
  * The message list is read-only (no composer, no toolbar actions).
  *
  * The user can navigate to the real conversation via:
- * - A "Go to message" button in the header
+ * - A "Go to message" button in the bottom banner
+ * - The "Go to message" button of the notice shown once the preview reaches
+ *   its message limit (earlier messages are only in the conversation)
  * - Clicking the highlighted message itself
  */
 import { useState, useEffect, useCallback, useMemo, memo } from 'react'
@@ -205,7 +207,6 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
   // Load older messages on scroll to top
   const handleScrollToTop = useCallback(async () => {
     if (!previewResult || isLoadingOlder || isHistoryComplete || messages.length === 0) return
-    // The last press asks only for what still fits under the cap.
     const limit = Math.min(CONTEXT_BATCH_SIZE, PREVIEW_MESSAGE_LIMIT - messages.length)
     if (limit <= 0) return
 
@@ -264,7 +265,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
 
   if (!previewResult || !highlightedMessage) return null
 
-  const isAtMessageLimit = messages.length >= PREVIEW_MESSAGE_LIMIT && !isHistoryComplete
+  const isAtMessageLimit = !isLoading && messages.length >= PREVIEW_MESSAGE_LIMIT && !isHistoryComplete
 
   // Resolve conversation name
   const conversationName = previewResult.conversationName

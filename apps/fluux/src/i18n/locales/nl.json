@@ -1959,7 +1959,7 @@
         "previewBanner": "U bekijkt een voorbeeld van een zoekresultaat",
         "goToMessage": "Ga naar bericht",
         "loadingContext": "Berichten laden…",
-        "previewCapNotice": "{{limit}} berichten getoond. Eerdere berichten staan in het gesprek.",
+        "previewCapNotice": "De voorvertoning is beperkt tot {{limit}} berichten. Eerdere berichten staan in het gesprek.",
         "errors": {
             "serverNeedsWords": "Het serverarchief heeft woorden nodig om te zoeken, behalve in een één-op-ééngesprek",
             "failed": "Zoeken mislukt",

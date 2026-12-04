@@ -1963,7 +1963,7 @@
         "previewBanner": "Peržiūrite paieškos rezultato peržiūrą",
         "goToMessage": "Eiti į žinutę",
         "loadingContext": "Įkeliamos žinutės…",
-        "previewCapNotice": "Rodoma žinučių: {{limit}}. Ankstesnės žinutės yra pokalbyje.",
+        "previewCapNotice": "Peržiūra apribota {{limit}} žinučių. Ankstesnės žinutės yra pokalbyje.",
         "errors": {
             "serverNeedsWords": "Serverio archyvui reikia paieškos žodžių, išskyrus pokalbį dviese",
             "failed": "Paieška nepavyko",

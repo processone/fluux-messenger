@@ -1965,7 +1965,7 @@
         "previewBanner": "Prohlížíte náhled výsledku hledání",
         "goToMessage": "Přejít na zprávu",
         "loadingContext": "Načítání zpráv…",
-        "previewCapNotice": "Zobrazeno {{limit}} zpráv. Starší zprávy jsou v konverzaci.",
+        "previewCapNotice": "Náhled je omezen na {{limit}} zpráv. Starší zprávy jsou v konverzaci.",
         "errors": {
             "serverNeedsWords": "Archiv serveru potřebuje slova k hledání, kromě konverzace mezi dvěma lidmi",
             "failed": "Hledání se nezdařilo",

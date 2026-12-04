@@ -1961,7 +1961,7 @@
         "previewBanner": "Vaatate otsingutulemuse eelvaadet",
         "goToMessage": "Ava sõnum",
         "loadingContext": "Sõnumite laadimine…",
-        "previewCapNotice": "Kuvatakse {{limit}} sõnumit. Varasemad sõnumid on vestluses.",
+        "previewCapNotice": "Eelvaade on piiratud {{limit}} sõnumiga. Varasemad sõnumid on vestluses.",
         "errors": {
             "serverNeedsWords": "Serveri arhiiv vajab otsimiseks sõnu, välja arvatud kahe inimese vestluses",
             "failed": "Otsing ebaõnnestus",

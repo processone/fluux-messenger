@@ -5,7 +5,7 @@
  * - Both stranger message bodies appear in the DOM
  * - Accept / Ignore / Block buttons call their respective callbacks
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
 import { useEvents } from '@fluux/sdk'
 import { PREVIEW_MESSAGE_LIMIT } from '@/utils/previewMessageLimit'
@@ -167,14 +167,15 @@ describe('StrangerRequestPreviewView', () => {
     expect(screen.getByText('Message request')).toBeInTheDocument()
   })
 
-  // Intent: FLM-1027 plan, part cap-both-previews: the request preview shows the newest 300.
   describe('with more than the preview limit', () => {
     const many = Array.from({ length: PREVIEW_MESSAGE_LIMIT + 1 }, (_, index) => ({
       id: `m${index}`, from: STRANGER_JID, body: `body ${index}`, timestamp: new Date(1_000_000 + index * 1000),
     }))
+    const defaultEvents = vi.mocked(useEvents).getMockImplementation()!
     const withMessages = (list: typeof many) => vi.mocked(useEvents).mockReturnValue({
-      ...vi.mocked(useEvents)(), strangerConversations: { [STRANGER_JID]: list },
+      ...defaultEvents(), strangerConversations: { [STRANGER_JID]: list },
     })
+    afterEach(() => { vi.mocked(useEvents).mockImplementation(defaultEvents) })
 
     it('renders the newest 300 without the oldest and shows the notice', () => {
       withMessages(many)

@@ -1963,7 +1963,7 @@
         "previewBanner": "Está a ver uma pré-visualização de um resultado de pesquisa",
         "goToMessage": "Ir para a mensagem",
         "loadingContext": "A carregar mensagens…",
-        "previewCapNotice": "A mostrar {{limit}} mensagens. As mensagens anteriores estão na conversa.",
+        "previewCapNotice": "A pré-visualização está limitada a {{limit}} mensagens. As mensagens anteriores estão na conversa.",
         "errors": {
             "serverNeedsWords": "O arquivo do servidor precisa de palavras para pesquisar, exceto numa conversa individual",
             "failed": "A pesquisa falhou",

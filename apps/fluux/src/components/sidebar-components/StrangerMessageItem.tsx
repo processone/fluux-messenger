@@ -6,7 +6,7 @@ import { RequestActions } from './RequestActions'
 interface StrangerMessageItemProps {
   jid: string
   messages: { id: string; from: string; body: string; timestamp: Date }[]
-  /** Open the read-only preview of this stranger's full thread. */
+  /** Open the read-only preview of this stranger's thread (its newest messages when long). */
   onSelect?: (jid: string) => void
   onAccept: () => void
   onIgnore: () => void

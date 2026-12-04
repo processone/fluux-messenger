@@ -1963,7 +1963,7 @@
         "previewBanner": "Esteu veient una previsualització d'un resultat de cerca",
         "goToMessage": "Vés al missatge",
         "loadingContext": "Carregant missatges…",
-        "previewCapNotice": "Es mostren {{limit}} missatges. Els missatges anteriors són a la conversa.",
+        "previewCapNotice": "La vista prèvia està limitada a {{limit}} missatges. Els missatges anteriors són a la conversa.",
         "errors": {
             "serverNeedsWords": "L'arxiu del servidor necessita paraules per cercar, excepte dins d'una conversa individual",
             "failed": "La cerca ha fallat",

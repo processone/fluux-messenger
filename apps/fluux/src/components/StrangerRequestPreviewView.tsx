@@ -1,8 +1,8 @@
 /**
  * StrangerRequestPreviewView - Read-only message-request preview.
  *
- * Shows the full thread from a stranger (non-contact) in the main content pane,
- * with a bottom action banner (Accept / Ignore / Block) and no composer.
+ * Shows the newest messages (up to PREVIEW_MESSAGE_LIMIT) of a stranger's
+ * (non-contact) thread in the main content pane, with a bottom action banner (Accept / Ignore / Block) and no composer.
  * Modelled on ActivityContextView / SearchContextView.
  */
 import { useMemo } from 'react'

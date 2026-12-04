@@ -1959,7 +1959,7 @@
         "previewBanner": "검색 결과 미리보기를 보고 있습니다",
         "goToMessage": "메시지로 이동",
         "loadingContext": "메시지 불러오는 중…",
-        "previewCapNotice": "메시지 {{limit}}개를 표시하고 있습니다. 이전 메시지는 대화에 있습니다.",
+        "previewCapNotice": "미리보기는 메시지 {{limit}}개로 제한됩니다. 이전 메시지는 대화에 있습니다.",
         "errors": {
             "serverNeedsWords": "일대일 대화가 아니면 서버 보관함 검색에는 검색어가 필요합니다",
             "failed": "검색에 실패했습니다",

@@ -1959,7 +1959,7 @@
         "previewBanner": "Katselet hakutuloksen esikatselua",
         "goToMessage": "Siirry viestiin",
         "loadingContext": "Ladataan viestejä…",
-        "previewCapNotice": "Näytetään {{limit}} viestiä. Aiemmat viestit ovat keskustelussa.",
+        "previewCapNotice": "Esikatselu on rajattu {{limit}} viestiin. Aiemmat viestit ovat keskustelussa.",
         "errors": {
             "serverNeedsWords": "Palvelimen arkisto tarvitsee hakusanoja, paitsi kahdenkeskisessä keskustelussa",
             "failed": "Haku epäonnistui",

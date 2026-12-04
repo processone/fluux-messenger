@@ -135,7 +135,7 @@
         "deleteConfirmMessage": "L-istorja tal-messaġġi se titħassar b'mod permanenti.",
         "draft": "Abbozz",
         "messageRequestPreview": "Talba għal messaġġ",
-        "messageRequestCapNotice": "Qed jintwerew l-aħħar {{limit}} messaġġ. Il-bqija jinqatgħu fiċ-chat meta taċċetta.",
+        "messageRequestCapNotice": "Qed jintwerew l-aħħar {{limit}} messaġġ. Il-bqija jiġu trasferiti fiċ-chat meta taċċetta.",
         "messageRequestsHeading": "Talbiet ta' messaġġi"
     },
     "contacts": {
@@ -1967,7 +1967,7 @@
         "previewBanner": "Qed tara previżjoni ta' riżultat tat-tiftix",
         "goToMessage": "Mur għall-messaġġ",
         "loadingContext": "Qed jitgħabbew il-messaġġi…",
-        "previewCapNotice": "Qed jintwerew {{limit}} messaġġ. Il-messaġġi ta' qabel jinsabu fil-konversazzjoni.",
+        "previewCapNotice": "L-anteprima hija limitata għal {{limit}} messaġġ. Il-messaġġi ta' qabel jinsabu fil-konversazzjoni.",
         "errors": {
             "serverNeedsWords": "L-arkivju tas-server jeħtieġ kliem biex ifittex, ħlief f'konversazzjoni bejn tnejn",
             "failed": "It-tiftix falla",

@@ -1959,7 +1959,7 @@
         "previewBanner": "Þú ert að skoða forskoðun á leitarniðurstöðu",
         "goToMessage": "Fara í skilaboð",
         "loadingContext": "Hleð skilaboðum…",
-        "previewCapNotice": "Sýni {{limit}} skilaboð. Eldri skilaboð eru í samtalinu.",
+        "previewCapNotice": "Forskoðunin er takmörkuð við {{limit}} skilaboð. Eldri skilaboð eru í samtalinu.",
         "errors": {
             "serverNeedsWords": "Skjalasafn þjónsins þarf orð til að leita að, nema innan samtals milli tveggja",
             "failed": "Leit mistókst",

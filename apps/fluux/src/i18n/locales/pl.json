@@ -1965,7 +1965,7 @@
         "previewBanner": "Oglądasz podgląd wyniku wyszukiwania",
         "goToMessage": "Przejdź do wiadomości",
         "loadingContext": "Wczytywanie wiadomości…",
-        "previewCapNotice": "Wyświetlono {{limit}} wiadomości. Wcześniejsze wiadomości są w rozmowie.",
+        "previewCapNotice": "Podgląd jest ograniczony do {{limit}} wiadomości. Wcześniejsze wiadomości są w rozmowie.",
         "errors": {
             "serverNeedsWords": "Archiwum serwera wymaga słów do wyszukania, z wyjątkiem rozmowy jeden na jeden",
             "failed": "Wyszukiwanie nie powiodło się",

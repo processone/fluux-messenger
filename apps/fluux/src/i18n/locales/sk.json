@@ -1964,7 +1964,7 @@
         "previewBanner": "Prezeráte si náhľad výsledku hľadania",
         "goToMessage": "Prejsť na správu",
         "loadingContext": "Načítavajú sa správy…",
-        "previewCapNotice": "Zobrazených {{limit}} správ. Staršie správy sú v konverzácii.",
+        "previewCapNotice": "Náhľad je obmedzený na {{limit}} správ. Staršie správy sú v konverzácii.",
         "errors": {
             "serverNeedsWords": "Archív servera potrebuje slová na hľadanie, okrem konverzácie medzi dvoma ľuďmi",
             "failed": "Hľadanie zlyhalo",

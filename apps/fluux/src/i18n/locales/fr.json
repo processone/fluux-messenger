@@ -1962,7 +1962,7 @@
         "previewBanner": "Vous consultez un aperçu d'un résultat de recherche",
         "goToMessage": "Aller au message",
         "loadingContext": "Chargement des messages…",
-        "previewCapNotice": "{{limit}} messages affichés. Les messages plus anciens sont dans la conversation.",
+        "previewCapNotice": "L’aperçu est limité à {{limit}} messages. Les messages plus anciens sont dans la conversation.",
         "errors": {
             "serverNeedsWords": "L'archive du serveur a besoin de mots pour chercher, sauf dans une conversation à deux",
             "failed": "Échec de la recherche",

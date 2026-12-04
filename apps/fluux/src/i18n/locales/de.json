@@ -1961,7 +1961,7 @@
         "previewBanner": "Sie sehen eine Vorschau eines Suchergebnisses",
         "goToMessage": "Zur Nachricht gehen",
         "loadingContext": "Nachrichten werden geladen…",
-        "previewCapNotice": "{{limit}} Nachrichten werden angezeigt. Frühere Nachrichten stehen in der Unterhaltung.",
+        "previewCapNotice": "Die Vorschau ist auf {{limit}} Nachrichten begrenzt. Frühere Nachrichten stehen in der Unterhaltung.",
         "errors": {
             "serverNeedsWords": "Das Serverarchiv braucht Suchbegriffe, außer in einer Unterhaltung zu zweit",
             "failed": "Suche fehlgeschlagen",

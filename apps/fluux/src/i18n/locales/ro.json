@@ -1963,7 +1963,7 @@
         "previewBanner": "Vizualizați o previzualizare a unui rezultat al căutării",
         "goToMessage": "Mergi la mesaj",
         "loadingContext": "Se încarcă mesajele…",
-        "previewCapNotice": "Se afișează {{limit}} mesaje. Mesajele mai vechi sunt în conversație.",
+        "previewCapNotice": "Previzualizarea este limitată la {{limit}} mesaje. Mesajele mai vechi sunt în conversație.",
         "errors": {
             "serverNeedsWords": "Arhiva serverului are nevoie de cuvinte pentru căutare, cu excepția unei conversații între două persoane",
             "failed": "Căutarea a eșuat",

@@ -1959,7 +1959,7 @@
         "previewBanner": "You are viewing a search result preview",
         "goToMessage": "Go to message",
         "loadingContext": "Loading messages…",
-        "previewCapNotice": "Showing {{limit}} messages. Earlier messages are in the conversation.",
+        "previewCapNotice": "The preview is limited to {{limit}} messages. Earlier messages are in the conversation.",
         "errors": {
             "serverNeedsWords": "The server archive needs words to search, except within a one-to-one conversation",
             "failed": "Search failed",

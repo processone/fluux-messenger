@@ -1959,7 +1959,7 @@
         "previewBanner": "您正在查看搜索结果的预览",
         "goToMessage": "转到消息",
         "loadingContext": "正在加载消息…",
-        "previewCapNotice": "正在显示 {{limit}} 条消息。更早的消息在对话中。",
+        "previewCapNotice": "预览最多显示 {{limit}} 条消息。更早的消息在对话中。",
         "errors": {
             "serverNeedsWords": "服务器存档需要输入搜索词，一对一对话内除外",
             "failed": "搜索失败",

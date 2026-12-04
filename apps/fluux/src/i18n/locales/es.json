@@ -1963,7 +1963,7 @@
         "previewBanner": "Estás viendo una vista previa de un resultado de búsqueda",
         "goToMessage": "Ir al mensaje",
         "loadingContext": "Cargando mensajes…",
-        "previewCapNotice": "Se muestran {{limit}} mensajes. Los mensajes anteriores están en la conversación.",
+        "previewCapNotice": "La vista previa se limita a {{limit}} mensajes. Los mensajes anteriores están en la conversación.",
         "errors": {
             "serverNeedsWords": "El archivo del servidor necesita palabras para buscar, salvo en una conversación individual",
             "failed": "La búsqueda falló",

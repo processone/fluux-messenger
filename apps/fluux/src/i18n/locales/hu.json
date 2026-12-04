@@ -1959,7 +1959,7 @@
         "previewBanner": "Egy keresési találat előnézetét látja",
         "goToMessage": "Ugrás az üzenetre",
         "loadingContext": "Üzenetek betöltése…",
-        "previewCapNotice": "{{limit}} üzenet látható. A korábbi üzenetek a beszélgetésben vannak.",
+        "previewCapNotice": "Az előnézet {{limit}} üzenetre korlátozott. A korábbi üzenetek a beszélgetésben vannak.",
         "errors": {
             "serverNeedsWords": "A szerver archívumában való kereséshez szavak kellenek, kivéve egy kétszemélyes beszélgetésen belül",
             "failed": "A keresés sikertelen",

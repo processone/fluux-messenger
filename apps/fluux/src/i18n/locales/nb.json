@@ -1959,7 +1959,7 @@
         "previewBanner": "Du ser en forhåndsvisning av et søkeresultat",
         "goToMessage": "Gå til melding",
         "loadingContext": "Laster meldinger…",
-        "previewCapNotice": "Viser {{limit}} meldinger. Eldre meldinger finnes i samtalen.",
+        "previewCapNotice": "Forhåndsvisningen er begrenset til {{limit}} meldinger. Eldre meldinger finnes i samtalen.",
         "errors": {
             "serverNeedsWords": "Serverarkivet trenger ord å søke etter, unntatt i en samtale mellom to",
             "failed": "Søket mislyktes",

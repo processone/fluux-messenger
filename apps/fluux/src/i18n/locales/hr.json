@@ -1961,7 +1961,7 @@
         "previewBanner": "Pregledavate pregled rezultata pretrage",
         "goToMessage": "Idi na poruku",
         "loadingContext": "Učitavanje poruka…",
-        "previewCapNotice": "Prikazano je {{limit}} poruka. Starije poruke nalaze se u razgovoru.",
+        "previewCapNotice": "Pregled je ograničen na {{limit}} poruka. Starije poruke nalaze se u razgovoru.",
         "errors": {
             "serverNeedsWords": "Arhiva poslužitelja treba riječi za pretragu, osim unutar razgovora jedan na jedan",
             "failed": "Pretraga nije uspjela",

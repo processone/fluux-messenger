@@ -1962,7 +1962,7 @@
         "previewBanner": "Jūs skatāt meklēšanas rezultāta priekšskatījumu",
         "goToMessage": "Doties uz ziņu",
         "loadingContext": "Ielādē ziņas…",
-        "previewCapNotice": "Tiek rādīti {{limit}} ziņojumi. Agrākie ziņojumi ir sarunā.",
+        "previewCapNotice": "Priekšskatījums ir ierobežots līdz {{limit}} ziņojumiem. Agrākie ziņojumi ir sarunā.",
         "errors": {
             "serverNeedsWords": "Servera arhīvam meklēšanai vajag vārdus, izņemot sarunu divatā",
             "failed": "Meklēšana neizdevās",
