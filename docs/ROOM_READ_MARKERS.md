@@ -372,11 +372,12 @@ changes reset that backoff.
 A presence change does not discard marker work already under way, whether sending
 or receiving. The room is checked again and the same viewed or received position
 goes through the same gates, so a position the new checks reject is neither sent
-nor shown. Each view or received marker gets at most 20 such rechecks; presence
-that never settles beyond that drops it, until a later view or marker. Server
-archive order does not depend on the roster, so an order walk continues through
-presence changes. A room configuration change or a local data clear still
-discards the work.
+nor shown. Each view or received marker gets at most 20 such rechecks, counted
+across retry delays; presence that never settles beyond that drops it, until a
+later view or marker. Server archive order does not depend on the roster, so an
+order walk continues through presence changes, and an order it cannot prove is
+not retried for a presence. A room configuration change, leaving the room or a
+local data clear still discards the work.
 
 ## Sending and receiving
 

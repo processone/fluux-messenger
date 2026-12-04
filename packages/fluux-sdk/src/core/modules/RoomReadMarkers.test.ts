@@ -205,8 +205,8 @@ describe('RoomReadMarkers', () => {
     expect(iq).toHaveBeenCalledTimes(capped + 2)
   })
 
-  // Intent: the captain's chosen fix, "keep a marker through presence changes in the
-  // room, when sending and receiving", without sharing anything the new checks reject.
+  // Intent: a presence change in the room never drops a marker being sent or received,
+  // and nothing the new checks reject is sent or shown.
   describe('room presence landing during marker checks', () => {
     const presence = () => markers.observe(xml('presence', { from: `${roomJid}/Bob` }))
     const published = () => send.mock.calls.map(([stanza]) => stanza.getChild('displayed', 'urn:xmpp:chat-markers:0')!.attrs.id)
@@ -306,15 +306,73 @@ describe('RoomReadMarkers', () => {
       expect(markers.readers(roomJid, rows[1])).toHaveLength(0)
     })
 
-    it('sends and shows nothing when the new room check rejects the room', async () => {
+    it.each(['sending', 'receiving'] as const)('rejects %s when the new room check finds the room public', async path => {
       expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
       iq.mockResolvedValue(disco([...features, 'muc_public']))
       duringRoomCheck()
-      await markers.viewed(roomJid, rows[1])
-      duringRoomCheck(presence, disco())
-      await markers.receive(roomJid, marker('archive-b'))
+      if (path === 'sending') await markers.viewed(roomJid, rows[1])
+      else await markers.receive(roomJid, marker('archive-b'))
+      expect(iq).toHaveBeenCalledTimes(2)
       expect(send).not.toHaveBeenCalled()
       expect(markers.readers(roomJid, rows[1])).toHaveLength(0)
+    })
+
+    it('rechecks shown positions while a held view is dropped by a room configuration change', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      await markers.receive(roomJid, marker('archive-a'))
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      iq.mockRejectedValueOnce(new Error('Discovery timeout'))
+      presence()
+      await markers.viewed(roomJid, rows[1])
+      iq.mockResolvedValue(disco([...features, 'muc_public']))
+      markers.observe(xml('message', { from: roomJid, type: 'groupchat' },
+        xml('x', { xmlns: 'http://jabber.org/protocol/muc#user' }, xml('status', { code: '104' }))))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(markers.readers(roomJid, rows[0])).toHaveLength(0)
+    })
+
+    it('counts rechecks restarted after a failed room check against one limit', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      iq.mockRejectedValue(new Error('Discovery timeout'))
+      await markers.viewed(roomJid, rows[1])
+      for (let change = 0; change < ROOM_MARKER_EPOCH_RECHECK_LIMIT + 5; change++) {
+        presence()
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      expect(iq).toHaveBeenCalledTimes(ROOM_MARKER_EPOCH_RECHECK_LIMIT + 1)
+    })
+
+    const ownPresence = (...codes: string[]) => markers.observe(xml('presence', { from: `${roomJid}/Alice`, type: 'unavailable' },
+      xml('x', { xmlns: 'http://jabber.org/protocol/muc#user' }, ...codes.map(code => xml('status', { code })))))
+
+    it.each(['sending', 'receiving'] as const)('abandons %s work when this account leaves the room and rejoins', async path => {
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      duringRoomCheck(() => { ownPresence('110'); presence() })
+      if (path === 'sending') await markers.viewed(roomJid, rows[1])
+      else await markers.receive(roomJid, marker('archive-b'))
+      expect(send).not.toHaveBeenCalled()
+      expect(markers.readers(roomJid, rows[1])).toHaveLength(0)
+    })
+
+    it('keeps the view through this account\'s nick change', async () => {
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      duringRoomCheck(() => ownPresence('110', '303'))
+      await markers.viewed(roomJid, rows[1])
+      expect(published()).toEqual(['archive-b'])
+    })
+
+    it('does not repeat a failed order walk because presence changed during it', async () => {
+      unprovenOrder()
+      await markers.receive(roomJid, marker('archive-a'))
+      iq.mockImplementation(async request => {
+        if (!request.getChild('query', 'urn:xmpp:mam:2')) return disco()
+        probes++
+        presence()
+        throw new Error('Archive timeout')
+      })
+      await markers.receive(roomJid, marker('archive-b'))
+      expect(probes).toBe(1)
     })
 
     it.each(['sending', 'receiving'] as const)('stops rechecking while %s when presence never settles', async path => {

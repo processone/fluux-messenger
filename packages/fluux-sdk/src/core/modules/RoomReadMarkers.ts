@@ -808,9 +808,9 @@ export async function clearRoomReadMarkersLocalData(account: string | null, allA
   }
 }
 export const ROOM_MARKER_OCCUPANT_LIMIT = 20
-// A join burst in an eligible room cannot exceed its occupant limit. The cap keeps
-// endless presence churn from holding marker work, and the archive page awaiting it, forever.
-export const ROOM_MARKER_EPOCH_RECHECK_LIMIT = ROOM_MARKER_OCCUPANT_LIMIT
+// Endless presence churn must not hold marker work, and the archive page awaiting it,
+// forever. Twenty covers the join burst of the largest eligible room.
+export const ROOM_MARKER_EPOCH_RECHECK_LIMIT = 20
 const NONE: readonly RoomReader[] = Object.freeze([])
 const REQUIRED = ['muc_membersonly', 'muc_hidden', 'muc_nonanonymous', NS_OCCUPANT_ID, NS_STANZA_ID]
 const CONTRADICTORY = ['muc_public', 'muc_open', 'muc_semianonymous', 'muc_anonymous']
@@ -848,14 +848,14 @@ export class RoomReadMarkers extends BaseModule {
   private orderPending = new Map<string, { task: Promise<boolean>; isCurrent: () => boolean }>()
   private epochs = new Map<string, number>()
   // Epochs only stale room evidence. These count configuration changes and erasures,
-  // which also forbid work already started from being checked again.
+  // local departures and erasures, which also forbid checking started work again.
   private voided = new Map<string, number>()
   private positions = new Map<string, Map<string, Position>>()
   private badgeRooms = new Set<string>()
   private badges = new Map<string, Map<string, readonly RoomReader[]>>()
   private listeners = new Set<() => void>()
   private pending = new Map<string, { task: Promise<void>; isCurrent: () => boolean }>()
-  private queued = new Map<string, { row: RoomMessage; rechecks: number; consent: number; isCurrent: () => boolean; sessionCurrent: () => boolean; watermarkCurrent: () => boolean }>()
+  private queued = new Map<string, { row: RoomMessage; epoch?: number; rechecks: number; consent: number; isCurrent: () => boolean; sessionCurrent: () => boolean; watermarkCurrent: () => boolean }>()
   private consentRevision = 0
   private lifecycle = 0
 
@@ -1521,12 +1521,14 @@ export class RoomReadMarkers extends BaseModule {
       const ids = stanza.getChildren('stanza-id', NS_STANZA_ID).filter(id => id.attrs.by === roomJid && id.attrs.id)
       if (ids.length === 1) this.order(roomJid).live(ids[0].attrs.id)
     }
-    const config = stanza.is('message') && stanza.getChild('x', NS_MUC_USER)?.getChildren('status')
-      .some(status => ['104', '170', '171', '172', '173'].includes(status.attrs.code))
+    const codes = stanza.getChild('x', NS_MUC_USER)?.getChildren('status').map(status => status.attrs.code) ?? []
+    const config = stanza.is('message') && codes.some(code => ['104', '170', '171', '172', '173'].includes(code))
+    // 303 accompanies a nick change, which keeps the membership.
+    const departed = stanza.is('presence') && stanza.attrs.type === 'unavailable' && codes.includes('110') && !codes.includes('303')
     if (stanza.is('presence') || config) {
       const key = this.roomKey(roomJid)
       this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1)
-      if (config) this.voided.set(key, (this.voided.get(key) ?? 0) + 1)
+      if (config || departed) this.voided.set(key, (this.voided.get(key) ?? 0) + 1)
       // Keep the last display proof while revalidating. Its old epoch already
       // forbids sending; removing it would unnecessarily resize every row.
       const query = this.capture()
@@ -1535,8 +1537,9 @@ export class RoomReadMarkers extends BaseModule {
         this.roomChanged(roomJid)
         // A view waiting out a failed room check is still unsent; this change restarts it.
         if (this.queued.has(key)) void this.publishQueued(roomJid).catch(() => {})
-        // Revalidate display after a roster/configuration change. This cannot send.
-        else if (this.positions.has(key)) void this.discover(roomJid)
+        // Revalidate display after a roster/configuration change. This cannot send,
+        // and a held view may be dropped without checking the room.
+        if (this.positions.has(key)) void this.discover(roomJid)
       })
     }
     if (stanza.is('message') && stanza.attrs.type === 'groupchat' && stanza.getChild('displayed', NS_CHAT_MARKERS) && !stanza.getChild('body')) {
@@ -1568,53 +1571,50 @@ export class RoomReadMarkers extends BaseModule {
     if (!replayAllowed()) return
     const key = this.roomKey(roomJid)
     const unvoided = this.captureVoid(key)
-    const alive = () => query.isCurrent() && replayAllowed() && unvoided()
-    await this.settleAcrossEpochs(key, alive, () => this.applyMarker(roomJid, stanza, additional, archived, query, watermarkCurrent, replayAllowed))
-  }
-
-  /** Presence stales room evidence, not the marker: run the same checks again under the new epoch. */
-  private async settleAcrossEpochs(key: string, alive: () => boolean, attempt: () => Promise<void>): Promise<void> {
+    const resolve = () => this.applyMarker(roomJid, displays[0].attrs.id, actors[0].attrs.id, getResource(stanza.attrs.from!)!,
+      this.epochs.get(key) ?? 0, additional, archived, query, watermarkCurrent, replayAllowed)
     for (let recheck = 0; recheck <= ROOM_MARKER_EPOCH_RECHECK_LIMIT; recheck++) {
-      const epoch = this.epochs.get(key) ?? 0
-      await attempt()
-      if (epoch === (this.epochs.get(key) ?? 0) || !alive()) return
+      if (!await resolve() || !query.isCurrent() || !replayAllowed() || !unvoided()) return
     }
   }
 
-  private async applyMarker(roomJid: string, stanza: Element, additional: readonly RoomMessage[], archived: boolean,
-    query: { isCurrent: () => boolean }, watermarkCurrent: () => boolean, replayAllowed: () => boolean): Promise<void> {
-    const displays = stanza.getChildren('displayed', NS_CHAT_MARKERS)
-    const actors = stanza.getChildren('occupant-id', NS_OCCUPANT_ID)
+  /** True only when a presence staled the room verdict, so the same marker is due again. */
+  private async applyMarker(roomJid: string, id: string, occupantId: string, nick: string, epoch: number,
+    additional: readonly RoomMessage[], archived: boolean, query: { isCurrent: () => boolean },
+    watermarkCurrent: () => boolean, replayAllowed: () => boolean): Promise<boolean> {
     const key = this.roomKey(roomJid)
-    const epoch = this.epochs.get(key) ?? 0
-    if ((!this.eligible(roomJid) && !await this.discover(roomJid)) || !query.isCurrent() || !replayAllowed()) return
-    const row = await this.target(roomJid, displays[0].attrs.id, additional)
-    if (!row || !query.isCurrent() || !replayAllowed() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
+    const stale = () => epoch !== (this.epochs.get(key) ?? 0)
+    if (!this.eligible(roomJid) && !await this.discover(roomJid)) return stale()
+    if (!query.isCurrent() || !replayAllowed()) return false
+    const row = await this.target(roomJid, id, additional)
+    if (!row || !query.isCurrent() || !replayAllowed()) return false
+    if (stale() || !this.eligible(roomJid)) return stale()
     const room = this.getRoomWithOccupants(roomJid)!
-    const occupantId = actors[0].attrs.id
-    const nick = getResource(stanza.attrs.from) ?? ''
-    if (!archived && room.occupants.get(nick)?.occupantId !== occupantId) return
+    if (!archived && room.occupants.get(nick)?.occupantId !== occupantId) return false
     const position = { row: messageRowRef(row), archiveId: row.stanzaId! }
     const positions = this.positions.get(key) ?? new Map<string, Position>()
     const previous = positions.get(occupantId)
     // An equal position continues: a recheck may still owe this account's watermark.
     if (previous && previous.archiveId !== position.archiveId
-      && !await this.forward(roomJid, previous.archiveId, position.archiveId, false, !archived, replayAllowed)) return
-    if (!query.isCurrent() || !replayAllowed() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
+      && !await this.forward(roomJid, previous.archiveId, position.archiveId, false, !archived, replayAllowed)) return false
+    if (!query.isCurrent() || !replayAllowed()) return false
+    if (stale() || !this.eligible(roomJid)) return stale()
     // Another live/archive resolver can finish during the order probe.
     const latest = positions.get(occupantId)
-    if (latest && latest !== previous && !this.order(roomJid).after(position.archiveId, latest.archiveId)) return
+    if (latest && latest !== previous && !this.order(roomJid).after(position.archiveId, latest.archiveId)) return false
     positions.set(occupantId, position)
     this.positions.set(key, positions)
     if (occupantId === roomSelf(room).occupantId) {
       const sent = this.state().sent[roomJid]
       const advances = !sent || await this.forward(roomJid, sent.archiveId, position.archiveId, true, !archived, replayAllowed)
-      if (advances && query.isCurrent() && epoch === (this.epochs.get(key) ?? 0) && this.eligible(roomJid)) {
-        await this.rememberSent(roomJid, position, () => watermarkCurrent() && query.isCurrent()
-          && epoch === (this.epochs.get(key) ?? 0) && this.eligible(roomJid))
+      if (advances) {
+        const current = () => query.isCurrent() && !stale() && this.eligible(roomJid)
+        const saved = current() && await this.rememberSent(roomJid, position, () => watermarkCurrent() && current())
+        if (!saved && stale()) return true
       }
     }
     this.roomChanged(roomJid)
+    return false
   }
 
   /** Capture before archive work starts; late replay must not restore erased local positions. */
@@ -1715,6 +1715,12 @@ export class RoomReadMarkers extends BaseModule {
       while (query.isCurrent() && this.queued.has(key)) {
         const initial = this.queued.get(key)!
         const epoch = this.epochs.get(key) ?? 0
+        // Counted on the retained view, so attempts restarted after a backoff share the limit.
+        if (initial.epoch !== undefined && initial.epoch !== epoch && ++initial.rechecks > ROOM_MARKER_EPOCH_RECHECK_LIMIT) {
+          this.queued.delete(key)
+          continue
+        }
+        initial.epoch = epoch
         const moved = () => epoch !== (this.epochs.get(key) ?? 0)
         const discovered = initial.isCurrent() && await this.discover(roomJid)
         if (!initial.isCurrent()) {
@@ -1723,25 +1729,27 @@ export class RoomReadMarkers extends BaseModule {
         }
         const candidate = this.queued.get(key)
         if (!candidate) continue
+        candidate.epoch = epoch
         const authorized = () => {
           const enabled = this.isEnabledFor(roomJid)
           return candidate.isCurrent() && candidate.consent === this.consentRevision && this.focused() && enabled
         }
         if (!discovered && authorized()) {
-          if (moved() && candidate.rechecks++ < ROOM_MARKER_EPOCH_RECHECK_LIMIT) continue
+          if (moved()) continue
           if (this.discovery.get(key)?.retryAt !== undefined) break
         }
         this.queued.delete(key)
         // A presence since the room check stales its evidence, not the view: check again.
         const recheck = () => {
-          if (!moved() || !candidate.sessionCurrent() || candidate.rechecks++ >= ROOM_MARKER_EPOCH_RECHECK_LIMIT) return
+          if (!moved() || !candidate.sessionCurrent()) return
           const held = this.queued.get(key)
           if (!held || this.order(roomJid).after(candidate.row.stanzaId!, held.row.stanzaId!)) this.queued.set(key, candidate)
         }
         const current = () => authorized() && !moved() && this.eligible(roomJid)
         if (!discovered || !current()) { recheck(); continue }
         const confirmed = await this.target(roomJid, candidate.row.stanzaId!, [])
-        if (!confirmed || keyOf(messageRowRef(confirmed)) !== keyOf(messageRowRef(candidate.row)) || !current()) { recheck(); continue }
+        if (!confirmed || keyOf(messageRowRef(confirmed)) !== keyOf(messageRowRef(candidate.row))) continue
+        if (!current()) { recheck(); continue }
         const room = this.getRoomWithOccupants(roomJid)!
         if (confirmed.isOutgoing || isOwnRoomMessage(confirmed.nick, confirmed.occupantId, roomSelf(room))
           || !room.readPointer || isAfterBoundary(exactPosition(confirmed, 'room'), room.readPointer.order)) continue

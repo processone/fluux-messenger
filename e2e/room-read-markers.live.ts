@@ -484,8 +484,8 @@ test('two real clients share only opted-in focused reading, keep identity and re
   }
 })
 
-// Intent: the captain's chosen fix, "keep a marker through presence changes in the
-// room, when sending and receiving". A third account changes presence, or the room
+// Intent: a presence change in the room never drops a marker being sent or received,
+// and nothing the new checks reject is sent or shown. A third account changes presence, or the room
 // changes, while one chosen request from a real app session is held on the wire.
 // accounts.json also needs users.carol. FLUUX_ROOM_READ_BEFORE=1 stops after the
 // receiving view that the unchanged application gets wrong.
@@ -493,7 +493,7 @@ interface Wire {
   prepare: (page: Page) => Promise<void>
   sent: string[]
   received: string[]
-  trap?: { name: string; match: (frame: string) => boolean; action: () => Promise<void>; fired: boolean }
+  trap?: { name: string; match: (frame: string) => boolean; action: () => Promise<void>; held?: { frame: string; from: number; done: Promise<void> } }
   until: (match: (frame: string) => boolean, from?: number) => Promise<string>
 }
 function wire(): Wire {
@@ -517,7 +517,11 @@ function wire(): Wire {
         queue = queue.then(async () => {
           const frame = String(message)
           const trap = self.trap
-          if (trap && !trap.fired && trap.match(frame)) { trap.fired = true; await trap.action() }
+          if (trap && !trap.held && trap.match(frame)) {
+            const done = trap.action()
+            trap.held = { frame, from: self.received.length, done }
+            await done
+          }
           self.sent.push(frame); server.send(message)
         })
       })
@@ -529,7 +533,13 @@ function wire(): Wire {
   }
   return self
 }
-const markersOf = (client: Wire, id: string) => client.sent.filter(frame => frame.startsWith('<message') && frame.includes(MARKERS) && frame.includes(id))
+const attribute = (tag: string, name: string) => new RegExp(`\\s${name}=(["'])(.*?)\\1`).exec(tag)?.[2]
+const markersOf = (client: Wire, room: string, id: string) => client.sent.filter(frame => {
+  const message = /^<message\b[^>]*>/.exec(frame)?.[0]
+  const marker = /<displayed\b[^>]*>/.exec(frame)?.[0]
+  return !!message && !!marker && attribute(message, 'type') === 'groupchat' && attribute(message, 'to') === room
+    && attribute(marker, 'xmlns') === MARKERS && attribute(marker, 'id') === id
+})
 const roomCheck = (room: string) => (frame: string) => frame.startsWith('<iq') && frame.includes(DISCO) && frame.includes(room)
 const consentRead = (frame: string) => frame.startsWith('<iq') && /type=['"]get['"]/.test(frame) && frame.includes('urn:fluux:room-preferences')
 const orderProof = (room: string) => (frame: string) => frame.startsWith('<iq') && frame.includes(room) && frame.includes('urn:xmpp:mam:2')
@@ -538,6 +548,7 @@ const orderProof = (room: string) => (frame: string) => frame.startsWith('<iq') 
 test('room read markers survive presence changes on both sides and still refuse a changed room', async ({ browser }) => {
   const carolUser = (config!.users as Record<string, { jid: string; password: string }>).carol
   test.skip(!carolUser, 'accounts.json has no carol')
+  if (carolUser.jid !== 'carol@localhost') throw new Error('Room proof refuses non-disposable accounts')
   if (evidence) mkdirSync(evidence, { recursive: true })
   const owner = await peer('alice'), member = await peer('bob')
   const carol = xmppClient({ service: config!.ws, domain: 'localhost', username: 'carol', password: carolUser.password, resource: `room-proof-${randomUUID()}` })
@@ -545,6 +556,7 @@ test('room read markers survive presence changes on both sides and still refuse 
   await carol.start()
   const room = `presence-${roomId()}@conference.localhost`
   const clients: App[] = []
+  const crowd: Awaited<ReturnType<typeof peer>>[] = []
   const log: string[] = []
   const note = (line: string) => { log.push(line); console.log(line) }
   try {
@@ -573,11 +585,22 @@ test('room read markers survive presence changes on both sides and still refuse 
       return /<stanza-id\b[^>]*\bid=['"]([^'"]+)['"]/.exec(frame)![1]
     }
     const arm = (client: Wire, name: string, match: (frame: string) => boolean, action: () => Promise<void>) => {
-      client.trap = { name, match, action, fired: false }
+      client.trap = { name, match, action }
     }
-    const fired = async (client: Wire) => { await expect.poll(() => client.trap!.fired, { message: `${client.trap!.name} trap` }).toBe(true) }
+    /** The trap's change is complete and the server has answered the request it held. */
+    const fired = async (client: Wire) => {
+      await expect.poll(() => !!client.trap!.held, { message: `${client.trap!.name} trap` }).toBe(true)
+      const { frame, from, done } = client.trap!.held!
+      await done
+      const id = attribute(/^<iq\b[^>]*>/.exec(frame)![0], 'id')!
+      await client.until(reply => reply.startsWith('<iq') && attribute(/^<iq\b[^>]*>/.exec(reply)![0], 'id') === id, from)
+    }
+    // A finite window in which a late or duplicate stanza would show, not a retry.
+    const settle = () => new Promise(resolve => setTimeout(resolve, 3_000))
     const sentOnce = async (id: string, step: string) => {
-      await expect.poll(() => markersOf(aliceWire, id).length, { message: step }).toBe(1)
+      await expect.poll(() => markersOf(aliceWire, room, id).length, { message: step }).toBeGreaterThan(0)
+      await settle()
+      expect(markersOf(aliceWire, room, id), step).toHaveLength(1)
       note(`${step}: Alice's app sent one displayed marker for ${id}`)
     }
     const readUnder = (client: App, body: string) => client.page.locator('[data-message-id]').filter({ hasText: body })
@@ -641,6 +664,40 @@ test('room read markers survive presence changes on both sides and still refuse 
     note("receive room check: Bob's line moved to the new message")
     await away(alice)
 
+    // Refusal, receiving: the room fills up while Bob's room check is held, so the new check rejects it.
+    await cover()
+    const unshown = await post('Crowded round')
+    arm(bobWire, 'receive refused', roomCheck(room), async () => {
+      const from = bobWire.received.length
+      await openRoom(alice)
+      await bobWire.until(frame => frame.includes(MARKERS) && frame.includes(unshown), from)
+      for (let i = 1; i <= 17; i++) {
+        const client = await peer('alice'); crowd.push(client)
+        await joinControl(client, room, `Crowd${i}`)
+      }
+      await bobWire.until(frame => frame.includes(`${room}/Crowd17`), from)
+    })
+    await presence(bobWire)
+    await fired(bobWire)
+    await settle()
+    for (const client of crowd.splice(0)) {
+      await client.send(xml('presence', { type: 'unavailable', to: `${room}/Crowd${17 - crowd.length}` }))
+      await client.stop()
+    }
+    // Eighteen sessions joining and leaving at once can raise the dev build's
+    // render-rate warning, which covers the controls the next steps click.
+    for (const client of clients) {
+      await client.page.addLocatorHandler(client.page.locator('#fluux-render-loop-warning'), async warning => {
+        note(`${client.name}: dismissed the dev build's render-rate warning`)
+        await warning.getByRole('button', { name: 'Dismiss', exact: true }).click()
+      })
+    }
+    await uncover()
+    await expect(readUnder(bob, 'Second round')).toBeVisible()
+    await expect(readUnder(bob, 'Crowded round')).toHaveCount(0)
+    note("room filled during the receive room check: Bob's line did not move")
+    await away(alice)
+
     // Sending, room check.
     const fourth = await post('Third round')
     arm(aliceWire, 'send room check', roomCheck(room), async () => {
@@ -683,9 +740,8 @@ test('room read markers survive presence changes on both sides and still refuse 
       await aliceWire.until(frame => frame.startsWith('<message') && frame.includes(`${MUC}#user`) && frame.includes(room), from)
     }
     const quiet = async (client: Wire, id: string, step: string) => {
-      // A finite negative window, not a retry.
-      await new Promise(resolve => setTimeout(resolve, 3_000))
-      expect(markersOf(client, id), step).toHaveLength(0)
+      await settle()
+      expect(markersOf(client, room, id), step).toHaveLength(0)
       note(`${step}: no displayed marker in 3 s`)
     }
     const seventh = await post('Sixth round')
@@ -712,6 +768,9 @@ test('room read markers survive presence changes on both sides and still refuse 
   } finally {
     if (evidence) writeFileSync(`${evidence}/room-read-${before ? 'before' : 'after'}-presence.log`, log.join('\n') + '\n')
     for (const client of clients) await client.context.close()
+    await Promise.allSettled(crowd.map(client => client.stop()))
+    await Promise.allSettled([bookmark(owner, room, '', '', true), bookmark(member, room, '', '', true),
+      owner.iqCaller.request(xml('iq', { type: 'set', to: room }, xml('query', { xmlns: OWNER }, xml('destroy'))))])
     await Promise.allSettled([owner.stop(), member.stop(), carol.stop()])
   }
 })

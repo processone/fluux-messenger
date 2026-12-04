@@ -59,8 +59,8 @@ function store(key: string, value: string | null) {
 }
 
 describe('shared marker integration', () => {
-  // Intent: the captain's chosen fix, "keep a marker through presence changes in the room",
-  // for the account consent read that confirms permission just before sending.
+  // Intent: a presence change in the room never drops a view during the account consent
+  // read that confirms permission just before sending.
   it('sends the viewed position after a presence during the consent read', async () => {
     // The shared module reads window focus itself; this suite has no window to focus.
     vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true })
