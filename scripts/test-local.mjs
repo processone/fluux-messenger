@@ -157,6 +157,12 @@ export function createPlan(changes, cwd = root) {
 
   for (const { path, status } of changes) {
     const reason = `${status} ${path}`
+    // Before every rule that can end a path's routing early, such as the unanchored native
+    // filename rule below. The OMEMO packages add their own suites and still reach the rules
+    // their paths selected before, including the broad gate. The plugin consumes the library,
+    // so a library change runs both suites.
+    if (path.startsWith(`${omemo}/`)) npm('test:run --workspace=@fluux/omemo', reason)
+    if (path.startsWith(`${omemo}/`) || path.startsWith(`${omemoPlugin}/`)) npm(omemoPluginSuite, reason)
     if (path === 'scripts/test-tls-policy-selection.test.mjs') { gate(reason); continue }
     if (/macos\/CommunicationNotification\.[mh]$|scripts\/(macos-communication\.test\.mjs|native-tests\/MacCommunicationTests\.m)$/.test(path)) {
       communication(reason)
@@ -196,10 +202,6 @@ export function createPlan(changes, cwd = root) {
       if (!/\.(ts|tsx)$/.test(path) || /\/(vitest|tsup|eslint)\.config\.|\/tsconfig/.test(path)) npm('typecheck', reason)
       continue
     }
-    // The OMEMO packages add their own suites but keep falling through to the broad gate their
-    // paths already selected. The plugin consumes the library, so a library change runs both.
-    if (path.startsWith(`${omemo}/`)) npm('test:run --workspace=@fluux/omemo', reason)
-    if (path.startsWith(`${omemo}/`) || path.startsWith(`${omemoPlugin}/`)) npm(omemoPluginSuite, reason)
     // Only known documentation roots are exempt, never generated permission references.
     if (/^(docs\/.*\.(md|png|jpg|svg)|README\.md|CONTRIBUTING\.md|CHANGELOG\.md|RELEASE_NOTES\.md|LICENSE)$/.test(path)) {
       notes.add(`Documentation only: ${path}`)

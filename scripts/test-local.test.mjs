@@ -271,11 +271,27 @@ test('OMEMO package paths add their own suites after both builds and keep the br
       for (const id of ['full:sdk', 'full:app', 'typecheck', 'build']) assert.ok(order.includes(id), `${status} ${path}: ${id}`)
     }
   }
-  const steps = planFor(['packages/omemo-plugin/src/OmemoPlugin.ts']).steps
-  const step = steps.find(step => step.id === plugin)
-  assert.deepEqual([step.command, ...step.args], ['npm', 'run', 'test:run', '--workspace=@fluux/omemo-plugin'])
-  assert.ok(steps.find(step => step.id === 'build:omemo').reasons.some(reason => reason.includes('plugin suite')))
-  assert.ok(!planFor(['scripts/test-local.mjs']).steps.find(step => step.id === 'build:omemo').reasons.some(reason => reason.includes('plugin suite')))
+  // The commands executePlan actually starts, in order, not the plan's ids or explanations.
+  const commands = path => {
+    const calls = []
+    executePlan(planFor([path]), { invoke(command, args) { calls.push([command, ...args].join(' ')) }, write() {} })
+    return calls
+  }
+  const sdkBuild = 'npm run build:sdk'
+  const omemoBuild = 'npm run build --workspace=@fluux/omemo'
+  const librarySuite = 'npm run test:run --workspace=@fluux/omemo'
+  const pluginSuite = 'npm run test:run --workspace=@fluux/omemo-plugin'
+  for (const [path, expected] of [
+    ['packages/omemo/src/primitives/curve.ts', [sdkBuild, omemoBuild, librarySuite, pluginSuite]],
+    ['packages/omemo-plugin/src/OmemoPlugin.ts', [sdkBuild, omemoBuild, pluginSuite]],
+  ]) {
+    const calls = commands(path)
+    assert.deepEqual(calls.filter(call => expected.includes(call)), expected, path)
+  }
+  // The unanchored native filename rule ends routing early; an OMEMO file it matches keeps both.
+  const native = ids(planFor(['packages/omemo-plugin/src/interop/fixtures/macos/CommunicationNotification.m']))
+  assert.ok(native.includes(plugin))
+  assert.ok(native.includes('node:scripts/macos-communication.test.mjs:') && native.includes('test:platform'))
   for (const path of ['apps/fluux/src/App.tsx', 'packages/fluux-sdk/src/utils/xmppUri.ts', 'packages/openpgp-plugin/src/backupPassphrase.ts', 'scripts/test-local.mjs']) {
     assert.ok(!ids(planFor([path])).some(id => id.includes('@fluux/omemo')), path)
   }
