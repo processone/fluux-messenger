@@ -214,6 +214,9 @@ npm run test:run -w @fluux/sdk -- --maxWorkers=1
   previews across viewport sizes, themes, and text sizes.
 - `scroll-header-edge`: opaque first-row coverage below the intact coloured divider,
   with calibrated one-pixel controls across display scales, text sizes, and list modes.
+- `scroll-header-edge-window`: macOS WebKit only. Reads Playwright's screencast frames, the window
+  server's picture of the composited window, because `page.screenshot` never shows a message row
+  between the divider and the fade at fractional text sizes.
 
 The reading and live-edge suites share their setup, geometry helpers, and after-test
 scroll diagnostics in `e2e/harness/scrollHarness.ts`. Discovery lists tests within
