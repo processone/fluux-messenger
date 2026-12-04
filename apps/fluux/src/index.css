@@ -2002,6 +2002,14 @@ input[type="range"]::-moz-range-thumb {
   --fluux-aurora-4: hsl(calc(var(--fluux-accent-h) + 50), var(--fluux-accent-s), clamp(66%, calc(var(--fluux-accent-l) + 14%), 80%));
 }
 
+/* The header's height is 3.5rem, which is fractional at text sizes other than 100%. The list below it
+   then starts on a fractional pixel, and macOS WebKit paints the scroller's clip from the pixel above
+   while the top fade starts on the pixel below: one row of the first message shows between the divider
+   and the fade. A whole-pixel height keeps the list top on a pixel boundary at every text size. */
+.aurora-horizon {
+  height: round(3.5rem, 1px);
+}
+
 /* Aurora horizon: a 1px identity hairline riding ON TOP of the header's
    standard divider (which stays underneath — the audit's seam-visibility
    guarantees are untouched). Fades at both ends; the tokens flip to the
