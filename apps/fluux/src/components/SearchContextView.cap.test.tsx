@@ -33,9 +33,12 @@ beforeEach(async () => {
   navigation.navigateToConversation.mockClear()
 })
 
+// Each press renders up to 300 static rows, which is slow under the parallel local gate.
+const slow = { timeout: 30_000 }
+const waitSlow = { timeout: 15_000 }
 const rowCount = () => screen.queryAllByText(/^message \d+$/).length
 
-it('stops offering Load earlier at 300 messages and says where the rest are', async () => {
+it('stops offering Load earlier at 300 messages and says where the rest are', slow, async () => {
   await saveMessages('chat', messages)
   const target = messages[900]
   const previewResult: SearchResult = { indexId: 'target', messageId: target.id, isRoom: false, conversationId,
@@ -51,7 +54,7 @@ it('stops offering Load earlier at 300 messages and says where the rest are', as
 
   for (let press = 1; press <= 4; press++) {
     fireEvent.click(screen.getByRole('button', { name: /chat\.loadEarlierMessages/ }))
-    await waitFor(() => expect(rowCount()).toBe(100 + press * 50))
+    await waitFor(() => expect(rowCount()).toBe(100 + press * 50), waitSlow)
   }
 
   expect(PREVIEW_MESSAGE_LIMIT).toBe(300)
@@ -88,24 +91,24 @@ const roomReads = () => vi.mocked(cache.getMessages).mock.calls
   .filter(([type, , options]) => type === 'room' && options && 'before' in options)
   .map(([, , options]) => (options as { limit?: number }).limit)
 
-it('asks a room cache only for what fits on the last press', async () => {
+it('asks a room cache only for what fits on the last press', slow, async () => {
   // Target 990 of 1,000: 50 before + 10 from the target on = 60 rows, so presses add 50 until 40 are left.
   await openRoomPreview(roomMessages(1000), 990)
   expect(rowCount()).toBe(60)
   for (const expected of [110, 160, 210, 260, 300]) {
     fireEvent.click(screen.getByRole('button', { name: /chat\.loadEarlierMessages/ }))
-    await waitFor(() => expect(rowCount()).toBe(expected))
+    await waitFor(() => expect(rowCount()).toBe(expected), waitSlow)
   }
   expect(roomReads()).toEqual([50, 50, 50, 50, 50, 40])
   expect(screen.queryByRole('button', { name: /chat\.loadEarlierMessages/ })).toBeNull()
   expect(screen.getByText('search.previewCapNotice')).toBeInTheDocument()
 })
 
-it('ends history below the cap with no notice when a short page exhausts the cache', async () => {
+it('ends history below the cap with no notice when a short page exhausts the cache', slow, async () => {
   await openRoomPreview(roomMessages(130), 70)
   expect(rowCount()).toBe(100)
   fireEvent.click(screen.getByRole('button', { name: /chat\.loadEarlierMessages/ }))
-  await waitFor(() => expect(rowCount()).toBe(120))
-  await waitFor(() => expect(screen.queryByRole('button', { name: /chat\.loadEarlierMessages/ })).toBeNull())
+  await waitFor(() => expect(rowCount()).toBe(120), waitSlow)
+  await waitFor(() => expect(screen.queryByRole('button', { name: /chat\.loadEarlierMessages/ })).toBeNull(), waitSlow)
   expect(screen.queryByText('search.previewCapNotice')).toBeNull()
 })
