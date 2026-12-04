@@ -135,6 +135,7 @@
         "deleteConfirmMessage": "La cronologia dei messaggi sara eliminata definitivamente.",
         "draft": "Bozza",
         "messageRequestPreview": "Richiesta di messaggio",
+        "messageRequestCapNotice": "Vengono mostrati i {{limit}} messaggi più recenti. Il resto passa alla chat quando accetti.",
         "messageRequestsHeading": "Richieste di messaggio"
     },
     "contacts": {
@@ -1992,6 +1993,7 @@
         "previewBanner": "Stai visualizzando l'anteprima di un risultato di ricerca",
         "goToMessage": "Vai al messaggio",
         "loadingContext": "Caricamento dei messaggi…",
+        "previewCapNotice": "L’anteprima è limitata a {{limit}} messaggi. I messaggi precedenti sono nella conversazione.",
         "errors": {
             "serverNeedsWords": "L'archivio del server ha bisogno di parole da cercare, tranne in una conversazione a due",
             "failed": "Ricerca non riuscita",

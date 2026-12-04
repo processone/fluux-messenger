@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "Beskedhistorikken vil blive permanent slettet.",
         "draft": "Kladde",
         "messageRequestPreview": "Beskedanmodning",
+        "messageRequestCapNotice": "Viser de {{limit}} nyeste beskeder. Resten flyttes til chatten, når du accepterer.",
         "messageRequestsHeading": "Beskedsanmodninger"
     },
     "contacts": {
@@ -1988,6 +1989,7 @@
         "previewBanner": "Du ser en forhåndsvisning af et søgeresultat",
         "goToMessage": "Gå til besked",
         "loadingContext": "Indlæser beskeder…",
+        "previewCapNotice": "Forhåndsvisningen er begrænset til {{limit}} beskeder. Ældre beskeder findes i samtalen.",
         "errors": {
             "serverNeedsWords": "Serverarkivet skal bruge ord for at søge, undtagen i en samtale mellem to",
             "failed": "Søgningen mislykkedes",

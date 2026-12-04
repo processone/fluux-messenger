@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "היסטוריית ההודעות תימחק לצמיתות.",
         "draft": "טיוטה",
         "messageRequestPreview": "בקשת הודעה",
+        "messageRequestCapNotice": "מוצגות {{limit}} ההודעות החדשות ביותר. השאר יועברו לצ'אט עם הקבלה.",
         "messageRequestsHeading": "בקשות הודעה"
     },
     "contacts": {
@@ -1990,6 +1991,7 @@
         "previewBanner": "אתם צופים בתצוגה מקדימה של תוצאת חיפוש",
         "goToMessage": "מעבר להודעה",
         "loadingContext": "טוען הודעות…",
+        "previewCapNotice": "התצוגה המקדימה מוגבלת ל-{{limit}} הודעות. ההודעות הקודמות נמצאות בשיחה.",
         "errors": {
             "serverNeedsWords": "ארכיון השרת צריך מילים לחיפוש, למעט בתוך שיחה אישית",
             "failed": "החיפוש נכשל",

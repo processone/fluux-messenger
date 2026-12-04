@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "Žinučių istorija bus visam laikui ištrinta.",
         "draft": "Juodraštis",
         "messageRequestPreview": "Žinutės užklausa",
+        "messageRequestCapNotice": "Rodoma {{limit}} naujausių žinučių. Likusios perkeliamos į pokalbį, kai priimsite.",
         "messageRequestsHeading": "Pranešimų užklausos"
     },
     "contacts": {
@@ -1992,6 +1993,7 @@
         "previewBanner": "Peržiūrite paieškos rezultato peržiūrą",
         "goToMessage": "Eiti į žinutę",
         "loadingContext": "Įkeliamos žinutės…",
+        "previewCapNotice": "Peržiūra apribota {{limit}} žinučių. Ankstesnės žinutės yra pokalbyje.",
         "errors": {
             "serverNeedsWords": "Serverio archyvui reikia paieškos žodžių, išskyrus pokalbį dviese",
             "failed": "Paieška nepavyko",

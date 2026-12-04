@@ -135,6 +135,7 @@
         "deleteConfirmMessage": "O histórico de mensagens será eliminado permanentemente.",
         "draft": "Rascunho",
         "messageRequestPreview": "Pedido de mensagem",
+        "messageRequestCapNotice": "A mostrar as {{limit}} mensagens mais recentes. O resto passa para a conversa quando aceitar.",
         "messageRequestsHeading": "Pedidos de mensagem"
     },
     "contacts": {
@@ -1992,6 +1993,7 @@
         "previewBanner": "Está a ver uma pré-visualização de um resultado de pesquisa",
         "goToMessage": "Ir para a mensagem",
         "loadingContext": "A carregar mensagens…",
+        "previewCapNotice": "A pré-visualização está limitada a {{limit}} mensagens. As mensagens anteriores estão na conversa.",
         "errors": {
             "serverNeedsWords": "O arquivo do servidor precisa de palavras para pesquisar, exceto numa conversa individual",
             "failed": "A pesquisa falhou",
