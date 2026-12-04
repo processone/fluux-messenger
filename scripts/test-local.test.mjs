@@ -248,6 +248,39 @@ test('OpenPGP package sources select its own suite and the app consumers, fixtur
   assert.ok(!ids(createPlan([{ path: 'packages/openpgp-plugin/src/armorDetect.ts', status: 'D' }])).includes('build'))
 })
 
+// Intent: an OMEMO library or plugin change runs its owning Vitest suite locally, as CI does,
+// after the builds the plugin suite resolves, and keeps the broad gate its paths selected before.
+test('OMEMO package paths add their own suites after both builds and keep the broad gate', () => {
+  const library = 'test:run --workspace=@fluux/omemo'
+  const plugin = 'test:run --workspace=@fluux/omemo-plugin'
+  const cases = [
+    ['packages/omemo/src/primitives/curve.ts', [library, plugin]],
+    ['packages/omemo/src/primitives/curve.test.ts', [library, plugin]],
+    ['packages/omemo/package.json', [library, plugin]],
+    ['packages/omemo-plugin/src/OmemoPlugin.ts', [plugin]],
+    ['packages/omemo-plugin/src/pep.test.ts', [plugin]],
+    ['packages/omemo-plugin/tsconfig.json', [plugin]],
+  ]
+  for (const [path, suites] of cases) {
+    for (const status of ['M', 'D']) {
+      const order = ids(createPlan([{ path, status }]))
+      assert.deepEqual(order.filter(id => id.includes('@fluux/omemo')), suites, `${status} ${path}`)
+      for (const suite of suites) {
+        for (const build of ['build:sdk', 'build:omemo']) assert.ok(order.includes(build) && order.indexOf(build) < order.indexOf(suite), `${status} ${path}: ${build} before ${suite}`)
+      }
+      for (const id of ['full:sdk', 'full:app', 'typecheck', 'build']) assert.ok(order.includes(id), `${status} ${path}: ${id}`)
+    }
+  }
+  const steps = planFor(['packages/omemo-plugin/src/OmemoPlugin.ts']).steps
+  const step = steps.find(step => step.id === plugin)
+  assert.deepEqual([step.command, ...step.args], ['npm', 'run', 'test:run', '--workspace=@fluux/omemo-plugin'])
+  assert.ok(steps.find(step => step.id === 'build:omemo').reasons.some(reason => reason.includes('plugin suite')))
+  assert.ok(!planFor(['scripts/test-local.mjs']).steps.find(step => step.id === 'build:omemo').reasons.some(reason => reason.includes('plugin suite')))
+  for (const path of ['apps/fluux/src/App.tsx', 'packages/fluux-sdk/src/utils/xmppUri.ts', 'packages/openpgp-plugin/src/backupPassphrase.ts', 'scripts/test-local.mjs']) {
+    assert.ok(!ids(planFor([path])).some(id => id.includes('@fluux/omemo')), path)
+  }
+})
+
 // Intent: a fresh install, with no compiled workspace output, can run the broad gate and
 // every other selection that type-checks without missing @fluux/sdk or @fluux/omemo declarations.
 test('selections that type-check build the SDK and OMEMO library first; an ordinary app change builds neither', () => {
