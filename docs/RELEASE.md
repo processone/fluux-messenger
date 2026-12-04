@@ -256,11 +256,14 @@ Skip any asset that isn't affected by the changes in this release.
 
 ### 3. Pre-flight Checks
 
-Before running the release preparation script, confirm the branch is healthy:
+Before running the release preparation script, confirm the branch is healthy.
+Run these checks in the order of the
+[complete local gate](../CONTRIBUTING.md#3-test-your-changes), which builds the
+SDK and the OMEMO library before `npm test` and `npm run typecheck`:
 
+- [ ] SDK builds cleanly: `npm run build:sdk`
 - [ ] Tests pass: `npm test`
 - [ ] Typecheck passes: `npm run typecheck`
-- [ ] SDK builds cleanly: `npm run build:sdk`
 - [ ] Changelog entry is finalized in `apps/fluux/src/data/changelog.ts`, with the real release date set by hand
 - [ ] `git log main..HEAD` shows all intended commits (and nothing unintended)
 - [ ] No uncommitted or untracked files remain beyond what this release will commit

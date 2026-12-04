@@ -139,7 +139,10 @@ same rule, including its legacy single-reference invocation.
 
 Ordinary application sources use related tests and explicitly changed tests.
 SDK sources also select application consumers and rebuild the SDK before testing
-examples that import its compiled exports. Translation changes add the language
+examples that import its compiled exports. Any selection that type-checks first
+builds the SDK and the OMEMO library, whose compiled declarations the plugin and
+application type checks resolve, so it also runs on a fresh install.
+Translation changes add the language
 and native wording-generation contracts. Rust changes run the owning crate's
 complete suite and platform consumers; Swift and native fixtures select explicit
 iOS families. Shared SDK state, exports, authentication, connection, persistence,
@@ -160,8 +163,9 @@ Before a release, or whenever the selector cannot safely narrow the scope, keep
 the complete local gate:
 
 ```bash
-# SDK examples need compiled exports before running all tests
+# SDK examples, the OMEMO plugin and type checks need compiled exports first
 npm run build:sdk
+npm run build --workspace=@fluux/omemo
 npm test
 npm run typecheck
 npm run build
