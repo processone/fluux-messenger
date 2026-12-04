@@ -117,21 +117,23 @@ export function ModalOverlay({
   const { panelClass, scrimClass, requestClose } = useModalTransition(
     panelInClass ? { panelInClass } : undefined,
   )
-  // The transition-aware dismiss. Always closes when invoked (e.g. an explicit
-  // Cancel / X button via the children render-prop) — `dismissable` gates only
-  // the implicit backdrop-click and Escape affordances below, not this.
-  const close = useCallback(() => {
-    onDismissRequest?.()
-    requestClose(onClose)
-  }, [requestClose, onClose, onDismissRequest])
-
   // Trap Tab inside the panel; restore the opener by default, or let the custom callback decide.
   // `focusRef` wins; otherwise `initialFocus='panel'` lands on the container so a
   // display-only modal never rings a content control on open.
-  useFocusTrap(panelRef, {
+  const returnFocus = useFocusTrap(panelRef, {
     initialFocusRef: focusRef ?? (initialFocus === 'panel' ? panelRef : undefined),
     restoreFocus,
   })
+  // The transition-aware dismiss. Always closes when invoked (e.g. an explicit
+  // Cancel / X button via the children render-prop) — `dismissable` gates only
+  // the implicit backdrop-click and Escape affordances below, not this.
+  // Focus returns now, not when the exit timer unmounts the panel: that timer
+  // runs late when the main thread is blocked.
+  const close = useCallback(() => {
+    onDismissRequest?.()
+    returnFocus()
+    requestClose(onClose)
+  }, [requestClose, onClose, onDismissRequest, returnFocus])
   // Keep keyboard focus inside the modal across OS window blur/refocus.
   useRestoreFocus(panelRef, focusRef)
 

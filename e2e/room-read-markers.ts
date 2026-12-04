@@ -296,6 +296,30 @@ for (const virtualized of [false, true]) {
   })
 }
 
+// Source: held batch PR 2184. On a loaded CI WebKit the main thread was blocked for
+// about 5.8 s right after Escape, so the dialog's 150 ms exit timer ran late. Focus must
+// not depend on that timer: it returns to the opener when the close is requested, and the
+// dialog still goes once the thread is free.
+test('room read dialog returns focus to its opener when the exit timer is delayed by a blocked main thread', async ({ page }) => {
+  const fixture = await openRoom(page, 1280, false, false)
+  await showReaders(page, fixture.actors, fixture.old)
+  const opener = page.locator(`[data-read-marker-row="${fixture.old}"]`).getByRole('button')
+  const dialog = page.getByRole('dialog', { name: 'Read through this message' })
+  await opener.click()
+  await expect(dialog).toBeVisible()
+  await page.evaluate(blockMs => {
+    document.addEventListener('keydown', event => {
+      if (event.key !== 'Escape') return
+      // After the key was handled and before the 150 ms exit timer is due.
+      setTimeout(() => { const end = performance.now() + blockMs; while (performance.now() < end) { /* block the thread */ } }, 60)
+    }, { capture: true, once: true })
+  }, 5800)
+  await page.keyboard.press('Escape')
+  await expect(opener).toBeFocused()
+  await expect(dialog).toHaveCount(0, { timeout: 30_000 })
+  await expect(opener).toBeFocused()
+})
+
 for (const virtualized of [false, true]) {
   test(`room read line height changes preserve live edge and history with virtualization ${virtualized}`, async ({ page }) => {
     // Keep enough content below the reading row to stay away from the live edge.
