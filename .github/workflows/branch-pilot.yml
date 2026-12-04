@@ -72,8 +72,11 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
-      - name: Test selection and isolation policy
-        run: node scripts/branch-pilot-isolation.mjs run node --test scripts/branch-pilot.test.mjs scripts/branch-pilot-isolation.test.mjs
+      - name: Test trusted controller isolation from the runner
+        run: node --test scripts/branch-pilot-isolation.test.mjs
+      - name: Test candidate selection policy
+        id: tests
+        run: node scripts/branch-pilot-isolation.mjs run node --test scripts/branch-pilot.test.mjs
       - name: Select advisory scopes
         run: |
           node scripts/branch-pilot-isolation.mjs run bash -e -c '
@@ -161,7 +164,6 @@ jobs:
     continue-on-error: true
     env:
       PILOT_SCOPE: ${{ matrix.engine }}
-      PILOT_BROWSER_SEED: ${{ runner.temp }}/pilot-browser-seed
     strategy:
       fail-fast: false
       matrix:
@@ -172,20 +174,6 @@ jobs:
       - *candidate
       - *node
       - *isolation
-      - name: Compute trusted browser cache prefix
-        id: browser-cache-key
-        run: echo "prefix=$RUNNER_OS-$ImageOS-playwright-" >> "$GITHUB_OUTPUT"
-      - name: Restore trusted browser seed before candidate execution
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ runner.temp }}/pilot-browser-seed
-          key: ${{ steps.browser-cache-key.outputs.prefix }}${{ hashFiles('candidate/package-lock.json') }}
-          restore-keys: |
-            ${{ steps.browser-cache-key.outputs.prefix }}
-      - name: Install trusted browser system dependencies
-        run: |
-          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")
-          npx --yes --package="playwright@$version" playwright install-deps ${{ matrix.engine }}
       - uses: actions/download-artifact@v8
         with:
           name: pilot-inputs
@@ -213,6 +201,25 @@ jobs:
           const plan = JSON.parse(fs.readFileSync(file, 'utf8'))
           console.log(`selected=${plan.head === process.env.PILOT_EXPECTED_HEAD && plan.status === 'complete' && plan.projects.length > 0}`)
           JS
+      - name: Compute trusted browser cache prefix
+        id: browser-cache-key
+        if: steps.selection.outputs.selected == 'true'
+        run: |
+          echo "prefix=$RUNNER_OS-$ImageOS-playwright-" >> "$GITHUB_OUTPUT"
+          echo "PILOT_BROWSER_SEED=$HOME/.cache/ms-playwright" >> "$GITHUB_ENV"
+      - name: Restore trusted browser seed at its canonical path
+        if: steps.selection.outputs.selected == 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browser-cache-key.outputs.prefix }}${{ hashFiles('candidate/package-lock.json') }}
+          restore-keys: |
+            ${{ steps.browser-cache-key.outputs.prefix }}
+      - name: Install trusted browser system dependencies
+        if: steps.selection.outputs.selected == 'true'
+        run: |
+          version=$(node -p "require('./package-lock.json').packages['node_modules/playwright'].version")
+          npx --yes --package="playwright@$version" playwright install-deps ${{ matrix.engine }}
       - name: Install selected engine in private candidate storage
         if: steps.selection.outputs.selected == 'true'
         run: |

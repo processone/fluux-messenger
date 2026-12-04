@@ -32,21 +32,32 @@ check-filtering exemption is required.
 Only same-project push runs pass the job guard. The workflow loads its trusted
 controller at `github.workflow_sha` and checks out the candidate separately.
 Every candidate command, including selection, install hooks, tests and recording,
-runs through `branch-pilot-isolation.mjs` in a Bubblewrap filesystem and process
-namespace. The namespace receives only the candidate tree, a read-only Git
+runs through `branch-pilot-isolation.mjs` in a Bubblewrap filesystem, process and
+network namespace. The namespace receives only the candidate tree, a read-only Git
 directory, public system/toolchain files and explicit non-secret run metadata.
 It has a private home, npm cache, browser directory and temporary files. Runner
-credentials, environment-command files, home, other processes and sockets are not
-available there. Keep `contents: read` and non-persisted checkout credentials;
-these alone would not isolate cache-service credentials.
+credentials, environment-command files, home, other processes and services are not
+available there. A dedicated Unix socket provides HTTP(S) dependency access through
+a controller-owned proxy: it rejects non-public IPv4 and runner-interface addresses,
+and connects to the checked numeric address without a second DNS lookup. Direct
+outbound networking is unavailable; local application servers share only the
+candidate's private loopback. Candidate stdout and stderr escape ASCII command
+delimiters before reaching the Actions log interpreter. Keep `contents: read` and
+non-persisted checkout credentials; these alone would not isolate cache-service
+credentials or command streams.
 
-Node setup does not save an npm cache. Browser cache restore runs in the trusted
-controller before candidate execution. Its seed is mounted read-only and copied
-to the candidate's private browser directory; no candidate cache is saved back.
-Trusted browser system dependencies come from the controller's locked Playwright
-version. Candidate results leave the namespace only through regular-file staging;
-file and parent-directory symlinks are excluded before artifact publication.
-Isolation tests use disposable credential/cache canaries, never real shared caches.
+Node setup does not save an npm cache. After the regular saved plan selects an
+engine, the trusted controller restores its browser seed at the existing cache's
+canonical `~/.cache/ms-playwright` path; changing that archive path would prevent
+cache-version matching. The seed is mounted read-only and copied to the candidate's
+private browser directory; no candidate cache is saved back. The selected engine's
+trusted system dependencies come from the controller's locked Playwright version.
+Unselected engines perform neither restore nor browser dependency setup. Candidate
+results leave the namespace only through regular-file staging; file and parent-directory
+symlinks are excluded before artifact publication. The committed controller runs
+its isolation probe from the runner, not from a nested candidate sandbox, before
+running the candidate's selection-policy tests privately. Probes use disposable
+credential, service and cache canaries, never real shared caches.
 
 Cancellation is keyed by branch and candidate version. A later attempt at the
 same version supersedes its earlier pilot; a rerun of an older version cannot
@@ -112,6 +123,8 @@ For local inspection, from a locked install with the SDK built:
 git diff --no-renames --name-only -z origin/main...HEAD | node scripts/branch-pilot.mjs --classify
 git diff --no-renames --name-only -z origin/main...HEAD | node scripts/branch-pilot.mjs
 node --test scripts/branch-pilot.test.mjs scripts/branch-pilot.integration.test.mjs scripts/branch-pilot-record.test.mjs scripts/branch-pilot-isolation.test.mjs
+# Use actionlint's context checker, not only a YAML or shell parser, for workflow edits.
+actionlint -shellcheck= -pyflakes= .github/workflows/branch-pilot.yml
 ```
 
 The isolation tests require Bubblewrap on Linux. For the isolated command runner,
