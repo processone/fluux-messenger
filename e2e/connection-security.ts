@@ -68,7 +68,7 @@ for (const [width, height] of [[1280, 800], [390, 800], [800, 320]]) {
   })
 }
 
-// Review requires pointer opening to restore the actual row in WebKit, where clicking need not focus buttons.
+// Pointer opening must restore the row because WebKit clicking need not focus buttons.
 test('pointer-opened Connection details restore the row after Escape and Close', async ({ page }) => {
   await boot(page)
   await nativeReading(page)
