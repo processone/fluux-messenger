@@ -912,3 +912,48 @@ for (const mode of ['chat-edit', 'room-edit', 'room-whisper'] as const) {
     })
   }
 }
+
+// A closing palette hands focus back to the composer before it unmounts. A second
+// Escape in that window must not reach the composer, where it would cancel the edit.
+test('a second Escape while the palette fades leaves the composer edit in place', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('i18nextLng', 'en')
+    const w = window as unknown as { __holdExit: boolean; __held: Array<() => void> }
+    w.__holdExit = false
+    w.__held = []
+    const native = window.setTimeout.bind(window)
+    window.setTimeout = ((handler: TimerHandler, delay?: number, ...args: unknown[]) => {
+      if (delay !== 150 || !w.__holdExit || typeof handler !== 'function') return native(handler, delay, ...args)
+      w.__held.push(() => handler(...args))
+      return 0
+    }) as typeof window.setTimeout
+  })
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.evaluate(() => (window as unknown as { __demoClient: DemoClient }).__demoClient.stopAnimation())
+  await page.locator('[data-nav="messages"]').click()
+  await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click()
+  const field = page.getByPlaceholder('Message Emma Wilson', { exact: true })
+  await field.fill('Sent message to edit.')
+  await field.press('Enter')
+  await expect(field).toHaveValue('')
+  await field.press('ArrowUp')
+  const editing = page.getByText('Editing message', { exact: true })
+  await expect(editing).toBeVisible()
+  await expect(field).toBeFocused()
+  await page.keyboard.press('ControlOrMeta+k')
+  const palette = page.getByRole('dialog')
+  await expect(palette).toBeVisible()
+  await page.evaluate(() => { (window as unknown as { __holdExit: boolean }).__holdExit = true })
+  await page.keyboard.press('Escape')
+  await expect(field).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-modal="true"]')).toHaveCount(1)
+  await expect(editing).toBeVisible()
+  await page.evaluate(() => {
+    const w = window as unknown as { __holdExit: boolean; __held: Array<() => void> }
+    w.__holdExit = false
+    for (const release of w.__held.splice(0)) release()
+  })
+  await expect(page.locator('[data-modal="true"]')).toHaveCount(0)
+  await expect(editing).toBeVisible()
+})

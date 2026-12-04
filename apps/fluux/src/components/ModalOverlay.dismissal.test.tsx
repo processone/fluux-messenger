@@ -52,8 +52,37 @@ describe('ModalOverlay dismissal', () => {
     expect(fireEvent.mouseDown(overlay.querySelector('button[aria-hidden="true"]')!)).toBe(false)
   })
 
-  it('stays modal until dismissal starts', () => {
-    const { container } = open()
+  it('keeps a repeated Escape from the opener and the window while the panel fades', () => {
+    const { opener, onClose } = open()
+    const behind = vi.fn()
+    opener.addEventListener('keydown', behind)
+    window.addEventListener('keydown', behind)
+    fireEvent.keyDown(document.querySelector('[role="dialog"]')!, { key: 'Escape' })
+    behind.mockClear()
+    fireEvent.keyDown(opener, { key: 'Escape' })
+    expect(behind).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(MODAL_EXIT_MS) })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    window.removeEventListener('keydown', behind)
+    opener.remove()
+  })
+
+  it('stays modal when the opener refuses focus', () => {
+    const { opener, container } = open()
+    opener.disabled = true
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(container.querySelector('[role="dialog"]')?.hasAttribute('inert')).toBe(false)
+    opener.remove()
+  })
+
+  it('stays modal until dismissal starts', () => {
+    const { opener, container, getByText } = open()
+    expect(container.querySelector('[role="dialog"]')?.hasAttribute('inert')).toBe(false)
+    expect(document.activeElement).toBe(getByText('inside'))
+    // Window refocus still recovers focus into an open modal.
+    getByText('inside').blur()
+    fireEvent(window, new Event('focus'))
+    expect(document.activeElement).toBe(getByText('inside'))
+    opener.remove()
   })
 })

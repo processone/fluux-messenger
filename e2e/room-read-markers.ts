@@ -327,10 +327,17 @@ for (const open of ['click', 'keyboard'] as const) {
     await expect(overlay.locator('.fluux-glass')).toHaveAttribute('inert', '')
     // A press while the overlay is still up must not take focus off the opener.
     const box = (await opener.boundingBox())!
+    await overlay.evaluate(element => element.addEventListener('mousedown', () => { element.setAttribute('data-received-press', '') }))
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(overlay, 'the fading overlay receives the press').toHaveAttribute('data-received-press', '')
     await expect(opener).toBeFocused()
+    // A second Escape is consumed: it must not reach the opener behind the panel.
+    await opener.evaluate(element => element.addEventListener('keydown', event => { if (event.key === 'Escape') element.dataset.escaped = 'true' }))
+    await page.keyboard.press('Escape')
+    await expect(opener).not.toHaveAttribute('data-escaped')
+    // The app's own Tab order applies again: from the timeline to the composer.
     await page.keyboard.press('Tab')
-    await expect(overlay.locator(':focus')).toHaveCount(0)
+    await expect(page.locator('.message-input[aria-label^="Message #"]')).toBeFocused()
     await page.evaluate(() => {
       const w = window as unknown as { __holdExit: boolean; __held: Array<() => void> }
       w.__holdExit = false

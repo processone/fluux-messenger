@@ -37,7 +37,8 @@ interface FocusTrapOptions {
  * receives the event because focus lives in the top one.
  *
  * The returned function restores the default opener early, once, and cleanup then
- * leaves focus alone. It reports whether focus now sits on the opener; a custom
+ * leaves focus alone. It reports whether focus now sits on the opener, which an opener that refuses
+ * focus does not; a custom
  * `restoreFocus` is never called early, so it reports false.
  *
  * Complements {@link useRestoreFocus}, which reclaims focus across OS window
@@ -86,9 +87,10 @@ export function useFocusTrap<T extends HTMLElement>(
     returnNowRef.current = () => {
       if (returned) return true
       if (restoreFocus || !previouslyFocused?.isConnected) return false
-      returned = true
       previouslyFocused.focus({ preventScroll: true })
-      return true
+      // A connected opener can still refuse focus (disabled, hidden, inert).
+      returned = document.activeElement === previouslyFocused
+      return returned
     }
 
     // Let the container hold focus itself when it has no focusable children, so

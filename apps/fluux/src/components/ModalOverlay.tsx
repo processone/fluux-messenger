@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useLayoutEffect,
   useRef,
   useState,
   type HTMLAttributes,
@@ -144,6 +145,22 @@ export function ModalOverlay({
   useRestoreFocus(panelRef, focusRef, !released)
 
   useCloseOnEscape(onEscape ?? close, closeOnEscape && (dismissable || !!onEscape), rootRef)
+
+  // Once focus is back on the opener, a repeated Escape would reach its handlers and
+  // the app's shortcuts behind the fading panel, including for a panel that handles
+  // Escape itself. Capture on window runs before all of those.
+  useLayoutEffect(() => {
+    if (!released) return
+    const swallow = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      const modals = document.querySelectorAll('[data-modal="true"]')
+      if (modals[modals.length - 1] !== rootRef.current) return
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    window.addEventListener('keydown', swallow, true)
+    return () => window.removeEventListener('keydown', swallow, true)
+  }, [released])
 
   return (
     <div
