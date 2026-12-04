@@ -40,6 +40,8 @@ final class Arm64BootstrapUITests: XCTestCase {
     }
 
     func testBootstrap() async throws {
+        // As in the original test, the first failure ends the test.
+        continueAfterFailure = false
         // The stage file path derives from the same FLUUX_PROOF_CONFIG variable the original injected,
         // so the xctestrun environment stays exactly as in the failed runs.
         guard let configPath = ProcessInfo.processInfo.environment["FLUUX_PROOF_CONFIG"] else { return fail("config-env-missing") }
@@ -58,10 +60,11 @@ final class Arm64BootstrapUITests: XCTestCase {
         guard let endpoint = config["endpoint"], let token = config["token"], let identifier = config["identifier"] else { return fail("config-invalid") }
         guard stage("config-loaded") else { return fail("stage-write-failed") }
 
-        guard stage("proxy-start") else { return fail("stage-write-failed") }
         // A Launch Services lookup only reads registration; nothing here launches, activates or queries the app.
+        // It runs before proxy-start, so a stall here is never blamed on the original's proxy construction.
         let resolvable = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier) != nil
         guard stage("resolution", resolvable ? 1 : 0) else { return fail("stage-write-failed") }
+        guard stage("proxy-start") else { return fail("stage-write-failed") }
         let app = XCUIApplication(bundleIdentifier: identifier)
         guard stage("proxy-done") else { return fail("stage-write-failed") }
 
@@ -108,7 +111,7 @@ final class Arm64BootstrapUITests: XCTestCase {
                 return fail("exchange-failed")
             }
             guard acknowledgement["accepted"] as? Bool == true else { return fail("finish-not-accepted") }
-            _ = stage("finish-acknowledged")
+            guard stage("finish-acknowledged") else { return fail("stage-write-failed") }
             // The original held its proxy for the whole command loop; this keeps the same lifetime.
             withExtendedLifetime(app) {}
             return

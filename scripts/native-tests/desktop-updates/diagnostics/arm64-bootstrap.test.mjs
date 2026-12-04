@@ -35,6 +35,7 @@ const XCODEBUILD={
   token:code=>`${SUITE_START}Test Case '${CASE}' started.\n/Users/runner/work/_temp/fluux-diagnostic/arm64-bootstrap-source/arm64-bootstrap-ui-tests.swift:52: error: ${CASE} : failed - bootstrap-failure=${code}\nTest Case '${CASE}' failed (0.412 seconds).\n** TEST EXECUTE FAILED **\n`,
   parallel:`Test case '${CASE}' passed on 'My Mac - ProofUITests-Runner (4810)' (2.104 seconds)\n** TEST EXECUTE SUCCEEDED **\n`,
   neverBootstrapped:`Testing failed:\n\tProofUITests-Runner (4810) encountered an error (Early unexpected exit, operation never finished bootstrapping - no restart will be attempted.)\n** TEST EXECUTE FAILED **\n`,
+  automationTimeout:`${SUITE_START}Test Case '${CASE}' started.\n/Users/runner/work/_temp/fluux-diagnostic/arm64-bootstrap-source/arm64-bootstrap-ui-tests.swift:0: error: ${CASE} : Timed out while enabling automation mode.\nTest Case '${CASE}' failed (60.112 seconds).\n** TEST EXECUTE FAILED **\n`,
 }
 // Real reading: hosted arm64 Actions runs 47050349744 and 47085909725 of the original journey both failed
 // at driver readiness with xcodebuild exit code 65.
@@ -76,62 +77,85 @@ test('The positive control names only the driver built into this probe\'s produc
 test('Stage lines keep only fixed codes, bounded details and run offsets (goal: safe timestamped stages)',()=>{
   const startedAt=1796299996714,token='5f2c'.repeat(16)
   const text=[
-    `test-entry ${startedAt+4100}`,`config-loaded ${startedAt+4105}`,`proxy-start ${startedAt+4106}`,`resolution ${startedAt+4110} 0`,
+    `test-entry ${startedAt+4100}`,`config-loaded ${startedAt+4105}`,`resolution ${startedAt+4106} 0`,`proxy-start ${startedAt+4110}`,
     `exchange-error ${startedAt+4200} -1004`,
     `${token} ${startedAt+4201}`,`test-entry ${startedAt+4300}`,`proxy-done ${startedAt+4301} 1`,`resolution ${startedAt+4302}`,
     `exchange-error ${startedAt+4303} 1000000`,`exchange-done ${startedAt+9_999_999}`,`test-entry 17962999967`,
   ].join('\n')+'\n'
   const parsed=parseStages(text,startedAt)
   assert.deepEqual(parsed.stages,[
-    {stage:'test-entry',offsetMs:4100},{stage:'config-loaded',offsetMs:4105},{stage:'proxy-start',offsetMs:4106},
-    {stage:'resolution',offsetMs:4110,detail:0},{stage:'exchange-error',offsetMs:4200,detail:-1004},
+    {stage:'test-entry',offsetMs:4100},{stage:'config-loaded',offsetMs:4105},{stage:'resolution',offsetMs:4106,detail:0},
+    {stage:'proxy-start',offsetMs:4110},{stage:'exchange-error',offsetMs:4200,detail:-1004},
   ])
   assert.equal(parsed.invalid,7)
   assert.equal(JSON.stringify(parsed).includes(token),false)
 })
 
-test('xcodebuild output yields only the case state and an allowlisted failure token (goal: distinguish runner and configuration failures)',()=>{
-  assert.deepEqual(parseTestOutput(XCODEBUILD.passed),{caseStarted:true,caseResult:'passed',token:'none'})
-  assert.deepEqual(parseTestOutput(XCODEBUILD.crashed),{caseStarted:true,caseResult:'failed',token:'none'})
-  assert.deepEqual(parseTestOutput(XCODEBUILD.token('config-invalid')),{caseStarted:true,caseResult:'failed',token:'config-invalid'})
-  assert.deepEqual(parseTestOutput(XCODEBUILD.token('not-a-known-code')),{caseStarted:true,caseResult:'failed',token:'none'})
-  assert.deepEqual(parseTestOutput(XCODEBUILD.parallel),{caseStarted:true,caseResult:'passed',token:'none'})
-  assert.deepEqual(parseTestOutput(XCODEBUILD.neverBootstrapped),{caseStarted:false,caseResult:'none',token:'none'})
+test('xcodebuild output yields only the case state, an allowlisted failure token and a fixed runner signal (goal: distinguish runner and configuration failures)',()=>{
+  const none={token:'none',runnerSignal:'none'}
+  assert.deepEqual(parseTestOutput(XCODEBUILD.passed),{caseStarted:true,caseResult:'passed',...none})
+  assert.deepEqual(parseTestOutput(XCODEBUILD.crashed),{caseStarted:true,caseResult:'failed',...none})
+  assert.deepEqual(parseTestOutput(XCODEBUILD.token('config-invalid')),{caseStarted:true,caseResult:'failed',...none,token:'config-invalid'})
+  assert.deepEqual(parseTestOutput(XCODEBUILD.token('not-a-known-code')),{caseStarted:true,caseResult:'failed',...none})
+  assert.deepEqual(parseTestOutput(XCODEBUILD.parallel),{caseStarted:true,caseResult:'passed',...none})
+  assert.deepEqual(parseTestOutput(XCODEBUILD.neverBootstrapped),{caseStarted:false,caseResult:'none',...none,runnerSignal:'never-bootstrapped'})
+  assert.deepEqual(parseTestOutput(XCODEBUILD.automationTimeout),{caseStarted:true,caseResult:'failed',...none,runnerSignal:'automation-mode-timeout'})
 })
 
 const stages=(...codes)=>codes.map((code,index)=>code==='resolution'?{stage:code,offsetMs:index,detail:0}:{stage:code,offsetMs:index})
-const unconnected={exitCode:RECORDED_ARM64_EXIT,connected:false,finishAccepted:false,caseStarted:true,caseResult:'failed',token:'none'}
+const unconnected={exitCode:RECORDED_ARM64_EXIT,connected:false,finishAccepted:false,caseStarted:true,caseResult:'failed',token:'none',runnerSignal:'none'}
+const beforeCase={...unconnected,caseStarted:false,caseResult:'none'}
+const toProxy=['test-entry','config-loaded','resolution','proxy-start','proxy-done']
 
 test('The recorded arm64 exit code 65 alone never selects a failure category (goal: no guessed exit-65 attribution)',()=>{
-  assert.equal(classifyPhase({...unconnected,caseStarted:false,caseResult:'none',stages:[]}),'runner-failure')
+  assert.equal(classifyPhase({...beforeCase,stages:[]}),'unlocated')
+  assert.equal(classifyPhase({...beforeCase,runnerSignal:'never-bootstrapped',stages:[]}),'runner-failure')
+  assert.equal(classifyPhase({...unconnected,runnerSignal:'automation-mode-timeout',stages:[]}),'runner-failure')
   assert.equal(classifyPhase({...unconnected,token:'config-env-missing',stages:[]}),'configuration-failure')
   assert.equal(classifyPhase({...unconnected,token:'config-invalid',stages:stages('test-entry')}),'configuration-failure')
-  assert.equal(classifyPhase({...unconnected,stages:stages('test-entry','config-loaded','proxy-start','resolution')}),'application-proxy-failure')
-  assert.equal(classifyPhase({...unconnected,token:'exchange-failed',stages:stages('test-entry','config-loaded','proxy-start','resolution','proxy-done','exchange-start','exchange-error')}),'exchange-failure')
-  assert.equal(classifyPhase({...unconnected,connected:true,stages:stages('test-entry','config-loaded','proxy-start','resolution','proxy-done','exchange-start','exchange-done')}),'finish-failure')
+  assert.equal(classifyPhase({...unconnected,stages:stages('test-entry','config-loaded','resolution')}),'unlocated')
+  assert.equal(classifyPhase({...unconnected,stages:stages('test-entry','config-loaded','resolution','proxy-start')}),'application-proxy-failure')
+  assert.equal(classifyPhase({...unconnected,token:'exchange-failed',stages:stages(...toProxy,'exchange-start','exchange-error')}),'exchange-failure')
+  // The bridge accepted the request, but its answer never reached the test.
+  assert.equal(classifyPhase({...unconnected,connected:true,stages:stages(...toProxy,'exchange-start')}),'exchange-failure')
+  assert.equal(classifyPhase({...unconnected,connected:true,stages:stages(...toProxy,'exchange-start','exchange-done')}),'finish-failure')
+  // Finish was accepted but its marker could not be written: the test's own token says so.
+  assert.equal(classifyPhase({...unconnected,connected:true,finishAccepted:true,token:'stage-write-failed',stages:stages(...toProxy,'exchange-start','exchange-done')}),'unlocated')
   assert.equal(classifyPhase({...unconnected,stages:[]}),'unlocated')
   assert.equal(classifyPhase({...unconnected,launchFailed:true,stages:[]}),'launch-failed')
 })
 
 test('Contradictory signals are reported as inconsistent rather than attributed (goal: real safe signals only)',()=>{
-  const all=stages('test-entry','config-loaded','proxy-start','resolution','proxy-done','exchange-start','exchange-done','finish-acknowledged')
+  const all=stages(...toProxy,'exchange-start','exchange-done','finish-acknowledged')
   assert.equal(classifyPhase({exitCode:0,connected:true,finishAccepted:true,caseStarted:true,caseResult:'passed',token:'none',stages:all}),'passed')
   assert.equal(classifyPhase({exitCode:0,connected:false,finishAccepted:false,caseStarted:true,caseResult:'passed',token:'none',stages:all}),'inconsistent')
   assert.equal(classifyPhase({...unconnected,connected:true,stages:stages('test-entry','config-loaded')}),'inconsistent')
-  assert.equal(classifyPhase({...unconnected,token:'config-invalid',stages:stages('test-entry','config-loaded','proxy-start')}),'inconsistent')
-  assert.equal(classifyPhase({...unconnected,caseStarted:false,caseResult:'none',token:'exchange-failed',stages:[]}),'inconsistent')
+  assert.equal(classifyPhase({...unconnected,token:'config-invalid',stages:stages('test-entry','config-loaded','resolution')}),'inconsistent')
+  assert.equal(classifyPhase({...beforeCase,token:'exchange-failed',stages:[]}),'inconsistent')
+  assert.equal(classifyPhase({...unconnected,runnerSignal:'never-bootstrapped',stages:[]}),'inconsistent')
   assert.equal(classifyPhase({...unconnected,stagesRead:false,stages:[]}),'unlocated')
 })
 
-test('The interpretation compares both original-identifier phases with the owned control (goal: positive control comparison)',()=>{
-  const phases=(first,control,after)=>[{phase:'original-first',category:first},{phase:'control',category:control},{phase:'original-after-control',category:after}]
+test('The interpretation compares both original-identifier phases with the owned control only when that comparison is valid (goal: positive control comparison)',()=>{
+  // resolvable as each phase reports it: the production identifier unresolved, the owned driver resolved.
+  const phases=(first,control,after,resolvable=[false,true,false])=>[
+    {phase:'original-first',category:first,resolvable:resolvable[0]},{phase:'control',category:control,resolvable:resolvable[1]},
+    {phase:'original-after-control',category:after,resolvable:resolvable[2]},
+  ]
   assert.equal(interpret(phases('passed','passed','passed')),'not-reproduced')
   assert.equal(interpret(phases('application-proxy-failure','passed','application-proxy-failure')),'original-specific')
   assert.equal(interpret(phases('application-proxy-failure','passed','passed')),'order-dependent')
-  assert.equal(interpret(phases('runner-failure','runner-failure','runner-failure')),'control-failed')
+  assert.equal(interpret(phases('runner-failure','passed','passed',[null,true,false])),'order-dependent')
+  assert.equal(interpret(phases('runner-failure','runner-failure','runner-failure',[null,null,null])),'control-failed')
   assert.equal(interpret(phases('application-proxy-failure','passed','exchange-failure')),'inconclusive')
   assert.equal(interpret(phases('inconsistent','passed','inconsistent')),'inconclusive')
-  assert.equal(interpret(phases('passed','passed','runner-failure')),'inconclusive')
+  assert.equal(interpret(phases('passed','passed','runner-failure',[false,true,null])),'inconclusive')
+  assert.equal(interpret(phases('application-proxy-failure','inconsistent','application-proxy-failure',[false,null,false])),'inconclusive')
+  assert.equal(interpret(phases('application-proxy-failure','launch-failed','application-proxy-failure',[false,null,false])),'inconclusive')
+  assert.equal(interpret(phases('runner-failure','passed','runner-failure',[null,true,null])),'inconclusive')
+  assert.equal(interpret(phases('passed','passed','passed',[true,true,true])),'inconclusive')
+  assert.equal(interpret(phases('application-proxy-failure','passed','application-proxy-failure',[false,false,false])),'inconclusive')
+  assert.equal(interpret(phases('application-proxy-failure','passed','application-proxy-failure').slice(0,1)),'inconclusive')
 })
 
 test('Records refuse anything outside the fixed event, field and value lists (goal: no raw logs, paths or token)',()=>{
@@ -144,16 +168,21 @@ test('Records refuse anything outside the fixed event, field and value lists (go
   assert.throws(()=>safeRecord('arm64-bootstrap-point',{offsetMs:1.5}),/Unsafe/)
 })
 
-test('The process sweep selects only programs inside the private derived-data folder (contract: cleanup of owned work)',()=>{
-  const derived='/Users/runner/work/_temp/fluux-diagnostic/arm64-bootstrap-derived'
-  const listing=[
+test('The process sweep selects only programs inside the private derived-data folder, from a listing that shows this process (contract: cleanup of owned work)',()=>{
+  const derived='/Users/runner/work/_temp/fluux-diagnostic/arm64-bootstrap-derived',self=2207
+  const rows=[
     '    1 /sbin/launchd',
     '  612 /usr/libexec/testmanagerd',
+    ' 2207 /Users/runner/hostedtoolcache/node/22.21.1/arm64/bin/node',
     ` 4810 ${derived}/Build/Products/Debug/ProofUITests-Runner.app/Contents/MacOS/ProofUITests-Runner`,
     ` 4811 ${derived}-copy/Build/Products/Debug/ProofDriver.app/Contents/MacOS/ProofDriver`,
     ' 4812 /Applications/Xcode_16.4.app/Contents/Developer/usr/bin/xcodebuild',
-  ].join('\n')
-  assert.deepEqual(ownedPids(listing,derived),[4810])
+  ]
+  assert.deepEqual(ownedPids(rows.join('\n'),derived,self),[4810])
+  // An empty, cut or name-only listing proves nothing about what is still running.
+  assert.throws(()=>ownedPids('',derived,self),/Unverified process listing/)
+  assert.throws(()=>ownedPids(rows.filter(row=>!row.startsWith(' 2207')).join('\n'),derived,self),/Unverified process listing/)
+  assert.throws(()=>ownedPids(' 2207 node\n 4810 ProofUITests-Runner\n',derived,self),/Unverified process listing/)
 })
 
 test('Child processes get the original private environment without credential-like variables (goal: no secret values)',()=>{
@@ -163,9 +192,11 @@ test('Child processes get the original private environment without credential-li
 
 // Stand-ins for xcodegen, plutil, ps and xcodebuild. The xcodebuild stand-in plays the Swift test against
 // the real driver bridge from the reviewed source, so the probe's own wiring, races and cleanup run for real.
-async function standInRun(runner) {
-  const calls=[],tokens=[]
+// failures picks a phase's plist conversion or a process sweep to fail, by its order among those calls.
+async function standInRun(runner,{records,failures={}}) {
+  const calls=[],tokens=[],count={xml1:0,ps:0}
   const ok=(stdout='')=>({exitCode:0,signal:null,timedOut:false,stdout,stderr:''})
+  const listing=`    1 /sbin/launchd\n  612 /usr/libexec/testmanagerd\n ${process.pid} ${process.execPath}\n`
   const run=async(program,args,options)=>{
     calls.push({program,args:[...args],timeoutMs:options.timeoutMs,env:options.env})
     if(program==='xcodegen'){await mkdir(join(options.cwd,'DesktopUpdateProof.xcodeproj'));return ok()}
@@ -178,10 +209,10 @@ async function standInRun(runner) {
     }
     if(program==='/usr/bin/plutil') {
       if(args[0]==='-convert'&&args[1]==='json')return ok(await readFile(args[4],'utf8'))
-      if(args[0]==='-convert'&&args[1]==='xml1')return ok()
+      if(args[0]==='-convert'&&args[1]==='xml1')return failures.xml1?.[count.xml1++]??ok()
       if(args[0]==='-extract')return ok(JSON.parse(await readFile(args[5],'utf8'))[args[1]]+'\n')
     }
-    if(program==='/bin/ps')return ok('    1 /sbin/launchd\n  612 /usr/libexec/testmanagerd\n')
+    if(program==='/bin/ps')return failures.ps?.[count.ps++]??ok(listing)
     if(program==='xcodebuild'&&args[0]==='test-without-building') {
       options.onStart?.({pid:4810})
       const description=JSON.parse(await readFile(args[args.indexOf('-xctestrun')+1],'utf8'))
@@ -189,7 +220,7 @@ async function standInRun(runner) {
       const config=JSON.parse(await readFile(configPath,'utf8'))
       tokens.push(config.token)
       const stage=(code,detail)=>appendFile(`${configPath}.stages`,`${code} ${Date.now()}${detail===undefined?'':` ${detail}`}\n`)
-      return runner({config,stage,results:XCODEBUILD})
+      return runner({config,stage,results:XCODEBUILD,records})
     }
     throw new Error(`Unexpected stand-in program ${program}`)
   }
@@ -199,7 +230,7 @@ async function standInRun(runner) {
 // The Swift bootstrap's step order; a production identifier stops inside proxy construction as a crash would.
 async function bootstrapRunner({config,stage,results}) {
   const production=config.identifier!==CONTROL_IDENTIFIER
-  await stage('test-entry');await stage('config-loaded');await stage('proxy-start');await stage('resolution',production?0:1)
+  await stage('test-entry');await stage('config-loaded');await stage('resolution',production?0:1);await stage('proxy-start')
   if(production)return {exitCode:RECORDED_ARM64_EXIT,signal:null,timedOut:false,stdout:results.crashed,stderr:''}
   await stage('proxy-done');await stage('exchange-start')
   const headers={authorization:`Bearer ${config.token}`}
@@ -211,7 +242,7 @@ async function bootstrapRunner({config,stage,results}) {
   return {exitCode:0,signal:null,timedOut:false,stdout:results.passed,stderr:''}
 }
 
-async function hostedProbe(t,runner) {
+async function hostedProbe(t,runner,failures) {
   const root=await mkdtemp(join(tmpdir(),'arm64-bootstrap-'))
   t.after(()=>rm(root,{recursive:true,force:true}))
   const saved={platform:Object.getOwnPropertyDescriptor(process,'platform'),arch:Object.getOwnPropertyDescriptor(process,'arch'),env:{...process.env}}
@@ -223,7 +254,7 @@ async function hostedProbe(t,runner) {
     for(const name of Object.keys(process.env))if(!Object.hasOwn(saved.env,name))delete process.env[name]
     Object.assign(process.env,saved.env)
   })
-  const host=await standInRun(runner),records=[]
+  const records=[],host=await standInRun(runner,{records,failures})
   // The reviewed source holding the original driver bridge and ProofDriver app is this repository.
   const sourceRoot=fileURLToPath(new URL('../../../../',import.meta.url))
   const summary=await runArm64Bootstrap({root,evidence:join(root,'unused-evidence'),sourceRoot,record:event=>{records.push(event)},run:host.run})
@@ -240,6 +271,7 @@ test('A full stand-in run locates the original-identifier failure against a pass
   ])
   assert.equal(summary.interpretation,'original-specific')
   assert.equal(summary.cleanup,'complete')
+  assert.ok(summary.phases.every(phase=>phase.setup==='ok'&&phase.processesCleared&&phase.ownedProcesses===0))
   assert.deepEqual(await readdir(root),[])
   const published=JSON.stringify({summary,records})
   assert.equal(tokens.length,3)
@@ -253,13 +285,48 @@ test('A full stand-in run locates the original-identifier failure against a pass
   ])
 })
 
-test('A runner that ends with finish still pending is a finish failure, not a pass (goal: first authenticated connection is not success)',{timeout:20_000},async t=>{
-  const {summary}=await hostedProbe(t,async({config,stage,results})=>{
-    await stage('test-entry');await stage('config-loaded');await stage('proxy-start');await stage('resolution',1);await stage('proxy-done');await stage('exchange-start')
+test('A runner that ends with finish still pending is a finish failure, recorded as far as it got before it ended (goal: first authenticated connection is not success)',{timeout:20_000},async t=>{
+  const seenBeforeExit=[]
+  const {summary}=await hostedProbe(t,async({config,stage,records})=>{
+    await stage('test-entry');await stage('config-loaded');await stage('resolution',1);await stage('proxy-start');await stage('proxy-done');await stage('exchange-start')
     await fetch(`${config.endpoint}/driver/next`,{headers:{authorization:`Bearer ${config.token}`}})
     await stage('exchange-done')
+    // What the journal already holds while this runner is still alive, as a parent deadline would find it.
+    const points=records.filter(record=>record.event==='arm64-bootstrap-point')
+    seenBeforeExit.push(points.slice(points.findLastIndex(record=>record.point==='begin')).map(record=>record.point))
     return {exitCode:null,signal:'SIGKILL',timedOut:true,stdout:`${SUITE_START}Test Case '${CASE}' started.\n`,stderr:''}
   })
   assert.deepEqual(summary.phases.map(phase=>[phase.category,phase.connected,phase.finishAccepted,phase.timedOut,phase.signal]),Array(3).fill(['finish-failure',true,false,true,'SIGKILL']))
   assert.equal(summary.interpretation,'control-failed')
+  assert.deepEqual(seenBeforeExit,Array(3).fill(['begin','spawned','connected']))
+})
+
+test('A phase whose setup fails keeps its fixed outcome and exit code, and the run still returns its summary (goal: safe counts and stages only)',async t=>{
+  const {summary,records}=await hostedProbe(t,bootstrapRunner,{xml1:[
+    {exitCode:null,signal:'SIGKILL',timedOut:true,stdout:'',stderr:'private plist text'},
+    {exitCode:1,signal:null,timedOut:false,stdout:'',stderr:'private plist text'},
+  ]})
+  assert.deepEqual(summary.phases.map(phase=>[phase.phase,phase.category,phase.setup,phase.setupExitCode]),[
+    ['original-first','launch-failed','timed-out',null],
+    ['control','launch-failed','failed',1],
+    ['original-after-control','application-proxy-failure','ok',null],
+  ])
+  assert.equal(summary.interpretation,'inconclusive')
+  assert.equal(summary.cleanup,'complete')
+  assert.equal(JSON.stringify({summary,records}).includes('private plist text'),false)
+})
+
+test('A process sweep that cannot be verified stops the comparison and keeps cleanup failed after a later sweep succeeds (goal: every operation has cleanup)',async t=>{
+  const timedOut={exitCode:null,signal:'SIGKILL',timedOut:true,stdout:'',stderr:''}
+  const {root,summary,records,calls}=await hostedProbe(t,bootstrapRunner,{ps:[timedOut]})
+  assert.deepEqual(summary.phases.map(phase=>[phase.phase,phase.category,phase.processesCleared,phase.ownedProcesses]),[
+    ['original-first','application-proxy-failure',false,null],
+  ])
+  assert.equal(calls.filter(call=>call.args[0]==='test-without-building').length,1)
+  assert.equal(calls.at(-1).program,'/bin/ps')
+  assert.equal(summary.ownedProcesses,0)
+  assert.equal(summary.interpretation,'inconclusive')
+  assert.equal(summary.cleanup,'failed')
+  assert.deepEqual(records.at(-1),{event:'arm64-bootstrap-result',interpretation:'inconclusive',cleanup:'failed',ownedProcesses:0})
+  assert.deepEqual(await readdir(root),[])
 })

@@ -26,9 +26,18 @@ export const PHASES=Object.freeze([
 // Milliseconds. The parent's supervisor owns the overall deadline; these bound each child alone.
 export const TIMEOUTS=Object.freeze({generate:60_000,build:300_000,plist:20_000,phase:120_000,processes:10_000})
 
-export const STAGES=Object.freeze(['test-entry','config-loaded','proxy-start','resolution','proxy-done','exchange-start','exchange-done','exchange-error','finish-acknowledged'])
+export const STAGES=Object.freeze(['test-entry','config-loaded','resolution','proxy-start','proxy-done','exchange-start','exchange-done','exchange-error','finish-acknowledged'])
 export const TOKENS=Object.freeze(['config-env-missing','stage-file-unavailable','stage-write-failed','config-unreadable','config-invalid','exchange-failed','command-invalid','finish-not-accepted','deadline-expired'])
 const CONFIGURATION_TOKENS=['config-env-missing','stage-file-unavailable','config-unreadable','config-invalid']
+// XCTest's and xcodebuild's own messages for a runner or UI-testing session that failed to start. They are
+// matched as fixed text and only their code is kept. beforeCase: the message means no test case ever started.
+const RUNNER_SIGNALS=Object.freeze([
+  {code:'never-bootstrapped',pattern:/operation never finished bootstrapping/i,beforeCase:true},
+  {code:'exited-before-start',pattern:/test runner exited before starting test execution/i,beforeCase:true},
+  {code:'hung-before-connection',pattern:/test runner hung before establishing connection/i,beforeCase:true},
+  {code:'automation-mode-timeout',pattern:/timed out while enabling automation mode/i,beforeCase:false},
+  {code:'ui-testing-initialization',pattern:/failed to initialize for UI testing/i,beforeCase:false},
+])
 export const CATEGORIES=Object.freeze(['passed','launch-failed','runner-failure','configuration-failure','application-proxy-failure','exchange-failure','finish-failure','unlocated','inconsistent'])
 export const INTERPRETATIONS=Object.freeze(['prepare-failed','not-reproduced','original-specific','order-dependent','control-failed','inconclusive'])
 const STEPS=['copy','generate','build','xctestrun','control-identity']
@@ -39,7 +48,7 @@ const CASE_RESULTS=['none','passed','failed']
 
 export const LIMITATIONS=Object.freeze([
   'Bootstrap only: no Fluux build, installation, launch or update, so it proves no updater behavior.',
-  'Unlike the failed runs, no Fluux candidate was built on this runner, so the production identifier is unregistered here.',
+  'Unlike the failed runs, no Fluux candidate is built on this runner; a comparison is drawn only when both original phases report the production identifier unresolved and the control reports the owned driver resolved.',
   'One run of each phase cannot exclude an intermittent failure; an order-dependent reading is a lead, not a cause.',
 ])
 
@@ -110,13 +119,14 @@ export function parseTestOutput(text) {
     if(state!=='started')caseResult=state
   }
   for(const [,code] of text.matchAll(TOKEN_TEXT))if(TOKENS.includes(code)){token=code;break}
-  return {caseStarted,caseResult,token}
+  const runnerSignal=RUNNER_SIGNALS.find(signal=>signal.pattern.test(text))?.code??'none'
+  return {caseStarted,caseResult,token,runnerSignal}
 }
 
 // Locates the failing step from the stage file first, the bridge's authenticated connection second
-// and the xcodebuild case lines and tokens last. The exit code is kept by the caller but never
-// chooses a category: 65 only says that the test failed.
-export function classifyPhase({launchFailed=false,exitCode,connected,finishAccepted,caseStarted,caseResult,token,stages,stagesRead=true}) {
+// and the xcodebuild case lines, tokens and runner messages last. The exit code is kept by the caller
+// but never chooses a category: 65 only says that the test failed.
+export function classifyPhase({launchFailed=false,exitCode,connected,finishAccepted,caseStarted,caseResult,token,runnerSignal='none',stages,stagesRead=true}) {
   if(launchFailed)return 'launch-failed'
   if(!stagesRead)return 'unlocated'
   const reached=new Set(stages.map(item=>item.stage))
@@ -126,29 +136,37 @@ export function classifyPhase({launchFailed=false,exitCode,connected,finishAccep
   if(connected) {
     // proxy-done is written before the first request, so a connection without it means the stages are unreliable.
     if(!reached.has('proxy-done'))return 'inconsistent'
+    // The bridge saw the request; only exchange-done shows that its answer reached the test.
+    if(!reached.has('exchange-done'))return 'exchange-failure'
     return finishAccepted&&exitCode===0&&caseResult==='passed'&&reached.has('finish-acknowledged')?'passed':'finish-failure'
   }
   // The test cannot pass or receive a command without the host seeing its authenticated request.
   if(exitCode===0||caseResult==='passed'||reached.has('exchange-done')||reached.has('finish-acknowledged'))return 'inconsistent'
   if(reached.has('proxy-done'))return 'exchange-failure'
   if(reached.has('proxy-start'))return 'application-proxy-failure'
-  // Only a stage write separates config-loaded from proxy-start.
+  // Between config-loaded and proxy-start only this probe's own lookup and stage writes run, none of the original bootstrap.
   if(reached.has('config-loaded'))return 'unlocated'
   if(reached.has('test-entry')||configurationToken)return 'configuration-failure'
-  if(caseStarted)return 'unlocated'
-  return token==='none'?'runner-failure':'inconsistent'
+  if(token!=='none')return 'inconsistent'
+  // With no stage written, only XCTest's own runner message shows that the runner failed.
+  if(runnerSignal==='none')return 'unlocated'
+  return caseStarted&&RUNNER_SIGNALS.find(signal=>signal.code===runnerSignal)?.beforeCase?'inconsistent':'runner-failure'
 }
 
 const LOCATED_FAILURES=['runner-failure','configuration-failure','application-proxy-failure','exchange-failure','finish-failure']
 
 export function interpret(phases) {
-  const category=Object.fromEntries(phases.map(item=>[item.phase,item.category]))
-  const first=category['original-first'],control=category.control,after=category['original-after-control']
+  const byPhase=Object.fromEntries(phases.map(item=>[item.phase,item]))
+  const first=byPhase['original-first'],control=byPhase.control,after=byPhase['original-after-control']
   if(!first||!control||!after)return 'inconclusive'
-  if(control!=='passed')return 'control-failed'
-  if(first==='passed'&&after==='passed')return 'not-reproduced'
-  if(LOCATED_FAILURES.includes(first)&&after==='passed')return 'order-dependent'
-  if(LOCATED_FAILURES.includes(first)&&first===after)return 'original-specific'
+  if([first,control,after].some(item=>item.category==='inconsistent'))return 'inconclusive'
+  if(control.category!=='passed')return control.category==='launch-failed'?'inconclusive':'control-failed'
+  // A comparison holds only when the owned driver resolved and the production identifier did not.
+  // The first original may have failed before its lookup; one that resolved breaks the comparison.
+  if(control.resolvable!==true||first.resolvable===true||after.resolvable!==false)return 'inconclusive'
+  if(first.category==='passed'&&after.category==='passed')return 'not-reproduced'
+  if(LOCATED_FAILURES.includes(first.category)&&after.category==='passed')return 'order-dependent'
+  if(LOCATED_FAILURES.includes(first.category)&&first.category===after.category)return 'original-specific'
   return 'inconclusive'
 }
 
@@ -156,7 +174,7 @@ const RECORDS={
   'arm64-bootstrap-step':{step:STEPS,outcome:STEP_OUTCOMES,offsetMs:'integer',exitCode:'integer'},
   'arm64-bootstrap-point':{phase:PHASES.map(item=>item.phase),point:POINTS,offsetMs:'integer',exitCode:'integer',signal:SIGNALS,timedOut:'boolean'},
   'arm64-bootstrap-stage':{phase:PHASES.map(item=>item.phase),stage:STAGES,offsetMs:'integer',detail:'integer'},
-  'arm64-bootstrap-phase':{phase:PHASES.map(item=>item.phase),category:CATEGORIES,exitCode:'integer',signal:SIGNALS,timedOut:'boolean',connected:'boolean',finishAccepted:'boolean',caseStarted:'boolean',caseResult:CASE_RESULTS,token:[...TOKENS,'none'],resolvable:'boolean',stagesRead:'boolean',stageCount:'integer',invalidStageLines:'integer',ownedProcesses:'integer'},
+  'arm64-bootstrap-phase':{phase:PHASES.map(item=>item.phase),category:CATEGORIES,setup:['ok','failed','timed-out'],setupExitCode:'integer',exitCode:'integer',signal:SIGNALS,timedOut:'boolean',connected:'boolean',finishAccepted:'boolean',caseStarted:'boolean',caseResult:CASE_RESULTS,token:[...TOKENS,'none'],runnerSignal:[...RUNNER_SIGNALS.map(signal=>signal.code),'none'],resolvable:'boolean',stagesRead:'boolean',stageCount:'integer',invalidStageLines:'integer',processesCleared:'boolean',ownedProcesses:'integer'},
   'arm64-bootstrap-result':{interpretation:INTERPRETATIONS,cleanup:['complete','failed'],ownedProcesses:'integer'},
 }
 
@@ -174,12 +192,16 @@ export function safeRecord(event,fields={}) {
   return value
 }
 
-// ps -axo pid=,comm= prints full executable paths on macOS; only children of our private folder match.
-export function ownedPids(listing,folder) {
-  return listing.split('\n').flatMap(row=>{
+// ps -axo pid=,comm= prints full executable paths on macOS; only programs inside our private folder match.
+// A listing counts only when it shows this very process by an absolute path, so an empty, cut or
+// differently formatted reading throws instead of passing for "nothing left running".
+export function ownedPids(listing,folder,self=process.pid) {
+  const rows=listing.split('\n').flatMap(row=>{
     const match=/^\s*(\d+)\s+(.+)$/.exec(row)
-    return match&&match[2].startsWith(folder+sep)?[Number(match[1])]:[]
+    return match?[{pid:Number(match[1]),path:match[2]}]:[]
   })
+  if(!rows.some(row=>row.pid===self&&row.path.startsWith('/')))throw new Error('Unverified process listing')
+  return rows.filter(row=>row.path.startsWith(folder+sep)).map(row=>row.pid)
 }
 
 const exitCodeOf=result=>Number.isSafeInteger(result?.exitCode)?result.exitCode:null
@@ -188,6 +210,8 @@ const signalOf=result=>typeof result?.signal==='string'?(SIGNALS.includes(result
 class StepFailure extends Error {
   constructor(outcome,exitCode) {super('arm64 bootstrap preparation failed');this.outcome=outcome;this.exitCode=exitCode}
 }
+// Only the fixed outcome and exit code of a failed operation are kept, never its message.
+const failureOf=error=>error instanceof StepFailure?{outcome:error.outcome,exitCode:error.exitCode}:{outcome:'failed',exitCode:null}
 
 async function readBounded(path) {
   // O_NOFOLLOW: the runner may write this file, so a replaced link must not redirect the read.
@@ -264,66 +288,70 @@ export async function runArm64Bootstrap(ctx) {
     const configuration=join(root,`arm64-bootstrap-${phase}-config.json`),stageFile=`${configuration}.stages`
     const resultBundle=join(root,`arm64-bootstrap-${phase}.xcresult`),xctestrun=join(products,`arm64-bootstrap-${phase}.xctestrun`)
     const observation={launchFailed:false,exitCode:null,signal:null,timedOut:false,connected:false,finishAccepted:false}
-    const times={}
-    let output={caseStarted:false,caseResult:'none',token:'none'}
+    const setup={outcome:'ok',exitCode:null},times={},observed=[]
+    let recordFailure
+    // Milestones are recorded as they happen, so a phase cut short by the parent's deadline still shows how far it got.
+    const observe=(name,fields={})=>{
+      times[name]=offset()
+      observed.push(point(name,{offsetMs:times[name],...fields}).catch(error=>{recordFailure??=error}))
+    }
+    let output={caseStarted:false,caseResult:'none',token:'none',runnerSignal:'none'}
     // A fresh token and bridge per phase, so a late request from an earlier runner cannot satisfy this one.
     const token=randomBytes(32).toString('hex')
-    const bridge=await createDriverBridge(token,{commandTimeout:30_000})
-    let running,finished
+    let bridge,running,finished
     try {
       await point('begin',{offsetMs:offset()})
-      let ready=true
       try {
+        bridge=await createDriverBridge(token,{commandTimeout:30_000})
         await writeFile(configuration,JSON.stringify({endpoint:bridge.endpoint,token,identifier}),{flag:'wx',mode:0o600});created.push(configuration)
         await writeFile(stageFile,'',{flag:'wx',mode:0o600});created.push(stageFile)
         await writeFile(xctestrun,JSON.stringify(injectConfiguration(baseRun,configuration)),{flag:'wx',mode:0o600})
         await invoke('/usr/bin/plutil',['-convert','xml1',xctestrun],{timeoutMs:TIMEOUTS.plist})
-      } catch {ready=false}
-      if(!ready)observation.launchFailed=true
+      } catch(error) {Object.assign(setup,failureOf(error))}
+      if(setup.outcome!=='ok')observation.launchFailed=true
       else {
         // Registered before the race below, so a connection is never lost to an exit in the same turn.
-        bridge.connected().then(()=>{observation.connected=true;times.connected??=offset()})
+        bridge.connected().then(()=>{observation.connected=true;observe('connected')})
         created.push(resultBundle)
-        running=run('xcodebuild',['test-without-building','-xctestrun',xctestrun,'-destination','platform=macOS','-resultBundlePath',resultBundle],{cwd:root,env:environment,timeoutMs:TIMEOUTS.phase,capture:true,onStart:()=>{times.spawned=offset()}})
+        running=run('xcodebuild',['test-without-building','-xctestrun',xctestrun,'-destination','platform=macOS','-resultBundlePath',resultBundle],{cwd:root,env:environment,timeoutMs:TIMEOUTS.phase,capture:true,onStart:()=>observe('spawned')})
         const settled=running.then(result=>({result}),error=>({error}))
         if(await Promise.race([bridge.connected().then(()=>'connected'),settled.then(()=>'exited')])==='connected') {
-          finished=bridge.issue({op:'finish'}).then(()=>{observation.finishAccepted=true;times.finishAccepted=offset()},()=>{})
+          finished=bridge.issue({op:'finish'}).then(()=>{observation.finishAccepted=true;observe('finish-accepted')},()=>{})
           await Promise.race([finished,settled])
         }
         const outcome=await settled
-        times.exited=offset()
-        if(outcome.error)observation.launchFailed=true
+        if(outcome.error){observation.launchFailed=true;observe('exited')}
         else {
           Object.assign(observation,{exitCode:exitCodeOf(outcome.result),signal:signalOf(outcome.result),timedOut:outcome.result.timedOut===true})
+          observe('exited',{exitCode:observation.exitCode,signal:observation.signal,timedOut:observation.timedOut})
           output=parseTestOutput(`${outcome.result.stdout??''}\n${outcome.result.stderr??''}`)
         }
       }
     } finally {
       // The child is bounded by its own timeout; waiting for it keeps it from outliving the phase.
       if(running)await running.catch(()=>{})
-      await bridge.close()
+      await bridge?.close()
       await finished
     }
+    await Promise.all(observed)
+    if(recordFailure)throw recordFailure
     let stages=[],invalid=0,stagesRead=false
     if(!observation.launchFailed)try {({stages,invalid}=parseStages(await readBounded(stageFile),startedAt));stagesRead=true}catch{}
-    let lingering=null
-    try {lingering=await clearOwnedProcesses()}catch{}
+    let lingering=null,processesCleared=false
+    try {lingering=await clearOwnedProcesses();processesCleared=true}catch{}
     const resolution=stages.find(item=>item.stage==='resolution')
     const result={
-      phase,kind,category:classifyPhase({...observation,...output,stages,stagesRead}),
+      phase,kind,category:classifyPhase({...observation,...output,stages,stagesRead}),setup:setup.outcome,setupExitCode:setup.exitCode,
       ...observation,...output,resolvable:resolution?resolution.detail===1:null,
-      stagesRead,stages,invalidStageLines:invalid,ownedProcesses:lingering,
-      offsetsMs:{spawned:times.spawned??null,connected:times.connected??null,finishAccepted:times.finishAccepted??null,exited:times.exited??null},
+      stagesRead,stages,invalidStageLines:invalid,processesCleared,ownedProcesses:lingering,
+      offsetsMs:{spawned:times.spawned??null,connected:times.connected??null,finishAccepted:times['finish-accepted']??null,exited:times.exited??null},
     }
-    if(times.spawned!==undefined)await point('spawned',{offsetMs:times.spawned})
-    if(times.connected!==undefined)await point('connected',{offsetMs:times.connected})
-    if(times.finishAccepted!==undefined)await point('finish-accepted',{offsetMs:times.finishAccepted})
-    if(times.exited!==undefined)await point('exited',{offsetMs:times.exited,exitCode:result.exitCode,signal:result.signal,timedOut:result.timedOut})
     for(const item of stages)await emit('arm64-bootstrap-stage',{phase,...item})
     await emit('arm64-bootstrap-phase',{
-      phase,category:result.category,exitCode:result.exitCode,signal:result.signal,timedOut:result.timedOut,connected:result.connected,
-      finishAccepted:result.finishAccepted,caseStarted:result.caseStarted,caseResult:result.caseResult,token:result.token,
-      resolvable:result.resolvable,stagesRead,stageCount:stages.length,invalidStageLines:invalid,ownedProcesses:lingering,
+      phase,category:result.category,setup:result.setup,setupExitCode:result.setupExitCode,exitCode:result.exitCode,signal:result.signal,
+      timedOut:result.timedOut,connected:result.connected,finishAccepted:result.finishAccepted,caseStarted:result.caseStarted,
+      caseResult:result.caseResult,token:result.token,runnerSignal:result.runnerSignal,resolvable:result.resolvable,stagesRead,
+      stageCount:stages.length,invalidStageLines:invalid,processesCleared,ownedProcesses:lingering,
     })
     return result
   }
@@ -334,7 +362,7 @@ export async function runArm64Bootstrap(ctx) {
       await emit('arm64-bootstrap-step',{step,outcome:'begin',offsetMs:offset()})
       try {await operation()}
       catch(error) {
-        const outcome=error instanceof StepFailure?error.outcome:'failed',exitCode=error instanceof StepFailure?error.exitCode:null
+        const {outcome,exitCode}=failureOf(error)
         summary.prepare={outcome,step,exitCode}
         await emit('arm64-bootstrap-step',{step,outcome,offsetMs:offset(),exitCode})
         prepared=false
@@ -343,11 +371,17 @@ export async function runArm64Bootstrap(ctx) {
       await emit('arm64-bootstrap-step',{step,outcome:'ok',offsetMs:offset()})
     }
     if(prepared) {
-      for(const phase of PHASES)summary.phases.push(await runPhase(phase))
+      for(const phase of PHASES) {
+        const result=await runPhase(phase)
+        summary.phases.push(result)
+        // A runner that may still be alive could disturb the next phase, so the comparison stops here.
+        if(!result.processesCleared)break
+      }
       summary.interpretation=interpret(summary.phases)
     }
   } finally {
-    let clean=true
+    // A phase whose runner was never confirmed gone keeps cleanup failed, whatever the last sweep finds.
+    let clean=summary.phases.every(phase=>phase.processesCleared)
     try {summary.ownedProcesses=await clearOwnedProcesses()}catch{clean=false}
     for(const path of created.reverse())try{await rm(path,{recursive:true,force:true})}catch{clean=false}
     summary.cleanup=clean?'complete':'failed'
