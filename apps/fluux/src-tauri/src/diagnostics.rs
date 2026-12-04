@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::hash::BuildHasher;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::IpAddr;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 use time::{Duration, OffsetDateTime};
@@ -338,18 +339,38 @@ static ROUTE: LazyLock<Regex> =
 static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
     regex(r#"([^\s"&'/:<>@(),;=?#\[\]]+?)(?:@|%40)([\p{L}\p{N}_\-]+(?:\.[\p{L}\p{N}_\-]+)*)"#)
 });
-static URL_HOST: LazyLock<Regex> = LazyLock::new(|| {
-    regex(r#"(?i)\b((?:wss?|https?|tcp|tls|xmpps?)://)(\[[0-9a-f:.]+\]|[^\s/:"'<>()\[\]?#,\\]+)"#)
+/// The rest of a raw server value: a bracketed IPv6 host and its port, or
+/// everything up to the punctuation that ends it.
+macro_rules! authority {
+    () => {
+        r#"(\[[0-9A-Fa-f:.]+\](?::\d+)?|[^\s"'()\[\]<>{},;=\\/?#]+)"#
+    };
+}
+/// Values holding what a person or a record named as the server, port included
+/// when there is one: URLs, and the proxy's and the app's server-input lines.
+static SERVER_INPUT: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+    [
+        regex(concat!(
+            r"(?i)\b(?:wss?|https?|tcp|tls|xmpps?)://",
+            authority!()
+        )),
+        regex(concat!(
+            r#"(?:(?i:\b(?:server|server_input|peer)=(?:Some\()?"?)|\bServer: |start\(\) \()"#,
+            r"(?:[A-Za-z]+://)?",
+            authority!()
+        )),
+    ]
 });
-/// Places where the app's and the proxy's log lines print a server name or address.
-static SERVER_FIELD: LazyLock<Regex> = LazyLock::new(|| {
-    regex(
-        r#"((?i:\b(?:domain|host|server|server_input|srv|peer|tls_name)=(?:Some\()?"?|\bServer: |MUC service: |HTTP Upload service: |component\(s\) on |start\(\) \(|TLS handshake failed with |internationalized domain name '|DnsName\(\\?"))(\[[0-9A-Fa-f:.]+\]|[^\s"'()\[\],;\\:/]+)(://)?"#,
-    )
+/// Values the app's and the proxy's log lines print as a host.
+static SERVER_HOST: LazyLock<Regex> = LazyLock::new(|| {
+    regex(concat!(
+        r#"(?:(?i:\b(?:domain|host|srv|tls_name)=(?:Some\()?"?)|MUC service: |HTTP Upload service: |component\(s\) on |TLS handshake failed with |internationalized domain name '|DnsName\(\\?")"#,
+        r"(?:[A-Za-z]+://)?",
+        authority!()
+    ))
 });
 /// `host:port` the proxy prints without a field name, in its DNS and connect
-/// errors and in each entry of the failed-endpoint list. The port ends the
-/// host, so an unbracketed IPv6 host is split from it here and nowhere else.
+/// errors and in each entry of the failed-endpoint list.
 static ENDPOINT: LazyLock<[Regex; 2]> = LazyLock::new(|| {
     [
         regex(
@@ -370,6 +391,69 @@ fn is_local_name(host: &str) -> bool {
         host.to_ascii_lowercase().as_str(),
         "localhost" | "127.0.0.1" | "[::1]" | "tauri.localhost" | "ipc.localhost" | "none"
     ) || host.starts_with("addr:")
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+}
+
+/// Where the host lies within a raw value, splitting off a port as
+/// `parse_server_input` does. `is_input` is false where the value is already a
+/// host, so a whole IPv6 address there has no port to split off.
+fn host_in(value: &str, is_input: bool) -> Range<usize> {
+    let mut value = value.trim_end_matches('.');
+    if !value.ends_with("::") {
+        value = value.strip_suffix(':').unwrap_or(value);
+    }
+    if let Some(end) = value.strip_prefix('[').and_then(|v| v.find(']')) {
+        return 1..end + 1;
+    }
+    let is_ip = |text: &str| text.parse::<IpAddr>().is_ok();
+    match value.rsplit_once(':') {
+        Some((host, port))
+            if port.parse::<u16>().is_ok()
+                && (is_input || !is_ip(value))
+                && (!host.contains(':') || is_ip(host)) =>
+        {
+            0..host.len()
+        }
+        _ => 0..value.len(),
+    }
+}
+
+/// Every server name or address a line labels, found on the line as written so
+/// that no rule reads what another has already rewritten. Sorted, no overlaps.
+fn labelled_hosts(line: &str) -> Vec<Range<usize>> {
+    let mut hosts: Vec<Range<usize>> = Vec::new();
+    for endpoint in ENDPOINT.iter().flat_map(|p| p.captures_iter(line)) {
+        hosts.extend(endpoint.get(1).map(|m| m.range()));
+    }
+    let inputs = SERVER_INPUT.iter().map(|p| (p, true));
+    for (pattern, is_input) in inputs.chain([(&*SERVER_HOST, false)]) {
+        for value in pattern.captures_iter(line).filter_map(|c| c.get(1)) {
+            let text = value.as_str();
+            // Already a token, or the scheme of a URL, which the URL rule reads.
+            if text.starts_with("addr:") || line[value.end()..].starts_with("//") {
+                continue;
+            }
+            let host = host_in(text, is_input);
+            hosts.push(value.start() + host.start..value.start() + host.end);
+        }
+    }
+    hosts.retain(|range| {
+        let host = &line[range.clone()];
+        // `Server: unknown` names nothing.
+        !host.is_empty() && host != "unknown" && !is_local_name(host)
+    });
+    hosts.sort_by_key(|range| (range.start, usize::MAX - range.end));
+    let mut copied = 0;
+    hosts.retain(|range| {
+        let first = range.start >= copied;
+        if first {
+            copied = range.end;
+        }
+        first
+    });
+    hosts
 }
 
 /// Whether `line[start..end]` is an IP address that names another machine.
@@ -462,16 +546,8 @@ impl AddressScrubber {
                 self.remember(&address[2]);
             }
         }
-        for url in URL_HOST.captures_iter(line) {
-            self.remember(&url[2]);
-        }
-        for endpoint in ENDPOINT.iter().flat_map(|p| p.captures_iter(line)) {
-            self.remember(&endpoint[1]);
-        }
-        for named in SERVER_FIELD.captures_iter(line) {
-            if named.get(3).is_none() {
-                self.remember(&named[2]);
-            }
+        for host in labelled_hosts(line) {
+            self.remember(&line[host]);
         }
     }
 
@@ -482,37 +558,14 @@ impl AddressScrubber {
             format!("{}{}", &c[1], self.token(bare))
         });
         let mut line = self.scrub_addresses(&line);
-        for pattern in ENDPOINT.iter() {
-            line = pattern
-                .replace_all(&line, |c: &Captures| {
-                    let (all, host) = (&c[0], &c[1]);
-                    if is_local_name(host) {
-                        all.to_string()
-                    } else {
-                        all.replacen(host, &self.token(host), 1)
-                    }
-                })
-                .into_owned();
+        // From the end, so earlier ranges stay valid.
+        for host in labelled_hosts(&line).into_iter().rev() {
+            let token = self.token(&line[host.clone()]);
+            line.replace_range(host, &token);
         }
-        // Whole IP literals go before the rules below, which stop at a colon.
+        // What no label introduces: socket addresses in lists and free text.
         let line = self.scrub_ips(&IP_V6, &line);
         let line = self.scrub_ips(&IP_V4, &line);
-        let line = URL_HOST.replace_all(&line, |c: &Captures| {
-            if is_local_name(&c[2]) {
-                c[0].to_string()
-            } else {
-                format!("{}{}", &c[1], self.token(&c[2]))
-            }
-        });
-        let line = SERVER_FIELD.replace_all(&line, |c: &Captures| {
-            // `server=tls://host` is the URL rule's; `Server: unknown` names nothing.
-            let value = &c[2];
-            if c.get(3).is_some() || is_local_name(value) || value == "unknown" || value == "addr" {
-                c[0].to_string()
-            } else {
-                format!("{}{}", &c[1], self.token(value))
-            }
-        });
         HOSTNAME
             .replace_all(&line, |c: &Captures| {
                 let name = c[0].to_lowercase();
@@ -998,6 +1051,40 @@ ERROR fluux: TLS handshake failed with {t} (tls-error: cert)
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(text.contains("Exported 2026-03-31T10:20:30Z"));
         assert!(text.contains("new day") && !text.contains("leaves the window"));
+    }
+
+    // A person's server input as the proxy and the app log it, split as
+    // `parse_server_input` splits it, and names that repeat the error wording.
+    #[test]
+    fn raw_server_values_keep_their_port_and_errors_their_wording() {
+        let mut s = AddressScrubber::new(RandomState::new());
+        let out = scrubbed(
+            &mut s,
+            r#"INFO fluux::xmpp_proxy: Starting proxy server=fd00::5:52222
+INFO fluux::xmpp_proxy: Proxy connection handling started server_input=fd00::5:5223
+INFO webview: [ProxyAdapter] op#1 start_xmpp_proxy start server=tls://192.0.2.44:5223?domain=corp.test
+WARN webview: Server: tcp://[fd00::5]:5222. attemptReconnect: calling start() (fd00::5:5222)
+ERROR fluux: TCP connect failed to connect:5223: refused
+ERROR fluux: DNS resolution failed for resolution:5222: none
+ERROR fluux: no addresses resolved for addresses:5222"#,
+        );
+        let (six, four) = (s.token("fd00::5"), s.token("192.0.2.44"));
+        assert_eq!(
+            out,
+            format!(
+                r#"INFO fluux::xmpp_proxy: Starting proxy server={six}:52222
+INFO fluux::xmpp_proxy: Proxy connection handling started server_input={six}:5223
+INFO webview: [ProxyAdapter] op#1 start_xmpp_proxy start server=tls://{four}:5223?domain={}
+WARN webview: Server: tcp://[{six}]:5222. attemptReconnect: calling start() ({six}:5222)
+ERROR fluux: TCP connect failed to {}:5223: refused
+ERROR fluux: DNS resolution failed for {}:5222: none
+ERROR fluux: no addresses resolved for {}:5222"#,
+                s.token("corp.test"),
+                s.token("connect"),
+                s.token("resolution"),
+                s.token("addresses"),
+            )
+        );
     }
 
     // The save dialog offers any file, including the logs being exported.
