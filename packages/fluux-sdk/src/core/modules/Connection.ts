@@ -2507,11 +2507,21 @@ export class Connection extends BaseModule {
     // If the socket closes before 'online' or 'error' fires (e.g., proxy TCP
     // connect failed, network not ready after wake), reject immediately instead
     // of waiting for the 30s reconnect attempt timeout.
-    this.xmpp.on('disconnect', () => {
+    this.xmpp.on('disconnect', (context?: { reason?: unknown }) => {
       logInfo(`Connection handshake disconnect (resolved=${resolved})`)
       if (resolved) return
       resolved = true
-      onError(new Error('Socket disconnected during connection handshake'))
+      // A clean native bridge close can carry a policy refusal before xmpp.js emits an error.
+      const rawReason = context?.reason
+      const bridgeReason = typeof rawReason === 'string'
+        ? rawReason
+        : rawReason && typeof rawReason === 'object' && 'reason' in rawReason && typeof rawReason.reason === 'string'
+          ? rawReason.reason
+          : ''
+      const transportMessage = humanizeTransportError(bridgeReason)
+      onError(new Error(transportMessage
+        ? `${transportMessage} (${bridgeReason})`
+        : 'Socket disconnected during connection handshake'))
     })
 
     this.xmpp.start().catch((err: Error) => {

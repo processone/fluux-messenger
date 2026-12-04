@@ -58,6 +58,18 @@ describe('approved minimum connection routing contract', () => {
     expect(adapter.startProxy).not.toHaveBeenCalled()
   })
 
+  it('preserves the native minimum refusal when disconnect settles the handshake first', async () => {
+    setup()
+    const pending = client.connect(options)
+    const rejected = expect(pending).rejects.toThrow('Minimum connection level')
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('disconnect', {
+      clean: true,
+      reason: { code: 1000, reason: 'Bridge closed: tls-error minimum-level', wasClean: true },
+    })
+    await rejected
+  })
+
   it('refuses disabled or unsupported native enforcement before client creation', async () => {
     setup({ startProxy: adapter.startProxy, stopProxy: adapter.stopProxy })
     await expect(client.connect(options)).rejects.toThrow('supported native TCP')
