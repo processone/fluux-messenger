@@ -5,7 +5,7 @@
 // (software-rendered WebKit can exceed 50 ms unprompted). The demo page enables the sampler for ?slowMoments=1, which is how this suite
 // turns it on and off.
 import { mkdir, writeFile } from 'node:fs/promises'
-import { expect, test, type Page } from '@playwright/test'
+import { chromium, expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import { LONG_FRAME_COOLDOWN_MS } from '../apps/fluux/src/utils/slowMomentLogs'
 import { bootDemo } from './harness/demoBoot'
@@ -88,10 +88,11 @@ test.describe('slow-moment [ScrollGesture] line', () => {
   })
 })
 
-// Cost of the sampler. Three readings, with it on and off, interleaved so machine drift lands on
-// both: scripting per frame while real wheel input scrolls (every animation-frame callback and
-// every wheel and scroll listener, timed), frame gaps of that scroll, and frame gaps of a
-// middle-button pan, which sends the sampler no input and so is the control. An "on" run counts
+// Cost of the sampler, with it on and off, interleaved so machine drift lands on both: scripting
+// per frame while trusted wheel input scrolls the list (every animation-frame callback and every
+// wheel and scroll listener, timed) and the frame gaps of that scroll. Chromium adds the frame gaps
+// of a native middle-button pan, which sends the sampler no input and so is the control; WebKit
+// has no middle-click autoscroll, so wheel scrolling is its whole comparison. An "on" run counts
 // only if a forced stall at its end produces a gesture line, which shows the sampler was live.
 function instrumentScripting() {
   const store = window as unknown as { __scriptMs: number }
@@ -102,47 +103,68 @@ function instrumentScripting() {
   }
   const frame = window.requestAnimationFrame.bind(window)
   window.requestAnimationFrame = callback => frame(timed(callback))
+  // One wrapper per listener, so adding twice stays one registration and removal still finds it.
+  const wrappers = new WeakMap<object, EventListener>()
+  const timedType = (type: string, listener: unknown): listener is EventListener =>
+    (type === 'wheel' || type === 'scroll') && typeof listener === 'function'
   const listen = EventTarget.prototype.addEventListener
+  const unlisten = EventTarget.prototype.removeEventListener
   EventTarget.prototype.addEventListener = function (type, listener, options) {
-    const wrap = (type === 'wheel' || type === 'scroll') && typeof listener === 'function'
-    return listen.call(this, type, wrap ? timed(listener as (event: Event) => void) : listener, options)
+    if (!timedType(type, listener)) return listen.call(this, type, listener, options)
+    const wrapper = wrappers.get(listener) ?? (timed(listener) as EventListener)
+    wrappers.set(listener, wrapper)
+    return listen.call(this, type, wrapper, options)
+  }
+  EventTarget.prototype.removeEventListener = function (type, listener, options) {
+    const wrapper = timedType(type, listener) ? wrappers.get(listener) : undefined
+    return unlisten.call(this, type, wrapper ?? listener, options)
   }
 }
 
 /** Frame gaps, and scripting per frame, while `act` drives the page. */
 async function recordFrames(page: Page, act: () => Promise<void>) {
   await page.evaluate(() => {
-    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number }
+    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number; __wheels: number; __moves: number }
     store.__gaps = []
     store.__recording = true
+    store.__wheels = 0
+    store.__moves = 0
+    const list = document.querySelector('[data-message-list]')!
+    let top = list.scrollTop
+    list.addEventListener('wheel', event => { if (store.__recording && event.isTrusted) store.__wheels++ }, { passive: true })
     let last = performance.now()
     const tick = () => {
       const now = performance.now()
       store.__gaps.push(now - last)
       last = now
+      if (list.scrollTop !== top) store.__moves++
+      top = list.scrollTop
       if (store.__recording) requestAnimationFrame(tick)
     }
     requestAnimationFrame(tick)
     store.__scriptMs = 0
   })
   await act()
-  const { gaps, scriptMs } = await page.evaluate(() => {
-    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number }
+  const { gaps, scriptMs, trustedWheels, movedFrames } = await page.evaluate(() => {
+    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number; __wheels: number; __moves: number }
     store.__recording = false
-    return { gaps: store.__gaps.slice(1), scriptMs: store.__scriptMs }
+    return { gaps: store.__gaps.slice(1), scriptMs: store.__scriptMs, trustedWheels: store.__wheels, movedFrames: store.__moves }
   })
   const sorted = [...gaps].sort((a, b) => a - b)
   return {
     medianGapMs: sorted[Math.floor(sorted.length / 2)],
     worstGapMs: sorted[sorted.length - 1],
     scriptMsPerFrame: scriptMs / sorted.length,
+    frames: sorted.length,
+    trustedWheels,
+    movedFrames,
   }
 }
 
 test.describe('slow-moment sampler overhead', () => {
   const RUNS = 10
   const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]
-  type Reading = { wheelMedianGapMs: number; wheelWorstGapMs: number; wheelScriptMsPerFrame: number; panMedianGapMs: number; panWorstGapMs: number }
+  type Reading = { wheelFrames: number; wheelTrustedInputs: number; wheelMovedFrames: number; wheelMedianGapMs: number; wheelWorstGapMs: number; wheelScriptMsPerFrame: number; panMedianGapMs?: number; panWorstGapMs?: number }
 
   // A timing probe, not a gate: it can fail without a code change.
   test.skip(!process.env.FLUUX_E2E_OVERHEAD, 'set FLUUX_E2E_OVERHEAD=1 to measure')
@@ -150,24 +172,39 @@ test.describe('slow-moment sampler overhead', () => {
   test(`scripting per active frame and worst gaps, over ${RUNS} runs with the sampler on and off`, async ({ browser, baseURL, browserName }, testInfo) => {
     test.setTimeout(10 * 60_000)
     const runs: Record<'off' | 'on', Reading[]> = { off: [], on: [] }
+    // Native middle-click autoscroll is behind a launch flag, as in the scroll-native-pan project.
+    const native = browserName === 'chromium'
+      ? await chromium.launch({ args: ['--enable-blink-features=MiddleClickAutoscroll'] })
+      : null
     for (let run = 0; run < RUNS; run++) {
       for (const condition of (run % 2 === 0 ? ['off', 'on'] : ['on', 'off']) as Array<'off' | 'on'>) {
-        const page = await browser.newPage({ baseURL, viewport: { width: 1280, height: 800 } })
+        const page = await (native ?? browser).newPage({ baseURL, viewport: { width: 1280, height: 800 } })
         try {
           const lines: string[] = []
           await page.addInitScript(instrumentScripting)
           await openChat(page, condition === 'on' ? '1' : '0', lines)
           const wheel = await recordFrames(page, async () => {
-            for (let i = 0; i < 60; i++) await page.mouse.wheel(0, i < 30 ? -120 : 120)
+            for (let i = 0; i < 60; i++) {
+              await page.mouse.wheel(0, i < 30 ? -120 : 120)
+              await page.waitForTimeout(16)
+            }
           })
+          // An interval in which the list did not scroll measures an idle page.
+          expect(wheel.trustedWheels).toBeGreaterThanOrEqual(30)
+          expect(wheel.movedFrames).toBeGreaterThanOrEqual(10)
+          expect(wheel.frames).toBeGreaterThanOrEqual(30)
           await page.waitForTimeout(500)
-          const box = (await page.locator('[data-message-list]').boundingBox())!
-          const pan = await recordFrames(page, async () => {
-            await page.mouse.down({ button: 'middle' })
-            await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 40, { steps: 5 })
-            await page.waitForTimeout(1000)
-            await page.mouse.up({ button: 'middle' })
-          })
+          let pan: Awaited<ReturnType<typeof recordFrames>> | null = null
+          if (native) {
+            const box = (await page.locator('[data-message-list]').boundingBox())!
+            pan = await recordFrames(page, async () => {
+              await page.mouse.down({ button: 'middle' })
+              await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2 - 40, { steps: 5 })
+              await page.waitForTimeout(1000)
+              await page.mouse.up({ button: 'middle' })
+            })
+            expect(pan.movedFrames).toBeGreaterThanOrEqual(10)
+          }
           await page.waitForTimeout(5100)
           lines.length = 0
           await wheelBurst(page, 8, 20, () => blockNextTask(page, 140))
@@ -175,8 +212,9 @@ test.describe('slow-moment sampler overhead', () => {
             await expect.poll(() => lines.filter(line => line.startsWith('[ScrollGesture]')).length).toBeGreaterThan(0)
           }
           runs[condition].push({
+            wheelFrames: wheel.frames, wheelTrustedInputs: wheel.trustedWheels, wheelMovedFrames: wheel.movedFrames,
             wheelMedianGapMs: wheel.medianGapMs, wheelWorstGapMs: wheel.worstGapMs, wheelScriptMsPerFrame: wheel.scriptMsPerFrame,
-            panMedianGapMs: pan.medianGapMs, panWorstGapMs: pan.worstGapMs,
+            ...(pan ? { panMedianGapMs: pan.medianGapMs, panWorstGapMs: pan.worstGapMs } : {}),
           })
         } finally {
           await page.close()
@@ -184,11 +222,16 @@ test.describe('slow-moment sampler overhead', () => {
       }
     }
     const medians = (condition: 'off' | 'on') => Object.fromEntries(
-      (Object.keys(runs[condition][0]) as (keyof Reading)[]).map(key => [key, median(runs[condition].map(r => r[key]))]),
+      (Object.keys(runs[condition][0]) as (keyof Reading)[]).map(key => [key, median(runs[condition].map(r => r[key]!))]),
     ) as Reading
+    await native?.close()
     const off = medians('off')
     const on = medians('on')
-    const summary = { browser: browserName, runs: RUNS, off: { medians: off, runs: runs.off }, on: { medians: on, runs: runs.on } }
+    // Run n on against run n off: neighbours in time, so drift cancels.
+    const paired = Object.fromEntries((Object.keys(off) as (keyof Reading)[]).map(
+      key => [key, median(runs.on.map((r, i) => r[key]! - runs.off[i][key]!))],
+    ))
+    const summary = { browser: browserName, runs: RUNS, pairedMedianOnMinusOff: paired, off: { medians: off, runs: runs.off }, on: { medians: on, runs: runs.on } }
     await mkdir(testInfo.outputDir, { recursive: true })
     const path = testInfo.outputPath('slow-moment-overhead.json')
     await writeFile(path, JSON.stringify(summary, null, 2))

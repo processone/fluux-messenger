@@ -1190,23 +1190,56 @@ fn default_log_identity(identifier: &str) -> &str {
 /// context and never grows without bound.
 const LOG_FILES_KEPT: usize = 14;
 
-/// Whether `name` is exactly a daily log as the appender writes it, `fluux.YYYY-MM-DD.log`. A
-/// saved copy such as `fluux.support.log` is the user's file and never matches.
+/// Whether `name` is exactly a daily log as the appender writes it, `fluux.YYYY-MM-DD.log` with
+/// a date on the calendar. A saved copy such as `fluux.support.log` is the user's file and never
+/// matches.
 fn is_daily_log_name(name: &str) -> bool {
-    name.strip_prefix("fluux.")
+    let Some(date) = name
+        .strip_prefix("fluux.")
         .and_then(|rest| rest.strip_suffix(".log"))
-        .is_some_and(|date| {
-            date.len() == 10
-                && date.bytes().enumerate().all(|(i, byte)| match i {
-                    4 | 7 => byte == b'-',
-                    _ => byte.is_ascii_digit(),
-                })
-        })
+    else {
+        return false;
+    };
+    let shaped = date.len() == 10
+        && date.bytes().enumerate().all(|(i, byte)| match i {
+            4 | 7 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        });
+    if !shaped {
+        return false;
+    }
+    let number = |range: std::ops::Range<usize>| date[range].parse::<u32>().unwrap_or(0);
+    let (year, month, day) = (number(0..4), number(5..7), number(8..10));
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let days = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        2 => 28,
+        _ => 0,
+    };
+    (1..=days).contains(&day)
 }
 
-/// Remove all but the [`LOG_FILES_KEPT`] latest-dated daily logs. The date in the name orders
-/// them: creation times are coarse, absent on some file systems, and changed by copying.
-fn prune_daily_logs(log_dir: &std::path::Path) {
+/// The name the appender gives the log of a day counted from the Unix epoch.
+fn daily_log_name(day: u64) -> String {
+    // Howard Hinnant's civil-from-days, over eras of 400 years that start on 1 March.
+    let shifted = day + 719_468;
+    let era = shifted / 146_097;
+    let of_era = shifted % 146_097;
+    let year_of_era = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let shifted_month = (5 * of_year + 2) / 153;
+    let day_of_month = of_year - (153 * shifted_month + 2) / 5 + 1;
+    let month = if shifted_month < 10 { shifted_month + 3 } else { shifted_month - 9 };
+    let year = year_of_era + era * 400 + u64::from(month <= 2);
+    format!("fluux.{year:04}-{month:02}-{day_of_month:02}.log")
+}
+
+/// Remove all but [`LOG_FILES_KEPT`] daily logs: `active`, which is being written, and the
+/// latest-dated others, even when a clock change left files dated after it. The date in the name
+/// orders them: creation times are coarse, absent on some file systems, and changed by copying.
+fn prune_daily_logs(log_dir: &std::path::Path, active: &str) {
     let Ok(entries) = std::fs::read_dir(log_dir) else {
         return;
     };
@@ -1214,10 +1247,10 @@ fn prune_daily_logs(log_dir: &std::path::Path) {
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| is_daily_log_name(name))
+        .filter(|name| is_daily_log_name(name) && name != active)
         .collect();
     names.sort_unstable_by(|a, b| b.cmp(a));
-    for name in names.iter().skip(LOG_FILES_KEPT) {
+    for name in names.iter().skip(LOG_FILES_KEPT - 1) {
         // A file that cannot be removed now is tried again at the next start or day.
         let _ = std::fs::remove_file(log_dir.join(name));
     }
@@ -1230,7 +1263,7 @@ fn utc_day() -> u64 {
         .map_or(0, |since| since.as_secs() / 86_400)
 }
 
-/// The daily appender, pruning after the first write of each new day.
+/// The daily appender, pruning once it has opened a new day's file.
 struct LogWriter {
     appender: tracing_appender::rolling::RollingFileAppender,
     /// The folder to prune, or `None` to delete nothing.
@@ -1238,16 +1271,26 @@ struct LogWriter {
     pruned_on: u64,
 }
 
+impl LogWriter {
+    fn prune_for(&mut self, today: u64) {
+        let Some(log_dir) = &self.prune else { return };
+        if today == self.pruned_on {
+            return;
+        }
+        // The appender reads the clock itself, so at midnight a write can still land in the
+        // previous day's file. The day counts only once its own file exists.
+        let active = daily_log_name(today);
+        if log_dir.join(&active).is_file() {
+            prune_daily_logs(log_dir, &active);
+            self.pruned_on = today;
+        }
+    }
+}
+
 impl std::io::Write for LogWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         let written = self.appender.write(buf)?;
-        let today = utc_day();
-        if today != self.pruned_on {
-            self.pruned_on = today;
-            if let Some(log_dir) = &self.prune {
-                prune_daily_logs(log_dir);
-            }
-        }
+        self.prune_for(utc_day());
         Ok(written)
     }
 
@@ -1256,27 +1299,29 @@ impl std::io::Write for LogWriter {
     }
 }
 
-/// The daily-rotating writer (`fluux.YYYY-MM-DD.log`). With `prune`, it keeps only the
-/// [`LOG_FILES_KEPT`] latest daily logs, today's included.
+/// The daily-rotating writer (`fluux.YYYY-MM-DD.log`). With `prune`, it keeps only
+/// [`LOG_FILES_KEPT`] daily logs, today's included.
 fn build_log_writer(
     log_dir: &std::path::Path,
     prune: bool,
 ) -> Result<LogWriter, tracing_appender::rolling::InitError> {
+    let before = utc_day();
     let appender = tracing_appender::rolling::Builder::new()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
         .filename_prefix("fluux")
         .filename_suffix("log")
         .build(log_dir)?;
-    let prune = prune.then(|| log_dir.to_path_buf());
-    // Today's file exists once the appender is built, so it counts among those kept.
-    if let Some(log_dir) = &prune {
-        prune_daily_logs(log_dir);
-    }
-    Ok(LogWriter {
+    let mut writer = LogWriter {
         appender,
-        prune,
-        pruned_on: utc_day(),
-    })
+        prune: prune.then(|| log_dir.to_path_buf()),
+        // No day yet, so the call below prunes.
+        pruned_on: u64::MAX,
+    };
+    // If midnight passed while opening, the file is the earlier day's.
+    let today = utc_day();
+    let opened = if log_dir.join(daily_log_name(today)).is_file() { today } else { before };
+    writer.prune_for(opened);
+    Ok(writer)
 }
 
 fn default_log_directory(identifier: &str) -> std::path::PathBuf {
@@ -2973,6 +3018,65 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn only_real_calendar_dates_name_a_daily_log() {
+        assert!(is_daily_log_name("fluux.2024-02-29.log"));
+        assert!(is_daily_log_name("fluux.2000-02-29.log"));
+        for name in [
+            "fluux.2025-02-29.log",
+            "fluux.1900-02-29.log",
+            "fluux.2025-02-31.log",
+            "fluux.2025-04-31.log",
+            "fluux.2025-13-01.log",
+            "fluux.2025-00-10.log",
+            "fluux.2025-01-00.log",
+        ] {
+            assert!(!is_daily_log_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_day_number_names_the_file_the_appender_writes() {
+        assert_eq!(daily_log_name(0), "fluux.1970-01-01.log");
+        assert_eq!(daily_log_name(19_782), "fluux.2024-02-29.log");
+        assert_eq!(daily_log_name(20_453), "fluux.2025-12-31.log");
+        assert_eq!(daily_log_name(20_454), "fluux.2026-01-01.log");
+    }
+
+    #[test]
+    fn the_file_being_written_survives_logs_dated_after_it() {
+        let dir = log_folder("future");
+        for day in 1..=20 {
+            std::fs::write(dir.join(format!("fluux.2999-01-{day:02}.log")), "ahead").unwrap();
+        }
+        let today = daily_log_name(utc_day());
+
+        let _writer = build_log_writer(&dir, true).unwrap();
+
+        let kept = dated_logs(&dir);
+        assert_eq!(kept.len(), 14, "kept: {kept:?}");
+        assert!(kept.contains(&today), "{today} is being written: {kept:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_day_counts_only_once_its_file_is_open() {
+        let dir = log_folder("midnight");
+        let mut writer = build_log_writer(&dir, true).unwrap();
+        let opened = writer.pruned_on;
+        std::fs::write(dir.join("fluux.2026-01-21.log"), "old").unwrap();
+
+        writer.prune_for(opened + 1);
+        assert_eq!(writer.pruned_on, opened);
+        assert_eq!(dated_logs(&dir).len(), 15);
+
+        std::fs::write(dir.join(daily_log_name(opened + 1)), "new day").unwrap();
+        writer.prune_for(opened + 1);
+        assert_eq!(writer.pruned_on, opened + 1);
+        assert_eq!(dated_logs(&dir).len(), 14);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     // Intent: FLM-1041 part 2, "keep the last 14 daily fluux.*.log files", and the choice to do it

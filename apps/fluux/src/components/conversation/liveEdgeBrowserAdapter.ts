@@ -130,6 +130,7 @@ export class LiveEdgeBrowserAdapter {
     const scroller = this.options.getScroller()
     if (!scroller) return false
     const virtualizer = this.options.getVirtualizer()
+    noteScrollOverlap('followNewest')
     if (virtualizer && virtualizer.itemCount > 0) {
       virtualizer.scrollToIndex(virtualizer.itemCount - 1, { align: 'end' })
     } else {
@@ -243,6 +244,8 @@ export class LiveEdgeBrowserAdapter {
         options.observeGeometry(request.conversationId)
         if (!lease.isCurrent()) return { kind: 'unavailable' }
         const virtualizer = options.getVirtualizer()
+        // Every frame of a follow run counts, whether or not this one has to write.
+        noteScrollOverlap('followNewest')
 
         if (!virtualizer) {
           const firstFrame = !initialized
@@ -251,19 +254,17 @@ export class LiveEdgeBrowserAdapter {
           scroller.scrollTop = ports.smoothNonVirtualized
             ? animate(before, target)
             : target
-          if (scroller.scrollTop !== before) {
-            noteScrollWrite('reconcile')
-            noteScrollOverlap('followNewest')
-          }
+          const after = scroller.scrollTop
+          if (after !== before) noteScrollWrite('reconcile')
           options.recordProgrammaticWrite(request.conversationId)
           initialized = true
-          const animating = ports.smoothNonVirtualized && scroller.scrollTop !== target
+          const animating = ports.smoothNonVirtualized && after !== target
           ports.rememberBottomIntent()
           return {
             kind: 'positioned',
-            scrollTop: scroller.scrollTop,
+            scrollTop: after,
             atLiveEdge: distanceFromBottom(scroller) < AT_BOTTOM_THRESHOLD,
-            wrote: animating || scroller.scrollTop !== before,
+            wrote: animating || after !== before,
             reassert: animating || (firstFrame && ports.trigger === 'switch'),
           }
         }
@@ -275,7 +276,6 @@ export class LiveEdgeBrowserAdapter {
             burst.note(now())
           }
           flushTailLayout()
-          noteScrollOverlap('followNewest')
           const held = writeVirtualizedPin(lease.owner)
           lastHeight = scroller.scrollHeight
           ports.rememberBottomIntent()
@@ -301,7 +301,6 @@ export class LiveEdgeBrowserAdapter {
         const distance = distanceFromBottom(scroller)
         const needsWrite =
           height !== lastHeight || distance > BOTTOM_PIN_TOLERANCE
-        if (needsWrite) noteScrollOverlap('followNewest')
         let held = false
         if (needsWrite) {
           const heightChanged = height !== lastHeight

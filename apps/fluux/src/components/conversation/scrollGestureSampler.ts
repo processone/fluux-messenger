@@ -27,8 +27,8 @@ export const GESTURE_LINE_COOLDOWN_MS = 5000
 export const SUMMARY_INTERVAL_MS = 10 * 60 * 1000
 /** A gesture ends when no input or movement has arrived for this long (ms). */
 export const GESTURE_IDLE_MS = 300
-/** A long gesture is split so its per-frame array stays bounded (ms). */
-export const GESTURE_MAX_MS = 10_000
+/** An event timestamp older than this is from another time base (ms). */
+const MAX_EVENT_AGE_MS = 10_000
 const MAX_SAMPLES = 1024
 /** Upper bounds (exclusive, ms) of the summary's frame-gap buckets; the last bucket is open. */
 const GAP_BUCKETS = [20, 50, 100, 250] as const
@@ -84,7 +84,12 @@ interface Gesture {
   kinds: Record<ScrollInputKind, number>
   /** Wheel sizes per deltaMode: pixels, lines and pages are different units. */
   wheel: [number[], number[], number[]]
+  /** The latest {@link MAX_SAMPLES} frame gaps, for p95; the counts below cover every frame. */
   gaps: number[]
+  frames: number
+  worstGap: number
+  framesOver50: number
+  buckets: number[]
   lastFrameAt: number
   writes: Record<ScrollWriteCause, number>
   remeasures: number
@@ -133,7 +138,7 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
   const newGesture = (context: GestureContext, at: number, frameBase: number, top: number): Gesture => ({
     context, startedAt: at, startTop: top, firstMoveMs: null, inputs: 0,
     kinds: { wheel: 0, touch: 0, scrollbar: 0, keyboard: 0 }, wheel: [[], [], []],
-    gaps: [], lastFrameAt: frameBase,
+    gaps: [], frames: 0, worstGap: 0, framesOver50: 0, buckets: [0, 0, 0, 0, 0], lastFrameAt: frameBase,
     writes: { navigation: 0, measurement: 0, reconcile: 0 }, remeasures: 0,
     overlap: { history: context.historyLoading(), arrival: false, followNewest: false },
     lastActivityAt: frameBase,
@@ -145,15 +150,24 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
     gesture = null
   }
 
+  const addGap = (g: Gesture, at: number) => {
+    const gap = at - g.lastFrameAt
+    g.lastFrameAt = at
+    g.gaps[g.frames % MAX_SAMPLES] = gap
+    g.frames++
+    if (gap > g.worstGap) g.worstGap = gap
+    if (gap > SLOW_GAP_MS) g.framesOver50++
+    const bucket = GAP_BUCKETS.findIndex(limit => gap < limit)
+    g.buckets[bucket < 0 ? GAP_BUCKETS.length : bucket]++
+  }
+
   const onFrame = () => {
     frameId = null
     const g = gesture
     if (!g) return
     const at = deps.now()
-    const gap = at - g.lastFrameAt
-    g.lastFrameAt = at
-    g.gaps.push(gap)
-    if (at - g.lastActivityAt >= GESTURE_IDLE_MS || at - g.startedAt >= GESTURE_MAX_MS) {
+    addGap(g, at)
+    if (at - g.lastActivityAt >= GESTURE_IDLE_MS) {
       finish(at)
       return
     }
@@ -175,12 +189,8 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
       totals = emptyTotals(g.startedAt)
       summaryTimer ??= deps.setTimer(logSummary, SUMMARY_INTERVAL_MS - (at - g.startedAt))
     }
-    let worstGap = 0
-    for (const gap of g.gaps) {
-      if (gap > worstGap) worstGap = gap
-      const bucket = GAP_BUCKETS.findIndex(limit => gap < limit)
-      totals.buckets[bucket < 0 ? GAP_BUCKETS.length : bucket]++
-    }
+    const { worstGap } = g
+    g.buckets.forEach((count, i) => { totals!.buckets[i] += count })
     const slow = worstGap >= SLOW_GAP_MS || (g.firstMoveMs !== null && g.firstMoveMs >= SLOW_FIRST_MOVE_MS)
     totals.gestures++
     if (worstGap > totals.worstGap) totals.worstGap = worstGap
@@ -192,12 +202,12 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
       return
     }
     lastLineAt = at
-    deps.log(formatGesture(g, worstGap))
+    deps.log(formatGesture(g))
     skipped = 0
     deps.onSlowGesture?.(g.startedAt, at)
   }
 
-  const formatGesture = (g: Gesture, worstGap: number): string => {
+  const formatGesture = (g: Gesture): string => {
     const kinds = Object.keys(g.kinds) as ScrollInputKind[]
     const kind = kinds.reduce((best, next) => (g.kinds[next] > g.kinds[best] ? next : best))
     const mode = [1, 2].reduce((best, next) => (g.wheel[next].length > g.wheel[best].length ? next : best), 0)
@@ -211,10 +221,10 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
       ...(g.wheel[mode].length > 0
         ? [`deltaMode=${MODE_NAMES[mode]}`, `medianWheelDelta=${rounded(percentile(g.wheel[mode], 0.5))}`]
         : []),
-      `frames=${g.gaps.length}`,
-      `worstGapMs=${Math.round(worstGap)}`,
+      `frames=${g.frames}`,
+      `worstGapMs=${Math.round(g.worstGap)}`,
       `p95GapMs=${rounded(percentile(g.gaps, 0.95))}`,
-      `framesOver50=${g.gaps.filter(gap => gap > SLOW_GAP_MS).length}`,
+      `framesOver50=${g.framesOver50}`,
       `writes=navigation:${g.writes.navigation},measurement:${g.writes.measurement},reconcile:${g.writes.reconcile}`,
       `remeasures=${g.remeasures}`,
       `mountedRows=${g.context.mountedRows()}`,
@@ -241,10 +251,17 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
   return {
     input(context, kind, delta, deltaMode, top, eventAt) {
       const at = deps.now()
+      // An event timestamp from another time base is ignored rather than trusted.
+      const inputAt = eventAt !== undefined && eventAt <= at && at - eventAt < MAX_EVENT_AGE_MS ? eventAt : at
       if (gesture && gesture.context !== context) finish(at)
+      // Judged on when the input happened: input queued behind a stall continues its gesture,
+      // while input after 300 ms of quiet starts a new one even if the closing frame is late.
+      if (gesture && inputAt - gesture.lastActivityAt >= GESTURE_IDLE_MS) {
+        addGap(gesture, at)
+        finish(at)
+      }
       if (!gesture) {
-        // An event timestamp from another time base is ignored rather than trusted.
-        const startedAt = eventAt !== undefined && eventAt <= at && at - eventAt < GESTURE_MAX_MS ? eventAt : at
+        const startedAt = inputAt
         gesture = newGesture(context, startedAt, at, top)
         frameId = deps.requestFrame(onFrame)
       }

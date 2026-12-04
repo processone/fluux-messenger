@@ -168,9 +168,9 @@ describe('ScrollGestureSampler', () => {
   })
 
   it('summarises frame-gap buckets and first-movement median and p95 after ten minutes', () => {
-    // One frame in each bucket; the 300 ms frame also ends the gesture.
+    // One frame in each bucket, on its edges; the last frame also ends the gesture.
     h.wheel()
-    h.frame(10); h.frame(30); h.frame(70); h.frame(150); h.frame(300)
+    h.frame(19); h.frame(20); h.frame(50); h.frame(100); h.frame(250)
     expect(h.pendingFrames()).toBe(0)
     for (const delay of [10, 20, 200]) {
       h.wheel()
@@ -217,6 +217,43 @@ describe('ScrollGestureSampler', () => {
     expect(h.pendingFrames()).toBe(1)
     h.frame(1)
     expect(h.pendingFrames()).toBe(0)
+  })
+
+  it('ends a gesture at 300 ms of quiet even when the next input beats the late frame', () => {
+    h.wheel()
+    h.sampler.scrolled(40)
+    h.frame(16)
+    h.advance(h.now() + 400, false)
+    h.wheel()
+    h.quiet()
+    expect(h.lines).toHaveLength(1)
+    expect(field(h.lines[0], 'inputs')).toBe('1')
+    expect(field(h.lines[0], 'frames')).toBe('2')
+    expect(field(h.lines[0], 'worstGapMs')).toBe('400')
+  })
+
+  it('keeps input that was queued behind a stall in the same gesture', () => {
+    h.wheel()
+    h.advance(500, false)
+    // Created 100 ms after the first input, handled only after the stall.
+    h.wheel(100, 0, 100)
+    h.frame(16)
+    h.quiet()
+    expect(h.lines).toHaveLength(1)
+    expect(field(h.lines[0], 'inputs')).toBe('2')
+  })
+
+  it('keeps a continuously active gesture whole past ten seconds and counts every frame', () => {
+    h.wheel()
+    h.frame(90)
+    for (let i = 0; i < 2000; i++) { h.wheel(); h.frame(16) }
+    h.quiet()
+    expect(h.lines).toHaveLength(1)
+    expect(field(h.lines[0], 'inputs')).toBe('2001')
+    // 2001 frames while active, then 18 more 16 ms frames to pass 300 ms of quiet.
+    expect(field(h.lines[0], 'frames')).toBe('2019')
+    expect(field(h.lines[0], 'worstGapMs')).toBe('90')
+    expect(field(h.lines[0], 'framesOver50')).toBe('1')
   })
 
   it('keeps a gesture when another list goes away', () => {

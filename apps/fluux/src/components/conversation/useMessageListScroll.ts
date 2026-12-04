@@ -1373,7 +1373,7 @@ export function useMessageListScroll({
     if (live.virtualizer || adjustment === 0) return false
     return positioningControllerRef.current?.preserveReadingLayout(id, () => {
       scroller.scrollTop += adjustment
-      noteScrollWrite('reconcile')
+      noteScrollWrite('measurement')
       const geometry = readViewportGeometry(scroller, session.observedRowIdFor(id))
       session.recordProgrammaticWrite(id, Date.now(), geometry)
       return geometry.height - geometry.top - geometry.client < 1
@@ -2324,10 +2324,6 @@ export function useMessageListScroll({
       isAtBottom: atBottom,
       windowAtLiveEdge: windowAtLiveEdge !== false,
       baselineWindowAtLiveEdge: baseline.windowAtLiveEdge,
-    }
-
-    if (['follow-outgoing', 'follow-incoming', 'hold-incoming', 'outgoing-during-restore', 'outgoing-during-prepend'].includes(decision)) {
-      noteScrollOverlap('arrival')
     }
 
     switch (decision) {

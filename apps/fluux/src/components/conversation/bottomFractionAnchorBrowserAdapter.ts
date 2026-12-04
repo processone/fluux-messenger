@@ -1,3 +1,4 @@
+import { noteScrollWrite } from './scrollGestureTelemetry'
 import type { ScrollAnchor } from '@/utils/scrollStateManager'
 import type { MessageVirtualizer, ScrollWriteOwner } from './messageVirtualizer'
 import { findMessageRowElement } from './messageRowIdentity'
@@ -69,6 +70,7 @@ export class BottomFractionAnchorBrowserAdapter {
       rect.top - scroller.getBoundingClientRect().top + scroller.scrollTop
     scroller.scrollTop =
       contentTop + anchor.fraction * rect.height - scroller.clientHeight
+    noteScrollWrite('reconcile')
     return {
       kind: 'positioned',
       scrollTop: scroller.scrollTop,
