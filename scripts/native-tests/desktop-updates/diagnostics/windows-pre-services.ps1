@@ -65,7 +65,8 @@ public static class ProbeOwnedWindows {
 }
 '@
 $threads=@(Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue | ForEach-Object { $_.Threads } | ForEach-Object { [int]$_.Id })
-if ($threads.Count -eq 0) { Write-Report $elsewhere; exit 0 }
+# An empty thread list can be a failed lookup of a live process, so only a missing process record is reported absent.
+if ($threads.Count -eq 0) { $elsewhere.owner='unknown'; Write-Report $elsewhere; exit 0 }
 $counts=[ProbeOwnedWindows]::Count($OwnerPid,[int[]]$threads)
 # The counts belong to the verified child only if the same process still holds the identifier afterwards.
 $after=Get-CimInstance Win32_Process -Filter "ProcessId = $OwnerPid"

@@ -1,5 +1,8 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
+import {mkdtemp,rm,writeFile} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {
   inspectionPackages,identitiesMatch,resourceArguments,helperArguments,parseAuthorityReport,parseOwnedWindows,parseResourceDiagnostic,
   safeEvent,classifyInspect,classifyStoreChange,firstDivergence,restorationState,requireHostedWindows,monitorOperation,
@@ -11,23 +14,39 @@ const RECORDED_ROWS=JSON.parse(RECORDED_IDENTITIES)
 // Provenance sources of that archive: the run's head for built candidates, the workflow's baseline commit for the legacy fixture.
 const RUN_HEAD='e378f9aa68f254cfbfa6ef0d10b7eba3abbd3924'
 const BASELINE='904de3b3e9b4c75c7c908efa3b67b8b9f21e2421'
+const ARCHIVE='D:\\a\\_temp\\desktop-update-candidates'
 
 // Candidate rows in the shape candidateCatalog returns, in the order the hosted runner listed the archive folders.
 function recordedCandidates() {
   return RECORDED_ROWS.map(row=>{
     const legacy=row.version==='0.19.0'
-    const folder=`D:\\a\\_temp\\desktop-update-candidates\\${legacy?'legacy-':''}${row.version}`
+    const folder=`${ARCHIVE}\\${legacy?'legacy-':''}${row.version}`
     return {version:row.version,family:row.family,legacy,file:`${folder}\\Fluux Messenger_${row.packageVersion}_x64${row.family==='msi'?'_en-US.msi':'-setup.exe'}`,
       provenance:{...(legacy?{fixture:'recompiled-legacy-source'}:{}),source:legacy?BASELINE:RUN_HEAD,packageVersion:row.packageVersion,platform:'win32',arch:'x64'}}
   })
 }
 
+// The packages block the original resource setup writes for that archive: each installer's file, family,
+// release version and the native version inspect must read from it.
+const EXPECTED_CONFIGURATION=[
+  {file:`${ARCHIVE}\\0.19.1\\Fluux Messenger_0.19.127_x64_en-US.msi`,family:'msi',version:'0.19.1',expected:'0.19.127'},
+  {file:`${ARCHIVE}\\0.19.1\\Fluux Messenger_0.19.127_x64-setup.exe`,family:'nsis',version:'0.19.1',expected:'0.19.127'},
+  {file:`${ARCHIVE}\\0.20.0\\Fluux Messenger_0.20.63_x64_en-US.msi`,family:'msi',version:'0.20.0',expected:'0.20.63'},
+  {file:`${ARCHIVE}\\0.20.0\\Fluux Messenger_0.20.63_x64-setup.exe`,family:'nsis',version:'0.20.0',expected:'0.20.63'},
+  {file:`${ARCHIVE}\\0.20.0-beta.10\\Fluux Messenger_0.20.10_x64_en-US.msi`,family:'msi',version:'0.20.0-beta.10',expected:'0.20.10'},
+  {file:`${ARCHIVE}\\0.20.0-beta.10\\Fluux Messenger_0.20.10_x64-setup.exe`,family:'nsis',version:'0.20.0-beta.10',expected:'0.20.10'},
+  {file:`${ARCHIVE}\\0.20.0-beta.2\\Fluux Messenger_0.20.2_x64_en-US.msi`,family:'msi',version:'0.20.0-beta.2',expected:'0.20.2'},
+  {file:`${ARCHIVE}\\0.20.0-beta.2\\Fluux Messenger_0.20.2_x64-setup.exe`,family:'nsis',version:'0.20.0-beta.2',expected:'0.20.2'},
+  {file:`${ARCHIVE}\\0.20.0-rc.1\\Fluux Messenger_0.20.32_x64_en-US.msi`,family:'msi',version:'0.20.0-rc.1',expected:'0.20.32'},
+  {file:`${ARCHIVE}\\0.20.0-rc.1\\Fluux Messenger_0.20.32_x64-setup.exe`,family:'nsis',version:'0.20.0-rc.1',expected:'0.20.32'},
+  {file:`${ARCHIVE}\\legacy-0.19.0\\Fluux Messenger_0.19.0_x64_en-US.msi`,family:'msi',version:'0.19.0',expected:'0.19.0'},
+  {file:`${ARCHIVE}\\legacy-0.19.0\\Fluux Messenger_0.19.0_x64-setup.exe`,family:'nsis',version:'0.19.0',expected:'0.19.0'},
+]
+
 // Probe requirement: construct the exact twelve-package inspection configuration from validated provenance.
 test("Inspection configuration keeps the pinned run's twelve packages and accepts what that run's inspect wrote",()=>{
-  const candidates=recordedCandidates()
-  const packages=inspectionPackages(candidates)
-  assert.deepEqual(packages,candidates.map(candidate=>({file:candidate.file,family:candidate.family,version:candidate.version,expected:candidate.provenance.packageVersion})))
-  assert.equal(packages.length,12)
+  const packages=inspectionPackages(recordedCandidates())
+  assert.deepEqual(packages,EXPECTED_CONFIGURATION)
   assert.equal(identitiesMatch(RECORDED_IDENTITIES,packages),true)
 })
 
@@ -46,7 +65,6 @@ test('Inspection configuration refuses an archive that is not the pinned package
 
 // Probe requirement: distinguish an inspect that wrote its identities from one that did not, before trusting its exit.
 test('Identities count only when every row matches the configuration in order',()=>{
-  const packages=inspectionPackages(recordedCandidates())
   const rows=()=>JSON.parse(RECORDED_IDENTITIES)
   const changed=rows();changed[8].packageVersion='0.20.33'
   const swapped=rows();[swapped[0],swapped[1]]=[swapped[1],swapped[0]]
@@ -58,7 +76,7 @@ test('Identities count only when every row matches the configuration in order',(
     short:JSON.stringify(rows().slice(0,11)),
     partialWrite:RECORDED_IDENTITIES.slice(0,RECORDED_IDENTITIES.length/2),
     single:JSON.stringify(rows()[0]),
-  }))assert.equal(identitiesMatch(text,packages),false,name)
+  }))assert.equal(identitiesMatch(text,EXPECTED_CONFIGURATION),false,name)
 })
 
 // Probe requirement: no claim, reset or uninstall; only inspect, trust and untrust run, invoked as the original setup invoked them.
@@ -107,7 +125,7 @@ test('Resource diagnostics keep the script failure kind and HRESULT but no nativ
 
 // Probe requirement: records carry only a fixed event and typed fields, never output, errors, paths or secret values.
 test('Records accept only fixed events with enum, integer and boolean fields',()=>{
-  const end={event:'operation-end',operation:'trust',exitCode:null,timedOut:true,signalled:true,launchFailed:false,elapsedMs:45012}
+  const end={event:'operation-end',operation:'trust',exitCode:null,timedOut:true,signalled:true,launchFailed:false,childGone:true,elapsedMs:45012}
   assert.deepEqual(safeEvent(end),end)
   assert.deepEqual(safeEvent({event:'resource-error',operation:'inspect',errorKind:'com-exception',hresult:-2147467259}),{event:'resource-error',operation:'inspect',errorKind:'com-exception',hresult:-2147467259})
   for(const value of [
@@ -119,6 +137,7 @@ test('Records accept only fixed events with enum, integer and boolean fields',()
     {event:'operation-end',operation:'trust',elapsedMs:12.5},
     {event:'owned-window',operation:'trust',dialogs:-1},
     {event:'operation-end',operation:'trust',timedOut:'true'},
+    {event:'observer-summary',operation:'trust',atDeadline:'dialog-earlier'},
     [{event:'probe-begin'}],
   ])assert.throws(()=>safeEvent(value),/Unsafe diagnostic record/)
 })
@@ -131,6 +150,7 @@ test('Helper reports are read only in their exact shape',()=>{
   assert.throws(()=>parseAuthorityReport('{"thumbprint":"0123456789ABCDEF0123456789ABCDEF01234567","count":0,"subject":"CN=x"}',thumbprint),/Invalid authority report/)
   assert.deepEqual(parseOwnedWindows('{"owner":"owned","startMs":1796400000123,"dialogs":1,"others":0}\r\n'),{owner:'owned',startMs:1796400000123,dialogs:1,others:0})
   assert.deepEqual(parseOwnedWindows('{"owner":"foreign","startMs":null,"dialogs":0,"others":0}'),{owner:'foreign',startMs:null,dialogs:0,others:0})
+  assert.deepEqual(parseOwnedWindows('{"owner":"unknown","startMs":null,"dialogs":0,"others":0}'),{owner:'unknown',startMs:null,dialogs:0,others:0})
   for(const text of [
     '{"owner":"owned","startMs":1796400000123,"dialogs":1,"others":0,"title":"Security Warning"}',
     '{"owner":"owned","startMs":null,"dialogs":1,"others":0}',
@@ -141,36 +161,43 @@ test('Helper reports are read only in their exact shape',()=>{
 })
 
 // Probe requirement: distinguish inspect-write-before-child-exit, trust prompt or stall, and clean exits with the next mapping stage unresolved.
-test('Outcomes separate a written-but-stalled inspect, a trust prompt, a stall and clean exits',()=>{
-  assert.equal(classifyInspect({exitCode:null,timedOut:true,identities:'valid'}),'write-before-exit-timeout')
-  assert.equal(classifyInspect({exitCode:null,timedOut:true,identities:'missing'}),'timeout-before-identities')
-  assert.equal(classifyInspect({exitCode:null,timedOut:true,identities:'invalid'}),'timeout-before-identities')
-  assert.equal(classifyInspect({exitCode:0,timedOut:false,identities:'valid'}),'exited-clean')
-  assert.equal(classifyInspect({exitCode:0,timedOut:false,identities:'missing'}),'identities-invalid')
-  assert.equal(classifyInspect({exitCode:1,timedOut:false,identities:'missing'}),'failed')
-  assert.equal(classifyStoreChange({exitCode:null,timedOut:true,ownerSeen:true,dialogsMax:1}),'prompt-stall')
-  assert.equal(classifyStoreChange({exitCode:null,timedOut:true,ownerSeen:true,dialogsMax:0}),'stall-no-owned-dialog')
-  assert.equal(classifyStoreChange({exitCode:null,timedOut:true,ownerSeen:false,dialogsMax:0}),'stall-owner-unverified')
-  assert.equal(classifyStoreChange({exitCode:0,timedOut:false,ownerSeen:true,dialogsMax:0}),'exited-clean')
-  assert.equal(classifyStoreChange({exitCode:1,timedOut:false,ownerSeen:true,dialogsMax:0}),'failed')
-  assert.equal(firstDivergence({inspect:'write-before-exit-timeout',trust:'exited-clean'}),'inspect-write-before-child-exit')
+test('Outcomes separate a stalled inspect after its write, a trust prompt, a stall and confirmed clean exits',()=>{
+  assert.equal(classifyInspect({exitCode:null,timedOut:true,identities:'valid',identitiesMs:41250}),'write-before-exit-timeout')
+  assert.equal(classifyInspect({exitCode:null,timedOut:true,identities:'valid',identitiesMs:null}),'timeout-identities-unconfirmed')
+  assert.equal(classifyInspect({exitCode:null,timedOut:true,identities:'invalid',identitiesMs:null}),'timeout-identities-unconfirmed')
+  assert.equal(classifyInspect({exitCode:null,timedOut:true,identities:'missing',identitiesMs:null}),'timeout-before-identities')
+  assert.equal(classifyInspect({exitCode:0,timedOut:false,identities:'valid',identitiesMs:null}),'exited-clean')
+  assert.equal(classifyInspect({exitCode:0,timedOut:false,identities:'missing',identitiesMs:null}),'identities-invalid')
+  assert.equal(classifyInspect({exitCode:1,timedOut:false,identities:'missing',identitiesMs:null}),'failed')
+  const stalled={exitCode:null,timedOut:true,authority:'absent',expected:'present'}
+  assert.equal(classifyStoreChange({...stalled,atDeadline:'owned-dialog'}),'prompt-stall')
+  assert.equal(classifyStoreChange({...stalled,atDeadline:'owned-no-dialog'}),'stall-no-owned-dialog')
+  assert.equal(classifyStoreChange({...stalled,atDeadline:'unverified'}),'stall-owner-unverified')
+  assert.equal(classifyStoreChange({...stalled,atDeadline:'not-observed'}),'stall-owner-unverified')
+  assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'present',expected:'present'}),'exited-clean')
+  assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'absent',expected:'present'}),'exited-unconfirmed')
+  assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'unknown',expected:'present'}),'exited-unconfirmed')
+  assert.equal(classifyStoreChange({exitCode:0,timedOut:false,atDeadline:'unverified',authority:'absent',expected:'absent'}),'exited-clean')
+  assert.equal(classifyStoreChange({exitCode:1,timedOut:false,atDeadline:'unverified',authority:'absent',expected:'present'}),'failed')
+  assert.equal(firstDivergence({inspect:'write-before-exit-timeout',trust:'prompt-stall'}),'inspect-write-before-child-exit')
+  assert.equal(firstDivergence({inspect:'timeout-identities-unconfirmed',trust:'exited-clean'}),'inspect-stall-identities-unconfirmed')
   assert.equal(firstDivergence({inspect:'timeout-before-identities',trust:'prompt-stall'}),'inspect-stall-before-identities')
+  assert.equal(firstDivergence({inspect:'identities-invalid',trust:'exited-clean'}),'inspect-failed')
   assert.equal(firstDivergence({inspect:'exited-clean',trust:'prompt-stall'}),'trust-prompt-stall')
   assert.equal(firstDivergence({inspect:'exited-clean',trust:'stall-owner-unverified'}),'trust-stall-without-owned-prompt')
+  assert.equal(firstDivergence({inspect:'exited-clean',trust:'exited-unconfirmed'}),'trust-exit-without-authority')
   assert.equal(firstDivergence({inspect:'exited-clean',trust:'not-run'}),'trust-not-run')
   assert.equal(firstDivergence({inspect:'exited-clean',trust:'exited-clean'}),'clean-exits-next-stage-unresolved')
   assert.equal(firstDivergence({inspect:'not-run',trust:'not-run'}),'not-started')
 })
 
 // Probe requirement: removal must verify the exact owned thumbprint absent and report failures, not rely on VM disposal.
-test('Restoration is verified only when the authority is absent and the trust child is gone',()=>{
-  assert.equal(restorationState({trustAttempted:true,trustChild:'exited',final:'absent'}),'verified-absent')
-  assert.equal(restorationState({trustAttempted:true,trustChild:'absent',final:'absent'}),'verified-absent')
-  assert.equal(restorationState({trustAttempted:true,trustChild:'owned',final:'absent'}),'unverified')
-  assert.equal(restorationState({trustAttempted:true,trustChild:'not-checked',final:'absent'}),'unverified')
-  assert.equal(restorationState({trustAttempted:true,trustChild:'exited',final:'present'}),'authority-present')
-  assert.equal(restorationState({trustAttempted:true,trustChild:'exited',final:'unknown'}),'unverified')
-  assert.equal(restorationState({trustAttempted:false,trustChild:'not-checked',final:'not-checked'}),'not-applicable')
+test('Restoration is verified only when the authority is absent and the launcher reported the trust child gone',()=>{
+  assert.equal(restorationState({trustAttempted:true,trustGone:true,final:'absent'}),'verified-absent')
+  assert.equal(restorationState({trustAttempted:true,trustGone:false,final:'absent'}),'unverified')
+  assert.equal(restorationState({trustAttempted:true,trustGone:true,final:'present'}),'authority-present')
+  assert.equal(restorationState({trustAttempted:true,trustGone:true,final:'unknown'}),'unverified')
+  assert.equal(restorationState({trustAttempted:false,trustGone:false,final:'not-checked'}),'not-applicable')
 })
 
 // Probe requirement: native execution guards prevent accidental use on personal computers.
@@ -181,18 +208,18 @@ test('Only a GitHub-hosted Windows runner passes the probe guard',()=>{
     assert.throws(()=>requireHostedWindows(env,platform),/disposable GitHub-hosted Windows runner/)
 })
 
+const owned=dialogs=>({owner:'owned',startMs:1796400000123,dialogs,others:0})
+const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+
 // Probe requirement: bounded child operations with persisted begin and end, observing only the owned child while it runs.
-test('An operation records begin before its child starts, observes only while it runs and checks the child after a deadline',async()=>{
+test('An operation records begin before its child starts, reads the owned dialog at the deadline and checks the child afterwards',async()=>{
   const journal=[]
   let ended=false,afterEnd=0,pollIndex=0
-  const polls=[
-    {owner:'owned',startMs:1796400000123,dialogs:0,others:0},
-    {owner:'owned',startMs:1796400000123,dialogs:1,others:0},
-  ]
+  const polls=[owned(0),owned(1)]
   const run=async(program,args,options)=>{
     journal.push({child:'started',timeoutMs:options.timeoutMs})
     options.onStart({pid:6120})
-    await new Promise(resolve=>setTimeout(resolve,150))
+    await pause(150)
     ended=true
     return {exitCode:null,signal:'SIGTERM',timedOut:true,stdout:'',stderr:''}
   }
@@ -211,9 +238,66 @@ test('An operation records begin before its child starts, observes only while it
   assert.deepEqual(journal.at(-1),{event:'child-after-end',operation:'trust',owner:'absent'})
   const end=journal.find(entry=>entry.event==='operation-end')
   assert.equal(end.timedOut,true)
-  assert.equal(end.exitCode,null)
-  assert.equal(classifyStoreChange(result),'prompt-stall')
+  assert.equal(end.childGone,true)
+  assert.equal(journal.find(entry=>entry.event==='observer-summary').atDeadline,'owned-dialog')
+  assert.equal(classifyStoreChange({...result,authority:'absent',expected:'present'}),'prompt-stall')
   let started=false
   await assert.rejects(monitorOperation({run:async()=>{started=true},record:async()=>{},operation:'trust',program:'powershell.exe',args:[],timeoutMs:Infinity}),/finite deadline/)
   assert.equal(started,false)
+})
+
+test('A dialog seen earlier, or only after the child settled, does not make a prompt stall',async()=>{
+  let polls=0,releaseRun
+  const runMayEnd=new Promise(resolve=>{releaseRun=resolve})
+  const sample=async()=>{
+    polls++
+    if(polls===1)return owned(1)
+    if(polls===2)throw new Error('helper timed out')
+    // This reading is still in flight when the child settles and only then reports a dialog.
+    if(polls===3){releaseRun();await pause(30)}
+    return owned(1)
+  }
+  const run=async(program,args,options)=>{
+    options.onStart({pid:6120})
+    await runMayEnd
+    return {exitCode:null,signal:null,timedOut:true,stdout:'',stderr:''}
+  }
+  const result=await monitorOperation({run,record:async event=>{safeEvent(event)},operation:'trust',program:'powershell.exe',args:[],timeoutMs:45_000,sample,intervalMs:10})
+  assert.equal(result.dialogsMax,1)
+  assert.equal(result.atDeadline,'unverified')
+  assert.equal(result.childGone,false)
+  assert.equal(classifyStoreChange({...result,authority:'absent',expected:'present'}),'stall-owner-unverified')
+})
+
+test('Only a launcher report or a launch that never started counts as the child being gone',async()=>{
+  const outcome=async run=>(await monitorOperation({run,record:async()=>{},operation:'inspect',program:'powershell.exe',args:[],timeoutMs:45_000})).childGone
+  assert.equal(await outcome(async()=>{throw new Error('spawn powershell.exe ENOENT')}),true)
+  assert.equal(await outcome(async(program,args,options)=>{options.onStart({pid:6120});throw new Error('launcher lost the child')}),false)
+  assert.equal(await outcome(async()=>({exitCode:0,signal:null,timedOut:false})),true)
+  assert.equal(await outcome(async()=>({exitCode:null,signal:null,timedOut:true})),false)
+})
+
+test('Identities count as written before a stall only when the complete set appears before the deadline',async t=>{
+  const folder=await mkdtemp(join(tmpdir(),'windows-pre-services-'))
+  t.after(()=>rm(folder,{recursive:true,force:true}))
+  const watchInspect=async({timeoutMs,writes})=>{
+    const file=join(folder,`identities-${timeoutMs}.json`)
+    const journal=[]
+    const run=async()=>{
+      for(const [at,text] of writes)setTimeout(()=>writeFile(file,text),at)
+      await pause(1000)
+      return {exitCode:null,signal:'SIGTERM',timedOut:true,stdout:'',stderr:''}
+    }
+    const result=await monitorOperation({run,record:async event=>{journal.push(safeEvent(event))},operation:'inspect',program:'powershell.exe',args:[],timeoutMs,identities:{file,matches:text=>identitiesMatch(text,EXPECTED_CONFIGURATION)}})
+    return {result,journal}
+  }
+  const partial=RECORDED_IDENTITIES.slice(0,RECORDED_IDENTITIES.length/2)
+  const onTime=await watchInspect({timeoutMs:45_000,writes:[[0,partial],[400,RECORDED_IDENTITIES]]})
+  assert.ok(onTime.result.identitiesMs>=400,'the partial file read before then must not count')
+  assert.deepEqual(onTime.journal.filter(entry=>entry.event==='identities-complete').length,1)
+  assert.equal(classifyInspect({...onTime.result,identities:'valid'}),'write-before-exit-timeout')
+  const late=await watchInspect({timeoutMs:100,writes:[[150,RECORDED_IDENTITIES]]})
+  assert.equal(late.result.identitiesMs,null)
+  assert.equal(late.journal.some(entry=>entry.event==='identities-complete'),false)
+  assert.equal(classifyInspect({...late.result,identities:'valid'}),'timeout-identities-unconfirmed')
 })
