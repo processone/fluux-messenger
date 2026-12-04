@@ -1237,8 +1237,12 @@ fn daily_log_name(day: u64) -> String {
 }
 
 /// Remove all but [`LOG_FILES_KEPT`] daily logs: `active`, which is being written, and the
-/// latest-dated others, even when a clock change left files dated after it. The date in the name
-/// orders them: creation times are coarse, absent on some file systems, and changed by copying.
+/// latest-dated ones before it. The date in the name orders them: creation times are coarse,
+/// absent on some file systems, and changed by copying.
+///
+/// A log dated after `active` is never removed. Ordinary and development builds share the default
+/// folder, so another process may still hold the previous day's file open: were files left ahead
+/// by a clock change counted, they would push that file out and Linux would unlink it.
 fn prune_daily_logs(log_dir: &std::path::Path, active: &str) {
     let Ok(entries) = std::fs::read_dir(log_dir) else {
         return;
@@ -1247,7 +1251,7 @@ fn prune_daily_logs(log_dir: &std::path::Path, active: &str) {
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
         .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| is_daily_log_name(name) && name != active)
+        .filter(|name| is_daily_log_name(name) && name.as_str() < active)
         .collect();
     names.sort_unstable_by(|a, b| b.cmp(a));
     for name in names.iter().skip(LOG_FILES_KEPT - 1) {
@@ -3047,30 +3051,33 @@ mod tests {
         assert_eq!(daily_log_name(20_454), "fluux.2026-01-01.log");
     }
 
+    // Two builds share the folder, and one has not rotated yet when the other starts a new day.
     #[test]
-    fn the_file_being_written_survives_logs_dated_after_it() {
+    fn logs_dated_after_today_do_not_push_out_the_file_another_writer_holds() {
         use std::io::Write;
         let dir = log_folder("future");
         for day in 1..=20 {
             std::fs::write(dir.join(format!("fluux.2999-01-{day:02}.log")), "ahead").unwrap();
         }
         let today = daily_log_name(utc_day());
+        let yesterday = daily_log_name(utc_day() - 1);
+        let mut other = std::fs::File::create(dir.join(&yesterday)).unwrap();
+        other.write_all(b"still open\n").unwrap();
 
         let mut writer = build_log_writer(&dir, true).unwrap();
         writer.write_all(b"started\n").unwrap();
 
         let kept = dated_logs(&dir);
-        assert_eq!(kept.len(), 14, "kept: {kept:?}");
+        assert!(kept.contains(&yesterday), "{yesterday} is open elsewhere: {kept:?}");
         assert!(kept.contains(&today), "{today} is being written: {kept:?}");
+        // Today and the 13 latest before it, plus the 20 dated ahead.
+        assert_eq!(kept.len(), 34, "kept: {kept:?}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn nothing_is_removed_while_writes_still_land_in_the_earlier_file() {
         let dir = log_folder("midnight");
-        for day in 1..=20 {
-            std::fs::write(dir.join(format!("fluux.2999-01-{day:02}.log")), "ahead").unwrap();
-        }
         let mut writer = build_log_writer(&dir, true).unwrap();
         let earlier = utc_day();
         // The next day's file is already there, but the appender has not moved to it.

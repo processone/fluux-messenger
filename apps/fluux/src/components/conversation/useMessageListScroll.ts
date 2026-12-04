@@ -1373,7 +1373,7 @@ export function useMessageListScroll({
     if (live.virtualizer || adjustment === 0) return false
     return positioningControllerRef.current?.preserveReadingLayout(id, () => {
       const before = scroller.scrollTop
-      scroller.scrollTop += adjustment
+      scroller.scrollTop = before + adjustment
       const geometry = readViewportGeometry(scroller, session.observedRowIdFor(id))
       // A correction the browser clamped away is not one.
       if (geometry.top !== before) noteScrollWrite('measurement')

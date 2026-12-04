@@ -239,12 +239,20 @@ test.describe('slow-moment sampler overhead', () => {
     const paired = Object.fromEntries((Object.keys(off) as (keyof Reading)[]).map(
       key => [key, median(runs.on.map((r, i) => r[key]! - runs.off[i][key]!))],
     ))
-    const summary = { browser: browserName, runs: RUNS, pairedMedianOnMinusOff: paired, off: { medians: off, runs: runs.off }, on: { medians: on, runs: runs.on } }
+    // Run-to-run noise of a frame-gap reading: how far the sampler-off runs alone spread. The
+    // sampler's paired median difference has to stay inside it.
+    const frameGaps = Object.fromEntries((Object.keys(off) as (keyof Reading)[]).filter(key => key.endsWith('GapMs')).map(key => {
+      const alone = runs.off.map(r => r[key]!)
+      const offSpread = Math.max(...alone) - Math.min(...alone)
+      return [key, { pairedDifference: paired[key], offSpread, withinNoise: paired[key] <= offSpread }]
+    }))
+    const summary = { browser: browserName, runs: RUNS, frameGaps, pairedMedianOnMinusOff: paired, off: { medians: off, runs: runs.off }, on: { medians: on, runs: runs.on } }
     await mkdir(testInfo.outputDir, { recursive: true })
     const path = testInfo.outputPath('slow-moment-overhead.json')
     await writeFile(path, JSON.stringify(summary, null, 2))
     await testInfo.attach('slow-moment-overhead', { path, contentType: 'application/json' })
     // Ceiling, not a target: a millisecond of added scripting would cost frames on slow machines.
     expect(paired.wheelScriptMsPerFrame).toBeLessThan(1)
+    for (const [key, gap] of Object.entries(frameGaps)) expect.soft(gap.withinNoise, `${key} ${JSON.stringify(gap)}`).toBe(true)
   })
 })
