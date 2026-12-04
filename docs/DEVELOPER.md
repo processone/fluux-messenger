@@ -214,6 +214,13 @@ npm run test:run -w @fluux/sdk -- --maxWorkers=1
   previews across viewport sizes, themes, and text sizes.
 - `scroll-header-edge`: opaque first-row coverage below the intact coloured divider,
   with calibrated one-pixel controls across display scales, text sizes, and list modes.
+- `scroll-header-edge-window`: macOS WebKit only, 1x, in a direct chat and a room. Reads Playwright's
+  screencast frames, the window server's picture of the composited window, because `page.screenshot`
+  never shows a message row between the divider and the fade at fractional text sizes. It is opt-in
+  and not part of `test:scroll` or `test:e2e`: each frame stream takes a window-server buffer, and
+  several at once can end the login session. `npm run test:scroll-header-window` runs it through
+  `e2e/playwright.window.config.ts`, which caps it at one worker and always builds and serves this
+  checkout. If port 4173 is taken, set `FLUUX_E2E_PORT` to a free one.
 
 The reading and live-edge suites share their setup, geometry helpers, and after-test
 scroll diagnostics in `e2e/harness/scrollHarness.ts`. Discovery lists tests within

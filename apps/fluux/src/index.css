@@ -2002,6 +2002,17 @@ input[type="range"]::-moz-range-thumb {
   --fluux-aurora-4: hsl(calc(var(--fluux-accent-h) + 50), var(--fluux-accent-s), clamp(66%, calc(var(--fluux-accent-l) + 14%), 80%));
 }
 
+/* Owner of the conversation headers' height (ChatHeader, RoomHeader): 3.5rem, rounded to a whole pixel.
+   When the header's origin and the offset from its bottom to the message list are pixel-aligned, a
+   fractional header height puts the list top on a fractional pixel. macOS WebKit can then paint the
+   scroller's clip from the pixel above while the top fade starts on the pixel below, showing one row of
+   the first message between the divider and the fade.
+   The first declaration is the fallback for engines without round(). */
+.aurora-horizon {
+  height: 3.5rem;
+  height: round(3.5rem, 1px);
+}
+
 /* Aurora horizon: a 1px identity hairline riding ON TOP of the header's
    standard divider (which stays underneath — the audit's seam-visibility
    guarantees are untouched). Fades at both ends; the tokens flip to the
