@@ -323,7 +323,7 @@ for (const open of ['click', 'keyboard'] as const) {
     await expect(overlay, 'the fading overlay receives the press').toHaveAttribute('data-received-press', '')
     await expect(opener).toBeFocused()
     // A second Escape is consumed: it must not reach the opener behind the panel.
-    await opener.evaluate(element => element.addEventListener('keydown', event => { if (event.key === 'Escape') element.dataset.escaped = 'true' }))
+    await opener.evaluate(element => element.addEventListener('keydown', event => { if ((event as KeyboardEvent).key === 'Escape') element.dataset.escaped = 'true' }))
     await page.keyboard.press('Escape')
     await expect(opener).not.toHaveAttribute('data-escaped')
     // The app's own Tab order applies again: from the timeline to the composer.
