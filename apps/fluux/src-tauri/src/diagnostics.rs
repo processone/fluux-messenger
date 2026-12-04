@@ -9,6 +9,7 @@ use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
 use std::hash::BuildHasher;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 use time::{Duration, OffsetDateTime};
@@ -343,9 +344,13 @@ static URL_HOST: LazyLock<Regex> = LazyLock::new(|| {
 /// Places where the app's and the proxy's log lines print a server name or address.
 static SERVER_FIELD: LazyLock<Regex> = LazyLock::new(|| {
     regex(
-        r#"((?i:\b(?:domain|host|server|server_input|srv|peer)=(?:Some\()?"?|\bServer: |MUC service: |HTTP Upload service: |component\(s\) on |start\(\) \(|DnsName\(\\?"))(\[[0-9A-Fa-f:.]+\]|[^\s"'()\[\],;\\:/]+)(://)?"#,
+        r#"((?i:\b(?:domain|host|server|server_input|srv|peer|tls_name)=(?:Some\()?"?|\bServer: |MUC service: |HTTP Upload service: |component\(s\) on |start\(\) \(|TCP connect failed to |DNS resolution failed for |no addresses resolved for |TLS handshake failed with |DnsName\(\\?"))(\[[0-9A-Fa-f:.]+\]|[^\s"'()\[\],;\\:/]+)(://)?"#,
     )
 });
+/// Candidate IP literals; [`is_remote_ip`] decides which are addresses.
+static IP_V4: LazyLock<Regex> = LazyLock::new(|| regex(r"\d{1,3}(?:\.\d{1,3}){3}"));
+static IP_V6: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?:\.\d{1,3}){3})?"));
 static HOSTNAME: LazyLock<Regex> =
     LazyLock::new(|| regex(r"[\p{L}\p{N}_\-]+(?:\.[\p{L}\p{N}_\-]+)+"));
 
@@ -354,6 +359,23 @@ fn is_local_name(host: &str) -> bool {
         host.to_ascii_lowercase().as_str(),
         "localhost" | "127.0.0.1" | "[::1]" | "tauri.localhost" | "ipc.localhost" | "none"
     ) || host.starts_with("addr:")
+}
+
+/// Whether `line[start..end]` is an IP address that names another machine.
+fn is_remote_ip(line: &str, start: usize, end: usize) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let mut before = line[..start].chars().rev();
+    let previous = before.next();
+    // `fs::add` is a Rust path, and `Chrome/130.0.0.0` a product version.
+    if previous.is_some_and(word)
+        || line[end..].starts_with(word)
+        || (previous == Some('/') && before.next().is_some_and(word))
+    {
+        return false;
+    }
+    line[start..end]
+        .parse::<IpAddr>()
+        .is_ok_and(|ip| !ip.is_loopback() && !ip.is_unspecified())
 }
 
 fn percent_decode(text: &str) -> String {
@@ -403,7 +425,9 @@ impl AddressScrubber {
     fn token(&self, address: &str) -> String {
         format!(
             "addr:{:08x}",
-            self.key.hash_one(address.to_lowercase()) as u32
+            // `[v6]` and `v6` are one address.
+            self.key
+                .hash_one(address.trim_matches(['[', ']']).to_lowercase()) as u32
         )
     }
 
@@ -460,6 +484,8 @@ impl AddressScrubber {
                 format!("{}{}", &c[1], self.token(value))
             }
         });
+        let line = self.scrub_ips(&IP_V6, &line);
+        let line = self.scrub_ips(&IP_V4, &line);
         HOSTNAME
             .replace_all(&line, |c: &Captures| {
                 let name = c[0].to_lowercase();
@@ -472,6 +498,19 @@ impl AddressScrubber {
                     self.token(&name)
                 } else {
                     c[0].to_string()
+                }
+            })
+            .into_owned()
+    }
+
+    fn scrub_ips(&self, pattern: &Regex, line: &str) -> String {
+        pattern
+            .replace_all(line, |c: &Captures| {
+                let found = c.get(0).expect("a match has a whole group");
+                if is_remote_ip(line, found.start(), found.end()) {
+                    self.token(found.as_str())
+                } else {
+                    found.as_str().to_string()
                 }
             })
             .into_owned()
@@ -528,6 +567,20 @@ fn resource_length(before: &str, rest: &str) -> usize {
 // Export
 // ---------------------------------------------------------------------------
 
+/// The date of a `fluux.YYYY-MM-DD.log` file name.
+fn log_date(name: &str) -> Option<&str> {
+    let date = name.strip_prefix("fluux.")?.strip_suffix(".log")?;
+    let well_formed = date.len() == 10
+        && date.bytes().enumerate().all(|(i, b)| {
+            if i == 4 || i == 7 {
+                b == b'-'
+            } else {
+                b.is_ascii_digit()
+            }
+        });
+    well_formed.then_some(date)
+}
+
 /// Log files in `dir` named `fluux.YYYY-MM-DD.log` whose date lies in the
 /// `EXPORT_DAYS` days ending on `now`'s UTC date (the appender rotates in UTC),
 /// oldest first. Any listing failure is an error: a partial list would read as
@@ -539,21 +592,10 @@ pub fn log_files_in_window(dir: &Path, now: OffsetDateTime) -> io::Result<Vec<(S
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(date) = name
-            .strip_prefix("fluux.")
-            .and_then(|n| n.strip_suffix(".log"))
-        else {
+        let Some(date) = log_date(&name) else {
             continue;
         };
-        let well_formed = date.len() == 10
-            && date.bytes().enumerate().all(|(i, b)| {
-                if i == 4 || i == 7 {
-                    b == b'-'
-                } else {
-                    b.is_ascii_digit()
-                }
-            });
-        if well_formed && date >= oldest.as_str() && date <= newest.as_str() {
+        if date >= oldest.as_str() && date <= newest.as_str() {
             files.push((date.to_string(), entry.path()));
         }
     }
@@ -623,9 +665,35 @@ pub fn write_export(
     Ok(())
 }
 
+/// Writes the export of `log_dir` to `destination`. A daily log is refused as
+/// destination: the export would replace one of its own sources.
+pub fn save_export(
+    destination: &Path,
+    environment_line: &str,
+    log_dir: &Path,
+    now: OffsetDateTime,
+    export_note: &str,
+) -> io::Result<()> {
+    // Lowercased because Windows and macOS file names ignore case.
+    let name = destination
+        .file_name()
+        .map(|name| name.to_string_lossy().to_lowercase());
+    let parent = destination.parent().and_then(|dir| dir.canonicalize().ok());
+    if name.as_deref().and_then(log_date).is_some() && parent == log_dir.canonicalize().ok() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the destination is one of the log files being exported",
+        ));
+    }
+    replace_file(destination, |out| {
+        let scrubber = AddressScrubber::new(RandomState::new());
+        write_export(out, environment_line, log_dir, now, export_note, scrubber)
+    })
+}
+
 /// Runs `write` into a sibling file and puts it at `destination` only once it
 /// is complete, so a failure leaves whatever was there.
-pub fn replace_file(
+fn replace_file(
     destination: &Path,
     write: impl FnOnce(&mut io::BufWriter<std::fs::File>) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -794,6 +862,49 @@ ERROR webview: render@tauri://localhost/assets/index.js:1:2 (fluux.log, main.rs,
         ] {
             assert!(!lower.contains(secret), "{secret} survived in:\n{out}");
         }
+    }
+
+    // Shaped as happy_eyeballs.rs and xmpp_proxy/mod.rs report failed endpoints.
+    const FAILED_ENDPOINTS: &str = r#"ERROR fluux::xmpp_proxy: Upstream connection failed; closing WebSocket with reason error=TCP connect failed to edge:5223: all 3 address(es) failed:
+  - [2001:db8::7]:5223: Network is unreachable (os error 101)
+  - 192.0.2.44:5223: Connection refused (os error 111)
+  - 2001:db8:0:0:0:0:0:9: timed out
+INFO fluux::xmpp_proxy: Trying endpoint host=edge tls_name="intranet"
+ERROR fluux::xmpp_proxy: DNS resolution failed for mailhub:5222: failed to lookup address information
+INFO webview: ua=Mozilla/5.0 Chrome/130.0.0.0 at 12:34:56 in std::fs::read, bound to [::1]:5222 and 127.0.0.1"#;
+
+    #[test]
+    fn failed_endpoint_addresses_are_replaced_and_other_numbers_kept() {
+        let out = scrubbed(
+            &mut AddressScrubber::new(RandomState::new()),
+            FAILED_ENDPOINTS,
+        );
+        for secret in ["edge", "2001:db8", "192.0.2.44", "intranet", "mailhub"] {
+            assert!(!out.contains(secret), "{secret} survived in:\n{out}");
+        }
+        assert!(out.contains("]:5223: Network is unreachable (os error 101)"));
+        assert!(out.ends_with(
+            "ua=Mozilla/5.0 Chrome/130.0.0.0 at 12:34:56 in std::fs::read, bound to [::1]:5222 and 127.0.0.1"
+        ));
+    }
+
+    // The save dialog offers any file, including the logs being exported.
+    #[test]
+    fn a_source_log_is_refused_as_destination_and_other_files_are_overwritten() {
+        let dir = temp_dir("destination");
+        write(&dir, "fluux.2026-03-30.log", "source line\n");
+        write(&dir, "diagnostics.txt", "earlier export");
+        let save = |name: &str| save_export(&dir.join(name), "[Environment]", &dir, now(), "");
+
+        assert!(save("fluux.2026-03-30.log").is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("fluux.2026-03-30.log")).unwrap(),
+            "source line\n"
+        );
+        save("diagnostics.txt").unwrap();
+        let saved = std::fs::read_to_string(dir.join("diagnostics.txt")).unwrap();
+        assert!(saved.ends_with("source line\n"));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -1212,11 +1212,13 @@ async fn save_diagnostics(
 ) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
 
-    let now = time::OffsetDateTime::now_utc();
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
-        .set_file_name(format!("fluux-diagnostics-{}.txt", now.date()))
+        .set_file_name(format!(
+            "fluux-diagnostics-{}.txt",
+            time::OffsetDateTime::now_utc().date()
+        ))
         .add_filter("Text", &["txt"])
         .save_file(move |path| {
             let _ = tx.send(path);
@@ -1228,11 +1230,10 @@ async fn save_diagnostics(
     let dir = log_directory.0.clone();
     let environment = diagnostics::logged_environment_line();
     let note = export_note.unwrap_or_default();
+    // Read once the dialog is confirmed, which may be after midnight.
+    let now = time::OffsetDateTime::now_utc();
     tauri::async_runtime::spawn_blocking(move || {
-        diagnostics::replace_file(&path, |out| {
-            let scrubber = diagnostics::AddressScrubber::new(Default::default());
-            diagnostics::write_export(out, &environment, &dir, now, &note, scrubber)
-        })
+        diagnostics::save_export(&path, &environment, &dir, now, &note)
     })
     .await
     .map_err(|error| error.to_string())?
