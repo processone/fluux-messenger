@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "Meldingshistorikken vil bli permanent slettet.",
         "draft": "Utkast",
         "messageRequestPreview": "Meldingsforespørsel",
+        "messageRequestCapNotice": "Viser de {{limit}} nyeste meldingene. Resten flyttes til chatten når du godtar.",
         "messageRequestsHeading": "Meldingsforespørsler"
     },
     "contacts": {
@@ -1988,6 +1989,7 @@
         "previewBanner": "Du ser en forhåndsvisning av et søkeresultat",
         "goToMessage": "Gå til melding",
         "loadingContext": "Laster meldinger…",
+        "previewCapNotice": "Forhåndsvisningen er begrenset til {{limit}} meldinger. Eldre meldinger finnes i samtalen.",
         "errors": {
             "serverNeedsWords": "Serverarkivet trenger ord å søke etter, unntatt i en samtale mellom to",
             "failed": "Søket mislyktes",

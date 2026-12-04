@@ -134,6 +134,7 @@
         "deleteConfirmMessage": "Ziņojumu vēsture tiks neatgriezeniski dzēsta.",
         "draft": "Melnraksts",
         "messageRequestPreview": "Ziņojuma pieprasījums",
+        "messageRequestCapNotice": "Tiek rādīti {{limit}} jaunākie ziņojumi. Pārējie pāriet tērzēšanā, kad pieņemat.",
         "messageRequestsHeading": "Ziņojumu pieprasījumi"
     },
     "contacts": {
@@ -1991,6 +1992,7 @@
         "previewBanner": "Jūs skatāt meklēšanas rezultāta priekšskatījumu",
         "goToMessage": "Doties uz ziņu",
         "loadingContext": "Ielādē ziņas…",
+        "previewCapNotice": "Priekšskatījums ir ierobežots līdz {{limit}} ziņojumiem. Agrākie ziņojumi ir sarunā.",
         "errors": {
             "serverNeedsWords": "Servera arhīvam meklēšanai vajag vārdus, izņemot sarunu divatā",
             "failed": "Meklēšana neizdevās",

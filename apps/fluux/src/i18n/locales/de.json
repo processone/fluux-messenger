@@ -135,6 +135,7 @@
         "deleteConfirmMessage": "Der Nachrichtenverlauf wird dauerhaft gelöscht.",
         "draft": "Entwurf",
         "messageRequestPreview": "Nachrichtenanfrage",
+        "messageRequestCapNotice": "Die neuesten {{limit}} Nachrichten werden angezeigt. Der Rest wandert in den Chat, sobald du annimmst.",
         "messageRequestsHeading": "Nachrichtenanfragen"
     },
     "contacts": {
@@ -1990,6 +1991,7 @@
         "previewBanner": "Sie sehen eine Vorschau eines Suchergebnisses",
         "goToMessage": "Zur Nachricht gehen",
         "loadingContext": "Nachrichten werden geladen…",
+        "previewCapNotice": "Die Vorschau ist auf {{limit}} Nachrichten begrenzt. Frühere Nachrichten stehen in der Unterhaltung.",
         "errors": {
             "serverNeedsWords": "Das Serverarchiv braucht Suchbegriffe, außer in einer Unterhaltung zu zweit",
             "failed": "Suche fehlgeschlagen",

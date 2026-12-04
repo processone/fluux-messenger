@@ -5,8 +5,10 @@
  * - Both stranger message bodies appear in the DOM
  * - Accept / Ignore / Block buttons call their respective callbacks
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+import { useEvents } from '@fluux/sdk'
+import { PREVIEW_MESSAGE_LIMIT } from '@/utils/previewMessageLimit'
 import { StrangerRequestPreviewView } from './StrangerRequestPreviewView'
 
 // ---------------------------------------------------------------------------
@@ -14,7 +16,7 @@ import { StrangerRequestPreviewView } from './StrangerRequestPreviewView'
 // ---------------------------------------------------------------------------
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string, fallback?: string) => fallback ?? key,
+    t: (key: string, fallback?: unknown) => typeof fallback === 'string' ? fallback : key,
     i18n: { language: 'en', changeLanguage: vi.fn() },
   }),
   Trans: ({ children }: { children: React.ReactNode }) => children,
@@ -33,8 +35,8 @@ vi.mock('@/hooks', () => ({
 // doesn't have to boot the full virtualizer / MessageBubble tree.
 // ---------------------------------------------------------------------------
 vi.mock('./SearchContextView', () => ({
-  SearchContextMessageList: ({ messages }: { messages: { body: string; id: string }[] }) => (
-    <div data-testid="message-list">
+  SearchContextMessageList: ({ messages, isHistoryComplete }: { messages: { body: string; id: string }[]; isHistoryComplete?: boolean }) => (
+    <div data-testid="message-list" data-history-complete={String(!!isHistoryComplete)}>
       {messages.map((m) => (
         <div key={m.id} data-testid="message-body">
           {m.body}
@@ -163,5 +165,36 @@ describe('StrangerRequestPreviewView', () => {
   it('shows the message-request subtitle', () => {
     renderView()
     expect(screen.getByText('Message request')).toBeInTheDocument()
+  })
+
+  describe('with more than the preview limit', () => {
+    const many = Array.from({ length: PREVIEW_MESSAGE_LIMIT + 1 }, (_, index) => ({
+      id: `m${index}`, from: STRANGER_JID, body: `body ${index}`, timestamp: new Date(1_000_000 + index * 1000),
+    }))
+    const defaultEvents = vi.mocked(useEvents).getMockImplementation()!
+    const withMessages = (list: typeof many) => vi.mocked(useEvents).mockReturnValue({
+      ...defaultEvents(), strangerConversations: { [STRANGER_JID]: list },
+    })
+    afterEach(() => { vi.mocked(useEvents).mockImplementation(defaultEvents) })
+
+    it('renders the newest 300 without the oldest and shows the notice', () => {
+      withMessages(many)
+      renderView()
+      expect(screen.getAllByTestId('message-body')).toHaveLength(PREVIEW_MESSAGE_LIMIT)
+      expect(screen.queryByText('body 0')).toBeNull()
+      expect(screen.getByText('body 1')).toBeInTheDocument()
+      expect(screen.getByText('body 300')).toBeInTheDocument()
+      expect(screen.getByText('conversations.messageRequestCapNotice')).toBeInTheDocument()
+      // A complete history draws "Beginning of conversation", false above a hidden older message.
+      expect(screen.getByTestId('message-list')).toHaveAttribute('data-history-complete', 'false')
+    })
+
+    it('shows no notice at exactly 300', () => {
+      withMessages(many.slice(1))
+      renderView()
+      expect(screen.getAllByTestId('message-body')).toHaveLength(PREVIEW_MESSAGE_LIMIT)
+      expect(screen.queryByText('conversations.messageRequestCapNotice')).toBeNull()
+      expect(screen.getByTestId('message-list')).toHaveAttribute('data-history-complete', 'true')
+    })
   })
 })

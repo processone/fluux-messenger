@@ -134,6 +134,7 @@
         "deleteConfirmMessage": "História správ bude natrvalo vymazaná.",
         "draft": "Koncept",
         "messageRequestPreview": "Žiadosť o správu",
+        "messageRequestCapNotice": "Zobrazuje sa {{limit}} najnovších správ. Zvyšok sa presunie do četu po prijatí.",
         "messageRequestsHeading": "Žiadosti o správy"
     },
     "contacts": {
@@ -1993,6 +1994,7 @@
         "previewBanner": "Prezeráte si náhľad výsledku hľadania",
         "goToMessage": "Prejsť na správu",
         "loadingContext": "Načítavajú sa správy…",
+        "previewCapNotice": "Náhľad je obmedzený na {{limit}} správ. Staršie správy sú v konverzácii.",
         "errors": {
             "serverNeedsWords": "Archív servera potrebuje slová na hľadanie, okrem konverzácie medzi dvoma ľuďmi",
             "failed": "Hľadanie zlyhalo",

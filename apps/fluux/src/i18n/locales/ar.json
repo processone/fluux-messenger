@@ -133,6 +133,7 @@
         "deleteConfirmMessage": "سيتم حذف سجل الرسائل نهائيًا.",
         "draft": "مسودة",
         "messageRequestPreview": "طلب رسالة",
+        "messageRequestCapNotice": "يتم عرض أحدث {{limit}} رسالة. تنتقل البقية إلى الدردشة عند القبول.",
         "messageRequestsHeading": "طلبات الرسائل"
     },
     "contacts": {
@@ -1996,6 +1997,7 @@
         "previewBanner": "أنت تشاهد معاينة لنتيجة بحث",
         "goToMessage": "الانتقال إلى الرسالة",
         "loadingContext": "جارٍ تحميل الرسائل…",
+        "previewCapNotice": "المعاينة محدودة بـ {{limit}} رسالة. الرسائل الأقدم موجودة في المحادثة.",
         "errors": {
             "serverNeedsWords": "يحتاج أرشيف الخادم إلى كلمات للبحث، إلا داخل محادثة فردية",
             "failed": "فشل البحث",
