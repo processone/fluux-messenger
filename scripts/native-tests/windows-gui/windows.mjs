@@ -122,10 +122,10 @@ async function port() {
 async function loadJourney(file) {
   const journey = checkJourney(JSON.parse(await readFile(file, 'utf8')))
   // In run mode this file executes from the workspace export, so the module resolves inside reviewed source.
-  const source = await realpath.native(resolve(here, '../../..'))
+  const source = await realpath(resolve(here, '../../..'))
   const module = join(source, ...journey.module.split('/'))
   // A link or junction anywhere on the way would import a file other than the one checked here.
-  assert.equal(await realpath.native(module), module, 'Journey module must be a file of the source export itself')
+  assert.equal(await realpath(module), module, 'Journey module must be a file of the source export itself')
   assert.match(journey.blob, /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/, 'The launcher must name the committed journey blob')
   assert.equal(gitBlobId(await readFile(module), journey.blob.length === 64 ? 'sha256' : 'sha1'), journey.blob,
     'Journey module differs from the reviewed commit')

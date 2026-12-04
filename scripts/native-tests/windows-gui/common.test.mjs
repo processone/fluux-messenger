@@ -86,7 +86,6 @@ async function profiles(action) {
   } finally { await rm(directory, { recursive: true }) }
 }
 
-// Review finding: Windows must refuse an exported journey whose bytes differ from the commit's blob.
 test('journey blob id matches Git for the exported bytes and changes with them', () => {
   const module = 'scripts/native-tests/windows-gui/tls-sign-in/tls-sign-in-journey.mjs'
   const cwd = new URL('.', import.meta.url)
