@@ -243,6 +243,30 @@ describe('ScrollGestureSampler', () => {
     expect(field(h.lines[0], 'inputs')).toBe('2')
   })
 
+  it('judges the next input against when the last one happened, not when it was handled', () => {
+    // Created at 100 ms but handled at 300; the next was created 350 ms after it. Judged from the
+    // handling time the two would look 150 ms apart.
+    h.advance(300, false)
+    h.wheel(100, 0, 100)
+    h.sampler.scrolled(40, 100)
+    h.advance(600, false)
+    h.wheel(100, 0, 450)
+    h.quiet()
+    expect(h.lines).toHaveLength(1)
+    expect(field(h.lines[0], 'inputs')).toBe('1')
+  })
+
+  it('does not let a scroll event 300 ms after the last one extend the gesture', () => {
+    h.wheel()
+    h.sampler.scrolled(40)
+    h.frame(16)
+    h.advance(h.now() + 400, false)
+    h.sampler.scrolled(80)
+    expect(h.pendingFrames()).toBe(0)
+    expect(field(h.lines[0], 'durationMs')).toBe('0')
+    expect(field(h.lines[0], 'worstGapMs')).toBe('400')
+  })
+
   it('keeps a continuously active gesture whole past ten seconds and counts every frame', () => {
     h.wheel()
     h.frame(90)

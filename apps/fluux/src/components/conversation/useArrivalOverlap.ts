@@ -1,19 +1,26 @@
-import { useLayoutEffect, useRef } from 'react'
-import { noteScrollOverlap } from './scrollGestureTelemetry'
+import { useLayoutEffect } from 'react'
+import { chatStore, roomStore } from '@fluux/sdk'
+import { isSlowMomentSamplingEnabled, noteScrollOverlap } from './scrollGestureTelemetry'
+
+type Arrivals = { lastArrivedMessage: Map<string, unknown> }
 
 /**
- * Mark the open scroll gesture when a live message reaches this conversation. The SDK's ingress
- * token advances only for accepted message events, so history loads and window shifts never count,
- * whatever the list then decides to do about the position.
+ * Mark the open scroll gesture when a live message reaches this conversation. The stores replace
+ * `lastArrivedMessage` only for a delivery classified as live, so history loads and archive
+ * lookups never count, whatever the list then does about the position.
  */
-export function useArrivalOverlap(conversationId: string, ingressVersion: number | undefined): void {
-  const seen = useRef({ conversationId, ingressVersion: ingressVersion ?? 0 })
+export function useArrivalOverlap(conversationId: string): void {
   useLayoutEffect(() => {
-    const version = ingressVersion ?? 0
-    const previous = seen.current
-    seen.current = { conversationId, ingressVersion: version }
-    if (previous.conversationId === conversationId && version > previous.ingressVersion) {
-      noteScrollOverlap('arrival')
+    if (!isSlowMomentSamplingEnabled()) return
+    const onChange = (state: Arrivals, previous: Arrivals) => {
+      const message = state.lastArrivedMessage.get(conversationId)
+      if (message && message !== previous.lastArrivedMessage.get(conversationId)) noteScrollOverlap('arrival')
     }
-  }, [conversationId, ingressVersion])
+    const stopChat = chatStore.subscribe(onChange)
+    const stopRoom = roomStore.subscribe(onChange)
+    return () => {
+      stopChat()
+      stopRoom()
+    }
+  }, [conversationId])
 }

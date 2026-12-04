@@ -9,6 +9,7 @@ import { PositioningController } from './positioningController'
 import { getScrollShadowSnapshot, resetScrollShadowDiagnostics } from './scrollPositionShadow'
 import { useMessageListScroll, type UseMessageListScrollResult } from './useMessageListScroll'
 import * as scrollBinding from './useScrollContainerBinding'
+import * as telemetry from './scrollGestureTelemetry'
 import { useTanstackMessageVirtualizer } from './tanstackMessageVirtualizer'
 import { MEDIA_LOAD_DEBOUNCE_MS } from './useMediaGrowthPreservation'
 
@@ -283,6 +284,24 @@ describe.each(['ref', 'resize'] as const)('installed TanStack measurement throug
     expect(scrollStateManager.getSavedScrollTop('room')).toBe(0)
     expect(scrollStateManager.getSavedAnchor('room')).toEqual({ messageId: scope.rows[2].rowId, fraction: 1 })
     expect(getScrollShadowSnapshot().instrumentationErrors).toEqual([])
+  })
+})
+
+// Intent: FLM-1041 part 2, a [ScrollGesture] line counts the corrections that moved the reader.
+describe('size corrections counted for a gesture', () => {
+  it.each([
+    { browser: 'applies', counted: [['measurement']] },
+    { browser: 'drops', counted: [] },
+  ])('follows the resulting position when the browser $browser the write', ({ browser, counted }) => {
+    const scope = fixture()
+    scope.move(2000, true)
+    settle()
+    if (browser === 'drops') {
+      Object.defineProperty(scope.scroller, 'scrollTop', { configurable: true, get: () => 2000, set: () => {} })
+    }
+    const noted = vi.spyOn(telemetry, 'noteScrollWrite')
+    scope.measure([[5, 200]], 'resize')
+    expect(noted.mock.calls).toEqual(counted)
   })
 })
 

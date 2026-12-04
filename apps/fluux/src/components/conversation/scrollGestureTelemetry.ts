@@ -66,6 +66,6 @@ export function noteScrollOverlap(what: ScrollOverlap): void {
   instance?.noteOverlap(what)
 }
 
-export function noteScrolled(top: number): void {
-  instance?.scrolled(top)
+export function noteScrolled(top: number, eventAt?: number): void {
+  instance?.scrolled(top, eventAt)
 }

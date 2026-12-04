@@ -1372,9 +1372,11 @@ export function useMessageListScroll({
     if (positioningControllerRef.current?.ownsMessageTarget()) return reconcileMessageTargetAfterResize()
     if (live.virtualizer || adjustment === 0) return false
     return positioningControllerRef.current?.preserveReadingLayout(id, () => {
+      const before = scroller.scrollTop
       scroller.scrollTop += adjustment
-      noteScrollWrite('measurement')
       const geometry = readViewportGeometry(scroller, session.observedRowIdFor(id))
+      // A correction the browser clamped away is not one.
+      if (geometry.top !== before) noteScrollWrite('measurement')
       session.recordProgrammaticWrite(id, Date.now(), geometry)
       return geometry.height - geometry.top - geometry.client < 1
     }) ?? false
@@ -1567,7 +1569,7 @@ export function useMessageListScroll({
 
     const el = e.currentTarget
     const { scrollTop, scrollHeight, clientHeight } = el
-    noteScrolled(scrollTop)
+    noteScrolled(scrollTop, e.timeStamp)
     const distFromBottom = scrollHeight - scrollTop - clientHeight
     const now = Date.now()
 

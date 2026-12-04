@@ -479,8 +479,9 @@ export function useTanstackMessageVirtualizer({
       const delta = above ? options.adjustments ?? 0 : 0
       retargetLibraryWrite(instance, base, delta)
       elementScroll(base - hold, { ...options, adjustments: delta }, instance)
-      // A zero delta rewrites the position the reader already has: no correction happened.
-      if (scroller && delta !== 0) noteScrollWrite(source)
+      // Judged by the result: a delta can be clamped away, and repaying a held correction moves
+      // the reader with no new delta.
+      if (scroller && scroller.scrollTop !== live) noteScrollWrite(source)
       observer?.({ phase: 'after', source, behavior: options.behavior })
       if (instance.scrollElement) reportWritten(instance, instance.scrollElement.scrollTop)
     },

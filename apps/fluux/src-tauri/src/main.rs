@@ -1263,7 +1263,7 @@ fn utc_day() -> u64 {
         .map_or(0, |since| since.as_secs() / 86_400)
 }
 
-/// The daily appender, pruning once it has opened a new day's file.
+/// The daily appender, pruning once a line has reached a new day's file.
 struct LogWriter {
     appender: tracing_appender::rolling::RollingFileAppender,
     /// The folder to prune, or `None` to delete nothing.
@@ -1272,26 +1272,34 @@ struct LogWriter {
 }
 
 impl LogWriter {
-    fn prune_for(&mut self, today: u64) {
-        let Some(log_dir) = &self.prune else { return };
-        if today == self.pruned_on {
-            return;
+    /// Write, and on the first write of a day prune around the file that write landed in. The
+    /// appender does not say which file it holds, and it reads the clock itself, so a write that
+    /// crosses midnight can still go to the earlier day's file: only the growth of the day's file
+    /// identifies it. Until then nothing is removed.
+    fn write_on(&mut self, today: u64, buf: &[u8]) -> std::io::Result<usize> {
+        let due = self
+            .prune
+            .as_ref()
+            .filter(|_| today != self.pruned_on)
+            .map(|log_dir| {
+                let path = log_dir.join(daily_log_name(today));
+                let size = std::fs::metadata(&path).map_or(0, |file| file.len());
+                (log_dir.clone(), path, size)
+            });
+        let written = std::io::Write::write(&mut self.appender, buf)?;
+        if let Some((log_dir, path, size)) = due {
+            if std::fs::metadata(path).is_ok_and(|file| file.len() > size) {
+                prune_daily_logs(&log_dir, &daily_log_name(today));
+                self.pruned_on = today;
+            }
         }
-        // The appender reads the clock itself, so at midnight a write can still land in the
-        // previous day's file. The day counts only once its own file exists.
-        let active = daily_log_name(today);
-        if log_dir.join(&active).is_file() {
-            prune_daily_logs(log_dir, &active);
-            self.pruned_on = today;
-        }
+        Ok(written)
     }
 }
 
 impl std::io::Write for LogWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let written = self.appender.write(buf)?;
-        self.prune_for(utc_day());
-        Ok(written)
+        self.write_on(utc_day(), buf)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -1300,28 +1308,22 @@ impl std::io::Write for LogWriter {
 }
 
 /// The daily-rotating writer (`fluux.YYYY-MM-DD.log`). With `prune`, it keeps only
-/// [`LOG_FILES_KEPT`] daily logs, today's included.
+/// [`LOG_FILES_KEPT`] daily logs, today's included, from its first line on.
 fn build_log_writer(
     log_dir: &std::path::Path,
     prune: bool,
 ) -> Result<LogWriter, tracing_appender::rolling::InitError> {
-    let before = utc_day();
     let appender = tracing_appender::rolling::Builder::new()
         .rotation(tracing_appender::rolling::Rotation::DAILY)
         .filename_prefix("fluux")
         .filename_suffix("log")
         .build(log_dir)?;
-    let mut writer = LogWriter {
+    Ok(LogWriter {
         appender,
         prune: prune.then(|| log_dir.to_path_buf()),
-        // No day yet, so the call below prunes.
+        // No day yet, so the first write prunes.
         pruned_on: u64::MAX,
-    };
-    // If midnight passed while opening, the file is the earlier day's.
-    let today = utc_day();
-    let opened = if log_dir.join(daily_log_name(today)).is_file() { today } else { before };
-    writer.prune_for(opened);
-    Ok(writer)
+    })
 }
 
 fn default_log_directory(identifier: &str) -> std::path::PathBuf {
@@ -3047,13 +3049,15 @@ mod tests {
 
     #[test]
     fn the_file_being_written_survives_logs_dated_after_it() {
+        use std::io::Write;
         let dir = log_folder("future");
         for day in 1..=20 {
             std::fs::write(dir.join(format!("fluux.2999-01-{day:02}.log")), "ahead").unwrap();
         }
         let today = daily_log_name(utc_day());
 
-        let _writer = build_log_writer(&dir, true).unwrap();
+        let mut writer = build_log_writer(&dir, true).unwrap();
+        writer.write_all(b"started\n").unwrap();
 
         let kept = dated_logs(&dir);
         assert_eq!(kept.len(), 14, "kept: {kept:?}");
@@ -3062,20 +3066,21 @@ mod tests {
     }
 
     #[test]
-    fn a_new_day_counts_only_once_its_file_is_open() {
+    fn nothing_is_removed_while_writes_still_land_in_the_earlier_file() {
         let dir = log_folder("midnight");
+        for day in 1..=20 {
+            std::fs::write(dir.join(format!("fluux.2999-01-{day:02}.log")), "ahead").unwrap();
+        }
         let mut writer = build_log_writer(&dir, true).unwrap();
-        let opened = writer.pruned_on;
-        std::fs::write(dir.join("fluux.2026-01-21.log"), "old").unwrap();
+        let earlier = utc_day();
+        // The next day's file is already there, but the appender has not moved to it.
+        std::fs::write(dir.join(daily_log_name(earlier + 1)), "left from before").unwrap();
+        let all = dated_logs(&dir);
 
-        writer.prune_for(opened + 1);
-        assert_eq!(writer.pruned_on, opened);
-        assert_eq!(dated_logs(&dir).len(), 15);
+        writer.write_on(earlier + 1, b"just before midnight\n").unwrap();
 
-        std::fs::write(dir.join(daily_log_name(opened + 1)), "new day").unwrap();
-        writer.prune_for(opened + 1);
-        assert_eq!(writer.pruned_on, opened + 1);
-        assert_eq!(dated_logs(&dir).len(), 14);
+        assert_eq!(dated_logs(&dir), all);
+        assert_eq!(writer.pruned_on, u64::MAX);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3085,10 +3090,12 @@ mod tests {
     fn startup_keeps_today_and_the_thirteen_latest_dated_logs_on_every_restart() {
         let dir = log_folder("restart");
 
-        let first = build_log_writer(&dir, true).unwrap();
+        let mut first = build_log_writer(&dir, true).unwrap();
+        std::io::Write::write_all(&mut first, b"started\n").unwrap();
         let after_first = dated_logs(&dir);
         drop(first);
-        let _again = build_log_writer(&dir, true).unwrap();
+        let mut again = build_log_writer(&dir, true).unwrap();
+        std::io::Write::write_all(&mut again, b"restarted\n").unwrap();
 
         assert_eq!(after_first.len(), 14, "kept: {after_first:?}");
         assert_eq!(after_first[0], "fluux.2026-01-08.log");
@@ -3111,6 +3118,7 @@ mod tests {
         assert_eq!(dated_logs(&dir).len(), 21);
 
         let mut writer = build_log_writer(&dir, true).unwrap();
+        writer.write_all(b"started\n").unwrap();
         std::fs::write(dir.join("fluux.2026-01-21.log"), "old").unwrap();
         writer.write_all(b"same day\n").unwrap();
         assert_eq!(dated_logs(&dir).len(), 15);

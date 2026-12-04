@@ -64,8 +64,8 @@ export interface ScrollGestureSampler {
    * toward the first movement. `delta` and `deltaMode` are kept for wheel input only.
    */
   input(context: GestureContext, kind: ScrollInputKind, delta: number, deltaMode: number, top: number, eventAt?: number): void
-  /** A scroll event from the scroller; `top` is its scrollTop. */
-  scrolled(top: number): void
+  /** A scroll event from the scroller; `top` is its scrollTop, `eventAt` the event's timestamp. */
+  scrolled(top: number, eventAt?: number): void
   noteScrollWrite(cause: ScrollWriteCause): void
   noteRemeasure(): void
   noteOverlap(what: ScrollOverlap): void
@@ -94,7 +94,10 @@ interface Gesture {
   writes: Record<ScrollWriteCause, number>
   remeasures: number
   overlap: Record<ScrollOverlap, boolean>
+  /** When the latest input or movement was handled; the closing frame is judged against it. */
   lastActivityAt: number
+  /** When it happened, by the events' own clock; the next event is judged against it. */
+  lastEventAt: number
 }
 
 interface Totals {
@@ -135,13 +138,17 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
   let skipped = 0
   let totals: Totals | null = null
 
+  // An event timestamp from another time base is ignored rather than trusted.
+  const happenedAt = (eventAt: number | undefined, at: number) =>
+    eventAt !== undefined && eventAt <= at && at - eventAt < MAX_EVENT_AGE_MS ? eventAt : at
+
   const newGesture = (context: GestureContext, at: number, frameBase: number, top: number): Gesture => ({
     context, startedAt: at, startTop: top, firstMoveMs: null, inputs: 0,
     kinds: { wheel: 0, touch: 0, scrollbar: 0, keyboard: 0 }, wheel: [[], [], []],
     gaps: [], frames: 0, worstGap: 0, framesOver50: 0, buckets: [0, 0, 0, 0, 0], lastFrameAt: frameBase,
     writes: { navigation: 0, measurement: 0, reconcile: 0 }, remeasures: 0,
     overlap: { history: context.historyLoading(), arrival: false, followNewest: false },
-    lastActivityAt: frameBase,
+    lastActivityAt: frameBase, lastEventAt: at,
   })
 
   const drop = () => {
@@ -251,12 +258,11 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
   return {
     input(context, kind, delta, deltaMode, top, eventAt) {
       const at = deps.now()
-      // An event timestamp from another time base is ignored rather than trusted.
-      const inputAt = eventAt !== undefined && eventAt <= at && at - eventAt < MAX_EVENT_AGE_MS ? eventAt : at
+      const inputAt = happenedAt(eventAt, at)
       if (gesture && gesture.context !== context) finish(at)
       // Judged on when the input happened: input queued behind a stall continues its gesture,
       // while input after 300 ms of quiet starts a new one even if the closing frame is late.
-      if (gesture && inputAt - gesture.lastActivityAt >= GESTURE_IDLE_MS) {
+      if (gesture && inputAt - gesture.lastEventAt >= GESTURE_IDLE_MS) {
         addGap(gesture, at)
         finish(at)
       }
@@ -269,16 +275,26 @@ export function createScrollGestureSampler(deps: ScrollGestureSamplerDeps): Scro
       g.inputs++
       g.kinds[kind]++
       g.lastActivityAt = at
+      g.lastEventAt = Math.max(g.lastEventAt, inputAt)
       if (kind !== 'wheel') return
       const sizes = g.wheel[deltaMode === 1 || deltaMode === 2 ? deltaMode : 0]
       if (sizes.length < MAX_SAMPLES) sizes.push(Math.abs(delta))
     },
-    scrolled(top) {
+    scrolled(top, eventAt) {
       const g = gesture
       if (!g) return
       const at = deps.now()
-      g.lastActivityAt = at
+      const scrolledAt = happenedAt(eventAt, at)
+      // A first movement later than 300 ms is still the answer to this gesture's input, and the
+      // slowest ones are the point of the line.
       if (g.firstMoveMs === null && top !== g.startTop) g.firstMoveMs = at - g.startedAt
+      if (scrolledAt - g.lastEventAt >= GESTURE_IDLE_MS) {
+        addGap(g, at)
+        finish(at)
+        return
+      }
+      g.lastActivityAt = at
+      g.lastEventAt = Math.max(g.lastEventAt, scrolledAt)
     },
     noteScrollWrite(cause) {
       if (gesture) gesture.writes[cause]++

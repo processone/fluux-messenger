@@ -162,7 +162,7 @@ export function MessageList<T extends BaseMessage>({
   const isLoading = !!loadingState
   // Detect render loops before they freeze the UI
   detectRenderLoop('MessageList', messageIngressVersion)
-  useArrivalOverlap(conversationId, messageIngressVersion)
+  useArrivalOverlap(conversationId)
 
   // The numerator of the render rates, counted in the render body rather than an
   // effect. An effect with no dependency array would survive dead-code elimination
