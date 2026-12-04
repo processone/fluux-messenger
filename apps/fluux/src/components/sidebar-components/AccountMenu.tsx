@@ -43,10 +43,21 @@ const presenceOptions: { value: Exclude<PresenceStatus, 'offline'>; labelKey: st
   { value: 'dnd', labelKey: 'presence.dnd', color: PRESENCE_COLORS.dnd },
 ]
 
-/** The desktop menu's width (w-64), which the help flyout matches. */
-const MENU_WIDTH = 256
 /** Room kept between the flyout and the window edge. */
 const EDGE_GAP = 4
+
+/**
+ * The side of the desktop menu where a help flyout of the menu's own width fits inside the
+ * window, preferring the side the script reads towards; null when neither side has room.
+ * Measured, never assumed: the menu's width follows the text size. The one decision behind
+ * both the choice of layout and the flyout's placement.
+ */
+function flyoutSide(menu: DOMRect, rtl: boolean): 'left' | 'right' | null {
+  const right = menu.right + menu.width <= window.innerWidth - EDGE_GAP
+  const left = menu.left - menu.width >= EDGE_GAP
+  if (rtl) return left ? 'left' : right ? 'right' : null
+  return right ? 'right' : left ? 'left' : null
+}
 
 /** Selector for every control the arrow keys walk through inside the open menu. */
 const ITEM_SELECTOR = '[data-account-item]:not(:disabled)'
@@ -173,6 +184,7 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   const backRef = useRef<HTMLButtonElement>(null)
   // Set by a keyboard opening so the flyout takes focus in the commit that mounts it.
   const focusFlyoutOnOpen = useRef(false)
+  // Bumped on resize so the measurements below run again.
   const [viewport, setViewport] = useState(0)
   const [cleanLocalData, setCleanLocalData] = useState(() => localStorage.getItem('xmpp-remember-me') !== 'true')
   const wrapperRef = useRef<HTMLDivElement>(null)
@@ -182,12 +194,8 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   const rowRef = useRef<HTMLButtonElement | null>(null)
   // Help and info is a second page of the menu itself on a phone, and also in a desktop window
   // too narrow for a second panel on either side of the menu. `viewport` re-renders on resize.
-  void viewport
-  const narrowDesktop =
-    !isMobile &&
-    menu.position.x + 2 * MENU_WIDTH > window.innerWidth - EDGE_GAP &&
-    menu.position.x - MENU_WIDTH < EDGE_GAP
-  const helpAsPage = isMobile || narrowDesktop
+  const [noRoomBesideMenu, setNoRoomBesideMenu] = useState(false)
+  const helpAsPage = isMobile || noRoomBesideMenu
 
   // The row is both the menu's anchor and the account Tab zone.
   const setTrigger = useCallback(
@@ -246,7 +254,8 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
   }, [isOpen])
 
   // In a right-to-left script the flyout opens on the left, so the keys that open and close it swap.
-  const isRtl = () => !!helpRowRef.current && getComputedStyle(helpRowRef.current).direction === 'rtl'
+  // Read from the wrapper, which stays mounted when the help row is replaced by the Back page.
+  const isRtl = () => !!wrapperRef.current && getComputedStyle(wrapperRef.current).direction === 'rtl'
 
   // A resize can move the menu or shrink the room beside it: re-place the flyout then.
   useEffect(() => {
@@ -256,6 +265,29 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
     return () => window.removeEventListener('resize', onResize)
   }, [isOpen, isMobile])
 
+  // Whether a flyout fits beside the menu; if not, Help & info is a page of the menu instead.
+  // The menu's own position is a dependency because the menu moves first when the window changes.
+  useLayoutEffect(() => {
+    if (!isOpen || isMobile) return
+    const rect = menu.menuRef.current?.getBoundingClientRect()
+    if (rect) setNoRoomBesideMenu(flyoutSide(rect, isRtl()) === null)
+  }, [isOpen, isMobile, menu.menuRef, menu.position.x, menu.position.y, viewport])
+
+  // When a resize swaps flyout and page under focus, the focused control unmounts: hand focus
+  // to its replacement so the next key stays in the menu.
+  const helpAsPageBefore = useRef(helpAsPage)
+  useLayoutEffect(() => {
+    const swapped = helpAsPageBefore.current !== helpAsPage
+    helpAsPageBefore.current = helpAsPage
+    if (!swapped || !isOpen || isMobile || !helpOpen) return
+    // React may reuse the focused button for its replacement (same position and type), so
+    // focus can sit on a control that now means something else: reset it unless it left the menu.
+    const active = document.activeElement
+    const inMenu = menu.menuRef.current?.contains(active) || helpMenuRef.current?.contains(active)
+    if (active && active !== document.body && !inMenu) return
+    ;(helpAsPage ? backRef.current : helpMenuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR))?.focus()
+  }, [helpAsPage, isOpen, isMobile, helpOpen, menu.menuRef])
+
   // Place the flyout flush against the menu's side, level with its row, inside the viewport:
   // on the side the script reads towards, or the other when that side lacks room. The menu's
   // own position is a dependency because the menu moves first when the window changes.
@@ -264,15 +296,12 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
       setHelpPos(null)
       return
     }
-    const menuRect = helpRowRef.current?.parentElement?.getBoundingClientRect()
+    const menuRect = menu.menuRef.current?.getBoundingClientRect()
     const flyout = helpMenuRef.current
     if (!menuRect || !flyout) return
-    const { width, height } = flyout.getBoundingClientRect()
-    const fitsRight = menuRect.right + width <= window.innerWidth - EDGE_GAP
-    const fitsLeft = menuRect.left - width >= EDGE_GAP
-    const onRight = isRtl() ? !fitsLeft : fitsRight
+    const { height } = flyout.getBoundingClientRect()
     setHelpPos({
-      left: onRight ? menuRect.right : menuRect.left - width,
+      left: flyoutSide(menuRect, isRtl()) === 'left' ? menuRect.left - menuRect.width : menuRect.right,
       top: Math.max(EDGE_GAP, Math.min(menuRect.top, window.innerHeight - height - EDGE_GAP)),
     })
     // Keyboard opening focuses the first item in this same commit, so an immediate key lands in the flyout.
@@ -280,7 +309,7 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
       focusFlyoutOnOpen.current = false
       flyout.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus()
     }
-  }, [helpFlyoutOpen, menu.position.x, menu.position.y, viewport])
+  }, [helpFlyoutOpen, menu.menuRef, menu.position.x, menu.position.y, viewport])
 
   const getMenuEl = useCallback(
     () => (isMobile ? sheetBodyRef.current : menu.menuRef.current),
@@ -315,7 +344,13 @@ export function AccountMenu({ onLogout, onOpenProfile, zoneRef }: AccountMenuPro
     if (e.key === (isRtl() ? 'ArrowLeft' : 'ArrowRight') || e.key === 'Enter' || e.key === ' ') {
       e.preventDefault()
       e.stopPropagation()
-      // The help page takes focus on its Back row through the page effect instead.
+      if (helpFlyoutOpen) {
+        // Hover already opened it: the flyout is mounted, so focus its first item now.
+        helpMenuRef.current?.querySelector<HTMLElement>(ITEM_SELECTOR)?.focus()
+        return
+      }
+      // A flyout mounted by this key takes focus in its own commit; the help page takes it on
+      // its Back row through the page effect.
       focusFlyoutOnOpen.current = !helpAsPage
       setHelpOpen(true)
     }

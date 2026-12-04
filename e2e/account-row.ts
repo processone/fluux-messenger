@@ -485,3 +485,158 @@ test.describe('account row (short phone viewport)', () => {
     await expect(sheet).toHaveCount(0)
   })
 })
+
+test.describe('account row (very short phone viewport)', () => {
+  test.use({ viewport: { width: 390, height: 250 }, hasTouch: true, isMobile: true })
+
+  test('the help page itself overflows, scrolls to an item that opens, and the sheet reopens on its main page', async ({ page }) => {
+    await boot(page)
+    await row(page).tap()
+    const sheet = page.getByRole('dialog')
+    await expect(sheet).toBeVisible()
+    await page.waitForTimeout(600)
+    await sheet.getByRole('menuitem', { name: 'Help & info' }).tap()
+    await expect(sheet.getByRole('menuitem', { name: 'Back' })).toBeFocused()
+    const overflow = () => sheet.evaluate(el => {
+      const scroller = [...el.querySelectorAll<HTMLElement>('div')].find(d => getComputedStyle(d).overflowY === 'auto')!
+      return { scrolls: scroller.scrollHeight > scroller.clientHeight, bottom: el.getBoundingClientRect().bottom }
+    })
+    const geo = await overflow()
+    expect(geo.scrolls).toBe(true)
+    expect(geo.bottom).toBeLessThanOrEqual(250)
+    await shot(page, 'phone-tiny-help')
+    const about = sheet.getByRole('menuitem', { name: 'About' })
+    await about.scrollIntoViewIfNeeded()
+    await expect(about).toBeInViewport()
+    await about.tap()
+    await expect(page.locator('[data-modal="true"]').filter({ hasText: 'About' })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await row(page).tap()
+    await expect(page.getByRole('dialog').getByRole('menuitem', { name: 'Help & info' })).toBeVisible()
+    await expect(page.getByRole('dialog').getByRole('menuitem', { name: 'Back' })).toHaveCount(0)
+  })
+})
+
+// The desktop shell below the flyout's needs: only native window IPC is replaced, so this
+// proves the rendered layout and focus in the real app code, not a native window manager.
+test.describe('account row (desktop shell stand-in, narrow window)', () => {
+  test.use({ viewport: { width: 360, height: 700 } })
+
+  const asDesktopShell = (page: Page) => page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'Win32', configurable: true })
+    Object.defineProperty(Navigator.prototype, 'userAgent', {
+      get: () => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36', configurable: true,
+    })
+    localStorage.setItem('fluux:disable-tcp-proxy', 'true')
+    const callbacks = new Map<number, unknown>()
+    let next = 0
+    const w = window as unknown as Record<string, unknown>
+    w.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
+      transformCallback: (callback: unknown) => { callbacks.set(++next, callback); return next },
+      unregisterCallback: (id: number) => callbacks.delete(id),
+      convertFileSrc: (file: string) => file,
+      invoke: async (command: string) => {
+        if (command === 'plugin:window|is_decorated' || command === 'plugin:window|is_fullscreen' || command === 'plugin:window|is_maximized') return false
+        if (command === 'plugin:event|listen') return ++next
+        return null
+      },
+    }
+    w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} }
+  })
+
+  // A narrow desktop window shows the conversation pane first; the sidebar is one Back away.
+  const openAccountMenu = async (page: Page) => {
+    const back = page.getByRole('button', { name: 'Back to conversations' })
+    await expect(back).toBeVisible()
+    await back.click()
+    await expect(row(page)).toBeInViewport()
+    await row(page).click()
+  }
+
+  test('at 360 px one full-width menu shows Help & info as a page, with Back, inside the window', async ({ page }) => {
+    await asDesktopShell(page)
+    await boot(page)
+    await openAccountMenu(page)
+    const menu = page.getByRole('menu')
+    await menu.getByRole('menuitem', { name: 'Help & info' }).hover()
+    await expect(menu).toHaveCount(1)
+    await menu.getByRole('menuitem', { name: 'Help & info' }).click()
+    await expect(menu).toHaveCount(1)
+    const back = menu.getByRole('menuitem', { name: 'Back' })
+    await expect(back).toBeFocused()
+    const box = (await menu.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.x + box.width).toBeLessThanOrEqual(360)
+    for (const name of ["What's New", 'Keyboard Shortcuts', 'Report an issue', 'About']) {
+      const item = await menu.getByRole('menuitem', { name }).boundingBox()
+      expect(item!.x).toBeGreaterThanOrEqual(box.x)
+      expect(item!.x + item!.width).toBeLessThanOrEqual(box.x + box.width + 1)
+    }
+    await shot(page, 'desktop-narrow-help-page')
+    await page.keyboard.press('ArrowLeft')
+    await expect(menu.getByRole('menuitem', { name: 'Help & info' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(back).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(menu.getByRole('menuitem', { name: 'Help & info' })).toBeFocused()
+    await menu.getByRole('menuitem', { name: 'Help & info' }).click()
+    await menu.getByRole('menuitem', { name: 'About' }).click()
+    await expect(page.locator('[data-modal="true"]').filter({ hasText: 'About' })).toBeVisible()
+  })
+
+  test('with 150% text in a 768 px window the panels no longer fit, so help is a page', async ({ page }) => {
+    await page.setViewportSize({ width: 768, height: 700 })
+    await asDesktopShell(page)
+    await boot(page)
+    await page.addStyleTag({ content: 'html { font-size: 24px !important; }' })
+    await row(page).click()
+    const menu = page.getByRole('menu')
+    await menu.getByRole('menuitem', { name: 'Help & info' }).click()
+    await expect(menu).toHaveCount(1)
+    await expect(menu.getByRole('menuitem', { name: 'Back' })).toBeFocused()
+    const box = (await menu.boundingBox())!
+    expect(box.width).toBeGreaterThan(300)
+    expect(box.x + box.width).toBeLessThanOrEqual(768)
+    await shot(page, 'desktop-scaled-help-page')
+  })
+
+  test('a resize across the fit boundary keeps focus inside the menu in both directions', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await asDesktopShell(page)
+    await boot(page)
+    await page.addStyleTag({ content: 'html { font-size: 24px !important; }' })
+    await row(page).click()
+    const menu = page.getByRole('menu').first()
+    await menu.getByRole('menuitem', { name: 'Help & info' }).focus()
+    await page.keyboard.press('Enter')
+    const flyout = page.getByRole('menu', { name: 'Help & info' })
+    await expect(flyout.getByRole('menuitem', { name: "What's New" })).toBeFocused()
+    await page.mouse.move(1200, 20)
+    await page.setViewportSize({ width: 768, height: 700 })
+    await expect(page.getByRole('menu')).toHaveCount(1)
+    await expect(page.getByRole('menuitem', { name: 'Back' })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByRole('menuitem', { name: "What's New" })).toBeFocused()
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await expect(page.getByRole('menu')).toHaveCount(2)
+    await expect.poll(() => page.evaluate(() => !!document.activeElement?.closest('[role=menu]'))).toBe(true)
+    await page.keyboard.press('ArrowDown')
+    await expect(page.getByRole('menu', { name: 'Help & info' }).getByRole('menuitem').nth(1)).toBeFocused()
+  })
+
+  test('in a right-to-left script the Back page closes with ArrowRight', async ({ page }) => {
+    await asDesktopShell(page)
+    await boot(page)
+    await page.evaluate(() => { document.documentElement.dir = 'rtl' })
+    await openAccountMenu(page)
+    const menu = page.getByRole('menu')
+    await menu.getByRole('menuitem', { name: 'Help & info' }).focus()
+    await page.keyboard.press('ArrowLeft')
+    await expect(menu.getByRole('menuitem', { name: 'Back' })).toBeFocused()
+    await page.keyboard.press('ArrowLeft')
+    await expect(menu.getByRole('menuitem', { name: 'Back' })).toBeFocused()
+    await page.keyboard.press('ArrowRight')
+    await expect(menu.getByRole('menuitem', { name: 'Help & info' })).toBeFocused()
+  })
+})

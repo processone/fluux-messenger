@@ -256,15 +256,28 @@ describe('AccountMenu row and menu', () => {
     expect(document.activeElement).toBe(row())
   })
 
-  describe('in a desktop window too narrow for a second panel', () => {
-    const wide = window.innerWidth
-    beforeEach(() => {
-      window.innerWidth = 360
-      statusMessage = 'In a meeting'
+  /** jsdom has no layout: give the open menu a measured box, as the browser would. */
+  const stubMenuBox = (left: number, width: number) =>
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const isMenu = this.getAttribute('role') === 'menu' && this.getAttribute('aria-label') !== 'menu.helpAndInfo'
+      const w = isMenu ? width : 0
+      return { left: isMenu ? left : 0, right: isMenu ? left + w : 0, width: w, top: 0, bottom: 0, height: 0, x: left, y: 0, toJSON: () => ({}) }
     })
-    afterEach(() => { window.innerWidth = wide })
 
-    it('shows help and info as a second page of the same menu, with Back first, and no flyout', () => {
+  describe('in a desktop window where a second panel fits on neither side of the menu', () => {
+    const wide = window.innerWidth
+    beforeEach(() => { statusMessage = 'In a meeting' })
+    afterEach(() => {
+      window.innerWidth = wide
+      vi.restoreAllMocks()
+    })
+
+    it.each([
+      ['a 360 px window', 360, 0, 256],
+      ['150% text in a 768 px window', 768, 65, 384],
+    ])('shows help and info as a second page of the same menu, with Back first, and no flyout (%s)', (_name, innerWidth, left, width) => {
+      window.innerWidth = innerWidth
+      stubMenuBox(left, width)
       useAdvancedModeStore.getState().setAdvancedMode(true)
       render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
       fireEvent.click(row())
@@ -280,7 +293,18 @@ describe('AccountMenu row and menu', () => {
       expect(document.activeElement).toBe(helpRow())
     })
 
+    it('keeps the flyout when the same 384 px panels do fit side by side', () => {
+      window.innerWidth = 1280
+      stubMenuBox(65, 384)
+      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+      fireEvent.click(row())
+      fireEvent.click(helpRow())
+      expect(screen.getAllByRole('menu')).toHaveLength(2)
+    })
+
     it('goes back from the help page with Escape or the closing arrow, keeping the menu open', () => {
+      window.innerWidth = 360
+      stubMenuBox(0, 256)
       render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
       row().focus()
       fireEvent.click(row())
@@ -295,6 +319,55 @@ describe('AccountMenu row and menu', () => {
       fireEvent.keyDown(document.body, { key: 'Escape' })
       expect(screen.queryByRole('menu')).not.toBeInTheDocument()
     })
+
+    it('uses the right-to-left closing arrow on the Back page too', () => {
+      window.innerWidth = 360
+      stubMenuBox(0, 256)
+      render(<div dir="rtl" style={{ direction: 'rtl' }}><AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} /></div>)
+      fireEvent.click(row())
+      fireEvent.keyDown(helpRow(), { key: 'ArrowLeft' })
+      const back = within(helpFlyout()).getByRole('menuitem', { name: 'common.back' })
+      expect(document.activeElement).toBe(back)
+      fireEvent.keyDown(back, { key: 'ArrowLeft' })
+      expect(helpFlyout()).toBeInTheDocument()
+      fireEvent.keyDown(back, { key: 'ArrowRight' })
+      expectAccountMenuOrder(screen.getByRole('menu'))
+    })
+
+    it('hands focus to the replacement list when a resize swaps the flyout and the page', () => {
+      window.innerWidth = 1280
+      const spy = stubMenuBox(65, 256)
+      render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+      fireEvent.click(row())
+      fireEvent.keyDown(helpRow(), { key: 'Enter' })
+      const item = within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' })
+      expect(document.activeElement).toBe(item)
+      // Narrow the window: the flyout item unmounts, the Back row takes focus.
+      spy.mockRestore()
+      window.innerWidth = 360
+      stubMenuBox(0, 256)
+      act(() => { window.dispatchEvent(new Event('resize')) })
+      expect(document.activeElement).toBe(within(helpFlyout()).getByRole('menuitem', { name: 'common.back' }))
+      // Widen again: the Back row unmounts, the flyout's first item takes focus.
+      vi.restoreAllMocks()
+      window.innerWidth = 1280
+      stubMenuBox(65, 256)
+      act(() => { window.dispatchEvent(new Event('resize')) })
+      expect(document.activeElement).toBe(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
+    })
+  })
+
+  it('focuses the flyout when Enter, Space or the opening arrow reach a row whose flyout hover already opened', () => {
+    render(<AccountMenu onLogout={vi.fn()} onOpenProfile={vi.fn()} />)
+    fireEvent.click(row())
+    fireEvent.mouseEnter(helpRow())
+    expect(document.activeElement).not.toBe(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
+    helpRow().focus()
+    fireEvent.keyDown(helpRow(), { key: 'Enter' })
+    expect(document.activeElement).toBe(within(helpFlyout()).getByRole('menuitem', { name: 'menu.whatsNew' }))
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+    expect(screen.queryByRole('menu', { name: 'menu.helpAndInfo' })).not.toBeInTheDocument()
+    expect(document.activeElement).toBe(helpRow())
   })
 
   it('runs a help item from the flyout and closes the whole menu', () => {
