@@ -389,11 +389,25 @@ static HOSTNAME: LazyLock<Regex> =
 fn is_local_name(host: &str) -> bool {
     matches!(
         host.to_ascii_lowercase().as_str(),
-        "localhost" | "127.0.0.1" | "[::1]" | "tauri.localhost" | "ipc.localhost" | "none"
-    ) || host.starts_with("addr:")
-        || host
-            .parse::<IpAddr>()
-            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+        "localhost" | "127.0.0.1" | "[::1]" | "tauri.localhost" | "ipc.localhost"
+    ) || host
+        .parse::<IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
+}
+
+/// Whether `text` starts with a token this export wrote. A port has at most five
+/// digits, so a server named `addr` is not taken for one.
+fn starts_with_token(text: &str) -> bool {
+    text.strip_prefix("addr:")
+        .is_some_and(|rest| rest.len() >= 8 && rest.bytes().take(8).all(|b| b.is_ascii_hexdigit()))
+}
+
+/// Whether an emitter wrote `value` after `before` to say there is no server:
+/// an absent `Option` field, or the SDK's connection-failure fallback. The same
+/// words anywhere else are server names.
+fn marks_absence(before: &str, value: &str) -> bool {
+    (value == "None" && before.ends_with("domain="))
+        || (value == "unknown" && before.ends_with("Server: "))
 }
 
 /// Where the host lies within a raw value, splitting off a port as
@@ -431,8 +445,8 @@ fn labelled_hosts(line: &str) -> Vec<Range<usize>> {
     for (pattern, is_input) in inputs.chain([(&*SERVER_HOST, false)]) {
         for value in pattern.captures_iter(line).filter_map(|c| c.get(1)) {
             let text = value.as_str();
-            // Already a token, or the scheme of a URL, which the URL rule reads.
-            if text.starts_with("addr:") || line[value.end()..].starts_with("//") {
+            // The scheme of a URL, which the URL rule reads.
+            if line[value.end()..].starts_with("//") {
                 continue;
             }
             let host = host_in(text, is_input);
@@ -441,8 +455,10 @@ fn labelled_hosts(line: &str) -> Vec<Range<usize>> {
     }
     hosts.retain(|range| {
         let host = &line[range.clone()];
-        // `Server: unknown` names nothing.
-        !host.is_empty() && host != "unknown" && !is_local_name(host)
+        !host.is_empty()
+            && !starts_with_token(&line[range.start..])
+            && !marks_absence(&line[..range.start], host)
+            && !is_local_name(host)
     });
     hosts.sort_by_key(|range| (range.start, usize::MAX - range.end));
     let mut copied = 0;
@@ -1083,6 +1099,34 @@ ERROR fluux: no addresses resolved for {}:5222"#,
                 s.token("connect"),
                 s.token("resolution"),
                 s.token("addresses"),
+            )
+        );
+    }
+
+    // Server names that look like the export's tokens or like the words an
+    // emitter writes when there is no server.
+    #[test]
+    fn servers_named_like_placeholders_are_replaced_and_absence_markers_stay() {
+        let mut s = AddressScrubber::new(RandomState::new());
+        let out = scrubbed(
+            &mut s,
+            r#"INFO fluux::xmpp_proxy: Using explicit endpoint host=unknown port=5223 domain=Some("none")
+INFO fluux::xmpp_proxy: Using explicit endpoint host=none port=5222 domain=None
+INFO webview: start_xmpp_proxy start server=tls://addr:5223
+ERROR fluux: TCP connect failed to addr:5223: refused
+  - unknown:5222 (Tcp): timed out after 10s
+WARN webview: reason: unknown). Server: unknown"#,
+        );
+        let (unknown, none, addr) = (s.token("unknown"), s.token("none"), s.token("addr"));
+        assert_eq!(
+            out,
+            format!(
+                r#"INFO fluux::xmpp_proxy: Using explicit endpoint host={unknown} port=5223 domain=Some("{none}")
+INFO fluux::xmpp_proxy: Using explicit endpoint host={none} port=5222 domain=None
+INFO webview: start_xmpp_proxy start server=tls://{addr}:5223
+ERROR fluux: TCP connect failed to {addr}:5223: refused
+  - {unknown}:5222 (Tcp): timed out after 10s
+WARN webview: reason: unknown). Server: unknown"#
             )
         );
     }
