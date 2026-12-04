@@ -1,7 +1,7 @@
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { xml, type Element } from '@xmpp/client'
-import { RoomReadMarkers, clearRoomReadMarkersLocalData, ROOM_MARKER_ORDER_PAGE_LIMIT, ROOM_MARKER_DISCOVERY_RETRY_DELAYS, ROOM_READ_MARKERS_STORAGE_KEY } from './RoomReadMarkers'
+import { RoomReadMarkers, clearRoomReadMarkersLocalData, ROOM_MARKER_ORDER_PAGE_LIMIT, ROOM_MARKER_DISCOVERY_RETRY_DELAYS, ROOM_MARKER_EPOCH_RECHECK_LIMIT, ROOM_READ_MARKERS_STORAGE_KEY } from './RoomReadMarkers'
 import { MAM } from './MAM'
 import * as idbConnection from '../../utils/idbConnection'
 import { parse } from 'ltx'
@@ -203,6 +203,128 @@ describe('RoomReadMarkers', () => {
     await vi.advanceTimersByTimeAsync(1)
     expect(markers.eligible(roomJid)).toBe(true)
     expect(iq).toHaveBeenCalledTimes(capped + 2)
+  })
+
+  // Intent: the captain's chosen fix, "keep a marker through presence changes in the
+  // room, when sending and receiving", without sharing anything the new checks reject.
+  describe('room presence landing during marker checks', () => {
+    const presence = () => markers.observe(xml('presence', { from: `${roomJid}/Bob` }))
+    const published = () => send.mock.calls.map(([stanza]) => stanza.getChild('displayed', 'urn:xmpp:chat-markers:0')!.attrs.id)
+    let probes: number
+    /** No recorded archive order: relating two rows needs the server's page. */
+    function unprovenOrder(duringProbe: () => void = () => {}) {
+      markers = new RoomReadMarkers(dependencies, () => focused)
+      probes = 0
+      const collectors = new Map<string, (stanza: Element) => void>()
+      dependencies.registerMAMCollector = (id, collector) => { collectors.set(id, collector); return () => { collectors.delete(id) } }
+      iq.mockImplementation(async request => {
+        const query = request.getChild('query', 'urn:xmpp:mam:2')
+        if (!query) return disco()
+        if (++probes === 1) duringProbe()
+        collectors.get(query.attrs.queryid)!(xml('message', { from: roomJid }, xml('result', { xmlns: 'urn:xmpp:mam:2', queryid: query.attrs.queryid, id: rows[1].stanzaId! },
+          xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, xml('message', { type: 'groupchat', from: `${roomJid}/Bob` })))))
+        return xml('iq', { type: 'result', from: roomJid }, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' }))
+      })
+    }
+    const duringRoomCheck = (change: () => void = presence, answer = disco()) =>
+      iq.mockImplementationOnce(async () => { change(); return answer })
+
+    it('sends the viewed position after a presence during the room check', async () => {
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      duringRoomCheck()
+      await markers.viewed(roomJid, rows[1])
+      expect(published()).toEqual(['archive-b'])
+    })
+
+    it('sends the viewed position after a presence during the order proof, without a second walk', async () => {
+      unprovenOrder(presence)
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      await markers.viewed(roomJid, rows[0])
+      await markers.viewed(roomJid, rows[1])
+      expect(published()).toEqual(['archive-a', 'archive-b'])
+      expect(probes).toBe(1)
+    })
+
+    it('sends once after a presence between the last check and the write', async () => {
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      const written: Element[] = []
+      send.mockImplementation(async (stanza, beforeWrite) => { beforeWrite?.(); written.push(stanza) })
+      send.mockImplementationOnce(async (stanza, beforeWrite) => { presence(); beforeWrite?.(); written.push(stanza) })
+      await markers.viewed(roomJid, rows[1])
+      expect(written).toHaveLength(1)
+    })
+
+    it('drives a view retained during room-check backoff when presence changes again', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+      await markers.receive(roomJid, marker('archive-a'))
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      iq.mockRejectedValueOnce(new Error('Discovery timeout'))
+      presence()
+      await markers.viewed(roomJid, rows[1])
+      expect(send).not.toHaveBeenCalled()
+      const wire = new Promise<void>(resolve => { send.mockImplementation(async (_stanza, beforeWrite) => { beforeWrite?.(); resolve() }) })
+      presence()
+      await wire
+      expect(published()).toEqual(['archive-b'])
+    })
+
+    it('shows a received position after a presence during the room check', async () => {
+      duringRoomCheck()
+      await markers.receive(roomJid, marker('archive-b'))
+      expect(markers.readers(roomJid, rows[1]).map(reader => reader.occupantId)).toEqual(['bob-id'])
+    })
+
+    it('advances a received position after a presence during the order proof', async () => {
+      unprovenOrder(presence)
+      await markers.receive(roomJid, marker('archive-a'))
+      await markers.receive(roomJid, marker('archive-b'))
+      expect(markers.readers(roomJid, rows[0])).toHaveLength(0)
+      expect(markers.readers(roomJid, rows[1]).map(reader => reader.occupantId)).toEqual(['bob-id'])
+      expect(probes).toBe(1)
+    })
+
+    it('remembers this account\'s reflected position after a presence during its order proof', async () => {
+      unprovenOrder(presence)
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      await markers.viewed(roomJid, rows[0])
+      await markers.receive(roomJid, marker('archive-b', 'alice-id', 'Alice'))
+      // A restarted client has only the stored watermark to stop it resending.
+      markers.cancelPending()
+      markers = new RoomReadMarkers(dependencies, () => focused)
+      await markers.viewed(roomJid, rows[1])
+      expect(published()).toEqual(['archive-a'])
+    })
+
+    it('abandons a received position when a configuration change follows the presence', async () => {
+      duringRoomCheck(() => {
+        presence()
+        markers.observe(xml('message', { from: roomJid, type: 'groupchat' },
+          xml('x', { xmlns: 'http://jabber.org/protocol/muc#user' }, xml('status', { code: '104' }))))
+      })
+      await markers.receive(roomJid, marker('archive-b'))
+      expect(iq).toHaveBeenCalledTimes(1)
+      expect(markers.readers(roomJid, rows[1])).toHaveLength(0)
+    })
+
+    it('sends and shows nothing when the new room check rejects the room', async () => {
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      iq.mockResolvedValue(disco([...features, 'muc_public']))
+      duringRoomCheck()
+      await markers.viewed(roomJid, rows[1])
+      duringRoomCheck(presence, disco())
+      await markers.receive(roomJid, marker('archive-b'))
+      expect(send).not.toHaveBeenCalled()
+      expect(markers.readers(roomJid, rows[1])).toHaveLength(0)
+    })
+
+    it.each(['sending', 'receiving'] as const)('stops rechecking while %s when presence never settles', async path => {
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      iq.mockImplementation(async () => { presence(); return disco() })
+      if (path === 'sending') await markers.viewed(roomJid, rows[1])
+      else await markers.receive(roomJid, marker('archive-b'))
+      expect(iq).toHaveBeenCalledTimes(ROOM_MARKER_EPOCH_RECHECK_LIMIT + 1)
+      expect(send).not.toHaveBeenCalled()
+    })
   })
 
   it('starts off and needs only the room choice without enabling another room', async () => {

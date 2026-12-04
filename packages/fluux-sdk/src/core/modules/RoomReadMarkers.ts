@@ -808,6 +808,9 @@ export async function clearRoomReadMarkersLocalData(account: string | null, allA
   }
 }
 export const ROOM_MARKER_OCCUPANT_LIMIT = 20
+// A join burst in an eligible room cannot exceed its occupant limit. The cap keeps
+// endless presence churn from holding marker work, and the archive page awaiting it, forever.
+export const ROOM_MARKER_EPOCH_RECHECK_LIMIT = ROOM_MARKER_OCCUPANT_LIMIT
 const NONE: readonly RoomReader[] = Object.freeze([])
 const REQUIRED = ['muc_membersonly', 'muc_hidden', 'muc_nonanonymous', NS_OCCUPANT_ID, NS_STANZA_ID]
 const CONTRADICTORY = ['muc_public', 'muc_open', 'muc_semianonymous', 'muc_anonymous']
@@ -844,12 +847,15 @@ export class RoomReadMarkers extends BaseModule {
   private probes = new Map<string, { revision: number; cursor: string; complete: boolean; retryAt?: number; isCurrent: () => boolean }>()
   private orderPending = new Map<string, { task: Promise<boolean>; isCurrent: () => boolean }>()
   private epochs = new Map<string, number>()
+  // Epochs only stale room evidence. These count configuration changes and erasures,
+  // which also forbid work already started from being checked again.
+  private voided = new Map<string, number>()
   private positions = new Map<string, Map<string, Position>>()
   private badgeRooms = new Set<string>()
   private badges = new Map<string, Map<string, readonly RoomReader[]>>()
   private listeners = new Set<() => void>()
   private pending = new Map<string, { task: Promise<void>; isCurrent: () => boolean }>()
-  private queued = new Map<string, { row: RoomMessage; epoch: number; consent: number; isCurrent: () => boolean; sessionCurrent: () => boolean; watermarkCurrent: () => boolean }>()
+  private queued = new Map<string, { row: RoomMessage; rechecks: number; consent: number; isCurrent: () => boolean; sessionCurrent: () => boolean; watermarkCurrent: () => boolean }>()
   private consentRevision = 0
   private lifecycle = 0
 
@@ -879,6 +885,7 @@ export class RoomReadMarkers extends BaseModule {
       clearTimeout(this.discovery.get(key)?.retryTimer)
       // A late lookup must not restore the erased account's ordering or readers.
       this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1)
+      this.voided.set(key, (this.voided.get(key) ?? 0) + 1)
       for (const values of collections) values.delete(key)
     }
     for (const values of edges) for (const key of values.keys()) {
@@ -956,6 +963,10 @@ export class RoomReadMarkers extends BaseModule {
     return account
   }
   private roomKey(roomJid: string) { return JSON.stringify([this.account(), roomJid]) }
+  private captureVoid(key: string) {
+    const voided = this.voided.get(key) ?? 0
+    return () => voided === (this.voided.get(key) ?? 0)
+  }
   private storageKey(kind: 'consent' | 'watermarks' | 'migration' | 'continuity' | 'restriction') { return storageKey(this.account(), kind) }
   private state(): AccountState {
     const account = this.account()
@@ -1357,8 +1368,7 @@ export class RoomReadMarkers extends BaseModule {
           request.retryAt = -Infinity
           const enabled = this.isEnabledFor(roomJid)
           const held = this.queued.get(key)
-          if (held?.isCurrent() && held.epoch === (this.epochs.get(key) ?? 0)
-            && held.consent === this.consentRevision && this.focused() && enabled) {
+          if (held?.isCurrent() && held.consent === this.consentRevision && this.focused() && enabled) {
             void this.publishQueued(roomJid).catch(() => {})
           } else {
             if (held && this.queued.get(key) === held) this.queued.delete(key)
@@ -1422,11 +1432,11 @@ export class RoomReadMarkers extends BaseModule {
       return current() && this.order(roomJid).after(candidate, previous)
     }
     const session = this.capture()
-    const roomKey = this.roomKey(roomJid)
-    const epoch = this.epochs.get(roomKey) ?? 0
+    const unvoided = this.captureVoid(this.roomKey(roomJid))
     const entry = {
       task: this.probeForward(roomJid, previous, candidate, allowPurged, resumeCapped, key, current),
-      isCurrent: () => current() && session.isCurrent() && epoch === (this.epochs.get(roomKey) ?? 0),
+      // Server archive order does not depend on the roster, so a presence cannot stale a walk.
+      isCurrent: () => current() && session.isCurrent() && unvoided(),
     }
     this.orderPending.set(key, entry)
     try { return await entry.task }
@@ -1441,7 +1451,8 @@ export class RoomReadMarkers extends BaseModule {
     const session = this.capture()
     const roomKey = this.roomKey(roomJid)
     const epoch = this.epochs.get(roomKey) ?? 0
-    const isCurrent = () => current() && session.isCurrent() && epoch === (this.epochs.get(roomKey) ?? 0)
+    const unvoided = this.captureVoid(roomKey)
+    const isCurrent = () => current() && session.isCurrent() && unvoided()
     const cached = this.probes.get(probeKey)
     const held = cached?.isCurrent() ? cached : undefined
     if (held?.retryAt && Date.now() < held.retryAt) return false
@@ -1458,7 +1469,9 @@ export class RoomReadMarkers extends BaseModule {
     const remember = (complete: boolean, failed = false) => {
       if (!isCurrent()) return
       if (this.probes.size >= 4096) this.probes.clear()
-      this.probes.set(probeKey, { revision: order.revision, cursor: after, complete, isCurrent,
+      // A remembered dead end or cursor still expires with the epoch, so a later change asks again.
+      this.probes.set(probeKey, { revision: order.revision, cursor: after, complete,
+        isCurrent: () => isCurrent() && epoch === (this.epochs.get(roomKey) ?? 0),
         retryAt: failed ? Date.now() + REQUEST_RETRY_MS : undefined })
     }
     for (let page = 0; page < ROOM_MARKER_ORDER_PAGE_LIMIT; page++) {
@@ -1513,14 +1526,17 @@ export class RoomReadMarkers extends BaseModule {
     if (stanza.is('presence') || config) {
       const key = this.roomKey(roomJid)
       this.epochs.set(key, (this.epochs.get(key) ?? 0) + 1)
+      if (config) this.voided.set(key, (this.voided.get(key) ?? 0) + 1)
       // Keep the last display proof while revalidating. Its old epoch already
       // forbids sending; removing it would unnecessarily resize every row.
       const query = this.capture()
       queueMicrotask(() => {
         if (!query.isCurrent()) return
         this.roomChanged(roomJid)
+        // A view waiting out a failed room check is still unsent; this change restarts it.
+        if (this.queued.has(key)) void this.publishQueued(roomJid).catch(() => {})
         // Revalidate display after a roster/configuration change. This cannot send.
-        if (this.positions.has(key)) void this.discover(roomJid)
+        else if (this.positions.has(key)) void this.discover(roomJid)
       })
     }
     if (stanza.is('message') && stanza.attrs.type === 'groupchat' && stanza.getChild('displayed', NS_CHAT_MARKERS) && !stanza.getChild('body')) {
@@ -1551,8 +1567,27 @@ export class RoomReadMarkers extends BaseModule {
     const replayAllowed = () => !archived || this.acceptsArchiveReplay(watermarkCurrent)
     if (!replayAllowed()) return
     const key = this.roomKey(roomJid)
-    if ((!this.eligible(roomJid) && !await this.discover(roomJid)) || !query.isCurrent() || !replayAllowed()) return
+    const unvoided = this.captureVoid(key)
+    const alive = () => query.isCurrent() && replayAllowed() && unvoided()
+    await this.settleAcrossEpochs(key, alive, () => this.applyMarker(roomJid, stanza, additional, archived, query, watermarkCurrent, replayAllowed))
+  }
+
+  /** Presence stales room evidence, not the marker: run the same checks again under the new epoch. */
+  private async settleAcrossEpochs(key: string, alive: () => boolean, attempt: () => Promise<void>): Promise<void> {
+    for (let recheck = 0; recheck <= ROOM_MARKER_EPOCH_RECHECK_LIMIT; recheck++) {
+      const epoch = this.epochs.get(key) ?? 0
+      await attempt()
+      if (epoch === (this.epochs.get(key) ?? 0) || !alive()) return
+    }
+  }
+
+  private async applyMarker(roomJid: string, stanza: Element, additional: readonly RoomMessage[], archived: boolean,
+    query: { isCurrent: () => boolean }, watermarkCurrent: () => boolean, replayAllowed: () => boolean): Promise<void> {
+    const displays = stanza.getChildren('displayed', NS_CHAT_MARKERS)
+    const actors = stanza.getChildren('occupant-id', NS_OCCUPANT_ID)
+    const key = this.roomKey(roomJid)
     const epoch = this.epochs.get(key) ?? 0
+    if ((!this.eligible(roomJid) && !await this.discover(roomJid)) || !query.isCurrent() || !replayAllowed()) return
     const row = await this.target(roomJid, displays[0].attrs.id, additional)
     if (!row || !query.isCurrent() || !replayAllowed() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
     const room = this.getRoomWithOccupants(roomJid)!
@@ -1562,7 +1597,9 @@ export class RoomReadMarkers extends BaseModule {
     const position = { row: messageRowRef(row), archiveId: row.stanzaId! }
     const positions = this.positions.get(key) ?? new Map<string, Position>()
     const previous = positions.get(occupantId)
-    if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, false, !archived, replayAllowed)) return
+    // An equal position continues: a recheck may still owe this account's watermark.
+    if (previous && previous.archiveId !== position.archiveId
+      && !await this.forward(roomJid, previous.archiveId, position.archiveId, false, !archived, replayAllowed)) return
     if (!query.isCurrent() || !replayAllowed() || epoch !== (this.epochs.get(key) ?? 0) || !this.eligible(roomJid)) return
     // Another live/archive resolver can finish during the order probe.
     const latest = positions.get(occupantId)
@@ -1656,10 +1693,11 @@ export class RoomReadMarkers extends BaseModule {
     const query = this.capture()
     const watermarkCurrent = this.captureReplayBoundary()
     const conversionCurrent = this.captureConversionBoundary()
+    const unvoided = this.captureVoid(key)
     const held = this.queued.get(key)
-    if (!held || !held.isCurrent() || !held.watermarkCurrent() || held.epoch !== (this.epochs.get(key) ?? 0) || held.consent !== this.consentRevision
+    if (!held || !held.isCurrent() || !held.watermarkCurrent() || held.consent !== this.consentRevision
       || this.order(roomJid).after(row.stanzaId!, held.row.stanzaId!)) {
-      this.queued.set(key, { row, epoch: this.epochs.get(key) ?? 0, consent: this.consentRevision, isCurrent: () => query.isCurrent() && viewCurrent() && conversionCurrent(), sessionCurrent: query.isCurrent, watermarkCurrent })
+      this.queued.set(key, { row, rechecks: 0, consent: this.consentRevision, isCurrent: () => query.isCurrent() && viewCurrent() && conversionCurrent() && unvoided(), sessionCurrent: query.isCurrent, watermarkCurrent })
     }
     return this.publishQueued(roomJid)
   }
@@ -1676,6 +1714,8 @@ export class RoomReadMarkers extends BaseModule {
     const task = Promise.resolve().then(async () => {
       while (query.isCurrent() && this.queued.has(key)) {
         const initial = this.queued.get(key)!
+        const epoch = this.epochs.get(key) ?? 0
+        const moved = () => epoch !== (this.epochs.get(key) ?? 0)
         const discovered = initial.isCurrent() && await this.discover(roomJid)
         if (!initial.isCurrent()) {
           if (this.queued.get(key) === initial) this.queued.delete(key)
@@ -1685,18 +1725,23 @@ export class RoomReadMarkers extends BaseModule {
         if (!candidate) continue
         const authorized = () => {
           const enabled = this.isEnabledFor(roomJid)
-          return candidate.isCurrent() && candidate.epoch === (this.epochs.get(key) ?? 0)
-            && candidate.consent === this.consentRevision && this.focused() && enabled
+          return candidate.isCurrent() && candidate.consent === this.consentRevision && this.focused() && enabled
         }
         if (!discovered && authorized()) {
-          if (candidate.epoch !== initial.epoch) continue
+          if (moved() && candidate.rechecks++ < ROOM_MARKER_EPOCH_RECHECK_LIMIT) continue
           if (this.discovery.get(key)?.retryAt !== undefined) break
         }
         this.queued.delete(key)
-        const current = () => authorized() && this.eligible(roomJid)
-        if (!discovered || !current()) continue
+        // A presence since the room check stales its evidence, not the view: check again.
+        const recheck = () => {
+          if (!moved() || !candidate.sessionCurrent() || candidate.rechecks++ >= ROOM_MARKER_EPOCH_RECHECK_LIMIT) return
+          const held = this.queued.get(key)
+          if (!held || this.order(roomJid).after(candidate.row.stanzaId!, held.row.stanzaId!)) this.queued.set(key, candidate)
+        }
+        const current = () => authorized() && !moved() && this.eligible(roomJid)
+        if (!discovered || !current()) { recheck(); continue }
         const confirmed = await this.target(roomJid, candidate.row.stanzaId!, [])
-        if (!confirmed || keyOf(messageRowRef(confirmed)) !== keyOf(messageRowRef(candidate.row)) || !current()) continue
+        if (!confirmed || keyOf(messageRowRef(confirmed)) !== keyOf(messageRowRef(candidate.row)) || !current()) { recheck(); continue }
         const room = this.getRoomWithOccupants(roomJid)!
         if (confirmed.isOutgoing || isOwnRoomMessage(confirmed.nick, confirmed.occupantId, roomSelf(room))
           || !room.readPointer || isAfterBoundary(exactPosition(confirmed, 'room'), room.readPointer.order)) continue
@@ -1704,16 +1749,25 @@ export class RoomReadMarkers extends BaseModule {
         const previous = this.state().sent[roomJid]
         const reflected = this.positions.get(key)?.get(roomSelf(room).occupantId ?? '')
         const orderCurrent = () => candidate.sessionCurrent() && candidate.watermarkCurrent()
+        // An order verdict does not depend on the epoch, so a refusal here is final.
         if (reflected && !await this.forward(roomJid, reflected.archiveId, position.archiveId, true, true, orderCurrent)) continue
         if (previous && !await this.forward(roomJid, previous.archiveId, position.archiveId, true, true, orderCurrent)) continue
-        if (!current() || !await this.confirmRoomConsent(roomJid, current) || !current()) continue
+        // The consent read survives presence too; the room is judged again after it.
+        if (!current() || !await this.confirmRoomConsent(roomJid, authorized) || !current()) { recheck(); continue }
         const withinReadBoundary = () => {
           const latest = this.getRoomWithOccupants(roomJid)?.readPointer
           return !!latest && !isAfterBoundary(exactPosition(confirmed, 'room'), latest.order)
         }
-        await this.rememberSent(roomJid, position, () => candidate.watermarkCurrent() && current() && withinReadBoundary(),
-          commit => this.deps.sendStanza(xml('message', { type: 'groupchat', to: roomJid },
-            xml('displayed', { xmlns: NS_CHAT_MARKERS, id: position.archiveId }), xml('store', { xmlns: NS_HINTS })), commit))
+        try {
+          await this.rememberSent(roomJid, position, () => candidate.watermarkCurrent() && current() && withinReadBoundary(),
+            commit => this.deps.sendStanza(xml('message', { type: 'groupchat', to: roomJid },
+              xml('displayed', { xmlns: NS_CHAT_MARKERS, id: position.archiveId }), xml('store', { xmlns: NS_HINTS })), commit))
+        } catch (error) {
+          // A refused preflight leaves no watermark. With one, delivery is uncertain and is never repeated.
+          if (!moved() || this.state().sent[roomJid]?.archiveId === position.archiveId) throw error
+        }
+        // A committed send is deduplicated by its watermark on the recheck.
+        recheck()
       }
     })
     const entry = { task, isCurrent: query.isCurrent }
