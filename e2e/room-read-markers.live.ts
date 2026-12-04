@@ -664,28 +664,34 @@ test('room read markers survive presence changes on both sides and still refuse 
     note("receive room check: Bob's line moved to the new message")
     await away(alice)
 
-    // Refusal, receiving: the room fills up while Bob's room check is held, so the new check rejects it.
+    // Refusal, receiving: the twentieth occupant joins while Bob's room check is held, so the new check rejects it.
     await cover()
+    const join = async () => {
+      const client = await peer('alice'), nick = `Crowd${crowd.length + 1}`
+      crowd.push(client)
+      const from = bobWire.received.length
+      await joinControl(client, room, nick)
+      await bobWire.until(frame => frame.startsWith('<presence') && frame.includes(`${room}/${nick}`), from)
+    }
+    // Alice, Bob, Carol and sixteen more: the largest room that still shares.
+    while (crowd.length < 16) await join()
     const unshown = await post('Crowded round')
     arm(bobWire, 'receive refused', roomCheck(room), async () => {
       const from = bobWire.received.length
       await openRoom(alice)
       await bobWire.until(frame => frame.includes(MARKERS) && frame.includes(unshown), from)
-      for (let i = 1; i <= 17; i++) {
-        const client = await peer('alice'); crowd.push(client)
-        await joinControl(client, room, `Crowd${i}`)
-      }
-      await bobWire.until(frame => frame.includes(`${room}/Crowd17`), from)
+      await join()
     })
     await presence(bobWire)
     await fired(bobWire)
+    const held = bobWire.trap!.held!
+    const heldId = attribute(/^<iq\b[^>]*>/.exec(held.frame)![0], 'id')
+    // The held reply is stale by then; a further room check must have seen twenty occupants.
+    await bobWire.until(reply => reply.startsWith('<iq') && attribute(/^<iq\b[^>]*>/.exec(reply)![0], 'id') !== heldId
+      && /muc#roominfo_occupants(?:(?!<\/field>)[\s\S])*<value>20<\/value>/.test(reply), held.from)
     await settle()
-    for (const client of crowd.splice(0)) {
-      await client.send(xml('presence', { type: 'unavailable', to: `${room}/Crowd${17 - crowd.length}` }))
-      await client.stop()
-    }
-    // Eighteen sessions joining and leaving at once can raise the dev build's
-    // render-rate warning, which covers the controls the next steps click.
+    // Eighteen sessions at once can raise the dev build's render-rate warning,
+    // which covers the controls the next steps click.
     for (const client of clients) {
       await client.page.addLocatorHandler(client.page.locator('#fluux-render-loop-warning'), async warning => {
         note(`${client.name}: dismissed the dev build's render-rate warning`)
@@ -693,9 +699,18 @@ test('room read markers survive presence changes on both sides and still refuse 
       })
     }
     await uncover()
+    await expect(readUnder(bob, 'Crowded round')).toHaveCount(0)
+    note('room filled during the receive room check: Bob rechecked at twenty and shows no line on the new message')
+    const leave = async () => {
+      const client = crowd[crowd.length - 1]
+      await client.stop()
+      crowd.pop()
+    }
+    await leave()
     await expect(readUnder(bob, 'Second round')).toBeVisible()
     await expect(readUnder(bob, 'Crowded round')).toHaveCount(0)
-    note("room filled during the receive room check: Bob's line did not move")
+    note("room qualifies again: Bob's line is still on the earlier message")
+    while (crowd.length) await leave()
     await away(alice)
 
     // Sending, room check.

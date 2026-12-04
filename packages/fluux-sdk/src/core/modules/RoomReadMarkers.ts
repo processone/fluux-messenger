@@ -1741,7 +1741,8 @@ export class RoomReadMarkers extends BaseModule {
         this.queued.delete(key)
         // A presence since the room check stales its evidence, not the view: check again.
         const recheck = () => {
-          if (!moved() || !candidate.sessionCurrent()) return
+          // An expired view must not displace a newer one that is still valid.
+          if (!moved() || !authorized() || !candidate.watermarkCurrent()) return
           const held = this.queued.get(key)
           if (!held || this.order(roomJid).after(candidate.row.stanzaId!, held.row.stanzaId!)) this.queued.set(key, candidate)
         }

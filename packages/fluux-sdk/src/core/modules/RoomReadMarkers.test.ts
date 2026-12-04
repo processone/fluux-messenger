@@ -343,6 +343,21 @@ describe('RoomReadMarkers', () => {
       expect(iq).toHaveBeenCalledTimes(ROOM_MARKER_EPOCH_RECHECK_LIMIT + 1)
     })
 
+    it('keeps a newer view of an earlier message when the view being checked expires', async () => {
+      expect(await markers.setRoomEnabled(roomJid, true)).toBe(true)
+      let visible = true
+      let newer: Promise<void> | undefined
+      vi.mocked(stores.room.getMessageByArchiveId!).mockImplementationOnce(async () => {
+        visible = false
+        newer = markers.viewed(roomJid, rows[0])
+        presence()
+        return rows[1]
+      })
+      await markers.viewed(roomJid, rows[1], () => visible)
+      await newer
+      expect(published()).toEqual(['archive-a'])
+    })
+
     const ownPresence = (...codes: string[]) => markers.observe(xml('presence', { from: `${roomJid}/Alice`, type: 'unavailable' },
       xml('x', { xmlns: 'http://jabber.org/protocol/muc#user' }, ...codes.map(code => xml('status', { code })))))
 
