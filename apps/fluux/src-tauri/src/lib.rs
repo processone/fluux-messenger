@@ -130,6 +130,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             xmpp_proxy::commands::start_xmpp_proxy,
+            xmpp_proxy::commands::get_xmpp_tls_status,
             xmpp_proxy::commands::stop_xmpp_proxy,
             credentials::commands::save_credentials,
             credentials::commands::get_credentials,
@@ -164,6 +165,7 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         xmpp_proxy::commands::start_xmpp_proxy,
+        xmpp_proxy::commands::get_xmpp_tls_status,
         xmpp_proxy::commands::stop_xmpp_proxy
     ]);
     builder

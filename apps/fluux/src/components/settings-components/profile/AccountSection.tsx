@@ -6,6 +6,7 @@ import { useRouteSync } from '@/hooks/useRouteSync'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { SettingsGroup } from '@/components/ui/SettingsGroup'
 import { SettingsRow } from '@/components/ui/SettingsRow'
+import { ConnectionSecurityRow } from './ConnectionSecurityRow'
 
 interface AccountSectionProps {
   onChangePassword: () => void
@@ -14,7 +15,7 @@ interface AccountSectionProps {
 export function AccountSection({ onChangePassword }: AccountSectionProps) {
   const { t } = useTranslation()
   const { navigateToSettings } = useRouteSync()
-  const { isConnected, connectionMethod, authMechanism, webPushStatus, supportsPasswordChange } =
+  const { isConnected, authMechanism, webPushStatus, supportsPasswordChange } =
     useConnection()
 
   const showWebPush = platform().usesWebPush && isConnected
@@ -23,19 +24,11 @@ export function AccountSection({ onChangePassword }: AccountSectionProps) {
     ? t('profile.offlineNotice')
     : t('profile.passwordChangeNotSupported')
 
-  if (!connectionMethod && !authMechanism && !showWebPush && !supportsPasswordChange) return null
-
   return (
     <section className="px-4 md:px-6">
       <SettingsSection title={t('profile.account')}>
         <SettingsGroup>
-          {connectionMethod && (
-            <SettingsRow label={t('profile.connection')}>
-              <span className="text-sm text-fluux-muted">
-                {t(`profile.connectionMethod_${connectionMethod}`)}
-              </span>
-            </SettingsRow>
-          )}
+          <ConnectionSecurityRow />
           {authMechanism && (
             <SettingsRow
               label={t('profile.authentication')}

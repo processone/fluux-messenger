@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { MouseEventHandler, ReactNode } from 'react'
 
 interface SettingsRowProps {
   label: string
@@ -10,7 +10,7 @@ interface SettingsRowProps {
    * `children` are non-interactive decoration — a button-in-button is invalid
    * HTML, so do NOT combine `onClick` with an interactive child (Toggle/Select).
    */
-  onClick?: () => void
+  onClick?: MouseEventHandler<HTMLButtonElement>
   /** Renders the label in the destructive (red) color. Caller is responsible for tinting any icon passed as `children` to match. */
   danger?: boolean
   /** Disables the row: renders a real disabled `<button>` (native `disabled` attribute), dimmed and unclickable. Only meaningful together with `onClick`. */

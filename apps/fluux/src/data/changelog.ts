@@ -19,6 +19,7 @@ export const changelog: ChangelogEntry[] = [
     sections: [{
       type: 'added',
       items: [
+        'Profile settings now show the live connection security level and measured TLS details where available. Browser-managed connections keep an unknown level instead of guessing; sign-in and encryption negotiation are unchanged',
         'Saved messages: keep any message in a private list stored on your server, so it follows you to every Fluux session. While OpenPGP is on, saved messages are encrypted to your own key; without it, plain messages keep their text and encrypted ones keep none',
         'Forward a message, with its photos and files, to any contact, chat or joined room, and add an optional comment. A message from an encrypted chat can only be forwarded into another encrypted chat',
         'Search filters: narrow results by sender, date, or content such as images, links, files and polls, without learning any syntax',

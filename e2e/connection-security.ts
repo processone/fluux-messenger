@@ -1,0 +1,108 @@
+import { test, expect, type Page } from '@playwright/test'
+import type { ConnectionSecurity } from '../packages/fluux-sdk/src/core/types/proxy'
+import { bootDemo } from './harness/demoBoot'
+
+// The approved Profile reporting design requires readable narrow layouts and keyboard-accessible details.
+// TLS negotiation is proved by the native fixture journey, not by this demo's injected reading.
+const reading: ConnectionSecurity = {
+  status: 'level3', route: 'direct-tls', identity: 'verified',
+  version: { id: 0x0304, name: 'TLSv1_3' }, group: { id: 0x11ec, name: 'X25519MLKEM768' },
+  suite: { id: 0x1302, name: 'TLS13_AES_256_GCM_SHA384' }, obsolete: [],
+}
+
+async function boot(page: Page) {
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.evaluate(() => (window as unknown as { __demoClient: { stopAnimation(): void } }).__demoClient.stopAnimation())
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: 'Profile', exact: true }).click()
+  await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor()
+}
+
+async function nativeReading(page: Page) {
+  await page.evaluate(report => {
+    const store = (window as unknown as { __connectionStore: { getState(): { setConnectionMethod(method: string): void; setConnectionSecurity(report: ConnectionSecurity): void } } }).__connectionStore.getState()
+    store.setConnectionMethod('proxy')
+    store.setConnectionSecurity(report)
+  }, reading)
+}
+
+async function capture(page: Page, name: string) {
+  if (process.env.CONNECTION_SECURITY_SHOTS) await page.screenshot({ path: `${process.env.CONNECTION_SECURITY_SHOTS}/${name}.png` })
+}
+
+for (const [width, height] of [[1280, 800], [390, 800], [800, 320]]) {
+  test(`Connection details remain readable and dismiss with keyboard at ${width}×${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await boot(page)
+    await nativeReading(page)
+    const row = page.getByRole('button', { name: /Connection Level 3/ })
+    await expect(row).toContainText('TCP/TLS')
+    await expect(page.getByText('SCRAM-SHA-256', { exact: true })).toBeVisible()
+    await capture(page, `account-${width}`)
+    await row.focus()
+    await page.keyboard.press('Enter')
+    const dialog = page.getByRole('dialog', { name: 'Connection security' })
+    await expect(dialog.getByText('X25519MLKEM768 (0x11EC)', { exact: true })).toBeVisible()
+    const fit = await dialog.evaluate(element => {
+      const bounds = element.getBoundingClientRect()
+      const values = Array.from(element.querySelectorAll('dd')).map(value => {
+        const range = document.createRange()
+        range.selectNodeContents(value)
+        return Array.from(range.getClientRects()).every(rect => rect.left >= bounds.left && rect.right <= bounds.right)
+      })
+      return { values, withinViewport: bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= 0 && bounds.bottom <= innerHeight, fits: element.scrollWidth <= element.clientWidth }
+    })
+    expect(fit).toEqual({ values: [true, true, true, true, true], withinViewport: true, fits: true })
+    const scroller = dialog.getByRole('region', { name: 'Connection security', exact: true })
+    await page.keyboard.press('Tab')
+    await expect(scroller).toBeFocused()
+    await page.keyboard.press('End')
+    if (height === 320) await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+    await expect(dialog.getByText(/The live connection level is separate/)).toBeInViewport()
+    await expect(dialog.getByRole('heading', { name: 'Connection security' })).toBeInViewport()
+    await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeInViewport()
+    await capture(page, `details-${width}`)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(row).toBeFocused()
+  })
+}
+
+// Pointer opening must restore the row because WebKit clicking need not focus buttons.
+test('pointer-opened Connection details restore the row after Escape and Close', async ({ page }) => {
+  await boot(page)
+  await nativeReading(page)
+  const row = page.getByRole('button', { name: /Connection Level 3/ })
+  const dialog = page.getByRole('dialog', { name: 'Connection security' })
+  for (const dismissal of ['Escape', 'Close']) {
+    await page.getByRole('button', { name: 'Profile', exact: true }).focus()
+    // Preserve pre-click focus to cover WebKit's non-focusing button behavior on every runner.
+    await row.evaluate(element => element.addEventListener('mousedown', event => event.preventDefault(), { once: true }))
+    await row.getByText('TCP/TLS', { exact: true }).click()
+    await expect(dialog).toBeVisible()
+    if (dismissal === 'Escape') await page.keyboard.press('Escape')
+    else await dialog.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(dialog).toHaveCount(0)
+    await capture(page, `pointer-closed-${dismissal}`)
+    await expect(row).toBeFocused()
+  }
+})
+
+test('an open Connection detail follows checking and disconnect rather than keeping its previous level', async ({ page }) => {
+  await boot(page)
+  await nativeReading(page)
+  await page.getByRole('button', { name: /Connection Level 3/ }).click()
+  await page.evaluate(() => {
+    const store = (window as unknown as { __connectionStore: { getState(): { jid: string | null; setStatus(status: string): void } } }).__connectionStore.getState()
+    const jid = store.jid!.split('/')[0]
+    sessionStorage.setItem(`xmpp-session:${jid}`, JSON.stringify({ jid, password: 'fixture-password', server: 'localhost' }))
+    store.setStatus('reconnecting')
+  })
+  const dialog = page.getByRole('dialog', { name: 'Connection security' })
+  await expect(dialog.getByRole('status')).toHaveText('Checking connection')
+  await expect(dialog.getByText(/X25519MLKEM768/)).toHaveCount(0)
+  await page.evaluate(() => (window as unknown as { __connectionStore: { getState(): { setStatus(status: string): void } } }).__connectionStore.getState().setStatus('disconnected'))
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByLabel('JID (Jabber ID)', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Connection Level 3/ })).toHaveCount(0)
+})

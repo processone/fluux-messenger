@@ -2,6 +2,7 @@ pub(crate) mod commands;
 pub(crate) mod dns;
 mod framing;
 mod happy_eyeballs;
+pub(crate) mod trust;
 
 use dns::{
     parse_server_input, resolve_xmpp_server, to_ascii_host, ConnectionMode, ParsedServer,
@@ -609,8 +610,10 @@ async fn handle_connection(
     // Upgrade to WebSocket, echoing any requested subprotocol (e.g. "xmpp" per RFC 7395).
     // Browsers reject the connection if the server does not echo the Sec-WebSocket-Protocol
     // header back when the client sends one.
+    let mut attempt = None;
     #[allow(clippy::result_large_err)]
     let mut ws = accept_hdr_async(ws_stream, |req: &Request, mut resp: Response| {
+        attempt = trust::attempt_from_query(req.uri().query());
         if let Some(protocol) = req.headers().get("Sec-WebSocket-Protocol") {
             resp.headers_mut()
                 .insert("Sec-WebSocket-Protocol", protocol.clone());
@@ -620,6 +623,7 @@ async fn handle_connection(
     .await
     .map_err(|e| format!("WebSocket handshake failed: {}", e))?;
 
+    let mut socket_report = attempt.map(|attempt| trust::SocketReport::new(attempt, conn_id, app_handle.clone()));
     info!(conn_id, "WebSocket connection established");
 
     // Wait for the initial client stanza before doing expensive network work.
@@ -656,7 +660,7 @@ async fn handle_connection(
     let connect_future = connect_upstream_tls(server_input, client_domain.as_deref());
     tokio::pin!(connect_future);
 
-    let tls_stream = loop {
+    let (tls_stream, connection_mode) = loop {
         tokio::select! {
             result = &mut connect_future => {
                 match result {
@@ -743,6 +747,10 @@ async fn handle_connection(
         }
     };
 
+    if let Some(report) = socket_report.as_mut() {
+        report.connected(trust::Report::from_socket(tls_stream.get_ref().1, connection_mode));
+    }
+
     let bridge_result = bridge_websocket_tls(
         ws,
         tls_stream,
@@ -750,6 +758,7 @@ async fn handle_connection(
         app_handle,
         pending_ws_texts,
         conn_id,
+        socket_report,
     )
     .await;
     info!(
@@ -948,7 +957,7 @@ where
 async fn connect_upstream_tls(
     server_input: &str,
     client_domain: Option<&str>,
-) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
+) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, ConnectionMode), String> {
     // Resolve DNS/SRV per connection (fresh resolution handles DNS changes after sleep)
     let resolve_started = Instant::now();
     let endpoints = match parse_server_input(server_input) {
@@ -979,7 +988,10 @@ async fn connect_upstream_tls(
         &endpoints,
         OVERALL_CONNECT_TIMEOUT,
         TCP_CONNECT_TIMEOUT,
-        |endpoint| async move { try_connect_endpoint(&endpoint).await },
+        |endpoint| async move {
+            let stream = try_connect_endpoint(&endpoint).await?;
+            Ok((stream, endpoint.mode))
+        },
     )
     .await
 }
@@ -1182,6 +1194,7 @@ async fn bridge_websocket_tls<S>(
     app_handle: Option<tauri::AppHandle>,
     pending_ws_texts: Vec<String>,
     conn_id: u64,
+    socket_report: Option<trust::SocketReport>,
 ) -> Result<(), String>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send,
@@ -1383,26 +1396,29 @@ where
     // receives a deterministic disconnect path even when upstream TLS died abruptly.
     // The close reason carries the real cause (e.g. "Bridge closed: stream-error
     // host-unknown") so the frontend can surface it instead of a generic message.
-    let close_handshake_result = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        let mut writer = ws_write.lock().await;
+    let close_handshake_result = trust::retire_before_close(
+        socket_report,
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            let mut writer = ws_write.lock().await;
 
-        writer
-            .send(Message::Text(
-                r#"<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>"#.into(),
-            ))
-            .await
-            .map_err(|e| format!("failed to send RFC7395 <close/>: {}", e))?;
+            writer
+                .send(Message::Text(
+                    r#"<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>"#.into(),
+                ))
+                .await
+                .map_err(|e| format!("failed to send RFC7395 <close/>: {}", e))?;
 
-        writer
-            .send(Message::Close(Some(CloseFrame {
-                code: CloseCode::Normal,
-                reason: close_reason.clone().into(),
-            })))
-            .await
-            .map_err(|e| format!("failed to send WebSocket close frame: {}", e))?;
+            writer
+                .send(Message::Close(Some(CloseFrame {
+                    code: CloseCode::Normal,
+                    reason: close_reason.clone().into(),
+                })))
+                .await
+                .map_err(|e| format!("failed to send WebSocket close frame: {}", e))?;
 
-        Ok::<(), String>(())
-    })
+            Ok::<(), String>(())
+        }),
+    )
     .await;
     match close_handshake_result {
         Ok(Ok(())) => {
@@ -1871,7 +1887,7 @@ mod tests {
                 let (socket, _) = local.accept().await.unwrap();
                 let ws = tokio_tungstenite::accept_async(socket).await.unwrap();
                 bridge_websocket_tls(ws, upstream, receiver, None,
-                    vec!["<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='example.org' version='1.0'/>".into()], 1).await
+                    vec!["<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='example.org' version='1.0'/>".into()], 1, None).await
             });
             let (mut document, _) = tokio_tungstenite::connect_async(format!("ws://{address}"))
                 .await
