@@ -56,18 +56,34 @@ fn known<T: ToString>(value: Option<T>) -> String {
     value.map_or_else(|| "unknown".into(), |v| v.to_string())
 }
 
+/// A version number shaped like an IPv4 address, such as a four-part kernel
+/// release, written with `_` before its fourth part. The export replaces
+/// addresses in every line of the log, earlier launches' setup lines included,
+/// and nothing in a line proves it is one, so the difference is made here.
+fn version_notation(value: &str) -> String {
+    IP_V4
+        .replace_all(value, |found: &regex::Captures| {
+            let (head, last) = found[0].rsplit_once('.').expect("four parts");
+            format!("{head}_{last}")
+        })
+        .into_owned()
+}
+
 pub fn format_environment_line(native: &NativeFacts) -> String {
     let mut parts = vec![
         "[Environment]".to_string(),
         field("app", &native.version),
         field("commit", &native.commit),
         field("package", &native.package),
-        field("os", &native.os),
+        field("os", &version_notation(&native.os)),
         field("arch", &native.arch),
         field("processors", &known(native.processors)),
         field("memory_mib", &known(native.memory_mib)),
         field("available_memory_mib", &known(native.available_memory_mib)),
-        field("webview", native.webview.as_deref().unwrap_or("unknown")),
+        field(
+            "webview",
+            &version_notation(native.webview.as_deref().unwrap_or("unknown")),
+        ),
         field("displays", &known(native.displays)),
     ];
     if let Some(session) = &native.session {
@@ -385,29 +401,6 @@ static IP_V6: LazyLock<Regex> =
     LazyLock::new(|| regex(r"[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?:(?:\.\d{1,3}){3})?"));
 static HOSTNAME: LazyLock<Regex> =
     LazyLock::new(|| regex(r"[\p{L}\p{N}_\-]+(?:\.[\p{L}\p{N}_\-]+)+"));
-/// The start of a log line holding a setup record. Logged text can imitate it,
-/// so it only narrows where [`AddressScrubber::keep_versions`] applies.
-static SETUP_RECORD: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"^\S+\s+INFO fluux: \[Environment\] "));
-static SETUP_VALUES: LazyLock<Regex> =
-    LazyLock::new(|| regex(r#"\[Environment\] app=.*? os=("[^"]*"|\S+).*? webview=("[^"]*"|\S+)"#));
-static VERSION_NUMBER: LazyLock<Regex> = LazyLock::new(|| regex(r"\d+(?:\.\d+)+"));
-
-/// The dotted numbers in the OS and engine values of a setup record.
-fn setup_versions(line: &str) -> Vec<(Range<usize>, &str)> {
-    let Some(record) = SETUP_VALUES.captures(line) else {
-        return Vec::new();
-    };
-    let values = record.iter().skip(1).flatten();
-    values
-        .flat_map(|value| {
-            VERSION_NUMBER.find_iter(value.as_str()).map(move |number| {
-                let range = value.start() + number.start()..value.start() + number.end();
-                (range, number.as_str())
-            })
-        })
-        .collect()
-}
 
 fn is_local_name(host: &str) -> bool {
     matches!(
@@ -540,7 +533,6 @@ fn percent_decode(text: &str) -> String {
 pub struct AddressScrubber {
     key: RandomState,
     domains: HashSet<String>,
-    own_versions: HashSet<String>,
 }
 
 impl AddressScrubber {
@@ -548,7 +540,6 @@ impl AddressScrubber {
         Self {
             key,
             domains: HashSet::new(),
-            own_versions: HashSet::new(),
         }
     }
 
@@ -567,17 +558,6 @@ impl AddressScrubber {
         {
             self.domains.insert(domain.to_lowercase());
         }
-    }
-
-    /// Keeps, in logged setup records, the version numbers the export's own
-    /// environment line already states: a four-part kernel release is not an IP
-    /// address. Nothing in a log proves who wrote it (earlier releases wrote
-    /// multiline messages into the same files), so only these exact numbers,
-    /// which the file shows anyway, are ever kept.
-    pub fn keep_versions(&mut self, environment_line: &str) {
-        let versions = setup_versions(environment_line);
-        self.own_versions
-            .extend(versions.into_iter().map(|(_, v)| v.to_string()));
     }
 
     pub fn learn(&mut self, line: &str) {
@@ -601,14 +581,6 @@ impl AddressScrubber {
     /// the text, so no rule can take a character of the line for its own mark.
     pub fn scrub(&self, line: &str) -> String {
         let mut spans = Spans::default();
-        // Claimed first, as themselves, so no later rule reads them.
-        if SETUP_RECORD.is_match(line) {
-            for (range, version) in setup_versions(line) {
-                if self.own_versions.contains(version) {
-                    spans.claim(range, version.to_string());
-                }
-            }
-        }
         for route in ROUTE.captures_iter(line) {
             let id = route.get(2).expect("a route names an id");
             let decoded = percent_decode(id.as_str());
@@ -795,7 +767,6 @@ pub fn write_export(
     export_note: &str,
     mut scrubber: AddressScrubber,
 ) -> io::Result<()> {
-    scrubber.keep_versions(environment_line);
     let mut files = Vec::new();
     for (date, path) in log_files_in_window(dir, now)? {
         // Today's file grows while it is read: both passes stop at this length,
@@ -1251,45 +1222,38 @@ INFO webview: start server=tls://{addr}:00005223"#,
         );
     }
 
-    // An earlier launch's record is the only trace of the kernel it ran on.
+    // An update changes the kernel or engine; the week still holds the earlier
+    // launch's record, and any logged text can imitate one.
     #[test]
-    fn native_record_versions_are_kept_and_addresses_still_replaced() {
-        let mut s = AddressScrubber::new(RandomState::new());
-        let record = "2026-12-04T12:28:03.236501Z  INFO fluux: [Environment] app=0.19.0 commit=a52f86343 package=unknown os=\"Ubuntu 26.04.1 LTS kernel 6.18.58.1-microsoft-standard-WSL2\" arch=x86_64 webview=2.52.6 displays=1";
-        s.keep_versions(record.split_once("fluux: ").unwrap().1);
-        let out = scrubbed(
-            &mut s,
-            &format!("{record}\nconnect 192.0.2.44:5223\nINFO webview: [Environment] app=1 os=\"192.0.2.44\" webview=1"),
-        );
-        let token = s.token("192.0.2.44");
-        assert_eq!(
-            out,
-            format!("{record}\nconnect {token}:5223\nINFO webview: [Environment] app=1 os=\"{token}\" webview=1")
-        );
-    }
-
-    // Releases before this one wrote multiline messages unindented into the
-    // files the export still reads, so any line can imitate a setup record.
-    #[test]
-    fn an_imitated_setup_record_in_older_history_keeps_no_address() {
-        let dir = temp_dir("history");
-        let environment = "[Environment] app=0.19.1 os=\"Ubuntu kernel 6.18.58.1\" webview=2.52.6";
+    fn an_earlier_setup_record_keeps_its_version_and_no_line_keeps_an_address() {
+        let setup = |kernel: &str| {
+            format_environment_line(&NativeFacts {
+                os: format!("Ubuntu kernel {kernel}-microsoft-standard-WSL2"),
+                ..sample_native()
+            })
+        };
+        let dir = temp_dir("versions");
+        let imitation = "2026-03-30T07:00:00.000000Z  INFO fluux: [Environment] app=1";
         write(
             &dir,
             "fluux.2026-03-30.log",
             &format!(
-                "2026-03-30T07:00:00.000000Z ERROR webview: render failed\n\
-                 2026-03-30T07:00:00.000000Z  INFO fluux: [Environment] app=1 os=\"192.0.2.44\" webview=1\n\
-                 2026-03-30T08:00:00.000000Z  INFO fluux: {environment}\n"
+                "2026-03-30T07:00:00.000000Z  INFO fluux: {}\n\
+                 {imitation} os=\"6.18.58.2@chat.test\" webview=1\n\
+                 {imitation} os=\"server=6.18.58.2.corp.test\" webview=1\n\
+                 connect 192.0.2.44:5223\n",
+                setup("6.18.58.1")
             ),
         );
 
         let saved = dir.join("diagnostics.txt");
-        save_export(&saved, environment, &dir, now(), "").unwrap();
+        save_export(&saved, &setup("6.18.58.2"), &dir, now(), "").unwrap();
         let saved = std::fs::read_to_string(saved).unwrap();
+        assert!(!saved.contains("chat.test"));
+        assert!(!saved.contains("corp.test"));
         assert!(!saved.contains("192.0.2.44"));
-        assert!(saved.contains("app=1 os=\"addr:"));
-        assert!(saved.contains(&format!("08:00:00.000000Z  INFO fluux: {environment}\n")));
+        assert!(saved.contains("kernel 6.18.58_1-microsoft-standard-WSL2"));
+        assert!(saved.contains("kernel 6.18.58_2-microsoft-standard-WSL2"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
