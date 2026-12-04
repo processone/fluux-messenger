@@ -1064,7 +1064,11 @@
             "indexRebuilt": "{{count}} viestiä indeksoitu",
             "logs": "Lokit",
             "logsDescription": "Avaa Fluuxin diagnostiikkalokit sisältävä kansio.",
-            "openLogs": "Avaa lokikansio"
+            "openLogs": "Avaa lokikansio",
+            "saveDiagnostics": "Tallenna diagnostiikka…",
+            "saveDiagnosticsDescription": "Tallentaa yhden tekstitiedoston, jossa on järjestelmäsi tiedot ja lokin viimeiset 7 päivää. Keskusteluosoitteet korvataan, eikä mitään lähetetä. Tarkista tiedosto ennen jakamista.",
+            "diagnosticsSaved": "Diagnostiikka tallennettu",
+            "diagnosticsSaveFailed": "Diagnostiikan tallennus epäonnistui"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

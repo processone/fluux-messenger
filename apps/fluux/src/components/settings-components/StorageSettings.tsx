@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Trash2, Loader2, Check, Search, FolderOpen } from 'lucide-react'
+import { Trash2, Loader2, Check, Search, FolderOpen, Download } from 'lucide-react'
 import { formatBytes } from '@/hooks'
 import { getMediaCacheSize, clearMediaCache } from '@/utils/mediaCache'
 import { rebuildSearchIndex } from '@fluux/sdk'
@@ -8,6 +8,7 @@ import type { RebuildProgress } from '@fluux/sdk'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { SettingsDisclosure } from '@/components/ui/SettingsDisclosure'
 import { platform } from '@/platform'
+import { readStoreCounts } from '@/utils/environmentReport'
 
 export function StorageSettings() {
   const { t } = useTranslation()
@@ -17,6 +18,7 @@ export function StorageSettings() {
   const [isRebuilding, setIsRebuilding] = useState(false)
   const [rebuilt, setRebuilt] = useState<number | false>(false)
   const [progress, setProgress] = useState<RebuildProgress | null>(null)
+  const [diagnostics, setDiagnostics] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
 
   const loadCacheSize = useCallback(async () => {
     setCacheSize(null)
@@ -61,6 +63,20 @@ export function StorageSettings() {
       await invoke('open_logs_folder')
     } catch (error) {
       console.error('[StorageSettings] Failed to open logs folder:', error)
+    }
+  }
+
+  const handleSaveDiagnostics = async () => {
+    setDiagnostics('saving')
+    try {
+      const { invoke } = await import('@tauri-apps/api/core')
+      const saved = await invoke<boolean>('save_diagnostics', {
+        exportNote: `[Export] stores=${readStoreCounts()}`,
+      })
+      setDiagnostics(saved ? 'saved' : 'idle')
+    } catch (error) {
+      console.error('[StorageSettings] Failed to save diagnostics:', error)
+      setDiagnostics('failed')
     }
   }
 
@@ -161,6 +177,31 @@ export function StorageSettings() {
               <FolderOpen className="size-4" />
               {t('settings.storage.openLogs')}
             </button>
+            <p className="mt-4 mb-2 text-xs text-fluux-muted">
+              {t('settings.storage.saveDiagnosticsDescription')}
+            </p>
+            <button
+              type="button"
+              onClick={() => void handleSaveDiagnostics()}
+              disabled={diagnostics === 'saving'}
+              className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors bg-fluux-hover hover:bg-fluux-border text-fluux-text disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {diagnostics === 'saving' ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : diagnostics === 'saved' ? (
+                <Check className="size-4 text-fluux-green" />
+              ) : (
+                <Download className="size-4" />
+              )}
+              {diagnostics === 'saved'
+                ? t('settings.storage.diagnosticsSaved')
+                : t('settings.storage.saveDiagnostics')}
+            </button>
+            {diagnostics === 'failed' && (
+              <p role="alert" className="mt-2 text-xs text-fluux-red">
+                {t('settings.storage.diagnosticsSaveFailed')}
+              </p>
+            )}
           </SettingsSection>
         )}
       </SettingsDisclosure>

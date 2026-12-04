@@ -1070,7 +1070,11 @@
             "indexRebuilt": "{{count}} wiadomości zindeksowanych",
             "logs": "Dzienniki",
             "logsDescription": "Otwórz folder zawierający dzienniki diagnostyczne Fluux.",
-            "openLogs": "Otwórz folder dzienników"
+            "openLogs": "Otwórz folder dzienników",
+            "saveDiagnostics": "Zapisz diagnostykę…",
+            "saveDiagnosticsDescription": "Zapisuje jeden plik tekstowy ze szczegółami systemu i dziennikiem z ostatnich 7 dni. Adresy czatu są zastępowane, a nic nie jest wysyłane. Przejrzyj plik przed udostępnieniem.",
+            "diagnosticsSaved": "Diagnostyka zapisana",
+            "diagnosticsSaveFailed": "Nie udało się zapisać diagnostyki"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

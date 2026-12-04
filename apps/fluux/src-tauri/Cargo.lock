@@ -2068,6 +2068,7 @@ dependencies = [
  "uuid",
  "webkit2gtk",
  "webpki-roots",
+ "windows 0.62.2",
  "wry",
  "x11",
  "zbus 5.19.0",

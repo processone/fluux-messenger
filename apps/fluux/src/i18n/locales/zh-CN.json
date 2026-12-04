@@ -1064,7 +1064,11 @@
             "indexRebuilt": "已索引 {{count}} 条消息",
             "logs": "日志",
             "logsDescription": "打开包含 Fluux 诊断日志的文件夹。",
-            "openLogs": "打开日志文件夹"
+            "openLogs": "打开日志文件夹",
+            "saveDiagnostics": "保存诊断信息…",
+            "saveDiagnosticsDescription": "保存一个文本文件，包含系统详情和最近 7 天的日志。聊天地址会被替换，不会上传任何内容。分享前请先检查。",
+            "diagnosticsSaved": "诊断信息已保存",
+            "diagnosticsSaveFailed": "无法保存诊断信息"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

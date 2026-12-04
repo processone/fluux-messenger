@@ -1064,7 +1064,11 @@
             "indexRebuilt": "{{count}} meddelanden indexerade",
             "logs": "Loggar",
             "logsDescription": "Öppna mappen med Fluux diagnostikloggar.",
-            "openLogs": "Öppna loggmappen"
+            "openLogs": "Öppna loggmappen",
+            "saveDiagnostics": "Spara diagnostik…",
+            "saveDiagnosticsDescription": "Sparar en textfil med dina systemuppgifter och loggens senaste 7 dagar. Chattadresser ersätts och inget laddas upp. Granska den innan du delar den.",
+            "diagnosticsSaved": "Diagnostik sparad",
+            "diagnosticsSaveFailed": "Det gick inte att spara diagnostiken"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

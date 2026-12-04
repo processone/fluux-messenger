@@ -1066,7 +1066,11 @@
             "indexRebuilt": "{{count}} sõnumit indekseeritud",
             "logs": "Logid",
             "logsDescription": "Ava Fluuxi diagnostikalogide kaust.",
-            "openLogs": "Ava logikaust"
+            "openLogs": "Ava logikaust",
+            "saveDiagnostics": "Salvesta diagnostika…",
+            "saveDiagnosticsDescription": "Salvestab ühe tekstifaili süsteemi andmete ja logi viimase 7 päevaga. Vestlusaadressid asendatakse ja midagi ei laadita üles. Vaata see enne jagamist üle.",
+            "diagnosticsSaved": "Diagnostika salvestatud",
+            "diagnosticsSaveFailed": "Diagnostikat ei õnnestunud salvestada"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

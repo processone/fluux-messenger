@@ -1067,7 +1067,11 @@
             "indexRebuilt": "{{count}} ziņojumi indeksēti",
             "logs": "Žurnāli",
             "logsDescription": "Atvērt mapi ar Fluux diagnostikas žurnāliem.",
-            "openLogs": "Atvērt žurnālu mapi"
+            "openLogs": "Atvērt žurnālu mapi",
+            "saveDiagnostics": "Saglabāt diagnostiku…",
+            "saveDiagnosticsDescription": "Saglabā vienu teksta failu ar sistēmas datiem un žurnāla pēdējām 7 dienām. Tērzēšanas adreses tiek aizstātas, un nekas netiek augšupielādēts. Pirms kopīgošanas pārskatiet to.",
+            "diagnosticsSaved": "Diagnostika saglabāta",
+            "diagnosticsSaveFailed": "Neizdevās saglabāt diagnostiku"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

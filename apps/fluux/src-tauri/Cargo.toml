@@ -176,6 +176,9 @@ user-idle = "0.6"
 # the dependency graph through tauri-plugin-notification; declaring it here
 # makes the Windows backend's API dependency explicit.
 tauri-winrt-notification = "0.8"
+# Installed memory for the [Environment] log line (src/diagnostics.rs). Already in
+# the graph through tauri and tao.
+windows = { version = "0.62", features = ["Win32_System_SystemInformation"] }
 
 # ctor for Linux to set env vars before main() - required for WebKitGTK workaround
 [target.'cfg(target_os = "linux")'.dependencies]

@@ -1068,7 +1068,11 @@
             "indexRebuilt": "{{count}} mensagens indexadas",
             "logs": "Registos",
             "logsDescription": "Abre a pasta que contém os registos de diagnóstico do Fluux.",
-            "openLogs": "Abrir pasta de registos"
+            "openLogs": "Abrir pasta de registos",
+            "saveDiagnostics": "Guardar diagnóstico…",
+            "saveDiagnosticsDescription": "Guarda um ficheiro de texto com os dados do seu sistema e os últimos 7 dias do registo. Os endereços de conversa são substituídos e nada é enviado. Reveja-o antes de o partilhar.",
+            "diagnosticsSaved": "Diagnóstico guardado",
+            "diagnosticsSaveFailed": "Não foi possível guardar o diagnóstico"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

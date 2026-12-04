@@ -3,7 +3,12 @@ import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { StorageSettings } from './StorageSettings'
 
 const mockRebuildSearchIndex = vi.fn()
-vi.mock('@fluux/sdk', () => ({ rebuildSearchIndex: (...args: unknown[]) => mockRebuildSearchIndex(...args) }))
+vi.mock('@fluux/sdk', () => ({
+  rebuildSearchIndex: (...args: unknown[]) => mockRebuildSearchIndex(...args),
+  chatStore: { getState: () => ({ conversations: new Map([['a', 1], ['b', 2]]) }) },
+  roomStore: { getState: () => ({ rooms: new Map([['r', 1]]) }) },
+  rosterStore: { getState: () => ({ contacts: new Map() }) },
+}))
 
 // Mock mediaCache
 const mockGetMediaCacheSize = vi.fn()
@@ -191,5 +196,48 @@ describe('StorageSettings', () => {
     fireEvent.click(screen.getByRole('button', { name: 'settings.storage.troubleshooting' }))
     fireEvent.click(screen.getByRole('button', { name: 'settings.storage.openLogs' }))
     await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('open_logs_folder'))
+  })
+
+  describe('Save diagnostics', () => {
+    function openTroubleshooting() {
+      usePlatform('desktop')
+      render(<StorageSettings />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.storage.troubleshooting' }))
+    }
+
+    it('asks the desktop host to save the export with the current store counts', async () => {
+      openTroubleshooting()
+      fireEvent.click(screen.getByRole('button', { name: 'settings.storage.saveDiagnostics' }))
+      await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('save_diagnostics', {
+        exportNote: '[Export] stores=conversations:2,rooms:1,contacts:0',
+      }))
+    })
+
+    it('confirms a saved file and says nothing when the person cancels the dialog', async () => {
+      openTroubleshooting()
+      mockInvoke.mockResolvedValueOnce(false)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.storage.saveDiagnostics' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'settings.storage.saveDiagnostics' })).toBeEnabled())
+      expect(screen.queryByText('settings.storage.diagnosticsSaved')).toBeNull()
+
+      mockInvoke.mockResolvedValueOnce(true)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.storage.saveDiagnostics' }))
+      expect(await screen.findByRole('button', { name: 'settings.storage.diagnosticsSaved' })).toBeVisible()
+    })
+
+    it('reports a failed save', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined)
+      openTroubleshooting()
+      mockInvoke.mockRejectedValueOnce(new Error('disk full'))
+      fireEvent.click(screen.getByRole('button', { name: 'settings.storage.saveDiagnostics' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('settings.storage.diagnosticsSaveFailed')
+    })
+
+    it('is not offered where the app writes no log files', async () => {
+      usePlatform('web')
+      render(<StorageSettings />)
+      fireEvent.click(screen.getByRole('button', { name: 'settings.storage.troubleshooting' }))
+      expect(screen.queryByRole('button', { name: 'settings.storage.saveDiagnostics' })).toBeNull()
+    })
   })
 })

@@ -1364,7 +1364,11 @@
             "indexRebuilt": "{{count}}개의 메시지가 인덱싱되었습니다",
             "logs": "로그",
             "logsDescription": "Fluux 진단 로그가 포함된 폴더를 엽니다.",
-            "openLogs": "로그 폴더 열기"
+            "openLogs": "로그 폴더 열기",
+            "saveDiagnostics": "진단 정보 저장…",
+            "saveDiagnosticsDescription": "시스템 세부 정보와 최근 7일간의 로그를 담은 텍스트 파일 하나를 저장합니다. 채팅 주소는 대체되며 아무것도 업로드되지 않습니다. 공유하기 전에 내용을 확인하세요.",
+            "diagnosticsSaved": "진단 정보를 저장했습니다",
+            "diagnosticsSaveFailed": "진단 정보를 저장할 수 없습니다"
         },
         "systemTray": {
             "title": "시스템 트레이",

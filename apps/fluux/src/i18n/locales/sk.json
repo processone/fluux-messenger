@@ -1069,7 +1069,11 @@
             "indexRebuilt": "{{count}} správ indexovaných",
             "logs": "Záznamy",
             "logsDescription": "Otvoriť priečinok s diagnostickými záznamami Fluux.",
-            "openLogs": "Otvoriť priečinok záznamov"
+            "openLogs": "Otvoriť priečinok záznamov",
+            "saveDiagnostics": "Uložiť diagnostiku…",
+            "saveDiagnosticsDescription": "Uloží jeden textový súbor s údajmi o systéme a záznamom za posledných 7 dní. Adresy četu sú nahradené a nič sa nenahráva. Pred zdieľaním si ho skontrolujte.",
+            "diagnosticsSaved": "Diagnostika uložená",
+            "diagnosticsSaveFailed": "Diagnostiku sa nepodarilo uložiť"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

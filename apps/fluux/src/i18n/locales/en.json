@@ -1364,7 +1364,11 @@
             "indexRebuilt": "{{count}} messages indexed",
             "logs": "Logs",
             "logsDescription": "Open the folder containing Fluux diagnostic logs.",
-            "openLogs": "Open Logs Folder"
+            "openLogs": "Open Logs Folder",
+            "saveDiagnostics": "Save diagnostics…",
+            "saveDiagnosticsDescription": "Save one text file with your system details and the last 7 days of the log. Chat addresses are replaced and nothing is uploaded. Review it before sharing.",
+            "diagnosticsSaved": "Diagnostics saved",
+            "diagnosticsSaveFailed": "Could not save diagnostics"
         },
         "systemTray": {
             "title": "System tray",

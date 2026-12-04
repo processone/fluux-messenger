@@ -222,6 +222,8 @@ use tauri_plugin_deep_link::DeepLinkExt;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use tauri_plugin_opener::OpenerExt;
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
+mod diagnostics;
 mod download;
 mod identity_migration;
 mod invoke_headers;
@@ -1198,6 +1200,54 @@ fn get_default_log_directory(app: tauri::AppHandle) -> String {
         .into_owned()
 }
 
+/// Write the one `[Environment]` line of this start, with what the webview knows.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[tauri::command]
+fn log_environment(web: diagnostics::WebFacts) -> String {
+    diagnostics::log_environment_once(Some(&web))
+}
+
+/// Save the environment line and the last seven days of `fluux.log`, chat
+/// addresses replaced, to a file the person picks. Nothing is uploaded.
+/// Returns false when the person cancels the save dialog.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[tauri::command]
+async fn save_diagnostics(
+    app: tauri::AppHandle,
+    log_directory: tauri::State<'_, LogDirectory>,
+    export_note: Option<String>,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let today = diagnostics::today_days();
+    let dir = log_directory.0.clone();
+    let environment = diagnostics::environment_line_for_export();
+    let note = export_note.unwrap_or_default();
+    let text = tauri::async_runtime::spawn_blocking(move || {
+        diagnostics::build_export(&environment, &dir, today, &note)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_file_name(format!(
+            "fluux-diagnostics-{}.txt",
+            diagnostics::date_string(today)
+        ))
+        .add_filter("Text", &["txt"])
+        .save_file(move |path| {
+            let _ = tx.send(path);
+        });
+    let Some(path) = rx.await.map_err(|error| error.to_string())? else {
+        return Ok(false);
+    };
+    let path = path.into_path().map_err(|error| error.to_string())?;
+    std::fs::write(path, text).map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[tauri::command]
 fn open_logs_folder(
@@ -1529,6 +1579,19 @@ fn main() {
         log_identity_migration(report);
     }
 
+    // The environment line waits for the webview's facts; a webview that never
+    // reports still gets one line.
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    {
+        diagnostics::remember_native(diagnostics::collect_native_facts(
+            tauri::webview_version().ok(),
+        ));
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(45));
+            diagnostics::log_environment_once(None);
+        });
+    }
+
     // Print startup diagnostics when verbose or logging to file
     if verbose || log_file_path.is_some() {
         print_startup_diagnostics();
@@ -1621,6 +1684,10 @@ fn main() {
             get_default_log_directory,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             open_logs_folder,
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            log_environment,
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            save_diagnostics,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             get_tray_status,
             #[cfg(any(target_os = "linux", target_os = "windows"))]

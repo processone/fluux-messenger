@@ -1070,7 +1070,11 @@
             "indexRebuilt": "{{count}} sporočil indeksiranih",
             "logs": "Dnevniki",
             "logsDescription": "Odpri mapo z diagnostičnimi dnevniki Fluux.",
-            "openLogs": "Odpri mapo dnevnikov"
+            "openLogs": "Odpri mapo dnevnikov",
+            "saveDiagnostics": "Shrani diagnostiko…",
+            "saveDiagnosticsDescription": "Shrani eno besedilno datoteko s podatki o sistemu in dnevnikom zadnjih 7 dni. Naslovi klepeta so zamenjani in nič se ne naloži. Pred deljenjem jo preglejte.",
+            "diagnosticsSaved": "Diagnostika shranjena",
+            "diagnosticsSaveFailed": "Diagnostike ni bilo mogoče shraniti"
         },
         "encryption": {
             "openpgpName": "OpenPGP",
