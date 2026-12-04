@@ -1,3 +1,4 @@
+import { startSlowMomentLogs } from './utils/startSlowMomentLogs'
 import { startBadgeDiagnostics } from './utils/badgeDiagnostics'
 import { ShareInbox } from './components/ShareInbox'
 import { demoShareInbox } from './demo/shareInbox'
@@ -84,6 +85,13 @@ const virtualizeParam = params.get('virt')
 if (virtualizeParam === '1' || virtualizeParam === '0') {
   localStorage.setItem('fluux:flags:enableMessageVirtualization', String(virtualizeParam === '1'))
 }
+// Query-param seam: ?slowMoments=1 turns on the slow-moment log lines, which only desktop builds
+// write by default.
+if (params.get('slowMoments') === '1') {
+  localStorage.setItem('fluux:slow-moments', '1')
+}
+startSlowMomentLogs()
+
 // Query-param seam: ?density=compact/comfortable drives the store via setDensityMode
 // so the avatar size (store-driven) and the CSS spacing (data-density attribute, set
 // by the useDensity hook) both reflect the requested density. setDensityMode also

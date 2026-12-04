@@ -32,6 +32,7 @@ import {
 import { signalAnomaly } from '@/utils/anomalySignal'
 import { isIosDevice } from '@/platform'
 import { refreshDatePillsCoveredByFind } from './datePillFocus'
+import { getScrollGestureSampler, isSlowMomentSamplingEnabled } from './scrollGestureTelemetry'
 
 export interface ScrollContainerBindingPorts {
   /** Publish the attached scroller: the caller's own ref plus any external one it mirrors. */
@@ -305,6 +306,17 @@ export function useScrollContainerBinding(
             wheelEndRaf = null
           }
           resetPendingInputRef.current = resetPendingInput
+          // Slow-moment sampling: bound to this scroller's ports for as long as it receives input.
+          const sampler = isSlowMomentSamplingEnabled() ? getScrollGestureSampler() : null
+          const sampleContext = {
+            rows: () => portsRef.current.getVirtualizer()?.itemCount ?? el.querySelectorAll('.message-row').length,
+            historyLoading: () => portsRef.current.isDirectionalHistoryPending(portsRef.current.getActiveConversationId()),
+            atBottom: () => portsRef.current.isAtBottom(),
+            itemCount: () => portsRef.current.getVirtualizer()?.itemCount ?? null,
+          }
+          const sampleInput = (event: Event, deltaY: number, deltaMode = 0) =>
+            sampler?.input(sampleContext, deltaY, deltaMode, el.scrollTop, event.timeStamp)
+          const onScrollSample = () => sampler?.scrolled(el.scrollTop)
           const endUserInput = () => {
             if (wheelPending || touchPending || scrollbar || pressedKeys.size) return
             const active = portsRef.current
@@ -318,6 +330,7 @@ export function useScrollContainerBinding(
             active.observeUserInput(active.getActiveConversationId(), { ...readUserScrollInput(el, deltaY), source })
           }
           const onWheel = (event: WheelEvent) => {
+            sampleInput(event, event.deltaY, event.deltaMode)
             wheelPending = true
             observeInput(event.deltaY)
             if (wheelEndRaf !== null) cancelAnimationFrame(wheelEndRaf)
@@ -340,7 +353,10 @@ export function useScrollContainerBinding(
             if (!touch) return
             const deltaY = touchPoint.y - touch.clientY
             touchPoint.y = touch.clientY
-            if (deltaY !== 0) observeInput(deltaY, 'gesture')
+            if (deltaY !== 0) {
+              sampleInput(event, deltaY)
+              observeInput(deltaY, 'gesture')
+            }
             // On iOS, lower the keyboard on a downward drag, like Messages: the composer keeps focus
             // after a send, so the drag is the way to put the keyboard away. Scrolling continues.
             downwardDrag = deltaY < 0 ? downwardDrag - deltaY : 0
@@ -367,7 +383,10 @@ export function useScrollContainerBinding(
             if (!scrollbar || scrollbar.id !== event.pointerId) return
             const deltaY = event.clientY - scrollbar.y
             scrollbar.y = event.clientY
-            if (deltaY !== 0) observeInput(deltaY, 'gesture')
+            if (deltaY !== 0) {
+              sampleInput(event, deltaY)
+              observeInput(deltaY, 'gesture')
+            }
           }
           const onPointerEnd = (event: PointerEvent) => {
             if (!scrollbar || scrollbar.id !== event.pointerId) return
@@ -390,6 +409,7 @@ export function useScrollContainerBinding(
             const upwardIntent = upward || (space && event.shiftKey)
             if (upwardIntent !== (event.eventPhase === Event.CAPTURING_PHASE)) return
             pressedKeys.add(event.code || event.key)
+            sampleInput(event, upwardIntent ? -1 : 1)
             observeInput(upwardIntent ? -1 : 1, 'keyboard')
           }
           const onBlur = () => {
@@ -422,6 +442,7 @@ export function useScrollContainerBinding(
           }
           el.addEventListener('pointerdown', onPointerDown, { passive: true })
           el.addEventListener('wheel', onWheel, { passive: true })
+          if (sampler) el.addEventListener('scroll', onScrollSample, { passive: true })
           el.addEventListener('touchstart', onTouchStart, { passive: true })
           el.addEventListener('touchmove', onTouchMove, { passive: true })
           window.addEventListener('pointermove', onPointerMove, { passive: true })
@@ -436,6 +457,8 @@ export function useScrollContainerBinding(
           userInputCleanupRef.current = () => {
             el.removeEventListener('pointerdown', onPointerDown)
             el.removeEventListener('wheel', onWheel)
+            el.removeEventListener('scroll', onScrollSample)
+            sampler?.release(sampleContext)
             el.removeEventListener('touchstart', onTouchStart)
             el.removeEventListener('touchmove', onTouchMove)
             window.removeEventListener('pointermove', onPointerMove)

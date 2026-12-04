@@ -176,6 +176,9 @@ tao = "0.37"
 # user-idle for Windows (macOS uses ioreg, Linux uses direct X11 calls)
 [target.'cfg(target_os = "windows")'.dependencies]
 user-idle = "0.6"
+# Memory readings for the [Resources] log line. Already in the dependency graph through the
+# windowing stack; declared here for its direct use.
+windows = { version = "0.62", features = ["Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 # Direct use for native toast activation callbacks. This crate is already in
 # the dependency graph through tauri-plugin-notification; declaring it here
 # makes the Windows backend's API dependency explicit.

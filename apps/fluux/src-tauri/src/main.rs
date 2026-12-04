@@ -233,6 +233,8 @@ mod notifications;
 mod openpgp;
 mod openpgp_backup;
 mod openpgp_storage;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod resources;
 mod tls;
 mod upload;
 mod xmpp_proxy;
@@ -1182,6 +1184,25 @@ fn default_log_identity(identifier: &str) -> &str {
     }
 }
 
+/// Daily log files kept in the default log folder, so a reporter's folder holds two weeks of
+/// context and never grows without bound. The appender prunes by file creation time.
+const LOG_FILES_KEPT: usize = 14;
+
+/// The daily-rotating file appender (`fluux.YYYY-MM-DD.log`) that keeps [`LOG_FILES_KEPT`] files.
+fn build_log_appender(
+    log_dir: &std::path::Path,
+    keep: Option<usize>,
+) -> Result<tracing_appender::rolling::RollingFileAppender, tracing_appender::rolling::InitError> {
+    let mut builder = tracing_appender::rolling::Builder::new()
+        .rotation(tracing_appender::rolling::Rotation::DAILY)
+        .filename_prefix("fluux")
+        .filename_suffix("log");
+    if let Some(keep) = keep {
+        builder = builder.max_log_files(keep);
+    }
+    builder.build(log_dir)
+}
+
 fn default_log_directory(identifier: &str) -> std::path::PathBuf {
     let identity = default_log_identity(identifier);
     let base = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
@@ -1533,11 +1554,9 @@ fn main() {
         // so Windows shows the file as unknown and refuses to open it on
         // double-click. `rolling::daily()` produces that trailing form, hence
         // the explicit builder.
-        let file_appender = tracing_appender::rolling::Builder::new()
-            .rotation(tracing_appender::rolling::Rotation::DAILY)
-            .filename_prefix("fluux")
-            .filename_suffix("log")
-            .build(&log_dir)
+        // A folder chosen with --log-file is the user's own: never delete files from it.
+        let keep = log_file_path.is_none().then_some(LOG_FILES_KEPT);
+        let file_appender = build_log_appender(&log_dir, keep)
             .expect("Initializing rolling file appender failed");
         let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
         let file_layer = tracing_subscriber::fmt::layer()
@@ -1583,6 +1602,9 @@ fn main() {
 
         eprintln!("Log file: {}", log_dir.display());
     }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    resources::start_logging();
 
     if let Some(report) = &identity_migration {
         log_identity_migration(report);
@@ -2848,5 +2870,39 @@ mod tests {
         let cloned = payload.clone();
         assert!(!cloned.display_active);
         assert_eq!(cloned.slept_ms, 0);
+    }
+
+    #[test]
+    fn log_appender_keeps_the_fourteen_newest_daily_files_and_nothing_else_is_touched() {
+        // FLM-1041 part 2: logs were never pruned. Twenty old daily files plus an unrelated one.
+        let dir = std::env::temp_dir().join(format!("fluux-log-retention-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for day in 1..=20 {
+            std::fs::write(dir.join(format!("fluux.2026-01-{day:02}.log")), "old").unwrap();
+            // The appender orders by creation time, which file systems record coarsely.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::fs::write(dir.join("notes.txt"), "keep").unwrap();
+
+        let _unpruned = build_log_appender(&dir, None).unwrap();
+        let count = || std::fs::read_dir(&dir).unwrap().count();
+        assert_eq!(count(), 22, "20 old files, today's and notes.txt all stay without a limit");
+
+        let _appender = build_log_appender(&dir, Some(LOG_FILES_KEPT)).unwrap();
+
+        let mut logs: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.starts_with("fluux.") && n.ends_with(".log"))
+            .collect();
+        logs.sort();
+        // Today's file already existed, so pruning leaves one slot below the limit.
+        assert_eq!(logs.len(), LOG_FILES_KEPT - 1, "kept: {logs:?}");
+        // The oldest January days are gone and the newest remain.
+        assert!(!logs.contains(&"fluux.2026-01-01.log".to_string()));
+        assert!(logs.contains(&"fluux.2026-01-20.log".to_string()));
+        assert!(dir.join("notes.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -76,6 +76,7 @@ import { lastMessageTimestamp, clearCoverageEntry, clearGapAnchor } from './shar
 import { backfillArchiveIds, sortMessagesByTimestamp } from './shared/messageArrayUtils'
 import { archiveMoment, revivesArchivedConversation } from './shared/archiveRevival'
 import { noteSavedCopyChanged } from './savedStore'
+import { timedActivation } from '../utils/measure'
 
 const STORAGE_KEY_BASE = 'xmpp-chat-storage'
 
@@ -1776,7 +1777,7 @@ export const chatStore = createStore<ChatState>()(
         if (prevId && prevId !== id) chatReadTracker.deactivate(prevId)
       },
 
-      activateConversation: async (id) => {
+      activateConversation: timedActivation('roomOpen:chat', async (id) => {
         const token = ++activationToken
         set({ activationTarget: id })
         if (id) {
@@ -1852,7 +1853,7 @@ export const chatStore = createStore<ChatState>()(
         // swaps straight from loading surface to content with no empty-state frame.
         get().setActiveConversation(id)
         set({ activationPending: false })
-      },
+      }),
 
       addConversation: (conv) => {
         set((state) => {

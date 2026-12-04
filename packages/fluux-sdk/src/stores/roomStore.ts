@@ -93,6 +93,7 @@ import { createCacheLoaders, type CacheLoaderAdapter } from './shared/cacheLoade
 import { lastMessageTimestamp, clearCoverageEntry, clearGapAnchor } from './shared/keyedMapEdits'
 import { sortMessagesByTimestamp } from './shared/messageArrayUtils'
 import { noteSavedCopyChanged } from './savedStore'
+import { timedActivation } from '../utils/measure'
 
 /**
  * Carry a previously-resolved avatar across a presence update.
@@ -3044,7 +3045,7 @@ export const roomStore = createStore<RoomState>()(
     if (prevJid && prevJid !== roomJid) roomReadTracker.deactivate(prevJid)
   },
 
-  activateRoom: async (roomJid) => {
+  activateRoom: timedActivation('roomOpen:room', async (roomJid) => {
     const token = ++activationToken
     set({ activationTarget: roomJid })
     if (roomJid) {
@@ -3118,7 +3119,7 @@ export const roomStore = createStore<RoomState>()(
     // swaps straight from loading surface to content with no empty-state frame.
     get().setActiveRoom(roomJid)
     set({ activationPending: false, pendingActivation: null })
-  },
+  }),
 
   getActiveRoomJid: () => get().activeRoomJid,
 

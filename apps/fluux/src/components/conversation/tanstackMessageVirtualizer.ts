@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, elementScroll, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
 import type { MessageVirtualizer, ScrollWrite, ScrollWriteOutcome, ScrollWriteOwner } from './messageVirtualizer'
+import { noteRemeasure, noteScrollWrite } from './scrollGestureTelemetry'
 import {
   applyLibraryAdjustment,
   awaitingCommandReadBack,
@@ -401,6 +402,7 @@ export function useTanstackMessageVirtualizer({
       if (queuedWrite || (queued !== null && command !== queued)) queuedWriteRef.current = null
       const source = currentWriteRef.current !== null || queuedWrite ? 'navigation'
         : options.adjustments !== undefined ? 'measurement' : 'reconcile'
+      noteScrollWrite(source)
       // The write's authority: the destination generation, scroller and row set it was decided under.
       // The observer below can hand the pixels to the reader (cancelPendingScroll) before we write.
       const generation = generationRef.current
@@ -481,6 +483,7 @@ export function useTanstackMessageVirtualizer({
       if (instance.scrollElement) reportWritten(instance, instance.scrollElement.scrollTop)
     },
     measureElement: (element, entry, instance) => {
+      noteRemeasure()
       writeObserverRef.current?.({ phase: 'before-measure', source: 'measurement' })
       if (instance.scrollElement && instance.scrollOffset !== instance.scrollElement.scrollTop) {
         // While a scroll is in progress this is reported as motion. At rest it cleared the
