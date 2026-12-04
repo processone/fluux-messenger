@@ -1070,7 +1070,7 @@
             "logsDescription": "Deschide dosarul cu jurnalele de diagnostic Fluux.",
             "openLogs": "Deschide dosarul jurnalelor",
             "saveDiagnostics": "Salvează diagnosticul…",
-            "saveDiagnosticsDescription": "Salvează un fișier text cu detaliile sistemului și ultimele 7 zile din jurnal. Adresele de chat sunt înlocuite și nu se încarcă nimic. Verifică-l înainte de a-l distribui.",
+            "saveDiagnosticsDescription": "Salvează un fișier text cu detaliile sistemului și ultimele 7 zile din jurnal. Adresele de chat sunt înlocuite și nu se încarcă nimic. Numele camerelor și poreclele pot rămâne. Verifică-l înainte de a-l distribui.",
             "diagnosticsSaved": "Diagnostic salvat",
             "diagnosticsSaveFailed": "Diagnosticul nu a putut fi salvat"
         },

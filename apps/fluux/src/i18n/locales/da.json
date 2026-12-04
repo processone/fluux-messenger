@@ -1066,7 +1066,7 @@
             "logsDescription": "Åbn mappen med Fluux-diagnoselogfiler.",
             "openLogs": "Åbn logfilmappe",
             "saveDiagnostics": "Gem diagnostik…",
-            "saveDiagnosticsDescription": "Gemmer en tekstfil med dine systemoplysninger og de seneste 7 dages log. Chatadresser erstattes, og intet uploades. Gennemgå den, før du deler den.",
+            "saveDiagnosticsDescription": "Gemmer en tekstfil med dine systemoplysninger og de seneste 7 dages log. Chatadresser erstattes, og intet uploades. Rumnavne og kaldenavne kan stadig stå der. Gennemgå den, før du deler den.",
             "diagnosticsSaved": "Diagnostik gemt",
             "diagnosticsSaveFailed": "Diagnostikken kunne ikke gemmes"
         },

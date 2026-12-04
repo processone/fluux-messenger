@@ -1070,7 +1070,7 @@
             "logsDescription": "Abre la carpeta que contiene los registros de diagnóstico de Fluux.",
             "openLogs": "Abrir carpeta de registros",
             "saveDiagnostics": "Guardar diagnóstico…",
-            "saveDiagnosticsDescription": "Guarda un archivo de texto con los datos de tu sistema y los últimos 7 días del registro. Las direcciones de chat se sustituyen y no se sube nada. Revísalo antes de compartirlo.",
+            "saveDiagnosticsDescription": "Guarda un archivo de texto con los datos de tu sistema y los últimos 7 días del registro. Las direcciones de chat se sustituyen y no se sube nada. Pueden quedar nombres de salas y apodos. Revísalo antes de compartirlo.",
             "diagnosticsSaved": "Diagnóstico guardado",
             "diagnosticsSaveFailed": "No se pudo guardar el diagnóstico"
         },

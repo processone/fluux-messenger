@@ -1068,7 +1068,7 @@
             "logsDescription": "Öffnet den Ordner mit den Fluux-Diagnoseprotokollen.",
             "openLogs": "Protokollordner öffnen",
             "saveDiagnostics": "Diagnose speichern…",
-            "saveDiagnosticsDescription": "Speichert eine Textdatei mit Ihren Systemdetails und den Protokollen der letzten 7 Tage. Chat-Adressen werden ersetzt, es wird nichts hochgeladen. Prüfen Sie die Datei vor der Weitergabe.",
+            "saveDiagnosticsDescription": "Speichert eine Textdatei mit Ihren Systemdetails und den Protokollen der letzten 7 Tage. Chat-Adressen werden ersetzt, es wird nichts hochgeladen. Raumnamen und Spitznamen können enthalten bleiben. Prüfen Sie die Datei vor der Weitergabe.",
             "diagnosticsSaved": "Diagnose gespeichert",
             "diagnosticsSaveFailed": "Diagnose konnte nicht gespeichert werden"
         },

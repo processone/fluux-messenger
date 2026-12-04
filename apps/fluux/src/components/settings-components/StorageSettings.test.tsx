@@ -6,7 +6,8 @@ const mockRebuildSearchIndex = vi.fn()
 vi.mock('@fluux/sdk', () => ({
   rebuildSearchIndex: (...args: unknown[]) => mockRebuildSearchIndex(...args),
   chatStore: { getState: () => ({ conversations: new Map([['a', 1], ['b', 2]]) }) },
-  roomStore: { getState: () => ({ rooms: new Map([['r', 1]]) }) },
+  // Two rooms stored, one joined: an unjoined bookmark must not be counted.
+  roomStore: { getState: () => ({ rooms: new Map([['r', 1], ['bookmark', 2]]), joinedRooms: () => ['r'] }) },
   rosterStore: { getState: () => ({ contacts: new Map() }) },
 }))
 
@@ -199,8 +200,9 @@ describe('StorageSettings', () => {
   })
 
   describe('Save diagnostics', () => {
+    beforeEach(() => usePlatform('desktop'))
+
     function openTroubleshooting() {
-      usePlatform('desktop')
       render(<StorageSettings />)
       fireEvent.click(screen.getByRole('button', { name: 'settings.storage.troubleshooting' }))
     }
@@ -209,7 +211,7 @@ describe('StorageSettings', () => {
       openTroubleshooting()
       fireEvent.click(screen.getByRole('button', { name: 'settings.storage.saveDiagnostics' }))
       await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith('save_diagnostics', {
-        exportNote: '[Export] stores=conversations:2,rooms:1,contacts:0',
+        exportNote: '[Export] virtualization=on conversations=2 joined_rooms=1 contacts=0',
       }))
     })
 
@@ -219,6 +221,7 @@ describe('StorageSettings', () => {
       fireEvent.click(screen.getByRole('button', { name: 'settings.storage.saveDiagnostics' }))
       await waitFor(() => expect(screen.getByRole('button', { name: 'settings.storage.saveDiagnostics' })).toBeEnabled())
       expect(screen.queryByText('settings.storage.diagnosticsSaved')).toBeNull()
+      expect(screen.queryByRole('alert')).toBeNull()
 
       mockInvoke.mockResolvedValueOnce(true)
       fireEvent.click(screen.getByRole('button', { name: 'settings.storage.saveDiagnostics' }))

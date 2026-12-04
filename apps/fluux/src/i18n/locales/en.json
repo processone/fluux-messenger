@@ -1366,7 +1366,7 @@
             "logsDescription": "Open the folder containing Fluux diagnostic logs.",
             "openLogs": "Open Logs Folder",
             "saveDiagnostics": "Save diagnostics…",
-            "saveDiagnosticsDescription": "Save one text file with your system details and the last 7 days of the log. Chat addresses are replaced and nothing is uploaded. Review it before sharing.",
+            "saveDiagnosticsDescription": "Save one text file with your system details and the last 7 days of the log. Chat addresses are replaced and nothing is uploaded. Room names and nicknames can remain. Review it before sharing.",
             "diagnosticsSaved": "Diagnostics saved",
             "diagnosticsSaveFailed": "Could not save diagnostics"
         },

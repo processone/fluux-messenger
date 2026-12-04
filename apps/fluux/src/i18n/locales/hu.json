@@ -1066,7 +1066,7 @@
             "logsDescription": "A Fluux diagnosztikai naplóit tartalmazó mappa megnyitása.",
             "openLogs": "Naplómappa megnyitása",
             "saveDiagnostics": "Diagnosztika mentése…",
-            "saveDiagnosticsDescription": "Egy szövegfájlt ment a rendszeradataiddal és a napló utolsó 7 napjával. A csevegőcímek lecserélődnek, és semmi sem kerül feltöltésre. Megosztás előtt nézd át.",
+            "saveDiagnosticsDescription": "Egy szövegfájlt ment a rendszeradataiddal és a napló utolsó 7 napjával. A csevegőcímek lecserélődnek, és semmi sem kerül feltöltésre. A szobanevek és becenevek benne maradhatnak. Megosztás előtt nézd át.",
             "diagnosticsSaved": "Diagnosztika mentve",
             "diagnosticsSaveFailed": "A diagnosztika mentése nem sikerült"
         },

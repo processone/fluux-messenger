@@ -1072,7 +1072,7 @@
             "logsDescription": "Oscail an fillteán ina bhfuil logaí diagnóise Fluux.",
             "openLogs": "Oscail fillteán na logaí",
             "saveDiagnostics": "Sábháil diagnóisic…",
-            "saveDiagnosticsDescription": "Sábhálann sé comhad téacs amháin le sonraí do chórais agus logchomhad na 7 lá seo caite. Cuirtear comharthaí in ionad seoltaí comhrá agus ní uaslódáiltear aon rud. Athbhreithnigh é sula roinneann tú é.",
+            "saveDiagnosticsDescription": "Sábhálann sé comhad téacs amháin le sonraí do chórais agus logchomhad na 7 lá seo caite. Cuirtear comharthaí in ionad seoltaí comhrá agus ní uaslódáiltear aon rud. Is féidir le hainmneacha seomraí agus leasainmneacha fanacht ann. Athbhreithnigh é sula roinneann tú é.",
             "diagnosticsSaved": "Sábháladh an diagnóisic",
             "diagnosticsSaveFailed": "Níorbh fhéidir an diagnóisic a shábháil"
         },

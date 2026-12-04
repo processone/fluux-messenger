@@ -8,7 +8,7 @@ import type { RebuildProgress } from '@fluux/sdk'
 import { SettingsSection } from '@/components/ui/SettingsSection'
 import { SettingsDisclosure } from '@/components/ui/SettingsDisclosure'
 import { platform } from '@/platform'
-import { readStoreCounts } from '@/utils/environmentReport'
+import { formatStoreLine } from '@/utils/storeDiagnostics'
 
 export function StorageSettings() {
   const { t } = useTranslation()
@@ -71,7 +71,7 @@ export function StorageSettings() {
     try {
       const { invoke } = await import('@tauri-apps/api/core')
       const saved = await invoke<boolean>('save_diagnostics', {
-        exportNote: `[Export] stores=${readStoreCounts()}`,
+        exportNote: formatStoreLine('[Export]'),
       })
       setDiagnostics(saved ? 'saved' : 'idle')
     } catch (error) {

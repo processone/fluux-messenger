@@ -1200,13 +1200,6 @@ fn get_default_log_directory(app: tauri::AppHandle) -> String {
         .into_owned()
 }
 
-/// Write the one `[Environment]` line of this start, with what the webview knows.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-#[tauri::command]
-fn log_environment(web: diagnostics::WebFacts) -> String {
-    diagnostics::log_environment_once(Some(&web))
-}
-
 /// Save the environment line and the last seven days of `fluux.log`, chat
 /// addresses replaced, to a file the person picks. Nothing is uploaded.
 /// Returns false when the person cancels the save dialog.
@@ -1219,23 +1212,11 @@ async fn save_diagnostics(
 ) -> Result<bool, String> {
     use tauri_plugin_dialog::DialogExt;
 
-    let today = diagnostics::today_days();
-    let dir = log_directory.0.clone();
-    let environment = diagnostics::environment_line_for_export();
-    let note = export_note.unwrap_or_default();
-    let text = tauri::async_runtime::spawn_blocking(move || {
-        diagnostics::build_export(&environment, &dir, today, &note)
-    })
-    .await
-    .map_err(|error| error.to_string())?;
-
+    let now = time::OffsetDateTime::now_utc();
     let (tx, rx) = tokio::sync::oneshot::channel();
     app.dialog()
         .file()
-        .set_file_name(format!(
-            "fluux-diagnostics-{}.txt",
-            diagnostics::date_string(today)
-        ))
+        .set_file_name(format!("fluux-diagnostics-{}.txt", now.date()))
         .add_filter("Text", &["txt"])
         .save_file(move |path| {
             let _ = tx.send(path);
@@ -1244,7 +1225,18 @@ async fn save_diagnostics(
         return Ok(false);
     };
     let path = path.into_path().map_err(|error| error.to_string())?;
-    std::fs::write(path, text).map_err(|error| error.to_string())?;
+    let dir = log_directory.0.clone();
+    let environment = diagnostics::logged_environment_line();
+    let note = export_note.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        diagnostics::replace_file(&path, |out| {
+            let scrubber = diagnostics::AddressScrubber::new(Default::default());
+            diagnostics::write_export(out, &environment, &dir, now, &note, scrubber)
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
     Ok(true)
 }
 
@@ -1327,6 +1319,19 @@ fn begin_graceful_shutdown(
         std::thread::sleep(std::time::Duration::from_secs(2));
         handle.exit(0);
     });
+}
+
+/// The display server GTK actually opened the window on, read on the main
+/// thread; DISPLAY may refer only to XWayland in a Wayland app.
+#[cfg(target_os = "linux")]
+fn gtk_backend(window: &tauri::WebviewWindow) -> &'static str {
+    use webkit2gtk::glib::{prelude::ObjectExt, Object};
+
+    let screen = window
+        .gtk_window()
+        .ok()
+        .and_then(|window| window.property::<Option<Object>>("screen"));
+    diagnostics::gtk_backend_name(screen.as_ref().map(|screen| screen.type_().name()))
 }
 
 /// Print startup diagnostics to stderr for debugging.
@@ -1579,19 +1584,6 @@ fn main() {
         log_identity_migration(report);
     }
 
-    // The environment line waits for the webview's facts; a webview that never
-    // reports still gets one line.
-    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    {
-        diagnostics::remember_native(diagnostics::collect_native_facts(
-            tauri::webview_version().ok(),
-        ));
-        std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_secs(45));
-            diagnostics::log_environment_once(None);
-        });
-    }
-
     // Print startup diagnostics when verbose or logging to file
     if verbose || log_file_path.is_some() {
         print_startup_diagnostics();
@@ -1684,8 +1676,6 @@ fn main() {
             get_default_log_directory,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             open_logs_folder,
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-            log_environment,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             save_diagnostics,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -1818,6 +1808,21 @@ fn main() {
             }
         })
         .setup(move |app| {
+            // Written at start, before anything can quit the app.
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            {
+                #[cfg(target_os = "linux")]
+                let backend = app
+                    .get_webview_window("main")
+                    .map(|window| gtk_backend(&window));
+                #[cfg(not(target_os = "linux"))]
+                let backend: Option<&str> = None;
+                diagnostics::log_environment(&diagnostics::collect_native_facts(
+                    tauri::webview_version().ok(),
+                    app.available_monitors().ok().map(|monitors| monitors.len()),
+                    backend,
+                ));
+            }
             // Install the native cover before notification/credential setup.
             #[cfg(target_os = "macos")]
             startup_recovery::macos::install(app.handle())?;
@@ -2095,16 +2100,8 @@ fn main() {
             // close handler below quits gracefully instead. See linux_tray.rs.
             #[cfg(target_os = "linux")]
             {
-                use webkit2gtk::glib::{prelude::ObjectExt, Object};
-
                 let main_window = app.get_webview_window("main").unwrap();
-                // GtkWindow:screen identifies the actual backend on the main
-                // thread; DISPLAY may refer only to XWayland in a Wayland app.
-                let x11 = main_window
-                    .gtk_window()
-                    .ok()
-                    .and_then(|window| window.property::<Option<Object>>("screen"))
-                    .is_some_and(|screen| screen.type_().name() == "GdkX11Screen");
+                let x11 = gtk_backend(&main_window) == "x11";
                 app.manage(linux_tray::TrayHostProbe::new(x11));
 
                 let show_item = MenuItem::with_id(app, "show", "Show Fluux", true, None::<&str>)?;

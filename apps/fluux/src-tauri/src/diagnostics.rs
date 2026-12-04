@@ -4,15 +4,17 @@
 //!
 //! Nothing here uploads: the export is written to a file the person picks.
 
-use std::collections::HashMap;
-use std::path::Path;
-use std::sync::{Mutex, OnceLock};
+use regex::{Captures, Regex};
+use std::collections::hash_map::RandomState;
+use std::collections::HashSet;
+use std::hash::BuildHasher;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, OnceLock};
+use time::{Duration, OffsetDateTime};
 
 /// Days of `fluux.YYYY-MM-DD.log` included in an export, today counted.
 pub const EXPORT_DAYS: i64 = 7;
-/// A single day's log is cut to its newest bytes beyond this size so one
-/// runaway file cannot make the export unmanageable.
-const MAX_DAY_BYTES: usize = 16 * 1024 * 1024;
 
 /// Facts only the native side can read.
 #[derive(Debug, Clone, Default)]
@@ -24,21 +26,14 @@ pub struct NativeFacts {
     pub arch: String,
     pub processors: Option<usize>,
     pub memory_mib: Option<u64>,
+    pub available_memory_mib: Option<u64>,
     pub webview: Option<String>,
+    pub displays: Option<usize>,
+    /// What the desktop session says it runs.
     pub session: Option<String>,
+    /// The display server the app's GTK window actually opened on.
+    pub gtk_backend: Option<String>,
     pub graphics: Vec<(String, String)>,
-}
-
-/// Facts the webview reports once it has loaded; each value is already text.
-#[derive(Debug, Clone, Default, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WebFacts {
-    pub pixel_ratio: Option<String>,
-    pub window: Option<String>,
-    pub displays: Option<u32>,
-    pub webgl: Option<String>,
-    pub virtualization: Option<String>,
-    pub stores: Option<String>,
 }
 
 /// Quote a value when it holds a space or a quote, so the line stays one
@@ -55,7 +50,11 @@ fn field(key: &str, value: &str) -> String {
     }
 }
 
-pub fn format_environment_line(native: &NativeFacts, web: Option<&WebFacts>) -> String {
+fn known<T: ToString>(value: Option<T>) -> String {
+    value.map_or_else(|| "unknown".into(), |v| v.to_string())
+}
+
+pub fn format_environment_line(native: &NativeFacts) -> String {
     let mut parts = vec![
         "[Environment]".to_string(),
         field("app", &native.version),
@@ -63,22 +62,17 @@ pub fn format_environment_line(native: &NativeFacts, web: Option<&WebFacts>) -> 
         field("package", &native.package),
         field("os", &native.os),
         field("arch", &native.arch),
-        field(
-            "processors",
-            &native
-                .processors
-                .map_or("unknown".into(), |n| n.to_string()),
-        ),
-        field(
-            "memory_mib",
-            &native
-                .memory_mib
-                .map_or("unknown".into(), |n| n.to_string()),
-        ),
+        field("processors", &known(native.processors)),
+        field("memory_mib", &known(native.memory_mib)),
+        field("available_memory_mib", &known(native.available_memory_mib)),
         field("webview", native.webview.as_deref().unwrap_or("unknown")),
+        field("displays", &known(native.displays)),
     ];
     if let Some(session) = &native.session {
         parts.push(field("session", session));
+    }
+    if let Some(backend) = &native.gtk_backend {
+        parts.push(field("gtk_backend", backend));
     }
     if !native.graphics.is_empty() {
         let flags: Vec<String> = native
@@ -88,55 +82,61 @@ pub fn format_environment_line(native: &NativeFacts, web: Option<&WebFacts>) -> 
             .collect();
         parts.push(field("graphics", &flags.join(",")));
     }
-    if let Some(web) = web {
-        if let Some(v) = &web.displays {
-            parts.push(field("displays", &v.to_string()));
-        }
-        if let Some(v) = &web.pixel_ratio {
-            parts.push(field("pixel_ratio", v));
-        }
-        if let Some(v) = &web.window {
-            parts.push(field("window", v));
-        }
-        if let Some(v) = &web.webgl {
-            parts.push(field("webgl", v));
-        }
-        if let Some(v) = &web.virtualization {
-            parts.push(field("virtualization", v));
-        }
-        if let Some(v) = &web.stores {
-            parts.push(field("stores", v));
-        }
-    }
     parts.join(" ")
 }
 
-/// How this copy of Fluux was installed, from what the launcher exposes.
-pub fn package_kind() -> &'static str {
+/// What the running process shows about how it was installed. `bundle` is the
+/// marker the Tauri bundler patches into packaged binaries.
+#[derive(Debug, Default)]
+pub struct PackageEvidence {
+    pub appimage: bool,
+    pub flatpak: bool,
+    pub snap: bool,
+    pub bundle: Option<&'static str>,
+}
+
+pub fn package_kind(evidence: &PackageEvidence) -> &'static str {
+    if evidence.appimage {
+        "appimage"
+    } else if evidence.flatpak {
+        "flatpak"
+    } else if evidence.snap {
+        "snap"
+    } else {
+        evidence.bundle.unwrap_or("unknown")
+    }
+}
+
+fn package_evidence() -> PackageEvidence {
+    use tauri::utils::{config::BundleType, platform::bundle_type};
+    let bundle = match bundle_type() {
+        Some(BundleType::Deb) => Some("deb"),
+        Some(BundleType::Rpm) => Some("rpm"),
+        Some(BundleType::AppImage) => Some("appimage"),
+        Some(BundleType::Msi) => Some("msi"),
+        Some(BundleType::Nsis) => Some("nsis"),
+        // Tauri answers `App` for every macOS binary, bundled or not.
+        Some(BundleType::App) => std::env::current_exe()
+            .ok()
+            .filter(|exe| exe.to_string_lossy().contains(".app/Contents/MacOS/"))
+            .map(|_| "app-bundle"),
+        _ => None,
+    };
     #[cfg(target_os = "linux")]
     {
-        if std::env::var_os("APPIMAGE").is_some() {
-            return "appimage";
+        PackageEvidence {
+            appimage: std::env::var_os("APPIMAGE").is_some(),
+            flatpak: crate::linux_deep_link::is_flatpak(),
+            snap: std::env::var_os("SNAP").is_some(),
+            bundle,
         }
-        if std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").exists() {
-            return "flatpak";
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        PackageEvidence {
+            bundle,
+            ..Default::default()
         }
-        if std::env::var_os("SNAP").is_some() {
-            return "snap";
-        }
-        "system"
-    }
-    #[cfg(target_os = "windows")]
-    {
-        "windows"
-    }
-    #[cfg(target_os = "macos")]
-    {
-        "app-bundle"
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
-    {
-        "other"
     }
 }
 
@@ -169,23 +169,29 @@ fn parse_os_release_name(text: &str) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
+/// `(total, available)` MiB.
 #[cfg(any(target_os = "linux", test))]
-fn parse_meminfo_total_mib(text: &str) -> Option<u64> {
-    let kib: u64 = text
-        .lines()
-        .find_map(|line| line.strip_prefix("MemTotal:"))?
-        .trim()
-        .trim_end_matches("kB")
-        .trim()
-        .parse()
-        .ok()?;
-    Some(kib / 1024)
+fn parse_meminfo_mib(text: &str) -> (Option<u64>, Option<u64>) {
+    let read = |key: &str| -> Option<u64> {
+        let kib: u64 = text
+            .lines()
+            .find_map(|line| line.strip_prefix(key))?
+            .trim()
+            .trim_end_matches("kB")
+            .trim()
+            .parse()
+            .ok()?;
+        Some(kib / 1024)
+    };
+    (read("MemTotal:"), read("MemAvailable:"))
 }
 
-fn total_memory_mib() -> Option<u64> {
+fn memory_mib() -> (Option<u64>, Option<u64>) {
     #[cfg(target_os = "linux")]
     {
-        return parse_meminfo_total_mib(&std::fs::read_to_string("/proc/meminfo").ok()?);
+        std::fs::read_to_string("/proc/meminfo")
+            .map(|text| parse_meminfo_mib(&text))
+            .unwrap_or_default()
     }
     #[cfg(target_os = "windows")]
     {
@@ -195,24 +201,36 @@ fn total_memory_mib() -> Option<u64> {
             ..Default::default()
         };
         // SAFETY: `status` is a live MEMORYSTATUSEX with dwLength set, as the API requires.
-        return unsafe { GlobalMemoryStatusEx(&mut status) }
-            .ok()
-            .map(|_| status.ullTotalPhys / (1024 * 1024));
+        match unsafe { GlobalMemoryStatusEx(&mut status) } {
+            Ok(()) => (
+                Some(status.ullTotalPhys / (1024 * 1024)),
+                Some(status.ullAvailPhys / (1024 * 1024)),
+            ),
+            Err(_) => (None, None),
+        }
     }
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("sysctl")
+        let total = std::process::Command::new("sysctl")
             .args(["-n", "hw.memsize"])
             .output()
-            .ok()?;
-        let bytes: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
-        return Some(bytes / (1024 * 1024));
+            .ok()
+            .and_then(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .trim()
+                    .parse::<u64>()
+                    .ok()
+            })
+            .map(|bytes| bytes / (1024 * 1024));
+        (total, None)
     }
-    #[allow(unreachable_code)]
-    None
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    {
+        (None, None)
+    }
 }
 
-/// Display server and graphics switches that change how the webview paints.
+/// Display-server session and graphics switches that change how the webview paints.
 #[cfg(target_os = "linux")]
 fn linux_session_and_graphics() -> (Option<String>, Vec<(String, String)>) {
     let get = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
@@ -220,14 +238,12 @@ fn linux_session_and_graphics() -> (Option<String>, Vec<(String, String)>) {
         get("XDG_SESSION_TYPE").as_deref(),
         get("WAYLAND_DISPLAY").is_some(),
         get("DISPLAY").is_some(),
-        get("GDK_BACKEND").as_deref(),
     );
     let graphics = [
         "GDK_BACKEND",
         "GDK_SCALE",
         "WEBKIT_DISABLE_DMABUF_RENDERER",
         "WEBKIT_DISABLE_COMPOSITING_MODE",
-        "WEBKIT_FORCE_SANDBOX",
         "LIBGL_ALWAYS_SOFTWARE",
         "FLUUX_DISABLE_GPU",
     ]
@@ -237,266 +253,406 @@ fn linux_session_and_graphics() -> (Option<String>, Vec<(String, String)>) {
     (Some(session), graphics)
 }
 
-/// `GDK_BACKEND` wins because it decides which display server GTK opens;
-/// the session type only says which one the desktop runs.
 #[cfg(any(target_os = "linux", test))]
 fn linux_session_kind(
     session_type: Option<&str>,
     has_wayland_display: bool,
     has_x_display: bool,
-    gdk_backend: Option<&str>,
 ) -> String {
-    let session = match session_type {
+    match session_type {
         Some(s) => s.to_string(),
         None if has_wayland_display => "wayland".into(),
         None if has_x_display => "x11".into(),
         None => "unknown".into(),
-    };
-    match gdk_backend {
-        Some(backend) => format!("{session} (GTK backend {backend})"),
-        None => session,
     }
 }
 
-pub fn collect_native_facts(webview: Option<String>) -> NativeFacts {
+/// `gtk_backend` is the type name of the window's GTK screen.
+#[cfg(any(target_os = "linux", test))]
+pub fn gtk_backend_name(screen_type: Option<&str>) -> &'static str {
+    match screen_type {
+        Some("GdkX11Screen") => "x11",
+        Some("GdkWaylandScreen") => "wayland",
+        _ => "unknown",
+    }
+}
+
+pub fn collect_native_facts(
+    webview: Option<String>,
+    displays: Option<usize>,
+    gtk_backend: Option<&str>,
+) -> NativeFacts {
     #[cfg(target_os = "linux")]
     let (session, graphics) = linux_session_and_graphics();
     #[cfg(not(target_os = "linux"))]
     let (session, graphics): (Option<String>, Vec<(String, String)>) = (None, Vec::new());
+    let (memory_mib, available_memory_mib) = memory_mib();
     NativeFacts {
         version: env!("CARGO_PKG_VERSION").to_string(),
         commit: env!("GIT_HASH").to_string(),
-        package: package_kind().to_string(),
+        package: package_kind(&package_evidence()).to_string(),
         os: os_build(),
         arch: std::env::consts::ARCH.to_string(),
         processors: std::thread::available_parallelism().ok().map(|n| n.get()),
-        memory_mib: total_memory_mib(),
+        memory_mib,
+        available_memory_mib,
         webview,
+        displays,
         session,
+        gtk_backend: gtk_backend.map(str::to_string),
         graphics,
     }
 }
 
 /// The line as written at start, kept so the export can start with exactly it.
 static LOGGED_LINE: OnceLock<String> = OnceLock::new();
-static NATIVE: Mutex<Option<NativeFacts>> = Mutex::new(None);
 
-pub fn remember_native(facts: NativeFacts) {
-    *NATIVE.lock().unwrap_or_else(|e| e.into_inner()) = Some(facts);
-}
-
-/// Write the `[Environment]` line once per process. Later calls (a reload of
-/// the webview) return the same line without a second log entry.
-pub fn log_environment_once(web: Option<&WebFacts>) -> String {
-    if let Some(line) = LOGGED_LINE.get() {
-        return line.clone();
-    }
-    let native = NATIVE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_default();
-    let line = format_environment_line(&native, web);
+pub fn log_environment(facts: &NativeFacts) {
+    let line = format_environment_line(facts);
     if LOGGED_LINE.set(line.clone()).is_ok() {
         tracing::info!(target: "fluux", "{line}");
     }
-    line
 }
 
-/// The line for an export: the logged one, or a native-only one when the
-/// webview never reported.
-pub fn environment_line_for_export() -> String {
-    if let Some(line) = LOGGED_LINE.get() {
-        return line.clone();
+pub fn logged_environment_line() -> String {
+    LOGGED_LINE
+        .get()
+        .cloned()
+        .unwrap_or_else(|| "[Environment] not recorded".into())
+}
+
+// ---------------------------------------------------------------------------
+// Address replacement
+// ---------------------------------------------------------------------------
+
+fn regex(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("diagnostics pattern")
+}
+
+/// Contact, room and chat routes as `location.hash` writes them, percent-encoded.
+static ROUTE: LazyLock<Regex> =
+    LazyLock::new(|| regex(r#"(#/(?:messages|rooms|contacts)/)([^\s"'<>()?]+)"#));
+/// `local@domain`, `@` possibly percent-encoded. The localpart excludes what
+/// RFC 7622 forbids and the punctuation log lines put around a value.
+static ADDRESS: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r#"([^\s"&'/:<>@(),;=?#\[\]]+?)(?:@|%40)([\p{L}\p{N}_\-]+(?:\.[\p{L}\p{N}_\-]+)*)"#)
+});
+static URL_HOST: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r#"(?i)\b((?:wss?|https?|tcp|tls|xmpps?)://)(\[[0-9a-f:.]+\]|[^\s/:"'<>()\[\]?#,\\]+)"#)
+});
+/// Places where the app's and the proxy's log lines print a server name or address.
+static SERVER_FIELD: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r#"((?i:\b(?:domain|host|server|server_input|srv|peer)=(?:Some\()?"?|\bServer: |MUC service: |HTTP Upload service: |component\(s\) on |start\(\) \(|DnsName\(\\?"))(\[[0-9A-Fa-f:.]+\]|[^\s"'()\[\],;\\:/]+)(://)?"#,
+    )
+});
+static HOSTNAME: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"[\p{L}\p{N}_\-]+(?:\.[\p{L}\p{N}_\-]+)+"));
+
+fn is_local_name(host: &str) -> bool {
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "[::1]" | "tauri.localhost" | "ipc.localhost" | "none"
+    ) || host.starts_with("addr:")
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = (bytes[i] == b'%')
+            .then(|| text.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| u8::from_str_radix(h, 16).ok());
+        match hex {
+            Some(byte) => {
+                out.push(byte);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
     }
-    let native = NATIVE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
-        .unwrap_or_default();
-    format_environment_line(&native, None)
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Replaces chat and server addresses with `addr:` plus eight hex characters.
+/// The key is random per export, so a token follows one address through one
+/// file and means nothing in another. A resource, which may be a nickname or a
+/// device name, is dropped.
+///
+/// Server names are also printed alone, so every line is first given to
+/// [`learn`](Self::learn): a domain seen anywhere, and its subdomains, is then
+/// replaced everywhere.
+pub struct AddressScrubber {
+    key: RandomState,
+    domains: HashSet<String>,
+}
+
+impl AddressScrubber {
+    pub fn new(key: RandomState) -> Self {
+        Self {
+            key,
+            domains: HashSet::new(),
+        }
+    }
+
+    fn token(&self, address: &str) -> String {
+        format!(
+            "addr:{:08x}",
+            self.key.hash_one(address.to_lowercase()) as u32
+        )
+    }
+
+    fn remember(&mut self, domain: &str) {
+        // A letter keeps version numbers such as `pkg@1.0` out of the set.
+        if domain.contains('.') && domain.chars().any(char::is_alphabetic) && !is_local_name(domain)
+        {
+            self.domains.insert(domain.to_lowercase());
+        }
+    }
+
+    pub fn learn(&mut self, line: &str) {
+        for route in ROUTE.captures_iter(line) {
+            let decoded = percent_decode(&route[2]);
+            let bare = decoded.split('/').next().unwrap_or_default();
+            self.remember(bare.rsplit('@').next().unwrap_or_default());
+        }
+        for address in ADDRESS.captures_iter(line) {
+            let end = address.get(0).map_or(0, |m| m.end());
+            if !line[end..].starts_with("://") {
+                self.remember(&address[2]);
+            }
+        }
+        for url in URL_HOST.captures_iter(line) {
+            self.remember(&url[2]);
+        }
+        for named in SERVER_FIELD.captures_iter(line) {
+            if named.get(3).is_none() {
+                self.remember(&named[2]);
+            }
+        }
+    }
+
+    pub fn scrub(&self, line: &str) -> String {
+        let line = ROUTE.replace_all(line, |c: &Captures| {
+            let decoded = percent_decode(&c[2]);
+            let bare = decoded.split('/').next().unwrap_or_default();
+            format!("{}{}", &c[1], self.token(bare))
+        });
+        let line = self.scrub_addresses(&line);
+        let line = URL_HOST.replace_all(&line, |c: &Captures| {
+            if is_local_name(&c[2]) {
+                c[0].to_string()
+            } else {
+                format!("{}{}", &c[1], self.token(&c[2]))
+            }
+        });
+        let line = SERVER_FIELD.replace_all(&line, |c: &Captures| {
+            // `server=tls://host` is the URL rule's; `Server: unknown` names nothing.
+            let value = &c[2];
+            if c.get(3).is_some() || is_local_name(value) || value == "unknown" || value == "addr" {
+                c[0].to_string()
+            } else {
+                format!("{}{}", &c[1], self.token(value))
+            }
+        });
+        HOSTNAME
+            .replace_all(&line, |c: &Captures| {
+                let name = c[0].to_lowercase();
+                let learned = name
+                    .match_indices('.')
+                    .map(|(i, _)| &name[i + 1..])
+                    .chain([name.as_str()])
+                    .any(|suffix| self.domains.contains(suffix));
+                if learned {
+                    self.token(&name)
+                } else {
+                    c[0].to_string()
+                }
+            })
+            .into_owned()
+    }
+
+    fn scrub_addresses(&self, line: &str) -> String {
+        let mut out = String::with_capacity(line.len());
+        let mut copied = 0;
+        for c in ADDRESS.captures_iter(line) {
+            let whole = c.get(0).expect("a match has a whole group");
+            // `fn@tauri://…` is a stack frame, not an address.
+            if whole.start() < copied || line[whole.end()..].starts_with("://") {
+                continue;
+            }
+            let end = whole.end() + resource_length(&line[..whole.start()], &line[whole.end()..]);
+            out.push_str(&line[copied..whole.start()]);
+            out.push_str(&self.token(&format!("{}@{}", &c[1], &c[2])));
+            copied = end;
+        }
+        out.push_str(&line[copied..]);
+        out
+    }
+}
+
+/// Bytes of `rest` that are the address's `/resource`. A quoted address may
+/// carry a resource with spaces, which runs to the closing quote.
+fn resource_length(before: &str, rest: &str) -> usize {
+    if !(rest.starts_with('/') || rest.starts_with("%2F") || rest.starts_with("%2f")) {
+        return 0;
+    }
+    if let Some(quote @ ('"' | '\'')) = before.chars().next_back() {
+        let escaped = before[..before.len() - 1].ends_with('\\');
+        let closing = if escaped {
+            format!("\\{quote}")
+        } else {
+            quote.to_string()
+        };
+        // An apostrophe inside a word, as in `Ann's phone`, closes nothing.
+        let close = rest
+            .match_indices(&closing)
+            .map(|(i, _)| i)
+            .find(|i| !rest[i + closing.len()..].starts_with(char::is_alphanumeric));
+        if let Some(end) = close {
+            return end;
+        }
+    }
+    let end = rest
+        .find(|c: char| c.is_whitespace() || "\"'<>,;)]}".contains(c))
+        .unwrap_or(rest.len());
+    rest[..end].trim_end_matches([':', '.']).len()
 }
 
 // ---------------------------------------------------------------------------
 // Export
 // ---------------------------------------------------------------------------
 
-fn is_jid_local(c: char) -> bool {
-    c.is_alphanumeric() || "._%+-=~!$&'*#^`|{}".contains(c)
-}
-
-fn is_jid_domain(c: char) -> bool {
-    c.is_alphanumeric() || c == '.' || c == '-'
-}
-
-/// Replaces chat addresses (`local@domain`, with or without `/resource`) with
-/// tokens numbered in order of first appearance. One address keeps one token
-/// for the whole export, so a reader can still follow a conversation. A
-/// resource, which may be a nickname or device name, is dropped.
-#[derive(Default)]
-pub struct AddressScrubber {
-    tokens: HashMap<String, usize>,
-}
-
-impl AddressScrubber {
-    pub fn scrub(&mut self, text: &str) -> String {
-        let chars: Vec<(usize, char)> = text.char_indices().collect();
-        let mut out = String::with_capacity(text.len());
-        let mut i = 0;
-        let mut copied_to = 0;
-        while i < chars.len() {
-            if chars[i].1 != '@' {
-                i += 1;
-                continue;
-            }
-            let mut start = i;
-            while start > 0 && is_jid_local(chars[start - 1].1) {
-                start -= 1;
-            }
-            let mut end = i + 1;
-            while end < chars.len() && is_jid_domain(chars[end].1) {
-                end += 1;
-            }
-            // A domain needs a character and may not end on the dot that closes a sentence.
-            let mut domain_end = end;
-            while domain_end > i + 1 && chars[domain_end - 1].1 == '.' {
-                domain_end -= 1;
-            }
-            if start == i || domain_end == i + 1 || start < copied_to {
-                i += 1;
-                continue;
-            }
-            let mut stop = domain_end;
-            if stop == end && stop < chars.len() && chars[stop].1 == '/' {
-                stop += 1;
-                while stop < chars.len()
-                    && !chars[stop].1.is_whitespace()
-                    && !"\"'<>,;)]}".contains(chars[stop].1)
-                {
-                    stop += 1;
-                }
-            }
-            let byte_of = |idx: usize| chars.get(idx).map_or(text.len(), |&(b, _)| b);
-            let bare: String = text[byte_of(start)..byte_of(domain_end)].to_lowercase();
-            let next = self.tokens.len() + 1;
-            let n = *self.tokens.entry(bare).or_insert(next);
-            out.push_str(&text[byte_of(copied_to)..byte_of(start)]);
-            out.push_str(&format!("<address-{n}>"));
-            copied_to = stop;
-            i = stop;
-        }
-        out.push_str(&text[byte_of_or_len(&chars, copied_to, text.len())..]);
-        out
-    }
-}
-
-fn byte_of_or_len(chars: &[(usize, char)], idx: usize, len: usize) -> usize {
-    chars.get(idx).map_or(len, |&(b, _)| b)
-}
-
-/// `(year, month, day)` of a count of days since 1970-01-01 (proleptic Gregorian).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    (y, m, d)
-}
-
-pub fn date_string(days_since_epoch: i64) -> String {
-    let (y, m, d) = civil_from_days(days_since_epoch);
-    format!("{y:04}-{m:02}-{d:02}")
-}
-
 /// Log files in `dir` named `fluux.YYYY-MM-DD.log` whose date lies in the
-/// `EXPORT_DAYS` days ending at `today`, oldest first.
-pub fn log_files_in_window(dir: &Path, today_days: i64) -> Vec<(String, std::path::PathBuf)> {
-    let oldest = date_string(today_days - (EXPORT_DAYS - 1));
-    let newest = date_string(today_days);
-    let mut files: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|entry| {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let date = name
-                .strip_prefix("fluux.")?
-                .strip_suffix(".log")?
-                .to_string();
-            let well_formed = date.len() == 10
-                && date.bytes().enumerate().all(|(i, b)| {
-                    if i == 4 || i == 7 {
-                        b == b'-'
-                    } else {
-                        b.is_ascii_digit()
-                    }
-                });
-            (well_formed && date >= oldest && date <= newest).then(|| (date, entry.path()))
-        })
-        .collect();
-    files.sort();
-    files
-}
-
-fn tail_text(bytes: Vec<u8>) -> String {
-    if bytes.len() <= MAX_DAY_BYTES {
-        return String::from_utf8_lossy(&bytes).into_owned();
+/// `EXPORT_DAYS` days ending on `now`'s UTC date (the appender rotates in UTC),
+/// oldest first. Any listing failure is an error: a partial list would read as
+/// a quiet week.
+pub fn log_files_in_window(dir: &Path, now: OffsetDateTime) -> io::Result<Vec<(String, PathBuf)>> {
+    let oldest = (now.date() - Duration::days(EXPORT_DAYS - 1)).to_string();
+    let newest = now.date().to_string();
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Some(date) = name
+            .strip_prefix("fluux.")
+            .and_then(|n| n.strip_suffix(".log"))
+        else {
+            continue;
+        };
+        let well_formed = date.len() == 10
+            && date.bytes().enumerate().all(|(i, b)| {
+                if i == 4 || i == 7 {
+                    b == b'-'
+                } else {
+                    b.is_ascii_digit()
+                }
+            });
+        if well_formed && date >= oldest.as_str() && date <= newest.as_str() {
+            files.push((date.to_string(), entry.path()));
+        }
     }
-    let cut = bytes.len() - MAX_DAY_BYTES;
-    let from = bytes[cut..]
-        .iter()
-        .position(|&b| b == b'\n')
-        .map_or(cut, |p| cut + p + 1);
-    format!(
-        "[earlier lines of this day omitted]\n{}",
-        String::from_utf8_lossy(&bytes[from..])
-    )
+    files.sort();
+    Ok(files)
 }
 
-/// The text of an export: the environment line, then each day's log under a
-/// heading, every chat address replaced by a token that exists only in this file.
-pub fn build_export(
+fn for_each_line(
+    path: &Path,
+    length: u64,
+    mut visit: impl FnMut(&str) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut reader = BufReader::new(std::fs::File::open(path)?.take(length));
+    let mut line = Vec::new();
+    while reader.read_until(b'\n', &mut line)? > 0 {
+        visit(&String::from_utf8_lossy(&line))?;
+        line.clear();
+    }
+    Ok(())
+}
+
+/// Writes the export time, the environment line, then each day's log under a
+/// heading, reading one line at a time.
+pub fn write_export(
+    out: &mut impl Write,
     environment_line: &str,
     dir: &Path,
-    today_days: i64,
+    now: OffsetDateTime,
     export_note: &str,
-) -> String {
-    let mut scrubber = AddressScrubber::default();
-    let mut out = String::new();
-    out.push_str("Fluux diagnostics\n");
-    out.push_str("Chat addresses are replaced by <address-N> tokens that are valid only in this file. Nothing was uploaded.\n\n");
-    out.push_str(environment_line);
-    out.push('\n');
+    mut scrubber: AddressScrubber,
+) -> io::Result<()> {
+    let mut files = Vec::new();
+    for (date, path) in log_files_in_window(dir, now)? {
+        // Today's file grows while it is read: both passes stop at this length,
+        // so no line is written that the first pass did not learn from.
+        let length = std::fs::metadata(&path)?.len();
+        for_each_line(&path, length, |line| {
+            scrubber.learn(line);
+            Ok(())
+        })?;
+        files.push((date, path, length));
+    }
+
+    writeln!(out, "Fluux diagnostics")?;
+    writeln!(
+        out,
+        "Chat and server addresses are replaced by addr: tokens that are valid only in this file. Room names and nicknames can remain: review before sharing. Nothing was uploaded.\n"
+    )?;
+    writeln!(
+        out,
+        "Exported {}T{:02}:{:02}:{:02}Z",
+        now.date(),
+        now.hour(),
+        now.minute(),
+        now.second()
+    )?;
+    writeln!(out, "{environment_line}")?;
     if !export_note.is_empty() {
-        out.push_str(&scrubber.scrub(export_note));
-        out.push('\n');
+        writeln!(out, "{}", scrubber.scrub(export_note))?;
     }
-    for (date, path) in log_files_in_window(dir, today_days) {
-        out.push_str(&format!("\n===== fluux.{date}.log =====\n"));
-        match std::fs::read(&path) {
-            Ok(bytes) => out.push_str(&scrubber.scrub(&tail_text(bytes))),
-            Err(error) => out.push_str(&format!("[could not read this file: {}]\n", error.kind())),
-        }
+    for (date, path, length) in files {
+        writeln!(out, "\n===== fluux.{date}.log =====")?;
+        for_each_line(&path, length, |line| {
+            out.write_all(scrubber.scrub(line).as_bytes())
+        })?;
     }
-    out
+    Ok(())
 }
 
-pub fn today_days() -> i64 {
-    let secs = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    secs.div_euclid(86_400)
+/// Runs `write` into a sibling file and puts it at `destination` only once it
+/// is complete, so a failure leaves whatever was there.
+pub fn replace_file(
+    destination: &Path,
+    write: impl FnOnce(&mut io::BufWriter<std::fs::File>) -> io::Result<()>,
+) -> io::Result<()> {
+    let mut staged_name = std::ffi::OsString::from(".");
+    staged_name.push(destination.file_name().unwrap_or_default());
+    staged_name.push(format!(".{}.part", uuid::Uuid::new_v4()));
+    let staged = destination.with_file_name(staged_name);
+    let result = (|| {
+        let file = std::fs::File::create_new(&staged)?;
+        let mut out = io::BufWriter::new(file);
+        write(&mut out)?;
+        out.into_inner()
+            .map_err(io::IntoInnerError::into_error)?
+            .sync_all()?;
+        std::fs::rename(&staged, destination)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // Values as a Linux install reports them.
     fn sample_native() -> NativeFacts {
         NativeFacts {
             version: "0.19.0".into(),
@@ -505,46 +661,41 @@ mod tests {
             os: "Ubuntu 24.04.1 LTS kernel 6.8.0-45-generic".into(),
             arch: "x86_64".into(),
             processors: Some(8),
-            memory_mib: Some(15_890),
+            memory_mib: Some(15_892),
+            available_memory_mib: Some(9_120),
             webview: Some("2.44.3".into()),
+            displays: Some(2),
             session: Some("wayland".into()),
+            gtk_backend: Some("x11".into()),
             graphics: vec![("WEBKIT_DISABLE_DMABUF_RENDERER".into(), "1".into())],
         }
     }
 
     #[test]
     fn environment_line_names_every_fact_on_one_line() {
-        let web = WebFacts {
-            pixel_ratio: Some("1.5".into()),
-            window: Some("1280x800".into()),
-            displays: Some(2),
-            webgl: Some("Mesa Intel(R) UHD Graphics 620".into()),
-            virtualization: Some("on".into()),
-            stores: Some("conversations:12,rooms:3,contacts:40".into()),
-        };
         assert_eq!(
-            format_environment_line(&sample_native(), Some(&web)),
+            format_environment_line(&sample_native()),
             "[Environment] app=0.19.0 commit=e130147 package=appimage \
              os=\"Ubuntu 24.04.1 LTS kernel 6.8.0-45-generic\" arch=x86_64 processors=8 \
-             memory_mib=15890 webview=2.44.3 session=wayland \
-             graphics=WEBKIT_DISABLE_DMABUF_RENDERER:1 displays=2 pixel_ratio=1.5 window=1280x800 \
-             webgl=\"Mesa Intel(R) UHD Graphics 620\" virtualization=on \
-             stores=conversations:12,rooms:3,contacts:40"
+             memory_mib=15892 available_memory_mib=9120 webview=2.44.3 displays=2 \
+             session=wayland gtk_backend=x11 graphics=WEBKIT_DISABLE_DMABUF_RENDERER:1"
         );
     }
 
     #[test]
     fn environment_line_marks_missing_facts_unknown() {
-        let line = format_environment_line(&NativeFacts::default(), None);
-        assert!(line.contains("processors=unknown memory_mib=unknown webview=unknown"));
-        assert!(!line.contains('\n'));
+        let line = format_environment_line(&NativeFacts::default());
+        assert!(line.contains(
+            "processors=unknown memory_mib=unknown available_memory_mib=unknown \
+             webview=unknown displays=unknown"
+        ));
     }
 
     #[test]
     fn newline_in_a_value_cannot_split_the_line() {
         let mut facts = sample_native();
         facts.os = "Odd\nOS".into();
-        assert!(!format_environment_line(&facts, None).contains('\n'));
+        assert!(!format_environment_line(&facts).contains('\n'));
     }
 
     #[test]
@@ -554,89 +705,215 @@ mod tests {
             parse_os_release_name(os_release).as_deref(),
             Some("Ubuntu 24.04.1 LTS")
         );
-        let meminfo = "MemTotal:       16273408 kB\nMemFree:         1000 kB\n";
-        assert_eq!(parse_meminfo_total_mib(meminfo), Some(15_892));
+        let meminfo =
+            "MemTotal:       16273408 kB\nMemFree:         1000 kB\nMemAvailable:    9338880 kB\n";
+        assert_eq!(parse_meminfo_mib(meminfo), (Some(15_892), Some(9_120)));
+        assert_eq!(parse_meminfo_mib("MemTotal: 2048 kB\n"), (Some(2), None));
     }
 
     #[test]
-    fn session_kind_prefers_gtk_backend_note_and_falls_back_to_displays() {
-        assert_eq!(
-            linux_session_kind(Some("wayland"), true, true, None),
-            "wayland"
-        );
-        assert_eq!(
-            linux_session_kind(Some("wayland"), true, true, Some("x11")),
-            "wayland (GTK backend x11)"
-        );
-        assert_eq!(linux_session_kind(None, false, true, None), "x11");
-        assert_eq!(linux_session_kind(None, false, false, None), "unknown");
+    fn session_label_and_actual_gtk_backend_are_separate_readings() {
+        assert_eq!(linux_session_kind(Some("wayland"), true, true), "wayland");
+        assert_eq!(linux_session_kind(None, false, true), "x11");
+        assert_eq!(linux_session_kind(None, false, false), "unknown");
+        assert_eq!(gtk_backend_name(Some("GdkX11Screen")), "x11");
+        assert_eq!(gtk_backend_name(Some("GdkWaylandScreen")), "wayland");
+        assert_eq!(gtk_backend_name(None), "unknown");
     }
 
     #[test]
-    fn scrubber_replaces_bare_full_and_room_addresses_with_stable_tokens() {
-        let mut s = AddressScrubber::default();
-        let log = "recv from alice@example.org/phone, room dev@conference.example.org/Bob \
-                   and Alice@Example.org again; server example.org is kept.";
-        assert_eq!(
-            s.scrub(log),
-            "recv from <address-1>, room <address-2> and <address-1> again; server example.org is kept."
-        );
+    fn package_kind_is_named_only_from_evidence() {
+        assert_eq!(package_kind(&PackageEvidence::default()), "unknown");
+        for (bundle, kind) in [
+            ("deb", "deb"),
+            ("rpm", "rpm"),
+            ("msi", "msi"),
+            ("nsis", "nsis"),
+        ] {
+            let evidence = PackageEvidence {
+                bundle: Some(bundle),
+                ..Default::default()
+            };
+            assert_eq!(package_kind(&evidence), kind);
+        }
+        let flatpak = PackageEvidence {
+            flatpak: true,
+            bundle: Some("deb"),
+            ..Default::default()
+        };
+        assert_eq!(package_kind(&flatpak), "flatpak");
+    }
+
+    /// Lines shaped as the proxy, the SDK, the stall sentinel and the webview
+    /// forwarder write them to fluux.log.
+    const TODAYS_LOG: &str = r##"INFO fluux::xmpp_proxy::dns: SRV lookup: trying direct TLS domain=example.org srv=_xmpps-client._tcp.example.org
+INFO fluux::xmpp_proxy::dns: SRV resolved (direct TLS) domain="example.org" count=1 lookup_ms=12
+INFO fluux::xmpp_proxy::happy_eyeballs: TCP connected (happy eyeballs) host="edge.hoster.net" port=5223 peer=192.0.2.7:5223
+ERROR fluux::xmpp_proxy: TLS handshake failed host="edge.hoster.net" error=certificate not valid for edge.hoster.net error_class="cert"
+INFO fluux::xmpp_proxy: Proxy connection handling started conn_id=1 server_input=tls://xmpp.corp.test:5223
+INFO webview: [ProxyAdapter] op#1 start_xmpp_proxy start server=corp.test
+WARN webview: [XMPP] Initial connection failed (clean: false, reason: unknown). Server: wss://ws.example.org:5443/ws
+INFO webview: [Fluux] HTTP Upload service: upload.example.org (max 10MB)
+INFO webview: [Fluux] MAM result: ...@example.org → 12 msg(s), complete=true, 40ms
+WARN webview: [MainThreadStall] main thread blocked ~1500ms (route: #/messages/alice%40example.org)
+WARN webview: [MainThreadStall] main thread blocked ~1200ms (route: #/rooms/dev%40conference.example.org)
+INFO webview: [MainThreadStall] timer gap ~2000ms (route: #/contacts/gateway.transport.test)
+INFO webview: [Fluux] Joining room: dev@conference.example.org
+INFO webview: {"from":"dev@conference.example.org/Jane Van Doe","type":"groupchat"}
+INFO fluux: Keychain: saved credentials for Alice@Example.org
+ERROR webview: failed 'bob@corp.test/Bob's phone', retry in 5s.
+ERROR webview: render@tauri://localhost/assets/index.js:1:2 (fluux.log, main.rs, 0.19.0)
+"##;
+
+    fn scrubbed(scrubber: &mut AddressScrubber, text: &str) -> String {
+        text.lines().for_each(|line| scrubber.learn(line));
+        text.lines()
+            .map(|line| scrubber.scrub(line))
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     #[test]
-    fn scrubber_keeps_text_without_addresses_and_trailing_sentence_dots() {
-        let mut s = AddressScrubber::default();
-        assert_eq!(
-            s.scrub("no address here @ all, 12:00 ünïcode"),
-            "no address here @ all, 12:00 ünïcode"
-        );
-        assert_eq!(s.scrub("mail bob@example.org."), "mail <address-1>.");
-        assert_eq!(s.scrub("ünï@exämple.org/ré done"), "<address-2> done");
+    fn no_address_of_todays_log_lines_survives() {
+        let mut s = AddressScrubber::new(RandomState::new());
+        let out = scrubbed(&mut s, TODAYS_LOG);
+        let lower = out.to_lowercase();
+        for secret in [
+            "example.org",
+            "hoster.net",
+            "192.0.2.7",
+            "corp.test",
+            "transport.test",
+            "alice",
+            "bob@",
+            "dev@",
+            "dev%40",
+            "jane",
+            "van doe",
+            "phone'",
+        ] {
+            assert!(!lower.contains(secret), "{secret} survived in:\n{out}");
+        }
     }
 
     #[test]
-    fn scrubber_tokens_differ_between_exports() {
-        let mut first = AddressScrubber::default();
-        let mut second = AddressScrubber::default();
-        first.scrub("x@a.org");
-        assert_eq!(first.scrub("y@b.org"), "<address-2>");
-        assert_eq!(second.scrub("y@b.org"), "<address-1>");
+    fn replacement_keeps_route_timing_punctuation_and_other_text() {
+        let mut s = AddressScrubber::new(RandomState::new());
+        let out = scrubbed(&mut s, TODAYS_LOG);
+        let alice = s.token("alice@example.org");
+        let room = s.token("dev@conference.example.org");
+        assert!(out.contains(&format!(
+            "[MainThreadStall] main thread blocked ~1500ms (route: #/messages/{alice})"
+        )));
+        assert!(out.contains(&format!("(route: #/rooms/{room})")));
+        assert!(out.contains(&format!("Joining room: {room}")));
+        assert!(out.contains(&format!("{{\"from\":\"{room}\",\"type\":\"groupchat\"}}")));
+        // One address, one token, whatever its case or encoding.
+        assert!(out.contains(&format!("saved credentials for {alice}")));
+        assert!(out.contains(&format!("failed '{}", s.token("bob@corp.test"))));
+        assert!(out.contains(", retry in 5s."));
+        assert!(out.contains("port=5223 peer=addr:"));
+        assert!(out.contains("→ 12 msg(s), complete=true, 40ms"));
+        assert!(out.ends_with(
+            "ERROR webview: render@tauri://localhost/assets/index.js:1:2 (fluux.log, main.rs, 0.19.0)"
+        ));
+        assert!(alice.len() == 13 && alice[5..].chars().all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]
-    fn civil_date_matches_known_days() {
-        assert_eq!(date_string(0), "1970-01-01");
-        assert_eq!(date_string(20_453), "2025-12-31");
-        assert_eq!(date_string(20_484), "2026-01-31");
-        assert_eq!(date_string(20_542), "2026-03-30");
+    fn two_exports_of_the_same_log_share_no_token() {
+        let line = "recv from alice@example.org";
+        let first = scrubbed(&mut AddressScrubber::new(RandomState::new()), line);
+        let second = scrubbed(&mut AddressScrubber::new(RandomState::new()), line);
+        assert_ne!(first, second);
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("fluux-diag-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     fn write(dir: &Path, name: &str, text: &str) {
         std::fs::write(dir.join(name), text).unwrap();
     }
 
+    // 2026-03-30T10:20:30Z; the window is 2026-03-24..=2026-03-30.
+    fn now() -> OffsetDateTime {
+        OffsetDateTime::from_unix_timestamp(1_774_866_030).unwrap()
+    }
+
+    fn export(dir: &Path) -> io::Result<String> {
+        let mut out = Vec::new();
+        let scrubber = AddressScrubber::new(RandomState::new());
+        write_export(
+            &mut out,
+            "[Environment] app=0.19.0",
+            dir,
+            now(),
+            "",
+            scrubber,
+        )?;
+        Ok(String::from_utf8(out).unwrap())
+    }
+
     #[test]
-    fn export_starts_with_environment_then_last_seven_days_oldest_first_scrubbed() {
-        let dir = std::env::temp_dir().join(format!("fluux-diag-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let today = 20_542; // 2026-03-30; window is 2026-03-24..=2026-03-30
-        write(&dir, "fluux.2026-03-30.log", "new bob@example.org\n");
+    fn export_has_time_environment_then_the_whole_last_seven_days_oldest_first() {
+        let dir = temp_dir("window");
+        // Larger than any in-memory cap one might be tempted to apply.
+        let filler = format!("{}\n", "filler ".repeat(150)).repeat(17_000);
+        let big = format!("first line\n{filler}last line\n");
+        write(&dir, "fluux.2026-03-30.log", &big);
         write(&dir, "fluux.2026-03-24.log", "edge alice@example.org\n");
-        write(&dir, "fluux.2026-03-23.log", "too old carol@example.org\n");
+        write(&dir, "fluux.2026-03-23.log", "too old\n");
         write(&dir, "fluux.2026-03-31.log", "future\n");
         write(&dir, "other.log", "not ours\n");
         write(&dir, "fluux.bad-date.log", "bad\n");
 
-        let text = build_export("[Environment] app=0.19.0", &dir, today, "");
+        let text = export(&dir).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
 
+        let time_at = text.find("Exported 2026-03-30T10:20:30Z").unwrap();
         let env_at = text.find("[Environment] app=0.19.0").unwrap();
         let old_at = text.find("===== fluux.2026-03-24.log").unwrap();
         let new_at = text.find("===== fluux.2026-03-30.log").unwrap();
-        assert!(env_at < old_at && old_at < new_at);
-        assert!(text.contains("edge <address-1>") && text.contains("new <address-2>"));
-        for absent in ["carol", "future", "not ours", "bad\n", "alice", "bob@"] {
-            assert!(!text.contains(absent), "{absent} leaked into the export");
+        assert!(time_at < env_at && env_at < old_at && old_at < new_at);
+        assert!(text.contains("first line") && text.ends_with("last line\n"));
+        for absent in ["too old", "future", "not ours", "bad\n", "alice"] {
+            assert!(!text.contains(absent), "{absent} is in the export");
         }
+    }
+
+    #[test]
+    fn unreadable_log_directory_or_file_fails_the_export() {
+        let dir = temp_dir("unreadable");
+        assert!(export(&dir.join("missing")).is_err());
+        // A directory under a log's name cannot be read as one.
+        std::fs::create_dir(dir.join("fluux.2026-03-30.log")).unwrap();
+        assert!(export(&dir).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn failed_write_leaves_the_existing_destination_and_no_staging_file() {
+        let dir = temp_dir("replace");
+        let destination = dir.join("diagnostics.txt");
+        write(&dir, "diagnostics.txt", "earlier export");
+        let failed = replace_file(&destination, |out| {
+            out.write_all(b"half")?;
+            Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(
+            std::fs::read_to_string(&destination).unwrap(),
+            "earlier export"
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        replace_file(&destination, |out| out.write_all(b"complete")).unwrap();
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "complete");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

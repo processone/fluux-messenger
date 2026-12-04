@@ -1074,7 +1074,7 @@
             "logsDescription": "Iftaħ il-folder bir-reġistri dijanjostiċi ta’ Fluux.",
             "openLogs": "Iftaħ il-folder tar-reġistri",
             "saveDiagnostics": "Issejvja d-dijanjostika…",
-            "saveDiagnosticsDescription": "Isejvja fajl wieħed tat-test bid-dettalji tas-sistema tiegħek u r-reġistru tal-aħħar 7 ijiem. L-indirizzi taċ-chat jinbidlu u xejn ma jittellaʼ. Irrevedih qabel taqsmu.",
+            "saveDiagnosticsDescription": "Isejvja fajl wieħed tat-test bid-dettalji tas-sistema tiegħek u r-reġistru tal-aħħar 7 ijiem. L-indirizzi taċ-chat jinbidlu u xejn ma jittellaʼ. L-ismijiet tal-kmamar u l-laqmijiet jistgħu jibqgħu. Irrevedih qabel taqsmu.",
             "diagnosticsSaved": "Id-dijanjostika ġiet issejvjata",
             "diagnosticsSaveFailed": "Ma setgħetx tiġi ssejvjata d-dijanjostika"
         },

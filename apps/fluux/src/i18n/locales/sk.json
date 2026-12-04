@@ -1071,7 +1071,7 @@
             "logsDescription": "Otvoriť priečinok s diagnostickými záznamami Fluux.",
             "openLogs": "Otvoriť priečinok záznamov",
             "saveDiagnostics": "Uložiť diagnostiku…",
-            "saveDiagnosticsDescription": "Uloží jeden textový súbor s údajmi o systéme a záznamom za posledných 7 dní. Adresy četu sú nahradené a nič sa nenahráva. Pred zdieľaním si ho skontrolujte.",
+            "saveDiagnosticsDescription": "Uloží jeden textový súbor s údajmi o systéme a záznamom za posledných 7 dní. Adresy četu sú nahradené a nič sa nenahráva. Môžu v ňom zostať názvy miestností a prezývky. Pred zdieľaním si ho skontrolujte.",
             "diagnosticsSaved": "Diagnostika uložená",
             "diagnosticsSaveFailed": "Diagnostiku sa nepodarilo uložiť"
         },

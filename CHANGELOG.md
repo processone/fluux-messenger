@@ -5,12 +5,6 @@ All notable changes to Fluux Messenger are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Added
-
-- Settings › Storage › Logs has a new Save diagnostics… button on the desktop apps. It saves one text file with your system details (Fluux version, OS, memory, WebView version, display server) and the last 7 days of the log, with chat addresses replaced by tokens that only exist in that file. Nothing is uploaded; review the file before you share it. Fluux also writes the same system details to its log once at every start
-
 ## [0.19.0] - 2026-11-30
 
 ### Added
