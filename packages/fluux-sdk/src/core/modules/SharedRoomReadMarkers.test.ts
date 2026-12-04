@@ -17,6 +17,7 @@ import subscriptionCapture from './fixtures/roomReadSubscription.json'
 import { createMockStores, createMockRoom } from '../test-utils'
 import { parseMessageContent } from './messagingUtils'
 import { getResource } from '../jid'
+import { makeReadPointer } from '../../stores/shared/readPointer'
 import type { RoomMessage } from '../types'
 
 // Intent: shared account consent replaces local grants without erasing sent
@@ -58,6 +59,45 @@ function store(key: string, value: string | null) {
 }
 
 describe('shared marker integration', () => {
+  // Intent: a presence change in the room never drops a view during the account consent
+  // read that confirms permission just before sending.
+  it('sends the viewed position after a presence during the consent read', async () => {
+    // The shared module reads window focus itself; this suite has no window to focus.
+    vi.stubGlobal('document', { visibilityState: 'visible', hasFocus: () => true })
+    const server = isolatedStorageFixture()
+    const packet = parse(replay.message)
+    const row: RoomMessage = { type: 'groupchat', roomJid: room, id: packet.attrs.id, from: `${room}/${getResource(packet.attrs.from)}`, originId: undefined,
+      stanzaId: packet.getChild('stanza-id', 'urn:xmpp:sid:0')!.attrs.id, occupantId: packet.getChild('occupant-id', 'urn:xmpp:occupant-id:0')!.attrs.id,
+      nick: getResource(packet.attrs.from)!, body: packet.getChildText('body')!, timestamp: new Date(1000), isOutgoing: false }
+    const joined = createMockRoom(room, { nickname: 'Alice', joined: true, isJoining: false, readPointer: makeReadPointer(row, 'room'),
+      occupants: new Map([['Alice', { nick: 'Alice', occupantId: 'alice-id', role: 'participant', affiliation: 'member' }],
+        [row.nick, { nick: row.nick, occupantId: row.occupantId, role: 'participant', affiliation: 'member' }]]) })
+    joined.readPointer = makeReadPointer(row, 'room')
+    const stores = createMockStores()
+    stores.room.getRoom = vi.fn(() => joined)
+    stores.room.getAllRoomMessages = vi.fn(() => [{ jid: room, messages: [row] }])
+    const disco = parse(replay.disco)
+    disco.attrs.from = room
+    disco.getChild('query', 'http://jabber.org/protocol/disco#info')!.getChild('x', 'jabber:x:data')!.getChildren('field')
+      .find((entry: Element) => entry.attrs.var === 'muc#roominfo_occupants')!.getChild('value')!.children = ['2']
+    let duringConsentRead: (() => void) | undefined
+    const { markers, deps } = setup('first', iq => {
+      if (iq.getChild('query', 'http://jabber.org/protocol/disco#info')) return disco
+      const change = duringConsentRead
+      duringConsentRead = undefined
+      change?.()
+      return server.respond(iq)
+    }, 'alice@localhost', stores)
+    const send = vi.fn<ModuleDependencies['sendStanza']>(async (_stanza, beforeWrite) => { beforeWrite?.() })
+    deps.sendStanza = send
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    const presence = vi.fn(() => { markers.observe(xml('presence', { from: row.from })) })
+    duringConsentRead = presence
+    await markers.viewed(room, row)
+    expect(presence).toHaveBeenCalledOnce()
+    expect(send.mock.calls.map(([stanza]) => stanza.getChild('displayed', 'urn:xmpp:chat-markers:0')!.attrs.id)).toEqual([row.stanzaId])
+  })
+
   // Intent: the local-erasure rule expires pre-clear work even before first upgrade retirement establishes an identity.
   it.each(['native', 'v1', 'v2', 'cold'].flatMap(profile => ['refresh', 'on', 'off'].map(mode => [mode, profile] as const)))('binds first queued %s retirement to its original profile (%s)', async (mode, profile) => {
     const server = isolatedStorageFixture()
