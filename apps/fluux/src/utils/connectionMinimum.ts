@@ -1,5 +1,19 @@
 import { getBareJid, validateBareJid } from '@fluux/sdk'
 
+const minimumChanged = 'fluux:tls-minimum-changed'
+
+export function subscribeConnectionMinimum(onChange: () => void): () => void {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === null || event.key.startsWith('fluux:tls-minimum:')) onChange()
+  }
+  window.addEventListener(minimumChanged, onChange)
+  window.addEventListener('storage', onStorage)
+  return () => {
+    window.removeEventListener(minimumChanged, onChange)
+    window.removeEventListener('storage', onStorage)
+  }
+}
+
 function accountKey(jid: string): string {
   const bare = getBareJid(jid.trim()).normalize('NFC').toLowerCase()
   if (!validateBareJid(bare).valid) throw new Error('Minimum connection level requires a valid account address')
@@ -29,6 +43,7 @@ export function saveConnectionMinimum(jid: string, value: number): void {
     throw new Error('Minimum connection level is invalid or unsupported')
   }
   localStorage.setItem(accountKey(jid), String(value))
+  window.dispatchEvent(new Event(minimumChanged))
 }
 
 export function connectionMinimumForDisplay(jid: string): number {

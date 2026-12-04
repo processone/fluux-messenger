@@ -1,7 +1,11 @@
-import { useId, useState } from 'react'
+import { useId, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
-import { connectionMinimumForDisplay, saveConnectionMinimum } from '@/utils/connectionMinimum'
+import { connectionMinimumForDisplay, saveConnectionMinimum, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
+
+function useSavedMinimum(jid: string): number {
+  return useSyncExternalStore(subscribeConnectionMinimum, () => connectionMinimumForDisplay(jid))
+}
 
 export function MinimumLevelSelect({ value, onChange, disabled = false }: {
   value: number
@@ -24,12 +28,12 @@ export function MinimumLevelSelect({ value, onChange, disabled = false }: {
 }
 
 export function LoginMinimumConnectionLevel({ jid, disabled }: { jid: string; disabled: boolean }) {
-  const [, refresh] = useState(0)
+  const value = useSavedMinimum(jid)
   const [error, setError] = useState('')
   return <div>
-    <MinimumLevelSelect value={connectionMinimumForDisplay(jid)} disabled={disabled || !validateBareJid(jid.trim()).valid}
+    <MinimumLevelSelect value={value} disabled={disabled || !validateBareJid(jid.trim()).valid}
       onChange={value => {
-        try { saveConnectionMinimum(jid, value); setError(''); refresh(count => count + 1) }
+        try { saveConnectionMinimum(jid, value); setError('') }
         catch (failure) { setError(String(failure)) }
       }} />
     {error && <p role="alert" className="text-sm text-fluux-error">{error}</p>}
@@ -42,7 +46,7 @@ export function AccountMinimumConnectionLevel() {
   const { client } = useXMPPContext()
   const [draft, setDraft] = useState<{ jid: string; value: number } | null>(null)
   const [error, setError] = useState('')
-  const saved = connectionMinimumForDisplay(jid ?? '')
+  const saved = useSavedMinimum(jid ?? '')
   const value = draft?.jid === jid ? draft.value : saved
   return <div className="px-4 py-3 space-y-3">
     <MinimumLevelSelect value={value} disabled={!jid || isConnecting}

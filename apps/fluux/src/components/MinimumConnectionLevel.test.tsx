@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import en from '@/i18n/locales/en.json'
@@ -28,10 +28,21 @@ describe('minimum connection level controls', () => {
     expect(select).toHaveValue('0')
     fireEvent.change(select, { target: { value: '3' } })
     expect(readConnectionMinimum(session.jid)).toBe(3)
+    expect(select).toHaveValue('3')
     rerender(view(<LoginMinimumConnectionLevel jid="second@xmpp.fixture.test" disabled={false} />))
     expect(select).toHaveValue('0')
     rerender(view(<LoginMinimumConnectionLevel jid={session.jid} disabled={false} />))
     expect(select).toHaveValue('3')
+  })
+
+  // A render-time storage read can be memoized by the production compiler; the saved requirement is an external store.
+  it.each(['sign-in', 'Account'])('keeps the mounted %s selection synchronized with the saved requirement', entry => {
+    render(view(entry === 'sign-in'
+      ? <LoginMinimumConnectionLevel jid={session.jid} disabled={false} />
+      : <AccountMinimumConnectionLevel />))
+    expect(screen.getByRole('combobox')).toHaveValue('0')
+    act(() => saveConnectionMinimum(session.jid, 3))
+    expect(screen.getByRole('combobox')).toHaveValue('3')
   })
 
   it('does not alter the live account floor until Save and reconnect', () => {
