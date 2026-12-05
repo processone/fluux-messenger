@@ -1,6 +1,7 @@
 import test from 'node:test'
 import childProcess from 'node:child_process'
 import {syncBuiltinESMExports} from 'node:module'
+import {EventEmitter} from 'node:events'
 import assert from 'node:assert/strict'
 import {appendFile,mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -448,4 +449,45 @@ test('actual Node post-spawn errors remain observed terminations in Mac and Wind
     childProcess.spawn=spawn
     syncBuiltinESMExports()
   }
+})
+
+// Intent: descriptor-exhaustion nonstarts must reach a safe result before the diagnostic writes its receipt.
+test('descriptor-exhaustion nonstarts without streams settle only on their asynchronous error',async()=>{
+  const spawn=childProcess.spawn
+  try {
+    for(const code of ['EMFILE','ENFILE']) {
+      let delivered,emitting=false
+      const unprotectedReads=[],delivery=new Promise(resolve=>{delivered=resolve})
+      childProcess.spawn=()=>{
+        const child=new EventEmitter()
+        for(const name of ['stdout','stderr'])Object.defineProperty(child,name,{get(){
+          if(!emitting&&child.listenerCount('error')===0)unprotectedReads.push(name)
+          return undefined
+        }})
+        process.nextTick(()=>{
+          emitting=true
+          const handled=child.listenerCount('error')>0
+          delivered(handled)
+          // Observe the missing listener without crashing the test process on the deliberate regression.
+          if(handled)child.emit('error',Object.assign(new Error('spawn resource unavailable'),{code}))
+        })
+        return child
+      }
+      syncBuiltinESMExports()
+      const runner=processRunner({jobStartedAt:Date.now()});let started=false
+      try {
+        const outcome=runner.run(process.execPath,[],{timeoutMs:2000,capture:true,onStart:()=>{started=true}})
+        const [first,result,handled]=await Promise.all([
+          Promise.race([delivery.then(()=>'error'),outcome.then(()=>'settled')]),outcome,delivery,
+        ])
+        assert.equal(handled,true,code)
+        assert.deepEqual(unprotectedReads,[],code)
+        assert.equal(first,'error',code)
+        assert.deepEqual(result,{exitCode:null,signal:null,timedOut:false,launchFailed:true,overflow:false,stdout:'',stderr:''})
+        assert.equal(started,false)
+        assert.equal(runner.pending,0)
+        assert.equal(runner.unconfirmed,false)
+      } finally {await runner.stop()}
+    }
+  } finally {childProcess.spawn=spawn;syncBuiltinESMExports()}
 })

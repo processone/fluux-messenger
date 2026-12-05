@@ -48,15 +48,15 @@ export function processRunner({jobStartedAt,now=Date.now,activeMs=JOB_BUDGET.act
     try {
       child=spawn(program,args,{cwd,env:privateEnvironment(env),shell:false,detached:platform!=='win32',windowsHide:true,stdio:['ignore','pipe','pipe']})
       children.add(stop)
-      for(const name of ['stdout','stderr'])child[name].on('data',chunk=>{
-        bytes+=chunk.length
-        if(bytes>maxBytes){if(!overflow){overflow=true;stop()}return}
-        if(capture)output[name].push(chunk)
-      })
       child.once('error',()=>{if(!child.pid){launchFailed=true;finish(null,null)}})
       child.once('close',(code,signal)=>finish(code,signal))
       child.once('spawn',()=>{
         try{onStart?.({pid:child.pid,deadlineAt})}catch{stop()}
+      })
+      for(const name of ['stdout','stderr'])child[name]?.on('data',chunk=>{
+        bytes+=chunk.length
+        if(bytes>maxBytes){if(!overflow){overflow=true;stop()}return}
+        if(capture)output[name].push(chunk)
       })
       timer=setTimeout(stop,budget)
     } catch {launchFailed=!child?.pid;finish(null,null)}
