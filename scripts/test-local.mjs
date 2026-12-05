@@ -11,6 +11,9 @@ const app = 'apps/fluux'
 const sdk = 'packages/fluux-sdk'
 const native = `${app}/src-tauri`
 const openpgpPlugin = 'packages/openpgp-plugin'
+const omemo = 'packages/omemo'
+const omemoPlugin = 'packages/omemo-plugin'
+const omemoPluginSuite = 'test:run --workspace=@fluux/omemo-plugin'
 const mainManifest = `${native}/Cargo.toml`
 const nseManifest = `${native}/nse-openpgp/Cargo.toml`
 const tlsPolicyManifest = `${native}/tls-trust-policy/Cargo.toml`
@@ -154,6 +157,12 @@ export function createPlan(changes, cwd = root) {
 
   for (const { path, status } of changes) {
     const reason = `${status} ${path}`
+    // Before every rule that can end a path's routing early, such as the unanchored native
+    // filename rule below. The OMEMO packages add their own suites and still reach the rules
+    // their paths selected before, including the broad gate. The plugin consumes the library,
+    // so a library change runs both suites.
+    if (path.startsWith(`${omemo}/`)) npm('test:run --workspace=@fluux/omemo', reason)
+    if (path.startsWith(`${omemo}/`) || path.startsWith(`${omemoPlugin}/`)) npm(omemoPluginSuite, reason)
     if (path === 'scripts/test-tls-policy-selection.test.mjs') { gate(reason); continue }
     if (/macos\/CommunicationNotification\.[mh]$|scripts\/(macos-communication\.test\.mjs|native-tests\/MacCommunicationTests\.m)$/.test(path)) {
       communication(reason)
@@ -348,16 +357,20 @@ export function createPlan(changes, cwd = root) {
   }
 
   // SDK examples consume dist, including during graph discovery. Rebuild before selecting.
-  // The plugin and app type checks resolve @fluux/sdk, and the OMEMO plugin resolves
-  // @fluux/omemo, through compiled declarations that a fresh install does not have.
+  // The plugin and app type checks resolve @fluux/sdk, and the OMEMO plugin's type check and
+  // suite resolve @fluux/sdk and @fluux/omemo, through compiled output a fresh install lacks.
   const typecheck = steps.has('typecheck')
-  const needsSdk = typecheck || full.has('sdk') || related.sdk.size || steps.has('test:platform') || [...steps.keys()].some(key => key.startsWith('test:package') || key.startsWith('test:node'))
+  const omemoSuite = steps.has(omemoPluginSuite)
+  const needsSdk = typecheck || omemoSuite || full.has('sdk') || related.sdk.size || steps.has('test:platform') || [...steps.keys()].some(key => key.startsWith('test:package') || key.startsWith('test:node'))
   const result = []
   if (steps.size || full.size || related.app.size || related.sdk.size || direct.app.size || direct.sdk.size) {
     result.push({ id: 'test:local:policy', command: 'npm', args: ['run', 'test:local:policy'], reasons: ['Validate the routing policy before selecting tests'] })
   }
   if (needsSdk) result.push({ id: 'build:sdk', command: 'npm', args: ['run', 'build:sdk'], reasons: ['SDK examples and package consumers require fresh dist'] })
-  if (typecheck) result.push({ id: 'build:omemo', command: 'npm', args: ['run', 'build', '--workspace=@fluux/omemo'], reasons: ['The OMEMO plugin type check resolves @fluux/omemo through its compiled declarations'] })
+  if (typecheck || omemoSuite) result.push({ id: 'build:omemo', command: 'npm', args: ['run', 'build', '--workspace=@fluux/omemo'], reasons: [
+    ...(typecheck ? ['The OMEMO plugin type check resolves @fluux/omemo through its compiled declarations'] : []),
+    ...(omemoSuite ? ['The OMEMO plugin suite resolves @fluux/omemo through its compiled output'] : []),
+  ] })
   for (const name of ['sdk', 'app']) {
     const sources = [...related[name]].filter(path => !/\.test\.tsx?$/.test(path)).map(path => resolve(cwd, path))
     const directPaths = [...direct[name]].map(path => resolve(cwd, path))

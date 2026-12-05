@@ -141,7 +141,9 @@ Ordinary application sources use related tests and explicitly changed tests.
 SDK sources also select application consumers and rebuild the SDK before testing
 examples that import its compiled exports. Any selection that type-checks first
 builds the SDK and the OMEMO library, whose compiled declarations the plugin and
-application type checks resolve, so it also runs on a fresh install.
+application type checks resolve, so it also runs on a fresh install. OMEMO library
+and plugin changes also run their own package suites after both builds; a library
+change runs the plugin suite too, because the plugin consumes the library.
 Translation changes add the language
 and native wording-generation contracts. Rust changes run the owning crate's
 complete suite and platform consumers; Swift and native fixtures select explicit
