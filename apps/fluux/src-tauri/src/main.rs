@@ -1308,6 +1308,10 @@ impl Registration {
         std::fs::create_dir_all(log_dir).ok()?;
         let gate = open_lock_file(&log_dir.join(LOG_PRUNE_LOCK))?;
         gate.lock().ok()?;
+        // Again after the wait: the folder can be replaced by a link while another holds the gate.
+        if !is_own_folder(log_dir) {
+            return None;
+        }
         // Random, because sandboxed instances sharing the folder can have the same process id.
         let name = format!("{LOG_WRITER_PREFIX}{}.lock", uuid::Uuid::new_v4());
         let held = std::fs::OpenOptions::new()
@@ -1332,7 +1336,8 @@ impl Registration {
         let Some(gate) = open_lock_file(&self.log_dir.join(LOG_PRUNE_LOCK)) else {
             return;
         };
-        if gate.lock().is_ok() && self.is_alone() {
+        // The folder can have become a link during the wait for the gate.
+        if gate.lock().is_ok() && is_own_folder(&self.log_dir) && self.is_alone() {
             prune_daily_logs(&self.log_dir, active);
         }
     }
@@ -1441,8 +1446,12 @@ fn log_destination(
         (std::fs::canonicalize(&dir), std::fs::canonicalize(&daily_dir)),
         (Ok(chosen), Ok(default)) if chosen == default
     ) && is_own_folder(&daily_dir);
-    let retention = if shared { Retention::Register } else { Retention::Leave };
-    (dir, retention)
+    if shared {
+        // By its own name, which the checks around the locks can verify; `.` could not.
+        (daily_dir, Retention::Register)
+    } else {
+        (dir, Retention::Leave)
+    }
 }
 
 /// The daily appender, pruning once a line has reached a new day's file.
@@ -3345,13 +3354,14 @@ mod tests {
         let dir = log_folder("chosen-default");
         let daily = dir.join("daily");
         fill_log_folder(&daily);
-        let spelled = daily.join(".").join("fluux.log");
+        let spelled = daily.join("..").join("daily").join("fluux.log");
 
         let (chosen, retention) = log_destination(spelled.to_str(), dir.clone());
         let mut writer = build_log_writer(&chosen, retention).unwrap();
         writer.write_all(b"alone\n").unwrap();
 
         assert!(matches!(retention, Retention::Register));
+        assert_eq!(chosen, daily);
         assert!(writer.registration.is_some());
         assert_eq!(dated_logs(&daily).len(), 21);
         // The folder holding the daily one is, for such a launch, a folder like any other.
@@ -3413,6 +3423,84 @@ mod tests {
         assert_eq!(dated_logs(&dir).len(), 21);
         assert!(!dir.join(LOG_PRUNE_LOCK).exists());
         assert!(left_over.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Returns once a thread is queued for the lock on `path`, as the kernel lists it.
+    #[cfg(target_os = "linux")]
+    fn wait_for_a_blocked_lock(path: &std::path::Path) {
+        use std::os::unix::fs::MetadataExt;
+        let inode = format!(":{}", std::fs::metadata(path).unwrap().ino());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !std::fs::read_to_string("/proc/locks").unwrap().lines().any(|line| {
+            line.contains("->") && line.split_whitespace().any(|field| field.ends_with(&inode))
+        }) {
+            assert!(std::time::Instant::now() < deadline, "no writer waited for the gate");
+            std::thread::yield_now();
+        }
+    }
+
+    /// A daily folder with its gate held, and the means to turn it into a link to its parent.
+    #[cfg(target_os = "linux")]
+    fn held_daily_folder(name: &str) -> (std::path::PathBuf, std::fs::File) {
+        let dir = log_folder(name);
+        fill_log_folder(&dir.join("daily"));
+        let gate = open_lock_file(&dir.join("daily").join(LOG_PRUNE_LOCK)).unwrap();
+        (dir, gate)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn replace_daily_with_a_link(dir: &std::path::Path) {
+        std::fs::rename(dir.join("daily"), dir.join("moved")).unwrap();
+        std::os::unix::fs::symlink(dir, dir.join("daily")).unwrap();
+    }
+
+    // Intent: logs outside the daily folder stay, even if it is replaced while Fluux waits.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_daily_folder_linked_during_the_wait_to_prune_is_left_alone() {
+        use std::io::Write;
+        let (dir, gate) = held_daily_folder("swapped-prune");
+        let mut writer = build_log_writer(&dir.join("daily"), Retention::Prune).unwrap();
+        let left_over = dir.join(format!("{LOG_WRITER_PREFIX}{}.lock", uuid::Uuid::new_v4()));
+        std::fs::write(&left_over, "").unwrap();
+        gate.lock().unwrap();
+
+        std::thread::scope(|threads| {
+            threads.spawn(|| writer.write_all(b"started\n").unwrap());
+            wait_for_a_blocked_lock(&dir.join("daily").join(LOG_PRUNE_LOCK));
+            replace_daily_with_a_link(&dir);
+            gate.unlock().unwrap();
+        });
+
+        assert_eq!(dated_logs(&dir).len(), 20);
+        assert!(left_over.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_daily_folder_linked_during_the_wait_to_register_gets_no_marker() {
+        let (dir, gate) = held_daily_folder("swapped-register");
+        gate.lock().unwrap();
+
+        let writer = std::thread::scope(|threads| {
+            let writer =
+                threads.spawn(|| build_log_writer(&dir.join("daily"), Retention::Prune).unwrap());
+            wait_for_a_blocked_lock(&dir.join("daily").join(LOG_PRUNE_LOCK));
+            replace_daily_with_a_link(&dir);
+            gate.unlock().unwrap();
+            writer.join().unwrap()
+        });
+
+        assert!(writer.registration.is_none());
+        let markers = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter(|entry| {
+                is_writer_marker(&entry.as_ref().unwrap().file_name().to_string_lossy())
+            })
+            .count();
+        assert_eq!(markers, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
