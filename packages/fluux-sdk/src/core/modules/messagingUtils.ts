@@ -11,7 +11,7 @@
 
 import type { MessageImplState } from '../types/message-internal'
 import { Element, xml } from '@xmpp/client'
-import { getBareJid } from '../jid'
+import { getBareJid, getDomain } from '../jid'
 import { readStashedEncryptedPayload, readStashedContentAvailability } from '../e2ee/stanzaDecrypt'
 import {
   NS_DELAY,
@@ -555,6 +555,27 @@ export interface ParsedMessageContent {
   processedBody: string
   references?: MessageReference[]
   forwarded?: ForwardedCopy
+}
+
+/**
+ * Whether every XEP-0203 delay on a room message was stamped by the account's
+ * own server, which marks it as a live message this client missed rather than
+ * room history. On a resumed stream (XEP-0198) the server resends the stanzas
+ * the client never acknowledged with a delay of its own: ejabberd stamps it
+ * from the server's domain, Prosody from the account's bare JID. Room history
+ * is stamped by the room itself (XEP-0045 §7.2.13), and a delay with no `from`
+ * says nothing about who stamped it, so either keeps the message historical.
+ */
+export function isDelayStampedByOwnServer(messageEl: Element, accountJid: string | null | undefined): boolean {
+  if (!accountJid) return false
+  const delays = messageEl.getChildren('delay', NS_DELAY)
+  if (delays.length === 0) return false
+  const ownBareJid = getBareJid(accountJid).toLowerCase()
+  const ownDomain = getDomain(ownBareJid)
+  return delays.every((delay) => {
+    const stampedBy = delay.attrs.from ? getBareJid(delay.attrs.from).toLowerCase() : ''
+    return stampedBy !== '' && (stampedBy === ownDomain || stampedBy === ownBareJid)
+  })
 }
 
 /**

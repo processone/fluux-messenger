@@ -1189,6 +1189,8 @@ export interface RoomState {
     isLiveArrival?: boolean
     incrementUnread?: boolean
     incrementMentions?: boolean
+    /** A delayed message the sender marks as a missed live message, not join-time history: count it unread. */
+    treatDelayedAsNew?: boolean
     onAccepted?: () => void
   }) => void
   waitForMessageArrivals: (roomJid: string) => Promise<boolean> | undefined
@@ -1218,8 +1220,9 @@ export interface RoomState {
    *: a coverage-gated cursor count from the effective read boundary,
    * plus the transient (`noLocalStore`) overlay, capped at 999 — never a
    * bounded resident/cache slice. Commits only on an exact derivation; every
-   * uncertain case (pointerless-with-count, incomplete coverage) leaves the
-   * last TRUSTED count untouched rather than writing a provisional one.
+   * uncertain case (a pointerless count the derivation would lower, incomplete
+   * coverage) leaves the last TRUSTED count untouched rather than writing a
+   * provisional one.
    * Mentions stay on the live `+1` path, but a proven zero unread count
    * clears `mentionsCount` too. Latest-wins across concurrent recounts
    * for the same room.
@@ -2242,7 +2245,7 @@ export const roomStore = createStore<RoomState>()(
 
   // Message actions
   addMessage: async (roomJid, message, options = {}) => {
-    const { isLiveArrival = true, incrementUnread = true, incrementMentions = false } = options
+    const { isLiveArrival = true, incrementUnread = true, incrementMentions = false, treatDelayedAsNew = false } = options
 
     // Get room to check if it's a Quick Chat (transient history)
     const room = get().rooms.get(roomJid)
@@ -2299,7 +2302,7 @@ export const roomStore = createStore<RoomState>()(
       roomJid,
       messageToAdd,
       { isActive: get().activeRoomJid === roomJid, windowVisible: connectionStore.getState().windowVisible },
-      { increment: incrementUnread, diagnosticKey: badgeMessageKey(message) },
+      { increment: incrementUnread, diagnosticKey: badgeMessageKey(message), treatDelayedAsNew },
     )
     let acceptedMessage = false
 
@@ -2370,6 +2373,7 @@ export const roomStore = createStore<RoomState>()(
       const read = roomReadTracker.arrivalCounts(arrivalNote, messageToAdd, { isActive, windowVisible }, {
         increment: incrementUnread,
         incrementMentions,
+        treatDelayedAsNew,
       })
       if (!read) return state
       const { unreadCount } = read

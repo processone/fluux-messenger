@@ -414,8 +414,8 @@ describe('roomStore.recomputeUnreadForRoom — archive-derived unread (PR B, Tas
   // what it names:
   // the bottom (400) now sits BELOW the floor (500), leaving the guard as the
   // ONLY thing that can stand this recount down. Counterpart to chatStore's
-  // "NONZERO persisted count still defers via pointerlessDefers".
-  it('a pointerless room with a nonzero persisted count defers at pointerlessDefers, not at the coverage gate', async () => {
+  // "persisted count above the archive count still defers via pointerlessDefers".
+  it('a pointerless room whose archive would lower its count defers at pointerlessDefers, not at the coverage gate', async () => {
     await messageCache.saveMessages('room', [
       archiveMsg('anchor', 400, { stanzaId: 'anchor-stanza' }),
       archiveMsg('m1', 1000),
@@ -428,10 +428,6 @@ describe('roomStore.recomputeUnreadForRoom — archive-derived unread (PR B, Tas
     await roomStore.getState().recomputeUnreadForRoom(ROOM)
 
     expect(roomStore.getState().roomMeta.get(ROOM)?.unreadCount).toBe(6)
-    // Assert the mechanism, not just the outcome: the guard must stop the
-    // derivation before it ever reads the archive, not merely produce a count
-    // that happens to match the seed.
-    expect(vi.mocked(messageCache.countUnreadInArchive)).not.toHaveBeenCalled()
     // #1174 + #1214: proves the `pointerless-defer` reason is still emitted,
     // and still reachable, now that the duplicate guard is gone. (It does NOT
     // pin the number of call sites: a guard that returns emits once whether

@@ -8,6 +8,7 @@ import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { xml, type Client, type Element } from '@xmpp/client'
 import { MAM } from './modules/MAM'
+import { Chat } from './modules/Chat'
 import type { ModuleDependencies } from './modules/BaseModule'
 import { createPresenceReader } from './presenceReader'
 import { createDefaultStoreBindings } from './defaultStoreBindings'
@@ -88,6 +89,8 @@ function expectQueriesFinished() {
 describe('unread recount after reconnect MAM', () => {
   let host: ReturnType<typeof createMockClient>
   let mam: MAM
+  let chat: Chat
+  let roomArchive: typeof ROOM_ROWS
   let cleanups: Array<() => void>
   let queries: Array<{ kind: string; after?: string; before?: string }>
   let verdicts: Array<{ kind: string; verdict: UnreadRecountVerdict }>
@@ -113,6 +116,7 @@ describe('unread recount after reconnect MAM', () => {
     cleanups = []
     pageSize = 100
     beforeReply = undefined
+    roomArchive = [...ROOM_ROWS]
     resetDiagnosticsForTesting()
     cleanups.push(subscribeDiagnostics(event => {
       if (event.kind === 'unread-recount') verdicts.push({ kind: event.entityKind, verdict: event.verdict })
@@ -141,7 +145,7 @@ describe('unread recount after reconnect MAM', () => {
         const before = set.getChild('before') ? set.getChildText('before') ?? '' : undefined
         queries.push({ kind, after, before })
         await beforeReply?.()
-        const all = kind === 'room' ? ROOM_ROWS : CHAT_ROWS
+        const all = kind === 'room' ? roomArchive : CHAT_ROWS
         const remaining = after
           ? all.slice(all.findIndex(row => row.stanzaId === after) + 1)
           : before ? all.slice(0, all.findIndex(row => row.stanzaId === before)) : all
@@ -160,6 +164,7 @@ describe('unread recount after reconnect MAM', () => {
       },
     }
     mam = new MAM(deps)
+    chat = new Chat(deps, mam)
     host.internal.mam.catchUpAllConversations.mockImplementation(mam.catchUpAllConversations.bind(mam))
     host.internal.mam.catchUpRoomHistory.mockImplementation(mam.catchUpRoomHistory.bind(mam))
     roomStore.getState().addRoom({
@@ -450,6 +455,70 @@ describe('unread recount after reconnect MAM', () => {
     await reconnect()
     await vi.waitFor(() => expect(counts()).toEqual({ room: 2, chat: 2 }))
     expect(settled).toEqual([])
+  })
+
+  // A room the user never opened has no read position. Each brief drop that ends
+  // in a fresh session adds one message to its archive, and the badge must keep
+  // rising with them, as it does when the connection never drops.
+  it('raises a room without a read position at every fresh-session catch-up', async () => {
+    roomStore.setState(state => ({
+      roomMeta: new Map(state.roomMeta).set(ROOM, { ...state.roomMeta.get(ROOM)!, readPointer: undefined, historyFloor: new Date(BASE + 500) }),
+    }))
+    await reconnect()
+    await vi.waitFor(() => expect(counts().room).toBe(2))
+    for (const [id, offset, unread] of [['r3', 3000, 3], ['r4', 4000, 4], ['r5', 5000, 5]] as const) {
+      connectionStore.getState().setStatus('disconnected')
+      roomStore.getState().resetRoomMAMStates()
+      chatStore.getState().resetMAMStates()
+      roomArchive.push(roomRow(id, offset))
+      await reconnect()
+      await vi.waitFor(() => expect(counts().room).toBe(unread))
+    }
+  })
+
+  // A live room message as the server sends it, with the delay a resumed stream's
+  // resend or the room's join-time history adds. ejabberd stamps a resend with
+  // its own domain and the text Resent; Prosody stamps it with the account's bare
+  // address; a room stamps its history with the room's address (XEP-0045 §7.2.13).
+  function delayedRoomStanza(row: RoomMessage & { stanzaId: string }, delayFrom: string, text?: string): Element {
+    return xml('message', { from: row.from, to: `${OWN}/lab`, type: 'groupchat', id: row.id },
+      xml('body', {}, row.body),
+      xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: ROOM, id: row.stanzaId }),
+      xml('delay', { xmlns: 'urn:xmpp:delay', from: delayFrom, stamp: row.timestamp.toISOString() }, ...(text ? [text] : [])))
+  }
+
+  it.each([
+    ['ejabberd', 'example.test', 'Resent'],
+    ['Prosody', OWN, undefined],
+  ])('counts room messages %s resends after a resumed stream', async (_server, delayFrom, text) => {
+    roomStore.getState().updateRoom(ROOM, { joined: true })
+    for (const row of ROOM_ROWS.slice(1)) chat.handle(delayedRoomStanza(row, delayFrom, text))
+    await settle()
+    await vi.waitFor(() => expect(counts().room).toBe(2))
+  })
+
+  // The stream can drop after a message reached the client but before the client
+  // acknowledged it, so the server resends a message the client already holds.
+  it('counts a resent room message once when its live copy already arrived', async () => {
+    roomStore.getState().updateRoom(ROOM, { joined: true })
+    const row = ROOM_ROWS[1]
+    chat.handle(xml('message', { from: row.from, to: `${OWN}/lab`, type: 'groupchat', id: row.id },
+      xml('body', {}, row.body),
+      xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: ROOM, id: row.stanzaId })))
+    await settle()
+    await vi.waitFor(() => expect(counts().room).toBe(1))
+    chat.handle(delayedRoomStanza(row, 'example.test', 'Resent'))
+    await settle()
+    expect(counts().room).toBe(1)
+    expect((await cache.getMessages('room', ROOM)).map(message => message.id)).toEqual(['r0', 'r1'])
+  })
+
+  it('keeps join-time room history read', async () => {
+    roomStore.getState().updateRoom(ROOM, { joined: true })
+    for (const row of ROOM_ROWS.slice(1)) chat.handle(delayedRoomStanza(row, ROOM))
+    await settle()
+    expect((await cache.getMessages('room', ROOM)).map(message => message.id)).toEqual(['r0', 'r1', 'r2'])
+    expect(counts().room).toBe(0)
   })
 
   it('counts from a read pointer advanced while the archive write was pending', async () => {

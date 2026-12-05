@@ -76,7 +76,7 @@ import type {
   PollClosedData,
 } from '../types'
 import { getCorrectionStanzaIds, withCorrectionStanzaId, type StoredMessage, type StoredRoomMessage } from '../types/message-internal'
-import { parseMessageContent, parseForwardedCopy, forwardedCopyElement, parseMessageReferences, parseOgpFastening, applyRetraction, applyCorrection, createOriginIdElement, parseStanzaId, hasRenderableContent, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, correctionMarks } from './messagingUtils'
+import { isDelayStampedByOwnServer, parseMessageContent, parseForwardedCopy, forwardedCopyElement, parseMessageReferences, parseOgpFastening, applyRetraction, applyCorrection, createOriginIdElement, parseStanzaId, hasRenderableContent, parseReactionsSignal, parseRetractionSignal, parseCorrectionSignal, correctionMarks } from './messagingUtils'
 import { checkForMention } from '../mentionDetection'
 import { parsePollElement, parsePollClosedElement } from '../poll'
 import { logWarn } from '../logger'
@@ -2631,6 +2631,13 @@ export class Chat extends BaseModule {
       if (mentions.length > 0) message.mentions = mentions.filter((ref): ref is MentionReference => ref.type === 'mention')
     }
 
+    // A delay stamped only by the account's own server is a resumed stream's
+    // resend of a live message this client never acknowledged. The user has not
+    // seen it, so it counts unread like the live message it was. It still is
+    // not an arrival: it is not notified, and keeps its delay for deduplication.
+    const missedLive = !!message.isDelayed && !message.isOutgoing
+      && isDelayStampedByOwnServer(stanza, this.deps.getCurrentJid())
+
     // SDK event only - binding calls store.addMessage
     this.deps.emitSDK('room:message', {
       roomJid,
@@ -2643,6 +2650,7 @@ export class Chat extends BaseModule {
       isLiveArrival: !message.isDelayed,
       incrementUnread: !message.isOutgoing,
       incrementMentions: message.isMention,
+      ...(missedLive && { treatDelayedAsNew: true }),
     })
     this.trackRoomRetrievalIntegration(message)
     return message
