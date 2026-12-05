@@ -1,5 +1,5 @@
 import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
-import { whenMinimumSaved } from '@/utils/connectionMinimum'
+import { holdForMinimumSaves } from '@/utils/connectionMinimum'
 import { useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
@@ -308,8 +308,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       const serverOptions = getConnectionServerOptions(loginJid, server)
       const actualServer = serverOptions.server
       try {
-        // A floor change from this screen may still be retiring older credentials.
-        await whenMinimumSaved(loginJid)
+        const minimumSaved = holdForMinimumSaves(loginJid)
         // Check if another tab already holds this JID
         if (claimConnection && !(await claimConnection(loginJid))) return
         // Start the Argon2id unlock (~500 ms) now so it overlaps with
@@ -322,6 +321,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // accepts the sign-in: a password changed later then replaces it.
         const stopSaving = onSignInAccepted(client, loginJid, () => saveSession(loginJid, password, actualServer))
         try {
+          await minimumSaved()
           await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: true })
         } catch (error) {
           stopSaving()
@@ -350,7 +350,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const loginJid = jid.trim()
-    await whenMinimumSaved(loginJid)
+    const minimumSaved = holdForMinimumSaves(loginJid)
 
     const serverOptions = getConnectionServerOptions(loginJid, server)
     const actualServer = serverOptions.server
@@ -417,6 +417,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // Re-enable fallback without letting the form start a parallel keychain attempt.
         hasAutoConnected.current = true
         clearStartupReconnectCancellation()
+        await minimumSaved()
         await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: rememberMe })
       } catch (error) {
         stopSaving()

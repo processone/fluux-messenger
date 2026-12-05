@@ -120,17 +120,34 @@ its authority is the shared snapshot, and each credential write runs inside the 
 lock that the app takes to revoke or publish it. A floor change from sign-in or
 Account settings revokes that snapshot first, then moves the native generation, then
 saves the floor, and finally republishes material prepared under the new generation.
-A revocation that fails refuses the change rather than saving a floor the helpers may
-not have seen; a refresh in flight when the floor changes is dropped, and its late
-publication is checked again inside the queue. Every report to the native side, the
-retirement and the helper commands use one canonical spelling of the account, the same
-as the saved floor, and a report that races a floor change is refused until the change
-is saved or refused. Sign-in, manual or remembered, waits for a floor change from the
-same screen to finish; Save and reconnect only reconnects the account that asked.
+A revocation or native retirement that fails refuses the change rather than saving a
+floor the helpers may not have seen; a refresh in flight when the floor changes is
+dropped, and its late publication is checked again inside the queue.
 
-A numbered attempt waits for the native build's capability answer however long it takes,
-distinct from an answer that lists no level; the sign-in controls stay usable during the
-wait, and an attempt whose saved floor changed meanwhile does not continue.
+The floor is saved, retired and looked up under one canonical spelling of the account,
+and a report that races a floor change is refused until the change is saved or refused.
+That policy key is separate from storage identity: notification keys, the extension's
+token and the snapshot stay under the account's own spelling, so another spelling of an
+address keeps its previews. Helper commands receive both. A floor this device cannot
+offer is reported before any DNS lookup.
+
+While a floor is being saved the app gives no floor to authenticate with, so every
+sign-in, restore and reconnect that reads it then is refused. A sign-in from the form
+also waits for the save immediately before connecting, and is abandoned if a save failed
+since it was submitted; connecting again is then an explicit choice under the saved
+floor. Save and reconnect applies to whoever is signed in when the save finishes, and
+reconnects only the account that asked.
+
+Logout deletes the local FAST token first. Its server invalidation is a separate
+session on the earlier endpoint, outside the native gate, so it authenticates only for
+an account with no minimum, and rechecks that immediately before sending the token.
+
+A numbered attempt waits for the native build's capability answer, distinct from an
+answer that lists no level. The wait ends without an answer when the floor is being
+changed, and the attempt then fails as outdated; disconnect and Cancel reconnection
+retire it, so a late answer writes nothing. The sign-in controls and Account settings
+stay changeable meanwhile, so No minimum can be chosen and signed in with even if the
+answer never comes.
 
 Helper endpoints under a numbered floor verify the account's own XMPP identity, not a
 routing override, with the roots the helper already bundles; the foreground Apple

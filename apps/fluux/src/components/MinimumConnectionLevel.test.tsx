@@ -6,7 +6,7 @@ import en from '@/i18n/locales/en.json'
 import { readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement } from '@/utils/connectionMinimum'
 import { AccountMinimumConnectionLevel, LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
 import { LoginErrorPanel } from './LoginErrorPanel'
-import { classifyConnectionError } from '@fluux/sdk'
+import { classifyConnectionError, connectionStore } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
 import { availableMinimumLevels, loadNativeMinimumLevels } from '@/utils/nativeMinimumLevels'
 
@@ -26,7 +26,7 @@ let restorePlatform: (() => void) | undefined
 beforeEach(async () => {
   native.levels = [1, 2, 3]
   await loadNativeMinimumLevels()
-  restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'linux' }); localStorage.clear(); session.reconnect.mockReset(); session.jid = 'alex@xmpp.fixture.test/native-check'; session.isConnected = true; session.isConnecting = false })
+  restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'linux' }); localStorage.clear(); session.reconnect.mockReset(); session.jid = 'alex@xmpp.fixture.test/native-check'; session.isConnected = true; session.isConnecting = false; connectionStore.getState().setJid(session.jid) })
 
 afterEach(() => restorePlatform?.())
 
@@ -92,6 +92,21 @@ describe('minimum connection level controls', () => {
     expect(readConnectionMinimum(session.jid)).toBe(3)
   })
 
+  // A remembered startup hides the sign-in screen, so Account is where a person recovers while an
+  // attempt waits for a native answer that may never come.
+  it('keeps Account changeable while a connecting attempt waits for the native answer', async () => {
+    vi.resetModules()
+    const fresh = await import('./MinimumConnectionLevel')
+    const floor = await import('@/utils/connectionMinimum')
+    floor.saveConnectionMinimum(session.jid, 1)
+    session.isConnected = false
+    session.isConnecting = true
+    render(view(<fresh.AccountMinimumConnectionLevel />))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '0' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(floor.readConnectionMinimum(session.jid)).toBe(0))
+  })
+
   it('explains policy refusal separately and retains the native failure reason', () => {
     const reason = 'Minimum connection level is unsupported by this TLS provider'
     render(view(<LoginErrorPanel kind={classifyConnectionError(reason)} rawError={reason} />))
@@ -102,21 +117,28 @@ describe('minimum connection level controls', () => {
     expect(screen.getByText(reason)).toBeVisible()
   })
 
-  // Save and reconnect applies to the account that asked: a save that finishes after another
-  // account signed in must not reconnect that replacement.
-  it('does not reconnect a different account when a delayed save completes', async () => {
+  // Save and reconnect applies to the account that asked, judged by who is signed in when the save
+  // finishes, even after the settings that asked have been closed.
+  it.each([
+    ['another account has signed in', 'other@xmpp.fixture.test/native-check', 0],
+    ['the same account is spelled differently', 'Alex@XMPP.fixture.test./phone', 1],
+  ])('judges a delayed save after Account closed when %s', async (_case, current, reconnects) => {
     let release!: () => void
     const retired = new Promise<void>(resolve => { release = resolve })
-    setMinimumRetirement({ begin: () => retired, end: () => {} })
+    let ended!: () => void
+    const done = new Promise<void>(resolve => { ended = resolve })
+    setMinimumRetirement({ begin: () => retired, end: () => ended() })
     try {
-      const { rerender } = render(view(<AccountMinimumConnectionLevel />))
+      const { unmount } = render(view(<AccountMinimumConnectionLevel />))
       fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
       fireEvent.click(screen.getByRole('button', { name: 'Save and reconnect' }))
-      session.jid = 'other@xmpp.fixture.test/native-check'
-      rerender(view(<AccountMinimumConnectionLevel />))
+      unmount()
+      connectionStore.getState().setJid(current)
       release()
-      await waitFor(() => expect(readConnectionMinimum('alex@xmpp.fixture.test/native-check')).toBe(2))
-      expect(session.reconnect).not.toHaveBeenCalled()
+      await done
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(readConnectionMinimum('alex@xmpp.fixture.test')).toBe(2)
+      expect(session.reconnect).toHaveBeenCalledTimes(reconnects)
     } finally { release(); setMinimumRetirement(undefined) }
   })
 

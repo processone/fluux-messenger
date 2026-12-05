@@ -38,6 +38,8 @@ export interface InvalidateFastTokenOptions {
    * default FAST storage when omitted.
    */
   token?: FastToken | null
+  /** Asked immediately before the token is sent; false abandons the session without sending it. */
+  mayAuthenticate?: () => boolean
 }
 
 export interface InvalidateFastTokenResult {
@@ -147,6 +149,9 @@ export async function invalidateFastTokenOnServer(
           // needs to parse — it won't actually be used because fast.auth
           // will succeed (or fail and surface as an error).
           const mechanism = mechanisms[0] ?? token.mechanism
+          if (options.mayAuthenticate && !options.mayAuthenticate()) {
+            throw new Error('Authentication no longer permitted')
+          }
           await authenticate(
             { username, token },
             mechanism,

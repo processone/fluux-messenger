@@ -26,7 +26,10 @@ pub mod identity;
 mod xml;
 mod xmpp;
 pub use event::{ArchiveEvent, EventKind};
-pub use xmpp::{is_untrusted, FastToken, PolicyRefused, PolicyRetired, PolicyUnsupported, Refused};
+pub use xmpp::{
+    is_untrusted, supports_minimum, FastToken, PolicyRefused, PolicyRetired, PolicyUnsupported,
+    Refused,
+};
 const LIMIT: usize = 64 * 1024;
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Endpoint {

@@ -17,6 +17,7 @@ const lab = vi.hoisted(() => ({
   token: null as Record<string, unknown> | null, provisionError: null as string | null,
   provisioned: [] as Record<string, unknown>[], invalidated: [] as Record<string, unknown>[],
   policy: [] as { accountJid: string; minimumLevel: number | null }[],
+  materials: [] as Record<string, unknown>[],
   // Acknowledgements a test holds, to observe what the app does while an earlier step is unfinished.
   hold: {} as Record<string, Promise<void> | undefined>,
   published: [] as Record<string, unknown>[],
@@ -28,7 +29,7 @@ vi.mock('@/utils/sessionStorage', () => ({ getSession: () => ({ jid: 'bob@nse.in
 vi.mock('@/utils/keychain', () => ({ getCredentials: async () => null }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: Record<string, unknown>) => {
   if (command === 'ios_notification_preview_policy') { lab.policy.push(args as never); lab.order.push('policy'); await lab.hold.policy; return }
-  if (command === 'ios_notification_preview_material') { lab.order.push('material'); lab.reads++; await lab.hold.material; if (lab.materialError) throw lab.materialError; return { secret_b64: 'synthetic-only', endpoints: [], minimum: lab.policy.at(-1)?.minimumLevel } }
+  if (command === 'ios_notification_preview_material') { lab.order.push('material'); lab.materials.push(args); lab.reads++; await lab.hold.material; if (lab.materialError) throw lab.materialError; return { secret_b64: 'synthetic-only', endpoints: [], minimum: lab.policy.at(-1)?.minimumLevel } }
   if (command === 'ios_notification_preview_provision') {
     lab.provisioned.push(args)
     if (lab.provisionError) throw lab.provisionError
@@ -62,7 +63,7 @@ describe('account-scoped notification provisioning triggers', () => {
       getKeyDecisions: () => ({}), subscribeTrustView: () => () => {},
     }, { onConversationSecurityChanged: (listener) => { keyListeners.add(listener); return () => { keyListeners.delete(listener) } } })
     localStorage.clear(); lab.shared = null; lab.reads = 0; lab.password = 'synthetic'; lab.materialError = null
-    lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.order = []; lab.hold = {}; lab.published = []; lab.revokeError = null
+    lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.materials = []; lab.order = []; lab.hold = {}; lab.published = []; lab.revokeError = null
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     connectionStore.getState().setJid('bob@nse.invalid/fixture')
     useEncryptionSettingsStore.setState({ openpgpEnabled: true })
@@ -213,6 +214,13 @@ describe('account-scoped notification provisioning triggers', () => {
     await vi.waitFor(() => expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 2 }))
     expect(lab.policy.every(entry => entry.accountJid === 'bob@nse.invalid')).toBe(true)
   })
+  // Notification keys and tokens are stored under the account's own spelling; only the floor is
+  // looked up under the canonical one, so another spelling keeps its previews.
+  it('asks for preview material under the account spelling and the canonical policy key', async () => {
+    connectionStore.getState().setJid('Bob@NSE.invalid/fixture')
+    stop = startIOSNotificationPreviews({ e2ee: { getPlugin: () => ({ getOwnFingerprint: () => 'synthetic-own', notificationVerifierSnapshot: () => peers }) } } as unknown as XMPPClient)
+    await vi.waitFor(() => expect(lab.materials[0]).toMatchObject({ accountJid: 'Bob@NSE.invalid', policyAccount: 'bob@nse.invalid' }))
+  })
   // Native retirement is acknowledged before the floor is persisted: a save that outran it
   // would leave the old native generation eligible beside the new saved floor.
   it('does not persist the floor while the native retirement is unacknowledged', async () => {
@@ -245,7 +253,8 @@ describe('account-scoped notification provisioning triggers', () => {
       const commit = commitConnectionMinimum('bob@nse.invalid', 2)
       purge.release()
       await purging
-      await vi.waitFor(() => expect(lab.invalidated.length + lab.policy.length).toBeGreaterThan(-1))
+      // The retirement is still held at the revoke, so this report is the detached one.
+      await vi.waitFor(() => expect(lab.policy).toContainEqual({ accountJid: 'bob@nse.invalid', minimumLevel: null }))
       revoke.release()
       await commit
       await vi.waitFor(() => expect(lab.policy.at(-1)?.minimumLevel).toBe(2))
@@ -261,6 +270,18 @@ describe('account-scoped notification provisioning triggers', () => {
     expect(readConnectionMinimum('bob@nse.invalid')).toBe(0)
     // Nothing was reported as retired that is not.
     expect(lab.policy).toEqual([])
+  })
+  // A native retirement that fails leaves the earlier generation live, so the change is refused.
+  it('refuses the change when the native retirement is rejected', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    const native = Promise.reject(new Error('policy-unavailable'))
+    native.catch(() => {})
+    lab.hold.policy = native
+    try {
+      await expect(commitConnectionMinimum('bob@nse.invalid', 2)).rejects.toThrow('policy-unavailable')
+      expect(readConnectionMinimum('bob@nse.invalid')).toBe(0)
+    } finally { lab.hold.policy = undefined }
   })
   // A refresh whose material was prepared under the old floor must not be published after the change.
   it('rejects a publication prepared before the floor change', async () => {
@@ -327,7 +348,7 @@ describe('account-scoped notification provisioning triggers', () => {
   it('activation issues the extension token once and the snapshot then needs no password', async () => {
     stop = startIOSNotificationPreviews(client)
     await setIOSNotificationPreviews(true)
-    expect(lab.provisioned).toEqual([{ accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', password: 'synthetic', userAgentId: 'synthetic-agent' }])
+    expect(lab.provisioned).toEqual([{ accountJid: 'bob@nse.invalid', policyAccount: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', password: 'synthetic', userAgentId: 'synthetic-agent' }])
     expect(lab.token).toMatchObject({ account: 'bob@nse.invalid', userAgentId: 'synthetic-agent', token: 'synthetic-token' })
     lab.password = ''
     keysChanged('alice@nse.invalid')
@@ -340,7 +361,7 @@ describe('account-scoped notification provisioning triggers', () => {
     await setIOSNotificationPreviews(true)
     await setIOSNotificationPreviews(false)
     await vi.waitFor(() => expect(lab.invalidated).toEqual([{
-      accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', userAgentId: 'synthetic-agent', token: 'synthetic-token',
+      accountJid: 'bob@nse.invalid', policyAccount: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', userAgentId: 'synthetic-agent', token: 'synthetic-token',
     }]))
   })
   it('logout has the server invalidate the released extension token', async () => {

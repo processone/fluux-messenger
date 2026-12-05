@@ -229,7 +229,18 @@ revocation failed is not saved, that the snapshot is republished only under the 
 floor, that a refusal, an untrusted certificate, an unsupported floor and an
 unreachable server are each shown apart, and that the generic notification remains.
 Also start the desktop app on Windows and on Apple Silicon macOS with a numbered saved
-floor, once before and once after the native build reports its levels. Simulator, Swift-harness and extension unit results (the
+floor, once before and once after the native build reports its levels.
+
+Each of these has an adverse and a compliant control. With the native reply withheld,
+choose No minimum from the sign-in screen and from Account during a remembered startup,
+and observe a successful sign-in; cancel a waiting reconnect, sign in as a replacement,
+then deliver the late reply and observe that it changes nothing. Make a floor raise fail
+while a sign-in is being prepared, and observe that no credential is sent until the
+person connects again. Log out while a raise is being saved and observe the local token
+deleted and no invalidation session. On the iPhone, preview a message with an already
+unlocked key for an account signed in under another spelling of its address. Under No
+minimum, a trusted intentional routing override stays valid, while a numbered floor
+requires the account's own service identity. Simulator, Swift-harness and extension unit results (the
 mac-mini iOS-target checks of the exact head) are recorded apart from real-device
 results and prove none of the device scenarios above.
 

@@ -60,18 +60,45 @@ let retirement: Retirement | undefined
 export function setMinimumRetirement(hook: Retirement | undefined): void { retirement = hook }
 
 const pendingSaves = new Map<string, Promise<void>>()
-/** Resolves once no floor change for the account is in flight, whatever its outcome. */
-export async function whenMinimumSaved(jid: string): Promise<void> {
+const failedSaves = new Map<string, number>()
+const saveStarted = 'fluux:tls-minimum-saving'
+
+/** Runs `onStart` when a floor change begins, before its outcome is known. */
+export function subscribeMinimumSaveStart(onStart: () => void): () => void {
+  window.addEventListener(saveStarted, onStart)
+  return () => window.removeEventListener(saveStarted, onStart)
+}
+
+/**
+ * Taken when a sign-in starts. The returned function, awaited immediately before connecting,
+ * waits out every floor change for the account and rejects if one failed since the sign-in
+ * began, so a refused raise never lets the credentials go out under the lower floor.
+ */
+export function holdForMinimumSaves(jid: string): () => Promise<void> {
   let account: string
-  try { account = canonicalAccount(jid) } catch { return }
-  while (pendingSaves.has(account)) await pendingSaves.get(account)!.catch(() => {})
+  try { account = canonicalAccount(jid) } catch { return async () => {} }
+  const failuresBefore = failedSaves.get(account) ?? 0
+  return async () => {
+    while (pendingSaves.has(account)) await pendingSaves.get(account)
+    if ((failedSaves.get(account) ?? 0) !== failuresBefore) {
+      throw new Error('Minimum connection level was not saved; choose it again before connecting')
+    }
+  }
+}
+
+/** The floor an authentication may use now: while one is being saved there is none. */
+export function connectionMinimumForSignIn(jid: string): number {
+  if (pendingSaves.has(canonicalAccount(jid))) {
+    throw new Error('Minimum connection level is being saved; connect again once it is')
+  }
+  return readConnectionMinimum(jid)
 }
 
 /**
  * Applies a floor chosen in the interface. Whatever the platform holds under the old floor is
  * retired first, and a retirement that cannot be confirmed refuses the change, so the new floor
- * never takes effect while an older authority can still act. Sign-in waits on `whenMinimumSaved`
- * so it cannot open a socket under the old floor while this runs.
+ * never takes effect while an older authority can still act. Meanwhile `connectionMinimumForSignIn`
+ * refuses every authentication and `holdForMinimumSaves` holds the sign-in form.
  */
 export function commitConnectionMinimum(jid: string, value: number): Promise<void> {
   let account: string
@@ -80,15 +107,24 @@ export function commitConnectionMinimum(jid: string, value: number): Promise<voi
     return Promise.reject(new Error('Minimum connection level is invalid or unsupported'))
   }
   const previous = pendingSaves.get(account)
-  const run = (async () => {
-    await previous?.catch(() => {})
+  let tracked: Promise<void> | undefined = undefined
+  const run: Promise<void> = (async () => {
+    await previous
     try {
       await retirement?.begin(account)
       saveConnectionMinimum(jid, value)
-    } finally { retirement?.end(account) }
+    } catch (error) {
+      failedSaves.set(account, (failedSaves.get(account) ?? 0) + 1)
+      throw error
+    } finally {
+      // Cleared before the caller hears the outcome, so its reconnect can authenticate at once.
+      if (pendingSaves.get(account) === tracked) pendingSaves.delete(account)
+      retirement?.end(account)
+    }
   })()
-  const tracked = run.catch(() => {}).finally(() => { if (pendingSaves.get(account) === tracked) pendingSaves.delete(account) })
+  tracked = run.catch(() => {})
   pendingSaves.set(account, tracked)
+  window.dispatchEvent(new Event(saveStarted))
   return run
 }
 

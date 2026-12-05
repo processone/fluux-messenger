@@ -1,8 +1,8 @@
-import { useId, useRef, useState, useSyncExternalStore } from 'react'
+import { useId, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { getBareJid, useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
-import { useAvailableMinimumLevels } from '@/utils/nativeMinimumLevels'
-import { commitConnectionMinimum, connectionMinimumForDisplay, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
+import { connectionStore, useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
+import { useAvailableMinimumLevels, useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
+import { canonicalAccount, commitConnectionMinimum, connectionMinimumForDisplay, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 
 function useSavedMinimum(jid: string): number {
   return useSyncExternalStore(subscribeConnectionMinimum, () => connectionMinimumForDisplay(jid))
@@ -49,23 +49,26 @@ export function AccountMinimumConnectionLevel() {
   const { client } = useXMPPContext()
   const [draft, setDraft] = useState<{ jid: string; value: number } | null>(null)
   const [error, setError] = useState('')
-  const currentJid = useRef(jid)
-  currentJid.current = jid
+  // An attempt waiting for the native answer has sent nothing; the floor stays changeable.
+  const nativeLevelsPending = useNativeLevelsPending()
+  const busy = isConnecting && !nativeLevelsPending
   const saved = useSavedMinimum(jid ?? '')
   const available = useMinimumSelectorAvailable(jid ?? '')
   const value = draft?.jid === jid ? draft.value : saved
   if (!available) return null
   return <div className="px-4 py-3 space-y-3">
-    <MinimumLevelSelect value={value} disabled={!jid || isConnecting}
+    <MinimumLevelSelect value={value} disabled={!jid || busy}
       onChange={value => { if (jid) setDraft({ jid, value }) }} />
-    <button type="button" disabled={!jid || isConnecting || value < 0 || value === saved}
+    <button type="button" disabled={!jid || busy || value < 0 || value === saved}
       className="rounded-lg bg-fluux-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
       onClick={() => {
-        if (!jid || isConnecting) return
+        if (!jid || busy) return
         commitConnectionMinimum(jid, value).then(() => {
           setError('')
-          // The save may finish after another account signed in: only the account that asked reconnects.
-          if (currentJid.current && getBareJid(currentJid.current) === getBareJid(jid)) {
+          // The save may finish after these settings closed or another account signed in: the SDK's
+          // current account decides, and only the one that asked reconnects.
+          const current = connectionStore.getState().jid
+          if (current && canonicalAccount(current) === canonicalAccount(jid)) {
             setDraft(null)
             client.connection.reconnectForPolicyChange()
           }

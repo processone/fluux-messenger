@@ -206,7 +206,7 @@ async function write(snapshot: Record<string, unknown> | null, purge = false): P
   const released = session?.released
   if (released) {
     void syncPolicy(released.account).then(() => invoke('ios_notification_preview_invalidate', {
-      accountJid: canonicalAccount(released.account), server: getSession(released.account)?.server ?? '',
+      accountJid: released.account, policyAccount: canonicalAccount(released.account), server: getSession(released.account)?.server ?? '',
       userAgentId: released.userAgentId, token: released.token,
     })).catch(() => {})
   }
@@ -251,12 +251,12 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     const found = session?.jid.split('/')[0] === account && session.password ? session : await getCredentials()
     const credentials = found?.jid.split('/')[0] === account ? found : null
     const material = await invoke<Record<string, unknown>>('ios_notification_preview_material', {
-      accountJid: canonicalAccount(account), server: credentials?.server || account.split('@')[1],
+      accountJid: account, policyAccount: canonicalAccount(account), server: credentials?.server || account.split('@')[1],
     })
     const { password } = await ensureExtensionCredential(account, {
       saved: async () => credentials,
       tokenStatus: (account) => invoke('plugin:push|set_notification_preview', { operation: 'fastToken', account }),
-      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: canonicalAccount(account), ...request }),
+      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, policyAccount: canonicalAccount(account), ...request }),
       storeToken: (fastToken) => invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken }),
     })
     return { ...material, password, words: i18n.getResourceBundle(i18n.resolvedLanguage || 'en', 'translation')?.notificationPreview }

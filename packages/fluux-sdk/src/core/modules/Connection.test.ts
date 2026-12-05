@@ -669,6 +669,38 @@ describe('XMPPClient Connection', () => {
       expect(mockDeleteFastToken).not.toHaveBeenCalled()
     })
 
+    // The approved plan sends no credential below the account's floor. The invalidation session is
+    // a separate socket outside the native gate, so a raised or mid-save floor skips it and keeps
+    // the local deletion.
+    it.each([
+      ['has been raised', () => 3],
+      ['is being saved', (): number => { throw new Error('being saved') }],
+    ])('deletes the token locally without authenticating when the floor %s', async (_case, raised) => {
+      let floor: () => number = () => 0
+      xmppClient.destroy()
+      xmppClient = new XMPPClient({ debug: false, getMinimumConnectionLevel: () => floor() })
+      bindStoresForTesting(xmppClient, mockStores)
+      const connectPromise = xmppClient.connect({
+        jid: 'user@example.com',
+        password: 'secret',
+        server: 'example.com',
+        skipDiscovery: true,
+      })
+      await Promise.resolve()
+      mockXmppClientInstance._emit('online')
+      await connectPromise
+      mockInvalidateFastTokenOnServer.mockClear()
+      mockDeleteFastToken.mockClear()
+      mockFetchFastToken.mockReturnValue({ mechanism: 'HT-SHA-256-NONE', token: 'tok', expiry: new Date(Date.now() + 86_400_000).toISOString() })
+      floor = raised
+
+      await xmppClient.disconnect({ invalidateFastToken: true })
+
+      expect(mockInvalidateFastTokenOnServer).not.toHaveBeenCalled()
+      expect(mockDeleteFastToken).toHaveBeenCalledWith('user@example.com')
+      mockFetchFastToken.mockReturnValue(null)
+    })
+
     it('requests server-side FAST token invalidation when invalidateFastToken:true', async () => {
       const stableUserAgentId = '11111111-2222-4333-8444-555555555555'
       xmppClient.destroy()

@@ -150,6 +150,8 @@ const POLICY_REFUSED: &str = "minimum-level";
 #[tauri::command]
 pub async fn ios_notification_preview_material(
     account_jid: String,
+    // The canonical key the floor is saved under; the key cache keeps the account's own spelling.
+    policy_account: String,
     server: String,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<Material, String> {
@@ -159,10 +161,10 @@ pub async fn ios_notification_preview_material(
         .notification_subkeys(&account_jid)
         .map_err(|_| KEY_UNAVAILABLE.to_string())?;
     // Fails closed unless the app has reported the saved floor, so no snapshot assumes none.
-    let policy = policy_of(&account_jid)?;
+    let policy = policy_of(&policy_account)?;
     let endpoints = resolve_endpoints(&domain, &server, policy.level).await?;
     // A floor change during resolution makes this material stale before it exists.
-    if !still_current(&account_jid, policy) {
+    if !still_current(&policy_account, policy) {
         return Err(POLICY_CHANGED.to_string());
     }
     Ok(Material {
@@ -178,12 +180,13 @@ pub async fn ios_notification_preview_material(
 #[tauri::command]
 pub async fn ios_notification_preview_provision(
     account_jid: String,
+    policy_account: String,
     server: String,
     password: String,
     user_agent_id: String,
 ) -> Result<fluux_nse_openpgp::FastToken, String> {
     let request = engine_request(
-        &account_jid,
+        (&account_jid, &policy_account),
         &server,
         (password, String::new()),
         &user_agent_id,
@@ -197,12 +200,13 @@ pub async fn ios_notification_preview_provision(
 #[tauri::command]
 pub async fn ios_notification_preview_invalidate(
     account_jid: String,
+    policy_account: String,
     server: String,
     user_agent_id: String,
     token: String,
 ) -> Result<(), String> {
     let request = engine_request(
-        &account_jid,
+        (&account_jid, &policy_account),
         &server,
         (String::new(), token),
         &user_agent_id,
@@ -223,12 +227,12 @@ fn account_domain(account_jid: &str) -> Result<String, String> {
 
 #[cfg(target_os = "ios")]
 async fn engine_request(
-    account_jid: &str,
+    (account_jid, policy_account): (&str, &str),
     server: &str,
     (password, fast_token): (String, String),
     user_agent_id: &str,
 ) -> Result<fluux_nse_openpgp::Request, String> {
-    let policy = policy_of(account_jid)?;
+    let policy = policy_of(policy_account)?;
     let domain = account_domain(account_jid)?;
     let endpoints = resolve_endpoints(&domain, server, policy.level).await?;
     let mut request: fluux_nse_openpgp::Request = serde_json::from_value(serde_json::json!({
@@ -243,7 +247,7 @@ async fn engine_request(
     .map_err(|_| "Invalid notification preview request".to_string())?;
     // Asked after each socket's TLS result and before every credential write, so a change
     // while features or a FAST verdict are pending still sends nothing.
-    let account = account_jid.to_owned();
+    let account = policy_account.to_owned();
     request.gate = Some(Arc::new(move |write| admit(&account, policy, write)));
     Ok(request)
 }
@@ -280,6 +284,9 @@ async fn resolve_endpoints(
     server: &str,
     minimum_level: u8,
 ) -> Result<Vec<Endpoint>, String> {
+    // Asked before any lookup, so a floor this device cannot offer is never reported as DNS.
+    fluux_nse_openpgp::supports_minimum(minimum_level)
+        .map_err(|_| POLICY_UNSUPPORTED.to_string())?;
     let resolution = async {
         let input =
             if server.is_empty() || server.starts_with("ws://") || server.starts_with("wss://") {
@@ -421,30 +428,33 @@ mod tests {
     // wait for a write already admitted, and a write after it must be refused.
     #[test]
     fn a_floor_change_waits_for_an_admitted_write_and_refuses_later_ones() {
-        let account = "admission@account.example";
-        let old = set_policy(account, 1).unwrap();
-        let (retiring, retiring_rx) = std::sync::mpsc::channel();
-        let mut retire = None;
-        let admitted = admit(account, old, &mut || {
-            // While a write is admitted, retirement cannot take the lock.
-            assert!(admission().try_write().is_err());
-            let announce = retiring.clone();
-            retire = Some(std::thread::spawn(move || {
-                announce.send(()).unwrap();
-                set_policy(account, 2).unwrap()
-            }));
-            retiring_rx.recv().unwrap();
-            // The change has begun; it must not land while this write is still running.
-            for _ in 0..2000 {
-                std::thread::yield_now();
-            }
-            assert_eq!(policy_of(account).unwrap(), old);
-            assert!(still_current(account, old));
-        });
-        assert!(admitted);
-        let new = retire.unwrap().join().unwrap();
-        assert_ne!(new, old);
-        assert!(!admit(account, old, &mut || panic!("stale write")));
-        assert!(admit(account, new, &mut || {}));
+        let retirements: [(&str, fn(&'static str)); 2] = [
+            ("raised@account.example", |account| {
+                set_policy(account, 2).unwrap();
+            }),
+            ("dropped@account.example", |account| {
+                drop_policy(account).unwrap();
+            }),
+        ];
+        for (account, retire) in retirements {
+            let old = set_policy(account, 1).unwrap();
+            let mut retiring = None;
+            let admitted = admit(account, old, &mut || {
+                // While a write is admitted, retirement cannot take the lock.
+                assert!(admission().try_write().is_err());
+                let thread = std::thread::spawn(move || retire(account));
+                // A queued writer turns new readers away, so this observes the retirement
+                // waiting on the lock; one that never takes it finishes instead.
+                while admission().try_read().is_ok() {
+                    assert!(!thread.is_finished(), "retirement did not wait");
+                    std::thread::yield_now();
+                }
+                assert!(still_current(account, old));
+                retiring = Some(thread);
+            });
+            assert!(admitted);
+            retiring.unwrap().join().unwrap();
+            assert!(!admit(account, old, &mut || panic!("stale write")));
+        }
     }
 }

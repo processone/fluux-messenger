@@ -1126,7 +1126,16 @@ export class Connection extends BaseModule {
     // local token was already deleted synchronously above; we pass the
     // captured copy so this session can still authenticate to invalidate it.
     let serverFastTokenInvalidated = false
-    if (bareJidForFastToken && serverForInvalidation && capturedFastToken) {
+    // The invalidation session is its own socket on the earlier endpoint, outside the native
+    // TLS gate, so only an account without a minimum level may authenticate on it.
+    const mayAuthenticate = () => {
+      try {
+        return (this.deps.getMinimumConnectionLevel?.(bareJidForFastToken!) ?? 0) === 0
+      } catch {
+        return false
+      }
+    }
+    if (bareJidForFastToken && serverForInvalidation && capturedFastToken && mayAuthenticate()) {
       logDisconnect(`attempting FAST token invalidation for ${bareJidForFastToken}`)
       try {
         const result = await invalidateFastTokenOnServer({
@@ -1134,6 +1143,7 @@ export class Connection extends BaseModule {
           server: serverForInvalidation,
           token: capturedFastToken,
           userAgentId: this.deps.userAgentId,
+          mayAuthenticate,
         })
         if (result.ok) {
           serverFastTokenInvalidated = true
@@ -1226,6 +1236,11 @@ export class Connection extends BaseModule {
    * Cancel any pending reconnection attempts.
    */
   cancelReconnect(): void {
+    // An attempt between awaits must not resume into a replacement sign-in or its proxy policy.
+    if (this.isInReconnectingState()) {
+      this.disconnectOperationSeq += 1
+      this.cleanupClient()
+    }
     // Signal machine: cancel reconnect → transitions to disconnected
     this.sendMachineEvent({ type: 'CANCEL_RECONNECT' }, 'cancelReconnect:user')
   }
@@ -3060,7 +3075,7 @@ export class Connection extends BaseModule {
     const requestEpoch = this.disconnectOperationSeq
     const cancelledByDisconnect = (step: string): boolean => {
       if (this.disconnectOperationSeq === requestEpoch) return false
-      logInfo(`attemptReconnect: cancelled by disconnect() during ${step}`)
+      logInfo(`attemptReconnect: cancelled during ${step}`)
       return true
     }
 

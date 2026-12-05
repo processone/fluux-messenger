@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { subscribeConnectionMinimum, subscribeMinimumSaveStart } from './connectionMinimum'
 
 const changed = 'fluux:tls-levels-changed'
 // null until the native build answers. Pending is not "supported": nothing is listed
@@ -50,15 +51,23 @@ export function waitForNativeLevels(answer: Promise<void>, waitMs = NATIVE_LEVEL
 }
 
 /**
- * Settles when the native build has answered, however late. A numbered attempt waits for the
- * answer instead of guessing: no answer is not "unsupported", so a slow reply neither refuses the
- * saved floor nor spends a one-shot sign-in, and a disconnect still ends the wait.
+ * Settles when the native build has answered, however late, or when a floor is being changed.
+ * No answer is not "unsupported", so a slow reply neither refuses the saved floor nor spends a
+ * one-shot sign-in; a floor change ends the wait, and the attempt then finds itself outdated.
+ * A disconnect or cancellation retires the waiting attempt in the SDK.
  */
 export function whenNativeLevelsKnown(): Promise<void> {
   if (reported !== null) return Promise.resolve()
   return new Promise(resolve => {
-    const done = () => { window.removeEventListener(changed, done); resolve() }
+    const done = () => {
+      window.removeEventListener(changed, done)
+      stopSaving()
+      stopSaved()
+      resolve()
+    }
     window.addEventListener(changed, done)
+    const stopSaving = subscribeMinimumSaveStart(done)
+    const stopSaved = subscribeConnectionMinimum(done)
   })
 }
 

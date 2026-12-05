@@ -240,25 +240,16 @@ fn admitted(r: &Request, write: impl FnOnce() -> Result<()>) -> Result<()> {
 fn minimum(r: &Request) -> Result<Minimum> {
     Minimum::from_level(r.minimum).context("minimum connection level is not supported")
 }
-fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    #[cfg(feature = "synthetic-lab")]
-    roots.add(rustls::pki_types::CertificateDer::from(
-        B64.decode(&r.root_b64)?,
-    ))?;
-    #[cfg(not(feature = "synthetic-lab"))]
-    let _ = r;
-    // Unit tests trust their own synthetic CA so a loopback server can complete a real handshake.
-    #[cfg(test)]
-    roots
-        .add(
-            <rustls::pki_types::CertificateDer as rustls::pki_types::pem::PemObject>::from_pem_slice(
-                include_bytes!("../tests/fixtures/ca.pem"),
-            )
-            .unwrap(),
-        )
-        .unwrap();
+/// Whether this device's crypto provider can offer the floor at all, asked before any network
+/// work. An unknown level is refused like one that cannot be offered.
+pub fn supports_minimum(level: u8) -> Result<()> {
+    offer(Minimum::from_level(level).ok_or(PolicyUnsupported)?).map(drop)
+}
+type Offer = (
+    rustls::crypto::CryptoProvider,
+    Vec<&'static rustls::SupportedProtocolVersion>,
+);
+fn offer(floor: Minimum) -> Result<Offer> {
     // rustls deprecates ring's provider because ring has no post-quantum key
     // exchange; this extension builds with ring only.
     #[allow(deprecated)]
@@ -289,6 +280,28 @@ fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
             return Err(PolicyUnsupported.into());
         }
     }
+    Ok((provider, versions))
+}
+fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    #[cfg(feature = "synthetic-lab")]
+    roots.add(rustls::pki_types::CertificateDer::from(
+        B64.decode(&r.root_b64)?,
+    ))?;
+    #[cfg(not(feature = "synthetic-lab"))]
+    let _ = r;
+    // Unit tests trust their own synthetic CA so a loopback server can complete a real handshake.
+    #[cfg(test)]
+    roots
+        .add(
+            <rustls::pki_types::CertificateDer as rustls::pki_types::pem::PemObject>::from_pem_slice(
+                include_bytes!("../tests/fixtures/ca.pem"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let (provider, versions) = offer(floor)?;
     let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&versions)?
         .with_root_certificates(roots)
@@ -531,8 +544,9 @@ fn on_endpoint<T>(
     )?;
     let mut tls = rustls::StreamOwned::new(connection, socket);
     enforce(&mut tls, floor)?;
-    // The account's policy can change while this socket was being set up: no secured stream
-    // header may follow once it has. This only checks; each credential is admitted by its own write.
+    // The account's policy can change while this socket was being set up, so an attempt already
+    // retired stops here. The check is not atomic with the header write below, which carries no
+    // credential; each credential write is admitted and written under the gate.
     ensure!(!cancelled.load(Ordering::Relaxed), PolicyRetired);
     admitted(r, || Ok(()))?;
     x.transport = Transport::Tls(Box::new(tls));
@@ -952,6 +966,10 @@ mod tests {
             .unwrap_err()
             .is::<PolicyUnsupported>());
         assert!(config(&with_minimum(0), floor(0)).is_ok());
+        // The same answer, asked before any lookup.
+        assert!(supports_minimum(3).unwrap_err().is::<PolicyUnsupported>());
+        assert!(supports_minimum(4).unwrap_err().is::<PolicyUnsupported>());
+        assert!(supports_minimum(1).is_ok() && supports_minimum(0).is_ok());
         // A valid endpoint is present, so only the floor can make this fail.
         let session = each_endpoint(
             &sentinel(9),

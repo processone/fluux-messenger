@@ -115,6 +115,30 @@ describe('approved minimum connection routing contract', () => {
     expect(adapter.startProxy).not.toHaveBeenCalled()
   })
 
+  // The approved plan ignores retired attempts. "Cancel reconnection" is its own action, not a
+  // disconnect, and a capability reply after it must leave the shared proxy policy untouched.
+  it('does not let a reconnect cancelled while waiting write the proxy policy', async () => {
+    floor = 0
+    setup()
+    const first = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await first
+    const write = vi.spyOn((client as unknown as { connection: { proxyManager: { setMinimumLevel(level: number): void } } }).connection.proxyManager, 'setMinimumLevel')
+    let answer!: () => void
+    const waiting = vi.fn(() => new Promise<void>(resolve => { answer = resolve }))
+    adapter.minimumLevelsKnown = waiting
+    floor = 3
+    socket._emit('disconnect', { clean: false })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(waiting).toHaveBeenCalled()
+    client.cancelReconnect()
+    answer()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(write).not.toHaveBeenCalled()
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
   it.each([-1, 4, NaN])('refuses invalid persisted floor %s before creating any client', async value => {
     floor = value
     setup()
