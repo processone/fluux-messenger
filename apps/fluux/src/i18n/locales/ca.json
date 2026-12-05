@@ -1068,7 +1068,11 @@
             "indexRebuilt": "{{count}} missatges indexats",
             "logs": "Registres",
             "logsDescription": "Obre la carpeta que conté els registres de diagnòstic de Fluux.",
-            "openLogs": "Obre la carpeta de registres"
+            "openLogs": "Obre la carpeta de registres",
+            "saveDiagnostics": "Desa el diagnòstic…",
+            "saveDiagnosticsDescription": "Desa un fitxer de text amb les dades del sistema i els darrers 7 dies del registre. Les adreces de xat se substitueixen i no es puja res. Hi poden quedar noms de sales i sobrenoms. Revisa'l abans de compartir-lo.",
+            "diagnosticsSaved": "Diagnòstic desat",
+            "diagnosticsSaveFailed": "No s'ha pogut desar el diagnòstic"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

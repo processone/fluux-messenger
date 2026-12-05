@@ -1068,7 +1068,11 @@
             "indexRebuilt": "{{count}} žinučių indeksuota",
             "logs": "Žurnalai",
             "logsDescription": "Atverti aplanką su Fluux diagnostikos žurnalais.",
-            "openLogs": "Atverti žurnalų aplanką"
+            "openLogs": "Atverti žurnalų aplanką",
+            "saveDiagnostics": "Įrašyti diagnostiką…",
+            "saveDiagnosticsDescription": "Įrašo vieną tekstinį failą su sistemos duomenimis ir paskutinių 7 dienų žurnalu. Pokalbių adresai pakeičiami ir niekas neįkeliama. Kambarių pavadinimai ir slapyvardžiai gali išlikti. Prieš dalindamiesi peržiūrėkite.",
+            "diagnosticsSaved": "Diagnostika įrašyta",
+            "diagnosticsSaveFailed": "Nepavyko įrašyti diagnostikos"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

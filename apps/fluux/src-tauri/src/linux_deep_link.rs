@@ -43,7 +43,7 @@ pub fn should_register_current_process(appimage: bool) -> bool {
 }
 
 #[cfg(target_os = "linux")]
-fn is_flatpak() -> bool {
+pub(crate) fn is_flatpak() -> bool {
     std::env::var_os("FLATPAK_ID").is_some() || Path::new("/.flatpak-info").is_file()
 }
 

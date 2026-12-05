@@ -1099,7 +1099,11 @@
             "indexRebuilt": "{{count}} messages indexés",
             "logs": "Journaux",
             "logsDescription": "Ouvrir le dossier contenant les journaux de diagnostic de Fluux.",
-            "openLogs": "Ouvrir le dossier des journaux"
+            "openLogs": "Ouvrir le dossier des journaux",
+            "saveDiagnostics": "Enregistrer les diagnostics…",
+            "saveDiagnosticsDescription": "Enregistre un fichier texte avec les détails de votre système et les 7 derniers jours du journal. Les adresses de discussion sont remplacées et rien n'est envoyé. Les noms de salons et les pseudos peuvent y rester. Relisez-le avant de le partager.",
+            "diagnosticsSaved": "Diagnostics enregistrés",
+            "diagnosticsSaveFailed": "Impossible d'enregistrer les diagnostics"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

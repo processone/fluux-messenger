@@ -21,6 +21,7 @@ export const changelog: ChangelogEntry[] = [
       items: [
         'Desktop: set a minimum connection level for each account, and Fluux refuses to sign in over a weaker connection',
         'Profile settings now show the live connection security level and measured TLS details where available. Over a WebSocket, a secure connection shows an unknown level instead of a guess and a plain one shows Not encrypted; sign-in and encryption negotiation are unchanged',
+        'Desktop: Save diagnostics in Settings → Storage → Logs saves one text file with your app and system details and the last 7 days of the log, with chat addresses replaced. Nothing is uploaded',
       ],
     }, {
       type: 'changed',

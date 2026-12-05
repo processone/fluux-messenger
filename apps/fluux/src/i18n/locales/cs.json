@@ -1070,7 +1070,11 @@
             "indexRebuilt": "{{count}} zpráv indexováno",
             "logs": "Protokoly",
             "logsDescription": "Otevřít složku s diagnostickými protokoly Fluux.",
-            "openLogs": "Otevřít složku protokolů"
+            "openLogs": "Otevřít složku protokolů",
+            "saveDiagnostics": "Uložit diagnostiku…",
+            "saveDiagnosticsDescription": "Uloží jeden textový soubor s údaji o systému a protokolem za posledních 7 dní. Adresy chatu jsou nahrazeny a nic se nenahrává. Mohou v něm zůstat názvy místností a přezdívky. Před sdílením si jej zkontrolujte.",
+            "diagnosticsSaved": "Diagnostika uložena",
+            "diagnosticsSaveFailed": "Diagnostiku se nepodařilo uložit"
         },
         "encryption": {
             "openpgpName": "OpenPGP",
