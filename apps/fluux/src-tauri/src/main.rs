@@ -2157,7 +2157,7 @@ fn main() {
         eprintln!("                        Disable TLS certificate verification (INSECURE!)");
         eprintln!("  -h, --help            Show this help message");
         eprintln!();
-        eprintln!("Logs are always written to a daily-rotating file in:");
+        eprintln!("By default, daily log files are written in:");
         eprintln!("  macOS:   ~/Library/Logs/{log_identity}/{LOG_DAILY_DIR}/");
         eprintln!("  Linux:   ~/.local/share/{log_identity}/logs/{LOG_DAILY_DIR}/");
         eprintln!("  Windows: %LOCALAPPDATA%\\{log_identity}\\logs\\{LOG_DAILY_DIR}\\");
@@ -2175,7 +2175,7 @@ fn main() {
         log_destination(log_file_path.as_deref(), default_log_directory(&identifier));
 
     // Initialize tracing subscriber:
-    // - Always write to a log file in the platform log directory (for bug reports)
+    // - Write to a log file in the platform log directory (for bug reports) where one can be opened
     // - Optionally add stderr output when --verbose is passed
     {
         use tracing_subscriber::prelude::*;
@@ -4041,6 +4041,25 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    // Intent: safe retention never keeps the app from starting, also for a registered writer
+    // whose day's name is a link and whose spare name cannot be opened.
+    #[cfg(unix)]
+    #[test]
+    fn a_registered_writer_with_no_safe_name_leaves_the_caller_running_without_one() {
+        let dir = log_folder("blocked-registered");
+        let today = utc_day();
+        let old = dir.join("fluux.2026-01-01.log");
+        link_file(&old, &dir.join(daily_log_name(today)));
+        std::fs::create_dir(dir.join(spare_log_name(today))).unwrap();
+
+        assert!(open_log_writer(&dir, Retention::Register).is_none());
+
+        assert_eq!(std::fs::read_to_string(&old).unwrap(), "old");
+        // The writer did register, so both opens that failed were the registered ones.
+        assert!(dir.join(LOG_PRUNE_LOCK).is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(any(unix, windows))]
     fn link_file(target: &std::path::Path, link: &std::path::Path) {
         #[cfg(unix)]
@@ -4054,6 +4073,7 @@ mod tests {
     // day's name is a link to an older log.
     #[cfg(any(unix, windows))]
     #[test]
+    #[cfg_attr(windows, ignore = "needs permission to create file links: run with --ignored")]
     fn a_linked_day_name_is_not_written_through() {
         for retention in [Retention::Prune, Retention::Register] {
             for rolls_over in [false, true] {

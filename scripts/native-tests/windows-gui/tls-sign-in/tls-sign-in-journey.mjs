@@ -19,7 +19,10 @@ return {
 
 // A launch that cannot protect its log writes the .kept.log name instead.
 export async function readDailyLogs(daily) {
-  const names = (await readdir(daily)).filter(name => /^fluux\.\d{4}-\d{2}-\d{2}(\.kept)?\.log$/.test(name))
+  // Regular files only: Fluux leaves a link at a log's name alone, and reading one can fail.
+  const names = (await readdir(daily, { withFileTypes: true }))
+    .filter(entry => entry.isFile() && /^fluux\.\d{4}-\d{2}-\d{2}(\.kept)?\.log$/.test(entry.name))
+    .map(entry => entry.name)
   return (await Promise.all(names.map(name => readFile(join(daily, name), 'utf8')))).join('')
 }
 
