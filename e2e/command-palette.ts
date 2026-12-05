@@ -2,6 +2,7 @@ import { DRAFT_SAVE_DELAY_MS } from '../apps/fluux/src/constants/ui'
 import { expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import { bootDemo } from './harness/demoBoot'
+import { installExitTimerHold } from './harness/holdExitTimer'
 
 for (const width of [1280, 390]) {
   test(`Cmd-K finds the open conversation by contact name at ${width}px`, async ({ page }) => {
@@ -912,3 +913,34 @@ for (const mode of ['chat-edit', 'room-edit', 'room-whisper'] as const) {
     })
   }
 }
+
+// A closing palette hands focus back to the composer before it unmounts. A second
+// Escape in that window must not reach the composer, where it would cancel the edit.
+test('a second Escape while the palette fades leaves the composer edit in place', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
+  const exit = await installExitTimerHold(page)
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.evaluate(() => (window as unknown as { __demoClient: DemoClient }).__demoClient.stopAnimation())
+  await page.locator('[data-nav="messages"]').click()
+  await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click()
+  const field = page.getByPlaceholder('Message Emma Wilson', { exact: true })
+  await field.fill('Sent message to edit.')
+  await field.press('Enter')
+  await expect(field).toHaveValue('')
+  await field.press('ArrowUp')
+  const editing = page.getByText('Editing message', { exact: true })
+  await expect(editing).toBeVisible()
+  await expect(field).toBeFocused()
+  await page.keyboard.press('ControlOrMeta+k')
+  const palette = page.getByRole('dialog')
+  await expect(palette).toBeVisible()
+  await exit.hold()
+  await page.keyboard.press('Escape')
+  await expect(field).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-modal="true"]')).toHaveCount(1)
+  await expect(editing).toBeVisible()
+  await exit.release()
+  await expect(page.locator('[data-modal="true"]')).toHaveCount(0)
+  await expect(editing).toBeVisible()
+})

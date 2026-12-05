@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react'
 import { getFocusableElements } from './focusable'
 import {
   focusNextTabStop,
@@ -36,6 +36,11 @@ interface FocusTrapOptions {
  * stacked overlay wins automatically: the lower overlay's container never
  * receives the event because focus lives in the top one.
  *
+ * The returned function restores the default opener early, once, and cleanup then
+ * leaves focus alone. It reports whether focus now sits on the opener, which an opener that refuses
+ * focus does not; a custom
+ * `restoreFocus` is never called early, so it reports false.
+ *
  * Complements {@link useRestoreFocus}, which reclaims focus across OS window
  * blur; this hook owns entering and leaving the trap.
  */
@@ -44,6 +49,7 @@ export function useFocusTrap<T extends HTMLElement>(
   { initialFocusRef, restoreFocus, active = true, includeShadowRoots = false }: FocusTrapOptions = {},
 ) {
   const openerRef = useRef<HTMLElement | null>(null)
+  const returnNowRef = useRef<() => boolean>(() => false)
   useLayoutEffect(() => {
     if (!active) return
     const container = containerRef.current
@@ -73,6 +79,19 @@ export function useFocusTrap<T extends HTMLElement>(
       else inheritedRestore?.()
     }
     trapRestorers.set(container, restoreOpener)
+
+    // An exit animation keeps the trap mounted until a timer fires, and a timer can
+    // fire seconds late, so the default restoration must not wait for it. It runs once
+    // at close request and is skipped at cleanup; a custom restorer keeps its own timing.
+    let returned = false
+    returnNowRef.current = () => {
+      if (returned) return true
+      if (restoreFocus || !previouslyFocused?.isConnected) return false
+      previouslyFocused.focus({ preventScroll: true })
+      // A connected opener can still refuse focus (disabled, hidden, inert).
+      returned = document.activeElement === previouslyFocused
+      return returned
+    }
 
     // Let the container hold focus itself when it has no focusable children, so
     // focus can never fall through to the page beneath.
@@ -106,6 +125,8 @@ export function useFocusTrap<T extends HTMLElement>(
     return () => {
       container.removeEventListener('keydown', handleKeyDown, capture)
       trapRestorers.delete(container)
+      returnNowRef.current = () => false
+      if (returned) return
       if (restoreFocus || previouslyFocused?.isConnected) restoreOpener()
       else if (inheritedRestore) {
         // Layout cleanup precedes DOM removal; the closing panel must no longer
@@ -118,4 +139,5 @@ export function useFocusTrap<T extends HTMLElement>(
       }
     }
   }, [containerRef, initialFocusRef, restoreFocus, active, includeShadowRoots])
+  return useCallback(() => returnNowRef.current(), [])
 }

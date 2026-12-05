@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
+import { installExitTimerHold } from './harness/holdExitTimer'
 import { settle, scrollToBottom, getMessageOffsetFromTop, sampleScrollTop, wheelUntil, FRAME_SAMPLE_MS } from './harness/scrollHarness'
 import { LAUNCH_ROOM } from '../apps/fluux/src/demo/showcase/constants'
 
@@ -295,6 +296,64 @@ for (const virtualized of [false, true]) {
     await test.info().attach('room-marker-render-and-access', { body: JSON.stringify({ result, ring, shield }, null, 2), contentType: 'application/json' })
   })
 }
+
+// A modal unmounts on a 150 ms exit timer, and a loaded WebKit has fired that timer
+// seconds late. Focus and modal ownership must not depend on it, so this holds the
+// timer until the opener is checked, then releases it.
+for (const open of ['click', 'keyboard'] as const) {
+  test(`room read dialog hands focus to its opener at Escape while its exit timer is held, opened by ${open}`, async ({ page }) => {
+    const exit = await installExitTimerHold(page)
+    const fixture = await openRoom(page, 1280, false, false)
+    await showReaders(page, fixture.actors, fixture.old)
+    const opener = page.locator(`[data-read-marker-row="${fixture.old}"]`).getByRole('button')
+    const dialog = page.getByRole('dialog', { name: 'Read through this message' })
+    if (open === 'click') await opener.click()
+    else { await opener.focus(); await opener.press('Space') }
+    await expect(dialog).toBeVisible()
+    await exit.hold()
+    await page.keyboard.press('Escape')
+    await expect(opener).toBeFocused()
+    const overlay = page.locator('[data-modal="true"]')
+    await expect(overlay).toHaveCount(1)
+    await expect(overlay.locator('.fluux-glass')).toHaveAttribute('inert', '')
+    // A press while the overlay is still up must not take focus off the opener.
+    const box = (await opener.boundingBox())!
+    await overlay.evaluate(element => element.addEventListener('mousedown', () => { element.setAttribute('data-received-press', '') }))
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await expect(overlay, 'the fading overlay receives the press').toHaveAttribute('data-received-press', '')
+    await expect(opener).toBeFocused()
+    // A second Escape is consumed: it must not reach the opener behind the panel.
+    await opener.evaluate(element => element.addEventListener('keydown', event => { if ((event as KeyboardEvent).key === 'Escape') element.dataset.escaped = 'true' }))
+    await page.keyboard.press('Escape')
+    await expect(opener).not.toHaveAttribute('data-escaped')
+    // The app's own Tab order applies again: from the timeline to the composer.
+    await page.keyboard.press('Tab')
+    await expect(page.locator('.message-input[aria-label^="Message #"]')).toBeFocused()
+    await exit.release()
+    await expect(overlay).toHaveCount(0)
+  })
+}
+
+// One press, one overlay: a menu opened during the fade is newer than the closing dialog.
+test('the account menu opened while the room read dialog fades takes the next Escape', async ({ page }) => {
+  const exit = await installExitTimerHold(page)
+  const fixture = await openRoom(page, 1280, false, false)
+  await showReaders(page, fixture.actors, fixture.old)
+  const opener = page.locator(`[data-read-marker-row="${fixture.old}"]`).getByRole('button')
+  await opener.click()
+  await expect(page.getByRole('dialog', { name: 'Read through this message' })).toBeVisible()
+  await exit.hold()
+  await page.keyboard.press('Escape')
+  await expect(opener).toBeFocused()
+  await page.keyboard.press('Alt+y')
+  const menu = page.getByRole('menu')
+  await expect(menu).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(page.locator('[data-modal="true"]')).toHaveCount(1)
+  await exit.release()
+  await expect(page.locator('[data-modal="true"]')).toHaveCount(0)
+})
 
 for (const virtualized of [false, true]) {
   test(`room read line height changes preserve live edge and history with virtualization ${virtualized}`, async ({ page }) => {
