@@ -1066,7 +1066,11 @@
             "indexRebuilt": "{{count}} poruka indeksirano",
             "logs": "Zapisi",
             "logsDescription": "Otvori mapu s dijagnostičkim zapisima Fluuxa.",
-            "openLogs": "Otvori mapu zapisa"
+            "openLogs": "Otvori mapu zapisa",
+            "saveDiagnostics": "Spremi dijagnostiku…",
+            "saveDiagnosticsDescription": "Sprema jednu tekstualnu datoteku s podacima o sustavu i zapisnikom posljednjih 7 dana. Adrese razgovora su zamijenjene i ništa se ne šalje. Nazivi soba i nadimci mogu ostati. Pregledajte je prije dijeljenja.",
+            "diagnosticsSaved": "Dijagnostika spremljena",
+            "diagnosticsSaveFailed": "Dijagnostiku nije moguće spremiti"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

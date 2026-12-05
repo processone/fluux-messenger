@@ -222,6 +222,8 @@ use tauri_plugin_deep_link::DeepLinkExt;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use tauri_plugin_opener::OpenerExt;
 
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
+mod diagnostics;
 mod download;
 mod identity_migration;
 mod invoke_headers;
@@ -1198,6 +1200,50 @@ fn get_default_log_directory(app: tauri::AppHandle) -> String {
         .into_owned()
 }
 
+/// Save the environment line and the last seven days of `fluux.log`, chat
+/// addresses replaced, to a file the person picks. Nothing is uploaded.
+/// Returns false when the person cancels the save dialog.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[tauri::command]
+async fn save_diagnostics(
+    app: tauri::AppHandle,
+    log_directory: tauri::State<'_, LogDirectory>,
+    export_note: Option<String>,
+) -> Result<bool, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let chosen = diagnostics::choose_then_stamp(time::OffsetDateTime::now_utc, |name| async {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        app.dialog()
+            .file()
+            .set_file_name(name)
+            .add_filter("Text", &["txt"])
+            .save_file(move |path| {
+                let _ = tx.send(path);
+            });
+        let Some(path) = rx.await.map_err(|error| error.to_string())? else {
+            return Ok(None);
+        };
+        path.into_path()
+            .map(Some)
+            .map_err(|error| error.to_string())
+    })
+    .await?;
+    let Some((path, now)) = chosen else {
+        return Ok(false);
+    };
+    let dir = log_directory.0.clone();
+    let environment = diagnostics::logged_environment_line();
+    let note = export_note.unwrap_or_default();
+    tauri::async_runtime::spawn_blocking(move || {
+        diagnostics::save_export(&path, &environment, &dir, now, &note)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())?;
+    Ok(true)
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[tauri::command]
 fn open_logs_folder(
@@ -1277,6 +1323,19 @@ fn begin_graceful_shutdown(
         std::thread::sleep(std::time::Duration::from_secs(2));
         handle.exit(0);
     });
+}
+
+/// The display server GTK actually opened the window on, read on the main
+/// thread; DISPLAY may refer only to XWayland in a Wayland app.
+#[cfg(target_os = "linux")]
+fn gtk_backend(window: &tauri::WebviewWindow) -> &'static str {
+    use webkit2gtk::glib::{prelude::ObjectExt, Object};
+
+    let screen = window
+        .gtk_window()
+        .ok()
+        .and_then(|window| window.property::<Option<Object>>("screen"));
+    diagnostics::gtk_backend_name(screen.as_ref().map(|screen| screen.type_().name()))
 }
 
 /// Print startup diagnostics to stderr for debugging.
@@ -1621,6 +1680,8 @@ fn main() {
             get_default_log_directory,
             #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
             open_logs_folder,
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            save_diagnostics,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             get_tray_status,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -1751,6 +1812,21 @@ fn main() {
             }
         })
         .setup(move |app| {
+            // Written at start, before anything can quit the app.
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            {
+                #[cfg(target_os = "linux")]
+                let backend = app
+                    .get_webview_window("main")
+                    .map(|window| gtk_backend(&window));
+                #[cfg(not(target_os = "linux"))]
+                let backend: Option<&str> = None;
+                diagnostics::log_environment(&diagnostics::collect_native_facts(
+                    tauri::webview_version().ok(),
+                    app.available_monitors().ok().map(|monitors| monitors.len()),
+                    backend,
+                ));
+            }
             // Install the native cover before notification/credential setup.
             #[cfg(target_os = "macos")]
             startup_recovery::macos::install(app.handle())?;
@@ -2028,16 +2104,8 @@ fn main() {
             // close handler below quits gracefully instead. See linux_tray.rs.
             #[cfg(target_os = "linux")]
             {
-                use webkit2gtk::glib::{prelude::ObjectExt, Object};
-
                 let main_window = app.get_webview_window("main").unwrap();
-                // GtkWindow:screen identifies the actual backend on the main
-                // thread; DISPLAY may refer only to XWayland in a Wayland app.
-                let x11 = main_window
-                    .gtk_window()
-                    .ok()
-                    .and_then(|window| window.property::<Option<Object>>("screen"))
-                    .is_some_and(|screen| screen.type_().name() == "GdkX11Screen");
+                let x11 = gtk_backend(&main_window) == "x11";
                 app.manage(linux_tray::TrayHostProbe::new(x11));
 
                 let show_item = MenuItem::with_id(app, "show", "Show Fluux", true, None::<&str>)?;

@@ -1066,7 +1066,11 @@
             "indexRebuilt": "{{count}} הודעות אונדקסו",
             "logs": "יומנים",
             "logsDescription": "פתיחת התיקייה המכילה את יומני האבחון של Fluux.",
-            "openLogs": "פתיחת תיקיית היומנים"
+            "openLogs": "פתיחת תיקיית היומנים",
+            "saveDiagnostics": "שמירת אבחון…",
+            "saveDiagnosticsDescription": "שומר קובץ טקסט אחד עם פרטי המערכת שלך ויומן 7 הימים האחרונים. כתובות הצ'אט מוחלפות ושום דבר לא מועלה. שמות חדרים וכינויים עלולים להישאר. עיין בו לפני השיתוף.",
+            "diagnosticsSaved": "האבחון נשמר",
+            "diagnosticsSaveFailed": "לא ניתן היה לשמור את האבחון"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

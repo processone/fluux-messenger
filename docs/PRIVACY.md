@@ -183,7 +183,11 @@ receives the existing notification preview.
 Fluux includes no advertising or analytics service, remote telemetry reporting,
 or automatic crash-reporting integration. It does keep local diagnostic logs
 and an XMPP console, which can contain account or communication information.
-You can export diagnostic information yourself; review it before sharing.
+You can export diagnostic information yourself; review it before sharing. The
+desktop apps' Save diagnostics export writes a text file you choose, holding
+your system details and the last seven days of the log with chat and server
+addresses replaced; it uploads nothing. Room names, nicknames and other text a
+log line carries can remain.
 
 For requests concerning ProcessOne's push-service data, contact the privacy
 address above. For messages, uploads or account records held by your chosen

@@ -1064,7 +1064,11 @@
             "indexRebuilt": "{{count}} skilaboð skráð",
             "logs": "Annálar",
             "logsDescription": "Opna möppuna með greiningarannálum Fluux.",
-            "openLogs": "Opna annálamöppu"
+            "openLogs": "Opna annálamöppu",
+            "saveDiagnostics": "Vista greiningu…",
+            "saveDiagnosticsDescription": "Vistar eina textaskrá með kerfisupplýsingum þínum og annál síðustu 7 daga. Spjallföngum er skipt út og engu er hlaðið upp. Heiti spjallrása og gælunöfn geta orðið eftir. Farðu yfir hana áður en þú deilir henni.",
+            "diagnosticsSaved": "Greining vistuð",
+            "diagnosticsSaveFailed": "Ekki tókst að vista greiningu"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

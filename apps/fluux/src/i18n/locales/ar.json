@@ -1072,7 +1072,11 @@
             "indexRebuilt": "تمت فهرسة {{count}} رسالة",
             "logs": "السجلات",
             "logsDescription": "افتح المجلد الذي يحتوي على سجلات تشخيص Fluux.",
-            "openLogs": "فتح مجلد السجلات"
+            "openLogs": "فتح مجلد السجلات",
+            "saveDiagnostics": "حفظ التشخيص…",
+            "saveDiagnosticsDescription": "يحفظ ملفًا نصيًا واحدًا يضم تفاصيل نظامك وسجل آخر 7 أيام. تُستبدل عناوين الدردشة ولا يُرفع أي شيء. قد تبقى أسماء الغرف والألقاب. راجعه قبل مشاركته.",
+            "diagnosticsSaved": "تم حفظ التشخيص",
+            "diagnosticsSaveFailed": "تعذّر حفظ التشخيص"
         },
         "encryption": {
             "openpgpName": "OpenPGP",
