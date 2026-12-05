@@ -49,6 +49,8 @@ hickory-resolver = "0.26"
 # calls it directly.
 idna = "1"
 tracing = "0.1"
+# Shared: xmpp_proxy builds on every target and draws random listener ids.
+uuid = { version = "1", features = ["v4"] }
 
 # Permission schemas must be identical on every build host. Runtime registration
 # remains limited to the platforms that support native incoming shares.
@@ -126,7 +128,6 @@ tauri-plugin-process = "2"
 tauri-plugin-decorum = "1"
 async-trait = "0.1"
 axum = "0.8"
-uuid = { version = "1", features = ["v4"] }
 
 rustls-native-certs = "0.8"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

@@ -307,6 +307,10 @@ for (const open of ['click', 'keyboard'] as const) {
     await showReaders(page, fixture.actors, fixture.old)
     const opener = page.locator(`[data-read-marker-row="${fixture.old}"]`).getByRole('button')
     const dialog = page.getByRole('dialog', { name: 'Read through this message' })
+    // The press during the fade lands on the opener's centre, so the opener must be in the
+    // window however the dialog opens. The room opens at the top of its history, and a
+    // loaded WebKit has focused the opener without scrolling it into view.
+    await opener.scrollIntoViewIfNeeded()
     if (open === 'click') await opener.click()
     else { await opener.focus(); await opener.press('Space') }
     await expect(dialog).toBeVisible()
