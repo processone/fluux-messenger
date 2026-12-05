@@ -1328,7 +1328,7 @@ impl Registration {
         let Some(gate) = open_lock_file(&self.log_dir.join(LOG_PRUNE_LOCK)) else {
             return;
         };
-        if gate.lock().is_ok() && self.is_alone() {
+        if gate.lock().is_ok() && self.is_alone() && is_own_folder(&self.log_dir) {
             prune_daily_logs(&self.log_dir, active);
         }
     }
@@ -1360,6 +1360,18 @@ impl Registration {
         }
         true
     }
+}
+
+/// Whether `dir` is the folder it is named as. Through a link or junction, pruning would reach
+/// logs outside it, such as those in the folder above the daily one.
+fn is_own_folder(dir: &std::path::Path) -> bool {
+    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
+        return false;
+    };
+    matches!(
+        (std::fs::canonicalize(dir), std::fs::canonicalize(parent)),
+        (Ok(resolved), Ok(parent)) if resolved == parent.join(name)
+    )
 }
 
 fn open_lock_file(path: &std::path::Path) -> Option<std::fs::File> {
@@ -1483,7 +1495,14 @@ fn build_log_writer(
 ) -> Result<LogWriter, tracing_appender::rolling::InitError> {
     // Registered before the appender opens a file, so no other writer can remove it meanwhile.
     let registration = match retention {
-        Retention::Prune | Retention::Register => Registration::new(log_dir),
+        Retention::Prune => {
+            // It has to exist to be resolved; the appender reports a folder it cannot use.
+            let _ = std::fs::create_dir_all(log_dir);
+            is_own_folder(log_dir)
+                .then(|| Registration::new(log_dir))
+                .flatten()
+        }
+        Retention::Register => Registration::new(log_dir),
         Retention::Leave => None,
     };
     let appender = tracing_appender::rolling::Builder::new()
@@ -3338,7 +3357,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // The review's chosen answer: keep 14 logs in a separate subfolder, leaving earlier logs.
     #[test]
     fn default_logs_are_pruned_in_their_subfolder_and_earlier_logs_stay() {
         use std::io::Write;
@@ -3352,6 +3370,38 @@ mod tests {
         assert_eq!(destination, dir.join("daily"));
         assert_eq!(dated_logs(&destination).len(), 14);
         assert_eq!(dated_logs(&dir).len(), 20);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Intent: logs outside the daily folder are never removed, even if its name leads to them.
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_daily_folder_is_logged_to_and_never_pruned() {
+        use std::io::Write;
+        use std::os::unix::fs::symlink;
+        let dir = log_folder("linked");
+        symlink(&dir, dir.join("daily")).unwrap();
+
+        let (destination, retention) = log_destination(None, dir.clone());
+        let mut writer = build_log_writer(&destination, retention).unwrap();
+        writer.write_all(b"started\n").unwrap();
+
+        assert_eq!(dated_logs(&dir).len(), 21);
+        assert!(!dir.join(LOG_PRUNE_LOCK).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Replaced by a link while Fluux runs, seen at the next day.
+        let dir = log_folder("relinked");
+        let daily = dir.join("daily");
+        let mut writer = build_log_writer(&daily, Retention::Prune).unwrap();
+        writer.write_all(b"started\n").unwrap();
+        std::fs::remove_dir_all(&daily).unwrap();
+        symlink(&dir, &daily).unwrap();
+        let tomorrow = utc_day() + 1;
+        let mut writer = rolled_over(&daily, writer, tomorrow);
+        writer.write_on(tomorrow, b"next day\n").unwrap();
+
+        assert_eq!(dated_logs(&dir).len(), 21);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

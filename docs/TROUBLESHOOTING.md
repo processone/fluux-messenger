@@ -10,7 +10,7 @@ Fluux writes daily-rotating log files automatically, named `fluux.YYYY-MM-DD.log
 
 There Fluux keeps the 14 latest daily logs and removes older ones on the first line it writes after starting and on the first line of a new day. It removes nothing while another Fluux process, such as a development build or a launch whose `--log-file` points into that folder, is writing there, so more logs can accumulate until one runs alone. Logs dated after today, left by a clock change, are kept and not counted. The only logs removed are files named exactly `fluux.YYYY-MM-DD.log`, so a renamed copy stays. To see which processes are writing there, Fluux also keeps small `.fluux-prune.lock` and `.fluux-writer-<id>.lock` files in that folder, and removes the writer files left over by processes that have ended.
 
-Daily logs that earlier versions wrote directly in the log folder stay where they are and are never removed. A folder chosen with `--log-file` is not pruned.
+Daily logs that earlier versions wrote directly in the log folder stay where they are and are never removed. A launch with `--log-file` never removes logs, and a folder of your own chosen that way is not pruned. If the option points into `daily`, a later ordinary launch applies the 14-log limit to the logs written there. If `daily` is a link or junction to another folder, nothing is removed.
 
 ### Save Diagnostics for a Bug Report
 
