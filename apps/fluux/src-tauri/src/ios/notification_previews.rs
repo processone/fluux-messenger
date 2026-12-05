@@ -21,6 +21,7 @@ pub struct Endpoint {
 #[cfg(target_os = "ios")]
 #[derive(Serialize)]
 pub struct Material {
+    minimum: u8,
     domain: String,
     endpoints: Vec<Endpoint>,
     secret_b64: String,
@@ -37,6 +38,7 @@ const CREDENTIAL_REFUSED: &str = "credential-refused";
 pub async fn ios_notification_preview_material(
     account_jid: String,
     server: String,
+    minimum_level: u8,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<Material, String> {
     use base64::Engine;
@@ -44,7 +46,10 @@ pub async fn ios_notification_preview_material(
     let secret = state
         .notification_subkeys(&account_jid)
         .map_err(|_| KEY_UNAVAILABLE.to_string())?;
+    // Fails closed before any snapshot exists for a value the shared policy does not define.
+    crate::xmpp_proxy::minimum::parse(minimum_level)?;
     Ok(Material {
+        minimum: minimum_level,
         endpoints: resolve_endpoints(&domain, &server).await?,
         domain,
         secret_b64: base64::engine::general_purpose::STANDARD.encode(secret),
@@ -59,13 +64,14 @@ pub async fn ios_notification_preview_provision(
     server: String,
     password: String,
     user_agent_id: String,
+    minimum_level: u8,
 ) -> Result<fluux_nse_openpgp::FastToken, String> {
     let request = engine_request(
         &account_jid,
         &server,
-        password,
+        (password, String::new()),
         &user_agent_id,
-        String::new(),
+        minimum_level,
     )
     .await?;
     run_engine(move || fluux_nse_openpgp::provision(&request)).await
@@ -79,9 +85,16 @@ pub async fn ios_notification_preview_invalidate(
     server: String,
     user_agent_id: String,
     token: String,
+    minimum_level: u8,
 ) -> Result<(), String> {
-    let request =
-        engine_request(&account_jid, &server, String::new(), &user_agent_id, token).await?;
+    let request = engine_request(
+        &account_jid,
+        &server,
+        (String::new(), token),
+        &user_agent_id,
+        minimum_level,
+    )
+    .await?;
     run_engine(move || fluux_nse_openpgp::invalidate(&request)).await
 }
 
@@ -99,10 +112,11 @@ fn account_domain(account_jid: &str) -> Result<String, String> {
 async fn engine_request(
     account_jid: &str,
     server: &str,
-    password: String,
+    (password, fast_token): (String, String),
     user_agent_id: &str,
-    fast_token: String,
+    minimum_level: u8,
 ) -> Result<fluux_nse_openpgp::Request, String> {
+    crate::xmpp_proxy::minimum::parse(minimum_level)?;
     let domain = account_domain(account_jid)?;
     let endpoints = resolve_endpoints(&domain, server).await?;
     serde_json::from_value(serde_json::json!({
@@ -112,6 +126,7 @@ async fn engine_request(
         "user_agent_id": user_agent_id,
         "fast_token": fast_token,
         "endpoints": endpoints,
+        "minimum": minimum_level,
     }))
     .map_err(|_| "Invalid notification preview request".to_string())
 }

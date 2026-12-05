@@ -1,4 +1,4 @@
-import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
+import { LoginMinimumConnectionLevel, useMinimumSelectorAvailable } from './MinimumConnectionLevel'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
 import React, { useState, useEffect, useRef } from 'react'
@@ -49,6 +49,7 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ claimConnection }: LoginScreenProps) {
+  const minimumSelectorAvailable = useMinimumSelectorAvailable()
   useEffect(() => { void reportStartupShell() }, [])
   detectRenderLoop('LoginScreen')
   const { t, i18n } = useTranslation()
@@ -550,7 +551,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             </label>
           </div>
 
-          {platform().shell === 'desktop' && <LoginMinimumConnectionLevel jid={jid} disabled={isLoading} />}
+          {minimumSelectorAvailable && <LoginMinimumConnectionLevel jid={jid} disabled={isLoading} />}
 
           {/* Advanced mode switch on its own row: the server field opens directly after it, so
               reading and Tab order reach the field it reveals. The label spans the row so touch

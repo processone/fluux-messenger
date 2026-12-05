@@ -153,7 +153,7 @@ describe('account-scoped notification provisioning triggers', () => {
   it('activation issues the extension token once and the snapshot then needs no password', async () => {
     stop = startIOSNotificationPreviews(client)
     await setIOSNotificationPreviews(true)
-    expect(lab.provisioned).toEqual([{ accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', password: 'synthetic', userAgentId: 'synthetic-agent' }])
+    expect(lab.provisioned).toEqual([{ accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', password: 'synthetic', userAgentId: 'synthetic-agent', minimumLevel: 0 }])
     expect(lab.token).toMatchObject({ account: 'bob@nse.invalid', userAgentId: 'synthetic-agent', token: 'synthetic-token' })
     lab.password = ''
     keysChanged('alice@nse.invalid')
@@ -166,7 +166,7 @@ describe('account-scoped notification provisioning triggers', () => {
     await setIOSNotificationPreviews(true)
     await setIOSNotificationPreviews(false)
     await vi.waitFor(() => expect(lab.invalidated).toEqual([{
-      accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', userAgentId: 'synthetic-agent', token: 'synthetic-token',
+      accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', userAgentId: 'synthetic-agent', token: 'synthetic-token', minimumLevel: 0,
     }]))
   })
   it('logout has the server invalidate the released extension token', async () => {

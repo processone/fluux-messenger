@@ -57,7 +57,8 @@ export class ProxyManager {
     if (!Number.isInteger(value) || value < 0 || value > 3) {
       throw new ConnectionError('Minimum connection level is invalid; choose a supported minimum explicitly', 'connection-policy')
     }
-    if (value > 0 && !this.deps.proxyAdapter?.supportsMinimumConnectionLevel) {
+    const adapter = this.deps.proxyAdapter
+    if (value > 0 && (!adapter?.supportsMinimumConnectionLevel || adapter.supportsMinimumLevel?.(value) === false)) {
       throw new ConnectionError('Minimum connection level requires a supported native TCP connection', 'connection-policy')
     }
     this.minimumLevel = value

@@ -1,6 +1,7 @@
 import { useId, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
+import { useAvailableMinimumLevels } from '@/utils/nativeMinimumLevels'
 import { connectionMinimumForDisplay, saveConnectionMinimum, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 
 function useSavedMinimum(jid: string): number {
@@ -14,13 +15,14 @@ export function MinimumLevelSelect({ value, onChange, disabled = false }: {
 }) {
   const { t } = useTranslation()
   const id = useId()
+  const available = useAvailableMinimumLevels()
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="block text-sm font-medium text-fluux-text">{t('connectionMinimum.label')}</label>
       <select id={id} value={value} onChange={event => onChange(Number(event.target.value))} disabled={disabled}
         className="w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-3 py-2 text-sm text-fluux-text disabled:opacity-50">
         {value === -1 && <option value={-1} disabled>{t('connectionMinimum.invalid')}</option>}
-        {[0, 1, 2, 3].map(level => <option key={level} value={level}>{level === 0 ? t('connectionMinimum.none') : level === 3 ? t('connectionMinimum.only') : t('connectionMinimum.atLeast', { level })}</option>)}
+        {[0, 1, 2, 3].filter(level => level === 0 || level === value || available.includes(level)).map(level => <option key={level} value={level}>{level === 0 ? t('connectionMinimum.none') : level === 3 ? t('connectionMinimum.only') : t('connectionMinimum.atLeast', { level })}</option>)}
       </select>
       <p className="text-xs text-fluux-muted">{t('connectionMinimum.description')}</p>
     </div>
@@ -64,4 +66,9 @@ export function AccountMinimumConnectionLevel() {
       }}>{t(isConnected ? 'connectionMinimum.saveReconnect' : 'common.save')}</button>
     {error && <p role="alert" className="text-sm text-fluux-error">{error}</p>}
   </div>
+}
+
+/** Whether this build can show the selector at all. */
+export function useMinimumSelectorAvailable(): boolean {
+  return useAvailableMinimumLevels().length > 0
 }

@@ -1,3 +1,4 @@
+import { readConnectionMinimum, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 import { connectionStore } from '@fluux/sdk'
 import i18n from 'i18next'
 import { setPreviewLedgerSession, clearPreviewLedgerSession, startIOSReadLedger } from './previewReadLedger'
@@ -14,6 +15,8 @@ export interface PreviewState {
   enabled: boolean
   ready: boolean
   peers: Record<string, { fingerprint: string; publicArmored: string }[]>
+  /** The account's saved minimum when the snapshot was prepared; a later change makes the snapshot stale. */
+  minimum?: number
 }
 export interface PreviewDependencies {
   state: () => PreviewState
@@ -103,7 +106,7 @@ export function createPreviewController(deps: PreviewDependencies) {
       const purge = state.account != null && (!state.enabled || (account != null && state.account !== account))
       await enqueue(() => deps.write(null, purge))
       account = state.account
-      const current = () => !stopped && version === generation && deps.state().account === state.account && deps.state().enabled
+      const current = () => !stopped && version === generation && deps.state().account === state.account && deps.state().enabled && deps.state().minimum === state.minimum
       if (!state.account || !state.enabled || !state.ready || !current()) return
       const material = await deps.prepare(state.account)
       if (!current()) return
@@ -124,9 +127,13 @@ async function write(snapshot: Record<string, unknown> | null, purge = false): P
   // Best effort: an unreachable server keeps the token until it expires unused.
   const released = session?.released
   if (released) {
+    let minimumLevel: number
+    // An unreadable floor cannot be honoured; the token then expires unused.
+    try { minimumLevel = readConnectionMinimum(released.account) } catch { return }
     void invoke('ios_notification_preview_invalidate', {
       accountJid: released.account, server: getSession(released.account)?.server ?? '',
       userAgentId: released.userAgentId, token: released.token,
+      minimumLevel,
     }).catch(() => {})
   }
 }
@@ -157,7 +164,9 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     const plugin = client.e2ee?.getPlugin('openpgp') as PreviewPlugin | undefined
     const settings = useIOSPreviewSettingsStore.getState()
     const peers = account ? plugin?.notificationVerifierSnapshot?.(account) : null
-    return { account, enabled: settings.account === account && settings.enabled,
+    let minimum: number | undefined
+    try { minimum = account ? readConnectionMinimum(account) : undefined } catch { minimum = -1 }
+    return { account, minimum, enabled: settings.account === account && settings.enabled,
       ready: useEncryptionSettingsStore.getState().openpgpEnabled && !!plugin?.getOwnFingerprint?.() && peers != null,
       peers: peers ?? {} }
   }
@@ -168,11 +177,12 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     const credentials = found?.jid.split('/')[0] === account ? found : null
     const material = await invoke<Record<string, unknown>>('ios_notification_preview_material', {
       accountJid: account, server: credentials?.server || account.split('@')[1],
+      minimumLevel: readConnectionMinimum(account),
     })
     const { password } = await ensureExtensionCredential(account, {
       saved: async () => credentials,
       tokenStatus: (account) => invoke('plugin:push|set_notification_preview', { operation: 'fastToken', account }),
-      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, ...request }),
+      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, minimumLevel: readConnectionMinimum(account), ...request }),
       storeToken: (fastToken) => invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken }),
     })
     return { ...material, password, words: i18n.getResourceBundle(i18n.resolvedLanguage || 'en', 'translation')?.notificationPreview }
@@ -200,7 +210,9 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
   // The snapshot holds the keys that receive messages: refresh when a contact's
   // keys, a key decision or the trust-state verdict changes.
   const unsubscribes = [connectionStore.subscribe(updateAccount),
-    useEncryptionSettingsStore.subscribe(schedule), subscribeOpenPGPKeyChanges(schedule)]
+    useEncryptionSettingsStore.subscribe(schedule), subscribeOpenPGPKeyChanges(schedule),
+    // A floor change must revoke the snapshot before the next push can use the old one.
+    subscribeConnectionMinimum(schedule)]
   i18n.on('languageChanged', schedule)
   schedule()
   return () => {

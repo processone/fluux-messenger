@@ -5,6 +5,7 @@ use std::{
     net::{Shutdown, SocketAddr, TcpStream},
     sync::mpsc,
 };
+use tls_trust_policy::{classify, Evidence, Identity, Minimum};
 use xml::{stanza, Node};
 mod sasl;
 use sasl::Purpose;
@@ -184,6 +185,15 @@ fn frame_end(bytes: &[u8]) -> Result<Option<usize>> {
 fn esc(s: &str) -> String {
     quick_xml::escape::escape(s).into_owned()
 }
+fn minimum(r: &Request) -> Result<Minimum> {
+    Ok(match r.minimum {
+        0 => Minimum::None,
+        1 => Minimum::Level1,
+        2 => Minimum::Level2,
+        3 => Minimum::Level3,
+        _ => bail!("minimum connection level is not supported"),
+    })
+}
 fn config(r: &Request) -> Result<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -191,16 +201,75 @@ fn config(r: &Request) -> Result<rustls::ClientConfig> {
     roots.add(rustls::pki_types::CertificateDer::from(
         B64.decode(&r.root_b64)?,
     ))?;
-    #[cfg(not(feature = "synthetic-lab"))]
-    let _ = r;
+    let floor = minimum(r)?;
     // rustls deprecates ring's provider because ring has no post-quantum key
     // exchange; this extension builds with ring only.
     #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
-    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(provider))
-    .with_safe_default_protocol_versions()?
-    .with_root_certificates(roots)
-    .with_no_client_auth())
+    let mut provider = rustls::crypto::ring::default_provider();
+    let versions: Vec<_> = if floor == Minimum::None {
+        rustls::DEFAULT_VERSIONS.to_vec()
+    } else {
+        rustls::ALL_VERSIONS
+            .iter()
+            .copied()
+            .filter(|v| floor.allows_version(v.version.into()))
+            .collect()
+    };
+    if floor != Minimum::None {
+        // The shared policy decides what is offered; ring's own list only bounds it.
+        provider.cipher_suites.retain(|suite| {
+            versions
+                .iter()
+                .any(|v| floor.allows_suite(v.version.into(), suite.suite().into()))
+        });
+        provider.kx_groups.retain(|group| {
+            versions
+                .iter()
+                .any(|v| floor.allows_group(v.version.into(), group.name().into()))
+        });
+        ensure!(
+            !provider.kx_groups.is_empty() && !provider.cipher_suites.is_empty(),
+            "minimum connection level is unsupported by this TLS provider"
+        );
+    }
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&versions)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    if floor != Minimum::None {
+        config.enable_early_data = false;
+        config.resumption = rustls::client::Resumption::disabled();
+    }
+    Ok(config)
+}
+/// Completes the handshake and checks the measured result, so no XMPP stream header
+/// or credential crosses a socket below the account's floor.
+fn enforce(
+    tls: &mut rustls::StreamOwned<rustls::ClientConnection, TcpStream>,
+    floor: Minimum,
+) -> Result<()> {
+    if floor == Minimum::None {
+        return Ok(());
+    }
+    while tls.conn.is_handshaking() {
+        tls.conn.complete_io(&mut tls.sock)?;
+    }
+    let evidence = Evidence {
+        encrypted: true,
+        // This client has no verification bypass: a completed handshake verified the name.
+        identity: Identity::Verified,
+        version: tls.conn.protocol_version().map(u16::from),
+        group: tls
+            .conn
+            .negotiated_key_exchange_group()
+            .map(|g| g.name().into()),
+        suite: tls.conn.negotiated_cipher_suite().map(|s| s.suite().into()),
+    };
+    ensure!(
+        floor.accepts(classify(evidence).status),
+        "minimum connection level was not met"
+    );
+    Ok(())
 }
 /// Fetches the archive window; a FAST token issued while signing in is left in `issued`
 /// whatever the outcome, since the server has already rotated it.
@@ -254,6 +323,7 @@ fn each_endpoint<T>(
             && r.user_agent_id.len() <= 64,
         "fetch config"
     );
+    minimum(r)?;
     let wire = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // Endpoints offering FAST come first, so a stored token is used and renewed; a session
     // falls back to the plain sign-in only when no endpoint offers FAST (XEP-0484).
@@ -353,7 +423,9 @@ fn on_endpoint<T>(
         Arc::new(config(r)?),
         rustls::pki_types::ServerName::try_from(endpoint.tls_name.clone())?,
     )?;
-    x.transport = Transport::Tls(Box::new(rustls::StreamOwned::new(connection, socket)));
+    let mut tls = rustls::StreamOwned::new(connection, socket);
+    enforce(&mut tls, minimum(r)?)?;
+    x.transport = Transport::Tls(Box::new(tls));
     // ejabberd offers SASL2 only on a stream that names its sender; that is sent under TLS only (RFC 6120 §4.7.1).
     let secured = opening.replacen(
         " version=",
@@ -684,6 +756,102 @@ mod tests {
                 assert!(error.contains("CertDistrusted"), "{host}: {error}");
             }
         }
+    }
+
+    fn with_minimum(minimum: u8) -> Request {
+        Request {
+            minimum,
+            ..request()
+        }
+    }
+    fn words(bytes: &[u8]) -> Vec<u16> {
+        bytes
+            .chunks_exact(2)
+            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+            .collect()
+    }
+    // The approved shared policy decides the extension's offer; the ClientHello rustls
+    // emits is read back rather than trusting the adapter's own configuration.
+    #[test]
+    fn numbered_offers_contain_only_policy_options() {
+        for level in [1u8, 2] {
+            let floor = minimum(&with_minimum(level)).unwrap();
+            let mut connection = rustls::ClientConnection::new(
+                Arc::new(config(&with_minimum(level)).unwrap()),
+                rustls::pki_types::ServerName::try_from("nse.invalid").unwrap(),
+            )
+            .unwrap();
+            let mut wire = Vec::new();
+            connection.write_tls(&mut wire).unwrap();
+            let mut offset = 5 + 4 + 2 + 32;
+            offset += 1 + wire[offset] as usize;
+            let size = u16::from_be_bytes([wire[offset], wire[offset + 1]]) as usize;
+            offset += 2;
+            let suites: Vec<_> = words(&wire[offset..offset + size])
+                .into_iter()
+                // RFC 5746 SCSV signals secure renegotiation; it is not a cipher.
+                .filter(|s| *s != u16::from(rustls::CipherSuite::TLS_EMPTY_RENEGOTIATION_INFO_SCSV))
+                .collect();
+            offset += size;
+            offset += 1 + wire[offset] as usize;
+            let end = offset + 2 + u16::from_be_bytes([wire[offset], wire[offset + 1]]) as usize;
+            offset += 2;
+            let (mut versions, mut groups) = (vec![], vec![]);
+            while offset < end {
+                let kind = u16::from_be_bytes([wire[offset], wire[offset + 1]]);
+                let len = u16::from_be_bytes([wire[offset + 2], wire[offset + 3]]) as usize;
+                offset += 4;
+                match kind {
+                    43 => versions = words(&wire[offset + 1..offset + len]),
+                    10 => groups = words(&wire[offset + 2..offset + len]),
+                    _ => {}
+                }
+                offset += len;
+            }
+            assert!(!versions.is_empty() && !groups.is_empty() && !suites.is_empty());
+            assert!(versions.iter().all(|v| floor.allows_version(*v)));
+            assert!(groups
+                .iter()
+                .all(|g| versions.iter().any(|v| floor.allows_group(*v, *g))));
+            assert!(suites
+                .iter()
+                .all(|s| versions.iter().any(|v| floor.allows_suite(*v, *s))));
+            assert_eq!(versions.contains(&0x0303), level == 1);
+        }
+    }
+
+    // The approved plan keeps Level 3 unavailable where the provider has no hybrid group,
+    // and an unknown stored value must refuse the session, never become No minimum.
+    #[test]
+    fn unsupported_floors_refuse_the_session() {
+        assert!(config(&with_minimum(3)).is_err());
+        assert!(config(&with_minimum(4)).is_err());
+        assert!(config(&with_minimum(0)).is_ok());
+        let session = each_endpoint(
+            &with_minimum(9),
+            Instant::now() + Duration::from_secs(1),
+            Arc::new(AtomicBool::new(false)),
+            sasl::Purpose::Session,
+            &mut None,
+            |_, _| Ok(()),
+        );
+        assert!(session.is_err());
+    }
+
+    // The pre-sign-in gate must refuse a socket whose handshake never produced evidence.
+    #[test]
+    fn an_unmeasured_socket_cannot_pass_a_floor() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        drop(peer);
+        let connection = rustls::ClientConnection::new(
+            Arc::new(config(&with_minimum(1)).unwrap()),
+            rustls::pki_types::ServerName::try_from("nse.invalid").unwrap(),
+        )
+        .unwrap();
+        let mut tls = rustls::StreamOwned::new(connection, socket);
+        assert!(enforce(&mut tls, Minimum::Level1).is_err());
     }
 
     fn entry(uid: &str, page: usize) -> String {

@@ -65,6 +65,9 @@ export interface ProxyAdapter {
   /** An adapter must opt in before the SDK delegates a numbered minimum. */
   supportsMinimumConnectionLevel?: boolean
 
+  /** When present, narrows the opt-in to the levels the native provider can offer and enforce. */
+  supportsMinimumLevel?(level: number): boolean
+
   /**
    * Stop the running proxy.
    * Should be graceful — no error if proxy is not running.

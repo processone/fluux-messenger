@@ -20,6 +20,9 @@ startup-recovery-lab = []
 # Disposable Windows GUI qualification; never enabled by release configuration.
 windows-gui-test = []
 # Enabled by the production Tauri config; local Dev builds keep ring only.
+# Exposes numbered minimums on a mobile build once its classical floors have
+# device proof; the gate itself is always compiled.
+mobile-minimum-qualified = []
 production-tls = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 
 [build-dependencies]

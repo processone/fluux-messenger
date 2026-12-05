@@ -41,6 +41,16 @@ describe('approved minimum connection routing contract', () => {
 
   afterEach(() => { client?.cancelReconnect(); vi.useRealTimers() })
 
+  // The approved plan keeps a level unavailable where the native provider cannot offer it:
+  // the saved floor then fails before any client or proxy exists, never weakening.
+  it('refuses a saved floor the native provider cannot offer', async () => {
+    adapter.supportsMinimumLevel = level => level < 3
+    setup()
+    await expect(client.connect(options)).rejects.toThrow('supported native')
+    expect(boundary.factory).not.toHaveBeenCalled()
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
   it.each([-1, 4, NaN])('refuses invalid persisted floor %s before creating any client', async value => {
     floor = value
     setup()

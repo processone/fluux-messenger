@@ -60,6 +60,10 @@ pub struct Request {
     pub peers: HashMap<String, Vec<Verifier>>,
     #[serde(default)]
     pub opt_in: bool,
+    /// Account's minimum connection level (0 = none). Every TLS socket must meet it
+    /// before a credential is sent; a value the policy does not know refuses the session.
+    #[serde(default)]
+    pub minimum: u8,
     #[serde(default = "budget")]
     pub deadline_ms: u64,
     #[serde(default)]

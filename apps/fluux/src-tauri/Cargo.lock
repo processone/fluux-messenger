@@ -2053,6 +2053,7 @@ dependencies = [
  "sequoia-openpgp",
  "serde",
  "serde_json",
+ "tls-trust-policy",
  "webpki-roots",
 ]
 

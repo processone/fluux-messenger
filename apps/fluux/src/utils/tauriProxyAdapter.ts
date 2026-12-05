@@ -1,5 +1,5 @@
 import type { ProxyAdapter, ProxyTlsSnapshot } from '@fluux/sdk'
-import { platform } from '@/platform'
+import { availableMinimumLevels } from './nativeMinimumLevels'
 
 /**
  * Tauri proxy adapter for native TCP/TLS XMPP connections.
@@ -14,7 +14,8 @@ import { platform } from '@/platform'
 let proxyCommandOpId = 0
 
 export const tauriProxyAdapter: ProxyAdapter = {
-  get supportsMinimumConnectionLevel() { return platform().shell === 'desktop' },
+  get supportsMinimumConnectionLevel() { return availableMinimumLevels().length > 0 },
+  supportsMinimumLevel: level => availableMinimumLevels().includes(level),
   async startProxy(server: string, policy) {
     const { invoke } = await import('@tauri-apps/api/core')
     const startedAt = Date.now()

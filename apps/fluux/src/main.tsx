@@ -16,6 +16,7 @@ import './index.css'
 // Initialize global Tauri file drop listener immediately (before React renders)
 import './utils/tauriFileDrop'
 import { tauriProxyAdapter } from './utils/tauriProxyAdapter'
+import { loadNativeMinimumLevels } from './utils/nativeMinimumLevels'
 import { installBeforeInputGuard } from './utils/tauriInputFix'
 import { logStartupCapabilities } from './utils/startupDiagnostics'
 import { startStallSentinel } from './utils/stallSentinel'
@@ -57,6 +58,8 @@ startBadgeDiagnostics()
 const disableTcpProxy = localStorage.getItem('fluux:disable-tcp-proxy') === 'true'
 const proxyAdapter =
   platform().nativeXmppProxy && !disableTcpProxy ? tauriProxyAdapter : undefined
+
+if (proxyAdapter) void loadNativeMinimumLevels()
 
 // Register service worker only in browser (not Tauri).
 // Tauri uses a custom protocol that doesn't support service workers.

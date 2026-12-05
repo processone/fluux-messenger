@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
@@ -7,6 +7,11 @@ import { readConnectionMinimum, saveConnectionMinimum } from '@/utils/connection
 import { AccountMinimumConnectionLevel, LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
 import { LoginErrorPanel } from './LoginErrorPanel'
 import { classifyConnectionError } from '@fluux/sdk'
+import { setPlatformForTesting } from '@/platform'
+import { availableMinimumLevels, loadNativeMinimumLevels } from '@/utils/nativeMinimumLevels'
+
+const native = vi.hoisted(() => ({ levels: [1, 2, 3] as number[] }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => native.levels }))
 
 const session = vi.hoisted(() => ({ jid: 'alex@xmpp.fixture.test/native-check', isConnected: true, isConnecting: false, reconnect: vi.fn() }))
 vi.mock('@fluux/sdk', async importOriginal => ({
@@ -17,7 +22,10 @@ vi.mock('@fluux/sdk', async importOriginal => ({
 const i18n = createInstance()
 await i18n.init({ lng: 'en', resources: { en: { translation: en } }, interpolation: { escapeValue: false } })
 const view = (children: React.ReactNode) => <I18nextProvider i18n={i18n}>{children}</I18nextProvider>
-beforeEach(() => { localStorage.clear(); session.reconnect.mockReset(); session.jid = 'alex@xmpp.fixture.test/native-check'; session.isConnected = true; session.isConnecting = false })
+let restorePlatform: (() => void) | undefined
+beforeEach(() => { restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'linux' }); localStorage.clear(); session.reconnect.mockReset(); session.jid = 'alex@xmpp.fixture.test/native-check'; session.isConnected = true; session.isConnecting = false })
+
+afterEach(() => restorePlatform?.())
 
 // The accepted settings design owns explicit selection and Save-and-reconnect,
 // not negotiated TLS classification or actual authentication on the socket.
@@ -99,5 +107,20 @@ describe('minimum connection level controls', () => {
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save and reconnect' }))
     expect(readConnectionMinimum(session.jid)).toBe(2)
+  })
+
+  // The plan exposes a level only where the native build can offer and enforce it:
+  // a classical-only provider hides Level 3, an unreported mobile build shows none.
+  it('lists only the levels the native build reports', async () => {
+    native.levels = [1, 2]
+    await act(async () => loadNativeMinimumLevels())
+    render(view(<LoginMinimumConnectionLevel jid={session.jid} disabled={false} />))
+    const options = screen.getAllByRole('option').map(option => option.getAttribute('value'))
+    expect(options).toEqual(['0', '1', '2'])
+    native.levels = []
+    await act(async () => loadNativeMinimumLevels())
+    restorePlatform?.()
+    restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+    expect(availableMinimumLevels()).toEqual([])
   })
 })

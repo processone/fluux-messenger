@@ -1,11 +1,8 @@
 use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use std::sync::Arc;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-use tls_trust_policy::HYBRID_GROUPS;
-use tls_trust_policy::{classify, Evidence, Identity, Minimum};
+use tls_trust_policy::{classify, Evidence, Identity, Minimum, HYBRID_GROUPS};
 
-pub(super) fn parse(value: u8) -> Result<Minimum, String> {
+pub(crate) fn parse(value: u8) -> Result<Minimum, String> {
     match value {
         0 => Ok(Minimum::None),
         1 => Ok(Minimum::Level1),
@@ -57,10 +54,8 @@ pub(super) fn builder(
     if super::is_insecure_tls() {
         return Err("Minimum connection level requires server identity verification".into());
     }
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    return Err("Minimum connection level is not yet qualified on this platform".into());
-
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    // Mobile builds use the same policy intersection; ring offers no hybrid group,
+    // so Level 3 fails closed there until a hybrid-capable provider is qualified.
     {
         let mut provider = (**rustls::crypto::CryptoProvider::get_default()
             .ok_or("TLS provider is not initialized")?)
@@ -103,6 +98,20 @@ pub(super) fn builder(
             .with_protocol_versions(&versions)
             .map_err(|error| format!("Minimum connection level cannot be configured: {error}"))
     }
+}
+
+/// Levels this build can actually offer, for the interface selector. The
+/// provider intersection is the capability test, so a provider update cannot
+/// advertise a level the connector then refuses. Mobile levels stay hidden
+/// until the build opts in after device qualification.
+pub(crate) fn available_levels() -> Vec<u8> {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if !cfg!(feature = "mobile-minimum-qualified") {
+        return Vec::new();
+    }
+    (1..=3u8)
+        .filter(|level| parse(*level).and_then(builder).is_ok())
+        .collect()
 }
 
 pub(super) fn handshake_error_class(error: &std::io::Error, minimum: Minimum) -> &'static str {
@@ -173,7 +182,7 @@ pub(super) fn enforce(
     }
 }
 
-#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -377,5 +386,18 @@ mod tests {
         }
         assert!(parse(4).is_err());
         assert!(parse(u8::MAX).is_err());
+    }
+
+    // The approved plan exposes Level 3 only where the provider can offer a hybrid group:
+    // ring has none, and production AWS-LC has both approved groups.
+    #[test]
+    fn selector_levels_follow_provider_capability() {
+        crate::tls::init_crypto_provider();
+        let expected: &[u8] = if cfg!(feature = "production-tls") {
+            &[1, 2, 3]
+        } else {
+            &[1, 2]
+        };
+        assert_eq!(available_levels(), expected);
     }
 }
