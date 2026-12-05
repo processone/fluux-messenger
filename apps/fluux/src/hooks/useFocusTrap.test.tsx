@@ -20,6 +20,45 @@ function Trap({ active = true, restoreFocus }: { active?: boolean; restoreFocus?
 }
 
 describe('useFocusTrap', () => {
+  // A closing modal unmounts on an exit timer that can fire seconds late, so the opener
+  // must get focus at close request, and cleanup must not move focus a second time.
+  it('returns focus to the opener on request, while mounted, and cleanup then leaves focus alone', () => {
+    const opener = document.createElement('button')
+    document.body.appendChild(opener)
+    opener.focus()
+    let returnFocus: () => boolean = () => false
+    function Early() {
+      const ref = useRef<HTMLDivElement>(null)
+      returnFocus = useFocusTrap(ref)
+      return <div ref={ref}><button type="button">inside</button></div>
+    }
+    const { unmount, getByText } = render(<Early />)
+    expect(document.activeElement).toBe(getByText('inside'))
+    expect(returnFocus()).toBe(true)
+    expect(document.activeElement).toBe(opener)
+    const elsewhere = document.createElement('button')
+    document.body.appendChild(elsewhere)
+    elsewhere.focus()
+    unmount()
+    expect(document.activeElement).toBe(elsewhere)
+    opener.remove(); elsewhere.remove()
+  })
+
+  it('never calls a custom restorer early', () => {
+    const restore = vi.fn()
+    let returnFocus: () => boolean = () => true
+    function Custom() {
+      const ref = useRef<HTMLDivElement>(null)
+      returnFocus = useFocusTrap(ref, { restoreFocus: restore })
+      return <div ref={ref}><button type="button">inside</button></div>
+    }
+    const { unmount } = render(<Custom />)
+    expect(returnFocus()).toBe(false)
+    expect(restore).not.toHaveBeenCalled()
+    unmount()
+    expect(restore).toHaveBeenCalledTimes(1)
+  })
+
   it('moves focus into the container on mount', () => {
     const { getByText } = render(<Trap />)
     expect(document.activeElement).toBe(getByText('first'))
