@@ -12,7 +12,7 @@ There Fluux keeps the 14 latest daily logs and removes older ones on the first l
 
 Daily logs that earlier versions wrote directly in the log folder stay where they are and are never removed. A launch with `--log-file` never removes logs, and a folder of your own chosen that way is not pruned. If the option points into `daily`, a later ordinary launch applies the 14-log limit to the logs written there. If `daily` is a link or junction to another folder, nothing is removed.
 
-Where Fluux cannot protect the file it writes (`daily` is a link, the folder cannot take lock files or was replaced while Fluux was starting, or the day's log name is itself a link), it logs to `fluux.YYYY-MM-DD.kept.log` instead. Fluux never removes those files, so include them when you share your logs.
+Where Fluux cannot protect the file it writes (`daily` is a link, the folder cannot take lock files or was replaced while Fluux was starting, or the day's log name is itself a link), it logs to `fluux.YYYY-MM-DD.kept.log` instead. Fluux never removes those files, so include them when you share your logs. If that name cannot be opened safely either, Fluux starts without writing a log file and says so on standard error.
 
 ### Save Diagnostics for a Bug Report
 

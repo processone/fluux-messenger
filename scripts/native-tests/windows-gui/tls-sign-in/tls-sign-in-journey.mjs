@@ -17,6 +17,12 @@ return {
   form: document.querySelector('form')?.innerText ?? null,
 }`
 
+// A launch that cannot protect its log writes the .kept.log name instead.
+export async function readDailyLogs(daily) {
+  const names = (await readdir(daily)).filter(name => /^fluux\.\d{4}-\d{2}-\d{2}(\.kept)?\.log$/.test(name))
+  return (await Promise.all(names.map(name => readFile(join(daily, name), 'utf8')))).join('')
+}
+
 export async function run(client, config, evidence, appPid, picture) {
   const { until } = await import(config.webdriver)
   const { port, domain, expect } = config.data
@@ -37,9 +43,7 @@ export async function run(client, config, evidence, appPid, picture) {
   assert.equal(typeof logDirectory, 'string')
   // The native proxy logs each refused handshake with its class; the profile is fresh, so every line belongs to this journey.
   const handshakeFailures = async () => {
-    const daily = join(logDirectory, 'daily')
-    const names = (await readdir(daily)).filter(name => /^fluux\.\d{4}-\d{2}-\d{2}\.log$/.test(name))
-    const text = (await Promise.all(names.map(name => readFile(join(daily, name), 'utf8')))).join('')
+    const text = await readDailyLogs(join(logDirectory, 'daily'))
     return text.split('\n').filter(line => line.includes('TLS handshake failed'))
   }
   const click = async selector => client.command('POST', `/session/${client.id}/element/${await client.element(selector)}/click`, {})

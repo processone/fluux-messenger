@@ -1846,6 +1846,18 @@ fn build_log_writer(
     DailyLog::open(log_dir, prunes, utc_day()).map(LogWriter::Daily)
 }
 
+/// [`build_log_writer`], or `None` where no file there is safe to write: Fluux starts all the same.
+fn open_log_writer(log_dir: &std::path::Path, retention: Retention) -> Option<LogWriter> {
+    build_log_writer(log_dir, retention)
+        .map_err(|error| {
+            eprintln!(
+                "File logging is off: no log file could be opened in {}: {error}",
+                log_dir.display()
+            )
+        })
+        .ok()
+}
+
 fn default_log_directory(identifier: &str) -> std::path::PathBuf {
     let identity = default_log_identity(identifier);
     let base = dirs::data_local_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
@@ -2192,13 +2204,17 @@ fn main() {
         // double-click. `rolling::daily()` produces that trailing form, hence
         // the explicit builder for a folder of the user's own, and the same
         // shape in the names Fluux gives its default daily logs.
-        let file_appender = build_log_writer(&log_dir, retention)
-            .expect("Initializing rolling file appender failed");
-        let (non_blocking, _guard) = tracing_appender::non_blocking(file_appender);
-        let file_layer = tracing_subscriber::fmt::layer()
-            .with_writer(non_blocking)
-            .with_ansi(false)
-            .with_filter(file_filter);
+        let (file_layer, _guard) = open_log_writer(&log_dir, retention)
+            .map(|writer| {
+                let (non_blocking, guard) = tracing_appender::non_blocking(writer);
+                let layer = tracing_subscriber::fmt::layer()
+                    .with_writer(non_blocking)
+                    .with_ansi(false)
+                    .with_filter(file_filter);
+                (layer, guard)
+            })
+            .unzip();
+        let logs_to_file = file_layer.is_some();
 
         // Stderr layer: only when --verbose or --log-file is passed
         let stderr_layer =
@@ -2236,7 +2252,9 @@ fn main() {
         // We use forget() since we want it to live until process exit.
         std::mem::forget(_guard);
 
-        eprintln!("Log file: {}", log_dir.display());
+        if logs_to_file {
+            eprintln!("Log file: {}", log_dir.display());
+        }
     }
 
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -4010,9 +4028,31 @@ mod tests {
         }
     }
 
+    // Intent: safe retention never keeps the app from starting, also where no log name is safe.
+    #[test]
+    fn a_log_that_cannot_be_opened_leaves_the_caller_running_without_one() {
+        let dir = log_folder("blocked");
+        std::fs::create_dir(dir.join(LOG_PRUNE_LOCK)).unwrap();
+        std::fs::create_dir(dir.join(spare_log_name(utc_day()))).unwrap();
+
+        assert!(open_log_writer(&dir, Retention::Prune).is_none());
+
+        assert_eq!(dated_logs(&dir).len(), 20);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(any(unix, windows))]
+    fn link_file(target: &std::path::Path, link: &std::path::Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        // Needs an administrator or developer mode.
+        #[cfg(windows)]
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
+
     // Intent: the retention filter never removes the file receiving diagnostics, also where the
     // day's name is a link to an older log.
-    #[cfg(unix)]
+    #[cfg(any(unix, windows))]
     #[test]
     fn a_linked_day_name_is_not_written_through() {
         for retention in [Retention::Prune, Retention::Register] {
@@ -4021,7 +4061,7 @@ mod tests {
                 let day = utc_day() + u64::from(rolls_over);
                 let old = dir.join("fluux.2026-01-01.log");
                 let before = std::fs::read_to_string(&old).unwrap();
-                std::os::unix::fs::symlink(&old, dir.join(daily_log_name(day))).unwrap();
+                link_file(&old, &dir.join(daily_log_name(day)));
 
                 let mut writer = build_log_writer(&dir, retention).unwrap();
                 if let LogWriter::Daily(log) = &mut writer {
