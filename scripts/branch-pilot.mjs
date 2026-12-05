@@ -152,8 +152,10 @@ export async function selectProjects(files, projects = discoverProjects(), confi
         suites.some(suite => name === `${suite}-chromium` || name === `${suite}-webkit`) ||
         [...roots].some(root => affected(root))) selected.push(name)
   }
-  // Standalone live/screenshot configs are outside this Linux invariant pilot.
-  const missing = files.filter(file => /^e2e\/[^/]+\.ts$/.test(file) && !/playwright\.|\.live\.ts$|screenshots\.ts$/.test(file) && existsSync(file) && !covered.has(file))
+  // Live/screenshot configs and the opt-in macOS window check have separate execution routes.
+  const missing = files.filter(file => /^e2e\/[^/]+\.ts$/.test(file) &&
+    file !== 'e2e/scroll-header-edge-window.ts' &&
+    !/playwright\.|\.live\.ts$|screenshots\.ts$/.test(file) && existsSync(file) && !covered.has(file))
   if (missing.length) throw new Error(`No invariant project owns changed browser files: ${missing.join(', ')}`)
   return selected.sort()
 }

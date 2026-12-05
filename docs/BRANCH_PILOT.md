@@ -104,8 +104,10 @@ incomplete coverage, not an empty passing selection.
   Media fixtures select scroll-media-boxes. The install guard and its lock-check
   dependency select all invariant projects as shared configuration inputs.
   New top-level test files without a configured invariant or standalone keyboard
-  owner fail discovery. Live-account and screenshot configurations remain outside
-  this Linux pilot.
+  owner fail discovery. Live-account and screenshot configurations, plus the
+  opt-in macOS window test `e2e/scroll-header-edge-window.ts`, remain outside
+  this Linux pilot. That window test keeps its dedicated Mac route and does not
+  suppress eligible owners when both appear in a change.
 - Shared production code has explicit UI contracts: navigation/history, keyboard
   navigation, Sidebar and ChatLayout select room navigation/activation/joining,
   command palette, saved messages and room-read markers. Focus/modal input selects

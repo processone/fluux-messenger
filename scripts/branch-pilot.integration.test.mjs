@@ -13,6 +13,20 @@ test('changed invariant files select exactly their configured engines', async ()
   assert.deepEqual(await selectProjects(['e2e/scroll-native-pan.ts'], projects), ['scroll-native-pan-chromium'])
 })
 
+// The approved Linux scope leaves composited-window checks on their opt-in macOS route.
+test('opt-in macOS window inputs do not suppress eligible Linux owners', async () => {
+  const optIn = 'e2e/scroll-header-edge-window.ts'
+  const eligible = 'e2e/room-read-markers.ts'
+  const owners = inventory.projects.filter(project => project.roots.includes(eligible))
+  assert.deepEqual(await selectProjects([optIn], projects), [])
+  const selected = await selectProjects([optIn, eligible], projects)
+  assert.deepEqual(selected, owners.map(project => project.id).sort())
+  for (const engine of ['chromium', 'webkit']) {
+    assert.deepEqual(executionPlan(selected, projects, engine).projects,
+      owners.filter(project => project.engine === engine).map(project => project.id).sort())
+  }
+})
+
 test('shared browser helpers select their real importing projects', async () => {
   const selected = await selectProjects(['e2e/harness/scrollHarness.ts'], discoverProjects())
   assert.ok(selected.includes('harness-navigate-room-chromium'))
@@ -105,6 +119,8 @@ test('the fixed policy inventory still reports an unowned new browser test', asy
   const unowned = `e2e/pilot-unowned-${process.pid}.ts`
   copyFileSync(source, unowned, constants.COPYFILE_EXCL)
   try {
-    await assert.rejects(selectProjects([unowned], projects), /No invariant project owns changed browser files/)
+    for (const files of [[unowned], ['e2e/scroll-header-edge-window.ts', source, unowned]]) {
+      await assert.rejects(selectProjects(files, projects), /No invariant project owns changed browser files/)
+    }
   } finally { rmSync(unowned, { force: true }) }
 })
