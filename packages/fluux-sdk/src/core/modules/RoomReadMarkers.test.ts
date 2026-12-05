@@ -980,6 +980,45 @@ describe('RoomReadMarkers', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  // Intent (review of the focus recovery): two viewing resets in one turn ask the room once.
+  it('asks the room once when two viewing resets in one turn interrupt its check', async () => {
+    vi.useFakeTimers()
+    await markers.receive(roomJid, marker('archive-a'))
+    const held: ((reply: Element) => void)[] = []
+    iq.mockImplementation(() => new Promise(resolve => { held.push(resolve) }))
+    markers.observe(xml('presence', { from: `${roomJid}/Bob` }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(held).toHaveLength(1)
+    void markers.suspendViewing(); void markers.suspendViewing()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(held).toHaveLength(2)
+    held[1](disco())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(markers.eligible(roomJid)).toBe(true)
+  })
+
+  // Intent (review of the focus recovery): a focus change neither retries a failed room
+  // check early nor drops its retry.
+  it('keeps a failed room check\'s retry delay and step across a focus change', async () => {
+    vi.useFakeTimers()
+    await markers.receive(roomJid, marker('archive-a'))
+    iq.mockRejectedValue(new Error('Room information unavailable'))
+    markers.observe(xml('presence', { from: `${roomJid}/Bob` }))
+    await vi.advanceTimersByTimeAsync(0)
+    const failed = iq.mock.calls.length
+    await vi.advanceTimersByTimeAsync(1_000)
+    await markers.refreshForegroundConsent()
+    await vi.advanceTimersByTimeAsync(ROOM_MARKER_DISCOVERY_RETRY_DELAYS[0] - 1_001)
+    expect(iq).toHaveBeenCalledTimes(failed)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(iq).toHaveBeenCalledTimes(failed + 1)
+    // That retry failed as well, so the next one waits the second delay.
+    await vi.advanceTimersByTimeAsync(ROOM_MARKER_DISCOVERY_RETRY_DELAYS[1] - 1)
+    expect(iq).toHaveBeenCalledTimes(failed + 1)
+    await vi.advanceTimersByTimeAsync(1)
+    expect(iq).toHaveBeenCalledTimes(failed + 2)
+  })
+
   it('waits for the room arrival queue before resolving a delayed burst target', async () => {
     const target = rows[1]
     rows = []
