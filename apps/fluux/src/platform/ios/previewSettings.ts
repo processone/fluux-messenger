@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 const key = (account: string) => `fluux-ios-ox-previews:${account}`
 /** Why previews could not be enabled, as shown under the setting. */
-export type PreviewProblem = 'credential' | 'refused' | 'key' | 'server' | 'policy' | 'unavailable'
+export type PreviewProblem = 'credential' | 'refused' | 'key' | 'server' | 'policy' | 'unsupported' | 'untrusted' | 'unavailable'
 export interface PreviewFailure {
   problem: PreviewProblem
   /** The native error of an `unavailable` failure, for a bug report; it carries no secret. */

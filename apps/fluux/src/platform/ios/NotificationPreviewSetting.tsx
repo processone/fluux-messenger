@@ -9,6 +9,8 @@ const PROBLEM_TEXT: Record<PreviewProblem, string> = {
   key: 'settings.oxNotificationPreviewKeyUnavailable',
   server: 'settings.oxNotificationPreviewServerUnreachable',
   policy: 'settings.oxNotificationPreviewPolicyRefused',
+  unsupported: 'settings.oxNotificationPreviewPolicyUnsupported',
+  untrusted: 'settings.oxNotificationPreviewCertificateUntrusted',
   unavailable: 'settings.oxNotificationPreviewFailed',
 }
 export function NotificationPreviewSetting() {

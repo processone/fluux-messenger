@@ -26,7 +26,7 @@ pub mod identity;
 mod xml;
 mod xmpp;
 pub use event::{ArchiveEvent, EventKind};
-pub use xmpp::{FastToken, PolicyRefused, PolicyRetired, Refused};
+pub use xmpp::{is_untrusted, FastToken, PolicyRefused, PolicyRetired, PolicyUnsupported, Refused};
 const LIMIT: usize = 64 * 1024;
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Endpoint {
@@ -40,9 +40,11 @@ pub struct Verifier {
     #[serde(rename = "publicArmored")]
     pub public_armored: String,
 }
-/// Answers whether the caller's authority for this attempt (the app's policy generation, or the
-/// extension's published snapshot) is still current; asked before every credential write.
-pub type Gate = Arc<dyn Fn() -> bool + Send + Sync>;
+/// Runs `write` only while the caller's authority for this attempt (the app's policy generation,
+/// or the extension's published snapshot) is still current, and keeps that authority from being
+/// retired until `write` returns. Returns whether `write` ran. A credential write, never the
+/// wait for the server's reply, is what it covers.
+pub type Gate = Arc<dyn Fn(&mut dyn FnMut()) -> bool + Send + Sync>;
 #[derive(Deserialize, Serialize)]
 pub struct Request {
     pub account: String,
@@ -334,15 +336,29 @@ pub unsafe extern "C" fn fluux_nse_free(handle: *mut Arc<AtomicBool>) {
         drop(Box::from_raw(handle));
     }
 }
-/// Callback answering whether the snapshot and ledger session this invocation started from are still current.
-pub type NativeGate = extern "C" fn(*mut std::ffi::c_void) -> bool;
+/// Callback that runs `run(run_context)` only while the snapshot and ledger session this
+/// invocation started from are current, holding off their retirement until it returns.
+pub type NativeGate = extern "C" fn(
+    *mut std::ffi::c_void,
+    extern "C" fn(*mut std::ffi::c_void),
+    *mut std::ffi::c_void,
+) -> bool;
 struct GateContext(*mut std::ffi::c_void);
 // The caller promises the context outlives the invocation and may be read from any thread.
 unsafe impl Send for GateContext {}
 unsafe impl Sync for GateContext {}
+extern "C" fn run_write(write: *mut std::ffi::c_void) {
+    // SAFETY: `write` is the address of the `&mut dyn FnMut()` that `admit` keeps alive for this call.
+    unsafe { (*(write as *mut &mut dyn FnMut()))() }
+}
 impl GateContext {
-    fn ask(&self, gate: NativeGate) -> bool {
-        gate(self.0)
+    fn admit(&self, gate: NativeGate, write: &mut dyn FnMut()) -> bool {
+        let mut write: &mut dyn FnMut() = write;
+        gate(
+            self.0,
+            run_write,
+            &mut write as *mut &mut dyn FnMut() as *mut std::ffi::c_void,
+        )
     }
 }
 /// # Safety
@@ -359,8 +375,8 @@ pub unsafe extern "C" fn fluux_nse_preview_gated(
     context: *mut std::ffi::c_void,
 ) -> usize {
     let context = GateContext(context);
-    preview(handle, input, len, output, capacity, move || {
-        context.ask(gate)
+    preview(handle, input, len, output, capacity, move |write| {
+        context.admit(gate, write)
     })
 }
 unsafe fn preview(
@@ -369,7 +385,7 @@ unsafe fn preview(
     len: usize,
     output: *mut u8,
     capacity: usize,
-    gate: impl Fn() -> bool + Send + Sync + 'static,
+    gate: impl Fn(&mut dyn FnMut()) -> bool + Send + Sync + 'static,
 ) -> usize {
     if handle.is_null() || input.is_null() || output.is_null() || len > 1024 * 1024 {
         return 0;
@@ -450,5 +466,37 @@ mod token_refusal {
         };
         assert_eq!(outcome(true)["tokenRefused"], true);
         assert!(outcome(false).get("tokenRefused").is_none());
+    }
+}
+
+#[cfg(test)]
+mod native_gate {
+    use super::*;
+
+    extern "C" fn admits(
+        _: *mut std::ffi::c_void,
+        run: extern "C" fn(*mut std::ffi::c_void),
+        write: *mut std::ffi::c_void,
+    ) -> bool {
+        run(write);
+        true
+    }
+    extern "C" fn retired(
+        _: *mut std::ffi::c_void,
+        _: extern "C" fn(*mut std::ffi::c_void),
+        _: *mut std::ffi::c_void,
+    ) -> bool {
+        false
+    }
+
+    // The Swift side runs the Rust write inside its own lock through this C callback pair.
+    #[test]
+    fn the_native_gate_runs_the_write_only_when_it_admits_it() {
+        let context = GateContext(std::ptr::null_mut());
+        let mut sent = 0;
+        assert!(context.admit(admits, &mut || sent += 1));
+        assert_eq!(sent, 1);
+        assert!(!context.admit(retired, &mut || sent += 1));
+        assert_eq!(sent, 1);
     }
 }

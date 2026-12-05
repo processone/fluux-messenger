@@ -873,6 +873,8 @@
     "oxNotificationPreviewKeyUnavailable": "Twojego klucza OpenPGP nie można użyć do podglądów. Upewnij się, że OpenPGP jest odblokowane, a klucz ma niewygasły podklucz szyfrujący.",
     "oxNotificationPreviewServerUnreachable": "Nie udało się połączyć z serwerem, aby skonfigurować podglądy. Sprawdź połączenie i spróbuj ponownie.",
     "oxNotificationPreviewPolicyRefused": "Twój serwer nie spełnił wybranego minimalnego poziomu połączenia, więc podglądy nie zostały skonfigurowane. Powiadomienia pozostają ogólne.",
+    "oxNotificationPreviewPolicyUnsupported": "To urządzenie nie może zapewnić ustawionego minimalnego poziomu połączenia, więc podglądy nie zostały skonfigurowane. Powiadomienia pozostają ogólne.",
+    "oxNotificationPreviewCertificateUntrusted": "Certyfikat serwera został odrzucony, więc podglądy nie zostały skonfigurowane. Powiadomienia pozostają ogólne.",
     "oxNotificationPreviewPasswordRefused": "Serwer odrzucił to hasło.",
     "oxNotificationPreviewPasswordSubmit": "Włącz podglądy",
         "title": "Ustawienia",

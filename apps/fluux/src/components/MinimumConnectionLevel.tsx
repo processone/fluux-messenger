@@ -2,7 +2,7 @@ import { useId, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
 import { useAvailableMinimumLevels } from '@/utils/nativeMinimumLevels'
-import { connectionMinimumForDisplay, saveConnectionMinimum, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
+import { commitConnectionMinimum, connectionMinimumForDisplay, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 
 function useSavedMinimum(jid: string): number {
   return useSyncExternalStore(subscribeConnectionMinimum, () => connectionMinimumForDisplay(jid))
@@ -37,8 +37,7 @@ export function LoginMinimumConnectionLevel({ jid, disabled }: { jid: string; di
   return <div>
     <MinimumLevelSelect value={value} disabled={disabled || !validateBareJid(jid.trim()).valid}
       onChange={value => {
-        try { saveConnectionMinimum(jid, value); setError('') }
-        catch (failure) { setError(String(failure)) }
+        commitConnectionMinimum(jid, value).then(() => setError(''), failure => setError(String(failure)))
       }} />
     {error && <p role="alert" className="text-sm text-fluux-error">{error}</p>}
   </div>
@@ -61,12 +60,11 @@ export function AccountMinimumConnectionLevel() {
       className="rounded-lg bg-fluux-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
       onClick={() => {
         if (!jid || isConnecting) return
-        try {
-          saveConnectionMinimum(jid, value)
+        commitConnectionMinimum(jid, value).then(() => {
           setError('')
           setDraft(null)
           client.connection.reconnectForPolicyChange()
-        } catch (failure) { setError(String(failure)) }
+        }, failure => setError(String(failure)))
       }}>{t(isConnected ? 'connectionMinimum.saveReconnect' : 'common.save')}</button>
     {error && <p role="alert" className="text-sm text-fluux-error">{error}</p>}
   </div>

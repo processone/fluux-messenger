@@ -870,6 +870,8 @@
     "oxNotificationPreviewKeyUnavailable": "Votre clé OpenPGP ne peut pas servir aux aperçus. Vérifiez qu’OpenPGP est déverrouillé et que votre clé a une sous-clé de chiffrement non expirée.",
     "oxNotificationPreviewServerUnreachable": "Impossible de joindre votre serveur pour configurer les aperçus. Vérifiez votre connexion et réessayez.",
     "oxNotificationPreviewPolicyRefused": "Votre serveur n'a pas pu respecter votre niveau de connexion minimal, les aperçus n'ont donc pas été configurés. Les notifications restent génériques.",
+    "oxNotificationPreviewPolicyUnsupported": "Cet appareil ne peut pas offrir votre niveau de connexion minimal, les aperçus n'ont donc pas été configurés. Les notifications restent génériques.",
+    "oxNotificationPreviewCertificateUntrusted": "Le certificat de votre serveur a été rejeté, les aperçus n'ont donc pas été configurés. Les notifications restent génériques.",
     "oxNotificationPreviewPasswordRefused": "Le serveur a refusé ce mot de passe.",
     "oxNotificationPreviewPasswordSubmit": "Activer les aperçus",
         "title": "Paramètres",

@@ -867,6 +867,8 @@
     "oxNotificationPreviewKeyUnavailable": "Your OpenPGP key cannot be used for previews. Make sure OpenPGP is unlocked and your key has an encryption subkey that has not expired.",
     "oxNotificationPreviewServerUnreachable": "Your server could not be reached to set up previews. Check your connection and try again.",
     "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyUnsupported": "This device cannot offer your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewCertificateUntrusted": "Your server's certificate was rejected, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "The server refused this password.",
     "oxNotificationPreviewPasswordSubmit": "Enable previews",
         "title": "Settings",

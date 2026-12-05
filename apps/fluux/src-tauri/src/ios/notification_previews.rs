@@ -13,7 +13,7 @@ use std::sync::Arc;
 #[cfg(any(target_os = "ios", test))]
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, OnceLock, RwLock},
 };
 #[cfg(target_os = "ios")]
 use tauri::State;
@@ -33,10 +33,29 @@ fn policies() -> &'static Mutex<(u64, HashMap<String, Policy>)> {
     static POLICIES: OnceLock<Mutex<(u64, HashMap<String, Policy>)>> = OnceLock::new();
     POLICIES.get_or_init(|| Mutex::new((0, HashMap::new())))
 }
+/// Credential writes hold this for reading; retiring or changing a policy takes it for writing,
+/// so no write that was admitted under the old policy can still be starting once the change has
+/// returned, and none starts after it.
+#[cfg(any(target_os = "ios", test))]
+fn admission() -> &'static RwLock<()> {
+    static ADMISSION: OnceLock<RwLock<()>> = OnceLock::new();
+    ADMISSION.get_or_init(|| RwLock::new(()))
+}
+/// Runs `write` only while `policy` is still the account's, atomically with retirement.
+#[cfg(any(target_os = "ios", test))]
+fn admit(account: &str, policy: Policy, write: &mut dyn FnMut()) -> bool {
+    let _admitted = admission().read().unwrap_or_else(|e| e.into_inner());
+    if !still_current(account, policy) {
+        return false;
+    }
+    write();
+    true
+}
 /// Records the account's saved floor; a changed floor starts a new generation.
 #[cfg(any(target_os = "ios", test))]
 fn set_policy(account: &str, level: u8) -> Result<Policy, String> {
     minimum::parse(level)?;
+    let _retiring = admission().write().unwrap_or_else(|e| e.into_inner());
     let mut guard = policies()
         .lock()
         .map_err(|_| "Policy unavailable".to_string())?;
@@ -54,6 +73,7 @@ fn set_policy(account: &str, level: u8) -> Result<Policy, String> {
 /// Forgets the account's policy so every attempt fails closed until a floor is reported again.
 #[cfg(any(target_os = "ios", test))]
 fn drop_policy(account: &str) -> Result<(), String> {
+    let _retiring = admission().write().unwrap_or_else(|e| e.into_inner());
     policies()
         .lock()
         .map_err(|_| "Policy unavailable".to_string())?
@@ -102,8 +122,6 @@ pub struct Endpoint {
 #[derive(Serialize)]
 pub struct Material {
     minimum: u8,
-    /// The native policy generation this material was prepared under.
-    generation: u64,
     domain: String,
     endpoints: Vec<Endpoint>,
     secret_b64: String,
@@ -119,6 +137,12 @@ const CREDENTIAL_REFUSED: &str = "credential-refused";
 /// not found incompatible and a refresh follows.
 #[cfg(target_os = "ios")]
 const POLICY_CHANGED: &str = "policy-changed";
+/// This device's crypto provider cannot offer the account's minimum level; the server was not asked.
+#[cfg(target_os = "ios")]
+const POLICY_UNSUPPORTED: &str = "minimum-unsupported";
+/// The server's certificate was rejected by the platform verifier.
+#[cfg(target_os = "ios")]
+const CERTIFICATE_UNTRUSTED: &str = "certificate-untrusted";
 /// The server or its routing could not meet the account's minimum connection level.
 #[cfg(any(target_os = "ios", test))]
 const POLICY_REFUSED: &str = "minimum-level";
@@ -143,7 +167,6 @@ pub async fn ios_notification_preview_material(
     }
     Ok(Material {
         minimum: policy.level,
-        generation: policy.generation,
         endpoints,
         domain,
         secret_b64: base64::engine::general_purpose::STANDARD.encode(secret),
@@ -221,7 +244,7 @@ async fn engine_request(
     // Asked after each socket's TLS result and before every credential write, so a change
     // while features or a FAST verdict are pending still sends nothing.
     let account = account_jid.to_owned();
-    request.gate = Some(Arc::new(move || still_current(&account, policy)));
+    request.gate = Some(Arc::new(move |write| admit(&account, policy, write)));
     Ok(request)
 }
 
@@ -241,6 +264,10 @@ async fn run_engine<T: Send + 'static>(
                 POLICY_CHANGED.to_string()
             } else if error.is::<fluux_nse_openpgp::PolicyRefused>() {
                 POLICY_REFUSED.to_string()
+            } else if error.is::<fluux_nse_openpgp::PolicyUnsupported>() {
+                POLICY_UNSUPPORTED.to_string()
+            } else if fluux_nse_openpgp::is_untrusted(&error) {
+                CERTIFICATE_UNTRUSTED.to_string()
             } else {
                 SERVER_UNREACHABLE.to_string()
             }
@@ -388,5 +415,34 @@ mod tests {
         drop_policy(account).unwrap();
         assert!(!still_current(account, raised));
         assert!(policy_of(account).is_err());
+    }
+
+    // The approved plan requires every credential write to honor the current floor: a change must
+    // wait for a write already admitted, and a write after it must be refused.
+    #[test]
+    fn a_floor_change_waits_for_an_admitted_write_and_refuses_later_ones() {
+        let account = "admission@account.example";
+        let old = set_policy(account, 1).unwrap();
+        let (started, started_rx) = std::sync::mpsc::channel();
+        let (finish, finish_rx) = std::sync::mpsc::channel::<()>();
+        let writer = std::thread::spawn(move || {
+            admit(account, old, &mut || {
+                started.send(()).unwrap();
+                finish_rx.recv().unwrap();
+            })
+        });
+        started_rx.recv().unwrap();
+        let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = changed.clone();
+        let retire = std::thread::spawn(move || {
+            set_policy(account, 2).unwrap();
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        });
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert!(!changed.load(std::sync::atomic::Ordering::SeqCst));
+        finish.send(()).unwrap();
+        assert!(writer.join().unwrap());
+        retire.join().unwrap();
+        assert!(!admit(account, old, &mut || panic!("stale write")));
     }
 }

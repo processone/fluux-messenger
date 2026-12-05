@@ -867,6 +867,8 @@
     "oxNotificationPreviewKeyUnavailable": "OpenPGP 키를 미리보기에 사용할 수 없습니다. OpenPGP가 잠금 해제되어 있고 키에 만료되지 않은 암호화 하위 키가 있는지 확인하세요.",
     "oxNotificationPreviewServerUnreachable": "미리보기를 설정하기 위해 서버에 연결할 수 없습니다. 연결을 확인하고 다시 시도하세요.",
     "oxNotificationPreviewPolicyRefused": "서버가 설정한 최소 연결 수준을 충족하지 못해 미리보기를 설정하지 못했습니다. 알림은 일반 알림으로 유지됩니다.",
+    "oxNotificationPreviewPolicyUnsupported": "이 기기는 설정한 최소 연결 수준을 제공할 수 없어 미리보기가 설정되지 않았습니다. 알림은 일반 형태로 유지됩니다.",
+    "oxNotificationPreviewCertificateUntrusted": "서버 인증서가 거부되어 미리보기가 설정되지 않았습니다. 알림은 일반 형태로 유지됩니다.",
     "oxNotificationPreviewPasswordRefused": "서버가 이 비밀번호를 거부했습니다.",
     "oxNotificationPreviewPasswordSubmit": "미리 보기 켜기",
         "title": "설정",

@@ -53,6 +53,11 @@ export class ProxyManager {
 
   hasCurrentPolicy(): boolean { return this.proxyMinimumLevel === this.minimumLevel }
 
+  /** Waits for the adapter's capability answer before a numbered floor is judged against it. */
+  async awaitMinimumSupport(value: number): Promise<void> {
+    if (value > 0) await this.deps.proxyAdapter?.minimumLevelsKnown?.()
+  }
+
   setMinimumLevel(value: number): void {
     if (!Number.isInteger(value) || value < 0 || value > 3) {
       throw new ConnectionError('Minimum connection level is invalid; choose a supported minimum explicitly', 'connection-policy')

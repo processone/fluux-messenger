@@ -867,6 +867,8 @@
     "oxNotificationPreviewKeyUnavailable": "OpenPGP-nøkkelen din kan ikke brukes til forhåndsvisninger. Kontroller at OpenPGP er låst opp og at nøkkelen har en krypteringsundernøkkel som ikke er utløpt.",
     "oxNotificationPreviewServerUnreachable": "Kunne ikke nå serveren din for å sette opp forhåndsvisninger. Sjekk tilkoblingen og prøv igjen.",
     "oxNotificationPreviewPolicyRefused": "Serveren din kunne ikke oppfylle minstenivået du har valgt for tilkoblingen, så forhåndsvisninger ble ikke satt opp. Varslene forblir generelle.",
+    "oxNotificationPreviewPolicyUnsupported": "Denne enheten kan ikke tilby ditt minste tilkoblingsnivå, så forhåndsvisninger ble ikke satt opp. Varsler forblir generiske.",
+    "oxNotificationPreviewCertificateUntrusted": "Serverens sertifikat ble avvist, så forhåndsvisninger ble ikke satt opp. Varsler forblir generiske.",
     "oxNotificationPreviewPasswordRefused": "Serveren avviste dette passordet.",
     "oxNotificationPreviewPasswordSubmit": "Slå på forhåndsvisninger",
         "title": "Innstillinger",

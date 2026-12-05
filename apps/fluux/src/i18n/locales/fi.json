@@ -867,6 +867,8 @@
     "oxNotificationPreviewKeyUnavailable": "OpenPGP-avaintasi ei voi käyttää esikatseluihin. Varmista, että OpenPGP on avattu ja avaimellasi on voimassa oleva salauksen aliavain.",
     "oxNotificationPreviewServerUnreachable": "Palvelimeesi ei saatu yhteyttä esikatselujen määrittämiseksi. Tarkista yhteys ja yritä uudelleen.",
     "oxNotificationPreviewPolicyRefused": "Palvelimesi ei pystynyt täyttämään valitsemaasi yhteyden vähimmäistasoa, joten esikatseluja ei otettu käyttöön. Ilmoitukset pysyvät yleisinä.",
+    "oxNotificationPreviewPolicyUnsupported": "Tämä laite ei voi tarjota asettamaasi vähimmäisyhteystasoa, joten esikatseluja ei otettu käyttöön. Ilmoitukset pysyvät yleisinä.",
+    "oxNotificationPreviewCertificateUntrusted": "Palvelimen varmenne hylättiin, joten esikatseluja ei otettu käyttöön. Ilmoitukset pysyvät yleisinä.",
     "oxNotificationPreviewPasswordRefused": "Palvelin hylkäsi tämän salasanan.",
     "oxNotificationPreviewPasswordSubmit": "Ota esikatselut käyttöön",
         "title": "Asetukset",

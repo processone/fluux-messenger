@@ -46,6 +46,25 @@ export function saveConnectionMinimum(jid: string, value: number): void {
   window.dispatchEvent(new Event(minimumChanged))
 }
 
+type Retirement = (jid: string) => Promise<void>
+let retire: Retirement | undefined
+/** A platform that keeps credentials or snapshots elsewhere registers how to retire them first. */
+export function setMinimumRetirement(hook: Retirement | undefined): void { retire = hook }
+
+/**
+ * Applies a floor chosen in the interface. Whatever the platform holds under the old floor is
+ * retired first, and a retirement that cannot be confirmed refuses the change, so the new floor
+ * never takes effect while an older authority can still act.
+ */
+export async function commitConnectionMinimum(jid: string, value: number): Promise<void> {
+  accountKey(jid)
+  if (!Number.isInteger(value) || value < 0 || value > 3) {
+    throw new Error('Minimum connection level is invalid or unsupported')
+  }
+  if (retire) await retire(jid)
+  saveConnectionMinimum(jid, value)
+}
+
 export function connectionMinimumForDisplay(jid: string): number {
   if (!validateBareJid(getBareJid(jid.trim())).valid) return 0
   try { return readConnectionMinimum(jid) } catch { return -1 }

@@ -55,14 +55,11 @@ fn mechanisms(parent: &Node, ns: &str) -> Vec<String> {
         .collect()
 }
 
-/// Every credential write asks the caller's gate first: the floor can change while the server
-/// is still answering features or a FAST verdict, and nothing secret may follow once it has.
-fn admit(r: &Request) -> Result<()> {
-    ensure!(
-        r.gate.as_ref().is_none_or(|current| current()),
-        PolicyRetired
-    );
-    Ok(())
+/// Sends a credential-bearing element only while the caller's policy is current, and holds the
+/// policy against retirement for the write itself: the floor can change while the server is still
+/// answering features or a FAST verdict, and a check made earlier would not cover the write.
+fn send_credential(x: &mut Xmpp, r: &Request, text: &str) -> Result<()> {
+    admitted(r, || x.send(text))
 }
 
 fn local_part(r: &Request) -> Result<&str> {
@@ -130,13 +127,16 @@ fn sasl2(
             Purpose::Session => format!("<fast xmlns='{FAST}'/>{request}"),
             Purpose::Invalidate => format!("<fast xmlns='{FAST}' invalidate='true'/>"),
         };
-        admit(r)?;
-        x.send(&authenticate_element(
+        send_credential(
+            x,
             r,
-            FAST_MECHANISM,
-            &token_response(user, &r.fast_token),
-            &extra,
-        ))?;
+            &authenticate_element(
+                r,
+                FAST_MECHANISM,
+                &token_response(user, &r.fast_token),
+                &extra,
+            ),
+        )?;
         if let Some(token) = verdict(x, r)? {
             if purpose == Purpose::Session {
                 *issued = token;
@@ -151,13 +151,16 @@ fn sasl2(
         mechanisms(auth, SASL2).iter().any(|m| m == "PLAIN"),
         "PLAIN unavailable"
     );
-    admit(r)?;
-    x.send(&authenticate_element(
+    send_credential(
+        x,
         r,
-        "PLAIN",
-        &B64.encode(format!("\0{user}\0{}", r.password)),
-        if fast { &request } else { "" },
-    ))?;
+        &authenticate_element(
+            r,
+            "PLAIN",
+            &B64.encode(format!("\0{user}\0{}", r.password)),
+            if fast { &request } else { "" },
+        ),
+    )?;
     *issued = verdict(x, r)?.ok_or(Refused)?;
     Ok(())
 }
@@ -172,11 +175,14 @@ fn legacy(x: &mut Xmpp, r: &Request, features: &Node, opening: &str) -> Result<(
         "PLAIN unavailable"
     );
     ensure!(!r.password.is_empty(), "no password");
-    admit(r)?;
-    x.send(&format!(
-        "<auth xmlns='{SASL}' mechanism='PLAIN'>{}</auth>",
-        B64.encode(format!("\0{}\0{}", local_part(r)?, r.password))
-    ))?;
+    send_credential(
+        x,
+        r,
+        &format!(
+            "<auth xmlns='{SASL}' mechanism='PLAIN'>{}</auth>",
+            B64.encode(format!("\0{}\0{}", local_part(r)?, r.password))
+        ),
+    )?;
     let auth = stanza(&x.next()?)?;
     ensure!(auth.ns == SASL, "SASL reply");
     if auth.name == "failure" {

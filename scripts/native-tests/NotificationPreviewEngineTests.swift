@@ -20,6 +20,7 @@ private enum Server {
     // Retires the snapshot between the worker's checks and the engine's pre-authentication gate.
     static var retireBeforeAuthentication = false
     static var gateRefusals = 0
+    static var credentialSent = false
     static let entered = DispatchSemaphore(value: 0)
     static let release = DispatchSemaphore(value: 0)
 
@@ -60,12 +61,15 @@ private enum Server {
 @_cdecl("fluux_nse_cancel") func fakeCancel(_ handle: UnsafeMutableRawPointer) {}
 @_cdecl("fluux_nse_preview_gated") func fakePreview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
                                              _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int,
-                                             _ gate: @convention(c) (UnsafeMutableRawPointer?) -> Bool,
+                                             _ gate: @convention(c) (UnsafeMutableRawPointer?, @convention(c) (UnsafeMutableRawPointer?) -> Void, UnsafeMutableRawPointer?) -> Bool,
                                              _ context: UnsafeMutableRawPointer?) -> Int {
     Server.requireFileLock()
-    // The real engine asks the gate after a socket's TLS check and before any credential is sent.
+    // The real engine hands the gate its credential write after a socket's TLS check.
     if Server.retireBeforeAuthentication { Server.capability = false }
-    guard gate(context) else { Server.gateRefusals += 1; return 0 }
+    guard gate(context, { _ in Server.credentialSent = true }, nil), Server.credentialSent else {
+        Server.gateRefusals += 1; return 0
+    }
+    Server.credentialSent = false
     let values = try! JSONSerialization.jsonObject(with: Data(bytes: input, count: count)) as! [String: Any]
     Server.mutex.lock()
     let token = values["fast_token"] as! String

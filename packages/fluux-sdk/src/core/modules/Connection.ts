@@ -886,6 +886,7 @@ export class Connection extends BaseModule {
 
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(jid) ?? 0
+      await this.proxyManager.awaitMinimumSupport(minimum)
       this.proxyManager.setMinimumLevel(minimum)
       if (minimum > 0) {
         if (userProvidedWebSocketUrl || !canUseProxy) {
@@ -3131,6 +3132,7 @@ export class Connection extends BaseModule {
 
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0
+      await this.proxyManager.awaitMinimumSupport(minimum)
       this.proxyManager.setMinimumLevel(minimum)
       // Capture rooms early so reconnect recovery can still rejoin them even if
       // we short-circuit because the transport is already back online.

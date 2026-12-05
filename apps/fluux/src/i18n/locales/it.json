@@ -871,6 +871,8 @@
     "oxNotificationPreviewKeyUnavailable": "La tua chiave OpenPGP non può essere usata per le anteprime. Verifica che OpenPGP sia sbloccato e che la chiave abbia una sottochiave di cifratura non scaduta.",
     "oxNotificationPreviewServerUnreachable": "Impossibile raggiungere il server per configurare le anteprime. Controlla la connessione e riprova.",
     "oxNotificationPreviewPolicyRefused": "Il tuo server non ha potuto rispettare il livello minimo di connessione che hai scelto, quindi le anteprime non sono state configurate. Le notifiche restano generiche.",
+    "oxNotificationPreviewPolicyUnsupported": "Questo dispositivo non può offrire il livello minimo di connessione impostato, quindi le anteprime non sono state configurate. Le notifiche restano generiche.",
+    "oxNotificationPreviewCertificateUntrusted": "Il certificato del server è stato rifiutato, quindi le anteprime non sono state configurate. Le notifiche restano generiche.",
     "oxNotificationPreviewPasswordRefused": "Il server ha rifiutato questa password.",
     "oxNotificationPreviewPasswordSubmit": "Attiva le anteprime",
         "title": "Impostazioni",

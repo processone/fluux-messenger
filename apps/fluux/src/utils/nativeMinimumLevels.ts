@@ -48,3 +48,16 @@ export function waitForNativeLevels(answer: Promise<void>, waitMs = NATIVE_LEVEL
     void answer.finally(() => { clearTimeout(timer); resolve() })
   })
 }
+
+/** How long a numbered attempt waits for the native answer before treating its absence as unsupported. */
+export const NATIVE_LEVELS_ANSWER_MS = 15000
+
+/** Settles when the native build has answered, or after `waitMs` without an answer. */
+export function whenNativeLevelsKnown(waitMs = NATIVE_LEVELS_ANSWER_MS): Promise<void> {
+  if (reported !== null) return Promise.resolve()
+  return new Promise(resolve => {
+    const done = () => { clearTimeout(timer); window.removeEventListener(changed, done); resolve() }
+    const timer = setTimeout(done, waitMs)
+    window.addEventListener(changed, done)
+  })
+}

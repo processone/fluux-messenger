@@ -873,6 +873,8 @@
     "oxNotificationPreviewKeyUnavailable": "Váš klíč OpenPGP nelze použít pro náhledy. Ověřte, že je OpenPGP odemčené a klíč má šifrovací podklíč, jehož platnost nevypršela.",
     "oxNotificationPreviewServerUnreachable": "Server se nepodařilo kontaktovat kvůli nastavení náhledů. Zkontrolujte připojení a zkuste to znovu.",
     "oxNotificationPreviewPolicyRefused": "Váš server nesplnil minimální úroveň připojení, proto se náhledy nenastavily. Oznámení zůstávají obecná.",
+    "oxNotificationPreviewPolicyUnsupported": "Toto zařízení nemůže nabídnout vámi nastavenou minimální úroveň připojení, proto se náhledy nenastavily. Oznámení zůstávají obecná.",
+    "oxNotificationPreviewCertificateUntrusted": "Certifikát serveru byl odmítnut, proto se náhledy nenastavily. Oznámení zůstávají obecná.",
     "oxNotificationPreviewPasswordRefused": "Server toto heslo odmítl.",
     "oxNotificationPreviewPasswordSubmit": "Zapnout náhledy",
         "title": "Nastavení",

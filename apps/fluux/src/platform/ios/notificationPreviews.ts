@@ -1,4 +1,4 @@
-import { readConnectionMinimum, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
+import { readConnectionMinimum, setMinimumRetirement, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 import { connectionStore } from '@fluux/sdk'
 import i18n from 'i18next'
 import { setPreviewLedgerSession, clearPreviewLedgerSession, startIOSReadLedger } from './previewReadLedger'
@@ -32,6 +32,7 @@ export class PreviewProvisioningError extends Error {
 /** The native command reports these codes; anything else is not actionable by the user. */
 const NATIVE_PROBLEMS: Record<string, PreviewProblem> = {
   'key-unavailable': 'key', 'server-unreachable': 'server', 'credential-refused': 'refused', 'minimum-level': 'policy',
+  'minimum-unsupported': 'unsupported', 'certificate-untrusted': 'untrusted',
 }
 /** The attempt was dropped locally because the floor changed; a refresh follows, so nothing is shown. */
 const SUPERSEDED = 'policy-changed'
@@ -117,10 +118,13 @@ export function createPreviewController(deps: PreviewDependencies) {
         if (current()) await deps.write({ ...material, account: state.account, opt_in: true, peers: state.peers })
       })
     },
+    /** Ends any refresh in flight: its material was prepared under a floor that is being retired. */
+    invalidate() { generation++ },
     async stop(purge = false) { stopped = true; generation++; await enqueue(() => deps.write(null, purge)) },
   }
 }
 let refreshActive: (() => Promise<void>) | undefined
+let invalidateActive: (() => void) | undefined
 let stopActive: (() => Promise<void>) | undefined
 /** Accounts the native side holds a policy for; a floor change must reach every one of them. */
 const reported = new Set<string>()
@@ -142,15 +146,31 @@ async function syncPolicy(account: string): Promise<void> {
 }
 let unsubscribePolicyRetirement: (() => void) | undefined
 /**
- * A saved-floor change, from sign-in or Account settings, retires the old policy everywhere before
- * anything republishes: first the shared snapshot, the only authority the extension process
- * reads, then the native generation in the app process, then the refresh. Each step reads the
- * floor when it runs, so queued changes apply in order and an older value never lands last.
+ * Retires everything held under the old floor before the new one is saved: the in-flight
+ * refresh, the shared snapshot (the only authority the extension process reads) and the
+ * native generation (the app's own attempts). Any failure refuses the save, because a floor that
+ * took effect beside a live older authority would not be enforced.
+ */
+async function retireAuthorities(jid: string): Promise<void> {
+  const account = jid.split('/')[0]
+  invalidateActive?.()
+  await enqueue(async () => {
+    await write(null)
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel: null })
+  })
+}
+/**
+ * After the new floor is saved, whether from this app or another window, the native generation
+ * is reported again for every known account and the snapshot is republished under it. Each step
+ * reads the floor when it runs, so queued changes apply in order and an older value never lands last.
  */
 export function installIOSPolicyRetirement(): void {
   if (unsubscribePolicyRetirement || !platform().usesNativePush || platform().os !== 'ios') return
+  setMinimumRetirement(retireAuthorities)
   unsubscribePolicyRetirement = subscribeConnectionMinimum(() => {
     const active = connectionStore.getState().jid?.split('/')[0]
+    invalidateActive?.()
     void enqueue(async () => {
       await write(null)
       await Promise.allSettled([...new Set([...reported, ...(active ? [active] : [])])].map(syncPolicy))
@@ -160,6 +180,7 @@ export function installIOSPolicyRetirement(): void {
 export function resetIOSPolicyRetirementForTesting(): void {
   unsubscribePolicyRetirement?.()
   unsubscribePolicyRetirement = undefined
+  setMinimumRetirement(undefined)
   reported.clear()
 }
 async function write(snapshot: Record<string, unknown> | null, purge = false): Promise<void> {
@@ -235,6 +256,7 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     return controller.refresh().then(() => settle(null), (error: unknown) => { settle(failureOf(error)); throw error })
   }
   refreshActive = refresh
+  invalidateActive = () => controller.invalidate()
   stopActive = () => controller.stop(true)
   const schedule = () => { void refresh().catch(() => {}) }
   const updateAccount = () => {
@@ -257,7 +279,7 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     i18n.off('languageChanged', schedule)
     stopReadLedger()
     unsubscribes.forEach(unsubscribe => unsubscribe())
-    if (refreshActive === refresh) { refreshActive = undefined; stopActive = undefined }
+    if (refreshActive === refresh) { refreshActive = undefined; stopActive = undefined; invalidateActive = undefined }
     void controller.stop().catch(() => {})
   }
 }

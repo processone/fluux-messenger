@@ -7,10 +7,13 @@ import { XMPPClient } from '@fluux/sdk/core'
 import { setPlatformForTesting } from '@/platform'
 import { readConnectionMinimum, saveConnectionMinimum } from '@/utils/connectionMinimum'
 import en from '@/i18n/locales/en.json'
+import { loadNativeMinimumLevels } from '@/utils/nativeMinimumLevels'
 import { LoginScreen } from './LoginScreen'
 
 vi.unmock('@fluux/sdk')
 
+const native = vi.hoisted(() => ({ levels: [] as number[] }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => native.levels }))
 const credentials = vi.hoisted(() => ({
   save: vi.fn(),
   remove: vi.fn(),
@@ -55,5 +58,33 @@ describe('LoginScreen minimum refusal', () => {
     expect(credentials.save).not.toHaveBeenCalled()
     expect(credentials.remove).not.toHaveBeenCalled()
     expect(readConnectionMinimum('alex@xmpp.fixture.test')).toBe(3)
+  })
+
+  // The approved plan keeps recovery and the qualified levels reachable through the real sign-in
+  // screen on a phone, not only through the leaf control.
+  it('keeps a saved floor the phone build cannot offer visible and changeable on the sign-in screen', async () => {
+    restore(); restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+    native.levels = []
+    await loadNativeMinimumLevels()
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+    render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
+    const select = await screen.findByLabelText(en.connectionMinimum.label)
+    expect(select).toHaveValue('3')
+    expect([...select.querySelectorAll('option')].map(option => option.value)).toEqual(['0', '3'])
+    fireEvent.change(select, { target: { value: '0' } })
+    await waitFor(() => expect(readConnectionMinimum('alex@xmpp.fixture.test')).toBe(0))
+  })
+
+  it('lists the reported classical levels on the sign-in screen of a qualified phone build', async () => {
+    restore(); restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+    localStorage.clear()
+    native.levels = [1, 2]
+    await loadNativeMinimumLevels()
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+    render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
+    const select = await screen.findByLabelText(en.connectionMinimum.label)
+    expect([...select.querySelectorAll('option')].map(option => option.value)).toEqual(['0', '1', '2'])
   })
 })

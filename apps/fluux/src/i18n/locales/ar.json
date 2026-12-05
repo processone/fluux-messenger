@@ -875,6 +875,8 @@
     "oxNotificationPreviewKeyUnavailable": "لا يمكن استخدام مفتاح OpenPGP الخاص بك للمعاينات. تأكد من أن OpenPGP غير مقفل وأن مفتاحك يحتوي على مفتاح تشفير فرعي غير منتهي الصلاحية.",
     "oxNotificationPreviewServerUnreachable": "تعذر الوصول إلى خادمك لإعداد المعاينات. تحقق من اتصالك وحاول مرة أخرى.",
     "oxNotificationPreviewPolicyRefused": "لم يتمكن خادمك من تلبية الحد الأدنى لمستوى الاتصال الذي حددته، لذلك لم يتم إعداد المعاينات. ستبقى الإشعارات عامة.",
+    "oxNotificationPreviewPolicyUnsupported": "لا يمكن لهذا الجهاز تقديم الحد الأدنى لمستوى الاتصال الذي حددته، لذا لم يتم إعداد المعاينات. تبقى الإشعارات عامة.",
+    "oxNotificationPreviewCertificateUntrusted": "تم رفض شهادة الخادم، لذا لم يتم إعداد المعاينات. تبقى الإشعارات عامة.",
     "oxNotificationPreviewPasswordRefused": "رفض الخادم كلمة المرور هذه.",
     "oxNotificationPreviewPasswordSubmit": "تفعيل المعاينات",
         "title": "الإعدادات",

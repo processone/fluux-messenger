@@ -189,6 +189,29 @@ fn esc(s: &str) -> String {
 /// as distinct from a network or credential failure.
 #[derive(Debug)]
 pub struct PolicyRefused;
+/// This build's crypto provider cannot offer anything the account's floor allows, so nothing was
+/// sent; the server was never asked and is not at fault.
+#[derive(Debug)]
+pub struct PolicyUnsupported;
+impl std::fmt::Display for PolicyUnsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("this device cannot offer the minimum connection level")
+    }
+}
+impl std::error::Error for PolicyUnsupported {}
+/// True when the platform verifier rejected the server's certificate, which no minimum level or
+/// network retry changes.
+pub fn is_untrusted(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        let rejected = |e: &rustls::Error| matches!(e, rustls::Error::InvalidCertificate(_));
+        cause.downcast_ref::<rustls::Error>().is_some_and(rejected)
+            || cause
+                .downcast_ref::<std::io::Error>()
+                .and_then(|io| io.get_ref())
+                .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+                .is_some_and(rejected)
+    })
+}
 /// The caller's policy generation changed before authentication began.
 #[derive(Debug)]
 pub struct PolicyRetired;
@@ -204,6 +227,16 @@ impl std::fmt::Display for PolicyRefused {
     }
 }
 impl std::error::Error for PolicyRefused {}
+/// Runs one write only while the gate admits it; without a gate the attempt is ungated.
+fn admitted(r: &Request, write: impl FnOnce() -> Result<()>) -> Result<()> {
+    let Some(gate) = r.gate.as_ref() else {
+        return write();
+    };
+    let (mut write, mut outcome) = (Some(write), None);
+    let ran = gate(&mut || outcome = write.take().map(|write| write()));
+    ensure!(ran, PolicyRetired);
+    outcome.context("gated write did not run")?
+}
 fn minimum(r: &Request) -> Result<Minimum> {
     Minimum::from_level(r.minimum).context("minimum connection level is not supported")
 }
@@ -253,7 +286,7 @@ fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
         });
         // No offer can satisfy the floor with this provider: refused locally, nothing was sent.
         if provider.kx_groups.is_empty() || provider.cipher_suites.is_empty() {
-            return Err(PolicyRefused.into());
+            return Err(PolicyUnsupported.into());
         }
     }
     let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
@@ -371,6 +404,7 @@ fn each_endpoint<T>(
     // falls back to the plain sign-in only when no endpoint offers FAST (XEP-0484).
     let mut last = None;
     let mut policy_refused = false;
+    let mut untrusted: Option<anyhow::Error> = None;
     for fast_only in [true, false] {
         if !fast_only
             && (purpose != Purpose::Session
@@ -401,6 +435,9 @@ fn each_endpoint<T>(
                 Err(e) if e.is::<ArchiveUnavailable>() || e.is::<Refused>() => return Err(e),
                 // The gate retires the whole attempt; another endpoint must not continue it.
                 Err(e) if e.is::<PolicyRetired>() => return Err(e),
+                // The provider is the same for every endpoint, so no other one can succeed.
+                Err(e) if e.is::<PolicyUnsupported>() => return Err(e),
+                Err(e) if is_untrusted(&e) => untrusted = Some(e),
                 Err(e) => {
                     policy_refused |= e.is::<PolicyRefused>();
                     fast_unavailable |= e.is::<FastUnavailable>();
@@ -415,6 +452,10 @@ fn each_endpoint<T>(
     // Another endpoint's network failure must not hide that a reachable one cannot meet the floor.
     if policy_refused {
         return Err(PolicyRefused.into());
+    }
+    // A rejected certificate is a trust failure, not an unreachable server.
+    if let Some(error) = untrusted {
+        return Err(error);
     }
     Err(last.context("no endpoint")?)
 }
@@ -489,10 +530,8 @@ fn on_endpoint<T>(
     enforce(&mut tls, floor)?;
     // The account's policy can change while this socket was being set up: nothing secured
     // or secret may follow once it has, whatever floor the socket was checked against.
-    ensure!(
-        !cancelled.load(Ordering::Relaxed) && r.gate.as_ref().is_none_or(|current| current()),
-        PolicyRetired
-    );
+    ensure!(!cancelled.load(Ordering::Relaxed), PolicyRetired);
+    admitted(r, || Ok(()))?;
     x.transport = Transport::Tls(Box::new(tls));
     // ejabberd offers SASL2 only on a stream that names its sender; that is sent under TLS only (RFC 6120 §4.7.1).
     let secured = opening.replacen(
@@ -908,7 +947,7 @@ mod tests {
     fn unsupported_floors_refuse_the_session() {
         assert!(config(&with_minimum(3), floor(3))
             .unwrap_err()
-            .is::<PolicyRefused>());
+            .is::<PolicyUnsupported>());
         assert!(config(&with_minimum(0), floor(0)).is_ok());
         // A valid endpoint is present, so only the floor can make this fail.
         let session = each_endpoint(
@@ -1093,12 +1132,40 @@ mod tests {
         assert!(server.join().unwrap().is_empty());
     }
 
+    // A certificate the verifier rejects is reported as untrusted, not as an unreachable server
+    // or a floor the server could not meet, at any floor.
+    #[test]
+    fn a_certificate_for_another_name_is_untrusted_not_unreachable() {
+        for level in [0, 2] {
+            let (address, server) = serve_fixture(&rustls::version::TLS13);
+            let request = Request {
+                endpoints: vec![Endpoint {
+                    address: address.to_string(),
+                    tls_name: "other.invalid".into(),
+                    direct_tls: true,
+                }],
+                password: "synthetic".into(),
+                ..with_minimum(level)
+            };
+            let error = provision(
+                &request,
+                Instant::now() + Duration::from_secs(3),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .unwrap_err();
+            assert!(is_untrusted(&error), "level {level}: {error:#}");
+            assert!(!error.is::<PolicyRefused>(), "level {level}");
+            let _ = server.join();
+        }
+        assert!(!is_untrusted(&anyhow::anyhow!("connection refused")));
+    }
+
     // A policy change after the socket was checked retires the attempt before the
     // secured header, even though TLS completed against a verified, compliant server.
     #[test]
     fn a_retired_policy_generation_sends_nothing_after_tls_completes() {
         let (address, server) = serve_fixture(&rustls::version::TLS13);
-        let (error, _) = provision_against(address, 2, Some(Arc::new(|| false)));
+        let (error, _) = provision_against(address, 2, Some(Arc::new(|_| false)));
         assert!(error.is::<PolicyRetired>(), "{error:#}");
         assert!(server.join().unwrap().is_empty());
     }
@@ -1130,7 +1197,13 @@ mod tests {
     }
     fn gate_of(flag: &Arc<AtomicBool>) -> Gate {
         let flag = flag.clone();
-        Arc::new(move || !flag.load(Ordering::SeqCst))
+        Arc::new(move |write| {
+            if flag.load(Ordering::SeqCst) {
+                return false;
+            }
+            write();
+            true
+        })
     }
     fn heard(server: std::thread::JoinHandle<Vec<u8>>) -> String {
         String::from_utf8_lossy(&server.join().unwrap()).into_owned()

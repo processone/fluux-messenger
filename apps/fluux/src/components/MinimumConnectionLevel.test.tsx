@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import en from '@/i18n/locales/en.json'
@@ -56,7 +56,7 @@ describe('minimum connection level controls', () => {
     expect(screen.getByRole('combobox')).toHaveValue('3')
   })
 
-  it('does not alter the live account floor until Save and reconnect', () => {
+  it('does not alter the live account floor until Save and reconnect', async () => {
     saveConnectionMinimum(session.jid, 1)
     let applied: number | undefined
     session.reconnect.mockImplementation(() => { applied = readConnectionMinimum(session.jid) })
@@ -65,12 +65,13 @@ describe('minimum connection level controls', () => {
     expect(readConnectionMinimum(session.jid)).toBe(1)
     expect(session.reconnect).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Save and reconnect' }))
+    await waitFor(() => expect(session.reconnect).toHaveBeenCalledOnce())
     expect(applied).toBe(3)
     expect(readConnectionMinimum(session.jid)).toBe(3)
   })
 
   // Initial restore owns its policy snapshot until setup settles; Account must not cancel it mid-flight.
-  it('defers Account policy changes while the initial connection is in flight', () => {
+  it('defers Account policy changes while the initial connection is in flight', async () => {
     saveConnectionMinimum(session.jid, 1)
     session.isConnected = false
     const { rerender } = render(view(<AccountMinimumConnectionLevel />))
@@ -87,8 +88,8 @@ describe('minimum connection level controls', () => {
     session.isConnected = true
     rerender(view(<AccountMinimumConnectionLevel />))
     fireEvent.click(screen.getByRole('button', { name: 'Save and reconnect' }))
+    await waitFor(() => expect(session.reconnect).toHaveBeenCalledOnce())
     expect(readConnectionMinimum(session.jid)).toBe(3)
-    expect(session.reconnect).toHaveBeenCalledOnce()
   })
 
   it('explains policy refusal separately and retains the native failure reason', () => {

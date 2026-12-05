@@ -65,6 +65,12 @@ export interface ProxyAdapter {
   /** An adapter must opt in before the SDK delegates a numbered minimum. */
   supportsMinimumConnectionLevel?: boolean
 
+  /**
+   * Settles once the adapter knows which levels it can offer. A numbered attempt waits for it,
+   * so a late capability reply is never mistaken for an unsupported floor.
+   */
+  minimumLevelsKnown?(): Promise<void>
+
   /** When present, narrows the opt-in to the levels the native provider can offer and enforce. */
   supportsMinimumLevel?(level: number): boolean
 

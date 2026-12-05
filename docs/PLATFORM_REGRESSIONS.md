@@ -220,11 +220,16 @@ and repeat the recovery on the affected desktop path.
 On the iPhone, change the floor from sign-in and from Account settings while preview
 fetch, provisioning and invalidation are queued and in flight. Include a change that
 lands after the secured stream header, while the server is still sending its features,
-and while it is answering a FAST token (before the password fallback). Observe on the
-server that none of them sends a token or password under the old floor, that the
-snapshot is revoked before the native floor moves and is republished only under the
-new one, that a refusal is shown apart from an unreachable server, and that the generic
-notification remains. Simulator, Swift-harness and extension unit results (the
+and while it is answering a FAST token (before the password fallback). Repeat with a
+helper endpoint whose certificate has another name or an untrusted issuer, with and
+without a floor, and with a revocation that fails or is queued behind a slow refresh.
+Observe on the server that none of them sends a token or password under the old floor,
+that the snapshot is revoked before the native floor moves, that a floor whose
+revocation failed is not saved, that the snapshot is republished only under the new
+floor, that a refusal, an untrusted certificate, an unsupported floor and an
+unreachable server are each shown apart, and that the generic notification remains.
+Also start the desktop app on Windows and on Apple Silicon macOS with a numbered saved
+floor, once before and once after the native build reports its levels. Simulator, Swift-harness and extension unit results (the
 mac-mini iOS-target checks of the exact head) are recorded apart from real-device
 results and prove none of the device scenarios above.
 

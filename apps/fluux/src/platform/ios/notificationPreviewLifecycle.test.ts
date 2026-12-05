@@ -4,7 +4,7 @@ import type { XMPPClient } from '@fluux/sdk/core'
 import { setPlatformForTesting } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { setOpenPGPTrustView } from '@/e2ee/openpgpTrustView'
-import { saveConnectionMinimum } from '@/utils/connectionMinimum'
+import { commitConnectionMinimum, readConnectionMinimum, saveConnectionMinimum } from '@/utils/connectionMinimum'
 import { useIOSPreviewSettingsStore } from './previewSettings'
 import { startIOSNotificationPreviews, setIOSNotificationPreviews, purgeIOSNotificationPreviews, resetIOSPolicyRetirementForTesting } from './notificationPreviews'
 vi.mock('@fluux/sdk', async (importOriginal) => {
@@ -20,6 +20,7 @@ const lab = vi.hoisted(() => ({
   // Acknowledgements a test holds, to observe what the app does while an earlier step is unfinished.
   hold: {} as Record<string, Promise<void> | undefined>,
   published: [] as Record<string, unknown>[],
+  revokeError: null as string | null,
   // Native order of events: the saved floor must be reported before material or a token attempt.
   order: [] as string[],
 }))
@@ -27,7 +28,7 @@ vi.mock('@/utils/sessionStorage', () => ({ getSession: () => ({ jid: 'bob@nse.in
 vi.mock('@/utils/keychain', () => ({ getCredentials: async () => null }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: Record<string, unknown>) => {
   if (command === 'ios_notification_preview_policy') { lab.policy.push(args as never); lab.order.push('policy'); await lab.hold.policy; return }
-  if (command === 'ios_notification_preview_material') { lab.order.push('material'); lab.reads++; if (lab.materialError) throw lab.materialError; return { secret_b64: 'synthetic-only', endpoints: [], minimum: lab.policy.at(-1)?.minimumLevel, generation: lab.policy.length } }
+  if (command === 'ios_notification_preview_material') { lab.order.push('material'); lab.reads++; await lab.hold.material; if (lab.materialError) throw lab.materialError; return { secret_b64: 'synthetic-only', endpoints: [], minimum: lab.policy.at(-1)?.minimumLevel } }
   if (command === 'ios_notification_preview_provision') {
     lab.provisioned.push(args)
     if (lab.provisionError) throw lab.provisionError
@@ -38,7 +39,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: R
   if (args.operation === 'fastToken') return { userAgentId: 'synthetic-agent', present: lab.token != null }
   if (args.operation === 'storeFastToken') { lab.token = args.fastToken as Record<string, unknown>; return }
   lab.order.push(`snapshot:${String(args.operation)}`)
-  if (args.operation === 'revoke') await lab.hold.revoke
+  if (args.operation === 'revoke') { await lab.hold.revoke; if (lab.revokeError) throw lab.revokeError }
   lab.shared = args.snapshot as Record<string, unknown> | null
   if (lab.shared) lab.published.push(lab.shared)
   if (args.operation === 'purge' && lab.token) {
@@ -60,7 +61,7 @@ describe('account-scoped notification provisioning triggers', () => {
       getKeyDecisions: () => ({}), subscribeTrustView: () => () => {},
     }, { onConversationSecurityChanged: (listener) => { keyListeners.add(listener); return () => { keyListeners.delete(listener) } } })
     localStorage.clear(); lab.shared = null; lab.reads = 0; lab.password = 'synthetic'; lab.materialError = null
-    lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.order = []; lab.hold = {}; lab.published = []
+    lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.order = []; lab.hold = {}; lab.published = []; lab.revokeError = null
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     connectionStore.getState().setJid('bob@nse.invalid/fixture')
     useEncryptionSettingsStore.setState({ openpgpEnabled: true })
@@ -162,6 +163,7 @@ describe('account-scoped notification provisioning triggers', () => {
     lab.order = []; lab.policy = []; lab.published = []
     const revoke = deferred(); const policy = deferred()
     lab.hold.revoke = revoke.promise; lab.hold.policy = policy.promise
+    try {
     saveConnectionMinimum('bob@nse.invalid', 2)
     await vi.waitFor(() => expect(lab.order).toContain('snapshot:revoke'))
     // The native floor has not moved while the snapshot is still being revoked.
@@ -175,7 +177,53 @@ describe('account-scoped notification provisioning triggers', () => {
     await vi.waitFor(() => expect(lab.published).toHaveLength(1))
     expect(lab.order.indexOf('snapshot:revoke')).toBeLessThan(lab.order.indexOf('policy'))
     expect(lab.order.indexOf('policy')).toBeLessThan(lab.order.indexOf('snapshot:publish'))
-    expect(lab.published[0]).toMatchObject({ account: 'bob@nse.invalid', minimum: 2, generation: lab.policy.length })
+    expect(lab.published[0]).toMatchObject({ account: 'bob@nse.invalid', minimum: 2 })
+    } finally { revoke.release(); policy.release() }
+  })
+  // The save itself is held back until the old authorities are gone: a floor persisted while the
+  // old snapshot is still live would let the extension authenticate under the previous floor.
+  it('persists a chosen floor only after the snapshot and native policy are retired', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    lab.order = []; lab.policy = []; lab.published = []
+    const revoke = deferred()
+    lab.hold.revoke = revoke.promise
+    try {
+      const commit = commitConnectionMinimum('bob@nse.invalid', 2)
+      await vi.waitFor(() => expect(lab.order).toContain('snapshot:revoke'))
+      expect(readConnectionMinimum('bob@nse.invalid')).toBe(0)
+      revoke.release()
+      await commit
+      expect(readConnectionMinimum('bob@nse.invalid')).toBe(2)
+      expect(lab.policy[0]).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: null })
+      await vi.waitFor(() => expect(lab.published).toHaveLength(1))
+      expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 2 })
+      expect(lab.published[0]).toMatchObject({ minimum: 2 })
+    } finally { revoke.release() }
+  })
+  it('refuses the change, leaving the floor as it was, when the snapshot cannot be revoked', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    lab.policy = []
+    lab.revokeError = 'keychain-unavailable'
+    await expect(commitConnectionMinimum('bob@nse.invalid', 2)).rejects.toBe('keychain-unavailable')
+    expect(readConnectionMinimum('bob@nse.invalid')).toBe(0)
+    // Nothing was reported as retired that is not.
+    expect(lab.policy).toEqual([])
+  })
+  // A refresh whose material was prepared under the old floor must not be published after the change.
+  it('rejects a publication prepared before the floor change', async () => {
+    const material = deferred()
+    lab.hold.material = material.promise
+    try {
+      stop = startIOSNotificationPreviews(client)
+      await vi.waitFor(() => expect(lab.order).toContain('material'))
+      const commit = commitConnectionMinimum('bob@nse.invalid', 1)
+      material.release()
+      await commit
+      await vi.waitFor(() => expect(lab.shared).toMatchObject({ account: 'bob@nse.invalid', minimum: 1 }))
+      expect(lab.published.every(snapshot => snapshot.minimum === 1)).toBe(true)
+    } finally { material.release() }
   })
   // Sign-in is where a person first changes the floor, before any chat screen has mounted the
   // preview controller; the retirement must not depend on it.
@@ -205,6 +253,15 @@ describe('account-scoped notification provisioning triggers', () => {
     lab.materialError = 'minimum-level'
     stop = startIOSNotificationPreviews(client)
     await vi.waitFor(() => expect(useIOSPreviewSettingsStore.getState().failure).toEqual({ problem: 'policy' }))
+  })
+  it('reports an untrusted certificate and an unsupported local floor apart from a server that was unreachable', async () => {
+    lab.materialError = 'certificate-untrusted'
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(useIOSPreviewSettingsStore.getState().failure).toEqual({ problem: 'untrusted' }))
+    stop()
+    lab.materialError = 'minimum-unsupported'
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(useIOSPreviewSettingsStore.getState().failure).toEqual({ problem: 'unsupported' }))
   })
   it('records a failure of the automatic provisioning and clears it once a refresh succeeds', async () => {
     lab.materialError = 'server-unreachable'

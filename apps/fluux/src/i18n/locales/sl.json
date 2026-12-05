@@ -873,6 +873,8 @@
     "oxNotificationPreviewKeyUnavailable": "Vašega ključa OpenPGP ni mogoče uporabiti za predoglede. Preverite, ali je OpenPGP odklenjen in ali ima ključ podključ za šifriranje, ki ni potekel.",
     "oxNotificationPreviewServerUnreachable": "Za nastavitev predogledov ni bilo mogoče vzpostaviti povezave s strežnikom. Preverite povezavo in poskusite znova.",
     "oxNotificationPreviewPolicyRefused": "Vaš strežnik ni mogel izpolniti izbrane najnižje ravni povezave, zato predogledi niso nastavljeni. Obvestila ostajajo splošna.",
+    "oxNotificationPreviewPolicyUnsupported": "Ta naprava ne more ponuditi vaše najnižje ravni povezave, zato predogledi niso bili nastavljeni. Obvestila ostajajo splošna.",
+    "oxNotificationPreviewCertificateUntrusted": "Potrdilo strežnika je bilo zavrnjeno, zato predogledi niso bili nastavljeni. Obvestila ostajajo splošna.",
     "oxNotificationPreviewPasswordRefused": "Strežnik je zavrnil to geslo.",
     "oxNotificationPreviewPasswordSubmit": "Vklopi predoglede",
         "title": "Nastavitve",

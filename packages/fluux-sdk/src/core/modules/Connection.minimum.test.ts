@@ -51,6 +51,39 @@ describe('approved minimum connection routing contract', () => {
     expect(adapter.startProxy).not.toHaveBeenCalled()
   })
 
+  // The approved plan keeps the saved floor and the attempt: a capability reply that arrives late
+  // decides the attempt, so it is neither refused as unsupported nor started unchecked meanwhile.
+  it('waits for a late native capability reply before judging the saved floor', async () => {
+    let answer!: () => void
+    let supported = false
+    adapter.supportsMinimumConnectionLevel = false
+    Object.defineProperty(adapter, 'supportsMinimumConnectionLevel', { get: () => supported })
+    adapter.minimumLevelsKnown = () => new Promise<void>(resolve => { answer = () => { supported = true; resolve() } })
+    setup()
+    const pending = client.connect(options)
+    const settled = vi.fn()
+    void pending.then(settled, settled)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(settled).not.toHaveBeenCalled()
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+    answer()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.startProxy).toHaveBeenCalled()
+    client.cancelReconnect()
+  })
+  it('still refuses the saved floor when the late reply says it is unsupported', async () => {
+    let answer!: () => void
+    adapter.supportsMinimumConnectionLevel = false
+    adapter.minimumLevelsKnown = () => new Promise<void>(resolve => { answer = resolve })
+    setup()
+    const pending = client.connect(options)
+    const rejected = expect(pending).rejects.toThrow('supported native')
+    await vi.advanceTimersByTimeAsync(5000)
+    answer()
+    await rejected
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
   it.each([-1, 4, NaN])('refuses invalid persisted floor %s before creating any client', async value => {
     floor = value
     setup()

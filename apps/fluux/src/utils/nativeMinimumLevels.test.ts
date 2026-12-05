@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NATIVE_LEVELS_WAIT_MS, waitForNativeLevels } from './nativeMinimumLevels'
+import { NATIVE_LEVELS_ANSWER_MS, NATIVE_LEVELS_WAIT_MS, availableMinimumLevels, loadNativeMinimumLevels, waitForNativeLevels, whenNativeLevelsKnown } from './nativeMinimumLevels'
+
+const native = vi.hoisted(() => ({ reply: null as null | ((levels: number[]) => void) }))
+vi.mock('@tauri-apps/api/core', () => ({
+  invoke: () => new Promise<number[]>(resolve => { native.reply = resolve }),
+}))
 
 describe('waitForNativeLevels', () => {
   beforeEach(() => vi.useFakeTimers())
@@ -25,5 +30,44 @@ describe('waitForNativeLevels', () => {
     answer()
     await vi.advanceTimersByTimeAsync(0)
     expect(rendered).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('whenNativeLevelsKnown', () => {
+  beforeEach(() => vi.useFakeTimers())
+  afterEach(() => vi.useRealTimers())
+
+  // The shell may already be showing when the answer comes; a numbered attempt that started
+  // meanwhile must decide on that answer, not on its absence.
+  it('settles with a reply that arrives after the shell rendered, and not before', async () => {
+    const loading = loadNativeMinimumLevels()
+    const rendered = vi.fn()
+    void waitForNativeLevels(loading).then(rendered)
+    const known = vi.fn()
+    void whenNativeLevelsKnown().then(known)
+    await vi.advanceTimersByTimeAsync(NATIVE_LEVELS_WAIT_MS + 1)
+    expect(rendered).toHaveBeenCalledTimes(1)
+    expect(known).not.toHaveBeenCalled()
+    expect(availableMinimumLevels()).toEqual([])
+    native.reply?.([1, 2])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(known).toHaveBeenCalledTimes(1)
+    expect(availableMinimumLevels()).toEqual([1, 2])
+  })
+})
+
+describe('whenNativeLevelsKnown without any reply', () => {
+  it('gives up after the answer window, leaving the levels unreported', async () => {
+    vi.useFakeTimers()
+    vi.resetModules()
+    const fresh = await import('./nativeMinimumLevels')
+    const known = vi.fn()
+    void fresh.whenNativeLevelsKnown().then(known)
+    await vi.advanceTimersByTimeAsync(NATIVE_LEVELS_ANSWER_MS - 1)
+    expect(known).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(known).toHaveBeenCalledTimes(1)
+    expect(fresh.availableMinimumLevels()).toEqual([])
+    vi.useRealTimers()
   })
 })

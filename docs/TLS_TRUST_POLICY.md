@@ -106,21 +106,31 @@ visible so it can be changed explicitly.
 
 Two processes act on the floor, each with its own authority. Provisioning and
 invalidation run in the app, which records each account's floor natively with a
-generation; those attempts ask that generation after each socket's TLS check and before
-every credential write (the secured stream header, a FAST token, the password fallback
-or legacy PLAIN), so a change while features or a FAST verdict are pending sends no
-secret. Preview fetches run in the extension process, which cannot read the app's
-memory: its authority is the shared snapshot. A floor change from sign-in or Account
-settings first revokes that snapshot, then moves the native generation, then
-republishes material prepared under the new generation. The extension asks whether its
-snapshot and ledger session are still current at the same points. A small window
-remains between saving the floor and the revocation reaching the keychain.
+generation. Every credential write (a FAST token, SASL2 or legacy PLAIN, the password
+fallback) is handed to a gate that runs the write only while that generation is
+current, and that holds a change of the floor off until the write has returned; the
+secured stream header is checked first but carries no credential. A floor change takes
+the same lock, so no write admitted under the old floor can start after the change
+has returned, and one in flight finishes first. Waiting for the server's reply is
+not held under the lock: a change during that wait retires the attempt before its next
+write.
+
+Preview fetches run in the extension process, which cannot read the app's memory:
+its authority is the shared snapshot, and each credential write runs inside the state
+lock that the app takes to revoke or publish it. A floor change from sign-in or
+Account settings revokes that snapshot first, then moves the native generation, then
+saves the floor, and finally republishes material prepared under the new generation.
+A revocation that fails refuses the change rather than saving a floor the helpers may
+not have seen; a refresh in flight when the floor changes is dropped, and its late
+publication is checked again inside the queue.
+
 Helper endpoints under a numbered floor verify the account's own XMPP identity, not a
 routing override, with the roots the helper already bundles; the foreground Apple
-verifier applies to the app's own sign-in. A server that cannot meet the floor,
-including one that omits or rejects STARTTLS, is reported apart from an unreachable
-server, and an attempt dropped locally because the floor changed is not shown as a
-server problem. The generic notification fallback stays in place.
+verifier applies to the app's own sign-in. The settings screen tells apart a server
+that cannot meet the floor (including one that omits or rejects STARTTLS), a server
+certificate the verifier rejected, a device whose provider cannot offer the floor, and
+an unreachable server; an attempt dropped locally because the floor changed is not
+shown as a server problem. The generic notification fallback stays in place.
 
 ## Checks
 
