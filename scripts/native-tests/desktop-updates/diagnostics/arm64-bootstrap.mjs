@@ -42,7 +42,7 @@ export const CATEGORIES=Object.freeze(['passed','launch-failed','runner-failure'
 export const INTERPRETATIONS=Object.freeze(['prepare-failed','not-reproduced','original-specific','order-dependent','control-failed','inconclusive'])
 const STEPS=['copy','generate','build','xctestrun','control-identity']
 const STEP_OUTCOMES=['begin','ok','failed','timed-out']
-const POINTS=['begin','spawned','connected','finish-accepted','exited']
+const POINTS=['begin','spawned','connected','finish-accepted','exited','launch-failed','termination-unconfirmed']
 const SIGNALS=['SIGTERM','SIGKILL','SIGINT','SIGABRT','SIGSEGV','SIGBUS','SIGTRAP','SIGHUP','other']
 const CASE_RESULTS=['none','passed','failed']
 
@@ -325,16 +325,18 @@ export async function runArm64Bootstrap(ctx) {
           await Promise.race([finished,settled])
         }
         const outcome=await settled
-        if(outcome.error){unconfirmedChild=true;observation.launchFailed=true;observe('exited')}
+        if(outcome.error){unconfirmedChild=true;observation.launchFailed=!childStarted;observe('termination-unconfirmed')}
         else {
           if(!reportedExit(outcome.result,childStarted))unconfirmedChild=true
           Object.assign(observation,{launchFailed:outcome.result.launchFailed===true,exitCode:exitCodeOf(outcome.result),signal:signalOf(outcome.result),timedOut:outcome.result.timedOut===true})
-          observe('exited',{exitCode:observation.exitCode,signal:observation.signal,timedOut:observation.timedOut})
+          const exited=Number.isSafeInteger(observation.exitCode)||typeof observation.signal==='string'
+          const point=exited?'exited':observation.launchFailed&&!childStarted?'launch-failed':'termination-unconfirmed'
+          observe(point,{exitCode:observation.exitCode,signal:observation.signal,timedOut:observation.timedOut})
           output=parseTestOutput(`${outcome.result.stdout??''}\n${outcome.result.stderr??''}`)
         }
       }
     } finally {
-      // The child is bounded by its own timeout; waiting for it keeps it from outliving the phase.
+      // A settled supervisor is not an exit report; retain its result before advancing or deleting inputs.
       if(running)await running.catch(()=>{})
       await bridge?.close()
       await finished

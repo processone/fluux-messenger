@@ -46,8 +46,9 @@ export function selectRecord(check,value) {
 export function selectSummary(check,value) {
   if(check==='arm64-bootstrap') {
     if(!INTERPRETATIONS.includes(value?.interpretation)||!['complete','failed'].includes(value.cleanup)||!['complete','incomplete','held-live-child'].includes(value.privateCleanup))throw new Error('Unsafe diagnostic summary')
-    const observed=value.phases.filter(phase=>phase.setup==='ok'&&!phase.launchFailed&&(Number.isSafeInteger(phase.exitCode)||typeof phase.signal==='string'||phase.timedOut))
-    return {interpretation:value.interpretation,cleanup:value.cleanup,privateCleanup:value.privateCleanup,execution:observed.length===3?'complete':observed.length?'partial':'not-started'}
+    const observed=value.phases.filter(phase=>phase.setup==='ok'&&!phase.launchFailed&&(Number.isSafeInteger(phase.exitCode)||typeof phase.signal==='string'))
+    const started=value.phases.some(phase=>Number.isSafeInteger(phase.offsetsMs?.spawned))
+    return {interpretation:value.interpretation,cleanup:value.cleanup,privateCleanup:value.privateCleanup,execution:observed.length===3?'complete':observed.length||started?'partial':'not-started'}
   }
   if(check==='windows-pre-services') {
     const kept=safeEvent({event:'probe-end',finding:value?.finding,restoration:value?.restoration,privateCleanup:value?.privateCleanup})
@@ -93,7 +94,6 @@ export async function executeDiagnostic({check,head,sourceRoot,temp,jobStartedAt
       await mkdir(artifactRoot)
       const archive=join(temp,'desktop-update-diagnostic-input','candidates.zip')
       const extracted=await run('powershell.exe',['-NoProfile','-NonInteractive','-Command','Expand-Archive -LiteralPath $env.DIAGNOSTIC_ARCHIVE -DestinationPath $env.DIAGNOSTIC_DESTINATION'],{cwd:root,env:{...process.env,DIAGNOSTIC_ARCHIVE:archive,DIAGNOSTIC_DESTINATION:artifactRoot},timeoutMs:60_000})
-      await rm(archive,{force:true})
       if(extracted.exitCode!==0||extracted.timedOut)throw new Error('Diagnostic extraction failed')
     }
     const value=await (probe??(check==='arm64-bootstrap'?runArm64Bootstrap:runWindowsPreServices))({root,evidence:output,artifactRoot,sourceRoot,record,run,admit:runner.admit,remainingMs:runner.remainingMs})

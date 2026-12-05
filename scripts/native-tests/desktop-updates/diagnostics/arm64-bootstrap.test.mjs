@@ -8,6 +8,7 @@ import {
   CONTROL_IDENTIFIER,classifyPhase,controlApplication,injectConfiguration,interpret,ownedPids,parseStages,
   parseTestOutput,privateEnvironment,requireHostedArm64,runArm64Bootstrap,safeRecord,
 } from './arm64-bootstrap.mjs'
+import {selectSummary} from './run-diagnostic.mjs'
 
 // The recorded hosted runs kept no xctestrun or xcodebuild console text, so these fixtures follow
 // Xcode's own formats for this project: plutil's JSON form of a format-2 xctestrun and XCTest's console lines.
@@ -214,6 +215,7 @@ async function standInRun(runner,{records,failures={}}) {
     }
     if(program==='/bin/ps')return failures.ps?.[count.ps++]??ok(listing)
     if(program==='xcodebuild'&&args[0]==='test-without-building') {
+      if(failures.launch)return failures.launch
       options.onStart?.({pid:4810})
       const description=JSON.parse(await readFile(args[args.indexOf('-xctestrun')+1],'utf8'))
       const configPath=description.TestConfigurations[0].TestTargets[0].EnvironmentVariables.FLUUX_PROOF_CONFIG
@@ -355,4 +357,42 @@ test('an unreported direct-child exit stops comparison and retains staging despi
   assert.equal(summary.cleanup,'failed')
   assert.equal(summary.privateCleanup,'held-live-child')
   assert.ok((await readdir(join(root,'arm64-bootstrap-source'))).includes('ProofDriver.swift'))
+})
+
+// Intent: termination deadlines cannot supply the affirmative exit facts required for completion.
+test('a final phase without an exit report emits no exit milestone and stays partial',async t=>{
+  let phases=0
+  const {summary,records}=await hostedProbe(t,async context=>{
+    const result=await bootstrapRunner(context)
+    return ++phases===3?{...result,exitCode:null,signal:null,timedOut:true}:result
+  })
+  assert.equal(summary.phases.length,3)
+  const final=summary.phases.at(-1),points=records.filter(record=>record.event==='arm64-bootstrap-point'&&record.phase===final.phase)
+  assert.equal(points.some(record=>record.point==='exited'),false)
+  assert.equal(points.some(record=>record.point==='termination-unconfirmed'),true)
+  assert.equal(final.offsetsMs.exited,null)
+  assert.equal(summary.cleanup,'failed')
+  assert.equal(selectSummary('arm64-bootstrap',summary).execution,'partial')
+})
+
+test('a reported launch failure records no spawned or exited milestone and stays not-started',async t=>{
+  const {summary,records}=await hostedProbe(t,bootstrapRunner,{launch:{exitCode:null,signal:null,timedOut:false,launchFailed:true,stdout:'',stderr:''}})
+  const points=records.filter(record=>record.event==='arm64-bootstrap-point')
+  assert.equal(points.filter(record=>record.point==='launch-failed').length,3)
+  assert.equal(points.some(record=>['spawned','exited'].includes(record.point)),false)
+  assert.ok(summary.phases.every(phase=>phase.offsetsMs.exited===null))
+  assert.equal(summary.cleanup,'complete')
+  assert.equal(selectSummary('arm64-bootstrap',summary).execution,'not-started')
+})
+
+test('supervisor rejection after spawn remains an unconfirmed termination rather than an exit',async t=>{
+  const {summary,records}=await hostedProbe(t,async()=>{throw new Error('stand-in supervisor rejection')})
+  assert.equal(summary.phases.length,1)
+  const points=records.filter(record=>record.event==='arm64-bootstrap-point')
+  assert.equal(points.some(record=>record.point==='exited'),false)
+  assert.equal(points.some(record=>record.point==='termination-unconfirmed'),true)
+  assert.equal(summary.phases[0].offsetsMs.exited,null)
+  assert.equal(summary.phases[0].launchFailed,false)
+  assert.equal(summary.cleanup,'failed')
+  assert.equal(selectSummary('arm64-bootstrap',summary).execution,'partial')
 })

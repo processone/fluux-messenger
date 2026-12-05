@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {readFile,mkdtemp,readdir,rm,writeFile} from 'node:fs/promises'
+import {execFileSync} from 'node:child_process'
+import {readFile,mkdtemp,mkdir,readdir,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -235,18 +236,47 @@ test('a trust-not-run finding remains visible but its execution is partial',()=>
   assert.equal(summary.restoration,'not-applicable')
 })
 
-test('generator preparation uses an already available tool and leaves no running child',async t=>{
-  const folder=await mkdtemp(join(tmpdir(),'diagnostic-generator-'))
-  t.after(()=>rm(folder,{recursive:true,force:true}))
-  await writeFile(join(folder,'xcodegen'),'#!/bin/sh\nexit 0\n',{mode:0o700})
-  const jobStartedAt=Date.now(),actual=processRunner({jobStartedAt}),results=[]
-  const runner={...actual,run:async(program,args,options)=>{
-    const result=await actual.run(program,args,{...options,capture:true})
-    results.push({exitCode:result.exitCode,stdout:result.stdout})
-    return result
+// Intent: the Mac generator caller is covered by the same portable desktop gate on Windows.
+test('generator preparation requests Mac discovery through the supervisor on every test host',async()=>{
+  const calls=[],jobStartedAt=Date.now()
+  let stops=0
+  const runner={run:async(program,args,options)=>{
+    calls.push({program,args,timeoutMs:options.timeoutMs,noAutoUpdate:options.env.HOMEBREW_NO_AUTO_UPDATE})
+    return {exitCode:0,timedOut:false}
+  },stop:async()=>{stops++}}
+  await prepareDiagnostic({check:'arm64-bootstrap',jobStartedAt,env:{},runner})
+  assert.deepEqual(calls,[{program:'/bin/bash',args:['-c','command -v xcodegen || brew install xcodegen'],timeoutMs:120_000,noAutoUpdate:'1'}])
+  assert.equal(stops,1)
+})
+
+// Intent: child inputs and partial extraction output stay owned until the extractor has a confirmed exit.
+for(const confirmed of [false,true])test(`extraction staging cleanup requires a reported child exit: confirmed=${confirmed}`,async t=>{
+  const temp=await modelHost(t,'win32','x64'),sourceRoot=fileURLToPath(new URL('../../../../',import.meta.url))
+  const input=join(temp,'desktop-update-diagnostic-input'),archive=join(input,'candidates.zip')
+  const bytes=execFileSync('git',['archive','--format=zip','HEAD','LICENSE'],{cwd:sourceRoot})
+  const license=execFileSync('git',['show','HEAD:LICENSE'],{cwd:sourceRoot})
+  await mkdir(input);await writeFile(archive,bytes)
+  let destination,calls=0
+  const runner={unconfirmed:!confirmed,stop:async()=>{},run:async(program,args,options)=>{
+    calls++
+    assert.equal(program,'powershell.exe')
+    assert.deepEqual(args,['-NoProfile','-NonInteractive','-Command','Expand-Archive -LiteralPath $env.DIAGNOSTIC_ARCHIVE -DestinationPath $env.DIAGNOSTIC_DESTINATION'])
+    assert.equal(options.env.DIAGNOSTIC_ARCHIVE,archive)
+    destination=options.env.DIAGNOSTIC_DESTINATION
+    await writeFile(join(destination,'LICENSE'),license)
+    return {exitCode:confirmed?0:null,signal:null,timedOut:!confirmed,launchFailed:false}
   }}
-  await prepareDiagnostic({check:'arm64-bootstrap',jobStartedAt,env:{PATH:folder},runner})
-  assert.deepEqual(results,[{exitCode:0,stdout:join(folder,'xcodegen')+'\n'}])
-  assert.equal(actual.pending,0)
-  assert.equal(actual.unconfirmed,false)
+  const result=await executeDiagnostic({check:'windows-pre-services',head,temp,sourceRoot,jobStartedAt:Date.now(),runner})
+  assert.equal(calls,1)
+  assert.equal(result.exitCode,1)
+  assert.equal(result.receipt.completed,false)
+  if(confirmed) {
+    await assert.rejects(readFile(archive),{code:'ENOENT'})
+    await assert.rejects(readFile(join(destination,'LICENSE')),{code:'ENOENT'})
+    assert.equal(result.receipt.privateCleanup,'complete')
+  } else {
+    await assert.doesNotReject(async()=>assert.deepEqual(await readFile(archive),bytes))
+    await assert.doesNotReject(async()=>assert.deepEqual(await readFile(join(destination,'LICENSE')),license))
+    assert.equal(result.receipt.privateCleanup,'held-live-child')
+  }
 })
