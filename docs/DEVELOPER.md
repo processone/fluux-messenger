@@ -111,6 +111,7 @@ script `scripts/test-affected.sh` uses this same implementation, not another rul
 | Ordinary app TypeScript | App related tests plus changed tests |
 | Ordinary SDK TypeScript and examples | Fresh SDK build; related SDK **and app** tests using absolute source paths |
 | SDK entry points, shared core/stores/cache, authentication, connection, E2EE | Full SDK + app; platform and compiled Node/package consumer checks |
+| OMEMO library (`packages/omemo`) or plugin (`packages/omemo-plugin`) | Fresh SDK and OMEMO builds; the plugin suite, plus the library suite for a library change; full SDK + app, typecheck and build |
 | Locale JSON | Language tests and the existing native wording-generation contract |
 | SDK `src/core/modules/connectionTimeouts.ts` | SDK/app and compiled consumers as above, plus the application Cargo suite: `build.rs` reads these constants |
 | Rust application | Whole application crate, locked dependencies; platform contracts |
@@ -164,7 +165,7 @@ or `npm run typecheck -w @fluux/sdk`), adding API consumers when needed. Build t
 SDK first for its compiled example/consumer checks, and the OMEMO library
 (`npm run build --workspace=@fluux/omemo`) before type-checking or testing
 `@fluux/omemo-plugin`, which resolves it through its compiled output. Selections
-that run `npm run typecheck` add both builds themselves. Run relevant builds and
+that run `npm run typecheck` or the OMEMO plugin suite add both builds themselves. Run relevant builds and
 browser journeys for changed surfaces. Before release, or for unknown scope,
 keep the complete gate in [Contributing](../CONTRIBUTING.md#3-test-your-changes).
 The import graph cannot see computed imports, arbitrary file reads, IPC, generated

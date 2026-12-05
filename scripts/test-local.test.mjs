@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { isDeepStrictEqual } from 'node:util'
 import { checkRequirement, collectChanges, createPlan, executePlan, main, parseArgs, parseDiff, root } from './test-local.mjs'
 
 // Intent: FLM-36 option B, requested for faster local iteration without omitting
@@ -246,6 +247,62 @@ test('OpenPGP package sources select its own suite and the app consumers, fixtur
   assert.ok(ids(planFor(['packages/openpgp-plugin/package.json'])).includes('typecheck'))
   // A removed package file is never a documentation or unknown-path fallback to the whole gate.
   assert.ok(!ids(createPlan([{ path: 'packages/openpgp-plugin/src/armorDetect.ts', status: 'D' }])).includes('build'))
+})
+
+// Intent: an OMEMO library or plugin change runs its owning Vitest suite locally, as CI does,
+// after the builds the plugin suite resolves, and keeps the broad gate its paths selected before.
+test('OMEMO package paths add their own suites after both builds and keep the broad gate', () => {
+  const library = 'test:run --workspace=@fluux/omemo'
+  const plugin = 'test:run --workspace=@fluux/omemo-plugin'
+  const cases = [
+    ['packages/omemo/src/primitives/curve.ts', [library, plugin]],
+    ['packages/omemo/src/primitives/curve.test.ts', [library, plugin]],
+    ['packages/omemo/package.json', [library, plugin]],
+    ['packages/omemo-plugin/src/OmemoPlugin.ts', [plugin]],
+    ['packages/omemo-plugin/src/pep.test.ts', [plugin]],
+    ['packages/omemo-plugin/tsconfig.json', [plugin]],
+  ]
+  for (const [path, suites] of cases) {
+    for (const status of ['M', 'D']) {
+      const order = ids(createPlan([{ path, status }]))
+      assert.deepEqual(order.filter(id => id.includes('@fluux/omemo')), suites, `${status} ${path}`)
+      for (const suite of suites) {
+        for (const build of ['build:sdk', 'build:omemo']) assert.ok(order.includes(build) && order.indexOf(build) < order.indexOf(suite), `${status} ${path}: ${build} before ${suite}`)
+      }
+      for (const id of ['full:sdk', 'full:app', 'typecheck', 'build']) assert.ok(order.includes(id), `${status} ${path}: ${id}`)
+    }
+  }
+  // The argument arrays executePlan actually starts, in order, not the plan's ids or explanations.
+  // A darwin host admits the Mac-only checks of the native route; the recorder starts nothing.
+  const started = path => {
+    const calls = []
+    executePlan(planFor([path]), { host: 'darwin', invoke(command, args) { calls.push([command, ...args]) }, write() {} })
+    return calls
+  }
+  const sdkBuild = ['npm', 'run', 'build:sdk']
+  const omemoBuild = ['npm', 'run', 'build', '--workspace=@fluux/omemo']
+  const librarySuite = ['npm', 'run', 'test:run', '--workspace=@fluux/omemo']
+  const pluginSuite = ['npm', 'run', 'test:run', '--workspace=@fluux/omemo-plugin']
+  // The unanchored native filename rule ends routing early with no typecheck to schedule the
+  // builds, so the OMEMO files it matches rely on the plugin suite's own build prerequisites.
+  const libraryNative = 'packages/omemo/src/interop/macos/CommunicationNotification.m'
+  const pluginNative = 'packages/omemo-plugin/src/interop/fixtures/macos/CommunicationNotification.m'
+  for (const [path, expected] of [
+    ['packages/omemo/src/primitives/curve.ts', [sdkBuild, omemoBuild, librarySuite, pluginSuite]],
+    ['packages/omemo-plugin/src/OmemoPlugin.ts', [sdkBuild, omemoBuild, pluginSuite]],
+    [libraryNative, [sdkBuild, omemoBuild, librarySuite, pluginSuite]],
+    [pluginNative, [sdkBuild, omemoBuild, pluginSuite]],
+  ]) {
+    const calls = started(path)
+    assert.deepEqual(calls.filter(call => expected.some(command => isDeepStrictEqual(call, command))), expected, path)
+  }
+  for (const path of [libraryNative, pluginNative]) {
+    const native = ids(planFor([path]))
+    assert.ok(native.includes('node:scripts/macos-communication.test.mjs:') && native.includes('test:platform'), path)
+  }
+  for (const path of ['apps/fluux/src/App.tsx', 'packages/fluux-sdk/src/utils/xmppUri.ts', 'packages/openpgp-plugin/src/backupPassphrase.ts', 'scripts/test-local.mjs']) {
+    assert.ok(!ids(planFor([path])).some(id => id.includes('@fluux/omemo')), path)
+  }
 })
 
 // Intent: a fresh install, with no compiled workspace output, can run the broad gate and
