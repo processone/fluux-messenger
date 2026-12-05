@@ -1325,10 +1325,14 @@ impl Registration {
 
     /// Prune around `active` if no other writer is registered.
     fn prune_if_alone(&self, active: &str) {
+        // Before the gate: opening it, and clearing left-over markers, already write there.
+        if !is_own_folder(&self.log_dir) {
+            return;
+        }
         let Some(gate) = open_lock_file(&self.log_dir.join(LOG_PRUNE_LOCK)) else {
             return;
         };
-        if gate.lock().is_ok() && self.is_alone() && is_own_folder(&self.log_dir) {
+        if gate.lock().is_ok() && self.is_alone() {
             prune_daily_logs(&self.log_dir, active);
         }
     }
@@ -1436,7 +1440,7 @@ fn log_destination(
     let shared = matches!(
         (std::fs::canonicalize(&dir), std::fs::canonicalize(&daily_dir)),
         (Ok(chosen), Ok(default)) if chosen == default
-    );
+    ) && is_own_folder(&daily_dir);
     let retention = if shared { Retention::Register } else { Retention::Leave };
     (dir, retention)
 }
@@ -3388,6 +3392,9 @@ mod tests {
 
         assert_eq!(dated_logs(&dir).len(), 21);
         assert!(!dir.join(LOG_PRUNE_LOCK).exists());
+        let chosen = dir.join("daily").join("fluux.log");
+        let (_, retention) = log_destination(chosen.to_str(), dir.clone());
+        assert!(matches!(retention, Retention::Leave));
         let _ = std::fs::remove_dir_all(&dir);
 
         // Replaced by a link while Fluux runs, seen at the next day.
@@ -3397,11 +3404,15 @@ mod tests {
         writer.write_all(b"started\n").unwrap();
         std::fs::remove_dir_all(&daily).unwrap();
         symlink(&dir, &daily).unwrap();
+        let left_over = dir.join(format!("{LOG_WRITER_PREFIX}{}.lock", uuid::Uuid::new_v4()));
+        std::fs::write(&left_over, "").unwrap();
         let tomorrow = utc_day() + 1;
         let mut writer = rolled_over(&daily, writer, tomorrow);
         writer.write_on(tomorrow, b"next day\n").unwrap();
 
         assert_eq!(dated_logs(&dir).len(), 21);
+        assert!(!dir.join(LOG_PRUNE_LOCK).exists());
+        assert!(left_over.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
