@@ -1194,7 +1194,7 @@ const LOG_FILES_KEPT: usize = 14;
 /// releases without registration write to the folder itself, and could hold a file open there.
 const LOG_DAILY_DIR: &str = "daily";
 
-/// Whether `name` is exactly a daily log as the appender writes it, `fluux.YYYY-MM-DD.log` with
+/// Whether `name` is exactly a daily log's name, `fluux.YYYY-MM-DD.log` with
 /// a date on the calendar. A saved copy such as `fluux.support.log` is the user's file and never
 /// matches.
 fn is_daily_log_name(name: &str) -> bool {
@@ -1225,7 +1225,7 @@ fn is_daily_log_name(name: &str) -> bool {
     (1..=days).contains(&day)
 }
 
-/// The name the appender gives the log of a day counted from the Unix epoch.
+/// The name of the log of a day counted from the Unix epoch.
 fn daily_log_name(day: u64) -> String {
     // Howard Hinnant's civil-from-days, over eras of 400 years that start on 1 March.
     let shifted = day + 719_468;
@@ -1273,7 +1273,7 @@ fn prune_daily_logs(folder: &OwnFolder, active: &str) {
     }
 }
 
-/// Days since the Unix epoch in UTC, the boundary the appender rotates on.
+/// Days since the Unix epoch in UTC, where one day's log ends and the next begins.
 fn utc_day() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1425,6 +1425,13 @@ impl OwnFolder {
         self.file_with(name, rustix::fs::OFlags::CREATE)
     }
 
+    fn append(&self, name: &str) -> std::io::Result<std::fs::File> {
+        use rustix::fs::{Mode, OFlags};
+        let flags = OFlags::WRONLY | OFlags::APPEND | OFlags::CREATE | OFlags::CLOEXEC;
+        let file = rustix::fs::openat(&self.handle, name, flags, Mode::from_raw_mode(0o666))?;
+        Ok(file.into())
+    }
+
     fn create_file(&self, name: &str) -> Option<std::fs::File> {
         self.file_with(name, rustix::fs::OFlags::CREATE | rustix::fs::OFlags::EXCL)
     }
@@ -1452,10 +1459,6 @@ impl OwnFolder {
     fn is_file(&self, name: &str) -> bool {
         self.stat(name)
             .is_some_and(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode).is_file())
-    }
-
-    fn file_len(&self, name: &str) -> u64 {
-        self.stat(name).map_or(0, |stat| stat.st_size as u64)
     }
 
     fn remove(&self, name: &str) {
@@ -1551,6 +1554,13 @@ impl OwnFolder {
             .ok()
     }
 
+    fn append(&self, name: &str) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(self.path.join(name))
+    }
+
     fn create_file(&self, name: &str) -> Option<std::fs::File> {
         Self::lock_file_options()
             .create_new(true)
@@ -1576,10 +1586,6 @@ impl OwnFolder {
 
     fn is_file(&self, name: &str) -> bool {
         std::fs::symlink_metadata(self.path.join(name)).is_ok_and(|file| file.is_file())
-    }
-
-    fn file_len(&self, name: &str) -> u64 {
-        std::fs::metadata(self.path.join(name)).map_or(0, |file| file.len())
     }
 
     fn remove(&self, name: &str) {
@@ -1658,107 +1664,131 @@ fn log_destination(
     }
 }
 
-/// The daily appender, pruning once a line has reached a new day's file.
-struct LogWriter<W = tracing_appender::rolling::RollingFileAppender> {
-    appender: W,
-    /// The folder to stay registered in, for a writer in the default daily one.
-    shared_dir: Option<std::path::PathBuf>,
-    registration: Option<Registration>,
-    /// Registrations in folders that lost the daily name. Kept, because the appender can still
-    /// have a file open in one.
-    retired: Vec<Registration>,
-    /// Whether this writer may delete.
-    prunes: bool,
-    pruned_on: u64,
+/// Where log lines go.
+enum LogWriter {
+    /// The default daily folder, whose files Fluux opens itself.
+    Daily(DailyLog),
+    /// A folder of the user's own.
+    Chosen(tracing_appender::rolling::RollingFileAppender),
 }
 
-impl<W: std::io::Write> LogWriter<W> {
-    /// The appender opens each day's file by path. If another folder has taken the name, this
-    /// writer has to be registered there too, or another writer could remove the file.
-    fn follow_folder(&mut self) {
-        let Some(dir) = &self.shared_dir else {
-            return;
-        };
-        let current = self.registration.as_ref();
-        if current.is_some_and(|held| held.folder.is_still_at(dir)) {
-            return;
+/// The day's log in the default daily folder (`fluux.YYYY-MM-DD.log`). Fluux opens it itself,
+/// inside the folder it has just registered in, because a file opened by path after registering
+/// can land in a folder that took the name meanwhile, where another writer could remove it.
+struct DailyLog {
+    dir: std::path::PathBuf,
+    // Declared before the registration, so that it also closes first.
+    file: std::fs::File,
+    /// Held for as long as `file` is open. `None` where the folder is a link or cannot take locks.
+    registration: Option<Registration>,
+    day: u64,
+    /// Whether this writer may delete.
+    prunes: bool,
+    /// Whether the day's first line has still to prune.
+    unpruned: bool,
+}
+
+/// The day's file in the registered folder, or by path where there is no registration and so
+/// nothing is ever removed.
+fn open_daily_file(
+    dir: &std::path::Path,
+    registration: Option<&Registration>,
+    day: u64,
+) -> std::io::Result<std::fs::File> {
+    let name = daily_log_name(day);
+    match registration {
+        Some(registration) => registration.folder.append(&name),
+        None => {
+            std::fs::create_dir_all(dir)?;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(dir.join(name))
         }
-        self.retired.extend(self.registration.take());
-        // Reused when a folder gets its name back: a second marker would make this writer look
-        // like another one to itself.
-        self.registration = match self.retired.iter().position(|old| old.folder.is_still_at(dir)) {
-            Some(known) => Some(self.retired.swap_remove(known)),
-            None => Registration::new(dir),
-        };
+    }
+}
+
+impl DailyLog {
+    fn open(dir: &std::path::Path, prunes: bool, day: u64) -> std::io::Result<Self> {
+        let registration = Registration::new(dir);
+        let file = open_daily_file(dir, registration.as_ref(), day)?;
+        Ok(Self {
+            dir: dir.to_path_buf(),
+            file,
+            registration,
+            day,
+            prunes,
+            unpruned: true,
+        })
     }
 
-    /// Write, and on the first write of a day prune around the file that write landed in. The
-    /// appender does not say which file it holds, and it reads the clock itself, so a write that
-    /// crosses midnight can still go to the earlier day's file: only the growth of the day's file
-    /// identifies it. Until then nothing is removed.
+    /// Move to `day`'s file. A failure leaves the earlier file open and registered.
+    fn roll(&mut self, day: u64) -> std::io::Result<()> {
+        let next = Self::open(&self.dir, self.prunes, day)?;
+        // The earlier file closes and its registration ends here, before pruning looks for others.
+        *self = next;
+        Ok(())
+    }
+
+    /// Write to `today`'s file, and prune around it after the first line it takes.
     fn write_on(&mut self, today: u64, buf: &[u8]) -> std::io::Result<usize> {
-        self.follow_folder();
-        let due = self
-            .registration
-            .as_ref()
-            .filter(|_| self.prunes && today != self.pruned_on)
-            .map(|registration| {
-                // In the registered folder: a write that lands anywhere else prunes nothing.
-                let name = daily_log_name(today);
-                let size = registration.folder.file_len(&name);
-                (registration, name, size)
-            });
-        let written = std::io::Write::write(&mut self.appender, buf)?;
-        if let Some((registration, name, size)) = due {
-            if registration.folder.file_len(&name) > size {
+        if today != self.day {
+            // Tried again at the next line; meanwhile this one goes to the earlier file.
+            let _ = self.roll(today);
+        }
+        let written = std::io::Write::write(&mut self.file, buf)?;
+        if std::mem::take(&mut self.unpruned) && self.prunes {
+            if let Some(registration) = &self.registration {
                 // Asked once a day, whether or not another writer made this one defer.
-                registration.prune_if_alone(&name);
-                self.pruned_on = today;
+                registration.prune_if_alone(&daily_log_name(self.day));
             }
         }
         Ok(written)
     }
 }
 
-impl<W: std::io::Write> std::io::Write for LogWriter<W> {
+impl LogWriter {
+    fn write_on(&mut self, today: u64, buf: &[u8]) -> std::io::Result<usize> {
+        match self {
+            Self::Daily(daily) => daily.write_on(today, buf),
+            Self::Chosen(appender) => std::io::Write::write(appender, buf),
+        }
+    }
+}
+
+impl std::io::Write for LogWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         self.write_on(utc_day(), buf)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
-        self.appender.flush()
+        match self {
+            Self::Daily(daily) => daily.file.flush(),
+            Self::Chosen(appender) => appender.flush(),
+        }
     }
 }
 
-/// The daily-rotating writer (`fluux.YYYY-MM-DD.log`). With [`Retention::Prune`], it keeps only
-/// [`LOG_FILES_KEPT`] daily logs, today's included, from its first line on.
+/// The daily-rotating writer. With [`Retention::Prune`], it keeps only [`LOG_FILES_KEPT`] daily
+/// logs, today's included, from its first line on.
 fn build_log_writer(
     log_dir: &std::path::Path,
     retention: Retention,
-) -> Result<LogWriter, tracing_appender::rolling::InitError> {
-    // Registered before the appender opens a file, so no other writer can remove it meanwhile.
-    let shared_dir = match retention {
-        Retention::Prune | Retention::Register => Some(log_dir.to_path_buf()),
-        Retention::Leave => None,
+) -> std::io::Result<LogWriter> {
+    let prunes = match retention {
+        Retention::Prune => true,
+        Retention::Register => false,
+        Retention::Leave => {
+            return tracing_appender::rolling::Builder::new()
+                .rotation(tracing_appender::rolling::Rotation::DAILY)
+                .filename_prefix("fluux")
+                .filename_suffix("log")
+                .build(log_dir)
+                .map(LogWriter::Chosen)
+                .map_err(std::io::Error::other);
+        }
     };
-    let registration = shared_dir.as_deref().and_then(Registration::new);
-    let appender = tracing_appender::rolling::Builder::new()
-        .rotation(tracing_appender::rolling::Rotation::DAILY)
-        .filename_prefix("fluux")
-        .filename_suffix("log")
-        .build(log_dir)?;
-    let mut writer = LogWriter {
-        appender,
-        shared_dir,
-        registration,
-        retired: Vec::new(),
-        prunes: matches!(retention, Retention::Prune),
-        // No day yet, so the first write prunes.
-        pruned_on: u64::MAX,
-    };
-    // The folder can have been replaced while the appender opened its first file.
-    writer.follow_folder();
-    Ok(writer)
+    DailyLog::open(log_dir, prunes, utc_day()).map(LogWriter::Daily)
 }
 
 fn default_log_directory(identifier: &str) -> std::path::PathBuf {
@@ -3472,7 +3502,7 @@ mod tests {
     }
 
     #[test]
-    fn a_day_number_names_the_file_the_appender_writes() {
+    fn a_day_number_names_the_log_of_that_date() {
         assert_eq!(daily_log_name(0), "fluux.1970-01-01.log");
         assert_eq!(daily_log_name(19_782), "fluux.2024-02-29.log");
         assert_eq!(daily_log_name(20_453), "fluux.2025-12-31.log");
@@ -3500,19 +3530,23 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    // Intent: the retention filter never removes the file being written, so nothing is removed
+    // while a new day's file cannot be opened and lines still go to the earlier one.
     #[test]
     fn nothing_is_removed_while_writes_still_land_in_the_earlier_file() {
         let dir = log_folder("midnight");
         let mut writer = build_log_writer(&dir, Retention::Prune).unwrap();
         let earlier = utc_day();
-        // The next day's file is already there, but the appender has not moved to it.
-        std::fs::write(dir.join(daily_log_name(earlier + 1)), "left from before").unwrap();
+        writer.write_on(earlier, b"started\n").unwrap();
+        std::fs::create_dir(dir.join(daily_log_name(earlier + 1))).unwrap();
+        std::fs::write(dir.join("fluux.2026-01-21.log"), "old").unwrap();
         let all = dated_logs(&dir);
 
-        writer.write_on(earlier + 1, b"just before midnight\n").unwrap();
+        writer.write_on(earlier + 1, b"just after midnight\n").unwrap();
 
         assert_eq!(dated_logs(&dir), all);
-        assert_eq!(writer.pruned_on, u64::MAX);
+        let kept = std::fs::read_to_string(dir.join(daily_log_name(earlier))).unwrap();
+        assert_eq!(kept, "started\njust after midnight\n");
         drop(writer);
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -3541,26 +3575,8 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// A writer standing at the rollover: the appender follows the real clock, so the file it
-    /// would rotate to is opened here and handed over with the advanced day.
-    fn rolled_over(
-        dir: &std::path::Path,
-        writer: LogWriter,
-        day: u64,
-    ) -> LogWriter<std::fs::File> {
-        let file = std::fs::File::create(dir.join(daily_log_name(day))).unwrap();
-        with_appender(writer, file)
-    }
-
-    fn with_appender<W>(writer: LogWriter, appender: W) -> LogWriter<W> {
-        LogWriter {
-            appender,
-            shared_dir: writer.shared_dir,
-            registration: writer.registration,
-            retired: writer.retired,
-            prunes: writer.prunes,
-            pruned_on: writer.pruned_on,
-        }
+    fn is_registered(writer: &LogWriter) -> bool {
+        matches!(writer, LogWriter::Daily(daily) if daily.registration.is_some())
     }
 
     // Intent: the retention filter never unlinks a log another process still holds open.
@@ -3578,7 +3594,6 @@ mod tests {
             drop(other);
             writer.write_on(today, b"same day\n").unwrap();
             assert_eq!(dated_logs(&dir).len(), 21);
-            let mut writer = rolled_over(&dir, writer, today + 1);
             writer.write_on(today + 1, b"next day\n").unwrap();
             let kept = dated_logs(&dir);
             assert_eq!(kept.len(), 14, "kept: {kept:?}");
@@ -3605,7 +3620,7 @@ mod tests {
 
         assert!(matches!(retention, Retention::Register));
         assert_eq!(chosen, daily);
-        assert!(writer.registration.is_some());
+        assert!(is_registered(&writer));
         assert_eq!(dated_logs(&daily).len(), 21);
         // The folder holding the daily one is, for such a launch, a folder like any other.
         let outside = dir.join("fluux.log");
@@ -3663,7 +3678,6 @@ mod tests {
         let left_over = dir.join(format!("{LOG_WRITER_PREFIX}{}.lock", uuid::Uuid::new_v4()));
         std::fs::write(&left_over, "").unwrap();
         let tomorrow = utc_day() + 1;
-        let mut writer = rolled_over(&daily, writer, tomorrow);
         writer.write_on(tomorrow, b"next day\n").unwrap();
 
         assert_eq!(dated_logs(&dir).len(), 21);
@@ -3765,7 +3779,7 @@ mod tests {
             || replace_daily_with_a_link(&dir),
         );
 
-        assert!(writer.registration.is_none());
+        assert!(!is_registered(&writer));
         let markers = std::fs::read_dir(&dir)
             .unwrap()
             .filter(|entry| {
@@ -3823,63 +3837,60 @@ mod tests {
         }
     }
 
-    /// Opens its file by path for each write and closes it, so that no list of open files shows
-    /// it and only a registration can protect the file. Notes whether the folder it opens in
-    /// already holds a writer marker.
-    struct ClosingAppender {
-        path: std::path::PathBuf,
-        registered_at_open: bool,
-    }
-
-    impl std::io::Write for ClosingAppender {
-        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-            self.registered_at_open = std::fs::read_dir(self.path.parent().unwrap())?
-                .any(|entry| {
-                    is_writer_marker(&entry.unwrap().file_name().to_string_lossy())
-                });
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.path)?;
-            file.write(buf)
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    // Intent: the retention filter never unlinks a log another process is writing, also after
-    // the daily folder is replaced.
+    // Intent: a daily log is opened in the folder its writer registered in, whatever has taken
+    // that folder's name since.
     #[cfg(unix)]
     #[test]
-    fn a_writer_registers_in_the_folder_that_takes_the_daily_name_before_writing_there() {
+    fn the_days_file_is_opened_in_the_folder_registered_in() {
+        let dir = log_folder("bound-open");
+        let daily = dir.join("daily");
+        let registration = Registration::new(&daily).unwrap();
+        std::fs::rename(&daily, dir.join("moved")).unwrap();
+        std::fs::create_dir(&daily).unwrap();
+        // 2025-06-01.
+        let day = 20_240;
+
+        open_daily_file(&daily, Some(&registration), day).unwrap();
+
+        assert!(dir.join("moved").join(daily_log_name(day)).exists());
+        assert!(!daily.join(daily_log_name(day)).exists());
+        drop(registration);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Intent: the retention filter never unlinks a log another process is writing, at startup
+    // or after the daily folder is replaced and a new day begins.
+    #[cfg(unix)]
+    #[test]
+    fn a_writer_is_registered_beside_every_file_it_opens() {
         use std::io::Write;
         for retention in [Retention::Prune, Retention::Register] {
-            let dir = log_folder("replaced");
-            let daily = dir.join("daily");
-            let first = build_log_writer(&daily, retention).unwrap();
-            std::fs::rename(&daily, dir.join("moved")).unwrap();
-            fill_log_folder(&daily);
-            // 2025-06-01, older than all twenty seeded logs.
-            let day = 20_240;
-            let appender = ClosingAppender {
-                path: daily.join(daily_log_name(day)),
-                registered_at_open: false,
-            };
-            let mut first = with_appender(first, appender);
-            first.write_on(day, b"in the new folder\n").unwrap();
+            for rolls_over in [false, true] {
+                let dir = log_folder("opens");
+                let daily = dir.join("daily");
+                let mut first = build_log_writer(&daily, retention).unwrap();
+                if rolls_over {
+                    std::fs::rename(&daily, dir.join("moved")).unwrap();
+                    first.write_on(utc_day() + 1, b"next day\n").unwrap();
+                }
+                fill_log_folder(&daily);
 
-            let mut second = build_log_writer(&daily, Retention::Prune).unwrap();
-            second.write_all(b"started\n").unwrap();
+                let mut second = build_log_writer(&daily, Retention::Prune).unwrap();
+                second.write_all(b"started\n").unwrap();
 
-            assert!(first.appender.registered_at_open);
-            assert!(first.appender.path.exists());
-            drop((first, second));
-            std::fs::remove_dir_all(&dir).unwrap();
+                // The twenty seeded logs stay beside today's, and beside the next day's file where
+                // the first writer moved to it: it is still there to be seen.
+                let kept = dated_logs(&daily);
+                let expected = if rolls_over { 22 } else { 21 };
+                assert_eq!(kept.len(), expected, "rolls over: {rolls_over}, {kept:?}");
+                drop((first, second));
+                std::fs::remove_dir_all(&dir).unwrap();
+            }
         }
     }
 
+    // Intent: the retention filter never unlinks a log another process is writing, wherever its
+    // folder has been moved.
     #[cfg(unix)]
     #[test]
     fn a_writer_stays_registered_where_its_file_is_still_open() {
@@ -3892,7 +3903,7 @@ mod tests {
         first.write_all(b"before\n").unwrap();
         std::fs::rename(&daily, &moved).unwrap();
         std::fs::create_dir(&daily).unwrap();
-        // The same day, so the appender goes on writing into the moved folder.
+        // The same day, so the open file, now in the moved folder, takes the line.
         first.write_all(b"after\n").unwrap();
 
         let mut second = build_log_writer(&moved, Retention::Prune).unwrap();
@@ -3900,30 +3911,6 @@ mod tests {
 
         assert_eq!(dated_logs(&moved).len(), 21);
         drop((first, second));
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    // Intent: a daily folder that gets its name back is pruned again.
-    #[cfg(unix)]
-    #[test]
-    fn a_writer_is_not_held_back_by_its_own_marker_when_a_folder_gets_its_name_back() {
-        use std::io::Write;
-        let dir = log_folder("returned");
-        let daily = dir.join("daily");
-        let mut writer = build_log_writer(&daily, Retention::Prune).unwrap();
-        std::fs::rename(&daily, dir.join("moved")).unwrap();
-        std::fs::create_dir(&daily).unwrap();
-        writer.write_all(b"elsewhere\n").unwrap();
-        std::fs::remove_dir_all(&daily).unwrap();
-        std::fs::rename(dir.join("moved"), &daily).unwrap();
-        fill_log_folder(&daily);
-
-        let tomorrow = utc_day() + 1;
-        let mut writer = rolled_over(&daily, writer, tomorrow);
-        writer.write_on(tomorrow, b"back\n").unwrap();
-
-        assert_eq!(dated_logs(&daily).len(), 14);
-        drop(writer);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -4034,8 +4021,7 @@ mod tests {
         let dir = log_folder("rotation");
 
         let mut chosen = build_log_writer(&dir, Retention::Leave).unwrap();
-        chosen.pruned_on = 0;
-        chosen.write_all(b"line\n").unwrap();
+        chosen.write_on(utc_day() + 1, b"line\n").unwrap();
         assert_eq!(dated_logs(&dir).len(), 21);
 
         let mut writer = build_log_writer(&dir, Retention::Prune).unwrap();
@@ -4044,7 +4030,6 @@ mod tests {
         writer.write_all(b"same day\n").unwrap();
         assert_eq!(dated_logs(&dir).len(), 15);
         let today = utc_day();
-        let mut writer = rolled_over(&dir, writer, today + 1);
         std::fs::write(dir.join("fluux.2026-01-22.log"), "old").unwrap();
         writer.write_on(today + 1, b"next day\n").unwrap();
         assert_eq!(dated_logs(&dir).len(), 14);
