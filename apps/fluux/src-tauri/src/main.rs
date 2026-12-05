@@ -1321,8 +1321,7 @@ impl Registration {
         let name = format!("{LOG_WRITER_PREFIX}{}.lock", uuid::Uuid::new_v4());
         let held = folder.create_file(&name)?;
         held.lock().ok()?;
-        // Once more with the marker held: until a file is open in it, Windows lets an emptied
-        // folder be made a junction.
+        // Once more with the marker made: the folder can have been replaced meanwhile.
         if !folder.is_still_at(log_dir) {
             return None;
         }
@@ -1372,6 +1371,18 @@ impl Registration {
         }
         true
     }
+}
+
+/// Pins a directory only while it is a plain one, so nothing is created through a link already
+/// there. Checked again afterwards, because sharing cannot stop an empty directory from becoming
+/// a junction: then the pin landed beyond it and goes as it closes, before any lock is made.
+#[cfg(any(windows, test))]
+fn pin_if_plain<P>(is_plain: impl Fn() -> bool, pin: impl FnOnce() -> Option<P>) -> Option<P> {
+    if !is_plain() {
+        return None;
+    }
+    let pinned = pin()?;
+    is_plain().then_some(pinned)
 }
 
 /// A real directory, never a link or junction, held open so that every lock, marker and removal
@@ -1491,10 +1502,11 @@ impl OwnFolder {
             .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
             .open(&path)
             .ok()?;
-        let pin = Self::pin(&path)?;
-        // After the pin: sharing cannot stop an empty directory from becoming a junction. If it
-        // did, the pin landed beyond it and goes again as it closes, before any lock is made.
-        handle.metadata().ok()?.is_dir().then_some(Self {
+        let pin = pin_if_plain(
+            || handle.metadata().is_ok_and(|held| held.is_dir()),
+            || Self::pin(&path),
+        )?;
+        Some(Self {
             handle,
             path,
             _pin: pin,
@@ -3913,6 +3925,31 @@ mod tests {
         assert_eq!(dated_logs(&daily).len(), 14);
         drop(writer);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // Intent: nothing is created through a daily folder that is already a link, and none is kept
+    // that became one while it was being pinned.
+    #[test]
+    fn a_folder_is_pinned_only_while_it_is_a_plain_one() {
+        for (checks, made, kept) in [
+            ([false, false], 0, false),
+            ([true, false], 1, false),
+            ([true, true], 1, true),
+        ] {
+            let asked = std::cell::Cell::new(0);
+            let mut pins = 0;
+            let is_plain = || {
+                asked.set(asked.get() + 1);
+                checks[asked.get() - 1]
+            };
+
+            let pinned = pin_if_plain(is_plain, || {
+                pins += 1;
+                Some(())
+            });
+
+            assert_eq!((pins, pinned.is_some()), (made, kept), "{checks:?}");
+        }
     }
 
     #[test]
