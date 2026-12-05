@@ -317,8 +317,8 @@ export async function monitorOperation({run,record,operation,phase,program,args,
       if(sample)tasks.push(guarded(observe))
     }})
   } catch {
-    // A launch failure is this operation's result; it is recorded below, never its private message.
-    outcome={exitCode:null,signal:null,timedOut:false,launchFailed:true}
+    // Rejection after a reported spawn confirms neither a failure to start nor an exit.
+    outcome={exitCode:null,signal:null,timedOut:false,launchFailed:!started}
   } finally {
     settled=true
     elapsedMs=elapsed()

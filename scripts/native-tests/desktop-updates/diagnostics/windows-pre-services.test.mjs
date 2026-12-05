@@ -375,11 +375,14 @@ test('An observation helper without a reported exit ends observation and marks t
 })
 
 test('Only a launcher report or a launch that never started counts as the child being gone',async()=>{
-  const outcome=async run=>(await monitorOperation({run,record:async()=>{},operation:'inspect',program:'powershell.exe',args:[],timeoutMs:45_000})).childGone
-  assert.equal(await outcome(async()=>{throw new Error('spawn powershell.exe ENOENT')}),true)
-  assert.equal(await outcome(async(program,args,options)=>{options.onStart({pid:6120});throw new Error('launcher lost the child')}),false)
-  assert.equal(await outcome(async()=>({exitCode:0,signal:null,timedOut:false})),true)
-  assert.equal(await outcome(async()=>({exitCode:null,signal:null,timedOut:true})),false)
+  const outcome=async run=>{
+    const {childGone,launchFailed}=await monitorOperation({run,record:async()=>{},operation:'inspect',program:'powershell.exe',args:[],timeoutMs:45_000})
+    return {childGone,launchFailed}
+  }
+  assert.deepEqual(await outcome(async()=>{throw new Error('spawn powershell.exe ENOENT')}),{childGone:true,launchFailed:true})
+  assert.deepEqual(await outcome(async(program,args,options)=>{options.onStart({pid:6120});throw new Error('launcher lost the child')}),{childGone:false,launchFailed:false})
+  assert.deepEqual(await outcome(async()=>({exitCode:0,signal:null,timedOut:false})),{childGone:true,launchFailed:false})
+  assert.deepEqual(await outcome(async()=>({exitCode:null,signal:null,timedOut:true})),{childGone:false,launchFailed:false})
 })
 
 test('Identities count as written before a stall only when the complete set appears before the deadline',async t=>{

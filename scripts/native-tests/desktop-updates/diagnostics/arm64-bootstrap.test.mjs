@@ -1,4 +1,6 @@
 import test from 'node:test'
+import childProcess from 'node:child_process'
+import {syncBuiltinESMExports} from 'node:module'
 import assert from 'node:assert/strict'
 import {appendFile,mkdir,mkdtemp,readFile,readdir,rm,writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -9,6 +11,8 @@ import {
   parseTestOutput,privateEnvironment,requireHostedArm64,runArm64Bootstrap,safeRecord,
 } from './arm64-bootstrap.mjs'
 import {selectSummary} from './run-diagnostic.mjs'
+import {processRunner} from './diagnostic-process.mjs'
+import {monitorOperation} from './windows-pre-services.mjs'
 
 // The recorded hosted runs kept no xctestrun or xcodebuild console text, so these fixtures follow
 // Xcode's own formats for this project: plutil's JSON form of a format-2 xctestrun and XCTest's console lines.
@@ -395,4 +399,53 @@ test('supervisor rejection after spawn remains an unconfirmed termination rather
   assert.equal(summary.phases[0].launchFailed,false)
   assert.equal(summary.cleanup,'failed')
   assert.equal(selectSummary('arm64-bootstrap',summary).execution,'partial')
+})
+
+// Intent: the supervisor's returned post-spawn error must retain real exit and stage evidence in both callers.
+test('actual Node post-spawn errors remain observed terminations in Mac and Windows callers',async t=>{
+  const spawn=childProcess.spawn,runner=processRunner({jobStartedAt:Date.now()}),errors=[]
+  let controller
+  childProcess.spawn=(program,args,options)=>{
+    const child=spawn(program,args,{...options,...(controller?{signal:controller.signal}:{})})
+    child.on('error',error=>errors.push(error.code))
+    return child
+  }
+  syncBuiltinESMExports()
+  const abortAfterSpawn=(program,args,options)=>{
+    controller=new AbortController()
+    return runner.run(program,args,{...options,onStart:info=>{options.onStart?.(info);controller.abort()}})
+  }
+  try {
+    let phases=0,returned
+    const {root,summary,records}=await hostedProbe(t,async context=>{
+      const modeled=await bootstrapRunner(context)
+      if(++phases!==3)return modeled
+      returned=await abortAfterSpawn(process.execPath,['-e','setInterval(()=>{},1000)'],{timeoutMs:2000})
+      return {...returned,stdout:modeled.stdout,stderr:modeled.stderr}
+    })
+    assert.deepEqual(errors,['ABORT_ERR'])
+    assert.equal(returned.launchFailed,false)
+    assert.ok(Number.isSafeInteger(returned.exitCode)||typeof returned.signal==='string')
+    assert.equal(runner.unconfirmed,false)
+    const final=summary.phases.at(-1)
+    assert.equal(final.launchFailed,false)
+    assert.equal(final.stagesRead,true)
+    assert.ok(final.stages.some(stage=>stage.stage==='resolution'))
+    assert.ok(records.some(record=>record.event==='arm64-bootstrap-point'&&record.phase===final.phase&&record.point==='exited'))
+    assert.equal(selectSummary('arm64-bootstrap',summary).execution,'complete')
+    const inspected=await monitorOperation({run:abortAfterSpawn,record:async()=>{},operation:'inspect',program:process.execPath,args:['-e','setInterval(()=>{},1000)'],timeoutMs:2000})
+    assert.equal(inspected.launchFailed,false)
+    assert.equal(inspected.childGone,true)
+    assert.equal(selectSummary('windows-pre-services',{finding:'inspect-failed',restoration:'not-applicable',privateCleanup:'complete',journal:'complete',inspect:{...inspected,outcome:'failed'},stopped:null}).execution,'complete')
+    controller=undefined
+    const missing=await runner.run(join(root,'never-built-executable'),[],{timeoutMs:2000})
+    assert.equal(missing.launchFailed,true)
+    assert.equal(missing.exitCode,null)
+    assert.equal(runner.unconfirmed,false)
+    assert.deepEqual(errors,['ABORT_ERR','ABORT_ERR','ENOENT'])
+  } finally {
+    await runner.stop()
+    childProcess.spawn=spawn
+    syncBuiltinESMExports()
+  }
 })

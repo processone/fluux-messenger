@@ -53,13 +53,13 @@ export function processRunner({jobStartedAt,now=Date.now,activeMs=JOB_BUDGET.act
         if(bytes>maxBytes){if(!overflow){overflow=true;stop()}return}
         if(capture)output[name].push(chunk)
       })
-      child.once('error',()=>{launchFailed=true;if(!child.pid)finish(null,null)})
+      child.once('error',()=>{if(!child.pid){launchFailed=true;finish(null,null)}})
       child.once('close',(code,signal)=>finish(code,signal))
       child.once('spawn',()=>{
         try{onStart?.({pid:child.pid,deadlineAt})}catch{stop()}
       })
       timer=setTimeout(stop,budget)
-    } catch {launchFailed=true;finish(null,null)}
+    } catch {launchFailed=!child?.pid;finish(null,null)}
   })
   return {
     run,
