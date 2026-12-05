@@ -941,6 +941,45 @@ describe('RoomReadMarkers', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
+  // Intent: a reader line hidden by a rename returns without waiting for another
+  // roster change. Leaving and returning to the window ends the viewing session,
+  // whose late room-information replies are rightly ignored.
+  it('checks the room again when a focus change drops its pending check after a rename', async () => {
+    vi.useFakeTimers()
+    await markers.receive(roomJid, marker('archive-a'))
+    expect(markers.readers(roomJid, rows[0])).toMatchObject([{ occupantId: 'bob-id', nick: 'Bob' }])
+    const settled = iq.mock.calls.length
+    await markers.suspendViewing()
+    await vi.advanceTimersByTimeAsync(0)
+    // With no check under way, a focus change asks the room nothing.
+    expect(iq).toHaveBeenCalledTimes(settled)
+    const held: ((reply: Element) => void)[] = []
+    iq.mockImplementation(() => new Promise(resolve => { held.push(resolve) }))
+    const occupant = (item: Record<string, string>, ...codes: string[]) => [
+      xml('x', { xmlns: 'http://jabber.org/protocol/muc#user' },
+        xml('item', { affiliation: 'member', role: 'participant', ...item }), ...codes.map(code => xml('status', { code }))),
+      xml('occupant-id', { xmlns: 'urn:xmpp:occupant-id:0', id: 'bob-id' })]
+    const bob = room.occupants.get('Bob')!
+    markers.observe(xml('presence', { from: `${roomJid}/Bob`, type: 'unavailable' }, ...occupant({ nick: 'Robert' }, '303')))
+    room.occupants.delete('Bob')
+    await vi.advanceTimersByTimeAsync(0)
+    markers.observe(xml('presence', { from: `${roomJid}/Robert` }, ...occupant({})))
+    room.occupants.set('Robert', { ...bob, nick: 'Robert' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(held).not.toHaveLength(0)
+    expect(markers.readers(roomJid, rows[0])).toHaveLength(0)
+    const outdated = held.splice(0)
+    await markers.refreshForegroundConsent()
+    for (const answer of outdated) answer(disco())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(markers.readers(roomJid, rows[0])).toHaveLength(0)
+    expect(held).toHaveLength(1)
+    held[0](disco())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(markers.readers(roomJid, rows[0])).toMatchObject([{ occupantId: 'bob-id', nick: 'Robert' }])
+    expect(send).not.toHaveBeenCalled()
+  })
+
   it('waits for the room arrival queue before resolving a delayed burst target', async () => {
     const target = rows[1]
     rows = []

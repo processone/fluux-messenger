@@ -1159,9 +1159,17 @@ export class RoomReadMarkers extends BaseModule {
     if (clearSuppression) {
       this.positions.clear(); this.orders.clear(); this.badges.clear(); this.badgeRooms.clear()
     }
+    const interrupted = [...this.discovery.keys()]
     for (const request of this.discovery.values()) clearTimeout(request.retryTimer)
     this.queued.clear(); this.pending.clear(); this.proofs.clear(); this.discovery.clear(); this.probes.clear(); this.orderPending.clear()
     this.resetConsentData()
+    // An interrupted check's late reply is ignored, yet a roster change may have hidden the
+    // room's reader lines until it answered; unasked, they stay hidden until the next one.
+    const account = this.account()
+    for (const key of interrupted) {
+      const [owner, roomJid] = JSON.parse(key) as [string, string]
+      if (owner === account && this.positions.has(key)) void this.discover(roomJid).catch(() => {})
+    }
     return Promise.resolve()
   }
   protected captureViewingBoundary() {

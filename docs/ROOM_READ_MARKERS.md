@@ -367,7 +367,11 @@ previous discovery evidence. Fluux cannot react to a server change it has not be
 told about. A failed room-information request is not negative room evidence:
 Fluux retains the last proven display and retries with increasing delays capped
 at one minute while sending remains gated. Presence, configuration or connection
-changes reset that backoff.
+changes reset that backoff. Leaving or returning to the window, reconnecting and
+stream resumption discard any room check still under way and ignore its late
+reply. When that room has reader positions, Fluux checks it again at once, so a
+reader line hidden during the check returns without waiting for another roster
+change.
 
 A presence change does not discard marker work already under way, whether sending
 or receiving. The room is checked again and the same viewed or received position
