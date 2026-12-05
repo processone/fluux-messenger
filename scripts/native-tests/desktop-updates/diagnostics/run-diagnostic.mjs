@@ -5,7 +5,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 import {processRunner,JOB_BUDGET} from './diagnostic-process.mjs'
 import {runArm64Bootstrap,safeRecord,INTERPRETATIONS} from './arm64-bootstrap.mjs'
 import {runWindowsPreServices,safeEvent} from './windows-pre-services.mjs'
-import {WINDOWS_ARTIFACT} from './diagnostic-artifact.mjs'
+import {WINDOWS_ARTIFACT,downloadDiagnosticArtifact} from './diagnostic-artifact.mjs'
 
 export const CHECKS=Object.freeze(['arm64-bootstrap','windows-pre-services'])
 export function requireDiagnostic({env=process.env,platform=process.platform,arch=process.arch,head}={}) {
@@ -53,7 +53,7 @@ export function selectSummary(check,value) {
     const kept=safeEvent({event:'probe-end',finding:value?.finding,restoration:value?.restoration,privateCleanup:value?.privateCleanup})
     if(!['complete','failed'].includes(value.journal))throw new Error('Unsafe diagnostic summary')
     const observed=value.inspect?.outcome!=='not-run'&&value.inspect?.launchFailed===false
-    return {...kept,journal:value.journal,execution:!observed?'not-started':value.stopped?'partial':'complete'}
+    return {...kept,journal:value.journal,execution:!observed?'not-started':value.stopped||value.finding==='trust-not-run'?'partial':'complete'}
   }
   throw new Error('Unknown diagnostic')
 }
@@ -118,30 +118,46 @@ export async function executeDiagnostic({check,head,sourceRoot,temp,jobStartedAt
   return {receipt,exitCode:failed?1:0}
 }
 
-export async function withinEvidenceDeadline(jobStartedAt,runner,work) {
-  const remaining=jobStartedAt+JOB_BUDGET.evidenceMs-Date.now()-JOB_BUDGET.killMs
-  if(remaining<=0)throw new Error('Diagnostic evidence deadline expired')
+async function withinJobDeadline(jobStartedAt,runner,work,cutoffMs) {
+  const remaining=jobStartedAt+cutoffMs-Date.now()-JOB_BUDGET.killMs
+  if(remaining<=0)throw new Error('Diagnostic deadline expired')
   let expired=false
-  // Leave one upload minute and thirty seconds for in-job finalization; an unfinished
-  // receipt or restoration is never allowed to consume that reserve and report success.
+  // Setup leaves the restoration reserve intact; native execution leaves upload and finalization intact.
+  // Both cutoffs include shutdown time, even when the work never settles.
   const timer=setTimeout(()=>{expired=true;runner.stop().finally(()=>process.exit(1))},remaining)
   try {
     const result=await work()
-    if(expired)throw new Error('Diagnostic evidence deadline expired')
+    if(expired)throw new Error('Diagnostic deadline expired')
     return result
   } finally {clearTimeout(timer)}
 }
 
-export async function runDiagnostic() {
+export const withinEvidenceDeadline=(started,runner,work)=>withinJobDeadline(started,runner,work,JOB_BUDGET.evidenceMs)
+export const withinActiveDeadline=(started,runner,work)=>withinJobDeadline(started,runner,work,JOB_BUDGET.activeMs)
+
+export async function prepareDiagnostic({check,jobStartedAt,env=process.env,runner=processRunner({jobStartedAt}),download=downloadDiagnosticArtifact}) {
+  if(!CHECKS.includes(check))throw new Error('Unknown diagnostic')
+  try {
+    await withinActiveDeadline(jobStartedAt,runner,async()=>{
+      if(check==='arm64-bootstrap') {
+        const result=await runner.run('/bin/bash',['-c','command -v xcodegen || brew install xcodegen'],{env:{...env,HOMEBREW_NO_AUTO_UPDATE:'1'},timeoutMs:120_000})
+        if(result.exitCode!==0||result.timedOut)throw new Error('Diagnostic generator setup failed')
+      } else await download(env,{signal:AbortSignal.timeout(runner.remainingMs())})
+    })
+  } finally {await runner.stop()}
+}
+
+export async function runDiagnostic({prepareOnly=false}={}) {
   const sourceRoot=resolve(fileURLToPath(new URL('../../../..',import.meta.url)))
   const head=execFileSync('git',['rev-parse','HEAD'],{cwd:sourceRoot,encoding:'utf8'}).trim()
   const check=requireDiagnostic({head})
   if(!/^\d{13}$/.test(process.env.DIAGNOSTIC_JOB_STARTED_MS??''))throw new Error('Unverified diagnostic job clock')
   const jobStartedAt=Number(process.env.DIAGNOSTIC_JOB_STARTED_MS),runner=processRunner({jobStartedAt})
+  if(prepareOnly)return prepareDiagnostic({check,jobStartedAt,runner})
   const result=await withinEvidenceDeadline(jobStartedAt,runner,()=>executeDiagnostic({sourceRoot,check,head,temp:resolve(process.env.RUNNER_TEMP),jobStartedAt,runner}))
   process.exitCode=result.exitCode
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
-  (process.argv[2]==='--clock'?recordJobClock():runDiagnostic()).catch(()=>{console.error('Reviewed diagnostic failed before a safe receipt could be kept');process.exitCode=1})
+  (process.argv[2]==='--clock'?recordJobClock():runDiagnostic({prepareOnly:process.argv[2]==='--prepare'})).catch(()=>{console.error('Reviewed diagnostic failed before a safe receipt could be kept');process.exitCode=1})
 }

@@ -336,18 +336,13 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           DESKTOP_UPDATE_DIAGNOSTIC: ${{ inputs.desktop_update_diagnostic }}
           EXPECTED_DIAGNOSTIC_HEAD: ${{ inputs.expected_commit }}
-      - name: Prepare only the tiny Mac driver generator
-        if: inputs.desktop_update_diagnostic == 'arm64-bootstrap'
-        timeout-minutes: 2
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: command -v xcodegen || brew install xcodegen
-      - name: Retrieve and hash the pinned Windows candidate archive
-        if: inputs.desktop_update_diagnostic == 'windows-pre-services'
+      - name: Prepare only the selected diagnostic inside the active cutoff
         timeout-minutes: 4
-        run: node scripts/native-tests/desktop-updates/diagnostics/diagnostic-artifact.mjs
+        run: node scripts/native-tests/desktop-updates/diagnostics/run-diagnostic.mjs --prepare
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          DESKTOP_UPDATE_DIAGNOSTIC: ${{ inputs.desktop_update_diagnostic }}
+          EXPECTED_DIAGNOSTIC_HEAD: ${{ inputs.expected_commit }}
       - name: Run only the selected owned diagnostic with private child output
         timeout-minutes: 14
         run: node scripts/native-tests/desktop-updates/diagnostics/run-diagnostic.mjs

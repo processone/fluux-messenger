@@ -1,15 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {readFile,mkdtemp,readdir,rm} from 'node:fs/promises'
+import {readFile,mkdtemp,readdir,rm,writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {runArm64Bootstrap} from './arm64-bootstrap.mjs'
 import {runWindowsPreServices} from './windows-pre-services.mjs'
 import {processRunner,privateEnvironment,JOB_BUDGET} from './diagnostic-process.mjs'
-import {requireDiagnostic,selectRecord,selectSummary,executeDiagnostic,jobStart,restorationCommand} from './run-diagnostic.mjs'
-import {keepVerifiedArchive,verifyArtifactMetadata,WINDOWS_ARTIFACT} from './diagnostic-artifact.mjs'
+import {requireDiagnostic,selectRecord,selectSummary,executeDiagnostic,jobStart,restorationCommand,prepareDiagnostic} from './run-diagnostic.mjs'
+import {keepVerifiedArchive,verifyArtifactMetadata,WINDOWS_ARTIFACT,downloadDiagnosticArtifact} from './diagnostic-artifact.mjs'
 
 const head='52fb3ddc74fceb6519d1367ed9a960fff7677617'
 const env={GITHUB_ACTIONS:'true',RUNNER_ENVIRONMENT:'github-hosted',GITHUB_REPOSITORY:'processone/fluux-messenger',GITHUB_REF:'refs/heads/tmp/check-updater-diagnostics-5490',GITHUB_SHA:head,EXPECTED_DIAGNOSTIC_HEAD:head,DESKTOP_UPDATE_DIAGNOSTIC:'arm64-bootstrap'}
@@ -194,14 +194,59 @@ test('real Windows catalog failure publishes an incomplete failed receipt withou
   assert.equal(launches,0)
 })
 
-test('the real evidence watchdog exits a stuck launcher before the upload reserve',async()=>{
+// Intent: the declared active and evidence cutoffs must stop stuck setup as well as native execution.
+for(const [kind,method,cutoff,reserve] of [['evidence','withinEvidenceDeadline','evidenceMs','upload'],['active','withinActiveDeadline','activeMs','restoration']])test(`the real ${kind} watchdog exits a stuck launcher before the ${reserve} reserve`,async()=>{
   const runner=processRunner({jobStartedAt:Date.now(),activeMs:15_000,restoreMs:16_000})
   const module=new URL('./run-diagnostic.mjs',import.meta.url).href
   const budget=new URL('./diagnostic-process.mjs',import.meta.url).href
-  const script=`import {withinEvidenceDeadline} from ${JSON.stringify(module)};import {JOB_BUDGET} from ${JSON.stringify(budget)};await withinEvidenceDeadline(Date.now()-JOB_BUDGET.evidenceMs+JOB_BUDGET.killMs+100,{stop:async()=>{}},()=>new Promise(()=>{setInterval(()=>{},1000)}));`
+  const script=`import {${method}} from ${JSON.stringify(module)};import {JOB_BUDGET} from ${JSON.stringify(budget)};await ${method}(Date.now()-JOB_BUDGET.${cutoff}+JOB_BUDGET.killMs+100,{stop:async()=>{}},()=>new Promise(()=>{setInterval(()=>{},1000)}));`
   try {
     const result=await runner.run(process.execPath,['--input-type=module','-e',script],{timeoutMs:2000})
     assert.equal(result.exitCode,1)
     assert.equal(result.timedOut,false)
   } finally {await runner.stop()}
+})
+
+// Intent: the existing minute-10 active cutoff applies before generator installation or archive retrieval.
+test('expired preparation starts neither generator setup nor artifact retrieval',async()=>{
+  for(const check of ['arm64-bootstrap','windows-pre-services']) {
+    const jobStartedAt=Date.now()-JOB_BUDGET.activeMs,actual=processRunner({jobStartedAt})
+    let calls=0
+    const runner={...actual,run:async(...args)=>{calls++;return actual.run(...args)}}
+    await assert.rejects(prepareDiagnostic({check,jobStartedAt,runner,download:async()=>{calls++}}),/deadline expired/)
+    assert.equal(calls,0)
+    assert.equal(actual.pending,0)
+  }
+})
+
+test('standalone archive retrieval refuses an expired provider clock before creating input files',async t=>{
+  const temp=await modelHost(t,'win32','x64'),originalFetch=globalThis.fetch
+  globalThis.fetch=async()=>{throw new Error('No external request is allowed by this fixture')}
+  t.after(()=>{globalThis.fetch=originalFetch})
+  await assert.rejects(downloadDiagnosticArtifact({...env,RUNNER_TEMP:temp,GITHUB_TOKEN:'stand-in',DIAGNOSTIC_JOB_STARTED_MS:String(Date.now()-JOB_BUDGET.activeMs)}),/active deadline expired/)
+  assert.deepEqual(await readdir(temp),[])
+})
+
+// Intent: a useful clean inspection cannot report complete execution when disposable trust never ran.
+test('a trust-not-run finding remains visible but its execution is partial',()=>{
+  const summary=selectSummary('windows-pre-services',{finding:'trust-not-run',restoration:'not-applicable',privateCleanup:'complete',journal:'complete',inspect:{outcome:'exited-clean',launchFailed:false},trust:{outcome:'not-run'},stopped:null})
+  assert.equal(summary.execution,'partial')
+  assert.equal(summary.finding,'trust-not-run')
+  assert.equal(summary.restoration,'not-applicable')
+})
+
+test('generator preparation uses an already available tool and leaves no running child',async t=>{
+  const folder=await mkdtemp(join(tmpdir(),'diagnostic-generator-'))
+  t.after(()=>rm(folder,{recursive:true,force:true}))
+  await writeFile(join(folder,'xcodegen'),'#!/bin/sh\nexit 0\n',{mode:0o700})
+  const jobStartedAt=Date.now(),actual=processRunner({jobStartedAt}),results=[]
+  const runner={...actual,run:async(program,args,options)=>{
+    const result=await actual.run(program,args,{...options,capture:true})
+    results.push({exitCode:result.exitCode,stdout:result.stdout})
+    return result
+  }}
+  await prepareDiagnostic({check:'arm64-bootstrap',jobStartedAt,env:{PATH:folder},runner})
+  assert.deepEqual(results,[{exitCode:0,stdout:join(folder,'xcodegen')+'\n'}])
+  assert.equal(actual.pending,0)
+  assert.equal(actual.unconfirmed,false)
 })

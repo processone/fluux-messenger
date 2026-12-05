@@ -235,8 +235,13 @@ export async function runArm64Bootstrap(ctx) {
   const created=[]
   const summary={probe:'arm64-bootstrap',prepare:{outcome:'ok'},phases:[],interpretation:'prepare-failed',cleanup:'failed',privateCleanup:'held-live-child',ownedProcesses:0,limitations:[...LIMITATIONS]}
 
+  let unconfirmedChild=false
+  const reportedExit=(result,started)=>Number.isSafeInteger(result?.exitCode)||typeof result?.signal==='string'||(result?.launchFailed===true&&!started)
   const invoke=async(program,args,options)=>{
-    const result=await run(program,args,{cwd:root,env:environment,...options})
+    let started=false,result
+    try {result=await run(program,args,{cwd:root,env:environment,...options,onStart:()=>{started=true}})}
+    catch(error){unconfirmedChild=true;throw error}
+    if(!reportedExit(result,started))unconfirmedChild=true
     if(result.timedOut||result.exitCode!==0)throw new StepFailure(result.timedOut?'timed-out':'failed',exitCodeOf(result))
     return result
   }
@@ -289,7 +294,7 @@ export async function runArm64Bootstrap(ctx) {
     const resultBundle=join(root,`arm64-bootstrap-${phase}.xcresult`),xctestrun=join(products,`arm64-bootstrap-${phase}.xctestrun`)
     const observation={launchFailed:false,exitCode:null,signal:null,timedOut:false,connected:false,finishAccepted:false}
     const setup={outcome:'ok',exitCode:null},times={},observed=[]
-    let recordFailure
+    let recordFailure,childStarted=false
     // Milestones are recorded as they happen, so a phase cut short by the parent's deadline still shows how far it got.
     const observe=(name,fields={})=>{
       times[name]=offset()
@@ -313,15 +318,16 @@ export async function runArm64Bootstrap(ctx) {
         // Registered before the race below, so a connection is never lost to an exit in the same turn.
         bridge.connected().then(()=>{observation.connected=true;observe('connected')})
         created.push(resultBundle)
-        running=run('xcodebuild',['test-without-building','-xctestrun',xctestrun,'-destination','platform=macOS','-resultBundlePath',resultBundle],{cwd:root,env:environment,timeoutMs:TIMEOUTS.phase,capture:true,onStart:()=>observe('spawned')})
+        running=run('xcodebuild',['test-without-building','-xctestrun',xctestrun,'-destination','platform=macOS','-resultBundlePath',resultBundle],{cwd:root,env:environment,timeoutMs:TIMEOUTS.phase,capture:true,onStart:()=>{childStarted=true;observe('spawned')}})
         const settled=running.then(result=>({result}),error=>({error}))
         if(await Promise.race([bridge.connected().then(()=>'connected'),settled.then(()=>'exited')])==='connected') {
           finished=bridge.issue({op:'finish'}).then(()=>{observation.finishAccepted=true;observe('finish-accepted')},()=>{})
           await Promise.race([finished,settled])
         }
         const outcome=await settled
-        if(outcome.error){observation.launchFailed=true;observe('exited')}
+        if(outcome.error){unconfirmedChild=true;observation.launchFailed=true;observe('exited')}
         else {
+          if(!reportedExit(outcome.result,childStarted))unconfirmedChild=true
           Object.assign(observation,{launchFailed:outcome.result.launchFailed===true,exitCode:exitCodeOf(outcome.result),signal:signalOf(outcome.result),timedOut:outcome.result.timedOut===true})
           observe('exited',{exitCode:observation.exitCode,signal:observation.signal,timedOut:observation.timedOut})
           output=parseTestOutput(`${outcome.result.stdout??''}\n${outcome.result.stderr??''}`)
@@ -338,7 +344,8 @@ export async function runArm64Bootstrap(ctx) {
     let stages=[],invalid=0,stagesRead=false
     if(!observation.launchFailed)try {({stages,invalid}=parseStages(await readBounded(stageFile),startedAt));stagesRead=true}catch{}
     let lingering=null,processesCleared=false
-    try {lingering=await clearOwnedProcesses();processesCleared=true}catch{}
+    // A clear derived-directory sweep cannot report how the direct xcodebuild child ended.
+    try {lingering=await clearOwnedProcesses();processesCleared=!unconfirmedChild}catch{}
     const resolution=stages.find(item=>item.stage==='resolution')
     const result={
       phase,kind,category:classifyPhase({...observation,...output,stages,stagesRead}),setup:setup.outcome,setupExitCode:setup.exitCode,
@@ -383,8 +390,8 @@ export async function runArm64Bootstrap(ctx) {
     }
   } finally {
     // A phase whose runner was never confirmed gone keeps cleanup failed, whatever the last sweep finds.
-    let clean=summary.phases.every(phase=>phase.processesCleared)
-    try {summary.ownedProcesses=await clearOwnedProcesses()}catch{clean=false}
+    let clean=!unconfirmedChild&&summary.phases.every(phase=>phase.processesCleared)
+    try {summary.ownedProcesses=await clearOwnedProcesses();clean&&=!unconfirmedChild}catch{clean=false}
     summary.privateCleanup=clean?'complete':'held-live-child'
     // An unverifiable runner sweep must not erase configuration or products a runner may still use.
     if(clean)for(const path of created.reverse())try{await rm(path,{recursive:true,force:true})}catch{clean=false;summary.privateCleanup='incomplete'}

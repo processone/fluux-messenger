@@ -344,3 +344,15 @@ test('a completed sweep cannot admit another phase after the active job cutoff',
   assert.equal(summary.interpretation,'inconclusive')
   assert.equal(summary.cleanup,'complete')
 })
+
+// Intent: the owned-process guarantee includes the direct child, not only the derived-directory sweep.
+test('an unreported direct-child exit stops comparison and retains staging despite a clear sweep',async t=>{
+  const {root,summary,calls}=await hostedProbe(t,async context=>({...await bootstrapRunner(context),exitCode:null,signal:null,timedOut:true}))
+  assert.equal(summary.phases.length,1)
+  assert.equal(calls.filter(call=>call.program==='xcodebuild'&&call.args[0]==='test-without-building').length,1)
+  assert.equal(summary.phases[0].ownedProcesses,0)
+  assert.equal(summary.phases[0].processesCleared,false)
+  assert.equal(summary.cleanup,'failed')
+  assert.equal(summary.privateCleanup,'held-live-child')
+  assert.ok((await readdir(join(root,'arm64-bootstrap-source'))).includes('ProofDriver.swift'))
+})

@@ -613,6 +613,8 @@ These diagnostics require independent source review and separate consent per
 check. Read the selected attempt's exact-head provider job start before native
 setup; checkout and tool setup do not reset its clock. Active work stops by job
 minute 10, with five seconds inside that cutoff reserved for child termination.
+Generator preparation and archive retrieval use that same cutoff, including a
+watchdog for setup that never settles.
 Only explicit process reads, authority reads and untrust may use the restoration
 window ending at minute 13. A new Mac phase or Windows trust operation must fit
 its remaining active time, and trust must also leave room for verified removal.
@@ -625,6 +627,9 @@ minute 13:30. This reserves one upload minute and thirty seconds for in-job
 finalization before the 15-minute cancellation trigger. Missing or
 failed setup stays incomplete even if scratch cleanup succeeds. An unverified
 runner sweep holds private staging at both cleanup layers, without uploading it.
+An unreported direct-child exit also stops later Mac phases and holds staging,
+even when the derived-directory sweep is clear. A clean Windows inspection with
+trust never attempted retains its finding but reports partial execution.
 The 15-minute trigger is still not an all-in spending cap: account separately for
 provider provisioning and post-cancellation finalization in each approved figure.
 An extra provider reserve is an estimate, not a demonstrated guaranteed ceiling.
