@@ -1246,15 +1246,14 @@ fn daily_log_name(day: u64) -> String {
 ///
 /// A log dated after `active` is never removed: files left ahead by a clock change are not
 /// ordered against today's by anything that can be trusted.
-fn prune_daily_logs(log_dir: &std::path::Path, active: &str) {
-    let Ok(entries) = std::fs::read_dir(log_dir) else {
+fn prune_daily_logs(folder: &OwnFolder, active: &str) {
+    let Some(entries) = folder.names() else {
         return;
     };
     let mut names: Vec<String> = entries
-        .flatten()
-        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .filter(|name| is_daily_log_name(name) && name.as_str() < active)
+        .into_iter()
+        .filter_map(|name| name.into_string().ok())
+        .filter(|name| is_daily_log_name(name) && name.as_str() < active && folder.is_file(name))
         .collect();
     names.sort_unstable_by(|a, b| b.cmp(a));
     let old = &names[names.len().min(LOG_FILES_KEPT - 1)..];
@@ -1262,12 +1261,14 @@ fn prune_daily_logs(log_dir: &std::path::Path, active: &str) {
         return;
     }
     let held = files_held_open();
-    // `/proc` reports resolved paths.
-    let resolved = std::fs::canonicalize(log_dir).unwrap_or_else(|_| log_dir.to_path_buf());
+    // `/proc` reports resolved paths. Without the folder's, an open file cannot be recognized.
+    let Some(resolved) = folder.resolved() else {
+        return;
+    };
     for name in old {
         if !held.contains(&resolved.join(name)) {
             // A file that cannot be removed now is tried again at the next start or day.
-            let _ = std::fs::remove_file(log_dir.join(name));
+            folder.remove(name);
         }
     }
 }
@@ -1297,30 +1298,31 @@ fn is_writer_marker(name: &str) -> bool {
 /// are removed only by a writer that is alone, since Linux would unlink an open file and its
 /// owner would go on writing into nothing.
 struct Registration {
+    /// Where it registered, and the only folder it prunes.
+    folder: OwnFolder,
+    /// The name the folder was opened by.
     log_dir: std::path::PathBuf,
     name: String,
     _held: std::fs::File,
 }
 
 impl Registration {
-    /// `None`, and so no pruning, where the folder cannot take locks.
+    /// `None`, and so no pruning, where the folder is a link or cannot take locks.
     fn new(log_dir: &std::path::Path) -> Option<Self> {
         std::fs::create_dir_all(log_dir).ok()?;
-        let gate = open_lock_file(&log_dir.join(LOG_PRUNE_LOCK))?;
+        let folder = OwnFolder::open(log_dir)?;
+        let gate = folder.open_lock_file(LOG_PRUNE_LOCK)?;
         gate.lock().ok()?;
-        // Again after the wait: the folder can be replaced by a link while another holds the gate.
-        if !is_own_folder(log_dir) {
+        // The folder can have been replaced during the wait for the gate.
+        if !folder.is_still_at(log_dir) {
             return None;
         }
         // Random, because sandboxed instances sharing the folder can have the same process id.
         let name = format!("{LOG_WRITER_PREFIX}{}.lock", uuid::Uuid::new_v4());
-        let held = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(log_dir.join(&name))
-            .ok()?;
+        let held = folder.create_file(&name)?;
         held.lock().ok()?;
         Some(Self {
+            folder,
             log_dir: log_dir.to_path_buf(),
             name,
             _held: held,
@@ -1329,68 +1331,215 @@ impl Registration {
 
     /// Prune around `active` if no other writer is registered.
     fn prune_if_alone(&self, active: &str) {
-        // Before the gate: opening it, and clearing left-over markers, already write there.
-        if !is_own_folder(&self.log_dir) {
+        // A folder that is no longer the daily one is left as it is.
+        if !self.folder.is_still_at(&self.log_dir) {
             return;
         }
-        let Some(gate) = open_lock_file(&self.log_dir.join(LOG_PRUNE_LOCK)) else {
+        let Some(gate) = self.folder.open_lock_file(LOG_PRUNE_LOCK) else {
             return;
         };
-        // The folder can have become a link during the wait for the gate.
-        if gate.lock().is_ok() && is_own_folder(&self.log_dir) && self.is_alone() {
-            prune_daily_logs(&self.log_dir, active);
+        if gate.lock().is_ok() && self.folder.is_still_at(&self.log_dir) && self.is_alone() {
+            prune_daily_logs(&self.folder, active);
         }
     }
 
     /// Whether every other registration is left over from a process that has ended. Those are
     /// removed. Anything that cannot be read counts as a live writer.
     fn is_alone(&self) -> bool {
-        let Ok(entries) = std::fs::read_dir(&self.log_dir) else {
+        let Some(names) = self.folder.names() else {
             return false;
         };
-        for entry in entries {
-            let Ok(entry) = entry else {
-                return false;
+        for name in names {
+            let Some(name) = name.to_str() else {
+                continue;
             };
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if !is_writer_marker(&name) || name == self.name {
+            if !is_writer_marker(name) || name == self.name {
                 continue;
             }
-            let ended = std::fs::OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(entry.path())
-                .is_ok_and(|other| other.try_lock().is_ok());
+            let ended = self
+                .folder
+                .open_existing(name)
+                .is_some_and(|other| other.try_lock().is_ok());
             if !ended {
                 return false;
             }
-            let _ = std::fs::remove_file(entry.path());
+            self.folder.remove(name);
         }
         true
     }
 }
 
-/// Whether `dir` is the folder it is named as. Through a link or junction, pruning would reach
-/// logs outside it, such as those in the folder above the daily one.
-fn is_own_folder(dir: &std::path::Path) -> bool {
-    let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
-        return false;
-    };
-    matches!(
-        (std::fs::canonicalize(dir), std::fs::canonicalize(parent)),
-        (Ok(resolved), Ok(parent)) if resolved == parent.join(name)
-    )
+/// A real directory, never a link or junction, held open so that every lock, marker and removal
+/// lands in that same directory even if its name comes to lead elsewhere. Through the name,
+/// pruning could reach logs outside it, such as those in the folder above the daily one.
+///
+/// Unix resolves each name against the open directory. Windows has no such calls, so the handle
+/// refuses to share deletion, which keeps the directory from being renamed or removed.
+struct OwnFolder {
+    handle: std::fs::File,
+    #[cfg(windows)]
+    path: std::path::PathBuf,
 }
 
-fn open_lock_file(path: &std::path::Path) -> Option<std::fs::File> {
-    std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(path)
-        .ok()
+#[cfg(unix)]
+impl OwnFolder {
+    fn open(dir: &std::path::Path) -> Option<Self> {
+        use rustix::fs::{Mode, OFlags};
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+        let handle = rustix::fs::open(dir, flags, Mode::empty()).ok()?;
+        Some(Self {
+            handle: handle.into(),
+        })
+    }
+
+    fn file_with(&self, name: &str, extra: rustix::fs::OFlags) -> Option<std::fs::File> {
+        use rustix::fs::{Mode, OFlags};
+        let flags = OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC | extra;
+        rustix::fs::openat(&self.handle, name, flags, Mode::from_raw_mode(0o666))
+            .ok()
+            .map(Into::into)
+    }
+
+    fn open_lock_file(&self, name: &str) -> Option<std::fs::File> {
+        self.file_with(name, rustix::fs::OFlags::CREATE)
+    }
+
+    fn create_file(&self, name: &str) -> Option<std::fs::File> {
+        self.file_with(name, rustix::fs::OFlags::CREATE | rustix::fs::OFlags::EXCL)
+    }
+
+    fn open_existing(&self, name: &str) -> Option<std::fs::File> {
+        self.file_with(name, rustix::fs::OFlags::empty())
+    }
+
+    /// `None` if any entry cannot be read.
+    fn names(&self) -> Option<Vec<std::ffi::OsString>> {
+        use std::os::unix::ffi::OsStrExt;
+        rustix::fs::Dir::read_from(&self.handle)
+            .ok()?
+            .map(|entry| {
+                let entry = entry.ok()?;
+                Some(std::ffi::OsStr::from_bytes(entry.file_name().to_bytes()).to_os_string())
+            })
+            .collect()
+    }
+
+    fn stat(&self, name: &str) -> Option<rustix::fs::Stat> {
+        rustix::fs::statat(&self.handle, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).ok()
+    }
+
+    fn is_file(&self, name: &str) -> bool {
+        self.stat(name)
+            .is_some_and(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode).is_file())
+    }
+
+    fn file_len(&self, name: &str) -> u64 {
+        self.stat(name).map_or(0, |stat| stat.st_size as u64)
+    }
+
+    fn remove(&self, name: &str) {
+        let _ = rustix::fs::unlinkat(&self.handle, name, rustix::fs::AtFlags::empty());
+    }
+
+    /// Whether `dir` still names this directory.
+    fn is_still_at(&self, dir: &std::path::Path) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        matches!(
+            (self.handle.metadata(), std::fs::symlink_metadata(dir)),
+            (Ok(held), Ok(named)) if (held.dev(), held.ino()) == (named.dev(), named.ino())
+        )
+    }
+
+    /// The directory's current path.
+    fn resolved(&self) -> Option<std::path::PathBuf> {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::AsRawFd;
+            std::fs::read_link(format!("/proc/self/fd/{}", self.handle.as_raw_fd())).ok()
+        }
+        // Only Linux lists open files, so nothing is compared with this elsewhere.
+        #[cfg(not(target_os = "linux"))]
+        {
+            Some(std::path::PathBuf::new())
+        }
+    }
+}
+
+#[cfg(windows)]
+impl OwnFolder {
+    fn open(dir: &std::path::Path) -> Option<Self> {
+        use std::os::windows::fs::OpenOptionsExt;
+        const SHARE_READ_AND_WRITE: u32 = 0x1 | 0x2;
+        // Needed to open a directory at all.
+        const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+        // The junction or link itself, not where it leads.
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        let handle = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(SHARE_READ_AND_WRITE)
+            .custom_flags(BACKUP_SEMANTICS | OPEN_REPARSE_POINT)
+            .open(dir)
+            .ok()?;
+        handle.metadata().ok()?.is_dir().then(|| Self {
+            handle,
+            path: dir.to_path_buf(),
+        })
+    }
+
+    fn open_lock_file(&self, name: &str) -> Option<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.path.join(name))
+            .ok()
+    }
+
+    fn create_file(&self, name: &str) -> Option<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.path.join(name))
+            .ok()
+    }
+
+    fn open_existing(&self, name: &str) -> Option<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(self.path.join(name))
+            .ok()
+    }
+
+    /// `None` if any entry cannot be read.
+    fn names(&self) -> Option<Vec<std::ffi::OsString>> {
+        std::fs::read_dir(&self.path)
+            .ok()?
+            .map(|entry| Some(entry.ok()?.file_name()))
+            .collect()
+    }
+
+    fn is_file(&self, name: &str) -> bool {
+        std::fs::symlink_metadata(self.path.join(name)).is_ok_and(|file| file.is_file())
+    }
+
+    fn file_len(&self, name: &str) -> u64 {
+        std::fs::metadata(self.path.join(name)).map_or(0, |file| file.len())
+    }
+
+    fn remove(&self, name: &str) {
+        let _ = std::fs::remove_file(self.path.join(name));
+    }
+
+    /// Always, while the handle is held.
+    fn is_still_at(&self, _dir: &std::path::Path) -> bool {
+        self.handle.metadata().is_ok()
+    }
+
+    fn resolved(&self) -> Option<std::path::PathBuf> {
+        Some(self.path.clone())
+    }
 }
 
 /// Files some process has open. Builds released before registration existed are seen only this
@@ -1445,7 +1594,7 @@ fn log_destination(
     let shared = matches!(
         (std::fs::canonicalize(&dir), std::fs::canonicalize(&daily_dir)),
         (Ok(chosen), Ok(default)) if chosen == default
-    ) && is_own_folder(&daily_dir);
+    ) && OwnFolder::open(&daily_dir).is_some();
     if shared {
         // By its own name, which the checks around the locks can verify; `.` could not.
         (daily_dir, Retention::Register)
@@ -1474,15 +1623,16 @@ impl<W: std::io::Write> LogWriter<W> {
             .as_ref()
             .filter(|_| self.prunes && today != self.pruned_on)
             .map(|registration| {
-                let path = registration.log_dir.join(daily_log_name(today));
-                let size = std::fs::metadata(&path).map_or(0, |file| file.len());
-                (registration, path, size)
+                // In the registered folder: a write that lands anywhere else prunes nothing.
+                let name = daily_log_name(today);
+                let size = registration.folder.file_len(&name);
+                (registration, name, size)
             });
         let written = std::io::Write::write(&mut self.appender, buf)?;
-        if let Some((registration, path, size)) = due {
-            if std::fs::metadata(path).is_ok_and(|file| file.len() > size) {
+        if let Some((registration, name, size)) = due {
+            if registration.folder.file_len(&name) > size {
                 // Asked once a day, whether or not another writer made this one defer.
-                registration.prune_if_alone(&daily_log_name(today));
+                registration.prune_if_alone(&name);
                 self.pruned_on = today;
             }
         }
@@ -1508,14 +1658,7 @@ fn build_log_writer(
 ) -> Result<LogWriter, tracing_appender::rolling::InitError> {
     // Registered before the appender opens a file, so no other writer can remove it meanwhile.
     let registration = match retention {
-        Retention::Prune => {
-            // It has to exist to be resolved; the appender reports a folder it cannot use.
-            let _ = std::fs::create_dir_all(log_dir);
-            is_own_folder(log_dir)
-                .then(|| Registration::new(log_dir))
-                .flatten()
-        }
-        Retention::Register => Registration::new(log_dir),
+        Retention::Prune | Retention::Register => Registration::new(log_dir),
         Retention::Leave => None,
     };
     let appender = tracing_appender::rolling::Builder::new()
@@ -3348,13 +3491,16 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_log_file_launch_into_the_default_folder_is_seen_and_never_prunes() {
         use std::io::Write;
         let dir = log_folder("chosen-default");
         let daily = dir.join("daily");
         fill_log_folder(&daily);
-        let spelled = daily.join("..").join("daily").join("fluux.log");
+        let alias = dir.join("alias");
+        std::os::unix::fs::symlink(&daily, &alias).unwrap();
+        let spelled = alias.join("fluux.log");
 
         let (chosen, retention) = log_destination(spelled.to_str(), dir.clone());
         let mut writer = build_log_writer(&chosen, retention).unwrap();
@@ -3440,13 +3586,37 @@ mod tests {
         }
     }
 
-    /// A daily folder with its gate held, and the means to turn it into a link to its parent.
+    /// A daily folder and its gate, opened but not locked.
     #[cfg(target_os = "linux")]
-    fn held_daily_folder(name: &str) -> (std::path::PathBuf, std::fs::File) {
+    fn daily_folder_with_gate(name: &str) -> (std::path::PathBuf, std::fs::File) {
         let dir = log_folder(name);
         fill_log_folder(&dir.join("daily"));
-        let gate = open_lock_file(&dir.join("daily").join(LOG_PRUNE_LOCK)).unwrap();
+        let gate = OwnFolder::open(&dir.join("daily"))
+            .unwrap()
+            .open_lock_file(LOG_PRUNE_LOCK)
+            .unwrap();
         (dir, gate)
+    }
+
+    /// Runs `queued` against the locked gate, calls `meanwhile` once it waits there, then lets it
+    /// go. The scope's closure owns the gate, so a panic in it releases the lock before the scope
+    /// joins the waiting thread.
+    #[cfg(target_os = "linux")]
+    fn behind_the_gate<T: Send>(
+        gate: std::fs::File,
+        gate_path: &std::path::Path,
+        queued: impl FnOnce() -> T + Send,
+        meanwhile: impl FnOnce(),
+    ) -> T {
+        gate.lock().unwrap();
+        std::thread::scope(move |threads| {
+            let gate = gate;
+            let waiting = threads.spawn(queued);
+            wait_for_a_blocked_lock(gate_path);
+            meanwhile();
+            drop(gate);
+            waiting.join().unwrap()
+        })
     }
 
     #[cfg(target_os = "linux")]
@@ -3460,18 +3630,17 @@ mod tests {
     #[test]
     fn a_daily_folder_linked_during_the_wait_to_prune_is_left_alone() {
         use std::io::Write;
-        let (dir, gate) = held_daily_folder("swapped-prune");
+        let (dir, gate) = daily_folder_with_gate("swapped-prune");
         let mut writer = build_log_writer(&dir.join("daily"), Retention::Prune).unwrap();
         let left_over = dir.join(format!("{LOG_WRITER_PREFIX}{}.lock", uuid::Uuid::new_v4()));
         std::fs::write(&left_over, "").unwrap();
-        gate.lock().unwrap();
 
-        std::thread::scope(|threads| {
-            threads.spawn(|| writer.write_all(b"started\n").unwrap());
-            wait_for_a_blocked_lock(&dir.join("daily").join(LOG_PRUNE_LOCK));
-            replace_daily_with_a_link(&dir);
-            gate.unlock().unwrap();
-        });
+        behind_the_gate(
+            gate,
+            &dir.join("daily").join(LOG_PRUNE_LOCK),
+            || writer.write_all(b"started\n").unwrap(),
+            || replace_daily_with_a_link(&dir),
+        );
 
         assert_eq!(dated_logs(&dir).len(), 20);
         assert!(left_over.exists());
@@ -3481,17 +3650,14 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_daily_folder_linked_during_the_wait_to_register_gets_no_marker() {
-        let (dir, gate) = held_daily_folder("swapped-register");
-        gate.lock().unwrap();
+        let (dir, gate) = daily_folder_with_gate("swapped-register");
 
-        let writer = std::thread::scope(|threads| {
-            let writer =
-                threads.spawn(|| build_log_writer(&dir.join("daily"), Retention::Prune).unwrap());
-            wait_for_a_blocked_lock(&dir.join("daily").join(LOG_PRUNE_LOCK));
-            replace_daily_with_a_link(&dir);
-            gate.unlock().unwrap();
-            writer.join().unwrap()
-        });
+        let writer = behind_the_gate(
+            gate,
+            &dir.join("daily").join(LOG_PRUNE_LOCK),
+            || build_log_writer(&dir.join("daily"), Retention::Prune).unwrap(),
+            || replace_daily_with_a_link(&dir),
+        );
 
         assert!(writer.registration.is_none());
         let markers = std::fs::read_dir(&dir)
@@ -3501,6 +3667,71 @@ mod tests {
             })
             .count();
         assert_eq!(markers, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_failure_while_the_gate_is_held_ends_the_test_instead_of_hanging_it() {
+        let (dir, gate) = daily_folder_with_gate("failed-setup");
+
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            behind_the_gate(
+                gate,
+                &dir.join("daily").join(LOG_PRUNE_LOCK),
+                || build_log_writer(&dir.join("daily"), Retention::Prune).unwrap(),
+                || panic!("setup failed"),
+            )
+        }));
+
+        assert!(outcome.is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Intent: logs outside the verified daily folder stay, whatever its name comes to lead to
+    // after it was checked.
+    #[cfg(unix)]
+    #[test]
+    fn removal_stays_in_the_verified_folder_after_its_name_is_replaced() {
+        for replacement in ["link", "folder"] {
+            let dir = log_folder(&format!("verified-{replacement}"));
+            let daily = dir.join("daily");
+            fill_log_folder(&daily);
+            let verified = OwnFolder::open(&daily).unwrap();
+            std::fs::rename(&daily, dir.join("moved")).unwrap();
+            if replacement == "link" {
+                std::os::unix::fs::symlink(&dir, &daily).unwrap();
+            } else {
+                fill_log_folder(&daily);
+            }
+
+            prune_daily_logs(&verified, "fluux.2026-02-01.log");
+
+            assert_eq!(dated_logs(&dir.join("moved")).len(), 13, "{replacement}");
+            assert_eq!(dated_logs(&dir).len(), 20, "{replacement}");
+            assert_eq!(dated_logs(&daily).len(), 20, "{replacement}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_registration_stays_with_its_folder_when_another_takes_its_name() {
+        use std::io::Write;
+        let dir = log_folder("replaced");
+        let daily = dir.join("daily");
+        let mut writer = build_log_writer(&daily, Retention::Prune).unwrap();
+        writer.write_all(b"started\n").unwrap();
+        std::fs::rename(&daily, dir.join("moved")).unwrap();
+        fill_log_folder(&daily);
+
+        let tomorrow = utc_day() + 1;
+        let mut writer = rolled_over(&daily, writer, tomorrow);
+        writer.write_on(tomorrow, b"next day\n").unwrap();
+
+        // The twenty seeded logs and the one just written, with no gate of this writer's.
+        assert_eq!(dated_logs(&daily).len(), 21);
+        assert!(!daily.join(LOG_PRUNE_LOCK).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

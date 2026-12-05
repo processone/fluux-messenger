@@ -156,6 +156,11 @@ tauri-plugin-updater = "2"
 # 2.5.4 requires the broken deep-link 2.6.2; lift this with the pins above.
 tauri-plugin-single-instance = { version = "=2.5.3", features = ["deep-link"] }
 
+# Log pruning resolves names against an open directory, which std cannot do. Already in the
+# dependency graph; declared here for its direct use.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_os = "macos")))'.dependencies]
 keyring = { version = "3", features = ["windows-native", "sync-secret-service", "crypto-rust"] }
 
