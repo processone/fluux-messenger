@@ -6,7 +6,7 @@ import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { setOpenPGPTrustView } from '@/e2ee/openpgpTrustView'
 import { saveConnectionMinimum } from '@/utils/connectionMinimum'
 import { useIOSPreviewSettingsStore } from './previewSettings'
-import { startIOSNotificationPreviews, setIOSNotificationPreviews, purgeIOSNotificationPreviews } from './notificationPreviews'
+import { startIOSNotificationPreviews, setIOSNotificationPreviews, purgeIOSNotificationPreviews, resetIOSPolicyRetirementForTesting } from './notificationPreviews'
 vi.mock('@fluux/sdk', async (importOriginal) => {
   const sdk = await importOriginal<typeof import('@fluux/sdk')>()
   const { connectionStore } = await import('@fluux/sdk/stores')
@@ -16,15 +16,18 @@ const lab = vi.hoisted(() => ({
   shared: null as Record<string, unknown> | null, reads: 0, password: 'synthetic', materialError: null as string | null,
   token: null as Record<string, unknown> | null, provisionError: null as string | null,
   provisioned: [] as Record<string, unknown>[], invalidated: [] as Record<string, unknown>[],
-  policy: [] as { accountJid: string; minimumLevel: number }[],
+  policy: [] as { accountJid: string; minimumLevel: number | null }[],
+  // Acknowledgements a test holds, to observe what the app does while an earlier step is unfinished.
+  hold: {} as Record<string, Promise<void> | undefined>,
+  published: [] as Record<string, unknown>[],
   // Native order of events: the saved floor must be reported before material or a token attempt.
   order: [] as string[],
 }))
 vi.mock('@/utils/sessionStorage', () => ({ getSession: () => ({ jid: 'bob@nse.invalid', password: lab.password, server: 'tls://127.0.0.1:15223' }) }))
 vi.mock('@/utils/keychain', () => ({ getCredentials: async () => null }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: Record<string, unknown>) => {
-  if (command === 'ios_notification_preview_policy') { lab.policy.push(args as never); lab.order.push('policy'); return }
-  if (command === 'ios_notification_preview_material') { lab.order.push('material'); lab.reads++; if (lab.materialError) throw lab.materialError; return { secret_b64: 'synthetic-only', endpoints: [] } }
+  if (command === 'ios_notification_preview_policy') { lab.policy.push(args as never); lab.order.push('policy'); await lab.hold.policy; return }
+  if (command === 'ios_notification_preview_material') { lab.order.push('material'); lab.reads++; if (lab.materialError) throw lab.materialError; return { secret_b64: 'synthetic-only', endpoints: [], minimum: lab.policy.at(-1)?.minimumLevel, generation: lab.policy.length } }
   if (command === 'ios_notification_preview_provision') {
     lab.provisioned.push(args)
     if (lab.provisionError) throw lab.provisionError
@@ -34,7 +37,10 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: R
   if (command !== 'plugin:push|set_notification_preview') return
   if (args.operation === 'fastToken') return { userAgentId: 'synthetic-agent', present: lab.token != null }
   if (args.operation === 'storeFastToken') { lab.token = args.fastToken as Record<string, unknown>; return }
+  lab.order.push(`snapshot:${String(args.operation)}`)
+  if (args.operation === 'revoke') await lab.hold.revoke
   lab.shared = args.snapshot as Record<string, unknown> | null
+  if (lab.shared) lab.published.push(lab.shared)
   if (args.operation === 'purge' && lab.token) {
     const released = lab.token; lab.token = null
     return { released }
@@ -54,13 +60,13 @@ describe('account-scoped notification provisioning triggers', () => {
       getKeyDecisions: () => ({}), subscribeTrustView: () => () => {},
     }, { onConversationSecurityChanged: (listener) => { keyListeners.add(listener); return () => { keyListeners.delete(listener) } } })
     localStorage.clear(); lab.shared = null; lab.reads = 0; lab.password = 'synthetic'; lab.materialError = null
-    lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.order = []
+    lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.order = []; lab.hold = {}; lab.published = []
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     connectionStore.getState().setJid('bob@nse.invalid/fixture')
     useEncryptionSettingsStore.setState({ openpgpEnabled: true })
     useIOSPreviewSettingsStore.getState().setAccount(null)
   })
-  afterEach(async () => { stop?.(); stop = undefined; await purgeIOSNotificationPreviews(); restore(); setOpenPGPTrustView(null) })
+  afterEach(async () => { stop?.(); stop = undefined; await purgeIOSNotificationPreviews(); resetIOSPolicyRetirementForTesting(); restore(); setOpenPGPTrustView(null) })
   it('previews are on by default once OpenPGP is ready', async () => {
     stop = startIOSNotificationPreviews(client)
     await vi.waitFor(() => expect(lab.shared).toMatchObject({ account: 'bob@nse.invalid', opt_in: true, peers }))
@@ -145,17 +151,55 @@ describe('account-scoped notification provisioning triggers', () => {
     await vi.waitFor(() => expect(useIOSPreviewSettingsStore.getState().failure)
       .toEqual({ problem: 'unavailable', detail: 'Notification preview keychain unavailable' }))
   })
-  // The approved plan makes the native side hold one generation per account floor: it is
-  // reported before any helper material, and again, ahead of the refresh, when the floor changes.
-  it('reports the saved floor first and again before a floor change refreshes the snapshot', async () => {
+  const deferred = () => { let release!: () => void; const promise = new Promise<void>(resolve => { release = resolve }); return { promise, release } }
+  // The approved plan retires the old policy everywhere before anything republishes: the shared
+  // snapshot (the extension's authority) first, then the native generation, then the new publication.
+  it('revokes the snapshot, then updates the native floor, then publishes under the new generation', async () => {
     stop = startIOSNotificationPreviews(client)
     await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
-    expect(lab.order.slice(0, 2)).toEqual(['policy', 'material'])
+    expect(lab.order.filter(step => step === 'policy' || step === 'material').slice(0, 2)).toEqual(['policy', 'material'])
     expect(lab.policy[0]).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 0 })
+    lab.order = []; lab.policy = []; lab.published = []
+    const revoke = deferred(); const policy = deferred()
+    lab.hold.revoke = revoke.promise; lab.hold.policy = policy.promise
     saveConnectionMinimum('bob@nse.invalid', 2)
-    await vi.waitFor(() => expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 2 }))
-    const changed = lab.order.lastIndexOf('policy', lab.order.length - 1)
-    expect(lab.order.slice(changed)[0]).toBe('policy')
+    await vi.waitFor(() => expect(lab.order).toContain('snapshot:revoke'))
+    // The native floor has not moved while the snapshot is still being revoked.
+    expect(lab.order).toEqual(['snapshot:revoke'])
+    revoke.release()
+    await vi.waitFor(() => expect(lab.order).toContain('policy'))
+    // Nothing is republished until the native floor has acknowledged the new generation.
+    expect(lab.order).not.toContain('snapshot:publish')
+    expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 2 })
+    policy.release()
+    await vi.waitFor(() => expect(lab.published).toHaveLength(1))
+    expect(lab.order.indexOf('snapshot:revoke')).toBeLessThan(lab.order.indexOf('policy'))
+    expect(lab.order.indexOf('policy')).toBeLessThan(lab.order.indexOf('snapshot:publish'))
+    expect(lab.published[0]).toMatchObject({ account: 'bob@nse.invalid', minimum: 2, generation: lab.policy.length })
+  })
+  // Sign-in is where a person first changes the floor, before any chat screen has mounted the
+  // preview controller; the retirement must not depend on it.
+  it('retires the policy for a floor changed after the controller stopped', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    stop(); stop = undefined
+    lab.order = []; lab.policy = []
+    saveConnectionMinimum('bob@nse.invalid', 1)
+    await vi.waitFor(() => expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 1 }))
+    expect(lab.order.indexOf('snapshot:revoke')).toBeLessThan(lab.order.indexOf('policy'))
+  })
+  // An unreadable saved floor must leave no earlier generation eligible and no assumption of none.
+  it('drops the native policy when the saved floor cannot be read', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    localStorage.setItem(`fluux:tls-minimum:${encodeURIComponent('bob@nse.invalid')}`, 'garbled')
+    window.dispatchEvent(new Event('fluux:tls-minimum-changed'))
+    await vi.waitFor(() => expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: null }))
+  })
+  it('does not show a locally retired attempt as a server problem', async () => {
+    lab.materialError = 'policy-changed'
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(useIOSPreviewSettingsStore.getState().failure).toEqual({ problem: 'unavailable' }))
   })
   it('reports a floor the server cannot meet apart from an unreachable server', async () => {
     lab.materialError = 'minimum-level'

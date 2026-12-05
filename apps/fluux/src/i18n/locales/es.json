@@ -870,7 +870,7 @@
     "oxNotificationPreviewNeedsPassword": "Introduce tu contraseña para que la extensión de notificaciones pueda obtener los mensajes cifrados.",
     "oxNotificationPreviewKeyUnavailable": "Tu clave OpenPGP no se puede usar para las vistas previas. Comprueba que OpenPGP está desbloqueado y que tu clave tiene una subclave de cifrado sin caducar.",
     "oxNotificationPreviewServerUnreachable": "No se pudo contactar con tu servidor para configurar las vistas previas. Comprueba tu conexión e inténtalo de nuevo.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Tu servidor no pudo cumplir el nivel mínimo de conexión que elegiste, así que no se configuraron las vistas previas. Las notificaciones seguirán siendo genéricas.",
     "oxNotificationPreviewPasswordRefused": "El servidor ha rechazado esta contraseña.",
     "oxNotificationPreviewPasswordSubmit": "Activar vistas previas",
         "title": "Ajustes",

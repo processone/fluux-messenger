@@ -870,7 +870,7 @@
     "oxNotificationPreviewNeedsPassword": "Введите пароль, чтобы расширение уведомлений могло получать зашифрованные сообщения.",
     "oxNotificationPreviewKeyUnavailable": "Ваш ключ OpenPGP нельзя использовать для предпросмотра. Убедитесь, что OpenPGP разблокирован и у ключа есть подключ шифрования с неистёкшим сроком действия.",
     "oxNotificationPreviewServerUnreachable": "Не удалось связаться с сервером для настройки предпросмотра. Проверьте подключение и повторите попытку.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Ваш сервер не смог обеспечить выбранный минимальный уровень соединения, поэтому предпросмотр не настроен. Уведомления остаются общими.",
     "oxNotificationPreviewPasswordRefused": "Сервер отклонил этот пароль.",
     "oxNotificationPreviewPasswordSubmit": "Включить предпросмотр",
         "title": "Настройки",

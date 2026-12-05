@@ -55,6 +55,16 @@ fn mechanisms(parent: &Node, ns: &str) -> Vec<String> {
         .collect()
 }
 
+/// Every credential write asks the caller's gate first: the floor can change while the server
+/// is still answering features or a FAST verdict, and nothing secret may follow once it has.
+fn admit(r: &Request) -> Result<()> {
+    ensure!(
+        r.gate.as_ref().is_none_or(|current| current()),
+        PolicyRetired
+    );
+    Ok(())
+}
+
 fn local_part(r: &Request) -> Result<&str> {
     r.account.split('@').next().context("user")
 }
@@ -120,6 +130,7 @@ fn sasl2(
             Purpose::Session => format!("<fast xmlns='{FAST}'/>{request}"),
             Purpose::Invalidate => format!("<fast xmlns='{FAST}' invalidate='true'/>"),
         };
+        admit(r)?;
         x.send(&authenticate_element(
             r,
             FAST_MECHANISM,
@@ -140,6 +151,7 @@ fn sasl2(
         mechanisms(auth, SASL2).iter().any(|m| m == "PLAIN"),
         "PLAIN unavailable"
     );
+    admit(r)?;
     x.send(&authenticate_element(
         r,
         "PLAIN",
@@ -160,6 +172,7 @@ fn legacy(x: &mut Xmpp, r: &Request, features: &Node, opening: &str) -> Result<(
         "PLAIN unavailable"
     );
     ensure!(!r.password.is_empty(), "no password");
+    admit(r)?;
     x.send(&format!(
         "<auth xmlns='{SASL}' mechanism='PLAIN'>{}</auth>",
         B64.encode(format!("\0{}\0{}", local_part(r)?, r.password))

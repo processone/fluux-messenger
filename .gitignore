@@ -55,6 +55,9 @@ playwright-report/
 # Security
 *.pem
 *.key
+# Synthetic test-only TLS fixtures (see generate.sh); they secure nothing real.
+!apps/fluux/src-tauri/nse-openpgp/tests/fixtures/*.pem
+!apps/fluux/src-tauri/nse-openpgp/tests/fixtures/*.key
 
 # Private
 private/

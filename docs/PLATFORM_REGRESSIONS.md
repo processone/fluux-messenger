@@ -204,17 +204,29 @@ The numbered minimum must reject certificate bypass; No minimum preserves normal
 routing and certificate checks. Keep preference persistence separate from credentials.
 
 For mobile minimum enforcement, qualify an iPhone and an Android phone separately
-with the build's actual provider, each with a disposable server under one valid
-identity. Check Levels 1 and 2 against TLS 1.2 and TLS 1.3 classical servers and
-confirm Level 3 is not offered. Observe on the server that a below-floor attempt
-sends no password, token, stream resume request or message, and that automatic and
-manual reconnects keep the floor. Check trust separately: an untrusted or wrong-name
-certificate is refused with and without a floor. On the iPhone, change the floor
-while preview fetches, provisioning and invalidation are queued and in flight, and
-confirm none authenticates under the old floor and the generic notification remains.
-Cover startup before the native build reports its levels, a failed report, and a
-saved floor the build cannot offer (still visible, explicit change possible). Simulator
-and extension-harness results are recorded apart from real-device results.
+with the build's actual provider and verifier (Apple trust on iOS, bundled Mozilla
+roots on Android), each against a disposable server under one valid identity. Repeat
+direct TLS and STARTTLS for Levels 1 and 2 against TLS 1.2 and TLS 1.3 classical
+servers, and confirm Level 3 is not listed. Cover manual sign-in, session restore and
+automatic and manual reconnect, each keeping the saved floor. On the server, observe
+that a below-floor attempt sends no password, token, stream resume request or message;
+for STARTTLS this includes a server that omits or rejects the upgrade. Check trust
+separately: an untrusted or wrong-name certificate is refused with and without a
+floor. Cover startup while the native build has not yet reported its levels (the
+shell and No minimum stay usable, a numbered floor does not start), a failed report,
+and a saved floor the build cannot offer (still visible, explicit change possible),
+and repeat the recovery on the affected desktop path.
+
+On the iPhone, change the floor from sign-in and from Account settings while preview
+fetch, provisioning and invalidation are queued and in flight. Include a change that
+lands after the secured stream header, while the server is still sending its features,
+and while it is answering a FAST token (before the password fallback). Observe on the
+server that none of them sends a token or password under the old floor, that the
+snapshot is revoked before the native floor moves and is republished only under the
+new one, that a refusal is shown apart from an unreachable server, and that the generic
+notification remains. Simulator, Swift-harness and extension unit results (the
+mac-mini iOS-target checks of the exact head) are recorded apart from real-device
+results and prove none of the device scenarios above.
 
 The policy crate's tests cover obsolete algorithms that current providers cannot
 negotiate; they are not live obsolete-handshake evidence. See

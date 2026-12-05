@@ -870,7 +870,7 @@
     "oxNotificationPreviewNeedsPassword": "Inserisci la password per consentire all'estensione delle notifiche di recuperare i messaggi cifrati.",
     "oxNotificationPreviewKeyUnavailable": "La tua chiave OpenPGP non può essere usata per le anteprime. Verifica che OpenPGP sia sbloccato e che la chiave abbia una sottochiave di cifratura non scaduta.",
     "oxNotificationPreviewServerUnreachable": "Impossibile raggiungere il server per configurare le anteprime. Controlla la connessione e riprova.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Il tuo server non ha potuto rispettare il livello minimo di connessione che hai scelto, quindi le anteprime non sono state configurate. Le notifiche restano generiche.",
     "oxNotificationPreviewPasswordRefused": "Il server ha rifiutato questa password.",
     "oxNotificationPreviewPasswordSubmit": "Attiva le anteprime",
         "title": "Impostazioni",

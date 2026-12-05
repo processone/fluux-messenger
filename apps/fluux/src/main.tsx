@@ -16,7 +16,8 @@ import './index.css'
 // Initialize global Tauri file drop listener immediately (before React renders)
 import './utils/tauriFileDrop'
 import { tauriProxyAdapter } from './utils/tauriProxyAdapter'
-import { loadNativeMinimumLevels } from './utils/nativeMinimumLevels'
+import { loadNativeMinimumLevels, waitForNativeLevels } from './utils/nativeMinimumLevels'
+import { installIOSPolicyRetirement } from './platform/ios/notificationPreviews'
 import { installBeforeInputGuard } from './utils/tauriInputFix'
 import { logStartupCapabilities } from './utils/startupDiagnostics'
 import { startStallSentinel } from './utils/stallSentinel'
@@ -58,8 +59,11 @@ startBadgeDiagnostics()
 const disableTcpProxy = localStorage.getItem('fluux:disable-tcp-proxy') === 'true'
 const proxyAdapter =
   platform().nativeXmppProxy && !disableTcpProxy ? tauriProxyAdapter : undefined
-// The first sign-in decides a saved floor against these levels, so nothing renders before the answer.
-const nativeLevelsKnown = proxyAdapter ? loadNativeMinimumLevels() : Promise.resolve()
+// A numbered saved floor fails closed until the native build reports its levels, so the first
+// render waits for that answer, but only briefly: the shell and No minimum recovery never depend on it.
+const nativeLevelsKnown = proxyAdapter ? waitForNativeLevels(loadNativeMinimumLevels()) : Promise.resolve()
+// A saved-floor change from sign-in must retire the iOS notification helpers before ChatLayout mounts.
+installIOSPolicyRetirement()
 
 // Register service worker only in browser (not Tauri).
 // Tauri uses a custom protocol that doesn't support service workers.

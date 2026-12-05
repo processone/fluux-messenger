@@ -872,7 +872,7 @@
     "oxNotificationPreviewNeedsPassword": "Cuir isteach do phasfhocal ionas gur féidir leis an síneadh fógraí teachtaireachtaí criptithe a fháil.",
     "oxNotificationPreviewKeyUnavailable": "Ní féidir d'eochair OpenPGP a úsáid le haghaidh réamhamhairc. Deimhnigh go bhfuil OpenPGP díghlasáilte agus go bhfuil fo-eochair chriptithe nach bhfuil imithe in éag ag d'eochair.",
     "oxNotificationPreviewServerUnreachable": "Níorbh fhéidir teagmháil a dhéanamh le do fhreastalaí chun réamhamhairc a shocrú. Seiceáil do cheangal agus bain triail eile as.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Níor éirigh le do fhreastalaí an leibhéal nasctha íosta a shocraigh tú a chomhlíonadh, mar sin níor socraíodh réamhamharcanna. Fanann na fógraí ginearálta.",
     "oxNotificationPreviewPasswordRefused": "Dhiúltaigh an freastalaí don phasfhocal seo.",
     "oxNotificationPreviewPasswordSubmit": "Cumasaigh réamhamhairc",
         "title": "Socruithe",

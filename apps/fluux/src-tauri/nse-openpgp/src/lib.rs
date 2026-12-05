@@ -40,7 +40,8 @@ pub struct Verifier {
     #[serde(rename = "publicArmored")]
     pub public_armored: String,
 }
-/// Answers whether the account's connection policy is still the one the request was made under.
+/// Answers whether the caller's authority for this attempt (the app's policy generation, or the
+/// extension's published snapshot) is still current; asked before every credential write.
 pub type Gate = Arc<dyn Fn() -> bool + Send + Sync>;
 #[derive(Deserialize, Serialize)]
 pub struct Request {
@@ -333,7 +334,7 @@ pub unsafe extern "C" fn fluux_nse_free(handle: *mut Arc<AtomicBool>) {
         drop(Box::from_raw(handle));
     }
 }
-/// Callback answering whether the snapshot this invocation was started from is still current.
+/// Callback answering whether the snapshot and ledger session this invocation started from are still current.
 pub type NativeGate = extern "C" fn(*mut std::ffi::c_void) -> bool;
 struct GateContext(*mut std::ffi::c_void);
 // The caller promises the context outlives the invocation and may be read from any thread.
@@ -345,7 +346,8 @@ impl GateContext {
     }
 }
 /// # Safety
-/// As `fluux_nse_preview`; `context` stays valid and thread-safe for `gate` until the call returns.
+/// `handle` is live. Input/output are non-overlapping readable/writable regions of their
+/// respective lengths and remain valid until the call returns; `context` stays valid and thread-safe for `gate` until the call returns.
 #[no_mangle]
 pub unsafe extern "C" fn fluux_nse_preview_gated(
     handle: *mut Arc<AtomicBool>,
@@ -360,19 +362,6 @@ pub unsafe extern "C" fn fluux_nse_preview_gated(
     preview(handle, input, len, output, capacity, move || {
         context.ask(gate)
     })
-}
-/// # Safety
-/// `handle` is live. Input/output are non-overlapping readable/writable regions
-/// of their respective lengths and remain valid until the call returns.
-#[no_mangle]
-pub unsafe extern "C" fn fluux_nse_preview(
-    handle: *mut Arc<AtomicBool>,
-    input: *const u8,
-    len: usize,
-    output: *mut u8,
-    capacity: usize,
-) -> usize {
-    preview(handle, input, len, output, capacity, || true)
 }
 unsafe fn preview(
     handle: *mut Arc<AtomicBool>,

@@ -3,8 +3,9 @@ import Foundation
 @_silgen_name("fluux_nse_new") private func newHandle() -> UnsafeMutableRawPointer
 @_silgen_name("fluux_nse_cancel") private func cancelHandle(_ handle: UnsafeMutableRawPointer)
 @_silgen_name("fluux_nse_free") private func freeHandle(_ handle: UnsafeMutableRawPointer)
-// The engine asks this before anything secured or secret follows each socket's TLS check, so a
-// snapshot revoked or replaced mid-attempt (for example by a changed minimum level) cannot authenticate.
+// The engine asks this after each socket's TLS check and before every credential write, so a
+// snapshot revoked or replaced mid-attempt (the app revokes it first when the minimum level
+// changes) cannot authenticate.
 @_silgen_name("fluux_nse_preview_gated") private func preview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
                                                      _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int,
                                                      _ gate: @convention(c) (UnsafeMutableRawPointer?) -> Bool,

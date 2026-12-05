@@ -251,10 +251,10 @@ fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
                 .iter()
                 .any(|v| floor.allows_group(v.version.into(), group.name().into()))
         });
-        ensure!(
-            !provider.kx_groups.is_empty() && !provider.cipher_suites.is_empty(),
-            "minimum connection level is unsupported by this TLS provider"
-        );
+        // No offer can satisfy the floor with this provider: refused locally, nothing was sent.
+        if provider.kx_groups.is_empty() || provider.cipher_suites.is_empty() {
+            return Err(PolicyRefused.into());
+        }
     }
     let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&versions)?
@@ -452,14 +452,24 @@ fn on_endpoint<T>(
     if !endpoint.direct_tls {
         x.send(&opening)?;
         let features = x.features()?;
-        ensure!(
-            features
-                .child("starttls", "urn:ietf:params:xml:ns:xmpp-tls")
-                .is_some(),
-            "STARTTLS required"
-        );
+        // A reachable server that offers no upgrade cannot meet a numbered floor; that is a policy outcome.
+        if features
+            .child("starttls", "urn:ietf:params:xml:ns:xmpp-tls")
+            .is_none()
+        {
+            if floor != Minimum::None {
+                return Err(PolicyRefused.into());
+            }
+            bail!("STARTTLS required");
+        }
         x.send("<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>")?;
         let proceed = stanza(&x.next()?)?;
+        if floor != Minimum::None
+            && proceed.name == "failure"
+            && proceed.ns == "urn:ietf:params:xml:ns:xmpp-tls"
+        {
+            return Err(PolicyRefused.into());
+        }
         ensure!(
             proceed.name == "proceed"
                 && proceed.ns == "urn:ietf:params:xml:ns:xmpp-tls"
@@ -896,7 +906,9 @@ mod tests {
     // and an unknown stored value must refuse the session, never become No minimum.
     #[test]
     fn unsupported_floors_refuse_the_session() {
-        assert!(config(&with_minimum(3), floor(3)).is_err());
+        assert!(config(&with_minimum(3), floor(3))
+            .unwrap_err()
+            .is::<PolicyRefused>());
         assert!(config(&with_minimum(0), floor(0)).is_ok());
         // A valid endpoint is present, so only the floor can make this fail.
         let session = each_endpoint(
@@ -911,9 +923,38 @@ mod tests {
         assert!(error.contains("not supported"), "{error}");
     }
 
-    /// A certificate-verified loopback server; returns what it read after the handshake.
+    const SASL2_FEATURES: &str = "<features xmlns='http://etherx.jabber.org/streams'><authentication xmlns='urn:xmpp:sasl:2'><mechanism>PLAIN</mechanism><inline><bind xmlns='urn:xmpp:bind:0'/><fast xmlns='urn:xmpp:fast:0'><mechanism>HT-SHA-256-NONE</mechanism></fast></inline></authentication></features>";
+    const LEGACY_FEATURES: &str = "<features xmlns='http://etherx.jabber.org/streams'><mechanisms xmlns='urn:ietf:params:xml:ns:xmpp-sasl'><mechanism>PLAIN</mechanism></mechanisms></features>";
+    const STREAM_OPEN: &str = "<?xml version='1.0'?><stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' from='nse.invalid' id='s1' version='1.0'>";
+    const SASL2_FAILURE: &str = "<failure xmlns='urn:xmpp:sasl:2'><not-authorized xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/></failure>";
+    /// What a scripted XMPP server does once TLS completes; `retire` is flipped at the moment
+    /// the server would otherwise answer, so the client's gate changes while it is waiting.
+    #[derive(Clone)]
+    struct Script {
+        features: &'static str,
+        retire: Option<(Arc<AtomicBool>, Moment)>,
+        /// Replies to successive authentication requests.
+        verdicts: Vec<&'static str>,
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Moment {
+        /// Before the features answer the secured stream header.
+        Features,
+        /// Before the features of the second connection, once the first was found to lack FAST.
+        SecondFeatures,
+        /// Before the reply to the first authentication request.
+        FirstVerdict,
+    }
+    /// A certificate-verified loopback server; returns what it read after each handshake.
     fn serve_fixture(
         version: &'static rustls::SupportedProtocolVersion,
+    ) -> (SocketAddr, std::thread::JoinHandle<Vec<u8>>) {
+        serve_scripted(version, None, 1)
+    }
+    fn serve_scripted(
+        version: &'static rustls::SupportedProtocolVersion,
+        script: Option<Script>,
+        connections: usize,
     ) -> (SocketAddr, std::thread::JoinHandle<Vec<u8>>) {
         use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
         let chain =
@@ -936,24 +977,75 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let thread = std::thread::spawn(move || {
-            let (socket, _) = listener.accept().unwrap();
-            socket
-                .set_read_timeout(Some(Duration::from_millis(1500)))
-                .unwrap();
-            let mut tls =
-                rustls::StreamOwned::new(rustls::ServerConnection::new(server).unwrap(), socket);
-            let mut seen = Vec::new();
-            let mut buffer = [0u8; 1024];
-            // A failed handshake or a silent client both end in an empty or short read.
-            while let Ok(n) = tls.read(&mut buffer) {
-                if n == 0 {
-                    break;
+            let mut all = Vec::new();
+            for index in 0..connections {
+                if index > 0 {
+                    listener.set_nonblocking(true).unwrap();
+                    let started = Instant::now();
+                    while Instant::now() - started < Duration::from_millis(800) {
+                        if let Ok((socket, _)) = listener.accept() {
+                            socket.set_nonblocking(false).unwrap();
+                            all.extend(talk(index, socket, &server, script.as_ref()));
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    continue;
                 }
-                seen.extend_from_slice(&buffer[..n]);
+                let (socket, _) = listener.accept().unwrap();
+                all.extend(talk(index, socket, &server, script.as_ref()));
             }
-            seen
+            all
         });
         (address, thread)
+    }
+    fn talk(
+        index: usize,
+        socket: TcpStream,
+        server: &Arc<rustls::ServerConfig>,
+        script: Option<&Script>,
+    ) -> Vec<u8> {
+        socket
+            .set_read_timeout(Some(Duration::from_millis(1500)))
+            .unwrap();
+        let mut tls = rustls::StreamOwned::new(
+            rustls::ServerConnection::new(server.clone()).unwrap(),
+            socket,
+        );
+        let mut seen = Vec::new();
+        let mut buffer = [0u8; 1024];
+        let (mut headers, mut verdicts) = (0, 0);
+        // A failed handshake or a silent client both end in an empty or short read.
+        while let Ok(n) = tls.read(&mut buffer) {
+            if n == 0 {
+                break;
+            }
+            seen.extend_from_slice(&buffer[..n]);
+            let Some(script) = script else { continue };
+            let text = String::from_utf8_lossy(&seen).into_owned();
+            if text.matches("<stream:stream").count() > headers {
+                headers += 1;
+                if let Some((flag, moment)) = &script.retire {
+                    if *moment == Moment::Features
+                        || (*moment == Moment::SecondFeatures && index > 0)
+                    {
+                        flag.store(true, Ordering::SeqCst);
+                    }
+                }
+                let _ = tls.write_all(format!("{STREAM_OPEN}{}", script.features).as_bytes());
+            }
+            let sent = text.matches("</authenticate>").count() + text.matches("</auth>").count();
+            if sent > verdicts {
+                verdicts += 1;
+                if let Some((flag, Moment::FirstVerdict)) = &script.retire {
+                    flag.store(true, Ordering::SeqCst);
+                }
+                if let Some(reply) = script.verdicts.get(verdicts - 1) {
+                    let _ = tls.write_all(reply.as_bytes());
+                }
+            }
+        }
+        seen
     }
     fn provision_against(
         address: SocketAddr,
@@ -1009,6 +1101,311 @@ mod tests {
         let (error, _) = provision_against(address, 2, Some(Arc::new(|| false)));
         assert!(error.is::<PolicyRetired>(), "{error:#}");
         assert!(server.join().unwrap().is_empty());
+    }
+
+    fn signed_in(address: SocketAddr, token: &str, password: &str, gate: Gate) -> Request {
+        Request {
+            endpoints: vec![Endpoint {
+                address: address.to_string(),
+                tls_name: "nse.invalid".into(),
+                direct_tls: true,
+            }],
+            gate: Some(gate),
+            user_agent_id: "8a1f5c1e-2f7b-4d8e-9b0a-3c4d5e6f7a8b".into(),
+            fast_token: token.into(),
+            password: password.into(),
+            ..with_minimum(2)
+        }
+    }
+    fn script(
+        features: &'static str,
+        retire: Option<(Arc<AtomicBool>, Moment)>,
+        verdicts: Vec<&'static str>,
+    ) -> Option<Script> {
+        Some(Script {
+            features,
+            retire,
+            verdicts,
+        })
+    }
+    fn gate_of(flag: &Arc<AtomicBool>) -> Gate {
+        let flag = flag.clone();
+        Arc::new(move || !flag.load(Ordering::SeqCst))
+    }
+    fn heard(server: std::thread::JoinHandle<Vec<u8>>) -> String {
+        String::from_utf8_lossy(&server.join().unwrap()).into_owned()
+    }
+    const DEADLINE: Duration = Duration::from_secs(4);
+
+    // The approved plan forbids stale authentication, not only a stale stream header: the
+    // floor can change while the server is still sending its features.
+    #[test]
+    fn a_floor_changed_while_features_are_pending_sends_no_password() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(
+                SASL2_FEATURES,
+                Some((flag.clone(), Moment::Features)),
+                vec![],
+            ),
+            1,
+        );
+        let request = signed_in(address, "", "synthetic-password", gate_of(&flag));
+        let error = provision(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap_err();
+        assert!(error.is::<PolicyRetired>(), "{error:#}");
+        let seen = heard(server);
+        assert!(
+            seen.contains("<stream:stream") && !seen.contains("<authenticate"),
+            "{seen}"
+        );
+    }
+    #[test]
+    fn a_current_floor_sends_the_password_on_the_same_server() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(SASL2_FEATURES, None, vec![SASL2_FAILURE]),
+            1,
+        );
+        let request = signed_in(address, "", "synthetic-password", gate_of(&flag));
+        let error = provision(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap_err();
+        assert!(error.is::<Refused>(), "{error:#}");
+        assert!(heard(server).contains("mechanism='PLAIN'"));
+    }
+    // A FAST refusal is followed by the password; that second credential write is a
+    // separate admission, so a change during the verdict wait must stop it.
+    #[test]
+    fn a_floor_changed_during_a_fast_verdict_sends_no_password_fallback() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(
+                SASL2_FEATURES,
+                Some((flag.clone(), Moment::FirstVerdict)),
+                vec![SASL2_FAILURE],
+            ),
+            1,
+        );
+        let request = signed_in(address, "stale-token", "synthetic-password", gate_of(&flag));
+        let mut issued = None;
+        let error = fetch(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+            &mut issued,
+        )
+        .err()
+        .unwrap();
+        assert!(error.is::<PolicyRetired>(), "{error:#}");
+        let seen = heard(server);
+        assert_eq!(seen.matches("</authenticate>").count(), 1, "{seen}");
+        assert!(
+            seen.contains("HT-SHA-256-NONE") && !seen.contains("mechanism='PLAIN'"),
+            "{seen}"
+        );
+    }
+    #[test]
+    fn a_current_floor_falls_back_to_the_password_after_a_fast_refusal() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(SASL2_FEATURES, None, vec![SASL2_FAILURE, SASL2_FAILURE]),
+            1,
+        );
+        let request = signed_in(address, "stale-token", "synthetic-password", gate_of(&flag));
+        let mut issued = None;
+        let error = fetch(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+            &mut issued,
+        )
+        .err()
+        .unwrap();
+        assert!(error.is::<Refused>(), "{error:#}");
+        assert!(heard(server).contains("mechanism='PLAIN'"));
+    }
+    #[test]
+    fn a_floor_changed_before_legacy_plain_sends_no_password() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(
+                LEGACY_FEATURES,
+                Some((flag.clone(), Moment::SecondFeatures)),
+                vec![],
+            ),
+            2,
+        );
+        let request = signed_in(address, "", "synthetic-password", gate_of(&flag));
+        let mut issued = None;
+        let error = fetch(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+            &mut issued,
+        )
+        .err()
+        .unwrap();
+        assert!(error.is::<PolicyRetired>(), "{error:#}");
+        assert!(!heard(server).contains("<auth "));
+    }
+    #[test]
+    fn a_current_floor_sends_legacy_plain() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(
+                LEGACY_FEATURES,
+                None,
+                vec!["<failure xmlns='urn:ietf:params:xml:ns:xmpp-sasl'/>"],
+            ),
+            2,
+        );
+        let request = signed_in(address, "", "synthetic-password", gate_of(&flag));
+        let mut issued = None;
+        let error = fetch(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+            &mut issued,
+        )
+        .err()
+        .unwrap();
+        assert!(error.is::<Refused>(), "{error:#}");
+        assert!(heard(server).contains("<auth "));
+    }
+    #[test]
+    fn a_floor_changed_before_invalidation_sends_no_token() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(
+                SASL2_FEATURES,
+                Some((flag.clone(), Moment::Features)),
+                vec![],
+            ),
+            1,
+        );
+        let request = signed_in(address, "stored-token", "", gate_of(&flag));
+        let error = invalidate(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap_err();
+        assert!(error.is::<PolicyRetired>(), "{error:#}");
+        assert!(!heard(server).contains("<authenticate"));
+    }
+    #[test]
+    fn a_current_floor_sends_the_invalidating_token() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(SASL2_FEATURES, None, vec![SASL2_FAILURE]),
+            1,
+        );
+        let request = signed_in(address, "stored-token", "", gate_of(&flag));
+        let error = invalidate(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap_err();
+        assert!(error.is::<Refused>(), "{error:#}");
+        assert!(heard(server).contains("invalidate='true'"));
+    }
+
+    /// Plain-text XMPP peer answering each request ending in `until`; returns what it read.
+    fn serve_plain(
+        replies: Vec<(&'static str, &'static str)>,
+    ) -> (SocketAddr, std::thread::JoinHandle<String>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let thread = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_millis(1500)))
+                .unwrap();
+            let mut seen = Vec::new();
+            for (until, reply) in replies {
+                while !seen.ends_with(until.as_bytes()) {
+                    let mut byte = [0u8];
+                    if socket.read_exact(&mut byte).is_err() {
+                        return String::from_utf8_lossy(&seen).into_owned();
+                    }
+                    seen.push(byte[0]);
+                }
+                socket.write_all(reply.as_bytes()).unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(100));
+            String::from_utf8_lossy(&seen).into_owned()
+        });
+        (address, thread)
+    }
+    fn starttls_endpoint(address: SocketAddr, level: u8) -> Request {
+        Request {
+            endpoints: vec![Endpoint {
+                address: address.to_string(),
+                tls_name: "nse.invalid".into(),
+                direct_tls: false,
+            }],
+            password: "synthetic-password".into(),
+            ..with_minimum(level)
+        }
+    }
+    const NO_STARTTLS: &str = "<stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' from='nse.invalid' id='p1' version='1.0'><stream:features/>";
+    const OFFERS_STARTTLS: &str = "<stream:stream xmlns='jabber:client' xmlns:stream='http://etherx.jabber.org/streams' from='nse.invalid' id='p1' version='1.0'><stream:features><starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/></stream:features>";
+    const STARTTLS_FAILURE: &str = "<failure xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>";
+    fn through_starttls(replies: Vec<(&'static str, &'static str)>, level: u8) -> anyhow::Error {
+        let (address, server) = serve_plain(replies);
+        let error = provision(
+            &starttls_endpoint(address, level),
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap_err();
+        server.join().unwrap();
+        error
+    }
+
+    // A reachable server that omits or rejects the upgrade cannot meet a numbered floor, which
+    // the person must see apart from an unreachable server; with no minimum it stays generic.
+    #[test]
+    fn a_server_without_starttls_is_a_policy_refusal_only_under_a_floor() {
+        let replies = || vec![(">", NO_STARTTLS)];
+        assert!(through_starttls(replies(), 1).is::<PolicyRefused>());
+        let open = through_starttls(replies(), 0);
+        assert!(
+            !open.is::<PolicyRefused>() && !open.is::<PolicyRetired>(),
+            "{open:#}"
+        );
+    }
+    #[test]
+    fn a_rejected_starttls_upgrade_is_a_policy_refusal_only_under_a_floor() {
+        let replies = || {
+            vec![
+                (">", OFFERS_STARTTLS),
+                (
+                    "<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>",
+                    STARTTLS_FAILURE,
+                ),
+            ]
+        };
+        assert!(through_starttls(replies(), 2).is::<PolicyRefused>());
+        let open = through_starttls(replies(), 0);
+        assert!(!open.is::<PolicyRefused>(), "{open:#}");
     }
 
     // The measured-result predicate is independent of the offer: a completed, verified

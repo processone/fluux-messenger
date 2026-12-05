@@ -874,7 +874,7 @@
     "oxNotificationPreviewNeedsPassword": "أدخل كلمة المرور حتى تتمكن إضافة الإشعارات من جلب الرسائل المشفرة.",
     "oxNotificationPreviewKeyUnavailable": "لا يمكن استخدام مفتاح OpenPGP الخاص بك للمعاينات. تأكد من أن OpenPGP غير مقفل وأن مفتاحك يحتوي على مفتاح تشفير فرعي غير منتهي الصلاحية.",
     "oxNotificationPreviewServerUnreachable": "تعذر الوصول إلى خادمك لإعداد المعاينات. تحقق من اتصالك وحاول مرة أخرى.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "لم يتمكن خادمك من تلبية الحد الأدنى لمستوى الاتصال الذي حددته، لذلك لم يتم إعداد المعاينات. ستبقى الإشعارات عامة.",
     "oxNotificationPreviewPasswordRefused": "رفض الخادم كلمة المرور هذه.",
     "oxNotificationPreviewPasswordSubmit": "تفعيل المعاينات",
         "title": "الإعدادات",

@@ -874,7 +874,7 @@
     "oxNotificationPreviewNeedsPassword": "Daħħal il-password tiegħek biex l-estensjoni tan-notifiki tkun tista' ġġib messaġġi kriptati.",
     "oxNotificationPreviewKeyUnavailable": "Iċ-ċavetta OpenPGP tiegħek ma tistax tintuża għall-previews. Kun żgur li OpenPGP mhux imsakkar u li ċ-ċavetta għandha subċavetta tal-kriptaġġ li ma skadietx.",
     "oxNotificationPreviewServerUnreachable": "Ma setax jintlaħaq is-server tiegħek biex jitwaqqfu l-previews. Iċċekkja l-konnessjoni u erġa' pprova.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Is-server tiegħek ma setax jissodisfa l-livell minimu tal-konnessjoni li għażilt, għalhekk il-previewijiet ma ġewx issettjati. In-notifiki jibqgħu ġenerali.",
     "oxNotificationPreviewPasswordRefused": "Is-server irrifjuta din il-password.",
     "oxNotificationPreviewPasswordSubmit": "Ixgħel il-previżjonijiet",
         "title": "Issettjar",

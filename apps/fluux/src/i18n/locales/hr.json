@@ -868,7 +868,7 @@
     "oxNotificationPreviewNeedsPassword": "Unesite lozinku kako bi proširenje obavijesti moglo dohvaćati šifrirane poruke.",
     "oxNotificationPreviewKeyUnavailable": "Vaš OpenPGP ključ ne može se koristiti za preglede. Provjerite je li OpenPGP otključan i ima li ključ potključ za šifriranje koji nije istekao.",
     "oxNotificationPreviewServerUnreachable": "Nije moguće povezati se s poslužiteljem radi postavljanja pregleda. Provjerite vezu i pokušajte ponovno.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Vaš poslužitelj nije mogao ispuniti minimalnu razinu veze koju ste odabrali, pa pregledi nisu postavljeni. Obavijesti ostaju opće.",
     "oxNotificationPreviewPasswordRefused": "Poslužitelj je odbio ovu lozinku.",
     "oxNotificationPreviewPasswordSubmit": "Uključi preglede",
         "title": "Postavke",

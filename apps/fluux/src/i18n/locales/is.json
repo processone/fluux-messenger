@@ -866,7 +866,7 @@
     "oxNotificationPreviewNeedsPassword": "Sláðu inn lykilorðið þitt svo tilkynningaviðbótin geti sótt dulkóðuð skilaboð.",
     "oxNotificationPreviewKeyUnavailable": "Ekki er hægt að nota OpenPGP-lykilinn þinn fyrir forskoðanir. Gakktu úr skugga um að OpenPGP sé ólæst og að lykillinn hafi dulkóðunarundirlykil sem er ekki útrunninn.",
     "oxNotificationPreviewServerUnreachable": "Ekki náðist í netþjóninn þinn til að setja upp forskoðanir. Athugaðu tenginguna og reyndu aftur.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Þjónninn þinn gat ekki uppfyllt lágmarksstig tengingar sem þú valdir, því forskoðun var ekki sett upp. Tilkynningar haldast almennar.",
     "oxNotificationPreviewPasswordRefused": "Þjónninn hafnaði þessu lykilorði.",
     "oxNotificationPreviewPasswordSubmit": "Kveikja á forskoðunum",
         "title": "Stillingar",

@@ -871,7 +871,7 @@
     "oxNotificationPreviewNeedsPassword": "Zadajte heslo, aby rozšírenie upozornení mohlo načítavať šifrované správy.",
     "oxNotificationPreviewKeyUnavailable": "Váš kľúč OpenPGP nemožno použiť na náhľady. Overte, že je OpenPGP odomknuté a kľúč má šifrovací podkľúč, ktorého platnosť nevypršala.",
     "oxNotificationPreviewServerUnreachable": "Server sa nepodarilo kontaktovať kvôli nastaveniu náhľadov. Skontrolujte pripojenie a skúste to znova.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Váš server nesplnil minimálnu úroveň pripojenia, ktorú ste zvolili, preto sa náhľady nenastavili. Oznámenia zostávajú všeobecné.",
     "oxNotificationPreviewPasswordRefused": "Server toto heslo odmietol.",
     "oxNotificationPreviewPasswordSubmit": "Zapnúť náhľady",
         "title": "Nastavenia",

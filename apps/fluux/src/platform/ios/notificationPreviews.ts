@@ -33,12 +33,15 @@ export class PreviewProvisioningError extends Error {
 const NATIVE_PROBLEMS: Record<string, PreviewProblem> = {
   'key-unavailable': 'key', 'server-unreachable': 'server', 'credential-refused': 'refused', 'minimum-level': 'policy',
 }
+/** The attempt was dropped locally because the floor changed; a refresh follows, so nothing is shown. */
+const SUPERSEDED = 'policy-changed'
 function problemOf(error: unknown): PreviewProblem {
   if (error instanceof PreviewProvisioningError) return error.problem
   return (typeof error === 'string' && NATIVE_PROBLEMS[error]) || 'unavailable'
 }
 /** Native errors name a step and a status code, never a credential or key. */
 function failureOf(error: unknown): PreviewFailure {
+  if (error === SUPERSEDED) return { problem: 'unavailable' }
   if (error instanceof PreviewProvisioningError) return { problem: error.problem, detail: error.detail }
   const problem = problemOf(error)
   if (problem !== 'unavailable') return { problem }
@@ -119,14 +122,45 @@ export function createPreviewController(deps: PreviewDependencies) {
 }
 let refreshActive: (() => Promise<void>) | undefined
 let stopActive: (() => Promise<void>) | undefined
+/** Accounts the native side holds a policy for; a floor change must reach every one of them. */
+const reported = new Set<string>()
 /**
  * Reports the account's saved floor to the native side, which owns the generation every
- * helper attempt retires against. Throws on an unreadable or unsupported floor, so no
- * attempt can assume No minimum.
+ * app-side attempt retires against. An unreadable or unsupported floor drops the account's
+ * policy there, so no attempt can go on under an older floor, and throws.
  */
 async function syncPolicy(account: string): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core')
-  await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel: readConnectionMinimum(account) })
+  let minimumLevel: number
+  try { minimumLevel = readConnectionMinimum(account) }
+  catch (error) {
+    await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel: null })
+    throw error
+  }
+  reported.add(account)
+  await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel })
+}
+let unsubscribePolicyRetirement: (() => void) | undefined
+/**
+ * A saved-floor change, from sign-in or Account settings, retires the old policy everywhere before
+ * anything republishes: first the shared snapshot, the only authority the extension process
+ * reads, then the native generation in the app process, then the refresh. Each step reads the
+ * floor when it runs, so queued changes apply in order and an older value never lands last.
+ */
+export function installIOSPolicyRetirement(): void {
+  if (unsubscribePolicyRetirement || !platform().usesNativePush || platform().os !== 'ios') return
+  unsubscribePolicyRetirement = subscribeConnectionMinimum(() => {
+    const active = connectionStore.getState().jid?.split('/')[0]
+    void enqueue(async () => {
+      await write(null)
+      await Promise.allSettled([...new Set([...reported, ...(active ? [active] : [])])].map(syncPolicy))
+    }).catch(() => {}).finally(() => { void refreshActive?.().catch(() => {}) })
+  })
+}
+export function resetIOSPolicyRetirementForTesting(): void {
+  unsubscribePolicyRetirement?.()
+  unsubscribePolicyRetirement = undefined
+  reported.clear()
 }
 async function write(snapshot: Record<string, unknown> | null, purge = false): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core')
@@ -203,11 +237,6 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
   refreshActive = refresh
   stopActive = () => controller.stop(true)
   const schedule = () => { void refresh().catch(() => {}) }
-  // The native generation changes first, so attempts already queued or running retire before the refresh revokes the snapshot.
-  const retirePolicy = () => {
-    const account = connectionStore.getState().jid?.split('/')[0]
-    void (account ? syncPolicy(account) : Promise.resolve()).catch(() => {}).finally(schedule)
-  }
   const updateAccount = () => {
     const account = connectionStore.getState().jid?.split('/')[0] ?? null
     if (account !== useIOSPreviewSettingsStore.getState().account) {
@@ -220,9 +249,8 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
   // The snapshot holds the keys that receive messages: refresh when a contact's
   // keys, a key decision or the trust-state verdict changes.
   const unsubscribes = [connectionStore.subscribe(updateAccount),
-    useEncryptionSettingsStore.subscribe(schedule), subscribeOpenPGPKeyChanges(schedule),
-    // A floor change must revoke the snapshot before the next push can use the old one.
-    subscribeConnectionMinimum(retirePolicy)]
+    useEncryptionSettingsStore.subscribe(schedule), subscribeOpenPGPKeyChanges(schedule)]
+  installIOSPolicyRetirement()
   i18n.on('languageChanged', schedule)
   schedule()
   return () => {

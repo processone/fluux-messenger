@@ -870,7 +870,7 @@
     "oxNotificationPreviewNeedsPassword": "Introduceți parola pentru ca extensia de notificări să poată prelua mesajele criptate.",
     "oxNotificationPreviewKeyUnavailable": "Cheia ta OpenPGP nu poate fi folosită pentru previzualizări. Verifică dacă OpenPGP este deblocat și dacă cheia are o subcheie de criptare neexpirată.",
     "oxNotificationPreviewServerUnreachable": "Serverul tău nu a putut fi contactat pentru configurarea previzualizărilor. Verifică conexiunea și încearcă din nou.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Serverul tău nu a putut respecta nivelul minim de conexiune ales, așa că previzualizările nu au fost configurate. Notificările rămân generice.",
     "oxNotificationPreviewPasswordRefused": "Serverul a respins această parolă.",
     "oxNotificationPreviewPasswordSubmit": "Activează previzualizările",
         "title": "Setări",

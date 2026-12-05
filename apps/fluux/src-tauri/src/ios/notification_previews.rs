@@ -18,9 +18,10 @@ use std::{
 #[cfg(target_os = "ios")]
 use tauri::State;
 
-/// One native record of each account's connection policy. Publication, provisioning and
-/// invalidation all read their floor from here and retire themselves against its
-/// generation, so a floor change cannot leave an earlier attempt able to authenticate.
+/// The app process's record of each account's connection policy. Material preparation,
+/// provisioning and invalidation read their floor from here and retire against its
+/// generation. The extension process cannot see this memory: it is retired through the
+/// shared snapshot, which the app revokes before moving the generation.
 #[cfg(any(target_os = "ios", test))]
 #[derive(Clone, Copy, PartialEq, Debug)]
 struct Policy {
@@ -50,6 +51,16 @@ fn set_policy(account: &str, level: u8) -> Result<Policy, String> {
     guard.1.insert(account.to_owned(), policy);
     Ok(policy)
 }
+/// Forgets the account's policy so every attempt fails closed until a floor is reported again.
+#[cfg(any(target_os = "ios", test))]
+fn drop_policy(account: &str) -> Result<(), String> {
+    policies()
+        .lock()
+        .map_err(|_| "Policy unavailable".to_string())?
+        .1
+        .remove(account);
+    Ok(())
+}
 #[cfg(any(target_os = "ios", test))]
 fn policy_of(account: &str) -> Result<Policy, String> {
     // Without the app's report of the saved floor, no attempt may assume No minimum.
@@ -71,9 +82,13 @@ fn still_current(account: &str, policy: Policy) -> bool {
 #[tauri::command]
 pub fn ios_notification_preview_policy(
     account_jid: String,
-    minimum_level: u8,
+    minimum_level: Option<u8>,
 ) -> Result<(), String> {
-    set_policy(&account_jid, minimum_level).map(|_| ())
+    match minimum_level {
+        Some(level) => set_policy(&account_jid, level).map(|_| ()),
+        // The app could not read or decode the saved floor: nothing may assume the previous one.
+        None => drop_policy(&account_jid),
+    }
 }
 
 #[cfg(target_os = "ios")]
@@ -87,6 +102,8 @@ pub struct Endpoint {
 #[derive(Serialize)]
 pub struct Material {
     minimum: u8,
+    /// The native policy generation this material was prepared under.
+    generation: u64,
     domain: String,
     endpoints: Vec<Endpoint>,
     secret_b64: String,
@@ -98,6 +115,10 @@ const KEY_UNAVAILABLE: &str = "key-unavailable";
 const SERVER_UNREACHABLE: &str = "server-unreachable";
 #[cfg(target_os = "ios")]
 const CREDENTIAL_REFUSED: &str = "credential-refused";
+/// The account's floor changed while the attempt ran, so it was dropped locally; the server was
+/// not found incompatible and a refresh follows.
+#[cfg(target_os = "ios")]
+const POLICY_CHANGED: &str = "policy-changed";
 /// The server or its routing could not meet the account's minimum connection level.
 #[cfg(any(target_os = "ios", test))]
 const POLICY_REFUSED: &str = "minimum-level";
@@ -118,10 +139,11 @@ pub async fn ios_notification_preview_material(
     let endpoints = resolve_endpoints(&domain, &server, policy.level).await?;
     // A floor change during resolution makes this material stale before it exists.
     if !still_current(&account_jid, policy) {
-        return Err(POLICY_REFUSED.to_string());
+        return Err(POLICY_CHANGED.to_string());
     }
     Ok(Material {
         minimum: policy.level,
+        generation: policy.generation,
         endpoints,
         domain,
         secret_b64: base64::engine::general_purpose::STANDARD.encode(secret),
@@ -196,7 +218,8 @@ async fn engine_request(
         "minimum": policy.level,
     }))
     .map_err(|_| "Invalid notification preview request".to_string())?;
-    // Checked after each socket's TLS result and before any credential is sent.
+    // Asked after each socket's TLS result and before every credential write, so a change
+    // while features or a FAST verdict are pending still sends nothing.
     let account = account_jid.to_owned();
     request.gate = Some(Arc::new(move || still_current(&account, policy)));
     Ok(request)
@@ -214,9 +237,9 @@ async fn run_engine<T: Send + 'static>(
         .map_err(|error| {
             if error.is::<fluux_nse_openpgp::Refused>() {
                 CREDENTIAL_REFUSED.to_string()
-            } else if error.is::<fluux_nse_openpgp::PolicyRefused>()
-                || error.is::<fluux_nse_openpgp::PolicyRetired>()
-            {
+            } else if error.is::<fluux_nse_openpgp::PolicyRetired>() {
+                POLICY_CHANGED.to_string()
+            } else if error.is::<fluux_nse_openpgp::PolicyRefused>() {
                 POLICY_REFUSED.to_string()
             } else {
                 SERVER_UNREACHABLE.to_string()
@@ -361,5 +384,9 @@ mod tests {
         assert!(still_current(account, raised));
         assert!(set_policy(account, 9).is_err());
         assert!(still_current(account, raised));
+        // An unreadable saved floor leaves nothing eligible, including the earlier generation.
+        drop_policy(account).unwrap();
+        assert!(!still_current(account, raised));
+        assert!(policy_of(account).is_err());
     }
 }

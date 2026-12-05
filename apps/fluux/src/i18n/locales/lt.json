@@ -870,7 +870,7 @@
     "oxNotificationPreviewNeedsPassword": "Įveskite slaptažodį, kad pranešimų plėtinys galėtų gauti šifruotas žinutes.",
     "oxNotificationPreviewKeyUnavailable": "Jūsų OpenPGP rakto negalima naudoti peržiūroms. Įsitikinkite, kad OpenPGP atrakintas ir rakte yra nepasibaigusio galiojimo šifravimo poraktis.",
     "oxNotificationPreviewServerUnreachable": "Nepavyko susisiekti su serveriu peržiūroms nustatyti. Patikrinkite ryšį ir bandykite dar kartą.",
-    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
+    "oxNotificationPreviewPolicyRefused": "Jūsų serveris negalėjo užtikrinti nustatyto mažiausio ryšio lygio, todėl peržiūros nebuvo nustatytos. Pranešimai lieka bendri.",
     "oxNotificationPreviewPasswordRefused": "Serveris atmetė šį slaptažodį.",
     "oxNotificationPreviewPasswordSubmit": "Įjungti peržiūras",
         "title": "Nustatymai",

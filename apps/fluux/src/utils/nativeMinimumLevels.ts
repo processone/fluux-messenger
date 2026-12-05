@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 const changed = 'fluux:tls-levels-changed'
 // null until the native build answers. Pending is not "supported": nothing is listed
-// from a guess, and the app renders only after the answer (main.tsx).
+// from a guess, a numbered saved floor fails closed meanwhile, and the controls stay usable.
 let reported: number[] | null = null
 
 export function availableMinimumLevels(): number[] {
@@ -32,4 +32,19 @@ export async function loadNativeMinimumLevels(): Promise<void> {
     reported = []
   }
   window.dispatchEvent(new Event(changed))
+}
+
+/** How long the first render waits for the native answer before showing the shell without it. */
+export const NATIVE_LEVELS_WAIT_MS = 3000
+
+/**
+ * Resolves with the answer, or once `waitMs` has passed without one. A slow or unanswered
+ * query must not keep the whole app, window controls and No minimum recovery included, from
+ * rendering; the late answer still updates the controls through the change event.
+ */
+export function waitForNativeLevels(answer: Promise<void>, waitMs = NATIVE_LEVELS_WAIT_MS): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, waitMs)
+    void answer.finally(() => { clearTimeout(timer); resolve() })
+  })
 }
