@@ -17,10 +17,13 @@ import { FOCUSABLE_SELECTOR } from './focusable'
  * @param initialFocusRef Preferred element to focus when nothing else inside the
  *   modal was focused (e.g. a search input). Falls back to the first focusable
  *   element in the container.
+ * @param enabled Pass false once the modal has handed focus away, so a window
+ *   refocus cannot pull it back.
  */
 export function useRestoreFocus<T extends HTMLElement>(
   containerRef: RefObject<T | null>,
   initialFocusRef?: RefObject<HTMLElement | null>,
+  enabled = true,
 ) {
   // The most-recently focused element inside the container, so we restore the
   // user to exactly where they were rather than always jumping to the first field.
@@ -28,7 +31,7 @@ export function useRestoreFocus<T extends HTMLElement>(
 
   useEffect(() => {
     const container = containerRef.current
-    if (!container) return
+    if (!container || !enabled) return
 
     // Seed from whatever the modal focused on mount (e.g. via useModalInput).
     if (container.contains(document.activeElement)) {
@@ -68,5 +71,5 @@ export function useRestoreFocus<T extends HTMLElement>(
       window.removeEventListener('focus', restore)
       document.removeEventListener('visibilitychange', handleVisibility)
     }
-  }, [containerRef, initialFocusRef])
+  }, [containerRef, initialFocusRef, enabled])
 }
