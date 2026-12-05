@@ -144,7 +144,9 @@ examples that import its compiled exports. Any selection that type-checks first
 builds the SDK and the OMEMO library, whose compiled declarations the plugin and
 application type checks resolve, so it also runs on a fresh install. OMEMO library
 and plugin changes also run their own package suites after both builds; a library
-change runs the plugin suite too, because the plugin consumes the library.
+change runs the plugin suite too, because the plugin consumes the library. A root
+`package-lock.json` change runs the OMEMO library, OMEMO plugin and OpenPGP package
+suites as well, because the lockfile pins the dependencies they resolve.
 Translation changes add the language
 and native wording-generation contracts. Rust changes run the owning crate's
 complete suite and platform consumers; Swift and native fixtures select explicit
