@@ -2072,5 +2072,16 @@
         "saveFailed": "Valikut ei saanud sellesse seadmesse salvestada. Jagamine on siin väljas, kuid võib pärast rakenduse taasavamist jätkuda. Kontrolli juurdepääsu salvestusruumile.",
         "sharedChoice": "Seadistus sünkroonitakse selle konto uuendatud rakenduste vahel. Vanemad rakendused võivad kasutada oma kohalikku seadistust.",
         "syncFailed": "Jagamine on selles seadmes väljas. Konto valikut või viimast muudatust ei saanud kinnitada. Teised seadmed võivad endiselt jagada."
+    },
+    "connectionMinimum": {
+        "label": "Ühenduse miinimumtase",
+        "none": "Miinimum puudub",
+        "atLeast": "Tase {{level}} või kõrgem",
+        "only": "Ainult tase 3",
+        "saveReconnect": "Salvesta ja ühenda uuesti",
+        "description": "Kehtib selle konto kohta selles seadmes.",
+        "invalid": "Salvestatud miinimum on vigane või toetamata",
+        "failureTitle": "Ühenduse miinimum ei ole täidetud",
+        "failureBody": "Sisselogimisandmeid ei saadetud. Proovi uuesti või muuda serverit miinimumi muutmata."
     }
 }

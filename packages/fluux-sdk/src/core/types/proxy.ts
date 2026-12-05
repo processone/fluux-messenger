@@ -5,7 +5,8 @@
  * connections to XMPP servers. The proxy bridges between a local WebSocket
  * (used by xmpp.js) and a remote TCP/TLS connection.
  *
- * The proxy is always-on: started once and reused across reconnects.
+ * No minimum may reuse the listener across reconnects. A numbered minimum
+ * requires a fresh policy-bound listener on every attempt to isolate policies.
  * DNS/SRV resolution happens per WebSocket connection, not at proxy start.
  *
  * @packageDocumentation
@@ -55,9 +56,14 @@ export interface ProxyAdapter {
    * - `tcp://host:port` — STARTTLS connection
    *
    * @param server - Server specification
+   * @param policy - Optional policy; omit it or set minimumLevel to zero for No minimum.
+   * Numbered minimums require advertised support and a fresh policy-bound listener.
    * @returns Local WebSocket URL and connection method
    */
-  startProxy(server: string): Promise<ProxyStartResult>
+  startProxy(server: string, policy?: { minimumLevel: number }): Promise<ProxyStartResult>
+
+  /** An adapter must opt in before the SDK delegates a numbered minimum. */
+  supportsMinimumConnectionLevel?: boolean
 
   /**
    * Stop the running proxy.

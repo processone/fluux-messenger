@@ -2078,5 +2078,16 @@
         "saveFailed": "Níorbh fhéidir an rogha seo a shábháil ar an ngléas seo. Tá comhroinnt múchta anseo, ach d’fhéadfadh sí tosú arís nuair a athosclaítear an aip. Seiceáil rochtain ar an stóras.",
         "sharedChoice": "Sioncronaítear an socrú idir aipeanna nuashonraithe an chuntais seo. Seans go n-úsáidfidh aipeanna níos sine a socrú áitiúil féin.",
         "syncFailed": "Tá comhroinnt múchta ar an ngléas seo. Níorbh fhéidir rogha an chuntais nó an t-athrú is déanaí a dheimhniú. D’fhéadfadh gléasanna eile a bheith ag comhroinnt fós."
+    },
+    "connectionMinimum": {
+        "label": "Íosleibhéal naisc",
+        "none": "Gan íosleibhéal",
+        "atLeast": "Leibhéal {{level}} nó níos airde",
+        "only": "Leibhéal 3 amháin",
+        "saveReconnect": "Sábháil agus athcheangail",
+        "description": "Baineann sé leis an gcuntas seo ar an ngléas seo.",
+        "invalid": "Tá an t-íosleibhéal sábháilte neamhbhailí nó gan tacaíocht",
+        "failureTitle": "Níor baineadh íosleibhéal an naisc amach",
+        "failureBody": "Níor seoladh sonraí sínithe isteach. Bain triail eile as nó cuir an freastalaí in eagar gan an t-íosleibhéal a athrú."
     }
 }

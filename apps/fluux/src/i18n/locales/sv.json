@@ -2070,5 +2070,16 @@
         "saveFailed": "Valet kunde inte sparas på enheten. Delning är av här, men kan återupptas när appen öppnas igen. Kontrollera åtkomsten till lagringen.",
         "sharedChoice": "Inställningen synkas mellan uppdaterade appar på det här kontot. Äldre appar kan använda sin lokala inställning.",
         "syncFailed": "Delning är av på den här enheten. Kontots val eller den senaste ändringen kunde inte bekräftas. Andra enheter kan fortfarande dela."
+    },
+    "connectionMinimum": {
+        "label": "Lägsta anslutningsnivå",
+        "none": "Inget minimum",
+        "atLeast": "Nivå {{level}} eller högre",
+        "only": "Endast nivå 3",
+        "saveReconnect": "Spara och anslut igen",
+        "description": "Gäller det här kontot på den här enheten.",
+        "invalid": "Sparat minimum är ogiltigt eller stöds inte",
+        "failureTitle": "Anslutningsminimum uppfylls inte",
+        "failureBody": "Inga inloggningsuppgifter skickades. Försök igen eller redigera servern utan att ändra ditt minimum."
     }
 }

@@ -2072,5 +2072,16 @@
         "saveFailed": "Diese Auswahl konnte auf diesem Gerät nicht gespeichert werden. Die Freigabe ist hier aus, kann nach erneutem Öffnen der App aber wieder aktiv sein. Prüfen Sie den Speicherzugriff.",
         "sharedChoice": "Die Einstellung wird zwischen aktuellen Apps dieses Kontos synchronisiert. Ältere Apps können ihre lokale Einstellung nutzen.",
         "syncFailed": "Die Freigabe ist auf diesem Gerät aus. Die Kontoeinstellung oder die letzte Änderung konnte nicht bestätigt werden. Andere Geräte geben möglicherweise weiterhin Daten frei."
+    },
+    "connectionMinimum": {
+        "label": "Mindestverbindungsstufe",
+        "none": "Kein Minimum",
+        "atLeast": "Stufe {{level}} oder höher",
+        "only": "Nur Stufe 3",
+        "saveReconnect": "Speichern und neu verbinden",
+        "description": "Gilt für dieses Konto auf diesem Gerät.",
+        "invalid": "Gespeichertes Minimum ist ungültig oder wird nicht unterstützt",
+        "failureTitle": "Mindestverbindungsstufe nicht erreicht",
+        "failureBody": "Es wurden keine Anmeldedaten gesendet. Versuchen Sie es erneut oder bearbeiten Sie den Server, ohne Ihr Minimum zu ändern."
     }
 }

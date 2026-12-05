@@ -1,3 +1,4 @@
+import { readConnectionMinimum } from './utils/connectionMinimum'
 import { startBadgeDiagnostics } from './utils/badgeDiagnostics'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
@@ -173,6 +174,7 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
       <XMPPProvider
         debug={import.meta.env.DEV}
         proxyAdapter={proxyAdapter}
+        getMinimumConnectionLevel={platform().shell === 'desktop' ? readConnectionMinimum : undefined}
         streamManagementMaxSeconds={streamManagementMaxSeconds(platform())}
         shouldAutoReconnect={() => getReconnectIntent() === 'active'}
         e2eePlugins={E2EE_PLUGIN_IDS}

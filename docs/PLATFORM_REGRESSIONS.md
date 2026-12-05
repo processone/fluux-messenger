@@ -191,6 +191,18 @@ trust stores, accounts and profiles, never a person's existing trust or keys.
 Check the new details at narrow and short landscape sizes, including scrolling
 to the final note while the heading and close control remain reachable.
 
+For desktop minimum enforcement, repeat direct TLS and STARTTLS with each selected
+floor against TLS 1.2 classical, TLS 1.3 classical and both approved hybrid groups.
+Inspect actual ClientHello offers and independent server readings. With Level 3 set,
+force a socket drop and make the server classical-only while its WebSocket remains
+usable. Automatic and manual retries must retain the floor, clear the old Level 3
+report and send no password, token, stream resume request or message. Restoring
+hybrid must let manual retry recover without changing the saved minimum. Also check
+manual login, automatic login, session restore, account switches, invalid preferences,
+disabled proxy, server redirects, and Save and reconnect from Account settings.
+The numbered minimum must reject certificate bypass; No minimum preserves normal
+routing and certificate checks. Keep preference persistence separate from credentials.
+
 The policy crate's tests cover obsolete algorithms that current providers cannot
 negotiate; they are not live obsolete-handshake evidence. See
 [TLS trust policy](TLS_TRUST_POLICY.md) for the reporting-only boundary and

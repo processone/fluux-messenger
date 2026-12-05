@@ -2070,5 +2070,16 @@
         "saveFailed": "Deze keuze kon niet op dit apparaat worden opgeslagen. Delen staat hier uit, maar kan na het opnieuw openen van de app hervatten. Controleer de toegang tot de opslag.",
         "sharedChoice": "De instelling wordt gesynchroniseerd tussen bijgewerkte apps van dit account. Oudere apps kunnen hun lokale instelling gebruiken.",
         "syncFailed": "Delen staat op dit apparaat uit. Je accountkeuze of laatste wijziging kon niet worden bevestigd. Andere apparaten kunnen nog delen."
+    },
+    "connectionMinimum": {
+        "label": "Minimaal verbindingsniveau",
+        "none": "Geen minimum",
+        "atLeast": "Niveau {{level}} of hoger",
+        "only": "Alleen niveau 3",
+        "saveReconnect": "Opslaan en opnieuw verbinden",
+        "description": "Geldt voor dit account op dit apparaat.",
+        "invalid": "Opgeslagen minimum is ongeldig of niet ondersteund",
+        "failureTitle": "Verbindingsminimum niet bereikt",
+        "failureBody": "Er zijn geen aanmeldgegevens verzonden. Probeer opnieuw of bewerk de server zonder uw minimum te wijzigen."
     }
 }

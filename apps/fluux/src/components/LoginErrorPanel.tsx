@@ -44,7 +44,10 @@ export function LoginErrorPanel({ kind, rawError, discoveryFailure }: LoginError
 
   let title: string
   let body: string
-  if (kind === 'tls-certificate') {
+  if (kind === 'connection-policy') {
+    title = t('connectionMinimum.failureTitle')
+    body = t('connectionMinimum.failureBody')
+  } else if (kind === 'tls-certificate') {
     title = t('login.errors.tlsCertTitle')
     body = t(`login.errors.cert.${certBodyKey(extractTransportErrorClass(rawError))}`)
   } else if (kind === 'timeout') {
@@ -67,6 +70,10 @@ export function LoginErrorPanel({ kind, rawError, discoveryFailure }: LoginError
       <div className="space-y-1">
         <p className="font-medium">{title}</p>
         <p className="text-fluux-error/90">{body}</p>
+        {kind === 'connection-policy' && <details className="break-words">
+          <summary>{t('errorBoundary.technicalDetails')}</summary>
+          <p>{rawError}</p>
+        </details>}
         {discoveryHint}
       </div>
     </div>

@@ -2070,5 +2070,16 @@
         "saveFailed": "A választást nem sikerült menteni ezen az eszközön. A megosztás itt ki van kapcsolva, de az alkalmazás újbóli megnyitásakor folytatódhat. Ellenőrizze a tárhelyhez való hozzáférést.",
         "sharedChoice": "A beállítás szinkronizálódik a fiók frissített alkalmazásai között. A régebbi alkalmazások a helyi beállításukat használhatják.",
         "syncFailed": "A megosztás ezen az eszközön ki van kapcsolva. A fiók választását vagy a legutóbbi módosítást nem sikerült megerősíteni. Más eszközök továbbra is megoszthatnak."
+    },
+    "connectionMinimum": {
+        "label": "Minimális kapcsolati szint",
+        "none": "Nincs minimum",
+        "atLeast": "{{level}}. szint vagy magasabb",
+        "only": "Csak 3. szint",
+        "saveReconnect": "Mentés és újracsatlakozás",
+        "description": "Erre a fiókra vonatkozik ezen az eszközön.",
+        "invalid": "A mentett minimum érvénytelen vagy nem támogatott",
+        "failureTitle": "A kapcsolat nem éri el a minimumot",
+        "failureBody": "Nem küldtünk bejelentkezési adatokat. Próbálja újra, vagy módosítsa a kiszolgálót a minimum megváltoztatása nélkül."
     }
 }

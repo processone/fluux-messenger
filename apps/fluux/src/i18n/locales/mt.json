@@ -2084,5 +2084,16 @@
         "saveFailed": "Ma setgħetx tiġi ssejvjata din l-għażla fuq dan l-apparat. Il-qsim huwa mitfi hawn, iżda jista’ jerġa’ jibda meta terġa’ tiftaħ l-app. Iċċekkja l-aċċess għall-ħażna.",
         "sharedChoice": "L-issettjar jissinkronizza bejn l-apps aġġornati ta’ dan il-kont. Apps eqdem jistgħu jużaw l-issettjar lokali tagħhom.",
         "syncFailed": "Il-qsim huwa mitfi fuq dan l-apparat. L-għażla tal-kont jew l-aħħar bidla ma setgħetx tiġi kkonfermata. Apparati oħra jistgħu jkunu għadhom jaqsmu."
+    },
+    "connectionMinimum": {
+        "label": "Livell minimu tal-konnessjoni",
+        "none": "Ebda minimu",
+        "atLeast": "Livell {{level}} jew ogħla",
+        "only": "Livell 3 biss",
+        "saveReconnect": "Issejvja u erġa’ qabbad",
+        "description": "Japplika għal dan il-kont fuq dan l-apparat.",
+        "invalid": "Il-minimu ssejvjat huwa invalidu jew mhux appoġġjat",
+        "failureTitle": "Il-minimu tal-konnessjoni ma ntlaħaqx",
+        "failureBody": "Ma ntbagħtet ebda data tad-dħul. Erġa’ pprova jew editja s-server mingħajr ma tbiddel il-minimu."
     }
 }
