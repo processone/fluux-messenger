@@ -1064,7 +1064,11 @@
             "indexRebuilt": "{{count}} berichten geïndexeerd",
             "logs": "Logboeken",
             "logsDescription": "Open de map met diagnostische logboeken van Fluux.",
-            "openLogs": "Logboekmap openen"
+            "openLogs": "Logboekmap openen",
+            "saveDiagnostics": "Diagnose opslaan…",
+            "saveDiagnosticsDescription": "Slaat één tekstbestand op met je systeemgegevens en de laatste 7 dagen van het logboek. Chatadressen worden vervangen en er wordt niets geüpload. Kamernamen en bijnamen kunnen erin blijven staan. Controleer het voordat je het deelt.",
+            "diagnosticsSaved": "Diagnose opgeslagen",
+            "diagnosticsSaveFailed": "Diagnose kon niet worden opgeslagen"
         },
         "encryption": {
             "openpgpName": "OpenPGP",

@@ -167,7 +167,9 @@ Stop-Process -Name fluux-messenger,msedgewebview2 -Force
 
 ## Logs to Include in a Bug Report
 
-Logs are written to a daily-rotating file. Paths:
+Use **Settings → Storage → Troubleshooting → Save diagnostics…** and review the file before sharing it (see [Save Diagnostics](TROUBLESHOOTING.md#save-diagnostics-for-a-bug-report)).
+
+If the app cannot make that export, fall back to the log files. They are **not redacted**: they can contain chat and server addresses, so look through them before sharing. Logs are written to a daily-rotating file. Paths:
 
 | OS      | Path                                                  |
 |---------|-------------------------------------------------------|
@@ -202,7 +204,7 @@ Please attach or paste:
 4. **Timeline**: roughly how long from launch to reach the high memory value, and whether the growth is steady or spiky.
 5. **Output of "Quick Check" and "Deep Memory Breakdown"** from above.
 6. **Heap snapshot screenshots or exported snapshots** (ideally baseline + grown).
-7. **Compressed logs** (see above).
+7. **The saved diagnostics file**, reviewed (or, failing that, the logs; see above).
 8. **Any specific action that seems to trigger growth** (scrolling history, opening media, joining a room, sleep/wake cycles, long uptime in tray).
 
 ## Workarounds While We Investigate
