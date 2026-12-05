@@ -1186,9 +1186,13 @@ fn default_log_identity(identifier: &str) -> &str {
     }
 }
 
-/// Daily log files kept in the default log folder, so a reporter's folder holds two weeks of
+/// Daily log files kept in [`LOG_DAILY_DIR`], so a reporter's folder holds two weeks of
 /// context and never grows without bound.
 const LOG_FILES_KEPT: usize = 14;
+
+/// Where the default daily logs live, inside the default log folder. Pruning happens only here:
+/// releases without registration write to the folder itself, and could hold a file open there.
+const LOG_DAILY_DIR: &str = "daily";
 
 /// Whether `name` is exactly a daily log as the appender writes it, `fluux.YYYY-MM-DD.log` with
 /// a date on the calendar. A saved copy such as `fluux.support.log` is the user's file and never
@@ -1392,9 +1396,9 @@ fn files_held_open() -> std::collections::HashSet<std::path::PathBuf> {
 /// What a log writer may do in its folder.
 #[derive(Clone, Copy)]
 enum Retention {
-    /// The default folder: register and prune.
+    /// The default daily folder: register and prune.
     Prune,
-    /// `--log-file` pointing into the default folder: never delete, but be seen by those that do.
+    /// `--log-file` pointing into the default daily folder: never delete, but be seen by those that do.
     Register,
     /// A folder of the user's own: delete nothing and add nothing.
     Leave,
@@ -1402,13 +1406,14 @@ enum Retention {
 
 /// The folder logs go to and what may be done there. A `--log-file` folder is the user's own:
 /// nothing is ever deleted for such a launch, and it registers only when that folder really is
-/// the default one, so that a writer which does delete can see it.
+/// the default daily one, so that a writer which does delete can see it.
 fn log_destination(
     log_file: Option<&str>,
     default_dir: std::path::PathBuf,
 ) -> (std::path::PathBuf, Retention) {
+    let daily_dir = default_dir.join(LOG_DAILY_DIR);
     let Some(path) = log_file else {
-        return (default_dir, Retention::Prune);
+        return (daily_dir, Retention::Prune);
     };
     let dir = match std::path::Path::new(path).parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
@@ -1417,7 +1422,7 @@ fn log_destination(
     // Neither folder may exist yet; two failures to resolve are not a match.
     let _ = std::fs::create_dir_all(&dir);
     let shared = matches!(
-        (std::fs::canonicalize(&dir), std::fs::canonicalize(&default_dir)),
+        (std::fs::canonicalize(&dir), std::fs::canonicalize(&daily_dir)),
         (Ok(chosen), Ok(default)) if chosen == default
     );
     let retention = if shared { Retention::Register } else { Retention::Leave };
@@ -1795,9 +1800,9 @@ fn main() {
         eprintln!("  -h, --help            Show this help message");
         eprintln!();
         eprintln!("Logs are always written to a daily-rotating file in:");
-        eprintln!("  macOS:   ~/Library/Logs/{log_identity}/");
-        eprintln!("  Linux:   ~/.local/share/{log_identity}/logs/");
-        eprintln!("  Windows: %LOCALAPPDATA%\\{log_identity}\\logs\\");
+        eprintln!("  macOS:   ~/Library/Logs/{log_identity}/{LOG_DAILY_DIR}/");
+        eprintln!("  Linux:   ~/.local/share/{log_identity}/logs/{LOG_DAILY_DIR}/");
+        eprintln!("  Windows: %LOCALAPPDATA%\\{log_identity}\\logs\\{LOG_DAILY_DIR}\\");
         eprintln!();
         eprintln!("Environment variables:");
         eprintln!("  RUST_LOG              Override log filter (e.g. RUST_LOG=debug)");
@@ -3160,7 +3165,12 @@ mod tests {
     fn log_folder(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("fluux-log-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        fill_log_folder(&dir);
+        dir
+    }
+
+    fn fill_log_folder(dir: &std::path::Path) {
+        std::fs::create_dir_all(dir).unwrap();
         // Newest first, so creation order disagrees with the dates in the names.
         for day in (1..=20).rev() {
             std::fs::write(dir.join(format!("fluux.2026-01-{day:02}.log")), "old").unwrap();
@@ -3169,7 +3179,6 @@ mod tests {
             std::fs::write(dir.join(kept), "keep").unwrap();
         }
         std::fs::create_dir(dir.join("fluux.2025-01-01.log")).unwrap();
-        dir
     }
 
     fn dated_logs(dir: &std::path::Path) -> Vec<String> {
@@ -3311,7 +3320,9 @@ mod tests {
     fn a_log_file_launch_into_the_default_folder_is_seen_and_never_prunes() {
         use std::io::Write;
         let dir = log_folder("chosen-default");
-        let spelled = dir.join(".").join("fluux.log");
+        let daily = dir.join("daily");
+        fill_log_folder(&daily);
+        let spelled = daily.join(".").join("fluux.log");
 
         let (chosen, retention) = log_destination(spelled.to_str(), dir.clone());
         let mut writer = build_log_writer(&chosen, retention).unwrap();
@@ -3319,7 +3330,28 @@ mod tests {
 
         assert!(matches!(retention, Retention::Register));
         assert!(writer.registration.is_some());
-        assert_eq!(dated_logs(&dir).len(), 21);
+        assert_eq!(dated_logs(&daily).len(), 21);
+        // The folder holding the daily one is, for such a launch, a folder like any other.
+        let outside = dir.join("fluux.log");
+        let (_, retention) = log_destination(outside.to_str(), dir.clone());
+        assert!(matches!(retention, Retention::Leave));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // The review's chosen answer: keep 14 logs in a separate subfolder, leaving earlier logs.
+    #[test]
+    fn default_logs_are_pruned_in_their_subfolder_and_earlier_logs_stay() {
+        use std::io::Write;
+        let dir = log_folder("isolated");
+        fill_log_folder(&dir.join("daily"));
+
+        let (destination, retention) = log_destination(None, dir.clone());
+        let mut writer = build_log_writer(&destination, retention).unwrap();
+        writer.write_all(b"started\n").unwrap();
+
+        assert_eq!(destination, dir.join("daily"));
+        assert_eq!(dated_logs(&destination).len(), 14);
+        assert_eq!(dated_logs(&dir).len(), 20);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

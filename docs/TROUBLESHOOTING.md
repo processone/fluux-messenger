@@ -6,7 +6,11 @@
 
 ## Log Files
 
-Fluux writes daily-rotating log files automatically, named `fluux.YYYY-MM-DD.log` (one per day). In its default log folder Fluux keeps the 14 latest daily logs and removes older ones on the first line it writes after starting and on the first line of a new day. It removes nothing while another Fluux process, such as a development build or a launch whose `--log-file` points into that folder, is writing there, so more logs can accumulate until one runs alone. A Fluux version without this retention does not announce itself: on Linux a log is still kept when Fluux can see that it is held open, but on Windows and macOS, or where a sandbox hides the other process, an older version running at the same time is not detected and a log it holds can be removed. Logs dated after today, left by a clock change, are kept and not counted. The only logs removed are files named exactly `fluux.YYYY-MM-DD.log`, so a renamed copy stays. To see which processes are writing there, Fluux also keeps small `.fluux-prune.lock` and `.fluux-writer-<id>.lock` files in that folder, and removes the writer files left over by processes that have ended. A folder chosen with `--log-file` is not pruned. These are useful for diagnosing connection issues, crashes, or unexpected behavior.
+Fluux writes daily-rotating log files automatically, named `fluux.YYYY-MM-DD.log` (one per day), in the `daily` folder inside its log folder. These are useful for diagnosing connection issues, crashes, or unexpected behavior.
+
+There Fluux keeps the 14 latest daily logs and removes older ones on the first line it writes after starting and on the first line of a new day. It removes nothing while another Fluux process, such as a development build or a launch whose `--log-file` points into that folder, is writing there, so more logs can accumulate until one runs alone. Logs dated after today, left by a clock change, are kept and not counted. The only logs removed are files named exactly `fluux.YYYY-MM-DD.log`, so a renamed copy stays. To see which processes are writing there, Fluux also keeps small `.fluux-prune.lock` and `.fluux-writer-<id>.lock` files in that folder, and removes the writer files left over by processes that have ended.
+
+Daily logs that earlier versions wrote directly in the log folder stay where they are and are never removed. A folder chosen with `--log-file` is not pruned.
 
 ### Save Diagnostics for a Bug Report
 
@@ -24,11 +28,11 @@ The log files themselves are not redacted. Send them only if the export cannot b
 
 | OS      | Path                                                  |
 |---------|-------------------------------------------------------|
-| macOS   | `~/Library/Logs/net.processone.fluux/`                |
-| Linux   | `~/.local/share/net.processone.fluux/logs/`           |
-| Windows | `%LOCALAPPDATA%\net.processone.fluux\logs\`                |
+| macOS   | `~/Library/Logs/net.processone.fluux/daily/`          |
+| Linux   | `~/.local/share/net.processone.fluux/logs/daily/`     |
+| Windows | `%LOCALAPPDATA%\net.processone.fluux\logs\daily\`          |
 
-You can also open the log directory from the app menu: **Reveal Logs in Finder** (macOS) or **Open Logs Folder** (Windows).
+You can also open the log directory from the app menu: **Reveal Logs in Finder** (macOS) or **Open Logs Folder** (Windows). It shows the log folder with `daily` selected, so earlier logs are visible beside it.
 
 ### Slow-moment lines
 

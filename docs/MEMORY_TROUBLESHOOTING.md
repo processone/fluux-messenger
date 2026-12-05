@@ -179,6 +179,8 @@ If the app cannot make that export, fall back to the log files. They are **not r
 | Linux   | `~/.local/share/net.processone.fluux/logs/`           |
 | Windows | `%LOCALAPPDATA%\net.processone.fluux\logs\`                |
 
+Current daily logs are in the `daily` folder inside these; earlier versions wrote them directly there. The commands below collect both.
+
 Package them:
 
 ```bash
