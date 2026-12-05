@@ -1,6 +1,6 @@
-import { useId, useState, useSyncExternalStore } from 'react'
+import { useId, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
+import { getBareJid, useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
 import { useAvailableMinimumLevels } from '@/utils/nativeMinimumLevels'
 import { commitConnectionMinimum, connectionMinimumForDisplay, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 
@@ -49,6 +49,8 @@ export function AccountMinimumConnectionLevel() {
   const { client } = useXMPPContext()
   const [draft, setDraft] = useState<{ jid: string; value: number } | null>(null)
   const [error, setError] = useState('')
+  const currentJid = useRef(jid)
+  currentJid.current = jid
   const saved = useSavedMinimum(jid ?? '')
   const available = useMinimumSelectorAvailable(jid ?? '')
   const value = draft?.jid === jid ? draft.value : saved
@@ -62,8 +64,11 @@ export function AccountMinimumConnectionLevel() {
         if (!jid || isConnecting) return
         commitConnectionMinimum(jid, value).then(() => {
           setError('')
-          setDraft(null)
-          client.connection.reconnectForPolicyChange()
+          // The save may finish after another account signed in: only the account that asked reconnects.
+          if (currentJid.current && getBareJid(currentJid.current) === getBareJid(jid)) {
+            setDraft(null)
+            client.connection.reconnectForPolicyChange()
+          }
         }, failure => setError(String(failure)))
       }}>{t(isConnected ? 'connectionMinimum.saveReconnect' : 'common.save')}</button>
     {error && <p role="alert" className="text-sm text-fluux-error">{error}</p>}

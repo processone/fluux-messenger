@@ -1,4 +1,6 @@
 import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
+import { whenMinimumSaved } from '@/utils/connectionMinimum'
+import { useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
 import React, { useState, useEffect, useRef } from 'react'
@@ -306,6 +308,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       const serverOptions = getConnectionServerOptions(loginJid, server)
       const actualServer = serverOptions.server
       try {
+        // A floor change from this screen may still be retiring older credentials.
+        await whenMinimumSaved(loginJid)
         // Check if another tab already holds this JID
         if (claimConnection && !(await claimConnection(loginJid))) return
         // Start the Argon2id unlock (~500 ms) now so it overlaps with
@@ -334,6 +338,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
   const isConnecting = status === 'connecting'
   const isLoading = isLoadingCredentials || isConnecting
+  // A numbered attempt may be waiting for the native answer; the floor stays changeable meanwhile.
+  const nativeLevelsPending = useNativeLevelsPending()
   const advancedSwitchDisabled = isLoading || advancedModeHidesServerContent
 
   // Local JID shape validation (UX_REVIEW §1.4) — gates Connect and shows
@@ -344,6 +350,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const loginJid = jid.trim()
+    await whenMinimumSaved(loginJid)
 
     const serverOptions = getConnectionServerOptions(loginJid, server)
     const actualServer = serverOptions.server
@@ -551,7 +558,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             </label>
           </div>
 
-          <LoginMinimumConnectionLevel jid={jid} disabled={isLoading} />
+          <LoginMinimumConnectionLevel jid={jid} disabled={isLoading && !nativeLevelsPending} />
 
           {/* Advanced mode switch on its own row: the server field opens directly after it, so
               reading and Tab order reach the field it reveals. The label spans the row so touch

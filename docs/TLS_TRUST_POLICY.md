@@ -122,7 +122,15 @@ Account settings revokes that snapshot first, then moves the native generation, 
 saves the floor, and finally republishes material prepared under the new generation.
 A revocation that fails refuses the change rather than saving a floor the helpers may
 not have seen; a refresh in flight when the floor changes is dropped, and its late
-publication is checked again inside the queue.
+publication is checked again inside the queue. Every report to the native side, the
+retirement and the helper commands use one canonical spelling of the account, the same
+as the saved floor, and a report that races a floor change is refused until the change
+is saved or refused. Sign-in, manual or remembered, waits for a floor change from the
+same screen to finish; Save and reconnect only reconnects the account that asked.
+
+A numbered attempt waits for the native build's capability answer however long it takes,
+distinct from an answer that lists no level; the sign-in controls stay usable during the
+wait, and an attempt whose saved floor changed meanwhile does not continue.
 
 Helper endpoints under a numbered floor verify the account's own XMPP identity, not a
 routing override, with the roots the helper already bundles; the foreground Apple

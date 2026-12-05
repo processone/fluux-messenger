@@ -42,6 +42,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: R
   if (args.operation === 'revoke') { await lab.hold.revoke; if (lab.revokeError) throw lab.revokeError }
   lab.shared = args.snapshot as Record<string, unknown> | null
   if (lab.shared) lab.published.push(lab.shared)
+  if (args.operation === 'purge') await lab.hold.purge
   if (args.operation === 'purge' && lab.token) {
     const released = lab.token; lab.token = null
     return { released }
@@ -200,6 +201,56 @@ describe('account-scoped notification provisioning triggers', () => {
       expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 2 })
       expect(lab.published[0]).toMatchObject({ minimum: 2 })
     } finally { revoke.release() }
+  })
+  // The saved preference is keyed by the canonical account, so the native policy that retirement
+  // drops must be keyed the same way, whatever spelling the sign-in form held.
+  it('retires and reports the native policy under the canonical account for another spelling', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    lab.policy = []
+    await commitConnectionMinimum('Bob@NSE.invalid./phone', 2)
+    expect(lab.policy[0]).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: null })
+    await vi.waitFor(() => expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 2 }))
+    expect(lab.policy.every(entry => entry.accountJid === 'bob@nse.invalid')).toBe(true)
+  })
+  // Native retirement is acknowledged before the floor is persisted: a save that outran it
+  // would leave the old native generation eligible beside the new saved floor.
+  it('does not persist the floor while the native retirement is unacknowledged', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    lab.policy = []
+    const native = deferred()
+    lab.hold.policy = native.promise
+    try {
+      const commit = commitConnectionMinimum('bob@nse.invalid', 2)
+      await vi.waitFor(() => expect(lab.policy).toHaveLength(1))
+      expect(readConnectionMinimum('bob@nse.invalid')).toBe(0)
+      native.release()
+      await commit
+      expect(readConnectionMinimum('bob@nse.invalid')).toBe(2)
+    } finally { native.release() }
+  })
+  // A token released by an earlier purge reports its account's floor on its own, outside the queue;
+  // while a change is retiring that floor, the report must not give the old floor a new generation.
+  it('does not let a detached report reinstall the floor being retired', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    lab.policy = []
+    const purge = deferred(); const revoke = deferred()
+    lab.hold.purge = purge.promise
+    try {
+      const purging = purgeIOSNotificationPreviews()
+      await vi.waitFor(() => expect(lab.order).toContain('snapshot:purge'))
+      lab.hold.revoke = revoke.promise
+      const commit = commitConnectionMinimum('bob@nse.invalid', 2)
+      purge.release()
+      await purging
+      await vi.waitFor(() => expect(lab.invalidated.length + lab.policy.length).toBeGreaterThan(-1))
+      revoke.release()
+      await commit
+      await vi.waitFor(() => expect(lab.policy.at(-1)?.minimumLevel).toBe(2))
+      expect(lab.policy.filter(entry => entry.minimumLevel === 0)).toEqual([])
+    } finally { purge.release(); revoke.release() }
   })
   it('refuses the change, leaving the floor as it was, when the snapshot cannot be revoked', async () => {
     stop = startIOSNotificationPreviews(client)

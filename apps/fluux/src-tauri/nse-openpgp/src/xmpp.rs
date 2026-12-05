@@ -399,6 +399,9 @@ fn each_endpoint<T>(
         "fetch config"
     );
     let floor = minimum(r)?;
+    // Built before any socket exists: a provider that cannot offer the floor is this device's
+    // limit, reported as such, and never mistaken for a server or network outcome.
+    let tls = Arc::new(config(r, floor)?);
     let wire = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // Endpoints offering FAST come first, so a stored token is used and renewed; a session
     // falls back to the plain sign-in only when no endpoint offers FAST (XEP-0484).
@@ -427,7 +430,7 @@ fn each_endpoint<T>(
                 cancelled.clone(),
                 wire.clone(),
                 (purpose, fast_only, &mut *issued),
-                floor,
+                (floor, &tls),
                 then,
             ) {
                 Ok(value) => return Ok(value),
@@ -466,7 +469,7 @@ fn on_endpoint<T>(
     cancelled: Arc<AtomicBool>,
     wire: Arc<std::sync::atomic::AtomicUsize>,
     (purpose, fast_only, issued): (Purpose, bool, &mut Option<FastToken>),
-    floor: Minimum,
+    (floor, tls): (Minimum, &Arc<rustls::ClientConfig>),
     then: fn(&mut Xmpp, &Request) -> Result<T>,
 ) -> Result<T> {
     let address: SocketAddr = endpoint.address.parse()?;
@@ -523,13 +526,13 @@ fn on_endpoint<T>(
         unreachable!()
     };
     let connection = rustls::ClientConnection::new(
-        Arc::new(config(r, floor)?),
+        tls.clone(),
         rustls::pki_types::ServerName::try_from(endpoint.tls_name.clone())?,
     )?;
     let mut tls = rustls::StreamOwned::new(connection, socket);
     enforce(&mut tls, floor)?;
-    // The account's policy can change while this socket was being set up: nothing secured
-    // or secret may follow once it has, whatever floor the socket was checked against.
+    // The account's policy can change while this socket was being set up: no secured stream
+    // header may follow once it has. This only checks; each credential is admitted by its own write.
     ensure!(!cancelled.load(Ordering::Relaxed), PolicyRetired);
     admitted(r, || Ok(()))?;
     x.transport = Transport::Tls(Box::new(tls));
@@ -960,6 +963,33 @@ mod tests {
         );
         let error = session.unwrap_err().to_string();
         assert!(error.contains("not supported"), "{error}");
+    }
+
+    // A device whose provider cannot offer the floor reports that before it touches the network,
+    // so an unsupported floor is never mistaken for a server's refusal or an unreachable server.
+    #[test]
+    fn an_unsupported_floor_is_reported_before_any_connection() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let request = Request {
+            endpoints: vec![Endpoint {
+                address: listener.local_addr().unwrap().to_string(),
+                tls_name: "nse.invalid".into(),
+                direct_tls: true,
+            }],
+            ..with_minimum(3)
+        };
+        let error = each_endpoint(
+            &request,
+            Instant::now() + Duration::from_secs(1),
+            Arc::new(AtomicBool::new(false)),
+            sasl::Purpose::Session,
+            &mut None,
+            |_, _| Ok(()),
+        )
+        .unwrap_err();
+        assert!(error.is::<PolicyUnsupported>(), "{error:#}");
+        assert!(listener.accept().is_err(), "the endpoint was contacted");
     }
 
     const SASL2_FEATURES: &str = "<features xmlns='http://etherx.jabber.org/streams'><authentication xmlns='urn:xmpp:sasl:2'><mechanism>PLAIN</mechanism><inline><bind xmlns='urn:xmpp:bind:0'/><fast xmlns='urn:xmpp:fast:0'><mechanism>HT-SHA-256-NONE</mechanism></fast></inline></authentication></features>";

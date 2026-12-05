@@ -887,6 +887,12 @@ export class Connection extends BaseModule {
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(jid) ?? 0
       await this.proxyManager.awaitMinimumSupport(minimum)
+      // A disconnect or newer sign-in during the wait owns the shared policy now.
+      throwIfCancelled()
+      // The floor may change while the native answer is pending; only the saved one may start a proxy.
+      if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(jid) ?? 0) !== minimum) {
+        throw new Error('Minimum connection level changed while sign-in was waiting; connect again')
+      }
       this.proxyManager.setMinimumLevel(minimum)
       if (minimum > 0) {
         if (userProvidedWebSocketUrl || !canUseProxy) {
@@ -3133,6 +3139,10 @@ export class Connection extends BaseModule {
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0
       await this.proxyManager.awaitMinimumSupport(minimum)
+      if (cancelledByDisconnect('minimum support wait')) return
+      if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(this.credentials.jid) ?? 0) !== minimum) {
+        throw new Error('Minimum connection level changed while reconnect was waiting; connect again')
+      }
       this.proxyManager.setMinimumLevel(minimum)
       // Capture rooms early so reconnect recovery can still rejoin them even if
       // we short-circuit because the transport is already back online.

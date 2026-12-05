@@ -1,4 +1,4 @@
-import { readConnectionMinimum, setMinimumRetirement, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
+import { canonicalAccount, readConnectionMinimum, setMinimumRetirement, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 import { connectionStore } from '@fluux/sdk'
 import i18n from 'i18next'
 import { setPreviewLedgerSession, clearPreviewLedgerSession, startIOSReadLedger } from './previewReadLedger'
@@ -128,16 +128,23 @@ let invalidateActive: (() => void) | undefined
 let stopActive: (() => Promise<void>) | undefined
 /** Accounts the native side holds a policy for; a floor change must reach every one of them. */
 const reported = new Set<string>()
+/** Accounts whose floor is being changed: nothing may report their old floor until it is saved or refused. */
+const retiring = new Set<string>()
 /**
  * Reports the account's saved floor to the native side, which owns the generation every
  * app-side attempt retires against. An unreadable or unsupported floor drops the account's
  * policy there, so no attempt can go on under an older floor, and throws.
  */
-async function syncPolicy(account: string): Promise<void> {
+async function syncPolicy(spelling: string): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core')
+  let account = spelling
   let minimumLevel: number
-  try { minimumLevel = readConnectionMinimum(account) }
-  catch (error) {
+  try {
+    account = canonicalAccount(spelling)
+    // A report that raced a floor change must not give the floor being retired a new generation.
+    if (retiring.has(account)) throw SUPERSEDED
+    minimumLevel = readConnectionMinimum(account)
+  } catch (error) {
     await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel: null })
     throw error
   }
@@ -151,8 +158,8 @@ let unsubscribePolicyRetirement: (() => void) | undefined
  * native generation (the app's own attempts). Any failure refuses the save, because a floor that
  * took effect beside a live older authority would not be enforced.
  */
-async function retireAuthorities(jid: string): Promise<void> {
-  const account = jid.split('/')[0]
+async function retireAuthorities(account: string): Promise<void> {
+  retiring.add(account)
   invalidateActive?.()
   await enqueue(async () => {
     await write(null)
@@ -167,7 +174,13 @@ async function retireAuthorities(jid: string): Promise<void> {
  */
 export function installIOSPolicyRetirement(): void {
   if (unsubscribePolicyRetirement || !platform().usesNativePush || platform().os !== 'ios') return
-  setMinimumRetirement(retireAuthorities)
+  setMinimumRetirement({
+    begin: retireAuthorities,
+    end: account => {
+      retiring.delete(account)
+      void enqueue(() => syncPolicy(account)).catch(() => {}).finally(() => { void refreshActive?.().catch(() => {}) })
+    },
+  })
   unsubscribePolicyRetirement = subscribeConnectionMinimum(() => {
     const active = connectionStore.getState().jid?.split('/')[0]
     invalidateActive?.()
@@ -182,6 +195,7 @@ export function resetIOSPolicyRetirementForTesting(): void {
   unsubscribePolicyRetirement = undefined
   setMinimumRetirement(undefined)
   reported.clear()
+  retiring.clear()
 }
 async function write(snapshot: Record<string, unknown> | null, purge = false): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core')
@@ -192,7 +206,7 @@ async function write(snapshot: Record<string, unknown> | null, purge = false): P
   const released = session?.released
   if (released) {
     void syncPolicy(released.account).then(() => invoke('ios_notification_preview_invalidate', {
-      accountJid: released.account, server: getSession(released.account)?.server ?? '',
+      accountJid: canonicalAccount(released.account), server: getSession(released.account)?.server ?? '',
       userAgentId: released.userAgentId, token: released.token,
     })).catch(() => {})
   }
@@ -237,12 +251,12 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     const found = session?.jid.split('/')[0] === account && session.password ? session : await getCredentials()
     const credentials = found?.jid.split('/')[0] === account ? found : null
     const material = await invoke<Record<string, unknown>>('ios_notification_preview_material', {
-      accountJid: account, server: credentials?.server || account.split('@')[1],
+      accountJid: canonicalAccount(account), server: credentials?.server || account.split('@')[1],
     })
     const { password } = await ensureExtensionCredential(account, {
       saved: async () => credentials,
       tokenStatus: (account) => invoke('plugin:push|set_notification_preview', { operation: 'fastToken', account }),
-      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, ...request }),
+      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: canonicalAccount(account), ...request }),
       storeToken: (fastToken) => invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken }),
     })
     return { ...material, password, words: i18n.getResourceBundle(i18n.resolvedLanguage || 'en', 'translation')?.notificationPreview }

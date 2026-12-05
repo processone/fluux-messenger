@@ -14,7 +14,8 @@ export function subscribeConnectionMinimum(onChange: () => void): () => void {
   }
 }
 
-function accountKey(jid: string): string {
+/** The one spelling of an account that the saved floor, native policy and retirement all key on. */
+export function canonicalAccount(jid: string): string {
   const bare = getBareJid(jid.trim()).normalize('NFC').toLowerCase()
   if (!validateBareJid(bare).valid) throw new ConnectionError('Minimum connection level requires a valid account address', 'connection-policy')
   const at = bare.lastIndexOf('@')
@@ -22,8 +23,10 @@ function accountKey(jid: string): string {
   if (domain.port || domain.username || domain.password || domain.pathname !== '/' || domain.search || domain.hash) {
     throw new ConnectionError('Minimum connection level requires a valid account domain', 'connection-policy')
   }
-  const canonical = `${bare.slice(0, at)}@${domain.hostname.replace(/\.$/, '')}`
-  return `fluux:tls-minimum:${encodeURIComponent(canonical)}`
+  return `${bare.slice(0, at)}@${domain.hostname.replace(/\.$/, '')}`
+}
+function accountKey(jid: string): string {
+  return `fluux:tls-minimum:${encodeURIComponent(canonicalAccount(jid))}`
 }
 
 export function readConnectionMinimum(jid: string): number {
@@ -46,23 +49,47 @@ export function saveConnectionMinimum(jid: string, value: number): void {
   window.dispatchEvent(new Event(minimumChanged))
 }
 
-type Retirement = (jid: string) => Promise<void>
-let retire: Retirement | undefined
+interface Retirement {
+  /** Retires what the platform holds under the old floor; a rejection refuses the change. */
+  begin: (account: string) => Promise<void>
+  /** The change has been saved or refused: what `begin` held off may report the saved floor again. */
+  end: (account: string) => void
+}
+let retirement: Retirement | undefined
 /** A platform that keeps credentials or snapshots elsewhere registers how to retire them first. */
-export function setMinimumRetirement(hook: Retirement | undefined): void { retire = hook }
+export function setMinimumRetirement(hook: Retirement | undefined): void { retirement = hook }
+
+const pendingSaves = new Map<string, Promise<void>>()
+/** Resolves once no floor change for the account is in flight, whatever its outcome. */
+export async function whenMinimumSaved(jid: string): Promise<void> {
+  let account: string
+  try { account = canonicalAccount(jid) } catch { return }
+  while (pendingSaves.has(account)) await pendingSaves.get(account)!.catch(() => {})
+}
 
 /**
  * Applies a floor chosen in the interface. Whatever the platform holds under the old floor is
  * retired first, and a retirement that cannot be confirmed refuses the change, so the new floor
- * never takes effect while an older authority can still act.
+ * never takes effect while an older authority can still act. Sign-in waits on `whenMinimumSaved`
+ * so it cannot open a socket under the old floor while this runs.
  */
-export async function commitConnectionMinimum(jid: string, value: number): Promise<void> {
-  accountKey(jid)
+export function commitConnectionMinimum(jid: string, value: number): Promise<void> {
+  let account: string
+  try { account = canonicalAccount(jid) } catch (error) { return Promise.reject(error) }
   if (!Number.isInteger(value) || value < 0 || value > 3) {
-    throw new Error('Minimum connection level is invalid or unsupported')
+    return Promise.reject(new Error('Minimum connection level is invalid or unsupported'))
   }
-  if (retire) await retire(jid)
-  saveConnectionMinimum(jid, value)
+  const previous = pendingSaves.get(account)
+  const run = (async () => {
+    await previous?.catch(() => {})
+    try {
+      await retirement?.begin(account)
+      saveConnectionMinimum(jid, value)
+    } finally { retirement?.end(account) }
+  })()
+  const tracked = run.catch(() => {}).finally(() => { if (pendingSaves.get(account) === tracked) pendingSaves.delete(account) })
+  pendingSaves.set(account, tracked)
+  return run
 }
 
 export function connectionMinimumForDisplay(jid: string): number {

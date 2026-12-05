@@ -71,6 +71,20 @@ describe('approved minimum connection routing contract', () => {
     expect(adapter.startProxy).toHaveBeenCalled()
     client.cancelReconnect()
   })
+  // A floor changed while the native answer is pending leaves the waiting attempt stale: it must
+  // not start under the floor it began with.
+  it('does not continue a waiting attempt after the saved floor changed', async () => {
+    let answer!: () => void
+    adapter.minimumLevelsKnown = () => new Promise<void>(resolve => { answer = resolve })
+    setup()
+    const pending = client.connect(options)
+    const rejected = expect(pending).rejects.toThrow('changed')
+    await vi.advanceTimersByTimeAsync(5000)
+    floor = 2
+    answer()
+    await rejected
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
   it('still refuses the saved floor when the late reply says it is unsupported', async () => {
     let answer!: () => void
     adapter.supportsMinimumConnectionLevel = false
@@ -81,6 +95,23 @@ describe('approved minimum connection routing contract', () => {
     await vi.advanceTimersByTimeAsync(5000)
     answer()
     await rejected
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
+  // A numbered attempt that was cancelled while waiting for the capability reply no longer owns the
+  // shared proxy policy: its late answer must not write the floor a replacement sign-in relies on.
+  it('does not let a cancelled attempt write the proxy policy after its late reply', async () => {
+    let answer!: () => void
+    adapter.minimumLevelsKnown = () => new Promise<void>(resolve => { answer = resolve })
+    setup()
+    const pending = client.connect(options)
+    void pending.catch(() => {})
+    await vi.advanceTimersByTimeAsync(10)
+    await client.disconnect()
+    answer()
+    await vi.advanceTimersByTimeAsync(0)
+    const proxyManager = (client as unknown as { connection: { proxyManager: { getMinimumLevel(): number } } }).connection.proxyManager
+    expect(proxyManager.getMinimumLevel()).toBe(0)
     expect(adapter.startProxy).not.toHaveBeenCalled()
   })
 

@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import en from '@/i18n/locales/en.json'
-import { readConnectionMinimum, saveConnectionMinimum } from '@/utils/connectionMinimum'
+import { readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement } from '@/utils/connectionMinimum'
 import { AccountMinimumConnectionLevel, LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
 import { LoginErrorPanel } from './LoginErrorPanel'
 import { classifyConnectionError } from '@fluux/sdk'
@@ -33,12 +33,12 @@ afterEach(() => restorePlatform?.())
 // The accepted settings design owns explicit selection and Save-and-reconnect,
 // not negotiated TLS classification or actual authentication on the socket.
 describe('minimum connection level controls', () => {
-  it('saves sign-in choices immediately and shows each account’s saved minimum', () => {
+  it('saves sign-in choices immediately and shows each account’s saved minimum', async () => {
     const { rerender } = render(view(<LoginMinimumConnectionLevel jid={session.jid} disabled={false} />))
     const select = screen.getByRole('combobox', { name: 'Minimum connection level' })
     expect(select).toHaveValue('0')
     fireEvent.change(select, { target: { value: '3' } })
-    expect(readConnectionMinimum(session.jid)).toBe(3)
+    await waitFor(() => expect(readConnectionMinimum(session.jid)).toBe(3))
     expect(select).toHaveValue('3')
     rerender(view(<LoginMinimumConnectionLevel jid="second@xmpp.fixture.test" disabled={false} />))
     expect(select).toHaveValue('0')
@@ -102,7 +102,25 @@ describe('minimum connection level controls', () => {
     expect(screen.getByText(reason)).toBeVisible()
   })
 
-  it('shows an invalid stored requirement without silently selecting No minimum', () => {
+  // Save and reconnect applies to the account that asked: a save that finishes after another
+  // account signed in must not reconnect that replacement.
+  it('does not reconnect a different account when a delayed save completes', async () => {
+    let release!: () => void
+    const retired = new Promise<void>(resolve => { release = resolve })
+    setMinimumRetirement({ begin: () => retired, end: () => {} })
+    try {
+      const { rerender } = render(view(<AccountMinimumConnectionLevel />))
+      fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save and reconnect' }))
+      session.jid = 'other@xmpp.fixture.test/native-check'
+      rerender(view(<AccountMinimumConnectionLevel />))
+      release()
+      await waitFor(() => expect(readConnectionMinimum('alex@xmpp.fixture.test/native-check')).toBe(2))
+      expect(session.reconnect).not.toHaveBeenCalled()
+    } finally { release(); setMinimumRetirement(undefined) }
+  })
+
+  it('shows an invalid stored requirement without silently selecting No minimum', async () => {
     saveConnectionMinimum(session.jid, 3)
     localStorage.setItem(localStorage.key(0)!, '4')
     render(view(<AccountMinimumConnectionLevel />))
@@ -110,7 +128,7 @@ describe('minimum connection level controls', () => {
     expect(screen.getByRole('button', { name: 'Save and reconnect' })).toBeDisabled()
     fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save and reconnect' }))
-    expect(readConnectionMinimum(session.jid)).toBe(2)
+    await waitFor(() => expect(readConnectionMinimum(session.jid)).toBe(2))
   })
 
   // The approved plan lists a level only where the native build reports it, and keeps an

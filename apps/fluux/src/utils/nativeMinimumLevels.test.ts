@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { NATIVE_LEVELS_ANSWER_MS, NATIVE_LEVELS_WAIT_MS, availableMinimumLevels, loadNativeMinimumLevels, waitForNativeLevels, whenNativeLevelsKnown } from './nativeMinimumLevels'
+import { NATIVE_LEVELS_WAIT_MS, availableMinimumLevels, loadNativeMinimumLevels, waitForNativeLevels, whenNativeLevelsKnown } from './nativeMinimumLevels'
 
 const native = vi.hoisted(() => ({ reply: null as null | ((levels: number[]) => void) }))
 vi.mock('@tauri-apps/api/core', () => ({
@@ -57,16 +57,15 @@ describe('whenNativeLevelsKnown', () => {
 })
 
 describe('whenNativeLevelsKnown without any reply', () => {
-  it('gives up after the answer window, leaving the levels unreported', async () => {
+  // The approved plan separates a missing answer from a definitive one: waiting never turns into "unsupported".
+  it('keeps waiting, and keeps the levels unreported, however long the reply takes', async () => {
     vi.useFakeTimers()
     vi.resetModules()
     const fresh = await import('./nativeMinimumLevels')
     const known = vi.fn()
     void fresh.whenNativeLevelsKnown().then(known)
-    await vi.advanceTimersByTimeAsync(NATIVE_LEVELS_ANSWER_MS - 1)
+    await vi.advanceTimersByTimeAsync(10 * 60 * 1000)
     expect(known).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(1)
-    expect(known).toHaveBeenCalledTimes(1)
     expect(fresh.availableMinimumLevels()).toEqual([])
     vi.useRealTimers()
   })

@@ -5,7 +5,7 @@ import { I18nextProvider } from 'react-i18next'
 import { XMPPProvider } from '@fluux/sdk'
 import { XMPPClient } from '@fluux/sdk/core'
 import { setPlatformForTesting } from '@/platform'
-import { readConnectionMinimum, saveConnectionMinimum } from '@/utils/connectionMinimum'
+import { readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement } from '@/utils/connectionMinimum'
 import en from '@/i18n/locales/en.json'
 import { loadNativeMinimumLevels } from '@/utils/nativeMinimumLevels'
 import { LoginScreen } from './LoginScreen'
@@ -58,6 +58,32 @@ describe('LoginScreen minimum refusal', () => {
     expect(credentials.save).not.toHaveBeenCalled()
     expect(credentials.remove).not.toHaveBeenCalled()
     expect(readConnectionMinimum('alex@xmpp.fixture.test')).toBe(3)
+  })
+
+  // The approved plan requires every sign-in to honor the floor: while a change from this screen is
+  // still retiring older credentials, submitting must wait for it instead of opening a socket under the old floor.
+  it('holds a manual sign-in until a pending floor change has been saved', async () => {
+    let release!: () => void
+    const retired = new Promise<void>(resolve => { release = resolve })
+    setMinimumRetirement({ begin: () => retired, end: () => {} })
+    try {
+      const i18n = createInstance()
+      await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+      render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
+      await screen.findByText(en.connectionMinimum.failureTitle)
+      await waitFor(() => expect(policyRead).toHaveBeenCalled())
+      await new Promise(resolve => setTimeout(resolve, 50))
+      const readsBefore = policyRead.mock.calls.length
+      fireEvent.change(await screen.findByLabelText(en.connectionMinimum.label), { target: { value: '0' } })
+      fireEvent.change(screen.getByLabelText(en.login.passwordLabel), { target: { value: 'fixture-corrected-password' } })
+      fireEvent.click(screen.getByRole('button', { name: en.login.connect }))
+      await new Promise(resolve => setTimeout(resolve, 100))
+      expect(policyRead.mock.calls.length).toBe(readsBefore)
+      expect(readConnectionMinimum('alex@xmpp.fixture.test')).toBe(3)
+      release()
+      await waitFor(() => expect(policyRead.mock.calls.length).toBeGreaterThan(readsBefore))
+      expect(readConnectionMinimum('alex@xmpp.fixture.test')).toBe(0)
+    } finally { release(); setMinimumRetirement(undefined) }
   })
 
   // The approved plan keeps recovery and the qualified levels reachable through the real sign-in

@@ -423,26 +423,28 @@ mod tests {
     fn a_floor_change_waits_for_an_admitted_write_and_refuses_later_ones() {
         let account = "admission@account.example";
         let old = set_policy(account, 1).unwrap();
-        let (started, started_rx) = std::sync::mpsc::channel();
-        let (finish, finish_rx) = std::sync::mpsc::channel::<()>();
-        let writer = std::thread::spawn(move || {
-            admit(account, old, &mut || {
-                started.send(()).unwrap();
-                finish_rx.recv().unwrap();
-            })
+        let (retiring, retiring_rx) = std::sync::mpsc::channel();
+        let mut retire = None;
+        let admitted = admit(account, old, &mut || {
+            // While a write is admitted, retirement cannot take the lock.
+            assert!(admission().try_write().is_err());
+            let announce = retiring.clone();
+            retire = Some(std::thread::spawn(move || {
+                announce.send(()).unwrap();
+                set_policy(account, 2).unwrap()
+            }));
+            retiring_rx.recv().unwrap();
+            // The change has begun; it must not land while this write is still running.
+            for _ in 0..2000 {
+                std::thread::yield_now();
+            }
+            assert_eq!(policy_of(account).unwrap(), old);
+            assert!(still_current(account, old));
         });
-        started_rx.recv().unwrap();
-        let changed = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = changed.clone();
-        let retire = std::thread::spawn(move || {
-            set_policy(account, 2).unwrap();
-            flag.store(true, std::sync::atomic::Ordering::SeqCst);
-        });
-        std::thread::sleep(std::time::Duration::from_millis(150));
-        assert!(!changed.load(std::sync::atomic::Ordering::SeqCst));
-        finish.send(()).unwrap();
-        assert!(writer.join().unwrap());
-        retire.join().unwrap();
+        assert!(admitted);
+        let new = retire.unwrap().join().unwrap();
+        assert_ne!(new, old);
         assert!(!admit(account, old, &mut || panic!("stale write")));
+        assert!(admit(account, new, &mut || {}));
     }
 }

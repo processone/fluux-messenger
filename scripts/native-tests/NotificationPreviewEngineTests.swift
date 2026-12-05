@@ -34,6 +34,15 @@ private enum Server {
             print("failed: shared token lock must cover load, network sign-in and recording"); exit(1)
         }
     }
+    static func requireNoFileLock(_ name: String) {
+        let fd = open(root.appendingPathComponent(name).path, O_RDWR)
+        guard fd >= 0 else { print("failed: \(name) is missing"); exit(1) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            print("failed: \(name) must not be held while waiting for the server"); exit(1)
+        }
+        flock(fd, LOCK_UN)
+    }
     static func load(_ account: String) -> PreviewToken {
         requireFileLock()
         mutex.lock(); defer { mutex.unlock() }
@@ -66,10 +75,14 @@ private enum Server {
     Server.requireFileLock()
     // The real engine hands the gate its credential write after a socket's TLS check.
     if Server.retireBeforeAuthentication { Server.capability = false }
-    guard gate(context, { _ in Server.credentialSent = true }, nil), Server.credentialSent else {
+    // The credential write itself runs inside the state lock, so a revocation cannot interleave with it.
+    guard gate(context, { _ in Server.requireFileLock("preview-state.lock"); Server.credentialSent = true }, nil),
+          Server.credentialSent else {
         Server.gateRefusals += 1; return 0
     }
     Server.credentialSent = false
+    // The wait for the server's reply is not part of the write and must not block the app's revocation.
+    Server.requireNoFileLock("preview-state.lock")
     let values = try! JSONSerialization.jsonObject(with: Data(bytes: input, count: count)) as! [String: Any]
     Server.mutex.lock()
     let token = values["fast_token"] as! String

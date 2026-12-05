@@ -49,15 +49,20 @@ export function waitForNativeLevels(answer: Promise<void>, waitMs = NATIVE_LEVEL
   })
 }
 
-/** How long a numbered attempt waits for the native answer before treating its absence as unsupported. */
-export const NATIVE_LEVELS_ANSWER_MS = 15000
-
-/** Settles when the native build has answered, or after `waitMs` without an answer. */
-export function whenNativeLevelsKnown(waitMs = NATIVE_LEVELS_ANSWER_MS): Promise<void> {
+/**
+ * Settles when the native build has answered, however late. A numbered attempt waits for the
+ * answer instead of guessing: no answer is not "unsupported", so a slow reply neither refuses the
+ * saved floor nor spends a one-shot sign-in, and a disconnect still ends the wait.
+ */
+export function whenNativeLevelsKnown(): Promise<void> {
   if (reported !== null) return Promise.resolve()
   return new Promise(resolve => {
-    const done = () => { clearTimeout(timer); window.removeEventListener(changed, done); resolve() }
-    const timer = setTimeout(done, waitMs)
+    const done = () => { window.removeEventListener(changed, done); resolve() }
     window.addEventListener(changed, done)
   })
+}
+
+/** True until the native build answers; the sign-in controls stay usable meanwhile. */
+export function useNativeLevelsPending(): boolean {
+  return useSyncExternalStore(subscribe, () => reported === null)
 }
