@@ -181,16 +181,14 @@ tao = "0.37"
 # user-idle for Windows (macOS uses ioreg, Linux uses direct X11 calls)
 [target.'cfg(target_os = "windows")'.dependencies]
 user-idle = "0.6"
-# Memory readings for the [Resources] log line. Already in the dependency graph through the
-# windowing stack; declared here for its direct use.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 # Direct use for native toast activation callbacks. This crate is already in
 # the dependency graph through tauri-plugin-notification; declaring it here
 # makes the Windows backend's API dependency explicit.
 tauri-winrt-notification = "0.8"
-# Installed memory for the [Environment] log line (src/diagnostics.rs). Already in
-# the graph through tauri and tao.
-windows = { version = "0.62", features = ["Win32_System_SystemInformation"] }
+# Installed memory for the [Environment] log line (src/diagnostics.rs) and the
+# process and memory readings for [Resources]. Already in the graph through tauri
+# and tao.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 # ctor for Linux to set env vars before main() - required for WebKitGTK workaround
 [target.'cfg(target_os = "linux")'.dependencies]

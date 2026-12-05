@@ -1869,6 +1869,15 @@ fn default_log_directory(identifier: &str) -> std::path::PathBuf {
     dir
 }
 
+/// The default log folder, while logs go to its `daily` folder: releases without
+/// that folder wrote there.
+fn earlier_log_directory(
+    log_dir: &std::path::Path,
+    default_dir: std::path::PathBuf,
+) -> Option<std::path::PathBuf> {
+    (log_dir == default_dir.join(LOG_DAILY_DIR)).then_some(default_dir)
+}
+
 #[tauri::command]
 fn get_default_log_directory(app: tauri::AppHandle) -> String {
     default_log_directory(&app.config().identifier)
@@ -1909,10 +1918,11 @@ async fn save_diagnostics(
         return Ok(false);
     };
     let dir = log_directory.0.clone();
+    let earlier = earlier_log_directory(&dir, default_log_directory(&app.config().identifier));
     let environment = diagnostics::logged_environment_line();
     let note = export_note.unwrap_or_default();
     tauri::async_runtime::spawn_blocking(move || {
-        diagnostics::save_export(&path, &environment, &dir, now, &note)
+        diagnostics::save_export(&path, &environment, &dir, earlier.as_deref(), now, &note)
     })
     .await
     .map_err(|error| error.to_string())?

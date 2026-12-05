@@ -726,26 +726,61 @@ fn log_date(name: &str) -> Option<&str> {
     well_formed.then_some(date)
 }
 
-/// Log files in `dir` named `fluux.YYYY-MM-DD.log` whose date lies in the
-/// `EXPORT_DAYS` days ending on `now`'s UTC date (the appender rotates in UTC),
-/// oldest first. Any listing failure is an error: a partial list would read as
-/// a quiet week.
-pub fn log_files_in_window(dir: &Path, now: OffsetDateTime) -> io::Result<Vec<(String, PathBuf)>> {
+/// The date of a name Fluux writes a day's log under: the dated one, or the
+/// `.kept.log` one used where it cannot protect the dated file.
+fn source_date(name: &str) -> Option<&str> {
+    match name.strip_suffix(".kept.log") {
+        Some(stem) => stem
+            .strip_prefix("fluux.")
+            .filter(|date| log_date(&format!("fluux.{date}.log")).is_some()),
+        None => log_date(name),
+    }
+}
+
+/// The logs dated within the `EXPORT_DAYS` days ending on `now`'s UTC date (the
+/// writer rotates in UTC), oldest first, each with the name it is headed by.
+/// `earlier` is the folder above `dir` where releases without the `daily`
+/// folder wrote, so its logs of a day come first. A link is not one of Fluux's
+/// logs: the writer refuses it, and reading it would put another file in the
+/// export. Any listing failure is an error: a partial list would read as a
+/// quiet week.
+pub fn log_files_in_window(
+    dir: &Path,
+    earlier: Option<&Path>,
+    now: OffsetDateTime,
+) -> io::Result<Vec<(String, PathBuf)>> {
     let oldest = (now.date() - Duration::days(EXPORT_DAYS - 1)).to_string();
     let newest = now.date().to_string();
+    let prefix = match (earlier, dir.file_name()) {
+        (Some(_), Some(folder)) => format!("{}/", folder.to_string_lossy()),
+        _ => String::new(),
+    };
+    let sources = earlier
+        .map(|folder| (folder, String::new()))
+        .into_iter()
+        .chain(std::iter::once((dir, prefix)));
     let mut files = Vec::new();
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Some(date) = log_date(&name) else {
-            continue;
-        };
-        if date >= oldest.as_str() && date <= newest.as_str() {
-            files.push((date.to_string(), entry.path()));
+    for (rank, (folder, prefix)) in sources.enumerate() {
+        for entry in std::fs::read_dir(folder)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let Some(date) = source_date(&name) else {
+                continue;
+            };
+            if date >= oldest.as_str()
+                && date <= newest.as_str()
+                && !entry.file_type()?.is_symlink()
+            {
+                let key = (date.to_string(), rank, name.ends_with(".kept.log"));
+                files.push((key, format!("{prefix}{name}"), entry.path()));
+            }
         }
     }
     files.sort();
-    Ok(files)
+    Ok(files
+        .into_iter()
+        .map(|(_, label, path)| (label, path))
+        .collect())
 }
 
 fn for_each_line(
@@ -768,12 +803,13 @@ pub fn write_export(
     out: &mut impl Write,
     environment_line: &str,
     dir: &Path,
+    earlier: Option<&Path>,
     now: OffsetDateTime,
     export_note: &str,
     mut scrubber: AddressScrubber,
 ) -> io::Result<()> {
     let mut files = Vec::new();
-    for (date, path) in log_files_in_window(dir, now)? {
+    for (label, path) in log_files_in_window(dir, earlier, now)? {
         // Today's file grows while it is read: both passes stop at this length,
         // so no line is written that the first pass did not learn from.
         let length = std::fs::metadata(&path)?.len();
@@ -781,7 +817,7 @@ pub fn write_export(
             scrubber.learn(line);
             Ok(())
         })?;
-        files.push((date, path, length));
+        files.push((label, path, length));
     }
 
     writeln!(out, "Fluux diagnostics")?;
@@ -801,8 +837,8 @@ pub fn write_export(
     if !export_note.is_empty() {
         writeln!(out, "{}", scrubber.scrub(export_note))?;
     }
-    for (date, path, length) in files {
-        writeln!(out, "\n===== fluux.{date}.log =====")?;
+    for (label, path, length) in files {
+        writeln!(out, "\n===== {label} =====")?;
         for_each_line(&path, length, |line| {
             out.write_all(scrubber.scrub(line).as_bytes())
         })?;
@@ -823,12 +859,14 @@ where
     Ok(choose(proposed).await?.map(|path| (path, clock())))
 }
 
-/// Writes the export of `log_dir` to `destination`. A daily log is refused as
+/// Writes the export of `log_dir`, and of the `earlier` folder if there is one,
+/// to `destination`. A log in either is refused as
 /// destination: the export would replace one of its own sources.
 pub fn save_export(
     destination: &Path,
     environment_line: &str,
     log_dir: &Path,
+    earlier: Option<&Path>,
     now: OffsetDateTime,
     export_note: &str,
 ) -> io::Result<()> {
@@ -837,7 +875,10 @@ pub fn save_export(
         .file_name()
         .map(|name| name.to_string_lossy().to_lowercase());
     let parent = destination.parent().and_then(|dir| dir.canonicalize().ok());
-    if name.as_deref().and_then(log_date).is_some() && parent == log_dir.canonicalize().ok() {
+    let among_sources = std::iter::once(log_dir)
+        .chain(earlier)
+        .any(|folder| parent.is_some() && parent == folder.canonicalize().ok());
+    if name.as_deref().and_then(source_date).is_some() && among_sources {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "the destination is one of the log files being exported",
@@ -845,7 +886,15 @@ pub fn save_export(
     }
     replace_file(destination, |out| {
         let scrubber = AddressScrubber::new(RandomState::new());
-        write_export(out, environment_line, log_dir, now, export_note, scrubber)
+        write_export(
+            out,
+            environment_line,
+            log_dir,
+            earlier,
+            now,
+            export_note,
+            scrubber,
+        )
     })
 }
 
@@ -1104,7 +1153,7 @@ ERROR fluux: TLS handshake failed with {t} (tls-error: cert)
         .await
         .unwrap()
         .unwrap();
-        save_export(&path, "[Environment]", &dir, stamped, "").unwrap();
+        save_export(&path, "[Environment]", &dir, None, stamped, "").unwrap();
         let text = std::fs::read_to_string(&destination).unwrap();
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(text.contains("Exported 2026-03-31T10:20:30Z"));
@@ -1263,7 +1312,7 @@ INFO webview: start server=tls://{addr}:00005223"#,
         );
 
         let saved = dir.join("diagnostics.txt");
-        save_export(&saved, &setup("6.18.58.2"), &dir, now(), "").unwrap();
+        save_export(&saved, &setup("6.18.58.2"), &dir, None, now(), "").unwrap();
         let saved = std::fs::read_to_string(saved).unwrap();
         let whole = |pattern: &str| Regex::new(pattern).unwrap().is_match(&saved);
         assert!(whole(r#"os="addr:[0-9a-f]{8}" webview=1"#));
@@ -1280,7 +1329,7 @@ INFO webview: start server=tls://{addr}:00005223"#,
         let dir = temp_dir("destination");
         write(&dir, "fluux.2026-03-30.log", "source line\n");
         write(&dir, "diagnostics.txt", "earlier export");
-        let save = |name: &str| save_export(&dir.join(name), "[Environment]", &dir, now(), "");
+        let save = |name: &str| save_export(&dir.join(name), "[Environment]", &dir, None, now(), "");
 
         assert!(save("fluux.2026-03-30.log").is_err());
         assert_eq!(
@@ -1348,6 +1397,7 @@ INFO webview: start server=tls://{addr}:00005223"#,
             &mut out,
             "[Environment] app=0.19.0",
             dir,
+            None,
             now(),
             "",
             scrubber,
@@ -1380,6 +1430,52 @@ INFO webview: start server=tls://{addr}:00005223"#,
         for absent in ["too old", "future", "not ours", "bad\n", "alice"] {
             assert!(!text.contains(absent), "{absent} is in the export");
         }
+    }
+
+    // Fluux keeps its logs in `daily`, writes `.kept.log` where it cannot protect
+    // the dated file, and leaves earlier releases' logs in the folder above. A
+    // bug report needs all three, and the save dialog must replace none of them.
+    #[test]
+    fn export_gathers_earlier_daily_and_kept_logs_and_overwrites_none() {
+        let outer = temp_dir("gathered");
+        let daily = outer.join("daily");
+        std::fs::create_dir(&daily).unwrap();
+        write(&outer, "fluux.2026-03-30.log", "before the update\n");
+        write(&daily, "fluux.2026-03-29.log", "yesterday\n");
+        write(&daily, "fluux.2026-03-30.log", "after the update\n");
+        write(&daily, "fluux.2026-03-30.kept.log", "unprotected\n");
+        write(&daily, "fluux.2026-03-23.kept.log", "too old\n");
+        #[cfg(unix)]
+        {
+            write(&outer, "notes.txt", "someone else's file\n");
+            std::os::unix::fs::symlink(outer.join("notes.txt"), daily.join("fluux.2026-03-28.log"))
+                .unwrap();
+        }
+        let save = |destination: PathBuf| {
+            save_export(&destination, "[Environment]", &daily, Some(&outer), now(), "")
+        };
+
+        let saved = outer.join("diagnostics.txt");
+        save(saved.clone()).unwrap();
+        let text = std::fs::read_to_string(&saved).unwrap();
+        assert!(text.ends_with(
+            "\n===== daily/fluux.2026-03-29.log =====\nyesterday\n\
+             \n===== fluux.2026-03-30.log =====\nbefore the update\n\
+             \n===== daily/fluux.2026-03-30.log =====\nafter the update\n\
+             \n===== daily/fluux.2026-03-30.kept.log =====\nunprotected\n"
+        ), "{text}");
+        assert!(!text.contains("too old") && !text.contains("someone else"));
+
+        for source in [
+            outer.join("fluux.2026-03-30.log"),
+            daily.join("fluux.2026-03-30.log"),
+            daily.join("fluux.2026-03-30.kept.log"),
+        ] {
+            let held = std::fs::read_to_string(&source).unwrap();
+            assert!(save(source.clone()).is_err(), "{}", source.display());
+            assert_eq!(std::fs::read_to_string(&source).unwrap(), held);
+        }
+        std::fs::remove_dir_all(&outer).unwrap();
     }
 
     #[test]
