@@ -870,6 +870,7 @@
     "oxNotificationPreviewNeedsPassword": "Введіть пароль, щоб розширення сповіщень могло отримувати зашифровані повідомлення.",
     "oxNotificationPreviewKeyUnavailable": "Ваш ключ OpenPGP не можна використати для попереднього перегляду. Переконайтеся, що OpenPGP розблоковано і ключ має підключ шифрування, термін дії якого не минув.",
     "oxNotificationPreviewServerUnreachable": "Не вдалося зв’язатися з сервером для налаштування попереднього перегляду. Перевірте з’єднання та спробуйте ще раз.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Сервер відхилив цей пароль.",
     "oxNotificationPreviewPasswordSubmit": "Увімкнути попередній перегляд",
         "title": "Налаштування",

@@ -867,6 +867,7 @@
     "oxNotificationPreviewNeedsPassword": "Εισαγάγετε τον κωδικό πρόσβασής σας, ώστε η επέκταση ειδοποιήσεων να μπορεί να ανακτά κρυπτογραφημένα μηνύματα.",
     "oxNotificationPreviewKeyUnavailable": "Το κλειδί OpenPGP σας δεν μπορεί να χρησιμοποιηθεί για προεπισκοπήσεις. Βεβαιωθείτε ότι το OpenPGP είναι ξεκλείδωτο και ότι το κλειδί σας έχει υποκλειδί κρυπτογράφησης που δεν έχει λήξει.",
     "oxNotificationPreviewServerUnreachable": "Δεν ήταν δυνατή η σύνδεση με τον διακομιστή σας για τη ρύθμιση των προεπισκοπήσεων. Ελέγξτε τη σύνδεσή σας και δοκιμάστε ξανά.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Ο διακομιστής απέρριψε αυτόν τον κωδικό πρόσβασης.",
     "oxNotificationPreviewPasswordSubmit": "Ενεργοποίηση προεπισκοπήσεων",
         "title": "Ρυθμίσεις",

@@ -1,4 +1,4 @@
-import { LoginMinimumConnectionLevel, useMinimumSelectorAvailable } from './MinimumConnectionLevel'
+import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
 import React, { useState, useEffect, useRef } from 'react'
@@ -49,7 +49,6 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ claimConnection }: LoginScreenProps) {
-  const minimumSelectorAvailable = useMinimumSelectorAvailable()
   useEffect(() => { void reportStartupShell() }, [])
   detectRenderLoop('LoginScreen')
   const { t, i18n } = useTranslation()
@@ -86,6 +85,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   }, [])
 
   const [jid, setJid] = useState('')
+
   // Whether the JID field has been blurred at least once — only then do we show
   // the malformed-shape hint, so the user isn't nagged mid-typing.
   const [jidTouched, setJidTouched] = useState(false)
@@ -551,7 +551,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             </label>
           </div>
 
-          {minimumSelectorAvailable && <LoginMinimumConnectionLevel jid={jid} disabled={isLoading} />}
+          <LoginMinimumConnectionLevel jid={jid} disabled={isLoading} />
 
           {/* Advanced mode switch on its own row: the server field opens directly after it, so
               reading and Tab order reach the field it reveals. The label spans the row so touch

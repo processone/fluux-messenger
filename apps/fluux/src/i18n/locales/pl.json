@@ -872,6 +872,7 @@
     "oxNotificationPreviewNeedsPassword": "Wpisz hasło, aby rozszerzenie powiadomień mogło pobierać zaszyfrowane wiadomości.",
     "oxNotificationPreviewKeyUnavailable": "Twojego klucza OpenPGP nie można użyć do podglądów. Upewnij się, że OpenPGP jest odblokowane, a klucz ma niewygasły podklucz szyfrujący.",
     "oxNotificationPreviewServerUnreachable": "Nie udało się połączyć z serwerem, aby skonfigurować podglądy. Sprawdź połączenie i spróbuj ponownie.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Serwer odrzucił to hasło.",
     "oxNotificationPreviewPasswordSubmit": "Włącz podglądy",
         "title": "Ustawienia",

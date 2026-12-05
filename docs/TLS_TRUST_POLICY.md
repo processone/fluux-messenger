@@ -9,8 +9,9 @@ Tab focuses the details body for keyboard scrolling.
 Desktop sign-in and Account settings also offer an optional Minimum connection
 level: No minimum, Level 1 or higher, Level 2 or higher, or Level 3 only. The live
 level remains separate from that chosen requirement. Neither describes message
-encryption or server-to-server connections. Browser and mobile remain reporting-only
-for minimum enforcement.
+encryption or server-to-server connections. The browser remains reporting-only for
+minimum enforcement. Mobile builds enforce the same gate but list a level only when
+the build reports it (see Mobile enforcement below).
 
 ## Classification owner
 
@@ -18,9 +19,8 @@ for minimum enforcement.
 the only owner of the explicit TLS identifier lists, warning precedence,
 classification and optional minimum predicates. Native adapters translate
 standard TLS identifiers; TypeScript displays the result without ranking them.
-The app consumes this crate now. The independently built iOS notification
-extension can adopt the same path dependency when minimum enforcement is added;
-its current authentication behavior is unchanged.
+The app and the independently built iOS notification extension both depend on this
+crate by path, so neither keeps its own level list.
 
 - Level 1: verified TLS 1.2 with an allowlisted classical group and ECDHE AEAD suite.
 - Level 2: verified TLS 1.3 with an allowlisted classical group and suite.
@@ -35,9 +35,9 @@ Plaintext and bypassed server identity verification are separate statuses. A
 bypass takes precedence while details retain positive obsolete observations.
 Existing platform certificate and handshake signature verification stays intact.
 No minimum accepts existing negotiation unchanged; numbered minimums accept only
-verified levels at or above the floor. The desktop native adapter uses these same
-predicates to filter its TLS offer and check the measured socket before forwarding
-any buffered XMPP frames.
+verified levels at or above the floor. The native adapters (desktop and mobile app,
+and the iOS extension) use these same predicates to filter their TLS offer and check
+the measured socket before forwarding any buffered XMPP frames or sending a credential.
 
 ## Socket evidence and lifecycle
 
@@ -92,6 +92,26 @@ or clear existing session credentials.
 Retry or edit the endpoint without lowering the floor; only an explicit preference
 change permits a lower level. iOS notification helpers and mobile enforcement remain
 outside this desktop change.
+
+## Mobile enforcement
+
+iOS and Android compile the same gate as desktop and keep their own verifier: Apple
+trust on iOS, bundled Mozilla roots on Android. Both use ring, which offers no hybrid
+group, so Level 3 refuses to build a connector there. A mobile build lists numbered
+levels only with the `mobile-minimum-qualified` feature, which stays off until the
+classical floors have device proof, and then lists Levels 1 and 2 only: Level 3 needs
+its own qualified hybrid build. Before the app reports its levels, the interface
+decides nothing; a saved floor that the build cannot offer fails closed and stays
+visible so it can be changed explicitly.
+
+The iOS notification extension applies the saved floor to every socket it opens to
+fetch, provision or invalidate. The app records each account's floor natively with a
+generation, publishes it in the snapshot, and the extension asks that generation (or
+the snapshot's freshness) after each socket's TLS check and before the secured stream
+header, so an attempt started under an older floor sends no credential after a change.
+Helper endpoints under a numbered floor verify the account's own XMPP identity, not a
+routing override. A policy refusal is reported apart from an unreachable server, and
+the generic notification fallback stays in place.
 
 ## Checks
 

@@ -11,7 +11,7 @@ import { setPlatformForTesting } from '@/platform'
 import { availableMinimumLevels, loadNativeMinimumLevels } from '@/utils/nativeMinimumLevels'
 
 const native = vi.hoisted(() => ({ levels: [1, 2, 3] as number[] }))
-vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => native.levels }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => { if (!native.levels) throw new Error('unavailable'); return native.levels } }))
 
 const session = vi.hoisted(() => ({ jid: 'alex@xmpp.fixture.test/native-check', isConnected: true, isConnecting: false, reconnect: vi.fn() }))
 vi.mock('@fluux/sdk', async importOriginal => ({
@@ -23,7 +23,10 @@ const i18n = createInstance()
 await i18n.init({ lng: 'en', resources: { en: { translation: en } }, interpolation: { escapeValue: false } })
 const view = (children: React.ReactNode) => <I18nextProvider i18n={i18n}>{children}</I18nextProvider>
 let restorePlatform: (() => void) | undefined
-beforeEach(() => { restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'linux' }); localStorage.clear(); session.reconnect.mockReset(); session.jid = 'alex@xmpp.fixture.test/native-check'; session.isConnected = true; session.isConnecting = false })
+beforeEach(async () => {
+  native.levels = [1, 2, 3]
+  await loadNativeMinimumLevels()
+  restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'linux' }); localStorage.clear(); session.reconnect.mockReset(); session.jid = 'alex@xmpp.fixture.test/native-check'; session.isConnected = true; session.isConnecting = false })
 
 afterEach(() => restorePlatform?.())
 
@@ -109,18 +112,40 @@ describe('minimum connection level controls', () => {
     expect(readConnectionMinimum(session.jid)).toBe(2)
   })
 
-  // The plan exposes a level only where the native build can offer and enforce it:
-  // a classical-only provider hides Level 3, an unreported mobile build shows none.
-  it('lists only the levels the native build reports', async () => {
-    native.levels = [1, 2]
-    await act(async () => loadNativeMinimumLevels())
-    render(view(<LoginMinimumConnectionLevel jid={session.jid} disabled={false} />))
-    const options = screen.getAllByRole('option').map(option => option.getAttribute('value'))
-    expect(options).toEqual(['0', '1', '2'])
-    native.levels = []
-    await act(async () => loadNativeMinimumLevels())
+  // The approved plan lists a level only where the native build reports it, and keeps an
+  // existing floor visible so it can be changed explicitly, at both real entry points.
+  it.each([
+    ['sign-in', <LoginMinimumConnectionLevel jid="alex@xmpp.fixture.test" disabled={false} />],
+    ['Account', <AccountMinimumConnectionLevel />],
+  ])('%s lists only reported levels on mobile and keeps an unsupported saved floor changeable', async (_entry, entry) => {
     restorePlatform?.()
     restorePlatform = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+    // Unqualified mobile build: nothing reported, no saved floor, so no selector.
+    native.levels = []
+    await act(async () => loadNativeMinimumLevels())
+    const { unmount } = render(view(entry))
+    expect(screen.queryByRole('combobox')).toBeNull()
+    unmount()
+    // A saved floor the build cannot offer stays visible, with No minimum as the explicit way out.
+    saveConnectionMinimum(session.jid, 3)
+    const saved = render(view(entry))
+    expect(screen.getByRole('combobox')).toHaveValue('3')
+    expect(screen.getAllByRole('option').map(option => option.getAttribute('value'))).toEqual(['0', '3'])
+    saved.unmount()
+    // A qualified classical build lists Levels 1 and 2 only.
+    localStorage.clear()
+    native.levels = [1, 2]
+    await act(async () => loadNativeMinimumLevels())
+    render(view(entry))
+    expect(screen.getAllByRole('option').map(option => option.getAttribute('value'))).toEqual(['0', '1', '2'])
+  })
+
+  // A failed or empty native answer is not an enabling answer.
+  it('does not list levels when the native answer fails', async () => {
+    native.levels = null as never
+    await act(async () => loadNativeMinimumLevels())
     expect(availableMinimumLevels()).toEqual([])
+    render(view(<LoginMinimumConnectionLevel jid={session.jid} disabled={false} />))
+    expect(screen.queryByRole('combobox')).toBeNull()
   })
 })

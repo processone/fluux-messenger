@@ -58,8 +58,8 @@ startBadgeDiagnostics()
 const disableTcpProxy = localStorage.getItem('fluux:disable-tcp-proxy') === 'true'
 const proxyAdapter =
   platform().nativeXmppProxy && !disableTcpProxy ? tauriProxyAdapter : undefined
-
-if (proxyAdapter) void loadNativeMinimumLevels()
+// The first sign-in decides a saved floor against these levels, so nothing renders before the answer.
+const nativeLevelsKnown = proxyAdapter ? loadNativeMinimumLevels() : Promise.resolve()
 
 // Register service worker only in browser (not Tauri).
 // Tauri uses a custom protocol that doesn't support service workers.
@@ -181,7 +181,7 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
       <XMPPProvider
         debug={import.meta.env.DEV}
         proxyAdapter={proxyAdapter}
-        getMinimumConnectionLevel={platform().shell === 'desktop' ? readConnectionMinimum : undefined}
+        getMinimumConnectionLevel={platform().shell !== 'web' ? readConnectionMinimum : undefined}
         streamManagementMaxSeconds={streamManagementMaxSeconds(platform())}
         shouldAutoReconnect={() => getReconnectIntent() === 'active'}
         e2eePlugins={E2EE_PLUGIN_IDS}
@@ -202,4 +202,4 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
 
 void installKeychainFastTokens()
   .catch((error) => console.error('[Fluux] Keychain: FAST tokens unavailable:', error))
-  .finally(renderApp)
+  .finally(() => void nativeLevelsKnown.then(renderApp))

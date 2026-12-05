@@ -869,6 +869,7 @@
     "oxNotificationPreviewNeedsPassword": "Saisissez votre mot de passe pour que l’extension de notification puisse récupérer les messages chiffrés.",
     "oxNotificationPreviewKeyUnavailable": "Votre clé OpenPGP ne peut pas servir aux aperçus. Vérifiez qu’OpenPGP est déverrouillé et que votre clé a une sous-clé de chiffrement non expirée.",
     "oxNotificationPreviewServerUnreachable": "Impossible de joindre votre serveur pour configurer les aperçus. Vérifiez votre connexion et réessayez.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Le serveur a refusé ce mot de passe.",
     "oxNotificationPreviewPasswordSubmit": "Activer les aperçus",
         "title": "Paramètres",

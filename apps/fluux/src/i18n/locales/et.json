@@ -868,6 +868,7 @@
     "oxNotificationPreviewNeedsPassword": "Sisesta parool, et teavituste laiendus saaks krüpteeritud sõnumeid tuua.",
     "oxNotificationPreviewKeyUnavailable": "Sinu OpenPGP võtit ei saa eelvaadete jaoks kasutada. Veendu, et OpenPGP on lukust lahti ja võtmel on aegumata krüpteerimise alamvõti.",
     "oxNotificationPreviewServerUnreachable": "Eelvaadete seadistamiseks ei õnnestunud serveriga ühendust saada. Kontrolli ühendust ja proovi uuesti.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Server lükkas selle parooli tagasi.",
     "oxNotificationPreviewPasswordSubmit": "Lülita eelvaated sisse",
         "title": "Seaded",

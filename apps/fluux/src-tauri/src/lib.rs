@@ -145,6 +145,7 @@ pub fn run() {
             openpgp::openpgp_prewarm,
             openpgp::openpgp_encrypt,
             openpgp::openpgp_decrypt,
+            ios_notification_previews::ios_notification_preview_policy,
             ios_notification_previews::ios_notification_preview_material,
             ios_notification_previews::ios_notification_preview_provision,
             ios_notification_previews::ios_notification_preview_invalidate,

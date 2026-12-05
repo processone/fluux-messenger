@@ -26,7 +26,7 @@ pub mod identity;
 mod xml;
 mod xmpp;
 pub use event::{ArchiveEvent, EventKind};
-pub use xmpp::{FastToken, Refused};
+pub use xmpp::{FastToken, PolicyRefused, PolicyRetired, Refused};
 const LIMIT: usize = 64 * 1024;
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Endpoint {
@@ -40,6 +40,8 @@ pub struct Verifier {
     #[serde(rename = "publicArmored")]
     pub public_armored: String,
 }
+/// Answers whether the account's connection policy is still the one the request was made under.
+pub type Gate = Arc<dyn Fn() -> bool + Send + Sync>;
 #[derive(Deserialize, Serialize)]
 pub struct Request {
     pub account: String,
@@ -64,6 +66,9 @@ pub struct Request {
     /// before a credential is sent; a value the policy does not know refuses the session.
     #[serde(default)]
     pub minimum: u8,
+    /// Checked after each socket's TLS check and before anything secured is sent.
+    #[serde(skip)]
+    pub gate: Option<Gate>,
     #[serde(default = "budget")]
     pub deadline_ms: u64,
     #[serde(default)]
@@ -294,7 +299,7 @@ pub fn run(r: &Request, cancelled: Arc<AtomicBool>) -> Outcome {
     }
 }
 /// Obtains the extension's FAST token with the password, for the app to store when previews are
-/// enabled. Only the account, domain, password, user agent and endpoints of `r` are used.
+/// enabled. Only the account, domain, password, user agent, endpoints, minimum and gate of `r` are used.
 pub fn provision(r: &Request) -> Result<FastToken> {
     ensure!(xml::bare_jid(&r.account), "invalid account");
     let end = Instant::now() + Duration::from_millis(r.deadline_ms.min(7000));
@@ -328,6 +333,34 @@ pub unsafe extern "C" fn fluux_nse_free(handle: *mut Arc<AtomicBool>) {
         drop(Box::from_raw(handle));
     }
 }
+/// Callback answering whether the snapshot this invocation was started from is still current.
+pub type NativeGate = extern "C" fn(*mut std::ffi::c_void) -> bool;
+struct GateContext(*mut std::ffi::c_void);
+// The caller promises the context outlives the invocation and may be read from any thread.
+unsafe impl Send for GateContext {}
+unsafe impl Sync for GateContext {}
+impl GateContext {
+    fn ask(&self, gate: NativeGate) -> bool {
+        gate(self.0)
+    }
+}
+/// # Safety
+/// As `fluux_nse_preview`; `context` stays valid and thread-safe for `gate` until the call returns.
+#[no_mangle]
+pub unsafe extern "C" fn fluux_nse_preview_gated(
+    handle: *mut Arc<AtomicBool>,
+    input: *const u8,
+    len: usize,
+    output: *mut u8,
+    capacity: usize,
+    gate: NativeGate,
+    context: *mut std::ffi::c_void,
+) -> usize {
+    let context = GateContext(context);
+    preview(handle, input, len, output, capacity, move || {
+        context.ask(gate)
+    })
+}
 /// # Safety
 /// `handle` is live. Input/output are non-overlapping readable/writable regions
 /// of their respective lengths and remain valid until the call returns.
@@ -339,13 +372,24 @@ pub unsafe extern "C" fn fluux_nse_preview(
     output: *mut u8,
     capacity: usize,
 ) -> usize {
+    preview(handle, input, len, output, capacity, || true)
+}
+unsafe fn preview(
+    handle: *mut Arc<AtomicBool>,
+    input: *const u8,
+    len: usize,
+    output: *mut u8,
+    capacity: usize,
+    gate: impl Fn() -> bool + Send + Sync + 'static,
+) -> usize {
     if handle.is_null() || input.is_null() || output.is_null() || len > 1024 * 1024 {
         return 0;
     }
-    let Ok(request) = serde_json::from_slice::<Request>(std::slice::from_raw_parts(input, len))
+    let Ok(mut request) = serde_json::from_slice::<Request>(std::slice::from_raw_parts(input, len))
     else {
         return 0;
     };
+    request.gate = Some(Arc::new(gate));
     let Ok(bytes) = serde_json::to_vec(&run(&request, (*handle).clone())) else {
         return 0;
     };

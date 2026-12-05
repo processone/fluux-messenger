@@ -8,6 +8,7 @@ const PROBLEM_TEXT: Record<PreviewProblem, string> = {
   refused: 'settings.oxNotificationPreviewPasswordRefused',
   key: 'settings.oxNotificationPreviewKeyUnavailable',
   server: 'settings.oxNotificationPreviewServerUnreachable',
+  policy: 'settings.oxNotificationPreviewPolicyRefused',
   unavailable: 'settings.oxNotificationPreviewFailed',
 }
 export function NotificationPreviewSetting() {

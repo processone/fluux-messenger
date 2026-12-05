@@ -4,6 +4,7 @@ import type { XMPPClient } from '@fluux/sdk/core'
 import { setPlatformForTesting } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { setOpenPGPTrustView } from '@/e2ee/openpgpTrustView'
+import { saveConnectionMinimum } from '@/utils/connectionMinimum'
 import { useIOSPreviewSettingsStore } from './previewSettings'
 import { startIOSNotificationPreviews, setIOSNotificationPreviews, purgeIOSNotificationPreviews } from './notificationPreviews'
 vi.mock('@fluux/sdk', async (importOriginal) => {
@@ -15,11 +16,15 @@ const lab = vi.hoisted(() => ({
   shared: null as Record<string, unknown> | null, reads: 0, password: 'synthetic', materialError: null as string | null,
   token: null as Record<string, unknown> | null, provisionError: null as string | null,
   provisioned: [] as Record<string, unknown>[], invalidated: [] as Record<string, unknown>[],
+  policy: [] as { accountJid: string; minimumLevel: number }[],
+  // Native order of events: the saved floor must be reported before material or a token attempt.
+  order: [] as string[],
 }))
 vi.mock('@/utils/sessionStorage', () => ({ getSession: () => ({ jid: 'bob@nse.invalid', password: lab.password, server: 'tls://127.0.0.1:15223' }) }))
 vi.mock('@/utils/keychain', () => ({ getCredentials: async () => null }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: Record<string, unknown>) => {
-  if (command === 'ios_notification_preview_material') { lab.reads++; if (lab.materialError) throw lab.materialError; return { secret_b64: 'synthetic-only', endpoints: [] } }
+  if (command === 'ios_notification_preview_policy') { lab.policy.push(args as never); lab.order.push('policy'); return }
+  if (command === 'ios_notification_preview_material') { lab.order.push('material'); lab.reads++; if (lab.materialError) throw lab.materialError; return { secret_b64: 'synthetic-only', endpoints: [] } }
   if (command === 'ios_notification_preview_provision') {
     lab.provisioned.push(args)
     if (lab.provisionError) throw lab.provisionError
@@ -49,7 +54,7 @@ describe('account-scoped notification provisioning triggers', () => {
       getKeyDecisions: () => ({}), subscribeTrustView: () => () => {},
     }, { onConversationSecurityChanged: (listener) => { keyListeners.add(listener); return () => { keyListeners.delete(listener) } } })
     localStorage.clear(); lab.shared = null; lab.reads = 0; lab.password = 'synthetic'; lab.materialError = null
-    lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []
+    lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.order = []
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     connectionStore.getState().setJid('bob@nse.invalid/fixture')
     useEncryptionSettingsStore.setState({ openpgpEnabled: true })
@@ -140,6 +145,23 @@ describe('account-scoped notification provisioning triggers', () => {
     await vi.waitFor(() => expect(useIOSPreviewSettingsStore.getState().failure)
       .toEqual({ problem: 'unavailable', detail: 'Notification preview keychain unavailable' }))
   })
+  // The approved plan makes the native side hold one generation per account floor: it is
+  // reported before any helper material, and again, ahead of the refresh, when the floor changes.
+  it('reports the saved floor first and again before a floor change refreshes the snapshot', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    expect(lab.order.slice(0, 2)).toEqual(['policy', 'material'])
+    expect(lab.policy[0]).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 0 })
+    saveConnectionMinimum('bob@nse.invalid', 2)
+    await vi.waitFor(() => expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 2 }))
+    const changed = lab.order.lastIndexOf('policy', lab.order.length - 1)
+    expect(lab.order.slice(changed)[0]).toBe('policy')
+  })
+  it('reports a floor the server cannot meet apart from an unreachable server', async () => {
+    lab.materialError = 'minimum-level'
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(useIOSPreviewSettingsStore.getState().failure).toEqual({ problem: 'policy' }))
+  })
   it('records a failure of the automatic provisioning and clears it once a refresh succeeds', async () => {
     lab.materialError = 'server-unreachable'
     stop = startIOSNotificationPreviews(client)
@@ -153,7 +175,7 @@ describe('account-scoped notification provisioning triggers', () => {
   it('activation issues the extension token once and the snapshot then needs no password', async () => {
     stop = startIOSNotificationPreviews(client)
     await setIOSNotificationPreviews(true)
-    expect(lab.provisioned).toEqual([{ accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', password: 'synthetic', userAgentId: 'synthetic-agent', minimumLevel: 0 }])
+    expect(lab.provisioned).toEqual([{ accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', password: 'synthetic', userAgentId: 'synthetic-agent' }])
     expect(lab.token).toMatchObject({ account: 'bob@nse.invalid', userAgentId: 'synthetic-agent', token: 'synthetic-token' })
     lab.password = ''
     keysChanged('alice@nse.invalid')
@@ -166,7 +188,7 @@ describe('account-scoped notification provisioning triggers', () => {
     await setIOSNotificationPreviews(true)
     await setIOSNotificationPreviews(false)
     await vi.waitFor(() => expect(lab.invalidated).toEqual([{
-      accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', userAgentId: 'synthetic-agent', token: 'synthetic-token', minimumLevel: 0,
+      accountJid: 'bob@nse.invalid', server: 'tls://127.0.0.1:15223', userAgentId: 'synthetic-agent', token: 'synthetic-token',
     }]))
   })
   it('logout has the server invalidate the released extension token', async () => {

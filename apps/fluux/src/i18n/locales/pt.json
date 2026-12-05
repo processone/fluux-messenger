@@ -870,6 +870,7 @@
     "oxNotificationPreviewNeedsPassword": "Introduza a sua palavra-passe para que a extensão de notificações possa obter as mensagens cifradas.",
     "oxNotificationPreviewKeyUnavailable": "A sua chave OpenPGP não pode ser usada para as pré-visualizações. Verifique se o OpenPGP está desbloqueado e se a chave tem uma subchave de cifragem não expirada.",
     "oxNotificationPreviewServerUnreachable": "Não foi possível contactar o seu servidor para configurar as pré-visualizações. Verifique a ligação e tente novamente.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "O servidor recusou esta palavra-passe.",
     "oxNotificationPreviewPasswordSubmit": "Ativar pré-visualizações",
         "title": "Definições",

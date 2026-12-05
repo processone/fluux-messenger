@@ -185,23 +185,47 @@ fn frame_end(bytes: &[u8]) -> Result<Option<usize>> {
 fn esc(s: &str) -> String {
     quick_xml::escape::escape(s).into_owned()
 }
-fn minimum(r: &Request) -> Result<Minimum> {
-    Ok(match r.minimum {
-        0 => Minimum::None,
-        1 => Minimum::Level1,
-        2 => Minimum::Level2,
-        3 => Minimum::Level3,
-        _ => bail!("minimum connection level is not supported"),
-    })
+/// The session was refused because the account's floor or policy generation was not met,
+/// as distinct from a network or credential failure.
+#[derive(Debug)]
+pub struct PolicyRefused;
+/// The caller's policy generation changed before authentication began.
+#[derive(Debug)]
+pub struct PolicyRetired;
+impl std::fmt::Display for PolicyRetired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("connection policy changed before sign-in")
+    }
 }
-fn config(r: &Request) -> Result<rustls::ClientConfig> {
+impl std::error::Error for PolicyRetired {}
+impl std::fmt::Display for PolicyRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("minimum connection level was not met")
+    }
+}
+impl std::error::Error for PolicyRefused {}
+fn minimum(r: &Request) -> Result<Minimum> {
+    Minimum::from_level(r.minimum).context("minimum connection level is not supported")
+}
+fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     #[cfg(feature = "synthetic-lab")]
     roots.add(rustls::pki_types::CertificateDer::from(
         B64.decode(&r.root_b64)?,
     ))?;
-    let floor = minimum(r)?;
+    #[cfg(not(feature = "synthetic-lab"))]
+    let _ = r;
+    // Unit tests trust their own synthetic CA so a loopback server can complete a real handshake.
+    #[cfg(test)]
+    roots
+        .add(
+            <rustls::pki_types::CertificateDer as rustls::pki_types::pem::PemObject>::from_pem_slice(
+                include_bytes!("../tests/fixtures/ca.pem"),
+            )
+            .unwrap(),
+        )
+        .unwrap();
     // rustls deprecates ring's provider because ring has no post-quantum key
     // exchange; this extension builds with ring only.
     #[allow(deprecated)]
@@ -252,7 +276,28 @@ fn enforce(
         return Ok(());
     }
     while tls.conn.is_handshaking() {
-        tls.conn.complete_io(&mut tls.sock)?;
+        if let Err(error) = tls.conn.complete_io(&mut tls.sock) {
+            // A server that cannot meet the offer is a policy outcome; network errors stay network errors.
+            let incompatible = error
+                .get_ref()
+                .and_then(|inner| inner.downcast_ref::<rustls::Error>())
+                .is_some_and(|e| {
+                    matches!(
+                        e,
+                        rustls::Error::PeerIncompatible(_)
+                            | rustls::Error::AlertReceived(
+                                rustls::AlertDescription::HandshakeFailure
+                                    | rustls::AlertDescription::ProtocolVersion
+                                    | rustls::AlertDescription::InsufficientSecurity
+                            )
+                    )
+                });
+            return Err(if incompatible {
+                PolicyRefused.into()
+            } else {
+                error.into()
+            });
+        }
     }
     let evidence = Evidence {
         encrypted: true,
@@ -265,10 +310,7 @@ fn enforce(
             .map(|g| g.name().into()),
         suite: tls.conn.negotiated_cipher_suite().map(|s| s.suite().into()),
     };
-    ensure!(
-        floor.accepts(classify(evidence).status),
-        "minimum connection level was not met"
-    );
+    ensure!(floor.accepts(classify(evidence).status), PolicyRefused);
     Ok(())
 }
 /// Fetches the archive window; a FAST token issued while signing in is left in `issued`
@@ -323,11 +365,12 @@ fn each_endpoint<T>(
             && r.user_agent_id.len() <= 64,
         "fetch config"
     );
-    minimum(r)?;
+    let floor = minimum(r)?;
     let wire = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // Endpoints offering FAST come first, so a stored token is used and renewed; a session
     // falls back to the plain sign-in only when no endpoint offers FAST (XEP-0484).
     let mut last = None;
+    let mut policy_refused = false;
     for fast_only in [true, false] {
         if !fast_only
             && (purpose != Purpose::Session
@@ -350,12 +393,16 @@ fn each_endpoint<T>(
                 cancelled.clone(),
                 wire.clone(),
                 (purpose, fast_only, &mut *issued),
+                floor,
                 then,
             ) {
                 Ok(value) => return Ok(value),
                 // Every endpoint serves the same account, so neither answer changes on another one.
                 Err(e) if e.is::<ArchiveUnavailable>() || e.is::<Refused>() => return Err(e),
+                // The gate retires the whole attempt; another endpoint must not continue it.
+                Err(e) if e.is::<PolicyRetired>() => return Err(e),
                 Err(e) => {
+                    policy_refused |= e.is::<PolicyRefused>();
                     fast_unavailable |= e.is::<FastUnavailable>();
                     last = Some(e);
                 }
@@ -364,6 +411,10 @@ fn each_endpoint<T>(
         if fast_unavailable {
             last = Some(FastUnavailable.into());
         }
+    }
+    // Another endpoint's network failure must not hide that a reachable one cannot meet the floor.
+    if policy_refused {
+        return Err(PolicyRefused.into());
     }
     Err(last.context("no endpoint")?)
 }
@@ -374,6 +425,7 @@ fn on_endpoint<T>(
     cancelled: Arc<AtomicBool>,
     wire: Arc<std::sync::atomic::AtomicUsize>,
     (purpose, fast_only, issued): (Purpose, bool, &mut Option<FastToken>),
+    floor: Minimum,
     then: fn(&mut Xmpp, &Request) -> Result<T>,
 ) -> Result<T> {
     let address: SocketAddr = endpoint.address.parse()?;
@@ -385,7 +437,7 @@ fn on_endpoint<T>(
         .min(Duration::from_secs(2));
     let socket = TcpStream::connect_timeout(&address, remaining)?;
     socket.set_nodelay(true)?;
-    let _deadline = Deadline::new(&socket, end, cancelled)?;
+    let _deadline = Deadline::new(&socket, end, cancelled.clone())?;
     let mut x = Xmpp {
         transport: Transport::Plain(socket),
         end,
@@ -420,11 +472,17 @@ fn on_endpoint<T>(
         unreachable!()
     };
     let connection = rustls::ClientConnection::new(
-        Arc::new(config(r)?),
+        Arc::new(config(r, floor)?),
         rustls::pki_types::ServerName::try_from(endpoint.tls_name.clone())?,
     )?;
     let mut tls = rustls::StreamOwned::new(connection, socket);
-    enforce(&mut tls, minimum(r)?)?;
+    enforce(&mut tls, floor)?;
+    // The account's policy can change while this socket was being set up: nothing secured
+    // or secret may follow once it has, whatever floor the socket was checked against.
+    ensure!(
+        !cancelled.load(Ordering::Relaxed) && r.gate.as_ref().is_none_or(|current| current()),
+        PolicyRetired
+    );
     x.transport = Transport::Tls(Box::new(tls));
     // ejabberd offers SASL2 only on a stream that names its sender; that is sent under TLS only (RFC 6120 §4.7.1).
     let secured = opening.replacen(
@@ -739,7 +797,7 @@ mod tests {
                 .set_write_timeout(Some(Duration::from_secs(15)))
                 .unwrap();
             let connection = rustls::ClientConnection::new(
-                Arc::new(config(&request()).unwrap()),
+                Arc::new(config(&request(), Minimum::None).unwrap()),
                 rustls::pki_types::ServerName::try_from(host)
                     .unwrap()
                     .to_owned(),
@@ -777,7 +835,7 @@ mod tests {
         for level in [1u8, 2] {
             let floor = minimum(&with_minimum(level)).unwrap();
             let mut connection = rustls::ClientConnection::new(
-                Arc::new(config(&with_minimum(level)).unwrap()),
+                Arc::new(config(&with_minimum(level), floor).unwrap()),
                 rustls::pki_types::ServerName::try_from("nse.invalid").unwrap(),
             )
             .unwrap();
@@ -820,38 +878,159 @@ mod tests {
         }
     }
 
+    fn floor(level: u8) -> Minimum {
+        Minimum::from_level(level).unwrap()
+    }
+    fn sentinel(level: u8) -> Request {
+        Request {
+            endpoints: vec![Endpoint {
+                address: "127.0.0.1:9".into(),
+                tls_name: "nse.invalid".into(),
+                direct_tls: true,
+            }],
+            ..with_minimum(level)
+        }
+    }
+
     // The approved plan keeps Level 3 unavailable where the provider has no hybrid group,
     // and an unknown stored value must refuse the session, never become No minimum.
     #[test]
     fn unsupported_floors_refuse_the_session() {
-        assert!(config(&with_minimum(3)).is_err());
-        assert!(config(&with_minimum(4)).is_err());
-        assert!(config(&with_minimum(0)).is_ok());
+        assert!(config(&with_minimum(3), floor(3)).is_err());
+        assert!(config(&with_minimum(0), floor(0)).is_ok());
+        // A valid endpoint is present, so only the floor can make this fail.
         let session = each_endpoint(
-            &with_minimum(9),
+            &sentinel(9),
             Instant::now() + Duration::from_secs(1),
             Arc::new(AtomicBool::new(false)),
             sasl::Purpose::Session,
             &mut None,
             |_, _| Ok(()),
         );
-        assert!(session.is_err());
+        let error = session.unwrap_err().to_string();
+        assert!(error.contains("not supported"), "{error}");
     }
 
-    // The pre-sign-in gate must refuse a socket whose handshake never produced evidence.
-    #[test]
-    fn an_unmeasured_socket_cannot_pass_a_floor() {
+    /// A certificate-verified loopback server; returns what it read after the handshake.
+    fn serve_fixture(
+        version: &'static rustls::SupportedProtocolVersion,
+    ) -> (SocketAddr, std::thread::JoinHandle<Vec<u8>>) {
+        use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
+        let chain =
+            vec![
+                CertificateDer::from_pem_slice(include_bytes!("../tests/fixtures/server.pem"))
+                    .unwrap(),
+            ];
+        let key =
+            PrivateKeyDer::from_pem_slice(include_bytes!("../tests/fixtures/server.key")).unwrap();
+        let server = Arc::new(
+            rustls::ServerConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_protocol_versions(&[version])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .unwrap(),
+        );
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (peer, _) = listener.accept().unwrap();
-        drop(peer);
+        let address = listener.local_addr().unwrap();
+        let thread = std::thread::spawn(move || {
+            let (socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_millis(1500)))
+                .unwrap();
+            let mut tls =
+                rustls::StreamOwned::new(rustls::ServerConnection::new(server).unwrap(), socket);
+            let mut seen = Vec::new();
+            let mut buffer = [0u8; 1024];
+            // A failed handshake or a silent client both end in an empty or short read.
+            while let Ok(n) = tls.read(&mut buffer) {
+                if n == 0 {
+                    break;
+                }
+                seen.extend_from_slice(&buffer[..n]);
+            }
+            seen
+        });
+        (address, thread)
+    }
+    fn provision_against(
+        address: SocketAddr,
+        level: u8,
+        gate: Option<Gate>,
+    ) -> (anyhow::Error, Request) {
+        let mut request = Request {
+            endpoints: vec![Endpoint {
+                address: address.to_string(),
+                tls_name: "nse.invalid".into(),
+                direct_tls: true,
+            }],
+            gate,
+            ..with_minimum(level)
+        };
+        request.password = "synthetic".into();
+        let result = provision(
+            &request,
+            Instant::now() + Duration::from_secs(3),
+            Arc::new(AtomicBool::new(false)),
+        );
+        (result.unwrap_err(), request)
+    }
+
+    // Positive control: a compliant verified socket does reach the secured stream header,
+    // so the refusals below are caused by the policy and not by the fixture.
+    #[test]
+    fn a_compliant_verified_socket_reaches_the_secured_stream_header() {
+        let (address, server) = serve_fixture(&rustls::version::TLS13);
+        provision_against(address, 2, None);
+        let seen = String::from_utf8_lossy(&server.join().unwrap()).into_owned();
+        assert!(
+            seen.contains("<stream:stream") && seen.contains("from='bob@nse.invalid'"),
+            "{seen}"
+        );
+    }
+
+    // The approved plan refuses before any secured header or credential: a server that
+    // can only speak TLS 1.2 cannot satisfy a TLS 1.3 floor.
+    #[test]
+    fn a_below_floor_server_is_a_typed_refusal_before_any_xmpp_byte() {
+        let (address, server) = serve_fixture(&rustls::version::TLS12);
+        let (error, _) = provision_against(address, 2, None);
+        assert!(error.is::<PolicyRefused>(), "{error:#}");
+        assert!(server.join().unwrap().is_empty());
+    }
+
+    // A policy change after the socket was checked retires the attempt before the
+    // secured header, even though TLS completed against a verified, compliant server.
+    #[test]
+    fn a_retired_policy_generation_sends_nothing_after_tls_completes() {
+        let (address, server) = serve_fixture(&rustls::version::TLS13);
+        let (error, _) = provision_against(address, 2, Some(Arc::new(|| false)));
+        assert!(error.is::<PolicyRetired>(), "{error:#}");
+        assert!(server.join().unwrap().is_empty());
+    }
+
+    // The measured-result predicate is independent of the offer: a completed, verified
+    // TLS 1.2 socket passes Level 1 and is refused by Level 2 from its measurements alone.
+    #[test]
+    fn a_completed_socket_is_judged_by_its_measured_version() {
+        let (address, server) = serve_fixture(&rustls::version::TLS12);
         let connection = rustls::ClientConnection::new(
-            Arc::new(config(&with_minimum(1)).unwrap()),
+            Arc::new(config(&with_minimum(1), floor(1)).unwrap()),
             rustls::pki_types::ServerName::try_from("nse.invalid").unwrap(),
         )
         .unwrap();
-        let mut tls = rustls::StreamOwned::new(connection, socket);
-        assert!(enforce(&mut tls, Minimum::Level1).is_err());
+        let mut tls = rustls::StreamOwned::new(connection, TcpStream::connect(address).unwrap());
+        enforce(&mut tls, Minimum::Level1).unwrap();
+        assert_eq!(
+            tls.conn.protocol_version(),
+            Some(rustls::ProtocolVersion::TLSv1_2)
+        );
+        let error = enforce(&mut tls, Minimum::Level2).unwrap_err();
+        assert!(error.is::<PolicyRefused>(), "{error:#}");
+        drop(tls);
+        server.join().unwrap();
     }
 
     fn entry(uid: &str, page: usize) -> String {

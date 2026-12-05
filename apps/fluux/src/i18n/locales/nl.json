@@ -866,6 +866,7 @@
     "oxNotificationPreviewNeedsPassword": "Voer je wachtwoord in zodat de meldingsextensie versleutelde berichten kan ophalen.",
     "oxNotificationPreviewKeyUnavailable": "Je OpenPGP-sleutel kan niet worden gebruikt voor voorbeelden. Controleer of OpenPGP ontgrendeld is en je sleutel een niet-verlopen versleutelingssubsleutel heeft.",
     "oxNotificationPreviewServerUnreachable": "Je server kon niet worden bereikt om voorbeelden in te stellen. Controleer je verbinding en probeer het opnieuw.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "De server heeft dit wachtwoord geweigerd.",
     "oxNotificationPreviewPasswordSubmit": "Voorbeelden inschakelen",
         "title": "Instellingen",

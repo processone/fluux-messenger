@@ -872,6 +872,7 @@
     "oxNotificationPreviewNeedsPassword": "Vnesite geslo, da bo razširitev obvestil lahko pridobivala šifrirana sporočila.",
     "oxNotificationPreviewKeyUnavailable": "Vašega ključa OpenPGP ni mogoče uporabiti za predoglede. Preverite, ali je OpenPGP odklenjen in ali ima ključ podključ za šifriranje, ki ni potekel.",
     "oxNotificationPreviewServerUnreachable": "Za nastavitev predogledov ni bilo mogoče vzpostaviti povezave s strežnikom. Preverite povezavo in poskusite znova.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Strežnik je zavrnil to geslo.",
     "oxNotificationPreviewPasswordSubmit": "Vklopi predoglede",
         "title": "Nastavitve",

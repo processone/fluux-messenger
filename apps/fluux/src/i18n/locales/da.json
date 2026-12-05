@@ -866,6 +866,7 @@
     "oxNotificationPreviewNeedsPassword": "Indtast din adgangskode, så notifikationsudvidelsen kan hente krypterede beskeder.",
     "oxNotificationPreviewKeyUnavailable": "Din OpenPGP-nøgle kan ikke bruges til forhåndsvisninger. Kontrollér, at OpenPGP er låst op, og at din nøgle har en krypteringsundernøgle, der ikke er udløbet.",
     "oxNotificationPreviewServerUnreachable": "Din server kunne ikke nås for at konfigurere forhåndsvisninger. Kontrollér din forbindelse, og prøv igen.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Serveren afviste denne adgangskode.",
     "oxNotificationPreviewPasswordSubmit": "Slå forhåndsvisninger til",
         "title": "Indstillinger",

@@ -31,7 +31,9 @@ export function MinimumLevelSelect({ value, onChange, disabled = false }: {
 
 export function LoginMinimumConnectionLevel({ jid, disabled }: { jid: string; disabled: boolean }) {
   const value = useSavedMinimum(jid)
+  const available = useMinimumSelectorAvailable(jid)
   const [error, setError] = useState('')
+  if (!available) return null
   return <div>
     <MinimumLevelSelect value={value} disabled={disabled || !validateBareJid(jid.trim()).valid}
       onChange={value => {
@@ -49,7 +51,9 @@ export function AccountMinimumConnectionLevel() {
   const [draft, setDraft] = useState<{ jid: string; value: number } | null>(null)
   const [error, setError] = useState('')
   const saved = useSavedMinimum(jid ?? '')
+  const available = useMinimumSelectorAvailable(jid ?? '')
   const value = draft?.jid === jid ? draft.value : saved
+  if (!available) return null
   return <div className="px-4 py-3 space-y-3">
     <MinimumLevelSelect value={value} disabled={!jid || isConnecting}
       onChange={value => { if (jid) setDraft({ jid, value }) }} />
@@ -68,7 +72,12 @@ export function AccountMinimumConnectionLevel() {
   </div>
 }
 
-/** Whether this build can show the selector at all. */
-export function useMinimumSelectorAvailable(): boolean {
-  return useAvailableMinimumLevels().length > 0
+/**
+ * Whether to show the selector for an account: the build lists a level, or the account
+ * already has a floor that must stay visible so it can be changed explicitly.
+ */
+export function useMinimumSelectorAvailable(jid: string): boolean {
+  const available = useAvailableMinimumLevels()
+  const saved = useSavedMinimum(jid)
+  return available.length > 0 || saved !== 0
 }

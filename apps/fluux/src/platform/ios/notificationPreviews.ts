@@ -31,7 +31,7 @@ export class PreviewProvisioningError extends Error {
 }
 /** The native command reports these codes; anything else is not actionable by the user. */
 const NATIVE_PROBLEMS: Record<string, PreviewProblem> = {
-  'key-unavailable': 'key', 'server-unreachable': 'server', 'credential-refused': 'refused',
+  'key-unavailable': 'key', 'server-unreachable': 'server', 'credential-refused': 'refused', 'minimum-level': 'policy',
 }
 function problemOf(error: unknown): PreviewProblem {
   if (error instanceof PreviewProvisioningError) return error.problem
@@ -119,6 +119,15 @@ export function createPreviewController(deps: PreviewDependencies) {
 }
 let refreshActive: (() => Promise<void>) | undefined
 let stopActive: (() => Promise<void>) | undefined
+/**
+ * Reports the account's saved floor to the native side, which owns the generation every
+ * helper attempt retires against. Throws on an unreadable or unsupported floor, so no
+ * attempt can assume No minimum.
+ */
+async function syncPolicy(account: string): Promise<void> {
+  const { invoke } = await import('@tauri-apps/api/core')
+  await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel: readConnectionMinimum(account) })
+}
 async function write(snapshot: Record<string, unknown> | null, purge = false): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core')
   if (purge) clearPreviewLedgerSession()
@@ -127,14 +136,10 @@ async function write(snapshot: Record<string, unknown> | null, purge = false): P
   // Best effort: an unreachable server keeps the token until it expires unused.
   const released = session?.released
   if (released) {
-    let minimumLevel: number
-    // An unreadable floor cannot be honoured; the token then expires unused.
-    try { minimumLevel = readConnectionMinimum(released.account) } catch { return }
-    void invoke('ios_notification_preview_invalidate', {
+    void syncPolicy(released.account).then(() => invoke('ios_notification_preview_invalidate', {
       accountJid: released.account, server: getSession(released.account)?.server ?? '',
       userAgentId: released.userAgentId, token: released.token,
-      minimumLevel,
-    }).catch(() => {})
+    })).catch(() => {})
   }
 }
 export async function purgeIOSNotificationPreviews(): Promise<void> {
@@ -172,17 +177,17 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
   }
   const controller = createPreviewController({ state, write, prepare: async (account) => {
     const { invoke } = await import('@tauri-apps/api/core')
+    await syncPolicy(account)
     const session = getSession(account)
     const found = session?.jid.split('/')[0] === account && session.password ? session : await getCredentials()
     const credentials = found?.jid.split('/')[0] === account ? found : null
     const material = await invoke<Record<string, unknown>>('ios_notification_preview_material', {
       accountJid: account, server: credentials?.server || account.split('@')[1],
-      minimumLevel: readConnectionMinimum(account),
     })
     const { password } = await ensureExtensionCredential(account, {
       saved: async () => credentials,
       tokenStatus: (account) => invoke('plugin:push|set_notification_preview', { operation: 'fastToken', account }),
-      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, minimumLevel: readConnectionMinimum(account), ...request }),
+      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, ...request }),
       storeToken: (fastToken) => invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken }),
     })
     return { ...material, password, words: i18n.getResourceBundle(i18n.resolvedLanguage || 'en', 'translation')?.notificationPreview }
@@ -198,6 +203,11 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
   refreshActive = refresh
   stopActive = () => controller.stop(true)
   const schedule = () => { void refresh().catch(() => {}) }
+  // The native generation changes first, so attempts already queued or running retire before the refresh revokes the snapshot.
+  const retirePolicy = () => {
+    const account = connectionStore.getState().jid?.split('/')[0]
+    void (account ? syncPolicy(account) : Promise.resolve()).catch(() => {}).finally(schedule)
+  }
   const updateAccount = () => {
     const account = connectionStore.getState().jid?.split('/')[0] ?? null
     if (account !== useIOSPreviewSettingsStore.getState().account) {
@@ -212,7 +222,7 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
   const unsubscribes = [connectionStore.subscribe(updateAccount),
     useEncryptionSettingsStore.subscribe(schedule), subscribeOpenPGPKeyChanges(schedule),
     // A floor change must revoke the snapshot before the next push can use the old one.
-    subscribeConnectionMinimum(schedule)]
+    subscribeConnectionMinimum(retirePolicy)]
   i18n.on('languageChanged', schedule)
   schedule()
   return () => {

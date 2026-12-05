@@ -866,6 +866,7 @@
     "oxNotificationPreviewNeedsPassword": "Въведете паролата си, за да може разширението за известия да изтегля шифровани съобщения.",
     "oxNotificationPreviewKeyUnavailable": "Вашият OpenPGP ключ не може да се използва за прегледи. Уверете се, че OpenPGP е отключен и ключът има подключ за шифроване с неизтекъл срок.",
     "oxNotificationPreviewServerUnreachable": "Сървърът ви не може да бъде достигнат за настройка на прегледите. Проверете връзката си и опитайте отново.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Сървърът отхвърли тази парола.",
     "oxNotificationPreviewPasswordSubmit": "Включване на прегледите",
         "title": "Настройки",

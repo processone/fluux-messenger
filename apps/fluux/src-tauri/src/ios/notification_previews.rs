@@ -4,12 +4,77 @@ use crate::openpgp::OpenpgpState;
 use crate::xmpp_proxy::dns::{parse_server_input, resolve_xmpp_server, ParsedServer, XmppEndpoint};
 #[cfg(any(target_os = "ios", test))]
 use crate::xmpp_proxy::dns::{to_ascii_host, ConnectionMode};
+#[cfg(any(target_os = "ios", test))]
+use crate::xmpp_proxy::minimum;
 #[cfg(target_os = "ios")]
 use serde::Serialize;
 #[cfg(target_os = "ios")]
 use std::sync::Arc;
+#[cfg(any(target_os = "ios", test))]
+use std::{
+    collections::HashMap,
+    sync::{Mutex, OnceLock},
+};
 #[cfg(target_os = "ios")]
 use tauri::State;
+
+/// One native record of each account's connection policy. Publication, provisioning and
+/// invalidation all read their floor from here and retire themselves against its
+/// generation, so a floor change cannot leave an earlier attempt able to authenticate.
+#[cfg(any(target_os = "ios", test))]
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Policy {
+    level: u8,
+    generation: u64,
+}
+#[cfg(any(target_os = "ios", test))]
+fn policies() -> &'static Mutex<(u64, HashMap<String, Policy>)> {
+    static POLICIES: OnceLock<Mutex<(u64, HashMap<String, Policy>)>> = OnceLock::new();
+    POLICIES.get_or_init(|| Mutex::new((0, HashMap::new())))
+}
+/// Records the account's saved floor; a changed floor starts a new generation.
+#[cfg(any(target_os = "ios", test))]
+fn set_policy(account: &str, level: u8) -> Result<Policy, String> {
+    minimum::parse(level)?;
+    let mut guard = policies()
+        .lock()
+        .map_err(|_| "Policy unavailable".to_string())?;
+    if let Some(existing) = guard.1.get(account).filter(|p| p.level == level) {
+        return Ok(*existing);
+    }
+    guard.0 += 1;
+    let policy = Policy {
+        level,
+        generation: guard.0,
+    };
+    guard.1.insert(account.to_owned(), policy);
+    Ok(policy)
+}
+#[cfg(any(target_os = "ios", test))]
+fn policy_of(account: &str) -> Result<Policy, String> {
+    // Without the app's report of the saved floor, no attempt may assume No minimum.
+    policies()
+        .lock()
+        .map_err(|_| "Policy unavailable".to_string())?
+        .1
+        .get(account)
+        .copied()
+        .ok_or_else(|| "Connection policy is not loaded".to_string())
+}
+#[cfg(any(target_os = "ios", test))]
+fn still_current(account: &str, policy: Policy) -> bool {
+    policy_of(account).is_ok_and(|now| now == policy)
+}
+
+/// Reports the saved floor before any notification attempt for the account starts.
+#[cfg(target_os = "ios")]
+#[tauri::command]
+pub fn ios_notification_preview_policy(
+    account_jid: String,
+    minimum_level: u8,
+) -> Result<(), String> {
+    set_policy(&account_jid, minimum_level).map(|_| ())
+}
 
 #[cfg(target_os = "ios")]
 #[derive(Serialize)]
@@ -33,12 +98,14 @@ const KEY_UNAVAILABLE: &str = "key-unavailable";
 const SERVER_UNREACHABLE: &str = "server-unreachable";
 #[cfg(target_os = "ios")]
 const CREDENTIAL_REFUSED: &str = "credential-refused";
+/// The server or its routing could not meet the account's minimum connection level.
+#[cfg(any(target_os = "ios", test))]
+const POLICY_REFUSED: &str = "minimum-level";
 #[cfg(target_os = "ios")]
 #[tauri::command]
 pub async fn ios_notification_preview_material(
     account_jid: String,
     server: String,
-    minimum_level: u8,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<Material, String> {
     use base64::Engine;
@@ -46,11 +113,16 @@ pub async fn ios_notification_preview_material(
     let secret = state
         .notification_subkeys(&account_jid)
         .map_err(|_| KEY_UNAVAILABLE.to_string())?;
-    // Fails closed before any snapshot exists for a value the shared policy does not define.
-    crate::xmpp_proxy::minimum::parse(minimum_level)?;
+    // Fails closed unless the app has reported the saved floor, so no snapshot assumes none.
+    let policy = policy_of(&account_jid)?;
+    let endpoints = resolve_endpoints(&domain, &server, policy.level).await?;
+    // A floor change during resolution makes this material stale before it exists.
+    if !still_current(&account_jid, policy) {
+        return Err(POLICY_REFUSED.to_string());
+    }
     Ok(Material {
-        minimum: minimum_level,
-        endpoints: resolve_endpoints(&domain, &server).await?,
+        minimum: policy.level,
+        endpoints,
         domain,
         secret_b64: base64::engine::general_purpose::STANDARD.encode(secret),
     })
@@ -64,14 +136,12 @@ pub async fn ios_notification_preview_provision(
     server: String,
     password: String,
     user_agent_id: String,
-    minimum_level: u8,
 ) -> Result<fluux_nse_openpgp::FastToken, String> {
     let request = engine_request(
         &account_jid,
         &server,
         (password, String::new()),
         &user_agent_id,
-        minimum_level,
     )
     .await?;
     run_engine(move || fluux_nse_openpgp::provision(&request)).await
@@ -85,14 +155,12 @@ pub async fn ios_notification_preview_invalidate(
     server: String,
     user_agent_id: String,
     token: String,
-    minimum_level: u8,
 ) -> Result<(), String> {
     let request = engine_request(
         &account_jid,
         &server,
         (String::new(), token),
         &user_agent_id,
-        minimum_level,
     )
     .await?;
     run_engine(move || fluux_nse_openpgp::invalidate(&request)).await
@@ -114,21 +182,24 @@ async fn engine_request(
     server: &str,
     (password, fast_token): (String, String),
     user_agent_id: &str,
-    minimum_level: u8,
 ) -> Result<fluux_nse_openpgp::Request, String> {
-    crate::xmpp_proxy::minimum::parse(minimum_level)?;
+    let policy = policy_of(account_jid)?;
     let domain = account_domain(account_jid)?;
-    let endpoints = resolve_endpoints(&domain, server).await?;
-    serde_json::from_value(serde_json::json!({
+    let endpoints = resolve_endpoints(&domain, server, policy.level).await?;
+    let mut request: fluux_nse_openpgp::Request = serde_json::from_value(serde_json::json!({
         "account": account_jid,
         "domain": domain,
         "password": password,
         "user_agent_id": user_agent_id,
         "fast_token": fast_token,
         "endpoints": endpoints,
-        "minimum": minimum_level,
+        "minimum": policy.level,
     }))
-    .map_err(|_| "Invalid notification preview request".to_string())
+    .map_err(|_| "Invalid notification preview request".to_string())?;
+    // Checked after each socket's TLS result and before any credential is sent.
+    let account = account_jid.to_owned();
+    request.gate = Some(Arc::new(move || still_current(&account, policy)));
+    Ok(request)
 }
 
 /// Runs a blocking engine sign-in off the async runtime; a refusal is reported apart from a
@@ -143,6 +214,10 @@ async fn run_engine<T: Send + 'static>(
         .map_err(|error| {
             if error.is::<fluux_nse_openpgp::Refused>() {
                 CREDENTIAL_REFUSED.to_string()
+            } else if error.is::<fluux_nse_openpgp::PolicyRefused>()
+                || error.is::<fluux_nse_openpgp::PolicyRetired>()
+            {
+                POLICY_REFUSED.to_string()
             } else {
                 SERVER_UNREACHABLE.to_string()
             }
@@ -150,7 +225,11 @@ async fn run_engine<T: Send + 'static>(
 }
 
 #[cfg(target_os = "ios")]
-async fn resolve_endpoints(domain: &str, server: &str) -> Result<Vec<Endpoint>, String> {
+async fn resolve_endpoints(
+    domain: &str,
+    server: &str,
+    minimum_level: u8,
+) -> Result<Vec<Endpoint>, String> {
     let resolution = async {
         let input =
             if server.is_empty() || server.starts_with("ws://") || server.starts_with("wss://") {
@@ -158,7 +237,7 @@ async fn resolve_endpoints(domain: &str, server: &str) -> Result<Vec<Endpoint>, 
             } else {
                 server
             };
-        let candidates = preview_candidates(input, domain).await?;
+        let candidates = preview_candidates(input, domain, minimum_level).await?;
         let mut endpoints = Vec::new();
         for endpoint in candidates.into_iter().take(4) {
             let host = to_ascii_host(&endpoint.host)?;
@@ -182,28 +261,46 @@ async fn resolve_endpoints(domain: &str, server: &str) -> Result<Vec<Endpoint>, 
     tokio::time::timeout(std::time::Duration::from_secs(8), resolution)
         .await
         .map_err(|_| SERVER_UNREACHABLE.to_string())?
-        .map_err(|_: String| SERVER_UNREACHABLE.to_string())
+        .map_err(|error: String| {
+            if error == POLICY_REFUSED {
+                error
+            } else {
+                SERVER_UNREACHABLE.to_string()
+            }
+        })
 }
 
+/// A numbered floor verifies the account's own XMPP identity: a routing override or SRV
+/// target cannot supply the verification name, as in the foreground connector.
 async fn preview_candidates(
     input: &str,
     account_domain: &str,
+    minimum_level: u8,
 ) -> Result<Vec<XmppEndpoint>, String> {
-    match parse_server_input(input) {
-        ParsedServer::Domain(domain) => resolve_xmpp_server(&domain).await,
-        ParsedServer::Direct(host, port, mode, domain) => Ok(vec![XmppEndpoint {
+    let floor = minimum::parse(minimum_level)?;
+    let parsed = parse_server_input(input);
+    let explicit_identity = matches!(&parsed, ParsedServer::Direct(_, _, _, Some(_)));
+    let mut endpoints = match parsed {
+        ParsedServer::Domain(domain) => resolve_xmpp_server(&domain).await?,
+        ParsedServer::Direct(host, port, mode, domain) => vec![XmppEndpoint {
             host,
             port,
             mode,
             domain: domain.or_else(|| Some(account_domain.to_owned())),
-        }]),
+        }],
+    };
+    if floor != tls_trust_policy::Minimum::None {
+        minimum::bind_service_identity(&mut endpoints, Some(account_domain), explicit_identity)
+            .map_err(|_| POLICY_REFUSED.to_string())?;
     }
+    Ok(endpoints)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    // No minimum keeps the existing routing precedence for helper endpoints.
     #[tokio::test]
     async fn direct_preview_endpoint_preserves_tls_domain_precedence() {
         for (input, expected) in [
@@ -213,12 +310,56 @@ mod tests {
             ),
             ("tls://gateway.example:5223", "account.example"),
         ] {
-            let endpoints = preview_candidates(input, "account.example").await.unwrap();
+            let endpoints = preview_candidates(input, "account.example", 0)
+                .await
+                .unwrap();
             assert_eq!(endpoints.len(), 1);
             assert_eq!(endpoints[0].host, "gateway.example");
             assert_eq!(endpoints[0].port, 5223);
             assert_eq!(endpoints[0].mode, ConnectionMode::DirectTls);
             assert_eq!(to_ascii_host(endpoints[0].tls_name()).unwrap(), expected);
         }
+    }
+
+    // The approved plan verifies the account's own XMPP identity under a numbered floor, so a
+    // routing override may move the connection but never choose the verified name.
+    #[tokio::test]
+    async fn numbered_floors_bind_helpers_to_the_account_identity() {
+        let endpoints = preview_candidates("tls://gateway.example:5223", "account.example", 1)
+            .await
+            .unwrap();
+        assert_eq!(endpoints[0].host, "gateway.example");
+        assert_eq!(
+            to_ascii_host(endpoints[0].tls_name()).unwrap(),
+            "account.example"
+        );
+        let refused = preview_candidates(
+            "tls://gateway.example:5223?domain=service.example",
+            "account.example",
+            3,
+        )
+        .await;
+        assert_eq!(refused.unwrap_err(), POLICY_REFUSED);
+        assert!(
+            preview_candidates("tls://gateway.example:5223", "account.example", 4)
+                .await
+                .is_err()
+        );
+    }
+
+    // Publication and helper attempts share one generation: a changed floor retires every
+    // earlier attempt, an unchanged report keeps it, and an unreported account has no policy.
+    #[test]
+    fn a_floor_change_retires_earlier_attempts() {
+        let account = "generation@account.example";
+        assert!(policy_of(account).is_err());
+        let first = set_policy(account, 0).unwrap();
+        assert!(still_current(account, first));
+        assert_eq!(set_policy(account, 0).unwrap(), first);
+        let raised = set_policy(account, 2).unwrap();
+        assert!(!still_current(account, first));
+        assert!(still_current(account, raised));
+        assert!(set_policy(account, 9).is_err());
+        assert!(still_current(account, raised));
     }
 }

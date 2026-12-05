@@ -3,15 +3,9 @@ use std::sync::Arc;
 use tls_trust_policy::{classify, Evidence, Identity, Minimum, HYBRID_GROUPS};
 
 pub(crate) fn parse(value: u8) -> Result<Minimum, String> {
-    match value {
-        0 => Ok(Minimum::None),
-        1 => Ok(Minimum::Level1),
-        2 => Ok(Minimum::Level2),
-        3 => Ok(Minimum::Level3),
-        _ => {
-            Err("Minimum connection level is invalid; choose a supported minimum explicitly".into())
-        }
-    }
+    Minimum::from_level(value).ok_or_else(|| {
+        "Minimum connection level is invalid; choose a supported minimum explicitly".into()
+    })
 }
 
 pub(super) fn matches_request(
@@ -102,14 +96,21 @@ pub(super) fn builder(
 
 /// Levels this build can actually offer, for the interface selector. The
 /// provider intersection is the capability test, so a provider update cannot
-/// advertise a level the connector then refuses. Mobile levels stay hidden
-/// until the build opts in after device qualification.
+/// advertise a level the connector then refuses. A mobile build lists nothing
+/// until it opts in after device qualification, and then only the classical
+/// levels: hybrid needs its own proof on that platform's actual build.
 pub(crate) fn available_levels() -> Vec<u8> {
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    if !cfg!(feature = "mobile-minimum-qualified") {
+    levels_for(
+        cfg!(any(target_os = "ios", target_os = "android")),
+        cfg!(feature = "mobile-minimum-qualified"),
+    )
+}
+
+fn levels_for(mobile: bool, qualified: bool) -> Vec<u8> {
+    if mobile && !qualified {
         return Vec::new();
     }
-    (1..=3u8)
+    (1..=if mobile { 2u8 } else { 3 })
         .filter(|level| parse(*level).and_then(builder).is_ok())
         .collect()
 }
@@ -135,7 +136,7 @@ pub(super) fn handshake_error_class(error: &std::io::Error, minimum: Minimum) ->
     }
 }
 
-pub(super) fn bind_service_identity(
+pub(crate) fn bind_service_identity(
     endpoints: &mut [super::XmppEndpoint],
     domain: Option<&str>,
     explicit_identity: bool,
@@ -393,11 +394,18 @@ mod tests {
     #[test]
     fn selector_levels_follow_provider_capability() {
         crate::tls::init_crypto_provider();
-        let expected: &[u8] = if cfg!(feature = "production-tls") {
+        let desktop: &[u8] = if cfg!(feature = "production-tls") {
             &[1, 2, 3]
         } else {
             &[1, 2]
         };
-        assert_eq!(available_levels(), expected);
+        assert_eq!(levels_for(false, false), desktop);
+        // An unqualified mobile build offers nothing; a qualified one never lists Level 3.
+        assert_eq!(levels_for(true, false), Vec::<u8>::new());
+        assert_eq!(levels_for(true, true), [1, 2]);
+        // The running build's answer follows its own platform.
+        if !cfg!(any(target_os = "ios", target_os = "android")) {
+            assert_eq!(available_levels(), desktop);
+        }
     }
 }

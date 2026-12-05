@@ -3,8 +3,21 @@ import Foundation
 @_silgen_name("fluux_nse_new") private func newHandle() -> UnsafeMutableRawPointer
 @_silgen_name("fluux_nse_cancel") private func cancelHandle(_ handle: UnsafeMutableRawPointer)
 @_silgen_name("fluux_nse_free") private func freeHandle(_ handle: UnsafeMutableRawPointer)
-@_silgen_name("fluux_nse_preview") private func preview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
-                                                     _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int) -> Int
+// The engine asks this before anything secured or secret follows each socket's TLS check, so a
+// snapshot revoked or replaced mid-attempt (for example by a changed minimum level) cannot authenticate.
+@_silgen_name("fluux_nse_preview_gated") private func preview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
+                                                     _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int,
+                                                     _ gate: @convention(c) (UnsafeMutableRawPointer?) -> Bool,
+                                                     _ context: UnsafeMutableRawPointer?) -> Int
+
+private final class PolicyGate {
+    let isCurrent: () -> Bool
+    init(_ isCurrent: @escaping () -> Bool) { self.isCurrent = isCurrent }
+}
+private let policyGate: @convention(c) (UnsafeMutableRawPointer?) -> Bool = { context in
+    guard let context else { return false }
+    return Unmanaged<PolicyGate>.fromOpaque(context).takeUnretainedValue().isCurrent()
+}
 
 private final class RustPreviewInvocation {
     let handle = newHandle()
@@ -52,11 +65,14 @@ enum NotificationPreviewEngine {
                 values["fast_token"] = credential.token
                 guard let bytes = try? JSONSerialization.data(withJSONObject: values) else { return nil }
                 var output = [UInt8](repeating: 0, count: 64 * 1024)
+                let gate = PolicyGate(isCurrent)
                 let count = bytes.withUnsafeBytes { input in
                     output.withUnsafeMutableBufferPointer { output in
-                        preview(invocation.handle, input.bindMemory(to: UInt8.self).baseAddress!, input.count, output.baseAddress!, output.count)
+                        preview(invocation.handle, input.bindMemory(to: UInt8.self).baseAddress!, input.count, output.baseAddress!, output.count,
+                                policyGate, Unmanaged.passUnretained(gate).toOpaque())
                     }
                 }
+                withExtendedLifetime(gate) {}
                 guard count > 0, count <= output.count,
                       let result = try? JSONDecoder().decode(PreviewResult.self, from: Data(output.prefix(count))),
                       result.events.count <= 100 else { return nil }

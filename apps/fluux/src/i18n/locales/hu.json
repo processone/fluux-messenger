@@ -866,6 +866,7 @@
     "oxNotificationPreviewNeedsPassword": "Adja meg a jelszavát, hogy az értesítési bővítmény lekérhesse a titkosított üzeneteket.",
     "oxNotificationPreviewKeyUnavailable": "Az OpenPGP-kulcsod nem használható előnézetekhez. Ellenőrizd, hogy az OpenPGP fel van-e oldva, és a kulcsodnak van-e le nem járt titkosító alkulcsa.",
     "oxNotificationPreviewServerUnreachable": "Nem sikerült elérni a szervert az előnézetek beállításához. Ellenőrizd a kapcsolatot, és próbáld újra.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "A szerver elutasította ezt a jelszót.",
     "oxNotificationPreviewPasswordSubmit": "Előnézetek bekapcsolása",
         "title": "Beállítások",

@@ -1,14 +1,12 @@
 import { useSyncExternalStore } from 'react'
-import { platform } from '@/platform'
 
 const changed = 'fluux:tls-levels-changed'
-// Desktop shows every level until its native provider answers; a mobile build
-// shows none until its native build says its floors are qualified.
+// null until the native build answers. Pending is not "supported": nothing is listed
+// from a guess, and the app renders only after the answer (main.tsx).
 let reported: number[] | null = null
 
 export function availableMinimumLevels(): number[] {
-  if (reported) return reported
-  return platform().shell === 'desktop' ? [1, 2, 3] : []
+  return reported ?? []
 }
 
 function subscribe(onChange: () => void): () => void {

@@ -191,12 +191,13 @@ After those shared steps, the platform paths differ:
 - In native apps, a discovered or configured WebSocket endpoint is tried first. If it fails,
   or if neither exists, the native TCP/TLS proxy performs SRV resolution.
 
-A numbered desktop minimum bypasses WebSocket discovery and fallback. Every sign-in,
+A numbered minimum (desktop, and mobile builds that report the level) bypasses WebSocket discovery and fallback. Every sign-in,
 session restore and reconnect uses a fresh native direct TLS or STARTTLS attempt;
 explicit WebSocket endpoints and unavailable native enforcement are refused instead
 of weakening the requirement. The measured TLS gate runs before authentication,
 stream resumption or buffered messages can leave the proxy. See
-[Desktop minimum enforcement](TLS_TRUST_POLICY.md#desktop-minimum-enforcement).
+[Desktop minimum enforcement](TLS_TRUST_POLICY.md#desktop-minimum-enforcement) and
+[Mobile enforcement](TLS_TRUST_POLICY.md#mobile-enforcement).
 
 Serving the discovery document through a redirect is an ordinary configuration. Readable redirect
 chains may use at most two hops; where browsers hide redirect targets, discovery delegates one follow

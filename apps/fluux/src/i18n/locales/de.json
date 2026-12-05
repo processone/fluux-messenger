@@ -868,6 +868,7 @@
     "oxNotificationPreviewNeedsPassword": "Geben Sie Ihr Passwort ein, damit die Mitteilungserweiterung verschlüsselte Nachrichten abrufen kann.",
     "oxNotificationPreviewKeyUnavailable": "Dein OpenPGP-Schlüssel kann nicht für Vorschauen verwendet werden. Prüfe, ob OpenPGP entsperrt ist und dein Schlüssel einen nicht abgelaufenen Verschlüsselungs-Unterschlüssel hat.",
     "oxNotificationPreviewServerUnreachable": "Dein Server konnte nicht erreicht werden, um Vorschauen einzurichten. Prüfe deine Verbindung und versuche es erneut.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Der Server hat dieses Passwort abgelehnt.",
     "oxNotificationPreviewPasswordSubmit": "Vorschauen aktivieren",
         "title": "Einstellungen",

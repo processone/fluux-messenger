@@ -872,6 +872,7 @@
     "oxNotificationPreviewNeedsPassword": "Zadejte heslo, aby rozšíření oznámení mohlo načítat šifrované zprávy.",
     "oxNotificationPreviewKeyUnavailable": "Váš klíč OpenPGP nelze použít pro náhledy. Ověřte, že je OpenPGP odemčené a klíč má šifrovací podklíč, jehož platnost nevypršela.",
     "oxNotificationPreviewServerUnreachable": "Server se nepodařilo kontaktovat kvůli nastavení náhledů. Zkontrolujte připojení a zkuste to znovu.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "Server toto heslo odmítl.",
     "oxNotificationPreviewPasswordSubmit": "Zapnout náhledy",
         "title": "Nastavení",

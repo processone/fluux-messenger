@@ -1,4 +1,4 @@
-import { AccountMinimumConnectionLevel, useMinimumSelectorAvailable } from '@/components/MinimumConnectionLevel'
+import { AccountMinimumConnectionLevel } from '@/components/MinimumConnectionLevel'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight, Key } from 'lucide-react'
 import { useConnection } from '@fluux/sdk'
@@ -15,7 +15,6 @@ interface AccountSectionProps {
 
 export function AccountSection({ onChangePassword }: AccountSectionProps) {
   const { t } = useTranslation()
-  const minimumSelectorAvailable = useMinimumSelectorAvailable()
   const { navigateToSettings } = useRouteSync()
   const { isConnected, authMechanism, webPushStatus, supportsPasswordChange } =
     useConnection()
@@ -31,7 +30,7 @@ export function AccountSection({ onChangePassword }: AccountSectionProps) {
       <SettingsSection title={t('profile.account')}>
         <SettingsGroup>
           <ConnectionSecurityRow />
-          {minimumSelectorAvailable && <AccountMinimumConnectionLevel />}
+          <AccountMinimumConnectionLevel />
           {authMechanism && (
             <SettingsRow
               label={t('profile.authentication')}

@@ -203,6 +203,19 @@ disabled proxy, server redirects, and Save and reconnect from Account settings.
 The numbered minimum must reject certificate bypass; No minimum preserves normal
 routing and certificate checks. Keep preference persistence separate from credentials.
 
+For mobile minimum enforcement, qualify an iPhone and an Android phone separately
+with the build's actual provider, each with a disposable server under one valid
+identity. Check Levels 1 and 2 against TLS 1.2 and TLS 1.3 classical servers and
+confirm Level 3 is not offered. Observe on the server that a below-floor attempt
+sends no password, token, stream resume request or message, and that automatic and
+manual reconnects keep the floor. Check trust separately: an untrusted or wrong-name
+certificate is refused with and without a floor. On the iPhone, change the floor
+while preview fetches, provisioning and invalidation are queued and in flight, and
+confirm none authenticates under the old floor and the generic notification remains.
+Cover startup before the native build reports its levels, a failed report, and a
+saved floor the build cannot offer (still visible, explicit change possible). Simulator
+and extension-harness results are recorded apart from real-device results.
+
 The policy crate's tests cover obsolete algorithms that current providers cannot
 negotiate; they are not live obsolete-handshake evidence. See
 [TLS trust policy](TLS_TRUST_POLICY.md) for the reporting-only boundary and

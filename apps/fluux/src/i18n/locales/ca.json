@@ -870,6 +870,7 @@
     "oxNotificationPreviewNeedsPassword": "Introdueix la contrasenya perquè l'extensió de notificacions pugui obtenir els missatges xifrats.",
     "oxNotificationPreviewKeyUnavailable": "La teva clau OpenPGP no es pot fer servir per a les previsualitzacions. Comprova que OpenPGP està desbloquejat i que la clau té una subclau de xifratge no caducada.",
     "oxNotificationPreviewServerUnreachable": "No s'ha pogut contactar amb el servidor per configurar les previsualitzacions. Comprova la connexió i torna-ho a provar.",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "El servidor ha rebutjat aquesta contrasenya.",
     "oxNotificationPreviewPasswordSubmit": "Activa les previsualitzacions",
         "title": "Configuració",

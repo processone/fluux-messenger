@@ -866,6 +866,7 @@
     "oxNotificationPreviewNeedsPassword": "输入密码，以便通知扩展能够获取加密消息。",
     "oxNotificationPreviewKeyUnavailable": "你的 OpenPGP 密钥无法用于预览。请确认 OpenPGP 已解锁，并且密钥包含未过期的加密子密钥。",
     "oxNotificationPreviewServerUnreachable": "无法连接到你的服务器以设置预览。请检查网络连接后重试。",
+    "oxNotificationPreviewPolicyRefused": "Your server could not meet your minimum connection level, so previews were not set up. Notifications stay generic.",
     "oxNotificationPreviewPasswordRefused": "服务器拒绝了此密码。",
     "oxNotificationPreviewPasswordSubmit": "开启预览",
         "title": "设置",
