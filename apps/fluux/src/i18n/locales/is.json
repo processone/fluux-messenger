@@ -2070,5 +2070,16 @@
         "saveFailed": "Ekki tókst að vista valið á þessu tæki. Slökkt er á deilingu hér, en hún gæti hafist aftur þegar forritið er opnað á ný. Athugaðu aðgang að geymslu.",
         "sharedChoice": "Stillingin samstillist milli uppfærðra forrita á þessum reikningi. Eldri forrit kunna að nota eigin staðbundna stillingu.",
         "syncFailed": "Slökkt er á deilingu á þessu tæki. Ekki tókst að staðfesta val reikningsins eða síðustu breytingu. Önnur tæki gætu enn deilt."
+    },
+    "connectionMinimum": {
+        "label": "Lágmarksöryggisstig tengingar",
+        "none": "Ekkert lágmark",
+        "atLeast": "Stig {{level}} eða hærra",
+        "only": "Aðeins stig 3",
+        "saveReconnect": "Vista og tengjast aftur",
+        "description": "Gildir fyrir þennan reikning á þessu tæki.",
+        "invalid": "Vistað lágmark er ógilt eða ekki stutt",
+        "failureTitle": "Lágmark tengingar ekki uppfyllt",
+        "failureBody": "Engin innskráningargögn voru send. Reyndu aftur eða breyttu þjóninum án þess að breyta lágmarkinu."
     }
 }

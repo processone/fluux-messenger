@@ -2074,5 +2074,16 @@
         "saveFailed": "No s’ha pogut desar aquesta elecció en aquest dispositiu. Aquí no es comparteix, però es podria reprendre en tornar a obrir l’aplicació. Comprova l’accés a l’emmagatzematge.",
         "sharedChoice": "L’ajust se sincronitza entre les aplicacions actualitzades d’aquest compte. Les més antigues poden fer servir el seu ajust local.",
         "syncFailed": "Aquí no es comparteix. No s’ha pogut confirmar l’elecció del compte o l’últim canvi. Altres dispositius podrien continuar compartint."
+    },
+    "connectionMinimum": {
+        "label": "Nivell mínim de connexió",
+        "none": "Sense mínim",
+        "atLeast": "Nivell {{level}} o superior",
+        "only": "Només nivell 3",
+        "saveReconnect": "Desa i torna a connectar",
+        "description": "S’aplica a aquest compte en aquest dispositiu.",
+        "invalid": "El mínim desat no és vàlid o no és compatible",
+        "failureTitle": "No es compleix el mínim de connexió",
+        "failureBody": "No s’han enviat dades d’inici de sessió. Torna-ho a provar o edita el servidor sense canviar el mínim."
     }
 }

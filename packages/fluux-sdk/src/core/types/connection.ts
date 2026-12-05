@@ -24,7 +24,7 @@ export type ConnectionStatus = 'disconnected' | 'connecting' | 'online' | 'recon
  * The transport method used for the XMPP connection.
  *
  * @remarks
- * - `proxy`: Native TCP/TLS connection via the always-on proxy (Tauri desktop)
+ * - `proxy`: Native TCP/TLS connection via a local WebSocket bridge (Tauri desktop)
  * - `websocket`: WebSocket connection (web browser or explicit ws:// URL)
  * - `null`: Not yet connected or unknown
  *

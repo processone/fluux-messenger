@@ -2078,5 +2078,16 @@
         "saveFailed": "Nepavyko išsaugoti pasirinkimo šiame įrenginyje. Bendrinimas čia išjungtas, bet gali būti tęsiamas vėl atidarius programėlę. Patikrinkite prieigą prie saugyklos.",
         "sharedChoice": "Nustatymas sinchronizuojamas tarp atnaujintų šios paskyros programėlių. Senesnės programėlės gali naudoti savo vietinį nustatymą.",
         "syncFailed": "Bendrinimas šiame įrenginyje išjungtas. Nepavyko patvirtinti paskyros pasirinkimo arba paskutinio pakeitimo. Kiti įrenginiai vis dar gali bendrinti."
+    },
+    "connectionMinimum": {
+        "label": "Mažiausias ryšio lygis",
+        "none": "Be minimumo",
+        "atLeast": "{{level}} lygis arba aukštesnis",
+        "only": "Tik 3 lygis",
+        "saveReconnect": "Įrašyti ir prisijungti iš naujo",
+        "description": "Taikoma šiai paskyrai šiame įrenginyje.",
+        "invalid": "Įrašytas minimumas netinkamas arba nepalaikomas",
+        "failureTitle": "Ryšio minimumas nepasiektas",
+        "failureBody": "Prisijungimo duomenys neišsiųsti. Bandykite dar kartą arba redaguokite serverį nekeisdami minimumo."
     }
 }

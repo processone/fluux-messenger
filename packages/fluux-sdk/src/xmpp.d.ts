@@ -128,6 +128,7 @@ declare module '@xmpp/client' {
      */
     prependListener<K extends keyof ClientEventMap>(event: K, handler: ClientEventMap[K]): void
     start(): Promise<void>
+    connect(service: string): Promise<unknown>
     stop(): Promise<void>
     send(element: Element): Promise<void>
     write(data: string): Promise<void>

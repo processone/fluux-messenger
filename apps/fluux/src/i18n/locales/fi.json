@@ -2070,5 +2070,16 @@
         "saveFailed": "Valintaa ei voitu tallentaa tälle laitteelle. Jakaminen on tässä pois käytöstä, mutta voi jatkua sovelluksen uudelleenavaamisen jälkeen. Tarkista tallennustilan käyttöoikeus.",
         "sharedChoice": "Asetus synkronoituu tilin päivitettyjen sovellusten välillä. Vanhemmat sovellukset voivat käyttää paikallista asetustaan.",
         "syncFailed": "Jakaminen on tällä laitteella pois käytöstä. Tilin valintaa tai viimeisintä muutosta ei voitu vahvistaa. Muut laitteet saattavat yhä jakaa."
+    },
+    "connectionMinimum": {
+        "label": "Yhteyden vähimmäistaso",
+        "none": "Ei vähimmäistasoa",
+        "atLeast": "Taso {{level}} tai korkeampi",
+        "only": "Vain taso 3",
+        "saveReconnect": "Tallenna ja yhdistä uudelleen",
+        "description": "Koskee tätä tiliä tällä laitteella.",
+        "invalid": "Tallennettu vähimmäistaso on virheellinen tai sitä ei tueta",
+        "failureTitle": "Yhteyden vähimmäistaso ei täyty",
+        "failureBody": "Kirjautumistietoja ei lähetetty. Yritä uudelleen tai muokkaa palvelinta muuttamatta vähimmäistasoa."
     }
 }

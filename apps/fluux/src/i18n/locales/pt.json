@@ -2074,5 +2074,16 @@
         "saveFailed": "Não foi possível guardar esta escolha neste dispositivo. A partilha está desativada aqui, mas pode ser retomada ao reabrir a aplicação. Verifique o acesso ao armazenamento.",
         "sharedChoice": "A definição é sincronizada entre as aplicações atualizadas desta conta. As aplicações antigas podem usar a sua definição local.",
         "syncFailed": "A partilha está desativada neste dispositivo. Não foi possível confirmar a escolha da conta ou a última alteração. Outros dispositivos podem continuar a partilhar."
+    },
+    "connectionMinimum": {
+        "label": "Nível mínimo de ligação",
+        "none": "Sem mínimo",
+        "atLeast": "Nível {{level}} ou superior",
+        "only": "Apenas nível 3",
+        "saveReconnect": "Guardar e voltar a ligar",
+        "description": "Aplica-se a esta conta neste dispositivo.",
+        "invalid": "O mínimo guardado é inválido ou não é suportado",
+        "failureTitle": "Mínimo de ligação não atingido",
+        "failureBody": "Não foram enviados dados de início de sessão. Tente novamente ou edite o servidor sem alterar o mínimo."
     }
 }

@@ -71,6 +71,8 @@ export interface ModuleDependencies {
    * Used by Connection module for native TCP/TLS connections.
    */
   proxyAdapter?: ProxyAdapter
+  /** Read the current per-account requirement before every new connection attempt; errors fail closed. */
+  getMinimumConnectionLevel?: (jid: string) => number
   /**
    * Register a MAM query collector.
    * The collector will be called for each incoming stanza while active.

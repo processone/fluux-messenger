@@ -2073,5 +2073,16 @@
         "saveFailed": "Impossible d’enregistrer ce choix sur cet appareil. Le partage y est désactivé, mais peut reprendre après la réouverture de l’application. Vérifiez l’accès au stockage.",
         "sharedChoice": "Réglage synchronisé entre les applications à jour de ce compte. Les anciennes peuvent garder leur réglage local.",
         "syncFailed": "Le partage est désactivé sur cet appareil. Le choix de votre compte ou votre dernière modification n’a pas pu être confirmé. D’autres appareils peuvent encore partager."
+    },
+    "connectionMinimum": {
+        "label": "Niveau de connexion minimal",
+        "none": "Aucun minimum",
+        "atLeast": "Niveau {{level}} ou supérieur",
+        "only": "Niveau 3 uniquement",
+        "saveReconnect": "Enregistrer et reconnecter",
+        "description": "S’applique à ce compte sur cet appareil.",
+        "invalid": "Le minimum enregistré est invalide ou non pris en charge",
+        "failureTitle": "Minimum de connexion non atteint",
+        "failureBody": "Aucune donnée de connexion n’a été envoyée. Réessayez ou modifiez le serveur sans changer votre minimum."
     }
 }

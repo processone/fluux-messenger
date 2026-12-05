@@ -2076,5 +2076,16 @@
         "saveFailed": "Alegerea nu a putut fi salvată pe acest dispozitiv. Partajarea este oprită aici, dar poate reîncepe la redeschiderea aplicației. Verifică accesul la stocare.",
         "sharedChoice": "Setarea se sincronizează între aplicațiile actualizate ale acestui cont. Aplicațiile mai vechi pot folosi setarea lor locală.",
         "syncFailed": "Partajarea este oprită pe acest dispozitiv. Alegerea contului sau ultima modificare nu a putut fi confirmată. Alte dispozitive pot partaja în continuare."
+    },
+    "connectionMinimum": {
+        "label": "Nivel minim al conexiunii",
+        "none": "Fără minim",
+        "atLeast": "Nivelul {{level}} sau superior",
+        "only": "Doar nivelul 3",
+        "saveReconnect": "Salvează și reconectează",
+        "description": "Se aplică acestui cont pe acest dispozitiv.",
+        "invalid": "Minimul salvat este invalid sau neacceptat",
+        "failureTitle": "Minimul conexiunii nu este îndeplinit",
+        "failureBody": "Nu au fost trimise date de autentificare. Reîncearcă sau editează serverul fără a schimba minimul."
     }
 }

@@ -2070,5 +2070,16 @@
         "saveFailed": "Valget kunne ikke lagres på denne enheten. Deling er av her, men kan gjenopptas når appen åpnes igjen. Kontroller tilgangen til lagringen.",
         "sharedChoice": "Innstillingen synkroniseres mellom oppdaterte apper på denne kontoen. Eldre apper kan bruke sin lokale innstilling.",
         "syncFailed": "Deling er av på denne enheten. Kontoens valg eller den siste endringen kunne ikke bekreftes. Andre enheter kan fortsatt dele."
+    },
+    "connectionMinimum": {
+        "label": "Minste tilkoblingsnivå",
+        "none": "Ingen minimumsgrense",
+        "atLeast": "Nivå {{level}} eller høyere",
+        "only": "Kun nivå 3",
+        "saveReconnect": "Lagre og koble til igjen",
+        "description": "Gjelder denne kontoen på denne enheten.",
+        "invalid": "Lagret minimum er ugyldig eller støttes ikke",
+        "failureTitle": "Tilkoblingsminimum ikke oppfylt",
+        "failureBody": "Ingen innloggingsdata ble sendt. Prøv igjen eller rediger serveren uten å endre minimumsgrensen."
     }
 }

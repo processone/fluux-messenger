@@ -1,0 +1,103 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen } from '@testing-library/react'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import en from '@/i18n/locales/en.json'
+import { readConnectionMinimum, saveConnectionMinimum } from '@/utils/connectionMinimum'
+import { AccountMinimumConnectionLevel, LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
+import { LoginErrorPanel } from './LoginErrorPanel'
+import { classifyConnectionError } from '@fluux/sdk'
+
+const session = vi.hoisted(() => ({ jid: 'alex@xmpp.fixture.test/native-check', isConnected: true, isConnecting: false, reconnect: vi.fn() }))
+vi.mock('@fluux/sdk', async importOriginal => ({
+  ...await importOriginal<typeof import('@fluux/sdk')>(),
+  useConnection: () => session,
+  useXMPPContext: () => ({ client: { connection: { reconnectForPolicyChange: session.reconnect } } }),
+}))
+const i18n = createInstance()
+await i18n.init({ lng: 'en', resources: { en: { translation: en } }, interpolation: { escapeValue: false } })
+const view = (children: React.ReactNode) => <I18nextProvider i18n={i18n}>{children}</I18nextProvider>
+beforeEach(() => { localStorage.clear(); session.reconnect.mockReset(); session.jid = 'alex@xmpp.fixture.test/native-check'; session.isConnected = true; session.isConnecting = false })
+
+// The accepted settings design owns explicit selection and Save-and-reconnect,
+// not negotiated TLS classification or actual authentication on the socket.
+describe('minimum connection level controls', () => {
+  it('saves sign-in choices immediately and shows each account’s saved minimum', () => {
+    const { rerender } = render(view(<LoginMinimumConnectionLevel jid={session.jid} disabled={false} />))
+    const select = screen.getByRole('combobox', { name: 'Minimum connection level' })
+    expect(select).toHaveValue('0')
+    fireEvent.change(select, { target: { value: '3' } })
+    expect(readConnectionMinimum(session.jid)).toBe(3)
+    expect(select).toHaveValue('3')
+    rerender(view(<LoginMinimumConnectionLevel jid="second@xmpp.fixture.test" disabled={false} />))
+    expect(select).toHaveValue('0')
+    rerender(view(<LoginMinimumConnectionLevel jid={session.jid} disabled={false} />))
+    expect(select).toHaveValue('3')
+  })
+
+  // A render-time storage read can be memoized by the production compiler; the saved requirement is an external store.
+  it.each(['sign-in', 'Account'])('keeps the mounted %s selection synchronized with the saved requirement', entry => {
+    render(view(entry === 'sign-in'
+      ? <LoginMinimumConnectionLevel jid={session.jid} disabled={false} />
+      : <AccountMinimumConnectionLevel />))
+    expect(screen.getByRole('combobox')).toHaveValue('0')
+    act(() => saveConnectionMinimum(session.jid, 3))
+    expect(screen.getByRole('combobox')).toHaveValue('3')
+  })
+
+  it('does not alter the live account floor until Save and reconnect', () => {
+    saveConnectionMinimum(session.jid, 1)
+    let applied: number | undefined
+    session.reconnect.mockImplementation(() => { applied = readConnectionMinimum(session.jid) })
+    render(view(<AccountMinimumConnectionLevel />))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '3' } })
+    expect(readConnectionMinimum(session.jid)).toBe(1)
+    expect(session.reconnect).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Save and reconnect' }))
+    expect(applied).toBe(3)
+    expect(readConnectionMinimum(session.jid)).toBe(3)
+  })
+
+  // Initial restore owns its policy snapshot until setup settles; Account must not cancel it mid-flight.
+  it('defers Account policy changes while the initial connection is in flight', () => {
+    saveConnectionMinimum(session.jid, 1)
+    session.isConnected = false
+    const { rerender } = render(view(<AccountMinimumConnectionLevel />))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '3' } })
+    session.isConnecting = true
+    rerender(view(<AccountMinimumConnectionLevel />))
+    expect(screen.getByRole('combobox')).toBeDisabled()
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(save).toBeDisabled()
+    fireEvent.click(save)
+    expect(readConnectionMinimum(session.jid)).toBe(1)
+    expect(session.reconnect).not.toHaveBeenCalled()
+    session.isConnecting = false
+    session.isConnected = true
+    rerender(view(<AccountMinimumConnectionLevel />))
+    fireEvent.click(screen.getByRole('button', { name: 'Save and reconnect' }))
+    expect(readConnectionMinimum(session.jid)).toBe(3)
+    expect(session.reconnect).toHaveBeenCalledOnce()
+  })
+
+  it('explains policy refusal separately and retains the native failure reason', () => {
+    const reason = 'Minimum connection level is unsupported by this TLS provider'
+    render(view(<LoginErrorPanel kind={classifyConnectionError(reason)} rawError={reason} />))
+    const alert = screen.getByRole('alert')
+    expect(alert).toHaveTextContent(en.connectionMinimum.failureTitle)
+    expect(alert).toHaveTextContent(en.connectionMinimum.failureBody)
+    fireEvent.click(screen.getByText('Technical details'))
+    expect(screen.getByText(reason)).toBeVisible()
+  })
+
+  it('shows an invalid stored requirement without silently selecting No minimum', () => {
+    saveConnectionMinimum(session.jid, 3)
+    localStorage.setItem(localStorage.key(0)!, '4')
+    render(view(<AccountMinimumConnectionLevel />))
+    expect(screen.getByRole('combobox')).toHaveValue('-1')
+    expect(screen.getByRole('button', { name: 'Save and reconnect' })).toBeDisabled()
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save and reconnect' }))
+    expect(readConnectionMinimum(session.jid)).toBe(2)
+  })
+})
