@@ -305,8 +305,6 @@ test('OMEMO package paths add their own suites after both builds and keep the br
   }
 })
 
-// Intent: a dependency update that touches only the root lockfile, such as a new @noble/curves or
-// openpgp version, runs the OMEMO and OpenPGP packages' own suites; it used to run none of them.
 test('a root lockfile change starts the OMEMO and OpenPGP package suites after both builds', () => {
   const calls = []
   // A darwin host admits the Mac-only checks of the native route; the recorder starts nothing.
