@@ -2074,5 +2074,16 @@
         "saveFailed": "Odabir nije moguće spremiti na ovom uređaju. Dijeljenje je ovdje isključeno, ali se može nastaviti nakon ponovnog otvaranja aplikacije. Provjerite pristup pohrani.",
         "sharedChoice": "Postavka se sinkronizira među ažuriranim aplikacijama na ovom računu. Starije aplikacije mogu koristiti svoju lokalnu postavku.",
         "syncFailed": "Dijeljenje je isključeno na ovom uređaju. Nije moguće potvrditi odabir računa ili posljednju promjenu. Drugi uređaji možda još dijele."
+    },
+    "connectionMinimum": {
+        "label": "Minimalna razina veze",
+        "none": "Bez minimuma",
+        "atLeast": "Razina {{level}} ili viša",
+        "only": "Samo razina 3",
+        "saveReconnect": "Spremi i ponovno poveži",
+        "description": "Vrijedi za ovaj račun na ovom uređaju.",
+        "invalid": "Spremljeni minimum nije valjan ili nije podržan",
+        "failureTitle": "Minimum veze nije ispunjen",
+        "failureBody": "Podaci za prijavu nisu poslani. Pokušajte ponovno ili uredite poslužitelj bez promjene minimuma."
     }
 }

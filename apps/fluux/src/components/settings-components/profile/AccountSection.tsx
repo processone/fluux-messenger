@@ -1,3 +1,4 @@
+import { AccountMinimumConnectionLevel } from '@/components/MinimumConnectionLevel'
 import { useTranslation } from 'react-i18next'
 import { ChevronRight, Key } from 'lucide-react'
 import { useConnection } from '@fluux/sdk'
@@ -29,6 +30,7 @@ export function AccountSection({ onChangePassword }: AccountSectionProps) {
       <SettingsSection title={t('profile.account')}>
         <SettingsGroup>
           <ConnectionSecurityRow />
+          {platform().shell === 'desktop' && <AccountMinimumConnectionLevel />}
           {authMechanism && (
             <SettingsRow
               label={t('profile.authentication')}

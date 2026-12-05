@@ -2080,5 +2080,16 @@
         "saveFailed": "Izbire ni bilo mogoče shraniti v tej napravi. Skupna raba je tukaj izklopljena, vendar se lahko po ponovnem odprtju aplikacije nadaljuje. Preverite dostop do shrambe.",
         "sharedChoice": "Nastavitev se sinhronizira med posodobljenimi aplikacijami tega računa. Starejše aplikacije lahko uporabljajo svojo lokalno nastavitev.",
         "syncFailed": "Skupna raba je v tej napravi izklopljena. Izbire računa ali zadnje spremembe ni bilo mogoče potrditi. Druge naprave lahko še vedno delijo."
+    },
+    "connectionMinimum": {
+        "label": "Najnižja raven povezave",
+        "none": "Brez minimuma",
+        "atLeast": "Raven {{level}} ali višja",
+        "only": "Samo raven 3",
+        "saveReconnect": "Shrani in znova poveži",
+        "description": "Velja za ta račun na tej napravi.",
+        "invalid": "Shranjeni minimum ni veljaven ali ni podprt",
+        "failureTitle": "Minimum povezave ni dosežen",
+        "failureBody": "Podatki za prijavo niso bili poslani. Poskusite znova ali uredite strežnik brez spreminjanja minimuma."
     }
 }

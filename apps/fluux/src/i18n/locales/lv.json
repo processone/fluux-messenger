@@ -2075,5 +2075,16 @@
         "saveFailed": "Neizdevās saglabāt izvēli šajā ierīcē. Kopīgošana šeit ir izslēgta, taču pēc lietotnes atkārtotas atvēršanas tā var atsākties. Pārbaudiet piekļuvi krātuvei.",
         "sharedChoice": "Iestatījums tiek sinhronizēts starp šī konta atjauninātajām lietotnēm. Vecākas lietotnes var izmantot savu lokālo iestatījumu.",
         "syncFailed": "Kopīgošana šajā ierīcē ir izslēgta. Konta izvēli vai pēdējās izmaiņas neizdevās apstiprināt. Citas ierīces joprojām var kopīgot."
+    },
+    "connectionMinimum": {
+        "label": "Minimālais savienojuma līmenis",
+        "none": "Bez minimuma",
+        "atLeast": "{{level}}. līmenis vai augstāks",
+        "only": "Tikai 3. līmenis",
+        "saveReconnect": "Saglabāt un savienot atkārtoti",
+        "description": "Attiecas uz šo kontu šajā ierīcē.",
+        "invalid": "Saglabātais minimums ir nederīgs vai netiek atbalstīts",
+        "failureTitle": "Savienojuma minimums nav sasniegts",
+        "failureBody": "Pieteikšanās dati netika nosūtīti. Mēģiniet vēlreiz vai rediģējiet serveri, nemainot minimumu."
     }
 }

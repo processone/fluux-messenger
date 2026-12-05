@@ -2070,5 +2070,16 @@
         "saveFailed": "Valget kunne ikke gemmes på denne enhed. Deling er slået fra her, men kan genoptages, når appen åbnes igen. Kontrollér adgangen til lageret.",
         "sharedChoice": "Indstillingen synkroniseres mellem opdaterede apps på denne konto. Ældre apps kan bruge deres lokale indstilling.",
         "syncFailed": "Deling er slået fra på denne enhed. Kontoens valg eller den seneste ændring kunne ikke bekræftes. Andre enheder kan stadig dele."
+    },
+    "connectionMinimum": {
+        "label": "Mindste forbindelsesniveau",
+        "none": "Intet minimum",
+        "atLeast": "Niveau {{level}} eller højere",
+        "only": "Kun niveau 3",
+        "saveReconnect": "Gem og forbind igen",
+        "description": "Gælder for denne konto på denne enhed.",
+        "invalid": "Det gemte minimum er ugyldigt eller understøttes ikke",
+        "failureTitle": "Forbindelsesminimum ikke opfyldt",
+        "failureBody": "Der blev ikke sendt loginoplysninger. Prøv igen, eller rediger serveren uden at ændre dit minimum."
     }
 }

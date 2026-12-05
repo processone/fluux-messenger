@@ -2074,5 +2074,16 @@
         "saveFailed": "Impossibile salvare questa scelta sul dispositivo. La condivisione è disattivata qui, ma potrebbe riprendere riaprendo l’app. Controlla l’accesso alla memoria.",
         "sharedChoice": "L’impostazione si sincronizza tra le app aggiornate di questo account. Le app meno recenti possono usare la propria impostazione locale.",
         "syncFailed": "La condivisione è disattivata su questo dispositivo. Non è stato possibile confermare la scelta dell’account o l’ultima modifica. Altri dispositivi potrebbero ancora condividere."
+    },
+    "connectionMinimum": {
+        "label": "Livello minimo della connessione",
+        "none": "Nessun minimo",
+        "atLeast": "Livello {{level}} o superiore",
+        "only": "Solo livello 3",
+        "saveReconnect": "Salva e riconnetti",
+        "description": "Si applica a questo account su questo dispositivo.",
+        "invalid": "Il minimo salvato non è valido o non è supportato",
+        "failureTitle": "Minimo della connessione non raggiunto",
+        "failureBody": "Nessun dato di accesso è stato inviato. Riprova o modifica il server senza cambiare il minimo."
     }
 }

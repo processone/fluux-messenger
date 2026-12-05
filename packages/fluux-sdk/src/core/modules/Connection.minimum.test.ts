@@ -1,0 +1,187 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { XMPPClient, bindStoresForTesting } from '../XMPPClient'
+import { createMockXmppClient, createMockStores } from '../test-utils'
+import type { ProxyAdapter } from '../types'
+
+const boundary = vi.hoisted(() => ({ factory: vi.fn<(options: { service: string }) => unknown>(), discovery: vi.fn() }))
+const listenerEpoch = '550e8400-e29b-41d4-a716-446655440000'
+vi.mock('@xmpp/client', async importOriginal => ({
+  ...await importOriginal<typeof import('@xmpp/client')>(), client: boundary.factory,
+}))
+vi.mock('../../utils/websocketDiscovery', () => ({ discoverWebSocket: boundary.discovery }))
+
+// The accepted desktop minimum contract owns routing and attempt isolation here;
+// negotiated algorithm classification belongs exclusively to the Rust policy tests.
+describe('approved minimum connection routing contract', () => {
+  let client: XMPPClient
+  let socket: ReturnType<typeof createMockXmppClient> & { connect: ReturnType<typeof vi.fn<(service: string) => Promise<void>>> }
+  let adapter: ProxyAdapter
+  let stores: ReturnType<typeof createMockStores>
+  let floor: number
+  const options = { jid: 'alex@xmpp.fixture.test', password: 'fixture-password', server: 'xmpp.fixture.test', fallbackWebSocketUrl: 'wss://xmpp.fixture.test/ws' }
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    floor = 3
+    socket = Object.assign(createMockXmppClient(), { connect: vi.fn<(service: string) => Promise<void>>().mockResolvedValue(undefined) })
+    boundary.factory.mockReset().mockImplementation(() => socket)
+    boundary.discovery.mockReset().mockResolvedValue('wss://xmpp.fixture.test/ws')
+    adapter = {
+      supportsMinimumConnectionLevel: true,
+      startProxy: vi.fn().mockResolvedValue({ url: `ws://127.0.0.1:12345/?fluux-listener=${listenerEpoch}` }),
+      stopProxy: vi.fn().mockResolvedValue(undefined),
+    }
+  })
+
+  function setup(proxyAdapter: ProxyAdapter | undefined = adapter) {
+    client = new XMPPClient({ debug: false, proxyAdapter, getMinimumConnectionLevel: () => floor })
+    stores = createMockStores()
+    bindStoresForTesting(client, stores)
+  }
+
+  afterEach(() => { client?.cancelReconnect(); vi.useRealTimers() })
+
+  it.each([-1, 4, NaN])('refuses invalid persisted floor %s before creating any client', async value => {
+    floor = value
+    setup()
+    await expect(client.connect(options)).rejects.toThrow('Minimum connection level')
+    expect(boundary.factory).not.toHaveBeenCalled()
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+    expect(boundary.discovery).not.toHaveBeenCalled()
+  })
+
+  it('keeps startup policy refusal recoverable when automatic retry was requested', async () => {
+    floor = 4
+    setup()
+    await expect(client.connect({ ...options, autoRetryOnTransientFailure: true })).rejects.toThrow('Minimum connection level')
+    expect(boundary.factory).not.toHaveBeenCalled()
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
+  it('preserves the native minimum refusal when disconnect settles the handshake first', async () => {
+    setup()
+    const pending = client.connect(options)
+    const rejected = expect(pending).rejects.toThrow('Minimum connection level')
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('disconnect', {
+      clean: true,
+      reason: { code: 1000, reason: 'Bridge closed: tls-error minimum-level', wasClean: true },
+    })
+    await rejected
+  })
+
+  it('refuses disabled or unsupported native enforcement before client creation', async () => {
+    setup({ startProxy: adapter.startProxy, stopProxy: adapter.stopProxy })
+    await expect(client.connect(options)).rejects.toThrow('supported native TCP')
+    expect(boundary.factory).not.toHaveBeenCalled()
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
+  it('refuses an explicit WebSocket even with a capable native adapter', async () => {
+    setup()
+    await expect(client.connect({ ...options, server: 'wss://xmpp.fixture.test/ws' })).rejects.toThrow('not WebSocket')
+    expect(boundary.factory).not.toHaveBeenCalled()
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
+  it('never discovers or creates a fallback client when strict proxy startup fails', async () => {
+    vi.mocked(adapter.startProxy).mockRejectedValue(new Error('native connector unavailable'))
+    setup()
+    await expect(client.connect(options)).rejects.toThrow('Minimum connection level')
+    expect(boundary.factory).not.toHaveBeenCalled()
+    expect(boundary.discovery).not.toHaveBeenCalled()
+  })
+
+  it('does not silently replace an explicit WebSocket target when a live floor is raised', async () => {
+    floor = 0
+    setup()
+    const pending = client.connect({ ...options, server: 'wss://xmpp.fixture.test/ws' })
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await pending
+    floor = 3
+    client.connection.reconnectForPolicyChange()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+    expect(boundary.factory).toHaveBeenCalledOnce()
+    expect(stores.console.addEvent).toHaveBeenCalledWith(expect.stringContaining('not WebSocket'), 'error')
+  })
+
+  it('does not inherit another account’s cached strict policy on No minimum WebSocket reconnect', async () => {
+    setup()
+    const first = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await first
+    await client.disconnect()
+    floor = 0
+    socket = Object.assign(createMockXmppClient(), { connect: vi.fn<(service: string) => Promise<void>>().mockResolvedValue(undefined) })
+    const second = client.connect({ ...options, jid: 'second@xmpp.fixture.test', server: 'wss://xmpp.fixture.test/ws' })
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await second
+    socket._emit('disconnect', { clean: false })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(adapter.startProxy).toHaveBeenCalledOnce()
+    expect(boundary.factory).toHaveBeenCalledTimes(3)
+    expect(boundary.factory).toHaveBeenLastCalledWith(expect.objectContaining({ service: 'wss://xmpp.fixture.test/ws' }))
+  })
+
+  it('rejects a stale listener result when the saved floor increases during setup', async () => {
+    floor = 1
+    let complete: ((result: { url: string }) => void) | undefined
+    vi.mocked(adapter.startProxy).mockReturnValue(new Promise(resolve => { complete = resolve }))
+    setup()
+    const pending = client.connect(options)
+    const refused = expect(pending).rejects.toThrow('changed during setup')
+    await vi.advanceTimersByTimeAsync(0)
+    floor = 3
+    if (!complete) throw new Error('Native startup did not reach its completion boundary')
+    complete({ url: 'ws://127.0.0.1:12345' })
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await refused
+    expect(boundary.factory).not.toHaveBeenCalled()
+    expect(boundary.discovery).not.toHaveBeenCalled()
+  })
+
+  it('does not open another strict client until uncertain retirement succeeds', async () => {
+    setup()
+    const pending = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await pending
+    vi.mocked(adapter.stopProxy).mockRejectedValue(new Error('native retirement unavailable'))
+    client.connection.reconnectForPolicyChange()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(vi.mocked(adapter.stopProxy).mock.calls.length).toBeGreaterThan(1)
+    expect(adapter.startProxy).toHaveBeenCalledOnce()
+    expect(boundary.factory).toHaveBeenCalledOnce()
+    expect(boundary.discovery).not.toHaveBeenCalled()
+  })
+
+  it('selects native routing, re-reads the saved floor on reconnect and blocks library redirects', async () => {
+    setup()
+    const pending = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.startProxy).toHaveBeenCalledExactlyOnceWith(options.server, { minimumLevel: 3 })
+    expect(boundary.discovery).not.toHaveBeenCalled()
+    expect(socket.start).toHaveBeenCalledOnce()
+    const endpoint = new URL(boundary.factory.mock.calls[0][0].service)
+    expect(endpoint.searchParams.get('fluux-minimum')).toBe('3')
+    expect(endpoint.searchParams.get('fluux-listener')).toBe(listenerEpoch)
+    await expect(socket.connect('wss://xmpp.fixture.test/ws')).rejects.toThrow('server-directed')
+    socket._emit('online')
+    await pending
+    socket._emit('disconnect', { clean: false })
+    floor = 2
+    socket = Object.assign(createMockXmppClient(), { connect: vi.fn<(service: string) => Promise<void>>().mockResolvedValue(undefined) })
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(adapter.startProxy).toHaveBeenLastCalledWith(options.server, { minimumLevel: 2 })
+    expect(adapter.stopProxy).toHaveBeenCalledOnce()
+    expect(socket.start).toHaveBeenCalledOnce()
+    expect(boundary.discovery).not.toHaveBeenCalled()
+    socket._emit('online')
+    await vi.advanceTimersByTimeAsync(0)
+  })
+})

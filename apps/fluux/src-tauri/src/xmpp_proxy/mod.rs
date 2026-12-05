@@ -1,6 +1,8 @@
 pub(crate) mod commands;
 pub(crate) mod dns;
 mod framing;
+mod minimum;
+use tls_trust_policy::Minimum;
 mod happy_eyeballs;
 pub(crate) mod trust;
 
@@ -25,7 +27,6 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, RwLock};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio_rustls::rustls::pki_types::ServerName;
-use tokio_rustls::rustls::ClientConfig;
 #[cfg(not(target_os = "ios"))]
 use tokio_rustls::rustls::RootCertStore;
 use tokio_rustls::TlsConnector;
@@ -314,14 +315,15 @@ impl rustls::client::danger::ServerCertVerifier for InsecureCertVerifier {
 /// Used by both `DirectTls` connections and `STARTTLS` upgrades to avoid
 /// duplicating the TLS setup logic.
 ///
-/// When `--dangerous-insecure-tls` is set, certificate verification is skipped entirely.
-fn create_tls_connector() -> Result<TlsConnector, String> {
+/// A numbered minimum must never use the debug identity-verification bypass.
+fn create_tls_connector(minimum: Minimum) -> Result<TlsConnector, String> {
+    let builder = minimum::builder(minimum)?;
     if is_insecure_tls() {
         warn!("TLS certificate verification DISABLED (--dangerous-insecure-tls)");
         let provider = rustls::crypto::CryptoProvider::get_default()
             .expect("TLS provider must be initialized before creating a connector")
             .clone();
-        let config = ClientConfig::builder()
+        let config = builder
             .dangerous()
             .with_custom_certificate_verifier(Arc::new(InsecureCertVerifier(provider)))
             .with_no_client_auth();
@@ -333,7 +335,7 @@ fn create_tls_connector() -> Result<TlsConnector, String> {
         // iOS does not expose a Unix CA bundle. Validate against Apple's trust
         // policy, including the reference name already selected by the proxy.
         use rustls_platform_verifier::BuilderVerifierExt;
-        ClientConfig::builder()
+        builder
             .with_platform_verifier()
             .map_err(|e| format!("Failed to initialize iOS TLS verifier: {e}"))?
             .with_no_client_auth()
@@ -343,7 +345,7 @@ fn create_tls_connector() -> Result<TlsConnector, String> {
         // No Unix CA bundle or Java verifier initialization is required. Private
         // roots installed on the device are not included in this trust policy.
         let root_store = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        ClientConfig::builder()
+        builder
             .with_root_certificates(root_store)
             .with_no_client_auth()
     };
@@ -364,38 +366,49 @@ fn create_tls_connector() -> Result<TlsConnector, String> {
                 .map_err(|e| format!("Failed to add cert: {}", e))?;
         }
 
-        ClientConfig::builder()
+        builder
             .with_root_certificates(root_store)
             .with_no_client_auth()
     };
 
+    let mut config = config;
+    if minimum != Minimum::None {
+        config.enable_early_data = false;
+        config.resumption = rustls::client::Resumption::disabled();
+    }
     Ok(TlsConnector::from(Arc::new(config)))
 }
 
-/// Upgrade a TCP stream to TLS using the given host for SNI.
+/// Numbered minimums require a verified name and measured protection before releasing buffered XMPP frames.
 async fn upgrade_to_tls(
     tcp_stream: TcpStream,
     host: &str,
+    minimum: Minimum,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
-    let connector = create_tls_connector()?;
+    let connector = create_tls_connector(minimum)?;
     // Internationalized domains must be punycoded here: rustls accepts ASCII
     // names only, and certificates for IDNs carry the A-label in their SAN.
     // The XMPP domainpart stays a U-label on the wire (see `perform_starttls`).
     let server_name = ServerName::try_from(to_ascii_host(host)?)
         .map_err(|e| format!("Invalid server name: {}", e))?;
 
-    connector
+    let stream = connector
         .connect(server_name, tcp_stream)
         .await
         .map_err(|e| {
-            let error_detail = format!("{}", e);
-            let class = classify_tls_error(&error_detail);
+            let class = minimum::handshake_error_class(&e, minimum);
             error!(host, error = %e, error_class = class, "TLS handshake failed");
             // Embed a stable `tls-error: <class>` marker so the connection
             // handler can recover the class for the WebSocket close reason.
             // The marker survives the `connect_first_endpoint` aggregation.
-            format!("TLS handshake failed with {} (tls-error: {}): {}", host, class, e)
-        })
+            format!(
+                "TLS handshake failed with {} (tls-error: {}): {}",
+                host, class, e
+            )
+        })?;
+    // No XMPP frame, including a buffered resume request, can cross this gate.
+    minimum::enforce(stream.get_ref().1, minimum)?;
+    Ok(stream)
 }
 
 /// RAII guard that decrements the connection counter when dropped.
@@ -419,7 +432,8 @@ impl Drop for ConnectionGuard {
 
 /// Result of starting the XMPP proxy, returned to the frontend.
 ///
-/// The proxy is always-on: started once and reused across reconnects.
+/// No minimum may reuse this listener across reconnects. A numbered minimum
+/// retires it and binds a fresh policy-specific listener for every attempt.
 /// DNS/SRV resolution happens per WebSocket connection, not at proxy start.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProxyStartResult {
@@ -429,12 +443,14 @@ pub struct ProxyStartResult {
 
 /// XMPP WebSocket-to-TCP proxy state.
 ///
-/// The proxy is always-on: it binds a local WebSocket listener once and keeps it
-/// running. Each incoming WebSocket connection independently resolves DNS/SRV and
-/// creates its own TCP/TLS connection to the XMPP server.
+/// No minimum may retain the listener across reconnects; numbered attempts
+/// require a fresh listener so an older policy cannot carry into a new attempt.
+/// Each incoming WebSocket connection independently resolves DNS/SRV and creates
+/// its own TCP/TLS connection to the XMPP server.
 pub struct XmppProxy {
     /// Server input string this proxy was started for (for idempotent reuse)
     server_input: String,
+    minimum: Minimum,
     /// Full local WebSocket URL (e.g., "ws://127.0.0.1:12345")
     ws_url: String,
     /// Local WebSocket server address
@@ -453,6 +469,7 @@ impl XmppProxy {
     pub fn new() -> Self {
         Self {
             server_input: String::new(),
+            minimum: Minimum::None,
             ws_url: String::new(),
             local_addr: None,
             task: None,
@@ -511,7 +528,17 @@ impl XmppProxy {
             .map_err(|e| format!("Failed to get local address: {}", e))?;
 
         self.local_addr = Some(local_addr);
-        let ws_url = format!("ws://{}:{}", loopback_host, local_addr.port());
+        // Numbered starts bind their URLs to a listener epoch, not just a reusable port.
+        let listener_id =
+            (self.minimum != Minimum::None).then(|| uuid::Uuid::new_v4().to_string());
+        let ws_url = match listener_id.as_deref() {
+            Some(id) => format!(
+                "ws://{}:{}/?fluux-listener={id}",
+                loopback_host,
+                local_addr.port()
+            ),
+            None => format!("ws://{}:{}", loopback_host, local_addr.port()),
+        };
         self.ws_url = ws_url.clone();
         self.server_input = server.clone();
 
@@ -526,6 +553,7 @@ impl XmppProxy {
         // Spawn background task to handle connections.
         // Each connection independently resolves DNS/SRV using the server string.
         let server_for_task = Arc::new(server);
+        let minimum = self.minimum;
         let mut shutdown_rx = shutdown_tx.subscribe();
         let task = tokio::spawn(async move {
             // The listener owns every document connection, including setup.
@@ -539,9 +567,12 @@ impl XmppProxy {
                         let shutdown = shutdown_tx.subscribe();
                         let conn_counter = active_connections.clone();
                         let handle = app_handle.clone();
+                        let listener_id = listener_id.clone();
 
                         connections.spawn(async move {
-                            if let Err(e) = handle_connection(stream, &server_str, shutdown, conn_counter, handle).await {
+                            if let Err(e) = handle_connection(
+                                stream, &server_str, shutdown, conn_counter, handle, minimum, listener_id,
+                            ).await {
                                 error!(error = %e, "Connection error");
                             }
                         });
@@ -560,6 +591,13 @@ impl XmppProxy {
         self.task = Some(task);
 
         Ok(ProxyStartResult { url: ws_url })
+    }
+
+    fn reusable(&self, server: &str, minimum: Minimum) -> bool {
+        minimum == Minimum::None
+            && self.minimum == minimum
+            && self.server_input == server
+            && self.local_addr.is_some()
     }
 
     /// Stop the proxy server
@@ -588,16 +626,15 @@ impl XmppProxy {
     }
 }
 
-/// Handle a single WebSocket <-> XMPP server connection.
-///
-/// Each connection independently resolves DNS/SRV using the server string,
-/// creates its own TCP/TLS connection, and bridges WS ↔ TLS.
+/// Numbered attempts check listener ownership before setup and measured TLS before bridge startup.
 async fn handle_connection(
     ws_stream: tokio::net::TcpStream,
     server_input: &str,
     mut shutdown: tokio::sync::broadcast::Receiver<()>,
     active_connections: Arc<AtomicUsize>,
     app_handle: Option<tauri::AppHandle>,
+    minimum: Minimum,
+    listener_id: Option<String>,
 ) -> Result<(), String> {
     let conn_id = NEXT_PROXY_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
     let connection_started = Instant::now();
@@ -611,9 +648,12 @@ async fn handle_connection(
     // Browsers reject the connection if the server does not echo the Sec-WebSocket-Protocol
     // header back when the client sends one.
     let mut attempt = None;
+    let mut policy_matches = false;
     #[allow(clippy::result_large_err)]
     let mut ws = accept_hdr_async(ws_stream, |req: &Request, mut resp: Response| {
         attempt = trust::attempt_from_query(req.uri().query());
+        policy_matches =
+            minimum::matches_request(req.uri().query(), minimum, listener_id.as_deref());
         if let Some(protocol) = req.headers().get("Sec-WebSocket-Protocol") {
             resp.headers_mut()
                 .insert("Sec-WebSocket-Protocol", protocol.clone());
@@ -623,8 +663,17 @@ async fn handle_connection(
     .await
     .map_err(|e| format!("WebSocket handshake failed: {}", e))?;
 
-    let mut socket_report = attempt.map(|attempt| trust::SocketReport::new(attempt, conn_id, app_handle.clone()));
+    let mut socket_report =
+        attempt.map(|attempt| trust::SocketReport::new(attempt, conn_id, app_handle.clone()));
     info!(conn_id, "WebSocket connection established");
+    // A delayed IPC completion or recycled port cannot attach a new attempt to an old listener.
+    if !policy_matches {
+        send_close_with_reason(
+            &mut ws,
+            format_bridge_close_reason("tls-error minimum-level", None),
+        ).await;
+        return Err("Minimum connection level belongs to a different listener or policy".to_owned());
+    }
 
     // Wait for the initial client stanza before doing expensive network work.
     // This avoids DNS/TCP/STARTTLS churn when stale sockets disconnect immediately.
@@ -657,7 +706,7 @@ async fn handle_connection(
     let mut pending_ws_texts = vec![initial_ws_text];
 
     let upstream_connect_started = Instant::now();
-    let connect_future = connect_upstream_tls(server_input, client_domain.as_deref());
+    let connect_future = connect_upstream_tls(server_input, client_domain.as_deref(), minimum);
     tokio::pin!(connect_future);
 
     let (tls_stream, connection_mode) = loop {
@@ -748,7 +797,10 @@ async fn handle_connection(
     };
 
     if let Some(report) = socket_report.as_mut() {
-        report.connected(trust::Report::from_socket(tls_stream.get_ref().1, connection_mode));
+        report.connected(trust::Report::from_socket(
+            tls_stream.get_ref().1,
+            connection_mode,
+        ));
     }
 
     let bridge_result = bridge_websocket_tls(
@@ -816,6 +868,7 @@ async fn wait_for_initial_client_stanza(
 /// reachable IPv4 address is attempted. See [`happy_eyeballs`].
 async fn try_connect_endpoint(
     endpoint: &XmppEndpoint,
+    minimum: Minimum,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
     let tcp_stream = happy_eyeballs::connect_tcp(
         &endpoint.host,
@@ -829,12 +882,13 @@ async fn try_connect_endpoint(
         ConnectionMode::Tcp => {
             info!(host = %endpoint.host, port = endpoint.port, "Connected (TCP), performing STARTTLS");
             let tls_stream =
-                perform_starttls(tcp_stream, endpoint.tls_name(), &endpoint.host).await?;
+                perform_starttls(tcp_stream, endpoint.tls_name(), &endpoint.host, minimum).await?;
             info!(host = %endpoint.host, port = endpoint.port, "STARTTLS upgrade complete");
             Ok(tls_stream)
         }
         ConnectionMode::DirectTls => {
-            let tls_stream = upgrade_to_tls(tcp_stream, endpoint.tls_name()).await?;
+            let tls_stream =
+                upgrade_to_tls(tcp_stream, endpoint.tls_name(), minimum).await?;
             info!(host = %endpoint.host, port = endpoint.port,
                 tls_name = endpoint.tls_name(), "Connected (direct TLS)");
             Ok(tls_stream)
@@ -877,12 +931,15 @@ where
         let remaining = overall_deadline.saturating_duration_since(tokio::time::Instant::now());
         if remaining.is_zero() {
             warn!(
-                attempted = i, total = endpoint_count,
+                attempted = i,
+                total = endpoint_count,
                 "Overall connect budget exhausted; skipping remaining endpoint(s)"
             );
             errors.push(format!(
                 "overall connect timeout ({}s) reached after {} of {} endpoint(s)",
-                overall_timeout.as_secs(), i, endpoint_count
+                overall_timeout.as_secs(),
+                i,
+                endpoint_count
             ));
             break;
         }
@@ -935,7 +992,10 @@ where
                 );
                 errors.push(format!(
                     "{}:{} ({:?}): timed out after {}s",
-                    endpoint.host, endpoint.port, endpoint.mode, attempt_timeout.as_secs()
+                    endpoint.host,
+                    endpoint.port,
+                    endpoint.mode,
+                    attempt_timeout.as_secs()
                 ));
             }
         }
@@ -957,10 +1017,13 @@ where
 async fn connect_upstream_tls(
     server_input: &str,
     client_domain: Option<&str>,
+    minimum: Minimum,
 ) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, ConnectionMode), String> {
     // Resolve DNS/SRV per connection (fresh resolution handles DNS changes after sleep)
     let resolve_started = Instant::now();
-    let endpoints = match parse_server_input(server_input) {
+    let parsed = parse_server_input(server_input);
+    let explicit_identity = matches!(&parsed, ParsedServer::Direct(_, _, _, Some(_)));
+    let mut endpoints = match parsed {
         ParsedServer::Direct(host, port, mode, domain) => {
             // Domain precedence: explicit `?domain=` override → client `<open to=>`
             // (the JID's domain) → None (falls back to the connection host).
@@ -978,9 +1041,15 @@ async fn connect_upstream_tls(
             .map_err(|e| format!("Failed to resolve XMPP server: {}", e))?,
     };
 
+    if minimum != Minimum::None {
+        minimum::bind_service_identity(&mut endpoints, client_domain, explicit_identity)?;
+    }
     let dns_resolve_ms = resolve_started.elapsed().as_millis() as u64;
     let endpoint_count = endpoints.len();
-    info!(endpoint_count, dns_resolve_ms, "Resolved endpoints, attempting connections");
+    info!(
+        endpoint_count,
+        dns_resolve_ms, "Resolved endpoints, attempting connections"
+    );
 
     // Try each endpoint in priority order, capped by an overall budget so a
     // multi-record domain that black-holes can't stall ~N × TCP_CONNECT_TIMEOUT.
@@ -989,7 +1058,7 @@ async fn connect_upstream_tls(
         OVERALL_CONNECT_TIMEOUT,
         TCP_CONNECT_TIMEOUT,
         |endpoint| async move {
-            let stream = try_connect_endpoint(&endpoint).await?;
+            let stream = try_connect_endpoint(&endpoint, minimum).await?;
             Ok((stream, endpoint.mode))
         },
     )
@@ -1017,6 +1086,7 @@ async fn perform_starttls(
     mut tcp_stream: TcpStream,
     domain: &str,
     host: &str,
+    minimum: Minimum,
 ) -> Result<tokio_rustls::client::TlsStream<TcpStream>, String> {
     // Step 1: Send stream opening to server (use XMPP domain for `to=` attribute)
     let stream_open = format!(
@@ -1173,7 +1243,7 @@ async fn perform_starttls(
     );
 
     // Step 5: Upgrade TCP socket to TLS (use XMPP domain for SNI, not connection host)
-    let tls_stream = upgrade_to_tls(tcp_stream, domain)
+    let tls_stream = upgrade_to_tls(tcp_stream, domain, minimum)
         .await
         .map_err(|e| format!("STARTTLS: {}", e))?;
 
@@ -1385,10 +1455,7 @@ where
     let end_reason_label = format!("{:?}", end_reason);
     // The TLS→WS task has stopped writing by now; read any captured upstream
     // stream-error condition so we can report the real cause to the client.
-    let captured_stream_error = last_stream_error
-        .lock()
-        .ok()
-        .and_then(|slot| slot.clone());
+    let captured_stream_error = last_stream_error.lock().ok().and_then(|slot| slot.clone());
     let close_reason =
         format_bridge_close_reason(&end_reason_label, captured_stream_error.as_deref());
 
@@ -1506,17 +1573,17 @@ pub fn page_started() {
 
 /// Start the XMPP proxy (exposed to Tauri commands).
 ///
-/// Idempotent: if a proxy is already running for the same server, returns
-/// the existing WebSocket URL without restarting. If the server changed
-/// (or on page reload), stops the old proxy and starts a new one.
+/// Only No minimum may reuse a listener for the same server. Numbered attempts
+/// retire the previous listener and bind a fresh nonce to the requested policy.
 ///
 /// The `server` parameter supports: `tls://host:port`, `tcp://host:port`, `host:port`, or bare `domain`.
-pub async fn start_proxy(
+pub(crate) async fn start_proxy(
     server: String,
     app_handle: Option<tauri::AppHandle>,
+    minimum: Minimum,
 ) -> Result<ProxyStartResult, String> {
-    // Initialize crypto provider before any TLS operations
     crate::tls::init_crypto_provider();
+    minimum::builder(minimum)?;
 
     let mut proxy_guard = PROXY.write().await;
     #[cfg(any(target_os = "macos", test))]
@@ -1524,9 +1591,9 @@ pub async fn start_proxy(
         return Err("Page connection is retiring for startup recovery".to_owned());
     }
 
-    // If proxy is already running for the same server, reuse it
+    // Numbered attempts cannot inherit a listener left by an uncertain IPC result.
     if let Some(ref existing) = *proxy_guard {
-        if existing.server_input == server && existing.local_addr.is_some() {
+        if existing.reusable(&server, minimum) {
             info!(server = %server, url = %existing.ws_url, "Proxy already running for this server, reusing");
             return Ok(ProxyStartResult {
                 url: existing.ws_url.clone(),
@@ -1539,10 +1606,16 @@ pub async fn start_proxy(
     // the old proxy's WebSocket client is gone.
     if let Some(mut old_proxy) = proxy_guard.take() {
         info!("Stopping existing proxy before starting new one");
-        old_proxy.stop().await.ok();
+        let retired = old_proxy.stop().await;
+        if minimum != Minimum::None {
+            retired.map_err(|error| {
+                format!("Minimum connection level could not retire the previous connection: {error}")
+            })?;
+        }
     }
 
     let mut proxy = XmppProxy::new();
+    proxy.minimum = minimum;
     if let Some(handle) = app_handle {
         proxy.set_app_handle(handle);
     }
@@ -1603,7 +1676,7 @@ mod tests {
                     .unwrap()
                     .unwrap();
             let result =
-                tokio::time::timeout(Duration::from_secs(15), upgrade_to_tls(stream, host))
+                tokio::time::timeout(Duration::from_secs(15), upgrade_to_tls(stream, host, Minimum::None))
                     .await
                     .unwrap();
             if host == "demo.fluux.io" {
@@ -1680,7 +1753,7 @@ mod tests {
     #[test]
     fn test_create_tls_connector() {
         crate::tls::init_crypto_provider();
-        let result = create_tls_connector();
+        let result = create_tls_connector(Minimum::None);
         assert!(
             result.is_ok(),
             "Should create TLS connector with system certs"
@@ -1795,6 +1868,8 @@ mod tests {
                 shutdown_tx.subscribe(),
                 active_for_handler,
                 None,
+                Minimum::None,
+                None,
             )
             .await
         });
@@ -1858,12 +1933,12 @@ mod tests {
     #[tokio::test]
     async fn page_retirement_blocks_old_page_proxy_starts_until_document_start() {
         retire_for_page_reload().await.unwrap();
-        assert!(start_proxy("tcp://127.0.0.1:9".into(), None)
+        assert!(start_proxy("tcp://127.0.0.1:9".into(), None, Minimum::None)
             .await
             .unwrap_err()
             .contains("retiring"));
         page_started();
-        let started = start_proxy("tcp://127.0.0.1:9".into(), None).await.unwrap();
+        let started = start_proxy("tcp://127.0.0.1:9".into(), None, Minimum::None).await.unwrap();
         assert!(started.url.starts_with("ws://127.0.0.1:"));
         stop_proxy().await.unwrap();
     }
@@ -2038,6 +2113,8 @@ mod tests {
                 shutdown_tx.subscribe(),
                 active_for_handler,
                 None,
+                Minimum::None,
+                None,
             )
             .await;
         });
@@ -2108,7 +2185,7 @@ mod tests {
         });
 
         let stream = TcpStream::connect(addr).await.expect("connect to peer");
-        let err = upgrade_to_tls(stream, "ツ.com")
+        let err = upgrade_to_tls(stream, "ツ.com", Minimum::None)
             .await
             .expect_err("plain-TCP peer cannot complete a TLS handshake");
 
@@ -2185,6 +2262,8 @@ mod tests {
                 &server_input,
                 shutdown_tx.subscribe(),
                 active_for_handler,
+                None,
+                Minimum::None,
                 None,
             )
             .await;
