@@ -836,6 +836,10 @@ export class Connection extends BaseModule {
       this.setConnectionMethod(connectionMethod)
       requestCredentials.server = resolvedServer
       this.credentials = requestCredentials
+      // A later native fallback must route these credentials to their own server,
+      // never to a target an earlier request left behind. A WebSocket URL is no
+      // native target, so the account domain stands in for it.
+      this.proxyManager.setOriginalServer(userProvidedWebSocketUrl ? domain : server || domain)
       this.installXmppClient({ jid, password: requestCredentials.password, server: resolvedServer, resource, lang, rememberSession })
       attemptAuthentication = this.xmpp ? this.authentications.get(this.xmpp) : undefined
       const attemptedSmState = this.hydrateStreamManagement(restoredSmState ?? undefined)
@@ -872,17 +876,6 @@ export class Connection extends BaseModule {
             `Connection strategy: trying direct WebSocket first (${directWebSocketUrl})`,
             'connection'
           )
-
-          // Record the original server target in ProxyManager before the
-          // direct-WS attempt. credentials.server will soon hold the resolved
-          // wss:// URL, which is useless for starting the Rust proxy later —
-          // the proxy needs the original XMPP host/domain. If a later
-          // reconnect fails on direct WS and falls back to proxy, the
-          // ProxyManager reads this to bring the proxy up against the right
-          // target. Safe idempotent call; harmless if direct WS then fails
-          // and we fall through to the ensureProxy() path below, which also
-          // updates the same field.
-          this.proxyManager.setOriginalServer(server || domain)
 
           try {
             const timeoutSentinel = Symbol('direct-ws-precheck-timeout')

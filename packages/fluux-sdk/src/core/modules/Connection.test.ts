@@ -1560,6 +1560,117 @@ describe('XMPPClient Connection', () => {
       proxyClient.cancelReconnect()
     })
 
+    // Intent: switching accounts or servers must not reuse a native proxy
+    // listener that still points at the previous account's endpoint when the
+    // new account's direct WebSocket fails.
+    it('should start a native proxy for the new account when its direct WebSocket fails after an account switch', async () => {
+      const mockProxyAdapter = {
+        startProxy: vi.fn()
+          .mockResolvedValueOnce({ url: 'ws://127.0.0.1:12345' })
+          .mockResolvedValueOnce({ url: 'ws://127.0.0.1:22345' }),
+        stopProxy: vi.fn().mockResolvedValue(undefined),
+      }
+      const proxyClient = new XMPPClient({ debug: false, proxyAdapter: mockProxyAdapter })
+      bindStoresForTesting(proxyClient, mockStores)
+
+      const alexConnect = proxyClient.connect({
+        jid: 'alex@example.com',
+        password: 'alex-secret',
+        server: 'tls://alex-server.example:5223',
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      mockXmppClientInstance._emit('online')
+      await alexConnect
+      expect(mockProxyAdapter.startProxy).toHaveBeenCalledExactlyOnceWith('tls://alex-server.example:5223')
+      await proxyClient.disconnect()
+
+      mockDiscoverWebSocket.mockResolvedValue('wss://other.example/ws')
+      const bobDirect = createMockXmppClient()
+      bobDirect.start.mockRejectedValue(new Error('direct websocket failed'))
+      const bobProxy = createMockXmppClient()
+      mockClientFactory.mockImplementationOnce(() => bobDirect).mockImplementationOnce(() => bobProxy)
+
+      const bobConnect = proxyClient.connect({
+        jid: 'bob@other.example',
+        password: 'bob-secret',
+        server: 'other.example',
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      bobProxy._emit('online')
+      await bobConnect
+
+      expect(mockProxyAdapter.startProxy).toHaveBeenLastCalledWith('other.example')
+      expect(mockClientFactory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ username: 'bob', service: 'ws://127.0.0.1:22345' })
+      )
+
+      proxyClient.cancelReconnect()
+    })
+
+    // Intent: switching accounts or servers must not reuse a native proxy
+    // listener that still points at the previous account's endpoint when the
+    // new account's direct WebSocket fails on reconnect. The new account signs
+    // in through an explicit WebSocket URL, so only the recorded native target
+    // can tell the fallback where these credentials belong.
+    it('should fall back to a native proxy for the current account, not the previous one, on reconnect', async () => {
+      const mockProxyAdapter = {
+        startProxy: vi.fn()
+          .mockResolvedValueOnce({ url: 'ws://127.0.0.1:12345' })
+          .mockResolvedValueOnce({ url: 'ws://127.0.0.1:22345' }),
+        stopProxy: vi.fn().mockResolvedValue(undefined),
+      }
+      const proxyClient = new XMPPClient({ debug: false, proxyAdapter: mockProxyAdapter })
+      bindStoresForTesting(proxyClient, mockStores)
+
+      mockDiscoverWebSocket.mockResolvedValueOnce('wss://alex-server.example/ws')
+      const alexDirect = createMockXmppClient()
+      alexDirect.start.mockRejectedValue(new Error('direct websocket failed'))
+      const alexProxy = createMockXmppClient()
+      mockClientFactory.mockImplementationOnce(() => alexDirect).mockImplementationOnce(() => alexProxy)
+      const alexConnect = proxyClient.connect({
+        jid: 'alex@example.com',
+        password: 'alex-secret',
+        server: 'alex-server.example',
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      alexProxy._emit('online')
+      await alexConnect
+      expect(mockProxyAdapter.startProxy).toHaveBeenCalledExactlyOnceWith('alex-server.example')
+      await proxyClient.disconnect()
+
+      const bobWebSocket = createMockXmppClient()
+      mockClientFactory._setInstance(bobWebSocket)
+      const bobConnect = proxyClient.connect({
+        jid: 'bob@other.example',
+        password: 'bob-secret',
+        server: 'wss://chat.other.example/xmpp',
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      bobWebSocket._emit('online')
+      await bobConnect
+      expect(mockClientFactory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ service: 'wss://chat.other.example/xmpp' })
+      )
+
+      bobWebSocket._emit('disconnect', { clean: false })
+      const failedDirect = createMockXmppClient()
+      failedDirect.start.mockRejectedValue(new Error('direct websocket still dead'))
+      const bobProxy = createMockXmppClient()
+      mockClientFactory.mockImplementationOnce(() => failedDirect).mockImplementationOnce(() => bobProxy)
+
+      await vi.advanceTimersByTimeAsync(1000)
+      await vi.advanceTimersByTimeAsync(0)
+      bobProxy._emit('online')
+      await vi.advanceTimersByTimeAsync(0)
+
+      expect(mockProxyAdapter.startProxy).toHaveBeenLastCalledWith('other.example')
+      expect(mockClientFactory).toHaveBeenLastCalledWith(
+        expect.objectContaining({ username: 'bob', service: 'ws://127.0.0.1:22345' })
+      )
+
+      proxyClient.cancelReconnect()
+    })
+
     it('should NOT fall back to proxy on direct-WS reconnect failure when there is no proxy adapter (web mode)', async () => {
       // Regression guard: the new fallback gate requires proxyManager.hasProxy.
       // Without a proxy adapter, a failed direct-WS reconnect should propagate

@@ -103,7 +103,7 @@ When the connection drops, the SDK's reconnection logic:
 3. Creates a new xmpp.js client pointing to the new proxy
 4. Attempts Stream Management session resumption (XEP-0198) if state is available
 
-The original server string is preserved separately from the resolved credentials to ensure reconnection always goes through the full resolution path.
+The original server string is preserved separately from the resolved credentials to ensure reconnection always goes through the full resolution path. Each sign-in records its own original server, and a running proxy is reused only for the server it was started for, so a sign-in never reaches the server of an account used before it.
 
 ### Resending after a resumption
 
