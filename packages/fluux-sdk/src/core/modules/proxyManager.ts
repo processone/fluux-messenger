@@ -39,9 +39,8 @@ export class ProxyManager {
   private minimumLevel = 0
   private proxyMinimumLevel = 0
   private retirementUncertain = false
-  private originalServer: string = ''
-  // The cached listener carries the target it was started for: reuse checks
-  // that target, never originalServer, which Connection rewrites for each request.
+  // A listener stays bound to the target it was started for, so a sign-in to
+  // any other endpoint never inherits it.
   private listener: { url: string; target: string } | null = null
   private lifecycleState: ProxyLifecycleState = 'stopped'
   private lifecycleQueue: Promise<void> = Promise.resolve()
@@ -70,16 +69,6 @@ export class ProxyManager {
   /** Whether a proxy adapter is available. */
   get hasProxy(): boolean {
     return !!this.deps.proxyAdapter
-  }
-
-  /** Record the native target that routing should use for the current credentials. */
-  setOriginalServer(server: string): void {
-    this.originalServer = server
-  }
-
-  /** Native target recorded for the current credentials (pre-proxy server string). */
-  getOriginalServer(): string {
-    return this.originalServer
   }
 
   /** Get the cached proxy WS URL (for reconnection without IPC). */
