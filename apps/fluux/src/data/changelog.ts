@@ -38,6 +38,7 @@ export const changelog: ChangelogEntry[] = [
         'Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them',
         'The first message no longer shows over the conversation header\'s shadow and coloured line when you scroll it under the header',
         'Desktop: after you switch accounts or servers, a sign-in or reconnect that falls back from WebSocket to a direct connection now goes to the new account\'s own server, instead of through a connection set up for the previous one',
+        'Signing in with a remembered session now stops when the server cannot prove it knows this device\'s sign-in token, and Fluux forgets that token so the next sign-in uses your password',
       ],
     }],
   },

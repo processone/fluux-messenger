@@ -177,6 +177,13 @@ starts because the server binds FAST tokens to it. Use
 preferable to the shared Node default. Treat persisted tokens as credentials:
 restrict access to them and never include them in logs.
 
+A token sign-in completes only when the server's success proves that it knows
+the token (the HT-SHA-256-NONE responder message). When that proof is missing
+or wrong, the connection fails with an error named `FastServerProofError`
+before anything in the success is applied and without sending the password on
+that stream. The SDK deletes the stored token, so the next connection signs in
+with the password.
+
 For explicit logout, call `disconnect({ invalidateFastToken: true })`. The SDK
 removes the local token synchronously, requests server-side invalidation, and
 still disconnects if either operation fails. The promise rejects with

@@ -67,6 +67,7 @@ import { resolveSmRequestSeconds } from './smResumptionPolicy'
 import { ClientStateIndication } from './clientStateIndication'
 import { fetchFastToken, saveFastToken, deleteFastToken } from '../fastTokenStorage'
 import { invalidateFastTokenOnServer } from '../fastTokenInvalidation'
+import { requireFastServerProof } from '../fastServerProof'
 import { buildUserAgentElement } from '../userAgent'
 import { ProxyManager } from './proxyManager'
 import { ConnectionSecurityTracker } from './connectionSecurity'
@@ -2134,6 +2135,7 @@ export class Connection extends BaseModule {
         }
         this.deleteStoredFastToken(bareJid)
       }
+      requireFastServerProof(fastModule)
     }
 
     this.disableBuiltInReconnect(xmppClient)

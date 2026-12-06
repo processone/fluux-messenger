@@ -4511,6 +4511,8 @@ describe('XMPPClient Connection', () => {
         fetchToken: originalFetchToken,
         saveToken: vi.fn(),
         deleteToken: vi.fn(),
+        auth: vi.fn(),
+        delete: vi.fn(),
       }
 
       const connectPromise = xmppClient.connect({
@@ -4545,6 +4547,8 @@ describe('XMPPClient Connection', () => {
         fetchToken: vi.fn(),
         saveToken: vi.fn(),
         deleteToken: vi.fn(),
+        auth: vi.fn(),
+        delete: vi.fn(),
       }
 
       mockFetchFastToken.mockClear()
