@@ -984,6 +984,25 @@ describe('XMPPClient Connection', () => {
       )
     })
 
+    it('should log only the scheme, host and port of an explicit WebSocket URL when its sign-in fails', async () => {
+      mockXmppClientInstance.start.mockRejectedValue(new Error('Connection refused'))
+
+      await expect(
+        xmppClient.connect({
+          jid: 'user@example.com',
+          password: 'secret',
+          server: 'wss://chat.example.com:5281/xmpp-websocket?token=f3a9c2e1',
+        })
+      ).rejects.toThrow('Connection refused')
+
+      vi.mocked(console.warn).mockClear()
+      mockXmppClientInstance._emit('disconnect', { clean: false })
+
+      expect(console.warn).toHaveBeenCalledWith(
+        '[XMPP] Initial connection failed (clean: false, reason: unknown). Server: wss://chat.example.com:5281'
+      )
+    })
+
     it('should extract WebSocket close code from CloseEvent reason', async () => {
       // Simulate failed initial connection
       mockXmppClientInstance.start.mockRejectedValue(new Error('Connection refused'))
@@ -5582,7 +5601,6 @@ describe('XMPPClient Connection', () => {
       await connectionModule.attemptReconnect()
       reconnectSubstateSpy.mockRestore()
 
-      // The rejected read happened, and the reconnect still completed.
       expect(mockStorageAdapter.getSessionState).toHaveBeenCalled()
       expect(mockStores.console.addEvent).toHaveBeenCalledWith('Reconnected', 'connection')
     })

@@ -593,6 +593,22 @@ export class Connection extends BaseModule {
   }
 
   /**
+   * The sign-in endpoint as the desktop diagnostic log may keep it. An explicit
+   * WebSocket URL can carry a token in its path or query, so only its scheme,
+   * host and port are written.
+   */
+  private signInEndpointForLog(): string {
+    const endpoint = this.signInEndpoint
+    if (!endpoint.startsWith('ws://') && !endpoint.startsWith('wss://')) return endpoint
+    try {
+      const url = new URL(endpoint)
+      return `${url.protocol}//${url.host}`
+    } catch {
+      return 'WebSocket URL'
+    }
+  }
+
+  /**
    * Persist current SM state to storage synchronously.
    * Call this before page unload to capture the latest inbound counter.
    *
@@ -2890,7 +2906,7 @@ export class Connection extends BaseModule {
           }
           this.stores.connection.setError(errorMsg)
           this.stores.console.addEvent('Initial connection failed (no auto-reconnect)', 'connection')
-          console.warn(`[XMPP] Initial connection failed (clean: ${wasClean}, reason: ${reason || 'unknown'}). Server: ${this.signInEndpoint || 'unknown'}`)
+          console.warn(`[XMPP] Initial connection failed (clean: ${wasClean}, reason: ${reason || 'unknown'}). Server: ${this.signInEndpointForLog() || 'unknown'}`)
           // Clear credentials so login form shows fresh
           this.credentials = null
         }
