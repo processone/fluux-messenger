@@ -1,9 +1,7 @@
 import { xml, type Client, type Element, type FastAuthArgs, type FastAuthenticateArgs, type FastModule, type SaslFactory } from '@xmpp/client'
 
 const SASL2 = 'urn:xmpp:sasl:2'
-const SM = 'urn:xmpp:sm:3'
-/** No handler reads this namespace: an element moved to it is left alone by xmpp.js and the SDK. */
-const IGNORED = 'urn:fluux:ignored-before-fast-proof'
+const STREAM = 'http://etherx.jabber.org/streams'
 
 type Proof = 'missing' | 'wrong'
 
@@ -31,10 +29,16 @@ interface Exchange {
   /** Settles only by rejecting, when the exchange is refused while it waits on the server. */
   refused: Promise<never>
   refuse(proof: Proof): void
-  afterVerified: (() => void)[]
+  /** The first success xmpp.js's SASL2 exchange acts on. */
+  success: Element | null
+  /** What the server sent after the success, kept from xmpp.js and the SDK until the proof verifies. */
+  held: Element[]
+  afterVerified: { element: Element; action: () => void }[]
 }
 
 const exchanges = new WeakMap<object, Exchange>()
+/** xmpp.js's own handling of an element the server sent, per client. */
+const dispatchers = new WeakMap<object, (element: Element) => void>()
 
 /**
  * Accept a FAST (XEP-0484) success only when its HT responder message verifies
@@ -47,12 +51,16 @@ const exchanges = new WeakMap<object, Exchange>()
  * password exchange on the same stream. Here a missing, undecodable or wrong
  * proof instead makes `fast.auth` throw FastServerProofError before any child
  * of the success is applied, with no password sent. Until the proof verifies,
- * Stream Management elements and, once refused, SASL2 elements are kept from
- * xmpp.js (see guardClient). The stored token is deleted, so the next sign-in
- * uses the password instead of being refused again; the error says when the
- * token could not be removed.
+ * xmpp.js and the SDK see nothing the server sends besides the SASL2 exchange
+ * and a stream error ahead of the success (see holdUntilProof). The stored
+ * token is deleted, so the next sign-in uses the password instead of being
+ * refused again; the error says when the token could not be removed.
+ *
+ * Call it before the client connects: xmpp.js binds its element entry point
+ * when it first attaches a parser.
  */
-export function requireFastServerProof(fast: FastModule): void {
+export function requireFastServerProof(client: Client, fast: FastModule): void {
+  holdUntilProof(client)
   const auth = fast.auth.bind(fast)
   fast.auth = async (args: FastAuthArgs) => {
     const entity = args.entity
@@ -78,14 +86,16 @@ export function requireFastServerProof(fast: FastModule): void {
 }
 
 /**
- * Runs `action` once this client's FAST exchange verified the server's proof,
- * before xmpp.js applies the success, or now when no exchange waits for a
- * proof. A refused exchange drops it.
+ * Runs `action`, the SDK's own handling of `element`, now when no FAST exchange
+ * is under way on this client. During an exchange it runs only for the success
+ * the exchange accepts, once its proof verified and before xmpp.js applies it.
  */
-export function afterFastProof(entity: object, action: () => void): void {
+export function afterFastProof(entity: object, element: Element, action: () => void): void {
   const exchange = exchanges.get(entity)
-  if (!exchange || exchange.verified) action()
-  else if (!exchange.refusal) exchange.afterVerified.push(action)
+  if (!exchange) action()
+  else if (exchange.refusal) return
+  else if (!exchange.verified) exchange.afterVerified.push({ element, action })
+  else if (element === exchange.success) action()
 }
 
 /**
@@ -101,30 +111,54 @@ export function refuseUnverifiedSignIn(entity: object): boolean {
   return true
 }
 
-const guarded = new WeakSet<object>()
-
 /**
- * xmpp.js acts on a Stream Management element as it arrives: an <a/>
- * acknowledges queued messages, a <resumed/> resends them and a <failed/> fails
- * them. ejabberd and Prosody negotiate Stream Management inside the FAST
- * success, so a separate such element arriving before the proof verified did
- * not come from a server proven to hold the token: it refuses the sign-in. <r/>
- * only asks for the client's count, and ejabberd sends it right after the
- * success. Once refused, a later SASL2 element, such as a success sent after
- * the refusal, would let xmpp.js's still waiting exchange apply its address,
- * token or session. Both are moved to a namespace no handler reads, from a
- * listener that runs before xmpp.js's own.
+ * Stands in front of xmpp.js's dispatch of each element the server sends, so
+ * no handler of xmpp.js or the SDK sees what a FAST exchange keeps back. Until
+ * the success arrives only SASL2 elements and stream errors pass: anything
+ * else, such as a Stream Management acknowledgement, a stanza or new stream
+ * features, did not come from a server proven to hold the token, and refuses
+ * the sign-in. What follows the success is held, then passed on in order once
+ * the proof verified and xmpp.js applied the success. After a refusal
+ * everything is dropped. Namespaces are compared resolved, as xmpp.js's own
+ * handlers read them, so a prefixed element is no exception. An exchange ends
+ * with its stream: a stream xmpp.js opens next on the same client, as when the
+ * server redirects it, starts with none.
+ *
+ * A stand-in for the client without xmpp.js's entry point is left alone.
  */
-function guardClient(entity: Client): void {
-  if (guarded.has(entity)) return
-  guarded.add(entity)
-  entity.prependListener('element', (element: Element) => {
-    const exchange = exchanges.get(entity)
-    if (!exchange || exchange.verified) return
-    if (element.is(element.name, SM) && element.name !== 'r') exchange.refuse('missing')
-    else if (!exchange.refusal || !element.is(element.name, SASL2)) return
-    element.attrs.xmlns = IGNORED
-  })
+function holdUntilProof(client: Client): void {
+  const target = client as unknown as { _onElement?: (element: Element) => void }
+  const onElement = target._onElement
+  if (typeof onElement !== 'function') return
+  const dispatch = (element: Element) => onElement.call(client, element)
+  dispatchers.set(client, dispatch)
+  client.on('disconnect', () => exchanges.delete(client))
+  target._onElement = (element: Element) => {
+    const exchange = exchanges.get(client)
+    if (!exchange) dispatch(element)
+    else if (exchange.refusal) return
+    else if (exchange.success) exchange.held.push(element)
+    else if (namespaceOf(element) === SASL2 || element.is('error', STREAM)) dispatch(element)
+    else exchange.refuse('missing')
+  }
+}
+
+/** Ends a verified exchange: what the server sent after its success reaches the session in order. */
+function release(entity: object, exchange: Exchange): void {
+  endExchange(entity, exchange)
+  const dispatch = dispatchers.get(entity)
+  // The SASL2 exchange is over, so a second success or other SASL2 element is no part of it.
+  for (const element of exchange.held) if (namespaceOf(element) !== SASL2) dispatch?.(element)
+}
+
+/** Its stream may have ended, and the client started another exchange since. */
+function endExchange(entity: object, exchange: Exchange): void {
+  if (exchanges.get(entity) === exchange) exchanges.delete(entity)
+}
+
+/** The element's namespace with its prefix resolved, read through ltx's getNS, which the SDK's declaration omits. */
+function namespaceOf(element: Element): string | undefined {
+  return (element as Element & { getNS(): string | undefined }).getNS()
 }
 
 function startExchange(entity: Client): Exchange {
@@ -135,13 +169,15 @@ function startExchange(entity: Client): Exchange {
     refused: new Promise<never>((_, onRefused) => { reject = onRefused }),
     refuse(proof) {
       exchange.refusal ??= proof
+      exchange.held = []
       exchange.afterVerified = []
       reject(new FastServerProofError(exchange.refusal))
     },
+    success: null,
+    held: [],
     afterVerified: [],
   }
   exchanges.set(entity, exchange)
-  guardClient(entity)
   return exchange
 }
 
@@ -160,7 +196,6 @@ async function authenticateWithProof(
   exchange: Exchange,
 ): Promise<void> {
   const { entity, saslFactory } = args
-  let success = false
   let missing = false
   const factory: SaslFactory = {
     create(names) {
@@ -179,18 +214,21 @@ async function authenticateWithProof(
         // Also set when the exchange was refused while verify was running.
         if (exchange.refusal) throw new FastServerProofError(exchange.refusal)
         exchange.verified = true
-        for (const action of exchange.afterVerified.splice(0)) action()
+        for (const { element, action } of exchange.afterVerified.splice(0)) {
+          if (element === exchange.success) action()
+        }
       }
       return mechanism
     },
   }
   // Registered before the SASL2 exchange's own listener, which xmpp.js adds
-  // once the <authenticate/> is sent. The placeholder goes first because
-  // xmpp.js reads the first additional-data child; it makes xmpp.js call
-  // `final`, which refuses the success before any of its children is read.
+  // once the <authenticate/> is sent, and matching the success as that
+  // listener does. The placeholder goes first because xmpp.js reads the first
+  // additional-data child; it makes xmpp.js call `final`, which refuses the
+  // success before any of its children is read.
   const onNonza = (element: Element) => {
-    if (!element.is('success', SASL2)) return
-    success = true
+    if (exchange.success || element.name !== 'success' || namespaceOf(element) !== SASL2) return
+    exchange.success = element
     if (element.getChildText('additional-data')) return
     missing = true
     element.children.unshift(xml('additional-data', {}, 'AA=='))
@@ -198,20 +236,21 @@ async function authenticateWithProof(
   entity.on('nonza', onNonza)
   try {
     const exchanged = authenticate({ ...args, saslFactory: factory })
-    // Once refused, nothing waits for the SASL2 exchange; a success arriving
-    // later still reaches `final`, which refuses it again.
+    // After a refusal nothing awaits the SASL2 exchange, whose own failure is then expected.
     exchanged.catch(() => {})
     await Promise.race([exchanged, exchange.refused])
   } catch (error) {
     // Whatever failed between the success and its verified proof, such as
     // additional-data that is not base64, the success is refused.
-    if (success && !exchange.verified) exchange.refuse('wrong')
+    if (exchange.success && !exchange.verified) exchange.refuse('wrong')
     if (exchange.refusal) throw new FastServerProofError(exchange.refusal)
-    // The server refused the token: the password exchange that follows on this
-    // stream is not a FAST one.
-    exchanges.delete(entity)
+    // The server refused the token, or xmpp.js could not apply a verified
+    // success, whose held followers are dropped: the password exchange that
+    // follows on this stream is not a FAST one.
+    endExchange(entity, exchange)
     throw error
   } finally {
     entity.removeListener('nonza', onNonza)
   }
+  release(entity, exchange)
 }

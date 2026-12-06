@@ -418,8 +418,8 @@ function startsNewSession(element: Element): boolean {
  * could not keep in this queue.
  *
  * Runs ahead of xmpp.js, which handles `<resumed/>` after this 'element' event.
- * During a FAST sign-in it waits for the server's proof and is dropped when
- * the proof is refused, so a refused success leaves the queue as it was.
+ * During a FAST sign-in it applies only the success the sign-in accepts, once
+ * the server's proof verified, so a refused success leaves the queue as it was.
  *
  * Guard: only patches real xmpp.js clients — test mocks (which lack outbound_q)
  * are left untouched.
@@ -430,9 +430,10 @@ export function patchSmResumeQueue(xmppClient: Client, onResumed?: (session: str
 
   xmppClient.prependListener('element', (element: Element) => {
     if (startsNewSession(element)) {
-      afterFastProof(xmppClient, () => {
-        // Nothing can have been sent in the new session yet. Without the old id, a
-        // success that then fails its server signature leaves the kept stanzas alone.
+      afterFastProof(xmppClient, element, () => {
+        // Nothing can have been sent in the new session yet. A SCRAM success gets
+        // here before its server signature is checked; without the old id, one
+        // that then fails the check leaves the kept stanzas alone.
         sm.id = ''
         sm.outbound = 0
         sm.outbound_q = []
@@ -443,7 +444,7 @@ export function patchSmResumeQueue(xmppClient: Client, onResumed?: (session: str
     if (!resumed) return
     const h = Number(resumed.attrs.h)
     if (!Number.isSafeInteger(h) || h < 0) return
-    afterFastProof(xmppClient, () => {
+    afterFastProof(xmppClient, element, () => {
       if (sm.id) onResumed?.(sm.id, h)
       const notReceived = sm.outbound_q.slice(Math.max(0, h - sm.outbound))
       sm.outbound = h

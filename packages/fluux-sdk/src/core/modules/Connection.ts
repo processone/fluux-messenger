@@ -2139,7 +2139,7 @@ export class Connection extends BaseModule {
         }
         return removed
       }
-      requireFastServerProof(fastModule)
+      requireFastServerProof(xmppClient, fastModule)
     }
 
     this.disableBuiltInReconnect(xmppClient)

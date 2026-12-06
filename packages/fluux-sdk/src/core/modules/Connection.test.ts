@@ -426,11 +426,18 @@ describe('XMPPClient Connection', () => {
         autoRetryOnTransientFailure: true,
       })
       await vi.advanceTimersByTimeAsync(0)
+      const removeAllListeners = vi.fn()
+      const socketEnd = vi.fn()
+      ;(mockXmppClientInstance as any).removeAllListeners = removeAllListeners
+      ;(mockXmppClientInstance as any).socket = { writable: true, end: socketEnd }
       const refusal = new FastServerProofError('wrong')
       mockXmppClientInstance._emit('error', refusal)
 
       await expect(connectPromise).rejects.toBe(refusal)
+      // xmpp.js leaves the refused stream open: the SDK closes it and stops listening to it.
       expect((xmppClient.connection as any).xmpp).toBeNull()
+      expect(removeAllListeners).toHaveBeenCalled()
+      expect(socketEnd).toHaveBeenCalled()
       expect(mockStores.connection.setError).toHaveBeenLastCalledWith(refusal.message)
       expect(mockStores.connection.setStatus).not.toHaveBeenCalledWith('reconnecting')
       mockClientFactory.mockClear()
