@@ -37,7 +37,7 @@ The server field in the login screen accepts several formats. Native endpoint pa
 - **`tls://`**: Direct TLS connection (the TLS handshake happens immediately on connect, before any XMPP traffic). Default port: 5223.
 - **`tcp://`**: Plain TCP connection with STARTTLS upgrade (the connection starts unencrypted, then upgrades to TLS via the XMPP STARTTLS mechanism). Default port: 5222.
 - **`host:port`** (no scheme). Port 5223 is treated as direct TLS, any other port as STARTTLS. This is a convenience shorthand when you know the port but don't want to type a scheme.
-- **`wss://`** or **`ws://`**. WebSocket URL passed directly to xmpp.js; sign-in does not use the TCP proxy. Useful when the server exposes a native WebSocket endpoint. With No minimum, a native app whose reconnect over this URL fails falls back to the proxy for the JID domain (see [Reconnection](#reconnection)).
+- **`wss://`** or **`ws://`**. WebSocket URL passed directly to xmpp.js; sign-in does not use the TCP proxy. Useful when the server exposes a native WebSocket endpoint. With No minimum, a native app whose reconnect over this URL fails with a non-terminal error can fall back to the proxy for the JID domain (see [Reconnection](#reconnection)).
 
 ### Port heuristic for bare `host:port`
 
@@ -98,14 +98,14 @@ xmpp.js ──WebSocket──► Rust proxy ──[STARTTLS negotiation]──�
 
 With No minimum, when the connection drops, the SDK's reconnection logic:
 
-1. Retries the endpoint the session last used. A running proxy is reused without asking the native side for a new one.
-2. If that reused proxy endpoint fails, restarts the proxy for the same target and retries once.
-3. If a direct WebSocket fails in a native app, falls back to the proxy and keeps using it for the rest of the session. The proxy target is the server the user signed in with, or the JID domain when that server was an explicit WebSocket URL.
+1. Retries the endpoint the session last used. When that is a local proxy URL, the running proxy is used without asking the native side for a new one.
+2. If that cached proxy endpoint fails with a non-terminal error, restarts the proxy for the same target and retries once.
+3. If a direct WebSocket fails in a native app with a non-terminal error, falls back to the proxy and keeps using it for the rest of the session. The proxy target is the server the user signed in with, or the JID domain when that server was an explicit WebSocket URL.
 4. Attempts Stream Management session resumption (XEP-0198) if state is available.
 
-A numbered minimum instead starts a fresh native listener for every reconnect (see [Connection Resolution](#connection-resolution)).
+Terminal errors, such as refused authentication or a resource conflict, end the attempt without a fallback. A numbered minimum instead starts a fresh native listener for every reconnect and never falls back (see [Connection Resolution](#connection-resolution)).
 
-The server the user signed in with is kept with the installed credentials, separately from their resolved server (a WebSocket or localhost proxy URL), so every proxy start goes through the full resolution path. A running proxy stays bound to the target it was started for. A later sign-in, or a reconnect, to the same target reuses it; any other target, including another account's server, stops it and starts its own, so a sign-in never goes through a proxy set up for the previous endpoint.
+The server the user signed in with is kept with the installed credentials, separately from their resolved server (a WebSocket or localhost proxy URL), so every proxy start goes through the full resolution path. A proxy listener stays bound to the target it was started for. A No minimum sign-in or reconnect reuses a running listener only when it was also started under No minimum for the same target. Any other listener, for another target such as the previous account's server or for a numbered minimum, is stopped and replaced. Neither the sign-in fallback nor the reconnect fallback goes through a listener set up for a previous endpoint.
 
 ### Resending after a resumption
 

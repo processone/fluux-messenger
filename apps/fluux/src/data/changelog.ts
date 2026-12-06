@@ -37,7 +37,7 @@ export const changelog: ChangelogEntry[] = [
         'Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one',
         'Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them',
         'The first message no longer shows over the conversation header\'s shadow and coloured line when you scroll it under the header',
-        'Desktop: after you switch accounts or servers, a sign-in that falls back from WebSocket to a direct connection now goes to the new account\'s own server, instead of through a connection set up for the previous one',
+        'Desktop: after you switch accounts or servers, a sign-in or reconnect that falls back from WebSocket to a direct connection now goes to the new account\'s own server, instead of through a connection set up for the previous one',
       ],
     }],
   },
