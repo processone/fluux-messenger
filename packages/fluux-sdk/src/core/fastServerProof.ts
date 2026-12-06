@@ -56,8 +56,9 @@ const dispatchers = new WeakMap<object, (element: Element) => void>()
  * token is deleted, so the next sign-in uses the password instead of being
  * refused again; the error says when the token could not be removed.
  *
- * Call it before the client connects: xmpp.js binds its element entry point
- * when it first attaches a parser.
+ * Call it before the client connects, as xmpp.js binds its element entry
+ * point when it first attaches a parser, and after any other wrapper of that
+ * entry point.
  */
 export function requireFastServerProof(client: Client, fast: FastModule): void {
   holdUntilProof(client)

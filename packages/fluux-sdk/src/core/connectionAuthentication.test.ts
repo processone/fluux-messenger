@@ -28,6 +28,8 @@ const AHEAD = {
   'acked-before-success': () => xml('a', { xmlns: NS_SM, h: '1' }),
   'prefixed-ack-before-success': () => xml('sm:a', { 'xmlns:sm': NS_SM, h: '1' }),
   'message-before-success': peerMessage,
+  // An address xmpp.js cannot parse, as in ejabberd 26.09's error reply to <iq to='@'>.
+  'unparsable-message-before-success': () => xml('message', { from: '@', to: `${JID}/fixture-resource`, id: 'bad-address', type: 'chat' }, xml('body', {}, 'x')),
   // A success with a new session, namespace-prefixed, which xmpp.js's SASL2 exchange does not read as one.
   'prefixed-success-before-success': () => {
     const prefixed = fastSuccess('missing', false)
@@ -366,6 +368,7 @@ describe('FAST server proof', () => {
     ['an acknowledgement', 'acked-before-success'],
     ['a namespace-prefixed acknowledgement', 'prefixed-ack-before-success'],
     ['a message', 'message-before-success'],
+    ['a message from an address xmpp.js cannot parse', 'unparsable-message-before-success'],
   ] as const)('refuses %s sent ahead of the success, keeping the unconfirmed message queued', async (_label, answer) => {
     expectRefused(await negotiate({ token: true, acceptToken: true, password: GOOD, answer, handshake: true }), 'missing', false)
   })

@@ -2139,7 +2139,6 @@ export class Connection extends BaseModule {
         }
         return removed
       }
-      requireFastServerProof(xmppClient, fastModule)
     }
 
     this.disableBuiltInReconnect(xmppClient)
@@ -2165,6 +2164,9 @@ export class Connection extends BaseModule {
       patchSmResumeQueue(xmppClient, (session, h) => this.smPersistence.settleResumed(session, h))
     }
     patchIncomingUnparsableAddress(xmppClient)
+    // Last of the wrappers around xmpp.js's element entry point, so none of the
+    // others reads what a FAST exchange holds back.
+    if (fastModule) requireFastServerProof(xmppClient, fastModule)
 
     // Intercept <stream:features> before middleware to strip <sm> when SM was
     // negotiated INLINE via SASL2 (bind2 <enabled> or inline <resumed> inside
