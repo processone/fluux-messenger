@@ -14,7 +14,7 @@ const ROTATED = { token: 'rotated-fixture-token', expiry: '2099-01-02T00:00:00Z'
 
 type Proof = 'valid' | 'missing' | 'wrong' | 'malformed'
 /** What the server sends back for the FAST authenticate. */
-type FastAnswer = 'success' | 'resumption' | 'resumed-without-success' | 'bound-without-success'
+type FastAnswer = 'success' | 'resumption' | 'resumed-without-success' | 'bound-without-success' | 'acked-before-success'
 const NS_SM = 'urn:xmpp:sm:3'
 const UNCONFIRMED = xml('message', { to: 'peer@example.invalid', id: 'unconfirmed-1', type: 'chat' }, xml('body', {}, 'sent before the reconnect'))
 
@@ -47,17 +47,25 @@ function fastSuccess(proof: Proof, resumption: boolean) {
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
 
-async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid', answer = 'success', handshake = false, tokenDeleteFails = false }: {
+async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid', answer = 'success', handshake = false, tokenDeleteFails = false, lateSuccess = false }: {
   token: boolean; acceptToken: boolean; password?: string; sasl2?: boolean; typedJid?: string; proof?: Proof
   answer?: FastAnswer
   /** Also run the SDK's connection handshake, which decides when the sign-in is ready. */
   handshake?: boolean
+  /** Storage that fails to delete the token and cannot be read from then on, as a locked keychain. */
   tokenDeleteFails?: boolean
+  /** Once the sign-in failed, the server still sends a success without proof, with a new session and token. */
+  lateSuccess?: boolean
 }) {
   vi.useFakeTimers()
   const memory = createInMemoryFastTokenStorage()
+  let locked = false
   const storage = tokenDeleteFails
-    ? { ...memory, deleteToken: () => { throw new Error('Keychain item could not be deleted') } }
+    ? {
+        ...memory,
+        getToken: (jid: string) => { if (locked) throw new Error('Keychain is locked'); return memory.getToken(jid) },
+        deleteToken: () => { locked = true; throw new Error('Keychain item could not be deleted') },
+      }
     : memory
   if (token) saveFastToken(JID, TOKEN, storage)
   const sdk = new XMPPClient({ debug: false, fastTokenStorage: storage, userAgentId: 'local-fixture' })
@@ -113,6 +121,11 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
     queueMicrotask(() => {
       accepted = valid
       const ns = sasl2 ? 'urn:xmpp:sasl:2' : 'urn:ietf:params:xml:ns:xmpp-sasl'
+      if (valid && stanza.attrs.mechanism === TOKEN.mechanism && answer === 'acked-before-success') {
+        reply(xml('a', { xmlns: NS_SM, h: '1' }))
+        reply(fastSuccess(proof, true))
+        return
+      }
       if (valid && stanza.attrs.mechanism === TOKEN.mechanism && answer !== 'success' && answer !== 'resumption') {
         reply(answer === 'resumed-without-success'
           ? xml('resumed', { xmlns: NS_SM, previd: 'previous-sm-id', h: '1' })
@@ -135,8 +148,12 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
   // Settled once the credentials callback resolved (it logs the success) or xmpp.js reported its failure.
   await vi.waitFor(() => expect(errors.length > 0 || logs().some(line => line.startsWith('Auth succeeded'))).toBe(true))
   for (let i = 0; i < 20; i++) await Promise.resolve()
+  if (lateSuccess) {
+    reply(fastSuccess('missing', false))
+    for (let i = 0; i < 20; i++) await Promise.resolve()
+  }
   const sm = entity.streamManagement
-  const result = { attempts, accepted, sentPasswords, sentUsernames, streamUser: entity.jid?.local, jid: entity.jid?.toString(), onlineEvents, smEnabled: sm.enabled, smQueue: sm.outbound_q.map((item: any) => item.stanza?.attrs.id), smOutbound: sm.outbound, settledResumptions: settledResumptions.mock.calls, ready, handshakeErrors, errors, remainingToken: fetchFastToken(JID, storage), authMethod: stores.connection.setAuthMethod.mock.calls.at(-1)?.[0], authMechanism: stores.connection.setAuthMechanism.mock.calls.at(-1)?.[0], logs: logs() }
+  const result = { attempts, accepted, sentPasswords, sentUsernames, streamUser: entity.jid?.local, jid: entity.jid?.toString(), onlineEvents, smEnabled: sm.enabled, smQueue: sm.outbound_q.map((item: any) => item.stanza?.attrs.id), smOutbound: sm.outbound, settledResumptions: settledResumptions.mock.calls, ready, handshakeErrors, errors, remainingToken: fetchFastToken(JID, memory), authMethod: stores.connection.setAuthMethod.mock.calls.at(-1)?.[0], authMechanism: stores.connection.setAuthMechanism.mock.calls.at(-1)?.[0], logs: logs() }
   sdk.cancelReconnect()
   return result
 }
@@ -249,6 +266,16 @@ describe('FAST server proof', () => {
   it('refuses a sign-in the server completes through resource binding instead of a success', async () => {
     const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'bound-without-success', handshake: true })
     // xmpp.js itself binds and reports online; the SDK does not count it as signed in.
+    expect([r.jid, r.onlineEvents]).toEqual([`${JID}/fixture-resource`, 1])
+    expectRefused(r, 'missing', true)
+  })
+
+  it('refuses an acknowledgement sent ahead of the success and keeps the message it would confirm', async () => {
+    expectRefused(await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'acked-before-success', handshake: true }), 'missing')
+  })
+
+  it('applies nothing from a success the server sends after the sign-in was refused', async () => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'bound-without-success', handshake: true, lateSuccess: true })
     expect([r.jid, r.onlineEvents]).toEqual([`${JID}/fixture-resource`, 1])
     expectRefused(r, 'missing', true)
   })

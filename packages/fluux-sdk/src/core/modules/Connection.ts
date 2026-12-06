@@ -2131,11 +2131,13 @@ export class Connection extends BaseModule {
         // including when no token existed (isTokenValid(undefined) === false).
         // Only log when a token was actually present to avoid spurious noise on first login.
         const present = this.fetchStoredFastToken(bareJid) !== null
-        if (!this.deleteStoredFastToken(bareJid)) {
+        const removed = this.deleteStoredFastToken(bareJid)
+        if (!removed) {
           logWarn('FAST token removal from client storage failed')
         } else if (present) {
           logInfo('FAST token invalidated/deleted')
         }
+        return removed
       }
       requireFastServerProof(fastModule)
     }
@@ -2653,6 +2655,7 @@ export class Connection extends BaseModule {
    */
   private setupHandlers(): void {
     if (!this.xmpp) return
+    const client = this.xmpp
 
     // Log all incoming/outgoing XML to console store
     this.xmpp.on('element', (element: Element) => {
@@ -2740,9 +2743,12 @@ export class Connection extends BaseModule {
 
       if (err instanceof FastServerProofError) {
         // Ends this sign-in with its own explanation: neither a transport failure
-        // to retry on another endpoint nor a wrong password.
+        // to retry on another endpoint nor a wrong password. xmpp.js leaves the
+        // refused stream open, so the client is closed here; cleanupClient keeps
+        // its unacknowledged messages for the next session.
         this.sendMachineEvent({ type: 'AUTH_ERROR', error: err.message }, 'stream-error:fast-proof')
         this.stores.console.addEvent(`Sign-in refused: ${err.message}`, 'error')
+        if (this.xmpp === client) this.cleanupClient()
       } else if (message.includes('conflict')) {
         // Resource conflict (another client logged in with same resource)
         this.sendMachineEvent({ type: 'CONFLICT' }, 'stream-error:conflict')

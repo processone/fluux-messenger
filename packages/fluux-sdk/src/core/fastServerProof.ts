@@ -1,6 +1,9 @@
-import { xml, type Element, type FastAuthArgs, type FastAuthenticateArgs, type FastModule, type SaslFactory } from '@xmpp/client'
+import { xml, type Client, type Element, type FastAuthArgs, type FastAuthenticateArgs, type FastModule, type SaslFactory } from '@xmpp/client'
 
 const SASL2 = 'urn:xmpp:sasl:2'
+const SM = 'urn:xmpp:sm:3'
+/** No handler reads this namespace: an element moved to it is left alone by xmpp.js and the SDK. */
+const IGNORED = 'urn:fluux:ignored-before-fast-proof'
 
 type Proof = 'missing' | 'wrong'
 
@@ -43,9 +46,11 @@ const exchanges = new WeakMap<object, Exchange>()
  * after it. When the exchange throws, `fast.auth` emits the error and starts a
  * password exchange on the same stream. Here a missing, undecodable or wrong
  * proof instead makes `fast.auth` throw FastServerProofError before any child
- * of the success is applied, with no password sent. The stored token is
- * deleted, so the next sign-in uses the password instead of being refused
- * again; the error says when the token could not be removed.
+ * of the success is applied, with no password sent. Until the proof verifies,
+ * Stream Management elements and, once refused, SASL2 elements are kept from
+ * xmpp.js (see guardClient). The stored token is deleted, so the next sign-in
+ * uses the password instead of being refused again; the error says when the
+ * token could not be removed.
  */
 export function requireFastServerProof(fast: FastModule): void {
   const auth = fast.auth.bind(fast)
@@ -96,7 +101,33 @@ export function refuseUnverifiedSignIn(entity: object): boolean {
   return true
 }
 
-function startExchange(entity: object): Exchange {
+const guarded = new WeakSet<object>()
+
+/**
+ * xmpp.js acts on a Stream Management element as it arrives: an <a/>
+ * acknowledges queued messages, a <resumed/> resends them and a <failed/> fails
+ * them. ejabberd and Prosody negotiate Stream Management inside the FAST
+ * success, so a separate such element arriving before the proof verified did
+ * not come from a server proven to hold the token: it refuses the sign-in. <r/>
+ * only asks for the client's count, and ejabberd sends it right after the
+ * success. Once refused, a later SASL2 element, such as a success sent after
+ * the refusal, would let xmpp.js's still waiting exchange apply its address,
+ * token or session. Both are moved to a namespace no handler reads, from a
+ * listener that runs before xmpp.js's own.
+ */
+function guardClient(entity: Client): void {
+  if (guarded.has(entity)) return
+  guarded.add(entity)
+  entity.prependListener('element', (element: Element) => {
+    const exchange = exchanges.get(entity)
+    if (!exchange || exchange.verified) return
+    if (element.is(element.name, SM) && element.name !== 'r') exchange.refuse('missing')
+    else if (!exchange.refusal || !element.is(element.name, SASL2)) return
+    element.attrs.xmlns = IGNORED
+  })
+}
+
+function startExchange(entity: Client): Exchange {
   let reject!: (error: FastServerProofError) => void
   const exchange: Exchange = {
     verified: false,
@@ -110,14 +141,14 @@ function startExchange(entity: object): Exchange {
     afterVerified: [],
   }
   exchanges.set(entity, exchange)
+  guardClient(entity)
   return exchange
 }
 
-/** Deletes the stored token and reads it back: a failing storage adapter can leave it in place. */
+/** Whether the stored token is gone. A token that cannot be read back may still be stored. */
 async function removeToken(fast: FastModule): Promise<boolean> {
   try {
-    await fast.deleteToken()
-    return !(await fast.fetchToken())
+    return (await fast.deleteToken()) !== false
   } catch {
     return false
   }

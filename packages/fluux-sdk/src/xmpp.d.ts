@@ -82,7 +82,8 @@ declare module '@xmpp/client' {
   export interface FastModule {
     fetchToken: () => FastTokenData | null | Promise<FastTokenData | null>
     saveToken: (token: FastTokenData) => void
-    deleteToken: () => void
+    /** Answers false when storage could not delete the token. */
+    deleteToken: () => boolean | void
     /**
      * One FAST attempt, called by @xmpp/sasl2 with the stored token. Resolves
      * false to make SASL2 continue with the password on the same stream.

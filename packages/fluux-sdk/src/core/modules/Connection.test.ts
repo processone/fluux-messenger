@@ -418,7 +418,7 @@ describe('XMPPClient Connection', () => {
 
     // A token sign-in the server failed to prove ends with its own explanation: it
     // is not a transport failure to retry, and not a wrong password.
-    it('ends a startup sign-in refused for its FAST proof instead of retrying it', async () => {
+    it('ends a startup sign-in refused for its FAST proof and closes its client instead of retrying it', async () => {
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',
         server: 'example.com',
@@ -430,6 +430,7 @@ describe('XMPPClient Connection', () => {
       mockXmppClientInstance._emit('error', refusal)
 
       await expect(connectPromise).rejects.toBe(refusal)
+      expect((xmppClient.connection as any).xmpp).toBeNull()
       expect(mockStores.connection.setError).toHaveBeenLastCalledWith(refusal.message)
       expect(mockStores.connection.setStatus).not.toHaveBeenCalledWith('reconnecting')
       mockClientFactory.mockClear()
