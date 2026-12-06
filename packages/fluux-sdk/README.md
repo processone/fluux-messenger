@@ -178,11 +178,14 @@ preferable to the shared Node default. Treat persisted tokens as credentials:
 restrict access to them and never include them in logs.
 
 A token sign-in completes only when the server's success proves that it knows
-the token (the HT-SHA-256-NONE responder message). When that proof is missing
-or wrong, the connection fails with an error named `FastServerProofError`
-before anything in the success is applied and without sending the password on
-that stream. The SDK deletes the stored token, so the next connection signs in
-with the password.
+the token (the HT-SHA-256-NONE responder message). When that proof is missing,
+undecodable or wrong, the connection fails with an error named
+`FastServerProofError`: nothing in the success is applied, the session is not
+reported online or resumed, and the password is not sent on that stream. The
+SDK deletes the stored token, so the next connection signs in with the
+password. When the storage adapter cannot delete it, the error says so and its
+`tokenRemoved` is false; the next connection may then offer the same token
+again.
 
 For explicit logout, call `disconnect({ invalidateFastToken: true })`. The SDK
 removes the local token synchronously, requests server-side invalidation, and

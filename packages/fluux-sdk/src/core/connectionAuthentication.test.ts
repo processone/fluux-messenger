@@ -12,30 +12,53 @@ const STALE = 'local-only-stale'
 const TOKEN = { mechanism: 'HT-SHA-256-NONE', token: 'fixture-token', expiry: '2099-01-01T00:00:00Z' }
 const ROTATED = { token: 'rotated-fixture-token', expiry: '2099-01-02T00:00:00Z' }
 
-type Proof = 'valid' | 'missing' | 'wrong'
+type Proof = 'valid' | 'missing' | 'wrong' | 'malformed'
+/** What the server sends back for the FAST authenticate. */
+type FastAnswer = 'success' | 'resumption' | 'resumed-without-success' | 'bound-without-success'
+const NS_SM = 'urn:xmpp:sm:3'
+const UNCONFIRMED = xml('message', { to: 'peer@example.invalid', id: 'unconfirmed-1', type: 'chat' }, xml('body', {}, 'sent before the reconnect'))
 
 /** The responder message ejabberd's xmpp_sasl_fast sends: 32 raw bytes of HMAC-SHA-256(token, "Responder"). */
 function responder(token: string): string {
   return createHmac('sha256', token).update('Responder').digest('base64')
 }
 
-/** A FAST success with the inline children ejabberd 26.09 sends, in its order. */
-function fastSuccess(proof: Proof) {
+function proofData(proof: Proof) {
+  if (proof === 'missing') return []
+  if (proof === 'malformed') return [xml('additional-data', {}, 'not base64!')]
+  return [xml('additional-data', {}, responder(proof === 'valid' ? TOKEN.token : 'another-device-token'))]
+}
+
+/**
+ * A FAST success with the inline children ejabberd 26.09 sends, in its order: a
+ * new session through Bind 2, or the resumption of the hydrated one, whose `h`
+ * says the server received the unconfirmed message.
+ */
+function fastSuccess(proof: Proof, resumption: boolean) {
   return xml('success', { xmlns: 'urn:xmpp:sasl:2' },
     xml('token', { xmlns: 'urn:xmpp:fast:0', token: ROTATED.token, expiry: ROTATED.expiry }),
-    xml('bound', { xmlns: 'urn:xmpp:bind:0' },
-      xml('enabled', { xmlns: 'urn:xmpp:sm:3', id: 'fixture-sm-id', resume: 'true', max: '300' })),
-    ...(proof === 'missing' ? [] : [xml('additional-data', {}, responder(proof === 'valid' ? TOKEN.token : 'another-device-token'))]),
+    resumption
+      ? xml('resumed', { xmlns: NS_SM, previd: 'previous-sm-id', h: '1' })
+      : xml('bound', { xmlns: 'urn:xmpp:bind:0' },
+        xml('enabled', { xmlns: NS_SM, id: 'fixture-sm-id', resume: 'true', max: '300' })),
+    ...proofData(proof),
     xml('authorization-identifier', {}, `${JID}/fixture-resource`))
 }
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers() })
 
-async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid' }: {
+async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid', answer = 'success', handshake = false, tokenDeleteFails = false }: {
   token: boolean; acceptToken: boolean; password?: string; sasl2?: boolean; typedJid?: string; proof?: Proof
+  answer?: FastAnswer
+  /** Also run the SDK's connection handshake, which decides when the sign-in is ready. */
+  handshake?: boolean
+  tokenDeleteFails?: boolean
 }) {
   vi.useFakeTimers()
-  const storage = createInMemoryFastTokenStorage()
+  const memory = createInMemoryFastTokenStorage()
+  const storage = tokenDeleteFails
+    ? { ...memory, deleteToken: () => { throw new Error('Keychain item could not be deleted') } }
+    : memory
   if (token) saveFastToken(JID, TOKEN, storage)
   const sdk = new XMPPClient({ debug: false, fastTokenStorage: storage, userAgentId: 'local-fixture' })
   const stores = createMockStores()
@@ -53,7 +76,29 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
   const sentUsernames: string[] = []
   entity.on('error', (error: unknown) => errors.push(error))
   entity.on('online', () => { onlineEvents++ })
+  const ready: boolean[] = []
+  const handshakeErrors: Error[] = []
+  const settledResumptions = vi.spyOn((sdk as any).connection.smPersistence, 'settleResumed')
+  if (handshake) {
+    // A reconnect that kept one message the previous session never confirmed.
+    Object.assign(entity.streamManagement, { id: 'previous-sm-id', outbound: 0, outbound_q: [{ stanza: UNCONFIRMED }] })
+    ;(sdk as any).connection.xmpp = entity
+    entity.start = () => new Promise(() => {})
+    ;(sdk as any).connection.setupConnectionHandlers(
+      (isResumption: boolean) => { ready.push(isResumption) },
+      (error: Error) => { handshakeErrors.push(error) },
+    )
+  }
+  const reply = (element: any) => {
+    entity.emit('element', element)
+    entity.emit(element.is('iq') ? 'stanza' : 'nonza', element)
+  }
   entity.send = async (stanza: any) => {
+    if (stanza.is('iq') && stanza.getChild('bind', 'urn:ietf:params:xml:ns:xmpp-bind')) {
+      queueMicrotask(() => reply(xml('iq', { type: 'result', id: stanza.attrs.id },
+        xml('bind', { xmlns: 'urn:ietf:params:xml:ns:xmpp-bind' }, xml('jid', {}, `${JID}/fixture-resource`)))))
+      return
+    }
     if (!['authenticate', 'auth'].includes(stanza.name)) return
     entity.emit('send', stanza)
     attempts.push(stanza.attrs.mechanism)
@@ -68,14 +113,19 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
     queueMicrotask(() => {
       accepted = valid
       const ns = sasl2 ? 'urn:xmpp:sasl:2' : 'urn:ietf:params:xml:ns:xmpp-sasl'
-      const reply = !valid
+      if (valid && stanza.attrs.mechanism === TOKEN.mechanism && answer !== 'success' && answer !== 'resumption') {
+        reply(answer === 'resumed-without-success'
+          ? xml('resumed', { xmlns: NS_SM, previd: 'previous-sm-id', h: '1' })
+          : xml('features', { xmlns: 'http://etherx.jabber.org/streams' }, xml('bind', { xmlns: 'urn:ietf:params:xml:ns:xmpp-bind' })))
+        return
+      }
+      reply(!valid
         ? xml('failure', { xmlns: ns }, xml('not-authorized', { xmlns: 'urn:ietf:params:xml:ns:xmpp-sasl' }))
-        : stanza.attrs.mechanism === TOKEN.mechanism ? fastSuccess(proof)
-          : xml('success', { xmlns: ns }, ...(sasl2 ? [xml('authorization-identifier', {}, JID)] : []))
-      entity.emit('element', reply)
-      entity.emit('nonza', reply)
+        : stanza.attrs.mechanism === TOKEN.mechanism ? fastSuccess(proof, answer === 'resumption')
+          : xml('success', { xmlns: ns }, ...(sasl2 ? [xml('authorization-identifier', {}, JID)] : [])))
     })
   }
+  entity.sendMany = async (stanzas: any[]) => { for (const stanza of stanzas) await entity.send(stanza) }
   entity.restart = async () => {}
   entity.emit('element', xml('features', { xmlns: 'http://etherx.jabber.org/streams' },
     xml(sasl2 ? 'authentication' : 'mechanisms', { xmlns: sasl2 ? 'urn:xmpp:sasl:2' : 'urn:ietf:params:xml:ns:xmpp-sasl' },
@@ -85,7 +135,8 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
   // Settled once the credentials callback resolved (it logs the success) or xmpp.js reported its failure.
   await vi.waitFor(() => expect(errors.length > 0 || logs().some(line => line.startsWith('Auth succeeded'))).toBe(true))
   for (let i = 0; i < 20; i++) await Promise.resolve()
-  const result = { attempts, accepted, sentPasswords, sentUsernames, streamUser: entity.jid?.local, jid: entity.jid?.toString(), onlineEvents, smEnabled: entity.streamManagement.enabled, errors, remainingToken: fetchFastToken(JID, storage), authMethod: stores.connection.setAuthMethod.mock.calls.at(-1)?.[0], authMechanism: stores.connection.setAuthMechanism.mock.calls.at(-1)?.[0], logs: logs() }
+  const sm = entity.streamManagement
+  const result = { attempts, accepted, sentPasswords, sentUsernames, streamUser: entity.jid?.local, jid: entity.jid?.toString(), onlineEvents, smEnabled: sm.enabled, smQueue: sm.outbound_q.map((item: any) => item.stanza?.attrs.id), smOutbound: sm.outbound, settledResumptions: settledResumptions.mock.calls, ready, handshakeErrors, errors, remainingToken: fetchFastToken(JID, storage), authMethod: stores.connection.setAuthMethod.mock.calls.at(-1)?.[0], authMechanism: stores.connection.setAuthMechanism.mock.calls.at(-1)?.[0], logs: logs() }
   sdk.cancelReconnect()
   return result
 }
@@ -144,33 +195,72 @@ describe('local socketless iOS/web authentication counterfactuals', () => {
 
 // A FAST sign-in completes only when the server's success carries an HT responder
 // proof that verifies: draft-schmaus-kitten-sasl-ht §3.3.1 says the initiator MUST check it.
+type Negotiation = Awaited<ReturnType<typeof negotiate>>
+
+function expectRefused(r: Negotiation, proof: 'missing' | 'wrong', successApplied = false) {
+  expect(r.attempts).toEqual(['HT-SHA-256-NONE'])
+  expect(r.sentPasswords).toEqual([])
+  expect(r.errors).toHaveLength(1)
+  expect(r.errors[0]).toMatchObject({
+    name: 'FastServerProofError',
+    tokenRemoved: true,
+    message: `The server did not prove it knows this device's sign-in token (${proof} FAST responder proof)`,
+  })
+  expect(classifyConnectionError(r.errors[0].message)).toBe('unknown')
+  expect(r.ready).toEqual([])
+  expect(r.handshakeErrors).toEqual([r.errors[0]])
+  if (!successApplied) expect([r.jid, r.onlineEvents]).toEqual([JID, 0])
+  expect(r.smEnabled).toBe(false)
+  // The message the previous session never confirmed still waits to be resent.
+  expect([r.smQueue, r.smOutbound, r.settledResumptions]).toEqual([['unconfirmed-1'], 0, []])
+  // Neither the token sent in the refused success nor the one it was refused for remains.
+  expect(r.remainingToken).toBeNull()
+  expect(r.logs.some(line => line.startsWith('Auth succeeded'))).toBe(false)
+}
+
 describe('FAST server proof', () => {
-  it('accepts a success whose responder proof matches the token, then applies its inline children', async () => {
-    const r = await negotiate({ token: true, acceptToken: true, password: GOOD })
+  it.each([['success', false], ['resumption', true]] as const)('accepts a %s whose responder proof matches the token, then applies it', async (answer, resumed) => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer, handshake: true })
     expect(r.attempts).toEqual(['HT-SHA-256-NONE'])
     expect(r.errors).toEqual([])
     expect([r.authMethod, r.authMechanism]).toEqual(['fast-token', 'HT-SHA-256-NONE'])
     expect(r.jid).toBe(`${JID}/fixture-resource`)
-    expect(r.onlineEvents).toBe(1)
+    expect(r.ready).toEqual([resumed])
     expect(r.smEnabled).toBe(true)
+    // The resumption's h confirmed the message; a new session drops the old queue.
+    expect([r.smQueue, r.settledResumptions]).toEqual([[], resumed ? [['previous-sm-id', 1]] : []])
     expect(r.remainingToken?.token).toBe(ROTATED.token)
   })
 
-  it.each(['missing', 'wrong'] as const)('refuses a success with a %s proof before applying it, without trying the password', async (proof) => {
-    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, proof })
-    expect(r.attempts).toEqual(['HT-SHA-256-NONE'])
-    expect(r.sentPasswords).toEqual([])
+  it.each([
+    ['missing', 'success'],
+    ['wrong', 'success'],
+    ['malformed', 'success'],
+    ['wrong', 'resumption'],
+  ] as const)('refuses a %s proof in a %s before applying it, without trying the password', async (proof, answer) => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, proof, answer, handshake: true })
+    expectRefused(r, proof === 'missing' ? 'missing' : 'wrong')
+  })
+
+  it('refuses a sign-in the server reports as a resumed session instead of a success', async () => {
+    expectRefused(await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'resumed-without-success', handshake: true }), 'missing')
+  })
+
+  it('refuses a sign-in the server completes through resource binding instead of a success', async () => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'bound-without-success', handshake: true })
+    // xmpp.js itself binds and reports online; the SDK does not count it as signed in.
+    expect([r.jid, r.onlineEvents]).toEqual([`${JID}/fixture-resource`, 1])
+    expectRefused(r, 'missing', true)
+  })
+
+  it('says so when the refused token cannot be removed from storage', async () => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, proof: 'wrong', handshake: true, tokenDeleteFails: true })
     expect(r.errors).toHaveLength(1)
     expect(r.errors[0]).toMatchObject({
       name: 'FastServerProofError',
-      message: `The server did not prove it knows this device's sign-in token (${proof} FAST responder proof)`,
+      tokenRemoved: false,
+      message: "The server did not prove it knows this device's sign-in token (wrong FAST responder proof). The token could not be removed from this device",
     })
-    expect(classifyConnectionError(r.errors[0].message)).toBe('unknown')
-    expect(r.jid).toBe(JID)
-    expect(r.onlineEvents).toBe(0)
-    expect(r.smEnabled).toBe(false)
-    // Neither the token sent in the refused success nor the one it was refused for remains.
-    expect(r.remainingToken).toBeNull()
-    expect(r.logs.some(line => line.startsWith('Auth succeeded'))).toBe(false)
+    expect(r.remainingToken?.token).toBe(TOKEN.token)
   })
 })

@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ClientOptions } from '@xmpp/client'
 import { XMPPClient, getInternalSurfaceForTesting, bindStoresForTesting } from '../XMPPClient'
 import { FastTokenLogoutError } from '../errors'
+import { FastServerProofError } from '../fastServerProof'
 import {
   DIRECT_WEBSOCKET_PRECHECK_TIMEOUT_MS,
   FOREGROUND_VERIFY_TIMEOUT_MS,
@@ -413,6 +414,27 @@ describe('XMPPClient Connection', () => {
         'Connection error: Connection attempt timed out after 30s',
         'error'
       )
+    })
+
+    // A token sign-in the server failed to prove ends with its own explanation: it
+    // is not a transport failure to retry, and not a wrong password.
+    it('ends a startup sign-in refused for its FAST proof instead of retrying it', async () => {
+      const connectPromise = xmppClient.connect({
+        jid: 'user@example.com',
+        server: 'example.com',
+        skipDiscovery: true,
+        autoRetryOnTransientFailure: true,
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      const refusal = new FastServerProofError('wrong')
+      mockXmppClientInstance._emit('error', refusal)
+
+      await expect(connectPromise).rejects.toBe(refusal)
+      expect(mockStores.connection.setError).toHaveBeenLastCalledWith(refusal.message)
+      expect(mockStores.connection.setStatus).not.toHaveBeenCalledWith('reconnecting')
+      mockClientFactory.mockClear()
+      await vi.advanceTimersByTimeAsync(RECONNECT_ATTEMPT_TIMEOUT_MS)
+      expect(mockClientFactory).not.toHaveBeenCalled()
     })
 
     it('should route a stalled auto-reconnect-style initial connect into the retry loop', async () => {

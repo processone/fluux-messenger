@@ -67,7 +67,7 @@ import { resolveSmRequestSeconds } from './smResumptionPolicy'
 import { ClientStateIndication } from './clientStateIndication'
 import { fetchFastToken, saveFastToken, deleteFastToken } from '../fastTokenStorage'
 import { invalidateFastTokenOnServer } from '../fastTokenInvalidation'
-import { requireFastServerProof } from '../fastServerProof'
+import { FastServerProofError, refuseUnverifiedSignIn, requireFastServerProof } from '../fastServerProof'
 import { buildUserAgentElement } from '../userAgent'
 import { ProxyManager } from './proxyManager'
 import { ConnectionSecurityTracker } from './connectionSecurity'
@@ -2130,10 +2130,12 @@ export class Connection extends BaseModule {
         // xmpp.js calls deleteToken() whenever it takes the "invalid token" path,
         // including when no token existed (isTokenValid(undefined) === false).
         // Only log when a token was actually present to avoid spurious noise on first login.
-        if (this.fetchStoredFastToken(bareJid) !== null) {
+        const present = this.fetchStoredFastToken(bareJid) !== null
+        if (!this.deleteStoredFastToken(bareJid)) {
+          logWarn('FAST token removal from client storage failed')
+        } else if (present) {
           logInfo('FAST token invalidated/deleted')
         }
-        this.deleteStoredFastToken(bareJid)
       }
       requireFastServerProof(fastModule)
     }
@@ -2407,7 +2409,7 @@ export class Connection extends BaseModule {
       // For traditional stream-feature resumption, the nonza handler fires first (registered
       // earlier) and sets resolved=true, making this a no-op there.
       sm.on('resumed', () => {
-        if (resolved) return
+        if (resolved || refuseUnverifiedSignIn(clientAtStart)) return
         const smLive = this.xmpp?.streamManagement
         const previd = smLive?.id || ''
         const inbound = smLive ? (smLive.inbound || 0) : 0
@@ -2437,6 +2439,8 @@ export class Connection extends BaseModule {
     // EventEmitter when we manually hydrate SM state, so we intercept the raw
     // stanzas to reliably update our cache and persistence.
     this.xmpp.on('nonza', (nonza: Element) => {
+      if ((nonza.is('enabled', 'urn:xmpp:sm:3') || nonza.is('resumed', 'urn:xmpp:sm:3'))
+        && refuseUnverifiedSignIn(clientAtStart)) return
       if (nonza.is('enabled', 'urn:xmpp:sm:3')) {
         // SM successfully enabled (new session)
         const smId = nonza.attrs.id ? String(nonza.attrs.id).slice(0, 8) + '...' : 'none'
@@ -2493,6 +2497,8 @@ export class Connection extends BaseModule {
     // Note: When SM resume succeeds, xmpp.js does NOT emit 'online', only 'resumed'
     // Therefore, whenever 'online' fires, it's a new session.
     this.xmpp.on('online', () => {
+      // A FAST sign-in is online only once the server proved it holds the token.
+      if (refuseUnverifiedSignIn(clientAtStart)) return
       logInfo(`Connection handshake complete: online (resolved=${resolved})`)
       this.smPersistence.settleNewSession()
       // SM enabled inline (SASL2 Bind 2) produces no top-level <enabled/>. xmpp.js emits
@@ -2732,8 +2738,13 @@ export class Connection extends BaseModule {
       const message = err.message?.toLowerCase() || ''
       logInfo(`Stream error: ${message}`)
 
-      // Detect resource conflict (another client logged in with same resource)
-      if (message.includes('conflict')) {
+      if (err instanceof FastServerProofError) {
+        // Ends this sign-in with its own explanation: neither a transport failure
+        // to retry on another endpoint nor a wrong password.
+        this.sendMachineEvent({ type: 'AUTH_ERROR', error: err.message }, 'stream-error:fast-proof')
+        this.stores.console.addEvent(`Sign-in refused: ${err.message}`, 'error')
+      } else if (message.includes('conflict')) {
+        // Resource conflict (another client logged in with same resource)
         this.sendMachineEvent({ type: 'CONFLICT' }, 'stream-error:conflict')
         this.stores.console.addEvent('Disconnected: Resource conflict (another client connected)', 'error')
         console.error('[XMPP] Resource conflict: another client connected with the same account')
