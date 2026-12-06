@@ -6,6 +6,7 @@
  */
 
 import { raceDeadline } from '../../utils/deadline'
+import { retireFastExchange } from '../fastServerProof'
 
 // ── Constants ──────────────────────────────────────────────────────────────────
 //
@@ -30,14 +31,20 @@ export function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T | voi
  *
  * Unlike client.stop() which tries to send </stream:stream> and wait for
  * server close (which can hang when the socket is dead), this:
- * 1. Strips all event listeners to prevent stale events from firing
- * 2. Force-closes the underlying WebSocket
+ * 1. Ends a FAST sign-in still waiting on the server, applying nothing it brings
+ * 2. Strips all event listeners to prevent stale events from firing
+ * 3. Force-closes the underlying WebSocket
  *
  * Use this during reconnection when the socket is already dead.
  * For user-initiated disconnect, use the graceful stop() instead.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export function forceDestroyClient(client: any): void {
+  // Before the listeners go, as the FAST exchange's own 'disconnect' listener
+  // goes with them: an exchange still waiting on the server would otherwise go
+  // on to apply its success, or remove the token, after the client is gone.
+  retireFastExchange(client)
+
   // Strip all event listeners to prevent stale events from interfering
   // with the reconnection flow. xmpp.js Client extends EventEmitter.
   try {

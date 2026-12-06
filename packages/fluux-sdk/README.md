@@ -185,7 +185,10 @@ reported online or resumed, and the password is not sent on that stream. The
 SDK deletes the stored token, so the next connection signs in with the
 password. When the storage adapter cannot delete it, the error says so and its
 `tokenRemoved` is false; the next connection may then offer the same token
-again.
+again. A token the server declines (`not-authorized` or `credentials-expired`)
+is deleted and the password is tried on the same stream; any other failure the
+server answers the token with ends the connection with that error, without the
+password.
 
 For explicit logout, call `disconnect({ invalidateFastToken: true })`. The SDK
 removes the local token synchronously, requests server-side invalidation, and
