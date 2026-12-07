@@ -109,7 +109,7 @@ function fastSuccess(proof: Proof, resumption: boolean) {
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks() })
 
-async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid', answer = 'success', trailing = false, then, afterDeadline = false, handshake = false, tokenDeleteFails = false, lateSuccess = false }: {
+async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid', answer = 'success', trailing = false, then, stall = false, afterDeadline = false, handshake = false, tokenDeleteFails = false, lateSuccess = false }: {
   token: boolean; acceptToken: boolean; password?: string; sasl2?: boolean; typedJid?: string; proof?: Proof
   answer?: FastAnswer
   /** The server sends trailingTraffic, or these elements, right behind the success, in the same read. */
@@ -119,6 +119,8 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
    * socket closes or the SDK discards the client (with `handshake`).
    */
   then?: 'close' | 'disconnect' | 'discard'
+  /** The server answers no password authenticate; the stream ends as `then` says once one is sent. */
+  stall?: boolean
   /** Then the SDK's deadline for the sign-in passes. */
   afterDeadline?: boolean
   /** Also run the SDK's connection handshake, which decides when the sign-in is ready. */
@@ -205,6 +207,10 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
       sentUsernames.push(fields[1])
       sentPasswords.push(fields[2])
       valid = fields[2] === GOOD
+      if (stall) {
+        queueMicrotask(endStream)
+        return
+      }
     }
     queueMicrotask(() => {
       accepted = valid
@@ -248,12 +254,15 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
         : fast ? fastSuccess(proof, answer === 'resumption')
           : xml('success', { xmlns: ns }, ...(sasl2 ? [xml('authorization-identifier', {}, JID)] : [])))
       if (fast && trailing) for (const element of trailing === true ? trailingTraffic(answer === 'resumption') : trailing()) reply(element)
-      // As xmpp.js reads the server's stream close: it stops reading, then reports it.
-      if (fast && then === 'close') { entity._detachParser(); entity._status('close', { clean: true }) }
-      if (fast && then === 'disconnect') entity.emit('disconnect', { clean: false })
-      if (fast && then === 'discard') (sdk as any).connection.cleanupClient()
-      if (fast && then) streamEnded = true
+      if (fast) endStream()
     })
+  }
+  const endStream = () => {
+    // As xmpp.js reads the server's stream close: it stops reading, then reports it.
+    if (then === 'close') { entity._detachParser(); entity._status('close', { clean: true }) }
+    if (then === 'disconnect') entity.emit('disconnect', { clean: false })
+    if (then === 'discard') (sdk as any).connection.cleanupClient()
+    if (then) streamEnded = true
   }
   entity.sendMany = async (stanzas: any[]) => { for (const stanza of stanzas) await entity.send(stanza) }
   entity.restart = async () => {}
@@ -270,7 +279,7 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
   }
   if (afterDeadline) await vi.advanceTimersByTimeAsync(SASL_AUTH_TIMEOUT_MS)
   const sm = entity.streamManagement
-  const result = { attempts, accepted, sentPasswords, sentUsernames, streamUser: entity.jid?.local, jid: entity.jid?.toString(), onlineEvents, received, smSent, smInbound: sm.inbound, smEnabled: sm.enabled, smQueue: sm.outbound_q.map((item: any) => item.stanza?.attrs.id), smOutbound: sm.outbound, settledResumptions: settledResumptions.mock.calls, ready, handshakeErrors, errors, emittedErrors: emitted.mock.calls.filter(([event]) => event === 'error').map(([, error]) => error), socketEnds, remainingToken: fetchFastToken(JID, memory), authMethod: stores.connection.setAuthMethod.mock.calls.at(-1)?.[0], authMechanism: stores.connection.setAuthMechanism.mock.calls.at(-1)?.[0], logs: logs() }
+  const result = { attempts, accepted, sentPasswords, sentUsernames, streamUser: entity.jid?.local, jid: entity.jid?.toString(), onlineEvents, received, smSent, smInbound: sm.inbound, smEnabled: sm.enabled, smQueue: sm.outbound_q.map((item: any) => item.stanza?.attrs.id), smOutbound: sm.outbound, settledResumptions: settledResumptions.mock.calls, ready, handshakeErrors, errors, emittedErrors: emitted.mock.calls.filter(([event]) => event === 'error').map(([, error]) => error), thrownEmits: emitted.mock.results.filter(result => result.type === 'throw').map(result => result.value), socketEnds, remainingToken: fetchFastToken(JID, memory), authMethod: stores.connection.setAuthMethod.mock.calls.at(-1)?.[0], authMechanism: stores.connection.setAuthMechanism.mock.calls.at(-1)?.[0], logs: logs() }
   sdk.cancelReconnect()
   return result
 }
@@ -308,6 +317,16 @@ describe('local socketless iOS/web authentication counterfactuals', () => {
     expect(r.errors).toEqual([])
     expect(r.remainingToken).toBeNull()
     expect(r.logs).toContain(`Auth refused: FAST token (SASL: HT-SHA-256-NONE, source: SASL2, condition: ${condition})`)
+  })
+  // The server never answers the password and then closes the stream: the SDK discards the
+  // client at once, and the sign-in deadline still running on it passes later.
+  it('a password sign-in still pending when the server closes the stream ends at once, and its deadline later raises nothing', async () => {
+    const r = await negotiate({ token: false, acceptToken: false, password: GOOD, stall: true, then: 'close', handshake: true, afterDeadline: true })
+    expect(r.attempts).toEqual(['PLAIN'])
+    expect(r.handshakeErrors.map(error => error.message)).toEqual(['Stream closed by the server during connection handshake'])
+    expect(r.socketEnds).toBe(1)
+    expect(r.emittedErrors).toMatchObject([{ message: 'SASL authentication timed out' }])
+    expect(r.thrownEmits).toEqual([])
   })
   it('a working FAST token masks a stale password, matching a possible successful web path', async () => {
     const r = await negotiate({ token: true, acceptToken: true, password: STALE })

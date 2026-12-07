@@ -147,7 +147,7 @@ export function requireFastServerProof(client: Client, fast: FastModule): void {
     if (!exchange) return accepted
     if (exchange.refusal || exchange.fatal) {
       const tokenRemoved = await removeToken(fast)
-      // Unless the client was discarded meanwhile, leaving no listener for the error.
+      // Unless the client was discarded meanwhile: nothing waits on its sign-in any more.
       if (!exchange.retired) {
         throw exchange.refusal
           ? new FastServerProofError(exchange.refusal, tokenRemoved)

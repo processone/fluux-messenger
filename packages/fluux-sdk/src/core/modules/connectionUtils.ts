@@ -51,6 +51,10 @@ export function forceDestroyClient(client: any): void {
     if (typeof client.removeAllListeners === 'function') {
       client.removeAllListeners()
     }
+    // Work still pending on the client, such as the SDK's sign-in deadline or an
+    // IQ timeout, ends in xmpp.js emitting 'error', which throws out of its
+    // promise chain as an unhandled rejection when nothing listens.
+    if (typeof client.on === 'function') client.on('error', () => {})
   } catch {
     // Ignore — client may be in a broken state
   }

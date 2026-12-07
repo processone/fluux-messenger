@@ -2097,8 +2097,8 @@ export class Connection extends BaseModule {
           ])
           authentication.succeeded()
         } catch (error) {
-          // Its stream is gone, and with it what the attempt was for: nothing to
-          // report, and a client the SDK discarded has no listener left for an error.
+          // Its stream is gone, and with it what the attempt was for: there is
+          // nothing to report.
           if (error instanceof FastExchangeEndedError) return
           authentication.failed()
           throw error
