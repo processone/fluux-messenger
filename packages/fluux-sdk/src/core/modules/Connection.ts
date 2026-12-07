@@ -237,8 +237,9 @@ export class Connection extends BaseModule {
   private smResumeCompleted = false
 
   // Stanzas resent behind a SASL2 <success> that resumes the stream, kept from
-  // the modules until that resumption is confirmed (see the `element` listener).
-  private inlineResumeHold: { client: Client; stanzas: Element[] } | null = null
+  // the modules until that resumption is confirmed (see the `element` listener),
+  // with the Stream Management count of stanzas received before them.
+  private inlineResumeHold: { client: Client; stanzas: Element[]; inbound?: number } | null = null
 
   // SM state persistence (cache + storage)
   private smPersistence: SmPersistence
@@ -2094,6 +2095,10 @@ export class Connection extends BaseModule {
             }),
             new Promise<never>((_, reject) => {
               saslTimeoutId = setTimeout(() => {
+                // A client discarded mid-sign-in (its socket destroyed, its listeners
+                // stripped) never settles it; its attempt has already ended, and
+                // rejecting would raise an error that no listener receives.
+                if (this.xmpp !== xmppClient) return
                 logErr(`SASL timeout after ${SASL_AUTH_TIMEOUT_MS}ms`)
                 reject(new Error('SASL authentication timed out'))
               }, SASL_AUTH_TIMEOUT_MS)
@@ -2215,10 +2220,10 @@ export class Connection extends BaseModule {
           // confirms the resumption only after checking the server's final SASL
           // data (a FAST token's signature) and resending its own queue. Hold those
           // stanzas, in receipt order, until the resumed session opens its replay
-          // window: an unconfirmed resumption must not count them as missed.
+          // window: nothing from a resumption that is never confirmed reaches the stores.
           if (resumed && xmppClient === this.xmpp) {
-            if (this.inlineResumeHold) this.releaseInlineResumeHold(this.inlineResumeHold.client)
-            this.inlineResumeHold = { client: xmppClient, stanzas: [] }
+            if (this.inlineResumeHold) this.discardInlineResumeHold(this.inlineResumeHold.client)
+            this.inlineResumeHold = { client: xmppClient, stanzas: [], inbound: xmppClient.streamManagement?.inbound }
           }
           return
         }
@@ -2245,14 +2250,30 @@ export class Connection extends BaseModule {
 
   /**
    * Hands the stanzas held since an inline resumption to the modules, in receipt
-   * order. Released inside the resumed session's replay window, resent messages
-   * count as missed; released after an attempt that ended unconfirmed, they do not.
+   * order, once that resumption is confirmed: inside the resumed session's replay
+   * window, resent messages count as missed.
    */
   private releaseInlineResumeHold(client: Client): void {
     const hold = this.inlineResumeHold
     if (hold?.client !== client) return
     this.inlineResumeHold = null
     for (const stanza of hold.stanzas) this.deliverStanza(stanza)
+  }
+
+  /**
+   * Drops the stanzas held for a resumption that was never confirmed. xmpp.js
+   * counted them as received; take them out of that count, and out of the copy
+   * kept for the next resumption (a dead socket may have saved it meanwhile), so
+   * that resumption reports them unhandled and the server sends them again.
+   */
+  private discardInlineResumeHold(client: Client): void {
+    const hold = this.inlineResumeHold
+    if (hold?.client !== client) return
+    this.inlineResumeHold = null
+    const sm = client.streamManagement
+    if (!sm || hold.inbound === undefined) return
+    sm.inbound = hold.inbound
+    this.smPersistence.getState(client)
   }
 
   private setConnectionMethod(method: ConnectionMethod | null): void {
@@ -2694,7 +2715,7 @@ export class Connection extends BaseModule {
         },
         attemptedSmState
       )
-    }).finally(() => this.releaseInlineResumeHold(clientForThisAttempt))
+    }).finally(() => this.discardInlineResumeHold(clientForThisAttempt))
   }
 
   /**
@@ -3427,8 +3448,7 @@ export class Connection extends BaseModule {
 
     logInfo('cleanupClient: stopping old client')
 
-    // Before its listeners go: a client dropped mid-resumption still hands over what it received.
-    this.releaseInlineResumeHold(clientToClean)
+    this.discardInlineResumeHold(clientToClean)
 
     this.smPersistence.keepUnacknowledged(clientToClean)
 

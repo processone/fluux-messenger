@@ -55,6 +55,8 @@ class ControlledServer {
   rooms = new Set<string>()
   /** What each SASL 2 <authenticate/> carried and how the server answered it. */
   inlineAuths: Array<{ resumePrevid?: string; bindEnable: boolean; answered: 'resumed' | 'failed' | 'enabled' | 'bound'; session?: string }> = []
+  /** The `h` each inline resumption reported: how many of the server's stanzas the client says it handled. */
+  inlineResumeH: number[] = []
   /** Stanzas sent to the client since the current session was enabled: the `h` its acks must report. */
   sent = 0
   /** Stanzas queued for the client while it was away, resent right behind `<resumed/>` in the same write. */
@@ -127,8 +129,8 @@ class ControlledServer {
         send('<success xmlns="urn:ietf:params:xml:ns:xmpp-sasl"/>')
       } else if (el.name === 'authenticate') {
         // XEP-0388 with inline Bind 2 (XEP-0386) enable, or inline XEP-0198 resume.
-        // A client that refused the last <success> tries its password on the same stream; end it instead.
-        if (provedWrongly) { ws.close(); return }
+        // A client that refused the last <success> tries its password on the same stream; refuse it.
+        if (provedWrongly) { send(`<failure xmlns="${SASL2}"><malformed-request xmlns="urn:ietf:params:xml:ns:xmpp-sasl"/></failure>`); return }
         authed = true
         const resume = el.getChild('resume', SM)
         const enable = el.getChild('bind', BIND2)?.getChild('enable', SM)
@@ -139,6 +141,7 @@ class ControlledServer {
         provedWrongly = !!proof && this.wrongTokenProof
         const who = `<authorization-identifier>alice@example.com/web</authorization-identifier>${proof ? `<additional-data>${proof}</additional-data>` : ''}`
         if (resume) {
+          this.inlineResumeH.push(Number(resume.attrs.h))
           const ok = this.resumable && resume.attrs.previd === this.lastSm
           this.inlineAuths.push({ resumePrevid: String(resume.attrs.previd), bindEnable: false, answered: ok ? 'resumed' : 'failed', session: this.lastSm })
           if (ok) {
@@ -442,15 +445,19 @@ describe('stream management resumption against a controlled XMPP server', { time
     client.subscribe('room:message', ({ message, treatDelayedAsNew }) => {
       received.push({ id: message.id, missedLive: !!treatDelayedAsNew })
     })
+    // Every module, and through them every store, reads stanzas from this feed.
+    const reached: string[] = []
+    client.onStanza(stanza => { if (String(stanza.attrs.id).startsWith('away-')) reached.push(String(stanza.attrs.id)) })
     await client.connect({
       jid: 'alice@example.com', password: 'secret', server: `ws://localhost:${server.port}`,
       skipDiscovery: true, resource: 'web',
     })
     await until(() => client.getStreamManagementState() !== null)
-    server.held = [1, 2, 3, 4, 5].map(n =>
+    const away = [1, 2, 3, 4, 5].map(n =>
       `<message xmlns="jabber:client" from="${room}/bob" to="alice@example.com/web" type="groupchat" id="away-${n}"><body>while away ${n}</body><delay xmlns="urn:xmpp:delay" from="example.com" stamp="2026-01-01T00:00:0${n}Z">Resent</delay></message>`)
+    server.held = [...away]
     const events = () => stores.console.addEvent.mock.calls.map(call => String(call[0]))
-    return { received, events }
+    return { received, reached, away, events }
   }
   const inlineResumes = () => server.inlineAuths.filter(a => a.answered === 'resumed').length
 
@@ -467,17 +474,28 @@ describe('stream management resumption against a controlled XMPP server', { time
     expect(server.last(inline ? 'authenticate' : 'auth')!.attrs.mechanism).toBe(fastToken ? 'HT-SHA-256-NONE' : 'PLAIN')
   })
 
-  // The same resend behind a <success> whose FAST token proof the client refuses: the resumption is
-  // never confirmed, so the messages must not count as missed. They still arrive, as before, as history.
-  it('receives room messages resent behind an inline resumption it refuses as history, not as missed', async () => {
-    const { received, events } = await signInWatchingRoom(true, 'fixture-token')
+  // The same resend behind a <success> whose FAST token proof the client refuses. That resumption is
+  // never confirmed, so nothing behind it may reach the client's modules, to be counted or stored. The
+  // client leaves those messages out of what it reports handled, so the server, which keeps what is
+  // unacknowledged, sends them again on the next resumption, where they count as missed.
+  it('keeps room messages resent behind an inline resumption it refuses away from the room until one it confirms', async () => {
+    const { received, reached, away, events } = await signInWatchingRoom(true, 'fixture-token')
+    const handledBeforeDrop = server.sent
     server.wrongTokenProof = true
     server.drop()
-    await until(() => inlineResumes() === 1 && received.length === 5)
+    await until(() => events().includes('Reconnect attempt failed: Responder message from server was wrong'))
 
-    expect(received).toEqual([1, 2, 3, 4, 5].map(n => ({ id: `away-${n}`, missedLive: false })))
-    expect(events()).toContain('Reconnect attempt failed: Responder message from server was wrong')
+    expect(reached).toEqual([])
+    expect(received).toEqual([])
     expect(events().filter(event => event.includes('resumed'))).toEqual([])
+
+    server.wrongTokenProof = false
+    server.held = [...away]
+    await until(() => inlineResumes() === 2 && received.length === 5)
+
+    expect(server.inlineResumeH).toEqual([handledBeforeDrop, handledBeforeDrop])
+    expect([...new Set(reached)]).toEqual(['away-1', 'away-2', 'away-3', 'away-4', 'away-5'])
+    expect(received).toEqual([1, 2, 3, 4, 5].map(n => ({ id: `away-${n}`, missedLive: true })))
   })
 
   it('after a real server restart starts a new session, catches up from the archive and rejoins the room once', async () => {
