@@ -117,8 +117,6 @@ test('an open Connection detail follows checking and disconnect rather than keep
   await expect(page.getByRole('button', { name: /Connection Level 3/ })).toHaveCount(0)
 })
 
-// Captain's ruling: the web version does not offer the TLS connection security level. A browser
-// negotiates TLS itself, so the web keeps only the transport the Connection row showed before.
 test('the web shows the WebSocket transport without a security level or details', async ({ page }) => {
   await boot(page, 'web')
   await page.evaluate(() => {
@@ -134,6 +132,32 @@ test('the web shows the WebSocket transport without a security level or details'
   await expect(account.getByRole('button', { name: /^Connection/ })).toHaveCount(0)
   await expect(account.getByLabel('Minimum connection level')).toHaveCount(0)
   await capture(page, 'web-account')
+  await account.getByText('Connection', { exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Connection security' })).toHaveCount(0)
+})
+
+test('the web says a WebSocket is not encrypted, then checking, without offering details', async ({ page }) => {
+  await boot(page, 'web')
+  await page.evaluate(() => {
+    const store = (window as unknown as { __connectionStore: { getState(): { setConnectionMethod(method: string): void; setConnectionSecurity(report: ConnectionSecurity): void } } }).__connectionStore.getState()
+    store.setConnectionMethod('websocket')
+    store.setConnectionSecurity({ status: 'plaintext', route: 'websocket', identity: 'unknown', version: null, group: null, suite: null, obsolete: [] })
+  })
+  const account = page.locator('section', { has: page.getByRole('heading', { name: 'Account', exact: true }) }).last()
+  await expect(account.getByText('Not encrypted', { exact: true })).toBeVisible()
+  await expect(account.getByText('WebSocket', { exact: true })).toBeVisible()
+  await expect(account.getByRole('button', { name: /^Connection/ })).toHaveCount(0)
+  await capture(page, 'web-account-plain')
+  await page.evaluate(() => {
+    const store = (window as unknown as { __connectionStore: { getState(): { jid: string | null; setStatus(status: string): void } } }).__connectionStore.getState()
+    const jid = store.jid!.split('/')[0]
+    sessionStorage.setItem(`xmpp-session:${jid}`, JSON.stringify({ jid, password: 'fixture-password', server: 'localhost' }))
+    store.setStatus('reconnecting')
+  })
+  await expect(account.getByText('Checking connection', { exact: true })).toBeVisible()
+  await expect(account.getByText('WebSocket', { exact: true })).toBeVisible()
+  await expect(account.getByRole('button', { name: /^Connection/ })).toHaveCount(0)
+  await capture(page, 'web-account-checking')
   await account.getByText('Connection', { exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Connection security' })).toHaveCount(0)
 })

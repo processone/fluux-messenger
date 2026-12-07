@@ -10,19 +10,21 @@ export function ConnectionSecurityRow() {
   const { t } = useTranslation()
   const { status, isConnected, connectionMethod, connectionSecurity } = useConnection()
   const [detailsOpen, setDetailsOpen] = useState(false)
-  // A browser negotiates TLS itself and never tells Fluux which algorithms it chose, so the
-  // web shows only the transport, with no security level to read or details to open.
+  const state = isConnected ? connectionSecurity?.status ?? 'unavailable'
+    : status === 'connecting' || status === 'reconnecting' ? 'checking' : 'disconnected'
+  const label = t(`profile.tls.${state}`)
+  // A browser negotiates TLS itself and never tells Fluux which algorithms it chose, so the web
+  // offers no security level and no details. It still says when a connection is plain or being
+  // checked, because those need no TLS reading.
   if (!platform().nativeXmppProxy) {
-    return connectionMethod ? (
-      <SettingsRow label={t('profile.connection')}>
-        <span className="text-sm text-fluux-muted">{t(`profile.connectionMethod_${connectionMethod}`)}</span>
+    const notice = state === 'plaintext' || state === 'checking' ? label : undefined
+    return connectionMethod || notice ? (
+      <SettingsRow label={t('profile.connection')} description={notice}>
+        {connectionMethod && <span className="text-sm text-fluux-muted">{t(`profile.connectionMethod_${connectionMethod}`)}</span>}
       </SettingsRow>
     ) : null
   }
   const live = isConnected && connectionSecurity?.status !== 'disconnected' ? connectionSecurity : null
-  const state = isConnected ? connectionSecurity?.status ?? 'unavailable'
-    : status === 'connecting' || status === 'reconnecting' ? 'checking' : 'disconnected'
-  const label = t(`profile.tls.${state}`)
   const unavailable = t('profile.tls.unavailable')
   const algorithm = (value: TlsAlgorithm | null | undefined) => value
     ? `${value.name} (0x${value.id.toString(16).padStart(4, '0').toUpperCase()})`
