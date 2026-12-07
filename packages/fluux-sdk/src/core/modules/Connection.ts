@@ -67,6 +67,7 @@ import { resolveSmRequestSeconds } from './smResumptionPolicy'
 import { ClientStateIndication } from './clientStateIndication'
 import { fetchFastToken, saveFastToken, deleteFastToken } from '../fastTokenStorage'
 import { invalidateFastTokenOnServer } from '../fastTokenInvalidation'
+import { FastExchangeEndedError, FastServerProofError, FastTokenFailureError, refuseUnverifiedSignIn, requireFastServerProof } from '../fastServerProof'
 import { buildUserAgentElement } from '../userAgent'
 import { ProxyManager } from './proxyManager'
 import { ConnectionSecurityTracker } from './connectionSecurity'
@@ -2096,6 +2097,9 @@ export class Connection extends BaseModule {
           ])
           authentication.succeeded()
         } catch (error) {
+          // Its stream is gone, and with it what the attempt was for: there is
+          // nothing to report.
+          if (error instanceof FastExchangeEndedError) return
           authentication.failed()
           throw error
         } finally {
@@ -2129,10 +2133,14 @@ export class Connection extends BaseModule {
         // xmpp.js calls deleteToken() whenever it takes the "invalid token" path,
         // including when no token existed (isTokenValid(undefined) === false).
         // Only log when a token was actually present to avoid spurious noise on first login.
-        if (this.fetchStoredFastToken(bareJid) !== null) {
+        const present = this.fetchStoredFastToken(bareJid) !== null
+        const removed = this.deleteStoredFastToken(bareJid)
+        if (!removed) {
+          logWarn('FAST token removal from client storage failed')
+        } else if (present) {
           logInfo('FAST token invalidated/deleted')
         }
-        this.deleteStoredFastToken(bareJid)
+        return removed
       }
     }
 
@@ -2159,6 +2167,9 @@ export class Connection extends BaseModule {
       patchSmResumeQueue(xmppClient, (session, h) => this.smPersistence.settleResumed(session, h))
     }
     patchIncomingUnparsableAddress(xmppClient)
+    // Last of the wrappers around xmpp.js's element entry point, so none of the
+    // others reads what a FAST exchange holds back.
+    if (fastModule) requireFastServerProof(xmppClient, fastModule)
 
     // Intercept <stream:features> before middleware to strip <sm> when SM was
     // negotiated INLINE via SASL2 (bind2 <enabled> or inline <resumed> inside
@@ -2405,7 +2416,7 @@ export class Connection extends BaseModule {
       // For traditional stream-feature resumption, the nonza handler fires first (registered
       // earlier) and sets resolved=true, making this a no-op there.
       sm.on('resumed', () => {
-        if (resolved) return
+        if (resolved || refuseUnverifiedSignIn(clientAtStart)) return
         const smLive = this.xmpp?.streamManagement
         const previd = smLive?.id || ''
         const inbound = smLive ? (smLive.inbound || 0) : 0
@@ -2435,6 +2446,8 @@ export class Connection extends BaseModule {
     // EventEmitter when we manually hydrate SM state, so we intercept the raw
     // stanzas to reliably update our cache and persistence.
     this.xmpp.on('nonza', (nonza: Element) => {
+      if ((nonza.is('enabled', 'urn:xmpp:sm:3') || nonza.is('resumed', 'urn:xmpp:sm:3'))
+        && refuseUnverifiedSignIn(clientAtStart)) return
       if (nonza.is('enabled', 'urn:xmpp:sm:3')) {
         // SM successfully enabled (new session)
         const smId = nonza.attrs.id ? String(nonza.attrs.id).slice(0, 8) + '...' : 'none'
@@ -2491,6 +2504,8 @@ export class Connection extends BaseModule {
     // Note: When SM resume succeeds, xmpp.js does NOT emit 'online', only 'resumed'
     // Therefore, whenever 'online' fires, it's a new session.
     this.xmpp.on('online', () => {
+      // A FAST sign-in is online only once the server proved it holds the token.
+      if (refuseUnverifiedSignIn(clientAtStart)) return
       logInfo(`Connection handshake complete: online (resolved=${resolved})`)
       this.smPersistence.settleNewSession()
       // SM enabled inline (SASL2 Bind 2) produces no top-level <enabled/>. xmpp.js emits
@@ -2540,6 +2555,18 @@ export class Connection extends BaseModule {
       onError(new Error(transportMessage
         ? `${transportMessage} (${bridgeReason})`
         : 'Socket disconnected during connection handshake'))
+    })
+
+    // The server closed the stream: xmpp.js stops reading it but leaves the
+    // socket open. Ending the attempt here cancels the deadline that would have
+    // discarded the client, so this attempt's client is discarded here. An
+    // attempt that already ended, as on a stream error, keeps its outcome.
+    this.xmpp.on('close', () => {
+      logInfo(`Connection handshake stream closed (resolved=${resolved})`)
+      if (resolved) return
+      resolved = true
+      if (this.xmpp === clientAtStart) this.cleanupClient()
+      onError(new Error('Stream closed by the server during connection handshake'))
     })
 
     this.xmpp.start().catch((err: Error) => {
@@ -2645,6 +2672,7 @@ export class Connection extends BaseModule {
    */
   private setupHandlers(): void {
     if (!this.xmpp) return
+    const client = this.xmpp
 
     // Log all incoming/outgoing XML to console store
     this.xmpp.on('element', (element: Element) => {
@@ -2730,8 +2758,17 @@ export class Connection extends BaseModule {
       const message = err.message?.toLowerCase() || ''
       logInfo(`Stream error: ${message}`)
 
-      // Detect resource conflict (another client logged in with same resource)
-      if (message.includes('conflict')) {
+      if (err instanceof FastServerProofError || err instanceof FastTokenFailureError) {
+        // Ends this sign-in with its own explanation: neither a transport failure
+        // to retry on another endpoint nor a wrong password. xmpp.js leaves the
+        // refused stream open, so the client is closed here; cleanupClient keeps
+        // its unacknowledged messages for the next session.
+        this.sendMachineEvent({ type: 'AUTH_ERROR', error: err.message },
+          err instanceof FastServerProofError ? 'stream-error:fast-proof' : 'stream-error:fast-token-failure')
+        this.stores.console.addEvent(`Sign-in refused: ${err.message}`, 'error')
+        if (this.xmpp === client) this.cleanupClient()
+      } else if (message.includes('conflict')) {
+        // Resource conflict (another client logged in with same resource)
         this.sendMachineEvent({ type: 'CONFLICT' }, 'stream-error:conflict')
         this.stores.console.addEvent('Disconnected: Resource conflict (another client connected)', 'error')
         console.error('[XMPP] Resource conflict: another client connected with the same account')

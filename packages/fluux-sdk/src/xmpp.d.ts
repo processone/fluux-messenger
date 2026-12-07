@@ -75,13 +75,36 @@ declare module '@xmpp/client' {
   }
 
   /**
-   * XEP-0484 FAST module. The default token store is in-memory only, so these
-   * three hooks are reassigned to wire up persistence.
+   * XEP-0484 FAST module. The default token store is in-memory only, so the
+   * three token hooks are reassigned to wire up persistence; `auth` is wrapped
+   * to require the server's proof (see core/fastServerProof.ts).
    */
   export interface FastModule {
     fetchToken: () => FastTokenData | null | Promise<FastTokenData | null>
     saveToken: (token: FastTokenData) => void
-    deleteToken: () => void
+    /** Answers false when storage could not delete the token. */
+    deleteToken: () => boolean | void
+    /**
+     * One FAST attempt, called by @xmpp/sasl2 with the stored token. Resolves
+     * false to make SASL2 continue with the password on the same stream.
+     */
+    auth: (args: FastAuthArgs) => Promise<boolean>
+    /** Calls deleteToken, reporting a failure as an 'error' event. */
+    delete: () => Promise<void>
+  }
+
+  export interface FastAuthArgs {
+    /** The SASL2 exchange for the token mechanism. */
+    authenticate: (args: FastAuthenticateArgs) => Promise<void>
+    /** fast.auth emits a failed exchange on it and passes it to authenticate. */
+    entity: Client & { emit: (event: string, ...args: unknown[]) => boolean }
+    [key: string]: unknown
+  }
+
+  export interface FastAuthenticateArgs {
+    entity: Client
+    saslFactory: SaslFactory
+    [key: string]: unknown
   }
 
   /** Built-in auto-reconnect (@xmpp/reconnect), disabled in favour of our own. */
@@ -105,6 +128,8 @@ declare module '@xmpp/client' {
     send: (element: Element) => void
     nonza: (nonza: Element) => void
     disconnect: (context: DisconnectContext) => void
+    /** The server closed the stream; the socket may still be open. */
+    close: (context: DisconnectContext) => void
   }
 
   export interface SaslFactory {

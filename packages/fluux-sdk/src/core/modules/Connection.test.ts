@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ClientOptions } from '@xmpp/client'
 import { XMPPClient, getInternalSurfaceForTesting, bindStoresForTesting } from '../XMPPClient'
 import { FastTokenLogoutError } from '../errors'
+import { FastServerProofError, FastTokenFailureError } from '../fastServerProof'
 import {
   DIRECT_WEBSOCKET_PRECHECK_TIMEOUT_MS,
   FOREGROUND_VERIFY_TIMEOUT_MS,
@@ -413,6 +414,65 @@ describe('XMPPClient Connection', () => {
         'Connection error: Connection attempt timed out after 30s',
         'error'
       )
+    })
+
+    // A token sign-in the server failed to prove, or answered with a failure other than
+    // declining the token, ends with its own explanation: it is not a transport failure
+    // to retry, and not a wrong password.
+    it.each([
+      ['refused for its FAST proof', () => new FastServerProofError('wrong')],
+      ['ended by the server with a failure for its FAST token', () => new FastTokenFailureError('aborted')],
+    ])('ends a startup sign-in %s and closes its client instead of retrying it', async (_label, makeRefusal) => {
+      const connectPromise = xmppClient.connect({
+        jid: 'user@example.com',
+        server: 'example.com',
+        skipDiscovery: true,
+        autoRetryOnTransientFailure: true,
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      const removeAllListeners = vi.fn()
+      const socketEnd = vi.fn()
+      ;(mockXmppClientInstance as any).removeAllListeners = removeAllListeners
+      ;(mockXmppClientInstance as any).socket = { writable: true, end: socketEnd }
+      const refusal = makeRefusal()
+      mockXmppClientInstance._emit('error', refusal)
+
+      await expect(connectPromise).rejects.toBe(refusal)
+      // xmpp.js leaves the refused stream open: the SDK closes it and stops listening to it.
+      expect((xmppClient.connection as any).xmpp).toBeNull()
+      expect(removeAllListeners).toHaveBeenCalled()
+      expect(socketEnd).toHaveBeenCalled()
+      expect(mockStores.connection.setError).toHaveBeenLastCalledWith(refusal.message)
+      expect(mockStores.connection.setStatus).not.toHaveBeenCalledWith('reconnecting')
+      mockClientFactory.mockClear()
+      await vi.advanceTimersByTimeAsync(RECONNECT_ATTEMPT_TIMEOUT_MS)
+      expect(mockClientFactory).not.toHaveBeenCalled()
+    })
+
+    // xmpp.js leaves the socket open when the server closes the stream, and the
+    // attempt's deadline no longer runs once the attempt ended.
+    it('ends a first sign-in when the server closes the stream, and closes its client', async () => {
+      const connectPromise = xmppClient.connect({
+        jid: 'user@example.com',
+        password: 'secret',
+        server: 'example.com',
+        skipDiscovery: true,
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      const removeAllListeners = vi.fn()
+      const socketEnd = vi.fn()
+      ;(mockXmppClientInstance as any).removeAllListeners = removeAllListeners
+      ;(mockXmppClientInstance as any).socket = { writable: true, end: socketEnd }
+      mockXmppClientInstance._emit('close', { clean: true })
+
+      await expect(connectPromise).rejects.toThrow('Stream closed by the server during connection handshake')
+      expect((xmppClient.connection as any).xmpp).toBeNull()
+      expect(removeAllListeners).toHaveBeenCalled()
+      expect(socketEnd).toHaveBeenCalled()
+      expect(mockStores.connection.setError).toHaveBeenLastCalledWith('Stream closed by the server during connection handshake')
+      mockStores.console.addEvent.mockClear()
+      await vi.advanceTimersByTimeAsync(RECONNECT_ATTEMPT_TIMEOUT_MS)
+      expect(mockStores.console.addEvent).not.toHaveBeenCalledWith(expect.stringContaining('timed out'), 'error')
     })
 
     it('should route a stalled auto-reconnect-style initial connect into the retry loop', async () => {
@@ -4511,6 +4571,8 @@ describe('XMPPClient Connection', () => {
         fetchToken: originalFetchToken,
         saveToken: vi.fn(),
         deleteToken: vi.fn(),
+        auth: vi.fn(),
+        delete: vi.fn(),
       }
 
       const connectPromise = xmppClient.connect({
@@ -4545,6 +4607,8 @@ describe('XMPPClient Connection', () => {
         fetchToken: vi.fn(),
         saveToken: vi.fn(),
         deleteToken: vi.fn(),
+        auth: vi.fn(),
+        delete: vi.fn(),
       }
 
       mockFetchFastToken.mockClear()
