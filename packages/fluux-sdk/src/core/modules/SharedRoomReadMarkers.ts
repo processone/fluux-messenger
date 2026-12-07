@@ -196,7 +196,7 @@ export class SharedRoomReadMarkers extends RoomReadMarkers {
   override async suspendViewing(): Promise<void> {
     this.foreground = undefined
     const released = this.consent.expirePermissions()
-    await super.invalidateSession()
+    await this.endViewing(() => super.invalidateSession())
     await released
   }
   override refreshForegroundConsent(): Promise<void> {
