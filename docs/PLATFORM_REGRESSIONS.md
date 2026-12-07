@@ -257,15 +257,28 @@ once with success and once with a credential refusal: the stored token stays and
 password prompt appears, while a refusal of the current request does show the prompt.
 Also hold a provisioning reply while leaving and reopening the conversations view, and
 across a floor change that is still retiring, then answer it with a failure: the setting
-shows no error from it. Hold a reconnect in its connection setup, wake the device, refuse
-a floor raise and release the setup: the app ends at the sign-in screen with the reason,
-or signs in if a level was saved before the next attempt, and never stays reconnecting.
-With the floor unchanged, hold a reconnect setup, wake the device and release it both
-before and after the replacement starts; with No minimum, wake during a stalled handshake
-and wait past its timeout. The replacement alone connects and stays online.
-With an explicit WebSocket server, hold a No minimum reconnect in its proxy fallback, raise
-the floor, wake so a numbered retry queues behind it, wake again and release the fallback:
-the next retry ends at the sign-in screen with the reason instead of staying reconnecting.
+shows no error from it. With No minimum, wake during a stalled handshake and wait past its
+timeout: the replacement alone connects and stays online.
+
+A server cannot hold a reconnect's local setup, because the native proxy answers its start
+before opening any upstream connection. Use a test build, never shipped, whose proxy adapter
+keeps the real `start_xmpp_proxy` reply until released from the web inspector, whose bound on
+that call and reconnect delay are long enough to act in between, and which can send the
+app's wake signal. Set `DEBUG_CONNECTION_TRACE=true` in local storage and keep the inspector
+console beside the server log; `attemptReconnect:` lines give the order of events.
+
+- Floor unchanged, release after a wake and before the replacement starts: `retired during`
+  precedes the next `starting`. Release after it starts: `superseded during` follows it.
+  Both times the replacement alone connects and stays online.
+- Wake, refuse a floor raise in Account settings (on the iPhone by failing the snapshot
+  revocation, elsewhere by rejecting the preference write), then release: the next retry ends
+  at the sign-in screen with the reason. Saving a level before that retry signs in instead.
+- Queued refusal, with an explicit WebSocket server that rejects the reconnect: hold the No
+  minimum proxy fallback, wake, raise the floor with Save and reconnect so a numbered retry
+  queues behind it, wake again, then release before the next retry. `retired during attempt
+  failure` must precede the next `starting`, and that retry must show the reason on the
+  sign-in screen. A run whose next `starting` comes first proves nothing; repeat it.
+
 With the password remembered, drop a connected session after a refused raise and observe
 that reconnection ends at the sign-in screen with the reason, that the screen sends
 nothing by itself, and that Connect then signs in; the same drop with the server merely
