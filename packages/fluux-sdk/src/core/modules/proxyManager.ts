@@ -39,8 +39,9 @@ export class ProxyManager {
   private minimumLevel = 0
   private proxyMinimumLevel = 0
   private retirementUncertain = false
-  private originalServer: string = ''
-  private proxyUrl: string | null = null
+  // A listener stays bound to the target it was started for, so a sign-in to
+  // any other endpoint never inherits it.
+  private listener: { url: string; target: string } | null = null
   private lifecycleState: ProxyLifecycleState = 'stopped'
   private lifecycleQueue: Promise<void> = Promise.resolve()
   private operationId: number = 0
@@ -70,19 +71,9 @@ export class ProxyManager {
     return !!this.deps.proxyAdapter
   }
 
-  /** Set original server on initial connect. */
-  setOriginalServer(server: string): void {
-    this.originalServer = server
-  }
-
-  /** Get the original server string (pre-proxy). */
-  getOriginalServer(): string {
-    return this.originalServer
-  }
-
   /** Get the cached proxy WS URL (for reconnection without IPC). */
   getProxyUrl(): string | null {
-    return this.proxyUrl
+    return this.listener?.url ?? null
   }
 
   /** Current proxy lifecycle state (for diagnostics). */
@@ -194,7 +185,7 @@ export class ProxyManager {
 
   private async stopProxyUnlocked(requiredRetirement = false): Promise<void> {
     if (!this.deps.proxyAdapter) return
-    if (this.lifecycleState === 'stopped' && !this.proxyUrl && !this.retirementUncertain) return
+    if (this.lifecycleState === 'stopped' && !this.listener && !this.retirementUncertain) return
 
     this.lifecycleState = 'stopping'
     if (requiredRetirement) this.retirementUncertain = true
@@ -206,7 +197,7 @@ export class ProxyManager {
       )
       this.retirementUncertain = false
     } finally {
-      this.proxyUrl = null
+      this.listener = null
       this.lifecycleState = 'stopped'
     }
   }
@@ -253,15 +244,15 @@ export class ProxyManager {
     }
 
     // Numbered minimums get an attempt-owned listener; no policy snapshot is reused.
-    if (minimumLevel === 0 && this.proxyMinimumLevel === 0 && this.proxyUrl && this.originalServer === target) {
-      this.deps.console.addEvent(`Reusing proxy: ${this.proxyUrl}`, 'connection')
+    if (minimumLevel === 0 && this.proxyMinimumLevel === 0 && this.listener?.target === target) {
+      this.deps.console.addEvent(`Reusing proxy: ${this.listener.url}`, 'connection')
       this.lifecycleState = 'running'
-      return { server: this.proxyUrl, connectionMethod: 'proxy' }
+      return { server: this.listener.url, connectionMethod: 'proxy' }
     }
 
     // Retire setup from the previous policy or attempt before admitting a new listener.
-    if (this.proxyUrl || this.retirementUncertain) {
-      this.deps.console.addEvent(`Proxy target changed: ${this.originalServer} -> ${target}, restarting`, 'connection')
+    if (this.listener || this.retirementUncertain) {
+      this.deps.console.addEvent(`Proxy target changed: ${this.listener?.target ?? 'unknown'} -> ${target}, restarting`, 'connection')
       try {
         await this.stopProxyUnlocked(minimumLevel > 0)
       } catch (err) {
@@ -286,8 +277,7 @@ export class ProxyManager {
       )
       this.proxyMinimumLevel = minimumLevel
       this.retirementUncertain = false
-      this.proxyUrl = proxyResult.url
-      this.originalServer = target
+      this.listener = { url: proxyResult.url, target }
       this.lifecycleState = 'running'
       this.deps.console.addEvent(
         `Proxy started: ${target} via ${proxyResult.url}`,
@@ -301,14 +291,14 @@ export class ProxyManager {
       if (minimumLevel > 0) {
         // A timed-out native start may still create a listener after its IPC result.
         this.retirementUncertain = true
-        this.proxyUrl = null
+        this.listener = null
         this.lifecycleState = 'stopped'
         throw new Error(`Minimum connection level could not be established: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
       }
       // Only No minimum retains the existing WebSocket recovery path.
       const errorMsg = err instanceof Error ? err.message : String(err)
       this.deps.console.addEvent(`Failed to start proxy: ${errorMsg}, falling back to WebSocket`, 'error')
-      this.proxyUrl = null
+      this.listener = null
       this.lifecycleState = 'stopped'
 
       const resolvedServer = shouldSkipDiscovery(server, skipDiscovery)

@@ -223,7 +223,9 @@ export class Connection extends BaseModule {
   private connectionActor: ConnectionActor
 
   private connectionMethod: ConnectionMethod | null = null
-  private minimumEndpointInput = ''
+  // The server input of the installed credentials, kept because resolution
+  // rewrites credentials.server into a WebSocket or local proxy URL.
+  private signInEndpoint = ''
   private connectionSecurity: ConnectionSecurityTracker
   // Proxy lifecycle manager (start / restart / stop with fallback chain)
   private proxyManager: ProxyManager
@@ -582,6 +584,31 @@ export class Connection extends BaseModule {
   }
 
   /**
+   * No minimum's native proxy target for the installed credentials. An explicit
+   * WebSocket URL names no native endpoint, so the account domain stands in.
+   */
+  private nativeFallbackTarget(domain: string): string {
+    const endpoint = this.signInEndpoint
+    return endpoint.startsWith('ws://') || endpoint.startsWith('wss://') ? domain : endpoint || domain
+  }
+
+  /**
+   * The sign-in endpoint as the desktop diagnostic log may keep it. An explicit
+   * WebSocket URL can carry a token in its path or query, so only its scheme,
+   * host and port are written.
+   */
+  private signInEndpointForLog(): string {
+    const endpoint = this.signInEndpoint
+    if (!endpoint.startsWith('ws://') && !endpoint.startsWith('wss://')) return endpoint
+    try {
+      const url = new URL(endpoint)
+      return `${url.protocol}//${url.host}`
+    } catch {
+      return 'WebSocket URL'
+    }
+  }
+
+  /**
    * Persist current SM state to storage synchronously.
    * Call this before page unload to capture the latest inbound counter.
    *
@@ -836,6 +863,9 @@ export class Connection extends BaseModule {
       this.setConnectionMethod(connectionMethod)
       requestCredentials.server = resolvedServer
       this.credentials = requestCredentials
+      // Installed with the credentials so a later native start for them can never
+      // read an endpoint an earlier request left behind.
+      this.signInEndpoint = server || domain
       this.installXmppClient({ jid, password: requestCredentials.password, server: resolvedServer, resource, lang, rememberSession })
       attemptAuthentication = this.xmpp ? this.authentications.get(this.xmpp) : undefined
       const attemptedSmState = this.hydrateStreamManagement(restoredSmState ?? undefined)
@@ -855,7 +885,6 @@ export class Connection extends BaseModule {
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(jid) ?? 0
       this.proxyManager.setMinimumLevel(minimum)
-      this.minimumEndpointInput = server || domain
       if (minimum > 0) {
         if (userProvidedWebSocketUrl || !canUseProxy) {
           throw new Error('Minimum connection level requires a supported native TCP endpoint, not WebSocket')
@@ -872,17 +901,6 @@ export class Connection extends BaseModule {
             `Connection strategy: trying direct WebSocket first (${directWebSocketUrl})`,
             'connection'
           )
-
-          // Record the original server target in ProxyManager before the
-          // direct-WS attempt. credentials.server will soon hold the resolved
-          // wss:// URL, which is useless for starting the Rust proxy later —
-          // the proxy needs the original XMPP host/domain. If a later
-          // reconnect fails on direct WS and falls back to proxy, the
-          // ProxyManager reads this to bring the proxy up against the right
-          // target. Safe idempotent call; harmless if direct WS then fails
-          // and we fall through to the ensureProxy() path below, which also
-          // updates the same field.
-          this.proxyManager.setOriginalServer(server || domain)
 
           try {
             const timeoutSentinel = Symbol('direct-ws-precheck-timeout')
@@ -2888,7 +2906,7 @@ export class Connection extends BaseModule {
           }
           this.stores.connection.setError(errorMsg)
           this.stores.console.addEvent('Initial connection failed (no auto-reconnect)', 'connection')
-          console.warn(`[XMPP] Initial connection failed (clean: ${wasClean}, reason: ${reason || 'unknown'}). Server: ${this.proxyManager.getOriginalServer() || 'unknown'}`)
+          console.warn(`[XMPP] Initial connection failed (clean: ${wasClean}, reason: ${reason || 'unknown'}). Server: ${this.signInEndpointForLog() || 'unknown'}`)
           // Clear credentials so login form shows fresh
           this.credentials = null
         }
@@ -3190,7 +3208,7 @@ export class Connection extends BaseModule {
       let reconnectOptions = this.credentials
       if (minimum > 0 || (this.connectionMethod === 'proxy' && !this.proxyManager.hasCurrentPolicy())) {
         const domain = getDomain(reconnectOptions.jid)
-        const target = (minimum > 0 ? this.minimumEndpointInput : this.proxyManager.getOriginalServer()) || domain
+        const target = minimum > 0 ? this.signInEndpoint || domain : this.nativeFallbackTarget(domain)
         const fresh = await this.proxyManager.ensureProxy(target, domain)
         if (cancelledByDisconnect('minimum connection setup')) return
         reconnectOptions = { ...reconnectOptions, server: fresh.server }
@@ -3237,7 +3255,7 @@ export class Connection extends BaseModule {
         }
 
         const reconnectDomain = getDomain(reconnectOptions.jid)
-        const proxyServer = this.proxyManager.getOriginalServer() || reconnectDomain
+        const proxyServer = this.nativeFallbackTarget(reconnectDomain)
 
         if (shouldRefreshProxy) {
           this.stores.console.addEvent(
