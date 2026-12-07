@@ -677,6 +677,12 @@ jobs:
         working-directory: apps/fluux/src-tauri
         run: cargo test --locked
 
+      # A hosted runner may create file links, which a standard Windows account
+      # may not, so the test is ignored by default there and this job runs it.
+      - name: Windows linked daily log test
+        working-directory: apps/fluux/src-tauri
+        run: cargo test --locked --bin fluux a_linked_day_name_is_not_written_through -- --ignored
+
       - name: Run Windows native tests with production TLS
         working-directory: apps/fluux/src-tauri
         run: cargo test --locked --features production-tls
