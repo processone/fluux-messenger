@@ -1,3 +1,4 @@
+import { noteScrollWrite } from './scrollGestureTelemetry'
 import type { MessageVirtualizer } from './messageVirtualizer'
 import type {
   LiveEdgeExecutor,
@@ -105,6 +106,7 @@ export class SavedPositionBrowserAdapter {
           return { kind: 'unavailable' }
         }
         scroller.scrollTop = request.desired.offsetPx
+        noteScrollWrite('navigation')
         result = {
           kind: 'positioned',
           scrollTop: scroller.scrollTop,

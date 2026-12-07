@@ -79,6 +79,7 @@ import { Tooltip } from '../Tooltip'
 import { MessageSelectionBar } from './MessageSelectionBar'
 import { findResidentRowIndex, lastVisibleRowId, messageRowId, messageRowKey, messageRowKeys, messageRowReceipt } from './messageRowIdentity'
 import { useArrivalJump } from './useArrivalJump'
+import { useArrivalOverlap } from './useArrivalOverlap'
 import { ForwardMessageProvider } from './forwardMessageContext'
 
 // Selection is row-identified; an id-less row falls back to its client id.
@@ -161,6 +162,7 @@ export function MessageList<T extends BaseMessage>({
   const isLoading = !!loadingState
   // Detect render loops before they freeze the UI
   detectRenderLoop('MessageList', messageIngressVersion)
+  useArrivalOverlap(conversationId)
 
   // The numerator of the render rates, counted in the render body rather than an
   // effect. An effect with no dependency array would survive dead-code elimination

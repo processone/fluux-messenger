@@ -88,6 +88,7 @@ function portsHarness(overrides: Partial<ScrollContainerBindingPorts> = {}) {
     getActiveConversationId: () => 'room-a',
     getLoggedConversationId: () => 'room-a',
     isDirectionalHistoryPending: () => state.directionalPending,
+    getResidentMessageCount: () => 0,
     isMediaLoadBatchActive: () => state.mediaBatch,
     reconcileLiveEdge,
     reconcileMessageTargetAfterResize: () => false,

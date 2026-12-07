@@ -20,6 +20,7 @@ import { installBeforeInputGuard } from './utils/tauriInputFix'
 import { logStartupCapabilities } from './utils/startupDiagnostics'
 import { startStallSentinel } from './utils/stallSentinel'
 import { startStoreDiagnostics } from './utils/storeDiagnostics'
+import { startSlowMomentLogs } from './utils/startSlowMomentLogs'
 import { startRecountDeferralTally } from './utils/recountDeferralTally'
 import { registerServiceWorker } from './utils/serviceWorkerUpdate'
 import { requestPersistentStorage } from './utils/persistStorage'
@@ -105,6 +106,7 @@ installBeforeInputGuard()
 logStartupCapabilities()
 startStallSentinel()
 startStoreDiagnostics()
+startSlowMomentLogs()
 
 // Session totals for the unread recount's deferrals, so the XMPP console export can
 // attribute a stale unread badge (#1211). Started before React renders: a deferral

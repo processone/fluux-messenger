@@ -1,3 +1,4 @@
+import { noteScrollWrite } from './scrollGestureTelemetry'
 import type { MessageVirtualizer } from './messageVirtualizer'
 import type {
   AnchorPreservationExecutor,
@@ -158,6 +159,7 @@ export class AnchorPreservationBrowserAdapter {
           if (write.outcome().status === 'applied') this.options.recordProgrammaticWrite(request.conversationId)
         } else {
           scroller.scrollTop = target
+          noteScrollWrite('reconcile')
           this.options.recordProgrammaticWrite(request.conversationId)
         }
       }

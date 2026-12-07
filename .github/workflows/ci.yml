@@ -217,7 +217,7 @@ jobs:
         run: npm run test:tauri-features
 
       - name: Windows GUI harness provenance contracts
-        run: node --test scripts/native-tests/windows-gui/common.test.mjs scripts/native-tests/windows-gui/paths.test.mjs scripts/native-tests/windows-gui/workspace.test.mjs scripts/native-tests/windows-gui/launcher.test.mjs scripts/native-tests/linux-gui/webdriver.test.mjs scripts/test-local-windows.test.mjs
+        run: node --test scripts/native-tests/windows-gui/common.test.mjs scripts/native-tests/windows-gui/paths.test.mjs scripts/native-tests/windows-gui/workspace.test.mjs scripts/native-tests/windows-gui/launcher.test.mjs scripts/native-tests/windows-gui/daily-logs.test.mjs scripts/native-tests/linux-gui/webdriver.test.mjs scripts/test-local-windows.test.mjs
 
       - name: Run SDK tests
         run: npm run test:run --workspace=@fluux/sdk
@@ -676,6 +676,12 @@ jobs:
       - name: Run Windows native tests
         working-directory: apps/fluux/src-tauri
         run: cargo test --locked
+
+      # A hosted runner may create file links, which a standard Windows account
+      # may not, so these tests are ignored by default there and this job runs them.
+      - name: Windows linked log file tests
+        working-directory: apps/fluux/src-tauri
+        run: cargo test --locked --bin fluux -- --ignored --nocapture a_linked_day_name_is_not_written_through a_linked_dated_file
 
       - name: Run Windows native tests with production TLS
         working-directory: apps/fluux/src-tauri

@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { measured, setMeasurementEnabled } from './measure'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { measured, measuredAsync, timedActivation, setMeasurementEnabled, setSlowStageSink } from './measure'
 
 beforeEach(() => {
   performance.clearMarks()
@@ -7,12 +7,17 @@ beforeEach(() => {
   setMeasurementEnabled(false)
 })
 
-afterEach(() => setMeasurementEnabled(false))
+afterEach(() => {
+  setMeasurementEnabled(false)
+  setSlowStageSink(null)
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 const names = () => performance.getEntriesByType('measure').map((e) => e.name)
 
 describe('measured', () => {
-  it('costs nothing and emits nothing while disabled, which is every release build', () => {
+  it('costs nothing and emits nothing while disabled with no slow-stage sink', () => {
     // The SDK ships to consumers who never enable this. A mark per persistence write
     // would grow the performance buffer for the life of their process.
     expect(measured('persist', () => 42)).toBe(42)
@@ -144,5 +149,88 @@ describe('a failed mark must not borrow another invocation timing', () => {
     } finally {
       performance.mark = realMark
     }
+  })
+})
+
+describe('slow-stage sink (always-on [SlowStage] source, FLM-1041 part 2)', () => {
+  it('keeps the real result and rejection when the clock throws', async () => {
+    vi.spyOn(performance, 'now').mockImplementation(() => { throw new Error('clock') })
+    const seen: string[] = []
+    setSlowStageSink((name) => seen.push(name), 0)
+    expect(measured('persist', () => 5)).toBe(5)
+    await expect(measuredAsync('cacheLoad:chat', () => Promise.resolve('rows'))).resolves.toBe('rows')
+    await expect(measuredAsync('cacheLoad:chat', () => Promise.reject(new Error('quota')))).rejects.toThrow('quota')
+    setMeasurementEnabled(true)
+    expect(measured('persist', () => 6)).toBe(6)
+    expect(seen).toEqual([])
+  })
+
+  it('reports a 150 ms synchronous span and ignores a 40 ms one, without touching the performance buffer', () => {
+    vi.useFakeTimers()
+    const seen: Array<[string, number]> = []
+    setSlowStageSink((name, ms) => seen.push([name, ms]))
+    measured('persist', () => vi.advanceTimersByTime(40))
+    measured('mergeArchive', () => vi.advanceTimersByTime(150))
+    expect(seen).toEqual([['mergeArchive', 150]])
+    expect(performance.getEntriesByType('mark')).toEqual([])
+    expect(names()).toEqual([])
+  })
+
+  it('reports the span once when measurement and the sink are both on', () => {
+    // Clock reads: start of the span, then the end of the slow-stage check.
+    vi.spyOn(performance, 'now').mockReturnValueOnce(1000).mockReturnValueOnce(1120)
+    const seen: string[] = []
+    setMeasurementEnabled(true)
+    setSlowStageSink((name) => seen.push(name))
+    measured('persist', () => 1)
+    expect(seen).toEqual(['persist'])
+    expect(names()).toEqual(['fluux:persist'])
+  })
+
+  it('reports a throwing slow operation and lets the error through', () => {
+    vi.useFakeTimers()
+    const seen: string[] = []
+    setSlowStageSink((name) => seen.push(name))
+    expect(() => measured('persist', () => { vi.advanceTimersByTime(300); throw new Error('quota') })).toThrow('quota')
+    expect(seen).toEqual(['persist'])
+  })
+
+  it('times an async wait from call to settle', async () => {
+    vi.useFakeTimers()
+    const seen: Array<[string, number]> = []
+    setSlowStageSink((name, ms) => seen.push([name, ms]))
+    const pending = measuredAsync('cacheLoad:chat', () => new Promise<string>((resolve) => setTimeout(() => resolve('rows'), 250)))
+    await vi.advanceTimersByTimeAsync(250)
+    await expect(pending).resolves.toBe('rows')
+    expect(seen).toEqual([['cacheLoad:chat', 250]])
+  })
+
+  it('times opening a room but not closing it', async () => {
+    vi.useFakeTimers()
+    const seen: string[] = []
+    setSlowStageSink((name) => seen.push(name))
+    const open = timedActivation('roomOpen:room', () => new Promise<void>((resolve) => setTimeout(resolve, 200)))
+    const opened = open('room@conference.example.org')
+    await vi.advanceTimersByTimeAsync(200)
+    await opened
+    const closed = open(null)
+    await vi.advanceTimersByTimeAsync(200)
+    await closed
+    expect(seen).toEqual(['roomOpen:room'])
+  })
+
+  it('a throwing sink never changes the timed result', () => {
+    vi.useFakeTimers()
+    setSlowStageSink(() => { throw new Error('sink') })
+    expect(measured('persist', () => { vi.advanceTimersByTime(200); return 5 })).toBe(5)
+  })
+
+  it('does nothing once the sink is removed', () => {
+    vi.useFakeTimers()
+    const seen: string[] = []
+    setSlowStageSink((name) => seen.push(name))
+    setSlowStageSink(null)
+    measured('persist', () => vi.advanceTimersByTime(500))
+    expect(seen).toEqual([])
   })
 })

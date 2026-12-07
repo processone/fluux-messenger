@@ -1,3 +1,4 @@
+import { noteScrollOverlap, noteScrollWrite } from './scrollGestureTelemetry'
 import { createScrollAnimation } from './scrollAnimationStep'
 import type { MessageVirtualizer, ScrollWriteOwner } from './messageVirtualizer'
 import { messageRowElements } from './messageRowIdentity'
@@ -129,10 +130,12 @@ export class LiveEdgeBrowserAdapter {
     const scroller = this.options.getScroller()
     if (!scroller) return false
     const virtualizer = this.options.getVirtualizer()
+    noteScrollOverlap('followNewest')
     if (virtualizer && virtualizer.itemCount > 0) {
       virtualizer.scrollToIndex(virtualizer.itemCount - 1, { align: 'end' })
     } else {
       scroller.scrollTop = scroller.scrollHeight
+      noteScrollWrite('reconcile')
     }
     this.options.recordProgrammaticWrite(this.options.getActiveConversationId())
     input.rememberBottomIntent()
@@ -241,6 +244,8 @@ export class LiveEdgeBrowserAdapter {
         options.observeGeometry(request.conversationId)
         if (!lease.isCurrent()) return { kind: 'unavailable' }
         const virtualizer = options.getVirtualizer()
+        // Every frame of a follow run counts, whether or not this one has to write.
+        noteScrollOverlap('followNewest')
 
         if (!virtualizer) {
           const firstFrame = !initialized
@@ -249,15 +254,17 @@ export class LiveEdgeBrowserAdapter {
           scroller.scrollTop = ports.smoothNonVirtualized
             ? animate(before, target)
             : target
+          const after = scroller.scrollTop
+          if (after !== before) noteScrollWrite('reconcile')
           options.recordProgrammaticWrite(request.conversationId)
           initialized = true
-          const animating = ports.smoothNonVirtualized && scroller.scrollTop !== target
+          const animating = ports.smoothNonVirtualized && after !== target
           ports.rememberBottomIntent()
           return {
             kind: 'positioned',
-            scrollTop: scroller.scrollTop,
+            scrollTop: after,
             atLiveEdge: distanceFromBottom(scroller) < AT_BOTTOM_THRESHOLD,
-            wrote: animating || scroller.scrollTop !== before,
+            wrote: animating || after !== before,
             reassert: animating || (firstFrame && ports.trigger === 'switch'),
           }
         }

@@ -1,3 +1,4 @@
+import { noteScrollWrite } from './scrollGestureTelemetry'
 import { useEffect, type RefObject } from 'react'
 import { findMessageRowElement } from './messageRowIdentity'
 
@@ -83,6 +84,7 @@ export function useStaticContextLanding(
       const elementTop = elementRect.top - scrollerRect.top + scroller.scrollTop
       const desired = Math.max(0, elementTop - scroller.clientHeight / 3)
       scroller.scrollTop = desired
+      noteScrollWrite('navigation')
 
       // Converged once the landing point and content height both stop changing (rows have
       // finished measuring). Use the post-write scrollTop (the browser clamps near the end).
