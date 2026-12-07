@@ -4,6 +4,7 @@
 //!
 //! Nothing here uploads: the export is written to a file the person picks.
 
+use crate::OwnFolder;
 use regex::Regex;
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
@@ -738,26 +739,57 @@ fn source_date(name: &str) -> Option<&str> {
     }
 }
 
-/// Opens a log for reading, refusing a link, and anything but a regular file
-/// before a read could block on it. Unix opens a pipe at once only when asked
-/// not to wait.
-fn open_log(path: &Path) -> io::Result<File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
+/// Holds a log folder open, so that what is found out about it stays true of
+/// the files read from it, whatever comes to bear its name meanwhile. A folder
+/// that is itself a link is followed once, and the second value says so.
+fn hold_folder(dir: &Path) -> io::Result<(OwnFolder, bool)> {
+    let unheld = || io::Error::other("a log folder cannot be held open");
+    // A `--log-file` folder can be relative, which holding on Windows cannot be.
+    let dir = std::path::absolute(dir)?;
+    if let Some(folder) = OwnFolder::open(&dir) {
+        return Ok((folder, false));
+    }
+    if !std::fs::symlink_metadata(&dir)?.is_symlink() {
+        return Err(unheld());
+    }
+    let target = std::fs::canonicalize(&dir)?;
+    let folder = OwnFolder::open(&target).ok_or_else(unheld)?;
+    Ok((folder, true))
+}
+
+fn same_folder(one: &OwnFolder, other: &OwnFolder) -> io::Result<bool> {
     #[cfg(unix)]
     {
-        use rustix::fs::OFlags;
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+        use std::os::unix::fs::MetadataExt;
+        let (one, other) = (one.handle.metadata()?, other.handle.metadata()?);
+        Ok((one.dev(), one.ino()) == (other.dev(), other.ino()))
     }
     #[cfg(windows)]
     {
+        Ok(std::fs::canonicalize(&one.path)? == std::fs::canonicalize(&other.path)?)
+    }
+}
+
+/// Opens a held folder's log for reading, refusing a link, and anything but a
+/// regular file before a read could block on it. Unix opens a pipe at once only
+/// when asked not to wait.
+fn open_log(folder: &OwnFolder, name: &str) -> io::Result<File> {
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags};
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        File::from(rustix::fs::openat(&folder.handle, name, flags, Mode::empty())?)
+    };
+    #[cfg(windows)]
+    let file = {
         use std::os::windows::fs::OpenOptionsExt;
         // Opens a link itself, which then does not pass for a regular file.
         const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(OPEN_REPARSE_POINT);
-    }
-    let file = options.open(path)?;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(OPEN_REPARSE_POINT)
+            .open(folder.path.join(name))?
+    };
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -767,6 +799,13 @@ fn open_log(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Run once between the listing of a log folder and the opening of its logs.
+    static BEFORE_LOGS_OPEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// The logs dated within the `EXPORT_DAYS` days ending on `now`'s UTC date (the
 /// writer rotates in UTC), opened, oldest first, each with the name it is headed
 /// by. `earlier` is the folder above `dir` where releases without the `daily`
@@ -774,8 +813,9 @@ fn open_log(path: &Path) -> io::Result<File> {
 /// logs: the writer refuses it, and reading it would put another file in the
 /// export. Where `dir`, below `earlier`, is itself a link or junction, the
 /// writer cannot register there and writes only `.kept.log` names, so nothing
-/// else is taken from where it leads. Any listing or opening failure is an
-/// error: a partial list would read as a quiet week.
+/// else is taken from where it leads. Each folder is listed and read through the
+/// one hold that classified it. Any failure to hold, list or open is an error: a
+/// partial list would read as a quiet week.
 pub fn log_files_in_window(
     dir: &Path,
     earlier: Option<&Path>,
@@ -787,32 +827,43 @@ pub fn log_files_in_window(
         (Some(_), Some(folder)) => format!("{}/", folder.to_string_lossy()),
         _ => String::new(),
     };
-    let linked = earlier.is_some() && std::fs::symlink_metadata(dir)?.is_symlink();
+    let above = earlier.map(hold_folder).transpose()?;
+    let (below, below_is_link) = hold_folder(dir)?;
+    let linked = above.is_some() && below_is_link;
     // Leading back to `earlier`, `dir` holds nothing that listing lacks.
-    let alias = match earlier {
-        Some(above) if linked => std::fs::canonicalize(dir)? == std::fs::canonicalize(above)?,
+    let alias = match &above {
+        Some((above, _)) if linked => same_folder(above, &below)?,
         _ => false,
     };
-    let sources = earlier
-        .map(|folder| (folder, String::new(), false))
+    let sources = above
+        .as_ref()
+        .map(|(folder, _)| (folder, String::new(), false))
         .into_iter()
-        .chain((!alias).then_some((dir, prefix, linked)));
+        .chain((!alias).then_some((&below, prefix, linked)));
     let mut files = Vec::new();
     for (rank, (folder, prefix, kept_only)) in sources.enumerate() {
-        for entry in std::fs::read_dir(folder)? {
-            let entry = entry?;
-            let name = entry.file_name().to_string_lossy().into_owned();
-            let Some(date) = source_date(&name) else {
+        let names = folder
+            .names()
+            .ok_or_else(|| io::Error::other("a log folder cannot be listed"))?;
+        #[cfg(test)]
+        if let Some(interfere) = BEFORE_LOGS_OPEN.take() {
+            interfere();
+        }
+        for name in names {
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some(date) = source_date(name) else {
                 continue;
             };
             let kept = name.ends_with(".kept.log");
             if date >= oldest.as_str()
                 && date <= newest.as_str()
                 && (kept || !kept_only)
-                && !entry.file_type()?.is_symlink()
+                && !folder.is_link(name)
             {
                 let key = (date.to_string(), rank, kept);
-                files.push((key, format!("{prefix}{name}"), open_log(&entry.path())?));
+                files.push((key, format!("{prefix}{name}"), open_log(folder, name)?));
             }
         }
     }
@@ -1575,6 +1626,69 @@ INFO webview: start server=tls://{addr}:00005223"#,
         assert!(
             text.ends_with(
                 "[Environment]\n\n===== fluux.2026-03-29.log =====\nbefore the update\n\
+                 \n===== daily/fluux.2026-03-30.kept.log =====\nunprotected\n"
+            ),
+            "{text}"
+        );
+        std::fs::remove_dir_all(&outer).unwrap();
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+    }
+
+    // A folder is classified once and its logs are opened later: a folder put in
+    // its place meanwhile must not supply them.
+    #[test]
+    fn a_folder_replaced_during_the_export_supplies_no_log() {
+        let outer = temp_dir("swapped");
+        let elsewhere = temp_dir("swapped-target");
+        let daily = outer.join("daily");
+        std::fs::create_dir(&daily).unwrap();
+        write(&daily, "fluux.2026-03-30.log", "the folder that was listed\n");
+        write(&elsewhere, "fluux.2026-03-30.log", "someone else's file\n");
+        let (from, moved, target) = (daily.clone(), outer.join("moved"), elsewhere.clone());
+        BEFORE_LOGS_OPEN.set(Some(Box::new(move || {
+            // Windows refuses to rename a held folder.
+            if std::fs::rename(&from, moved).is_ok() {
+                link_folder(&target, &from);
+            }
+        })));
+
+        let text = save_linked(&outer);
+        assert!(BEFORE_LOGS_OPEN.take().is_none());
+        assert_eq!(outer.join("moved").exists(), cfg!(unix));
+        assert!(
+            text.ends_with("\n===== daily/fluux.2026-03-30.log =====\nthe folder that was listed\n"),
+            "{text}"
+        );
+        std::fs::remove_dir_all(&outer).unwrap();
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+    }
+
+    // Fluux writes no link and, through a linked `daily`, only the spare name.
+    // The export is printed so that a CI run keeps what it saved.
+    #[test]
+    #[cfg_attr(windows, ignore = "needs permission to create file links: run with --ignored")]
+    fn a_linked_dated_file_adds_nothing_beside_a_linked_daily_folder() {
+        let link_file = |target: &Path, link: &Path| {
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(target, link).unwrap();
+            #[cfg(windows)]
+            std::os::windows::fs::symlink_file(target, link).unwrap();
+        };
+        let outer = temp_dir("both-links");
+        let elsewhere = temp_dir("both-links-target");
+        write(&outer, "fluux.2026-03-27.log", "before the update\n");
+        write(&elsewhere, "notes.txt", "private notes\n");
+        write(&elsewhere, "fluux.2026-03-30.log", "someone else's file\n");
+        write(&elsewhere, "fluux.2026-03-30.kept.log", "unprotected\n");
+        link_file(&elsewhere.join("notes.txt"), &outer.join("fluux.2026-03-28.log"));
+        link_file(&elsewhere.join("notes.txt"), &elsewhere.join("fluux.2026-03-29.kept.log"));
+        link_folder(&elsewhere, &outer.join("daily"));
+
+        let text = save_linked(&outer);
+        println!("{text}");
+        assert!(
+            text.ends_with(
+                "[Environment]\n\n===== fluux.2026-03-27.log =====\nbefore the update\n\
                  \n===== daily/fluux.2026-03-30.kept.log =====\nunprotected\n"
             ),
             "{text}"
