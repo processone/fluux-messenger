@@ -325,11 +325,14 @@ describe('every reachable guard names itself', () => {
       },
     },
     {
-      name: 'a pointerless entity showing a count',
+      name: 'a pointerless entity whose count the archive would lower',
       reason: 'pointerless-defer',
       arrange: async () => {
-        await messageCache.saveMessages('chat', [archiveMsg('u1', 1001)])
-        setMeta({ unreadCount: 4, readPointer: undefined, historyFloor: undefined })
+        await messageCache.saveMessages('chat', [
+          archiveMsg('anchor', 500, { stanzaId: 'anchor-stanza' }),
+          archiveMsg('u1', 1001),
+        ])
+        setMeta({ unreadCount: 4, readPointer: undefined, historyFloor: new Date(900) })
         seedCoverage('anchor-stanza')
       },
     },

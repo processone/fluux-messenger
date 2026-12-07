@@ -84,8 +84,14 @@ describe('computeFloor', () => {
 })
 
 describe('pointerlessDefers', () => {
-  it('defers pointerless with a real persisted count', () => expect(pointerlessDefers(undefined, 3)).toBe(true))
-  it('allows a pointerless zero (genuinely fresh)', () => expect(pointerlessDefers(undefined, 0)).toBe(false))
+  // A count kept from before #1081 may predate historyFloor: never erase it.
+  it('defers a derivation that would lower a pointerless count', () => expect(pointerlessDefers(undefined, 3, 1)).toBe(true))
+  // A room with no read position that misses five messages across a reconnect shows five, not the one it showed.
+  it('lets a pointerless count rise to what the archive holds', () => expect(pointerlessDefers(undefined, 1, 5)).toBe(false))
+  it('never defers an entity that has a read position', () => {
+    const p = makeReadPointer({ id: 'm', timestamp: new Date(1000) }, 'chat')
+    expect(pointerlessDefers(p, 3, 0)).toBe(false)
+  })
 })
 
 /**

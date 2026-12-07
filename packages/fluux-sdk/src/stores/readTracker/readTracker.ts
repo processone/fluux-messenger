@@ -232,6 +232,14 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
   const scopeKey = (entityId: string): ReadTrackerScopeKey =>
     ({ accountScope: getStorageScopeJid() ?? '', kind, entityId })
 
+  // A delayed 1:1 message is always one the user has not seen (offline
+  // storage, a resumed stream). A delayed room message is usually the room's
+  // join-time history, so it counts only when its sender says it is a missed
+  // live message, such as the account's own server resending it after a
+  // resumed stream.
+  const delayedCountsAsNew = (senderSaysNew: boolean | undefined): boolean =>
+    kind === 'chat' || senderSaysNew === true
+
   const ownBareJid = (): string => {
     const jid = connectionStore.getState().jid
     return jid ? getBareJid(jid) : ''
@@ -827,12 +835,12 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         // derivation computes from. A second read would make "which snapshot did we check?"
         // answerable two ways, and each copy unfalsifiable (#1174). Every guard here sits ABOVE
         // the first await, so nothing moves underneath them; what moves after is caught by
-        // `contextDeferral()` and by the pointer re-check at the commit.
+        // `contextDeferral()` and by the pointer re-check at the commit. The pointerless guard
+        // sits at the commit because it compares the derivation with the count it replaces.
         if (view.pendingRemoteMarker !== undefined &&
           !isMarkerSuperseded(scopeKey(entityId), view.pendingRemoteMarker)) {
           return defer('pending-remote-displayed')
         }
-        if (pointerlessDefers(view.readPointer, view.unreadCount)) return defer('pointerless-defer')
 
         const recountToken = recountsInFlight.begin(entityId)
         try {
@@ -894,6 +902,11 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
             // whole reference: a floor resolving to exact changes the count even when the
             // message identity stays the same.
             if (committed.readPointer !== pointerAtCompute) { defer('pointer-changed'); return undefined }
+            // Judged against the count this write would replace, so it needs the derivation:
+            // a pointerless entity's badge may rise from the archive but never fall.
+            if (pointerlessDefers(committed.readPointer, committed.unreadCount, unreadCount)) {
+              defer('pointerless-defer'); return undefined
+            }
 
             // Past the last guard: this count is the badge's value from here, whether or not the
             // write below changes anything.
@@ -929,7 +942,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       entityId: string,
       message: Message | RoomMessage,
       evidence: { isActive: boolean; windowVisible: boolean },
-      options: { increment?: boolean; diagnosticKey?: string } = {},
+      options: { increment?: boolean; diagnosticKey?: string; treatDelayedAsNew?: boolean } = {},
     ): ArrivalNote {
       bumpUnreadInputVersion(entityId)
       const view = ports.storage.read(entityId)
@@ -954,7 +967,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
           windowVisible: evidence.windowVisible,
           viewportAtLiveEdge: currentViewportEvidence(scopeKey(entityId)) === 'at-edge',
         },
-        { treatDelayedAsNew: kind === 'chat' },
+        { treatDelayedAsNew: delayedCountsAsNew(options.treatDelayedAsNew) },
       )
       const noted = (options.increment ?? true) && unseen && isRenderableStoredMessage(message)
         && (!ports.shouldCountMessage || ports.shouldCountMessage(entityId, message))
@@ -981,7 +994,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       note: ArrivalNote,
       message: NotificationMessage,
       evidence: { isActive: boolean; windowVisible: boolean },
-      options?: { increment?: boolean; incrementMentions?: boolean },
+      options?: { increment?: boolean; incrementMentions?: boolean; treatDelayedAsNew?: boolean },
     ): { unreadCount: number; mentionsCount: number; readPointer: ReadPointer | undefined; divider: MessageRowRef | null } | undefined {
       const view = ports.storage.read(note.entityId)
       if (!view) return undefined
@@ -998,7 +1011,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         },
         kind,
         {
-          treatDelayedAsNew: kind === 'chat',
+          treatDelayedAsNew: delayedCountsAsNew(options?.treatDelayedAsNew),
           incrementUnread: countable && (options?.increment ?? true) && !note.noted,
           incrementMentions: countable && options?.incrementMentions,
         },

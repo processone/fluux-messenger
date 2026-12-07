@@ -105,9 +105,9 @@ function firstUnreadIndex(messages: readonly { isOutgoing?: boolean }[], desired
  * towards the badge — in a 1:1 even when it is delayed, which is how offline
  * delivery is represented (`notificationState.onMessageReceived`). So the read
  * position has to be stated here: emit everything before the unread tail, mark it
- * read, then let the tail arrive. A pointerless entity carrying a live-accumulated
- * count stands every later recount down (`pointerless-defer`), so a count left
- * wrong at seed time could never be corrected afterwards.
+ * read, then let the tail arrive. A pointerless entity's later recounts may raise
+ * its count but never lower it (`pointerless-defer`), so a count left too high at
+ * seed time could never be corrected afterwards.
  *
  * The coverage record is what lets those later recounts run at all — without one
  * they stand down on `coverage-missing` — and the seeded archive is contiguous with
