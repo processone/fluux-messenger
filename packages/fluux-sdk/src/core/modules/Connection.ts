@@ -13,6 +13,7 @@ import { NS_DISCO_INFO, NS_PING, NS_TIME } from '../namespaces'
 import { logDebug, logInfo, logWarn, logError as logErr } from '../logger'
 import {
   type SmPatchState,
+  COUNTED_STANZAS,
   createSmPatchState,
   patchSmAckDebounce,
   patchSmAckQueue,
@@ -236,10 +237,11 @@ export class Connection extends BaseModule {
   // Stanzas sent AFTER resume are normal sends that failed for other reasons
   private smResumeCompleted = false
 
-  // Stanzas resent behind a SASL2 <success> that resumes the stream, kept from
-  // the modules, and out of the Stream Management count of handled stanzas, until
-  // that resumption is confirmed (see the `element` and `stanza` listeners).
-  private inlineResumeHold: { client: Client; stanzas: Element[] } | null = null
+  // Stanzas resent behind a SASL2 <success> that resumes the stream, in receipt
+  // order, kept from the modules, and out of the Stream Management count of handled
+  // stanzas, until that resumption is confirmed (see the `element` and `stanza`
+  // listeners). `deliver` marks the ones xmpp.js emits as stanzas.
+  private inlineResumeHold: { client: Client; received: Array<{ stanza: Element; deliver: boolean }> } | null = null
 
   // SM state persistence (cache + storage)
   private smPersistence: SmPersistence
@@ -2219,7 +2221,7 @@ export class Connection extends BaseModule {
           // window: nothing from a resumption that is never confirmed reaches the stores.
           if (resumed && xmppClient === this.xmpp) {
             if (this.inlineResumeHold) this.discardInlineResumeHold(this.inlineResumeHold.client)
-            this.inlineResumeHold = { client: xmppClient, stanzas: [] }
+            this.inlineResumeHold = { client: xmppClient, received: [] }
           }
           return
         }
@@ -2254,9 +2256,12 @@ export class Connection extends BaseModule {
     if (hold?.client !== client) return
     this.inlineResumeHold = null
     const sm = client.streamManagement
-    for (const stanza of hold.stanzas) {
+    for (const { stanza, deliver } of hold.received) {
+      // A subscriber can end the connection while it handles one, as a logout does:
+      // the rest then reach neither the modules nor the count of handled stanzas.
+      if (this.xmpp !== client) return
       if (sm) sm.inbound += 1
-      this.deliverStanza(stanza)
+      if (deliver) this.deliverStanza(stanza)
     }
   }
 
@@ -2786,14 +2791,24 @@ export class Connection extends BaseModule {
       })
     }
 
+    // Every acknowledgement and the state kept for the next resumption read the
+    // count of handled stanzas as a position in the received stream, so it stops
+    // before the first stanza held behind an inline resumption. Each later stanza
+    // xmpp.js counts keeps its place in the hold, including one it ignores for an
+    // unparsable address and never emits (patchIncomingUnparsableAddress).
+    // Registered after the Stream Management patches, which have counted it by now.
+    this.xmpp.on('element', (element: Element) => {
+      const hold = this.inlineResumeHold
+      if (hold?.client !== client || !COUNTED_STANZAS.has(element.name)) return
+      hold.received.push({ stanza: element, deliver: false })
+      if (client.streamManagement) client.streamManagement.inbound -= 1
+    })
+
     // Handle incoming stanzas - call the stanza handler callback if set
     this.xmpp.on('stanza', (stanza) => {
-      const hold = this.inlineResumeHold
-      if (hold?.client === client) {
-        hold.stanzas.push(stanza)
-        // xmpp.js counted it while dispatching the element; every acknowledgement
-        // and the state kept for the next resumption read that count.
-        if (client.streamManagement) client.streamManagement.inbound -= 1
+      const held = this.inlineResumeHold?.client === client ? this.inlineResumeHold.received.at(-1) : undefined
+      if (held?.stanza === stanza) {
+        held.deliver = true
         return
       }
       this.deliverStanza(stanza)

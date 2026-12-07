@@ -465,25 +465,37 @@ describe('stream management resumption against a controlled XMPP server', { time
 
   // Until the client delivers the messages resent behind an inline resumption's <success>, they stay out
   // of the count of handled stanzas that its acknowledgements and the state kept for its next resumption
-  // report: a connection lost before then leaves them with the server, which sends them again.
+  // report: a connection lost before then leaves them with the server, which sends them again. That count
+  // is a position in what the server sent, so a stanza the client ignores for its unparsable address
+  // counts in its place, never ahead of a message held before it.
   it.each([
     ['an inline SASL 2', undefined],
     ['an inline SASL 2 with a FAST token', 'fixture-token'],
   ])('counts room messages resent behind %s resumption as handled only once it delivers them', async (_mode, fastToken) => {
     const { received } = await signInWatchingRoom(true, fastToken)
+    server.held.splice(2, 0, '<message xmlns="jabber:client" from="@" to="alice@example.com/web" type="chat" id="unparsable"><body>x</body></message>')
     const handledBeforeDrop = server.sent
     // The resumed session announces itself online before it delivers what it held.
-    const handled: { whenOnline?: number; atFifth?: number } = {}
+    const handled: Record<string, number | undefined> = {}
     client.subscribe('connection:status', ({ status }) => {
-      if (status === 'online') handled.whenOnline ??= client.getStreamManagementState()?.inbound
+      if (status === 'online') handled.online ??= client.getStreamManagementState()?.inbound
     })
     client.onStanza(stanza => {
-      if (stanza.attrs.id === 'away-5') handled.atFifth ??= client.getStreamManagementState()?.inbound
+      const id = String(stanza.attrs.id)
+      if (id.startsWith('away-')) handled[id] ??= client.getStreamManagementState()?.inbound
     })
     server.drop()
     await until(() => inlineResumes() === 1 && received.length === 5)
 
-    expect(handled).toEqual({ whenOnline: handledBeforeDrop, atFifth: handledBeforeDrop + 5 })
+    expect(handled).toEqual({
+      online: handledBeforeDrop,
+      'away-1': handledBeforeDrop + 1,
+      'away-2': handledBeforeDrop + 2,
+      // the ignored stanza came between away-2 and away-3
+      'away-3': handledBeforeDrop + 4,
+      'away-4': handledBeforeDrop + 5,
+      'away-5': handledBeforeDrop + 6,
+    })
   })
 
   // A client that stops being the current one while its resumption is announced, as when the person
@@ -501,6 +513,21 @@ describe('stream management resumption against a controlled XMPP server', { time
 
     expect(reached).toEqual([])
     expect(received).toEqual([])
+  })
+
+  // A subscriber that ends the session while it handles the first message the resumption held, as a
+  // logout does, stops the rest of them from reaching the stores.
+  it('stops delivering room messages resent behind an inline resumption once a subscriber disconnects', async () => {
+    const { received, reached } = await signInWatchingRoom(true)
+    let disconnected: Promise<void> | undefined
+    client.subscribe('room:message', () => { disconnected ??= client.disconnect() })
+    server.drop()
+    await until(() => inlineResumes() === 1 && disconnected !== undefined)
+    await disconnected
+    await sleep(500) // the rest of what the resumption held would have reached the feed by now
+
+    expect(new Set(reached)).toEqual(new Set(['away-1']))
+    expect(received.map(message => message.id)).toEqual(['away-1'])
   })
 
   it('after a real server restart starts a new session, catches up from the archive and rejoins the room once', async () => {
