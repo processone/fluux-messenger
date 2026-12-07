@@ -74,6 +74,8 @@ interface HashedTokenMechanism {
 
 /** One FAST exchange on a client, from its <authenticate/> until its proof verified or it ended. */
 interface Exchange {
+  /** The client sent its <authenticate/>; a reply sent before then answers none of this exchange. */
+  requested: boolean
   verified: boolean
   refusal: Proof | null
   /**
@@ -207,10 +209,11 @@ export function retireFastExchange(client: object): void {
  * exchange, so nothing the server sends next counts even before the stream
  * closes, and reaches xmpp.js at once, which reports the server's reason as
  * for any stream error. Otherwise, until the success arrives only the SASL2
- * exchange's success or failure pass: anything else, such as a Stream
- * Management acknowledgement, a stanza, a challenge or new stream features,
- * did not come from a server proven to hold the token, and refuses the
- * sign-in. What follows the success is held, then passed on in order once the
+ * exchange's success or failure pass, once the client sent its request; one
+ * sent before the request is dropped, as it answers none. Anything else, such
+ * as a Stream Management acknowledgement, a stanza, a challenge or new stream
+ * features, did not come from a server proven to hold the token, and refuses
+ * the sign-in. What follows the success is held, then passed on in order once the
  * proof verified and xmpp.js applied the success. What follows a failure,
  * until the exchange ends, is dropped, so a stray reply can neither refuse the
  * token nor stop the password attempt that follows a declined one. After a
@@ -236,6 +239,11 @@ function holdUntilProof(client: Client): void {
   }
   client.on('close', end)
   client.on('disconnect', end)
+  // xmpp.js reports each element once written, before the server can answer it.
+  client.on('send', (element: Element) => {
+    const exchange = exchanges.get(client)
+    if (exchange && element.is('authenticate', SASL2)) exchange.requested = true
+  })
   target._onElement = (element: Element) => {
     const exchange = exchanges.get(client)
     if (!exchange) dispatch(element)
@@ -249,6 +257,8 @@ function holdUntilProof(client: Client): void {
     // the token is declined the password attempt still runs.
     else if (exchange.failure) return
     else if (element.is('success', SASL2) || element.is('failure', SASL2)) {
+      // Sent before the client's request, it answers none: the real reply still counts.
+      if (!exchange.requested) return
       note(exchange, element)
       dispatch(element)
     } else exchange.refuse('missing')
@@ -331,6 +341,7 @@ function endsSignIn(error: unknown): boolean {
 function startExchange(entity: Client): Exchange {
   let reject!: (error: Error) => void
   const exchange: Exchange = {
+    requested: false,
     verified: false,
     refusal: null,
     retired: false,

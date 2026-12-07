@@ -112,7 +112,7 @@ function fastSuccess(proof: Proof, resumption: boolean) {
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks() })
 
-async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid', answer = 'success', trailing = false, then, stall = false, afterDeadline = false, handshake = false, tokenDeleteFails = false, lateSuccess = false }: {
+async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid', answer = 'success', trailing = false, then, stall = false, afterDeadline = false, handshake = false, tokenDeleteFails = false, lateSuccess = false, strayAhead }: {
   token: boolean; acceptToken: boolean; password?: string; sasl2?: boolean; typedJid?: string; proof?: Proof
   answer?: FastAnswer
   /** The server sends trailingTraffic, or these elements, right behind the success, in the same read. */
@@ -132,6 +132,12 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
   tokenDeleteFails?: boolean
   /** Once the sign-in failed, the server still sends a success without proof, with a new session and token. */
   lateSuccess?: boolean
+  /**
+   * The server sends this SASL2 reply while the client is still writing its FAST
+   * request, after the FAST exchange began: a success without proof, or a failure
+   * that would end the sign-in.
+   */
+  strayAhead?: 'success' | 'failure'
 }) {
   vi.useFakeTimers()
   const memory = createInMemoryFastTokenStorage()
@@ -201,6 +207,11 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
       return
     }
     if (!['authenticate', 'auth'].includes(stanza.name)) return
+    if (strayAhead && stanza.attrs.mechanism === TOKEN.mechanism) {
+      reply(strayAhead === 'success'
+        ? fastSuccess('missing', false)
+        : xml('failure', { xmlns: 'urn:xmpp:sasl:2' }, xml('aborted', { xmlns: NS_SASL })))
+    }
     entity.emit('send', stanza)
     attempts.push(stanza.attrs.mechanism)
     let valid = acceptToken
@@ -439,6 +450,29 @@ describe('FAST server proof', () => {
     expect([r.errors, r.emittedErrors]).toEqual([[], []])
     expect(r.jid).toBe(`${JID}/fixture-resource`)
     expect(r.remainingToken?.token).toBe(ROTATED.token)
+  })
+
+  // The FAST exchange begins before xmpp.js has written its request: a reply the
+  // server sends before then answers none of it.
+  it.each(['success', 'failure'] as const)('ignores a %s sent before the request, then accepts the token\'s proven success', async (strayAhead) => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, strayAhead, handshake: true })
+    expect(r.attempts).toEqual(['HT-SHA-256-NONE'])
+    expect(r.errors).toEqual([])
+    expect(r.received).toEqual(['features', 'success'])
+    expect([r.authMethod, r.authMechanism]).toEqual(['fast-token', 'HT-SHA-256-NONE'])
+    expect(r.jid).toBe(`${JID}/fixture-resource`)
+    expect(r.ready).toEqual([false])
+    expect(r.remainingToken?.token).toBe(ROTATED.token)
+  })
+
+  it.each(['success', 'failure'] as const)('ignores a %s sent before the request, then falls back to the password when the token is declined', async (strayAhead) => {
+    const r = await negotiate({ token: true, acceptToken: false, password: GOOD, strayAhead })
+    expect(r.attempts).toEqual(['HT-SHA-256-NONE', 'PLAIN'])
+    expect(r.accepted).toBe(true)
+    expect(r.sentPasswords).toEqual([GOOD])
+    expect(r.errors).toEqual([])
+    expect(r.received).toEqual(['features', 'failure', 'success'])
+    expect(r.remainingToken).toBeNull()
   })
 
   it('applies only the first success when the server sends a second one behind it', async () => {
