@@ -142,13 +142,40 @@ function successData(element: Element): string | null {
   return decodeBase64(trimmed) ?? ''
 }
 
-function isSasl(element: Element, name: string): boolean {
-  return element.is(name, NS_SASL) || element.is(name, NS_SASL2)
+/** What a server sends back to a sign-in attempt, by the namespace of its dialect. */
+const REPLIES: Record<string, string[]> = {
+  [NS_SASL]: ['challenge', 'success', 'failure'],
+  [NS_SASL2]: ['challenge', 'success', 'failure', 'continue'],
+}
+
+/**
+ * The dialect of a reply to a sign-in attempt, matched by its local name and
+ * resolved namespace as listeners that call `is()` read it, or null for any
+ * other element.
+ */
+function replyDialect(element: Element): string | null {
+  const name = element.name.slice(element.name.indexOf(':') + 1)
+  for (const [ns, names] of Object.entries(REPLIES)) {
+    if (names.includes(name) && element.is(name, ns)) return ns
+  }
+  return null
 }
 
 function offersSignIn(element: Element): boolean {
   return element.is('features', NS_STREAM)
     && !!(element.getChild('mechanisms', NS_SASL) || element.getChild('authentication', NS_SASL2))
+}
+
+/** The refusal each checked client's sign-in ended with, until its next sign-in begins. */
+const refusals = new WeakMap<object, () => ScramServerVerificationError | null>()
+
+/**
+ * The refusal of this client's last sign-in, when the SCRAM check refused it.
+ * Whatever ends that sign-in's stream, as a stream close read together with
+ * the refused reply, the sign-in ends with this error.
+ */
+export function scramRefusalOf(client: object): ScramServerVerificationError | null {
+  return refusals.get(client)?.() ?? null
 }
 
 export interface ScramServerCheck {
@@ -177,21 +204,30 @@ export interface ScramServerCheck {
  * or hands stanzas to their handlers.
  *
  * So the check runs on each element before xmpp.js reads it. Until a success is
- * accepted on this connection, only the first offer of a sign-in, SASL and SASL2
- * negotiation, and stream errors get through. A SCRAM success is accepted only
- * when its server-final message, or one sent as a last challenge, proves the
- * server knows the password. A refused success reaches xmpp.js emptied, so it acts
- * on no inline feature, and nothing the server sends after it is processed. The
- * caller then refuses the sign-in with `assertVerified()`, before the legacy
- * stream restart. Install it before the client starts, after every element hook
- * that dispatches elements itself, so those run behind it.
+ * accepted on this connection, only the first offer of a sign-in, the replies to
+ * the attempt the client has open, and stream errors get through. A reply is the
+ * open attempt's when it is in that attempt's dialect and unprefixed, as xmpp.js
+ * reads it; the attempt opens when the client sends its `<auth/>` or
+ * `<authenticate/>` and ends at its success or failure. Any other reply, such as
+ * one after a declined FAST token and before the password attempt, a second
+ * success, or one in the other dialect, never gets through, even after sign-in.
+ * A SCRAM success is accepted only when its server-final message, or one sent as
+ * a last challenge, proves the server knows the password. A refused success or
+ * final challenge reaches xmpp.js emptied, so it acts on no inline feature and
+ * the mechanism throws the refusal, and nothing the server sends after it is
+ * processed. The caller then refuses the sign-in with `assertVerified()`, before
+ * the legacy stream restart. Install it before the client starts, after every
+ * element hook that dispatches elements itself, so those run behind it.
  */
 export function installScramServerCheck(client: Client): ScramServerCheck {
   let state: 'signing-in' | 'signed-in' | 'refused' = 'signing-in'
   let offered = false
   /** The sign-in exchange in progress, and its SCRAM mechanism once xmpp.js creates one. */
   let exchange: { scram: VerifiedScram | null } | null = null
+  /** The dialect of the attempt the client has open, from its request until the reply that ends it. */
+  let attempt: string | null = null
   let refusal: ScramServerVerificationError | null = null
+  refusals.set(client, () => refusal)
 
   const finish = (scram: VerifiedScram | null): ScramServerVerificationError | null => {
     const error = scram?.error() ?? null
@@ -205,16 +241,21 @@ export function installScramServerCheck(client: Client): ScramServerCheck {
   }
 
   // A new connection, or the end of this one: whatever the server sends next
-  // belongs to a stream that signs in afresh.
+  // belongs to a stream that signs in afresh. A refusal stays until that sign-in
+  // begins, so the teardown of a refused stream still reports it.
   const startOver = () => {
     exchange?.scram?.retire()
     state = 'signing-in'
     offered = false
     exchange = null
-    refusal = null
+    attempt = null
   }
   client.on('connecting', startOver)
   client.on('disconnect', startOver)
+  client.on('send', (element: Element) => {
+    if (element.is('auth', NS_SASL)) attempt = NS_SASL
+    else if (element.is('authenticate', NS_SASL2)) attempt = NS_SASL2
+  })
 
   const factory = client.saslFactory
   const create = factory.create.bind(factory)
@@ -227,13 +268,34 @@ export function installScramServerCheck(client: Client): ScramServerCheck {
     return exchange.scram
   }
 
-  /** Whether the element is dispatched at all before the sign-in is accepted. */
-  const negotiates = (element: Element): boolean => {
+  /** Whether an element other than a reply is dispatched before the sign-in is accepted. */
+  const admitted = (element: Element): boolean => {
     if (element.is('error', NS_STREAM)) return true
-    if (element.is(element.name, NS_SASL) || element.is(element.name, NS_SASL2)) return true
     if (offered || !offersSignIn(element)) return false
     offered = true
     return true
+  }
+
+  /** Checks a reply to the open attempt, which it ends unless it is a challenge. */
+  const onReply = (element: Element): void => {
+    const name = element.name
+    if (name !== 'challenge') attempt = null
+    if (name === 'success') {
+      const scram = exchange?.scram ?? null
+      scram?.settle(successData(element))
+      if (finish(scram)) element.children = []
+      else state = 'signed-in'
+    } else if (name === 'challenge' && exchange?.scram?.awaitsServerFinal()) {
+      const scram = exchange.scram
+      scram.settle(decodeBase64(element.text().trim()) ?? '')
+      // A verified exchange stays open for the empty success that follows.
+      if (scram.error()) {
+        finish(scram)
+        element.children = []
+      }
+    } else if (name === 'failure') {
+      exchange?.scram?.retire()
+    }
   }
 
   const target = client as unknown as { _onElement?: (element: Element) => unknown }
@@ -241,24 +303,14 @@ export function installScramServerCheck(client: Client): ScramServerCheck {
   if (typeof onElement === 'function') {
     target._onElement = function (this: unknown, element: Element) {
       if (state === 'refused') return
-      if (state === 'signing-in') {
-        if (!negotiates(element)) return
-        if (isSasl(element, 'success')) {
-          // No sign-in is running for it to complete.
-          if (!exchange) return
-          const scram = exchange.scram
-          scram?.settle(successData(element))
-          if (finish(scram)) element.children = []
-          else state = 'signed-in'
-        } else if (isSasl(element, 'challenge') && exchange?.scram?.awaitsServerFinal()) {
-          const scram = exchange.scram
-          scram.settle(decodeBase64(element.text().trim()) ?? '')
-          // A verified exchange stays open for the empty success that follows.
-          if (scram.error()) finish(scram)
-        } else if (isSasl(element, 'failure')) {
-          exchange?.scram?.retire()
-        }
-      }
+      const dialect = replyDialect(element)
+      if (dialect) {
+        // Only xmpp.js's exchange reads a reply, yet 'element' listeners act on
+        // any success: one the open attempt does not get, or that no sign-in is
+        // running for, reaches neither.
+        if (dialect !== attempt || !exchange || !REPLIES[dialect].includes(element.name)) return
+        onReply(element)
+      } else if (state === 'signing-in' && !admitted(element)) return
       return onElement.call(this, element)
     }
   }
@@ -267,6 +319,7 @@ export function installScramServerCheck(client: Client): ScramServerCheck {
     begin() {
       if (exchange) throw new Error('SASL: a sign-in is already in progress on this connection')
       exchange = { scram: null }
+      refusal = null
     },
     assertVerified() {
       if (refusal) throw refusal

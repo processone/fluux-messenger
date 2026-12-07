@@ -19,8 +19,8 @@ const WRONG_SIGNATURE = Buffer.alloc(20, 7).toString('base64')
 
 interface Scenario {
   sasl2: boolean
-  /** What the server-final message says, or nothing at all, or a SASL failure in its place. */
-  final: 'right' | 'wrong' | 'missing' | 'error' | 'failure'
+  /** What the server-final message says, or nothing at all, or a SASL failure, or a last challenge that is not base64, in its place. */
+  final: 'right' | 'wrong' | 'missing' | 'error' | 'failure' | 'malformed'
   /** Deliver the server-final as a last challenge, followed by an empty success. */
   asChallenge?: boolean
   /** Answer the client-first message with a success carrying this server-final, skipping the exchange. */
@@ -56,10 +56,14 @@ interface TestConnection {
 /**
  * What a server could send before proving itself, each acted on by a separate
  * xmpp.js route: resource binding, Stream Management resumption and its
- * top-level acknowledgements, and stanza handlers.
+ * top-level acknowledgements, and stanza handlers, which take a stanza by its
+ * name whatever its namespace.
  */
 function trafficBeforeProof(): Element[] {
   return [
+    xml('message', { xmlns: SASL2, from: `mallory@${DOMAIN}`, to: `alice@${DOMAIN}`, type: 'chat' }, xml('body', {}, 'in SASL2')),
+    xml('presence', { xmlns: SASL, from: `mallory@${DOMAIN}/x` }),
+    xml('iq', { xmlns: SASL2, from: DOMAIN, type: 'get', id: 'probe' }, xml('query', { xmlns: 'jabber:iq:version' })),
     xml('features', { xmlns: STREAM }, xml('bind', { xmlns: BIND })),
     xml('features', { xmlns: STREAM }, xml('sm', { xmlns: SM })),
     xml('enabled', { xmlns: SM, id: 'forged', resume: 'true' }),
@@ -100,6 +104,7 @@ async function signIn(s: Scenario) {
   const serverFinals: string[] = []
   const savedTokens: unknown[] = []
   const stanzas: string[] = []
+  const elements: string[] = []
   const acked: string[] = []
   const errors: unknown[] = []
   const mechanisms: unknown[] = []
@@ -147,10 +152,13 @@ async function signIn(s: Scenario) {
   conn.streamManagement.on('ack', (stanza) => acked.push(stanza.attrs.id))
   xmppClient.on('online', () => { online = true })
   xmppClient.on('stanza', (stanza: Element) => stanzas.push(stanza.name))
+  xmppClient.on('element', (element: Element) => elements.push(element.name))
   xmppClient.on('error', (error: unknown) => { errors.push(error) })
 
   const reply = (element: Element) => queueMicrotask(() => conn._onElement(element))
   xmppClient.send = async (element: Element) => {
+    // As xmpp.js's own send reports each element it wrote.
+    ;(xmppClient as unknown as { emit(event: string, element: Element): void }).emit('send', element)
     sent.push(element.name)
     if (element.is('iq') && element.getChild('bind', BIND)) {
       reply(xml('iq', { type: 'result', id: element.attrs.id },
@@ -181,7 +189,11 @@ async function signIn(s: Scenario) {
       reply(xml('failure', { xmlns: ns }, xml('not-authorized', { xmlns: ns })))
       return
     }
-    const serverFinal = { right: `v=${signature}`, wrong: `v=${WRONG_SIGNATURE}`, error: 'e=invalid-proof', missing: null }[s.final]
+    if (s.final === 'malformed') {
+      reply(xml('challenge', { xmlns: ns }, '%not-base64%'))
+      return
+    }
+    const serverFinal = { right: `v=${signature}`, wrong: `v=${WRONG_SIGNATURE}`, error: 'e=invalid-proof', missing: null }[s.final as 'right']
     if (serverFinal !== null) serverFinals.push(serverFinal)
     if (s.inject?.after === 'proof') s.inject.elements.forEach(element => conn._onElement(element))
     reply(s.asChallenge && serverFinal !== null
@@ -197,7 +209,7 @@ async function signIn(s: Scenario) {
   const { enabled, id, inbound, outbound, outbound_q } = conn.streamManagement
   return {
     error, sent, clientFinals, serverFinals, savedTokens, restarted, online, conn, xmppClient,
-    stanzas, acked, errors, mechanisms, check,
+    stanzas, elements, acked, errors, mechanisms, check,
     smEnabled: enabled,
     sm: { enabled, id, inbound, outbound, queued: outbound_q.length },
     jid: conn.jid?.toString(),
@@ -281,6 +293,32 @@ describe.each([false, true])('SCRAM-SHA-1 server signature (SASL2: %s)', (sasl2)
     expect(r.restarted).toBe(false)
   })
 
+  // xmpp.js decodes a challenge before its mechanism reads it, and would fail on
+  // the encoding with an error of its own.
+  it('refuses a last challenge that is not base64 with the proof error', async () => {
+    const r = await signIn({ sasl2, final: 'malformed' })
+
+    expect(r.error).toBeInstanceOf(ScramServerVerificationError)
+    expect((r.error as ScramServerVerificationError).failure).toBe('missing')
+    expect(r.sent).toEqual([initial, 'response'])
+    expect(r.online).toBe(false)
+    expect(r.restarted).toBe(false)
+  })
+
+  it('takes only the open attempt\'s own replies, so one in the other dialect or prefixed reaches no listener', async () => {
+    const other = sasl2 ? SASL : SASL2
+    const ns = sasl2 ? SASL2 : SASL
+    const r = await signIn({ sasl2, final: 'right', inject: { after: 'proof', elements: [
+      xml('success', { xmlns: other }),
+      xml('s:success', { 'xmlns:s': ns }),
+      xml('s:challenge', { 'xmlns:s': ns }, btoa(`v=${WRONG_SIGNATURE}`)),
+    ] } })
+
+    expect(r.error).toBeNull()
+    expect(r.elements).toEqual(['features', 'challenge', 'success'])
+    expect(sasl2 ? r.jid : r.restarted).toBe(sasl2 ? `alice@${DOMAIN}/inline` : true)
+  })
+
   it('without the check, a wrong signature signs in (control)', async () => {
     const r = await signIn({ sasl2, final: 'wrong', install: false })
 
@@ -319,7 +357,7 @@ describe.each([false, true])('SCRAM-SHA-1 server signature (SASL2: %s)', (sasl2)
     })
   })
 
-  it('keeps a verified session working when a late success arrives', async () => {
+  it('keeps a verified session working when a late success arrives, which reaches no listener', async () => {
     const r = await signIn({ sasl2, final: 'right' })
     const jid = r.jid
     r.conn._onElement(success(sasl2, `v=${WRONG_SIGNATURE}`))
@@ -330,6 +368,7 @@ describe.each([false, true])('SCRAM-SHA-1 server signature (SASL2: %s)', (sasl2)
     expect(r.conn.jid?.toString()).toBe(jid)
     expect(r.sent).toEqual([initial, 'response'])
     expect(r.stanzas).toEqual(['message'])
+    expect(r.elements).toEqual(['features', 'challenge', 'success', 'message'])
   })
 
   it.each(['right', 'wrong', 'failure'] as const)('keeps no SCRAM keys once a sign-in with a %s server-final finishes', async (final) => {

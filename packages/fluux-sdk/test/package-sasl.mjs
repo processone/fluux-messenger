@@ -54,6 +54,8 @@ try {
           let bare = '';
           let serverFirst = '';
           client.send = async (element) => {
+            // As xmpp.js's own send reports each element it wrote.
+            client.emit('send', element);
             if (element.is('authenticate', SASL2)) {
               bare = atob(element.getChildText('initial-response')).slice('n,,'.length);
               serverFirst = 'r=' + bare.split(',r=')[1] + 'server,s=' + btoa('salt') + ',i=64';

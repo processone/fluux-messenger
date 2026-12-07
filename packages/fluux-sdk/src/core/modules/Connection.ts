@@ -8,7 +8,7 @@ import { BaseModule, type ModuleDependencies } from './BaseModule'
 import type { ClientState, ConnectOptions, ConnectionMethod, SystemState } from '../types'
 import { getBareJid, getDomain, getLocalPart, getResource } from '../jid'
 import { installUtf8SaslPlain } from '../saslPlainUtf8'
-import { installScramServerCheck, ScramServerVerificationError } from '../scramServerSignature'
+import { installScramServerCheck, scramRefusalOf, ScramServerVerificationError } from '../scramServerSignature'
 import { getClientIdentity, getClientFeatures } from '../caps'
 import { NS_DISCO_INFO, NS_PING, NS_TIME } from '../namespaces'
 import { logDebug, logInfo, logWarn, logError as logErr } from '../logger'
@@ -2462,6 +2462,11 @@ export class Connection extends BaseModule {
       onConnected(isResumption)
     }
 
+    // A sign-in the SCRAM check refused ends with that refusal, even when its
+    // stream closes before the credentials callback reads it, so it is never
+    // retried as a transport failure.
+    const fail = (err: Error) => onError(scramRefusalOf(clientAtStart) ?? err)
+
     // Listen for SM fail events (stanzas lost during resume or send)
     const sm = this.xmpp.streamManagement
     if (sm?.on) {
@@ -2599,7 +2604,7 @@ export class Connection extends BaseModule {
         return
       }
       resolved = true
-      onError(err)
+      fail(err)
     })
 
     // Handle disconnect during connection handshake.
@@ -2618,7 +2623,7 @@ export class Connection extends BaseModule {
           ? rawReason.reason
           : ''
       const transportMessage = humanizeTransportError(bridgeReason)
-      onError(new Error(transportMessage
+      fail(new Error(transportMessage
         ? `${transportMessage} (${bridgeReason})`
         : 'Socket disconnected during connection handshake'))
     })
@@ -2632,14 +2637,14 @@ export class Connection extends BaseModule {
       if (resolved) return
       resolved = true
       if (this.xmpp === clientAtStart) this.cleanupClient()
-      onError(new Error('Stream closed by the server during connection handshake'))
+      fail(new Error('Stream closed by the server during connection handshake'))
     })
 
     this.xmpp.start().catch((err: Error) => {
       logInfo(`Connection start() rejected: ${err.message} (resolved=${resolved})`)
       if (resolved) return
       resolved = true
-      onError(err)
+      fail(err)
     })
 
     // Return an abort function that marks this attempt as settled.
