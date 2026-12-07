@@ -117,12 +117,11 @@ describe('live connection row', () => {
   })
 })
 
-// Captain's ruling: the web version does not offer the TLS connection security level. Desktop and
-// mobile keep it; the web keeps the transport the Connection row showed before levels existed.
 describe('connection row by platform', () => {
   const browserWss: ConnectionSecurity = { status: 'unknown', route: 'websocket', identity: 'browser', version: null, group: null, suite: null, obsolete: [] }
+  const browserWs: ConnectionSecurity = { status: 'plaintext', route: 'websocket', identity: 'unknown', version: null, group: null, suite: null, obsolete: [] }
 
-  it('shows only the transport on the web, with no level and no details to open', () => {
+  it('shows only the transport on the web over secure WebSocket, with no level and no details to open', () => {
     host('web', 'macos')
     Object.assign(state, { connectionMethod: 'websocket', connectionSecurity: browserWss })
     render(view())
@@ -134,9 +133,23 @@ describe('connection row by platform', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('shows nothing on the web before a transport is known', () => {
+  it.each([
+    ['Not encrypted', { connectionSecurity: browserWs }],
+    ['Checking connection', { status: 'reconnecting', isConnected: false, connectionSecurity: browserWss }],
+  ] as const)('says %s on the web beside the transport, with no details to open', (notice, reading) => {
     host('web', 'macos')
-    Object.assign(state, { status: 'connecting', isConnected: false, connectionMethod: null, connectionSecurity: null })
+    Object.assign(state, { connectionMethod: 'websocket', ...reading })
+    render(view())
+    expect(screen.getByText(notice)).toBeVisible()
+    expect(screen.getByText('WebSocket')).toBeVisible()
+    expect(screen.queryByRole('button')).toBeNull()
+    fireEvent.click(screen.getByText('Connection'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows nothing on the web once disconnected', () => {
+    host('web', 'macos')
+    Object.assign(state, { status: 'disconnected', isConnected: false, connectionMethod: null, connectionSecurity: null })
     const { container } = render(view())
     expect(container).toBeEmptyDOMElement()
   })
