@@ -1,4 +1,4 @@
-import { canonicalAccount, readConnectionMinimum, setMinimumRetirement, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
+import { canonicalAccount, connectionMinimumRevision, readConnectionMinimum, setMinimumRetirement, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 import { connectionStore } from '@fluux/sdk'
 import i18n from 'i18next'
 import { setPreviewLedgerSession, clearPreviewLedgerSession, startIOSReadLedger } from './previewReadLedger'
@@ -20,7 +20,8 @@ export interface PreviewState {
 }
 export interface PreviewDependencies {
   state: () => PreviewState
-  prepare: (account: string) => Promise<Record<string, unknown>>
+  /** `live` turns false for good once the authority this refresh started under is retired. */
+  prepare: (account: string, live: () => boolean) => Promise<Record<string, unknown>>
   write: (snapshot: Record<string, unknown> | null, purge?: boolean) => Promise<void>
 }
 export type { PreviewProblem }
@@ -100,26 +101,30 @@ function enqueue(write: () => Promise<void>): Promise<void> {
 }
 export function createPreviewController(deps: PreviewDependencies) {
   let generation = 0
+  // Apart from `generation`: a newer refresh supersedes a publication, not a token already issued.
+  let retirements = 0
   let stopped = false
   let account: string | null = deps.state().account
   return {
     async refresh() {
       const version = ++generation
+      const authority = retirements
       const state = deps.state()
       // Delete first: changed trust or identity cannot leave an older capability active.
       const purge = state.account != null && (!state.enabled || (account != null && state.account !== account))
       await enqueue(() => deps.write(null, purge))
       account = state.account
-      const current = () => !stopped && version === generation && deps.state().account === state.account && deps.state().enabled && deps.state().minimum === state.minimum
+      const live = () => !stopped && authority === retirements && deps.state().account === state.account && deps.state().enabled && deps.state().minimum === state.minimum
+      const current = () => version === generation && live()
       if (!state.account || !state.enabled || !state.ready || !current()) return
-      const material = await deps.prepare(state.account)
+      const material = await deps.prepare(state.account, live)
       if (!current()) return
       await enqueue(async () => {
         if (current()) await deps.write({ ...material, account: state.account, opt_in: true, peers: state.peers })
       })
     },
     /** Ends any refresh in flight: its material was prepared under a floor that is being retired. */
-    invalidate() { generation++ },
+    invalidate() { generation++; retirements++ },
     async stop(purge = false) { stopped = true; generation++; await enqueue(() => deps.write(null, purge)) },
   }
 }
@@ -131,11 +136,11 @@ const reported = new Set<string>()
 /** Accounts whose floor is being changed: nothing may report their old floor until it is saved or refused. */
 const retiring = new Set<string>()
 /**
- * Reports the account's saved floor to the native side, which owns the generation every
- * app-side attempt retires against. An unreadable or unsupported floor drops the account's
+ * Reports the account's saved floor to the native side and returns the generation that owns it,
+ * which every app-side attempt names and retires against. An unreadable or unsupported floor drops the account's
  * policy there, so no attempt can go on under an older floor, and throws.
  */
-async function syncPolicy(spelling: string): Promise<void> {
+async function syncPolicy(spelling: string): Promise<number> {
   const { invoke } = await import('@tauri-apps/api/core')
   let account = spelling
   let minimumLevel: number
@@ -149,7 +154,7 @@ async function syncPolicy(spelling: string): Promise<void> {
     throw error
   }
   reported.add(account)
-  await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel })
+  return invoke<number>('ios_notification_preview_policy', { accountJid: account, minimumLevel })
 }
 let unsubscribePolicyRetirement: (() => void) | undefined
 /**
@@ -182,7 +187,7 @@ export function installIOSPolicyRetirement(): void {
     begin: retireAuthorities,
     end: account => {
       retiring.delete(account)
-      void enqueue(() => syncPolicy(account)).catch(() => {}).finally(() => { void refreshActive?.().catch(() => {}) })
+      void enqueue(async () => { await syncPolicy(account) }).catch(() => {}).finally(() => { void refreshActive?.().catch(() => {}) })
     },
   })
   unsubscribePolicyRetirement = subscribeConnectionMinimum(() => {
@@ -212,10 +217,15 @@ async function write(snapshot: Record<string, unknown> | null, purge = false): P
   // Best effort: an unreachable server keeps the token until it expires unused.
   const released = session?.released
   if (released) {
-    void syncPolicy(released.account).then(() => invoke('ios_notification_preview_invalidate', {
-      accountJid: released.account, policyAccount: canonicalAccount(released.account), server: getSession(released.account)?.server ?? '',
-      userAgentId: released.userAgentId, token: released.token,
-    })).catch(() => {})
+    const revision = connectionMinimumRevision(released.account)
+    void syncPolicy(released.account).then((policyGeneration) => {
+      // A floor change since the release retired this invalidation with the rest.
+      if (connectionMinimumRevision(released.account) !== revision) return
+      return invoke('ios_notification_preview_invalidate', {
+        accountJid: released.account, policyAccount: canonicalAccount(released.account), policyGeneration,
+        server: getSession(released.account)?.server ?? '', userAgentId: released.userAgentId, token: released.token,
+      })
+    }).catch(() => {})
   }
 }
 export async function purgeIOSNotificationPreviews(): Promise<void> {
@@ -251,9 +261,12 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
       ready: useEncryptionSettingsStore.getState().openpgpEnabled && !!plugin?.getOwnFingerprint?.() && peers != null,
       peers: peers ?? {} }
   }
-  const controller = createPreviewController({ state, write, prepare: async (account) => {
+  const controller = createPreviewController({ state, write, prepare: async (account, live) => {
     const { invoke } = await import('@tauri-apps/api/core')
-    await syncPolicy(account)
+    // Native admission refuses this generation once it is dropped; `stillLive` covers a retirement
+    // that finished before the report, which then answered with a newer one.
+    const policyGeneration = await syncPolicy(account)
+    const stillLive = () => { if (!live()) throw SUPERSEDED }
     const session = getSession(account)
     const found = session?.jid.split('/')[0] === account && session.password ? session : await getCredentials()
     const credentials = found?.jid.split('/')[0] === account ? found : null
@@ -263,8 +276,15 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     const { password } = await ensureExtensionCredential(account, {
       saved: async () => credentials,
       tokenStatus: (account) => invoke('plugin:push|set_notification_preview', { operation: 'fastToken', account }),
-      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, policyAccount: canonicalAccount(account), ...request }),
-      storeToken: (fastToken) => invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken }),
+      provision: ({ account, ...request }) => {
+        stillLive()
+        return invoke('ios_notification_preview_provision', { accountJid: account, policyAccount: canonicalAccount(account), policyGeneration, ...request })
+      },
+      // Queued with retirement and purge, so a retired attempt's token is never stored after them.
+      storeToken: (fastToken) => enqueue(async () => {
+        stillLive()
+        await invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken })
+      }),
     })
     return { ...material, password, words: i18n.getResourceBundle(i18n.resolvedLanguage || 'en', 'translation')?.notificationPreview }
   } })

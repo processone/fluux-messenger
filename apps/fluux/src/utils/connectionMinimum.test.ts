@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  acceptSavedMinimum, commitConnectionMinimum, connectionMinimumRevision,
+  acceptSavedMinimum, commitConnectionMinimum, connectionMinimumForSignIn, connectionMinimumRevision,
   readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement,
 } from './connectionMinimum'
+import { MinimumLevelActionError } from '@fluux/sdk'
 
 beforeEach(() => localStorage.clear())
 
@@ -56,5 +57,22 @@ describe('local connection minimum preferences', () => {
     expect(during).not.toBe(recovered)
     expect(connectionMinimumRevision('kim@xmpp.fixture.test')).not.toBe(during)
     expect(connectionMinimumRevision('lee@xmpp.fixture.test')).toBe(0)
+  })
+
+  // FLM-1001 separates policy from network failure: reconnection stops on an outcome only the
+  // person can change, and keeps retrying through a save that is still running.
+  it('names a refused change and an unreadable choice as the person\u2019s to settle', async () => {
+    let finish!: () => void
+    setMinimumRetirement({ begin: () => new Promise<void>((_, reject) => { finish = () => reject(new Error('synthetic-retirement-failure')) }), end: () => {} })
+    const refusal = commitConnectionMinimum('ari@xmpp.fixture.test', 2)
+    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).toThrow('being saved')
+    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).not.toThrow(MinimumLevelActionError)
+    await Promise.resolve()
+    finish()
+    await expect(refusal).rejects.toThrow('synthetic-retirement-failure')
+    setMinimumRetirement(undefined)
+    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).toThrow(MinimumLevelActionError)
+    localStorage.setItem('fluux:tls-minimum:noa%40xmpp.fixture.test', 'unknown')
+    expect(() => connectionMinimumForSignIn('noa@xmpp.fixture.test')).toThrow(MinimumLevelActionError)
   })
 })

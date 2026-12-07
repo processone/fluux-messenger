@@ -248,7 +248,13 @@ let the held read return, and reload: the replacement's saved session must still
 in. On the iPhone, hold a native provisioning and an invalidation before their
 credential write, make the snapshot revocation fail during a floor change, then release
 them: the change is refused and the server must receive neither write. The unchanged
-saved floor does not show this. Log out while a raise is being saved and observe the local token
+saved floor does not show this. Also hold a preview refresh before it has called the
+provisioning command, change the floor, then release it: the server must see no sign-in
+from the retired refresh and the extension must keep no token of its, while the refresh
+that follows provisions under the saved floor. Drop a connected session after a refused
+raise and observe that reconnection ends at the sign-in screen with the reason, with no
+further attempts, and that Connect then signs in; the same drop with the server merely
+unreachable, or below the saved floor, keeps retrying. Log out while a raise is being saved and observe the local token
 deleted and no invalidation session. On the iPhone, preview a message with an already
 unlocked key for an account signed in under another spelling of its address, and an
 encrypted message whose signed recipient spells that address differently (original case,

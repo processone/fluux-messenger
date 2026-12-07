@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 import { ConnectionError, getBareJid, validateBareJid } from '@fluux/sdk'
+=======
+import { MinimumLevelActionError, getBareJid, validateBareJid } from '@fluux/sdk'
+>>>>>>> d751b1007 (fix(security): retire queued preview sign-ins and end reconnection on a refused level)
 
 const minimumChanged = 'fluux:tls-minimum-changed'
 
@@ -36,7 +40,11 @@ export function readConnectionMinimum(jid: string): number {
   catch { throw new ConnectionError('Minimum connection level could not be read: Storage unavailable', 'connection-policy') }
   if (stored === null) return 0
   if (!/^[0-3]$/.test(stored)) {
+<<<<<<< HEAD
     throw new ConnectionError('Minimum connection level is invalid or unsupported; choose a supported minimum explicitly', 'connection-policy')
+=======
+    throw new MinimumLevelActionError('Minimum connection level is invalid or unsupported; choose a supported minimum explicitly')
+>>>>>>> d751b1007 (fix(security): retire queued preview sign-ins and end reconnection on a refused level)
   }
   return Number(stored)
 }
@@ -114,7 +122,7 @@ export function connectionMinimumForSignIn(jid: string): number {
   if (pendingSaves.has(account)) {
     throw new Error('Minimum connection level is being saved; connect again once it is')
   }
-  if (refusedChanges.has(account)) throw new Error(notSaved)
+  if (refusedChanges.has(account)) throw new MinimumLevelActionError(notSaved)
   return readConnectionMinimum(jid)
 }
 

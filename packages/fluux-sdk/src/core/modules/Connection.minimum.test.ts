@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ConnectionCancelledError } from '../errors'
+import { ConnectionCancelledError, MinimumLevelActionError } from '../errors'
 import { XMPPClient, bindStoresForTesting } from '../XMPPClient'
 import { createMockXmppClient, createMockStores } from '../test-utils'
 import type { ProxyAdapter } from '../types'
@@ -19,11 +19,13 @@ describe('approved minimum connection routing contract', () => {
   let adapter: ProxyAdapter
   let stores: ReturnType<typeof createMockStores>
   let floor: number
+  let refusal: Error | undefined
   const options = { jid: 'alex@xmpp.fixture.test', password: 'fixture-password', server: 'xmpp.fixture.test', fallbackWebSocketUrl: 'wss://xmpp.fixture.test/ws' }
 
   beforeEach(() => {
     vi.useFakeTimers()
     floor = 3
+    refusal = undefined
     socket = Object.assign(createMockXmppClient(), { connect: vi.fn<(service: string) => Promise<void>>().mockResolvedValue(undefined) })
     boundary.factory.mockReset().mockImplementation(() => socket)
     boundary.discovery.mockReset().mockResolvedValue('wss://xmpp.fixture.test/ws')
@@ -35,7 +37,7 @@ describe('approved minimum connection routing contract', () => {
   })
 
   function setup(proxyAdapter: ProxyAdapter | undefined = adapter) {
-    client = new XMPPClient({ debug: false, proxyAdapter, getMinimumConnectionLevel: () => floor })
+    client = new XMPPClient({ debug: false, proxyAdapter, getMinimumConnectionLevel: () => { if (refusal) throw refusal; return floor } })
     stores = createMockStores()
     bindStoresForTesting(client, stores)
   }
@@ -348,6 +350,33 @@ describe('approved minimum connection routing contract', () => {
     expect(adapter.startProxy).toHaveBeenCalledOnce()
     expect(boundary.factory).toHaveBeenCalledOnce()
     expect(boundary.discovery).not.toHaveBeenCalled()
+  })
+
+  // FLM-1001 separates policy from network failure: an outcome only the person can change ends the
+  // automatic retries and returns to sign-in; anything that can pass on its own keeps them.
+  it.each([
+    ['a choice that was not saved', () => { refusal = new MinimumLevelActionError('Minimum connection level was not saved; choose it again before connecting') }, 'disconnected'],
+    ['a level this build cannot offer', () => { adapter.supportsMinimumLevel = () => false }, 'disconnected'],
+    ['a save still running', () => { refusal = new Error('Minimum connection level is being saved; connect again once it is') }, 'reconnecting'],
+    ['a server that cannot meet it for now', () => { vi.mocked(adapter.startProxy).mockRejectedValue(new Error('tls-error minimum-level')) }, 'reconnecting'],
+  ] as const)('settles a reconnect as %s requires', async (_case, arrange, outcome) => {
+    setup()
+    const pending = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await pending
+    arrange()
+    socket._emit('disconnect', { clean: false })
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual([outcome])
+    expect(stores.console.addEvent).toHaveBeenCalledWith(expect.stringContaining('Reconnect attempt failed: '), 'error')
+    const attempts = vi.mocked(stores.console.addEvent).mock.calls.filter(([message]) => message.startsWith('Reconnect attempt failed')).length
+    if (outcome === 'disconnected') {
+      expect(attempts).toBe(1)
+      expect(stores.connection.setError).toHaveBeenLastCalledWith(expect.stringContaining('Minimum connection level'))
+    } else {
+      expect(attempts).toBeGreaterThan(1)
+    }
   })
 
   it('selects native routing, re-reads the saved floor on reconnect and blocks library redirects', async () => {

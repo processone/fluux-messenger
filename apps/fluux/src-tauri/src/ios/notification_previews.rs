@@ -97,17 +97,28 @@ fn still_current(account: &str, policy: Policy) -> bool {
     policy_of(account).is_ok_and(|now| now == policy)
 }
 
-/// Reports the saved floor before any notification attempt for the account starts.
+/// The policy an attempt queued under `generation` may still use. A dropped or replaced
+/// generation retires that attempt, however long after the change its command arrives.
+#[cfg(any(target_os = "ios", test))]
+fn held(account: &str, generation: u64) -> Result<Policy, String> {
+    policy_of(account)
+        .ok()
+        .filter(|policy| policy.generation == generation)
+        .ok_or_else(|| POLICY_CHANGED.to_string())
+}
+
+/// Reports the saved floor before any notification attempt for the account starts, and answers
+/// with the generation that attempt must name.
 #[cfg(target_os = "ios")]
 #[tauri::command]
 pub fn ios_notification_preview_policy(
     account_jid: String,
     minimum_level: Option<u8>,
-) -> Result<(), String> {
+) -> Result<Option<u64>, String> {
     match minimum_level {
-        Some(level) => set_policy(&account_jid, level).map(|_| ()),
+        Some(level) => set_policy(&account_jid, level).map(|policy| Some(policy.generation)),
         // The app could not read or decode the saved floor: nothing may assume the previous one.
-        None => drop_policy(&account_jid),
+        None => drop_policy(&account_jid).map(|()| None),
     }
 }
 
@@ -135,7 +146,7 @@ const SERVER_UNREACHABLE: &str = "server-unreachable";
 const CREDENTIAL_REFUSED: &str = "credential-refused";
 /// The account's floor changed while the attempt ran, so it was dropped locally; the server was
 /// not found incompatible and a refresh follows.
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", test))]
 const POLICY_CHANGED: &str = "policy-changed";
 /// This device's crypto provider cannot offer the account's minimum level; the server was not asked.
 #[cfg(target_os = "ios")]
@@ -181,12 +192,13 @@ pub async fn ios_notification_preview_material(
 pub async fn ios_notification_preview_provision(
     account_jid: String,
     policy_account: String,
+    policy_generation: u64,
     server: String,
     password: String,
     user_agent_id: String,
 ) -> Result<fluux_nse_openpgp::FastToken, String> {
     let request = engine_request(
-        (&account_jid, &policy_account),
+        (&account_jid, &policy_account, policy_generation),
         &server,
         (password, String::new()),
         &user_agent_id,
@@ -201,12 +213,13 @@ pub async fn ios_notification_preview_provision(
 pub async fn ios_notification_preview_invalidate(
     account_jid: String,
     policy_account: String,
+    policy_generation: u64,
     server: String,
     user_agent_id: String,
     token: String,
 ) -> Result<(), String> {
     let request = engine_request(
-        (&account_jid, &policy_account),
+        (&account_jid, &policy_account, policy_generation),
         &server,
         (String::new(), token),
         &user_agent_id,
@@ -227,12 +240,12 @@ fn account_domain(account_jid: &str) -> Result<String, String> {
 
 #[cfg(target_os = "ios")]
 async fn engine_request(
-    (account_jid, policy_account): (&str, &str),
+    (account_jid, policy_account, policy_generation): (&str, &str, u64),
     server: &str,
     (password, fast_token): (String, String),
     user_agent_id: &str,
 ) -> Result<fluux_nse_openpgp::Request, String> {
-    let policy = policy_of(policy_account)?;
+    let policy = held(policy_account, policy_generation)?;
     let domain = account_domain(account_jid)?;
     let endpoints = resolve_endpoints(&domain, server, policy.level).await?;
     let mut request: fluux_nse_openpgp::Request = serde_json::from_value(serde_json::json!({
@@ -422,6 +435,20 @@ mod tests {
         drop_policy(account).unwrap();
         assert!(!still_current(account, raised));
         assert!(policy_of(account).is_err());
+    }
+
+    // FLM-1001 retires queued helper work: a command that arrives after the change names the
+    // generation it was queued under, and only a fresh report's generation is accepted.
+    #[test]
+    fn a_queued_attempt_keeps_the_generation_it_started_under() {
+        let account = "queued@account.example";
+        let first = set_policy(account, 1).unwrap();
+        assert_eq!(held(account, first.generation), Ok(first));
+        drop_policy(account).unwrap();
+        assert_eq!(held(account, first.generation), Err(POLICY_CHANGED.to_string()));
+        let again = set_policy(account, 1).unwrap();
+        assert_eq!(held(account, first.generation), Err(POLICY_CHANGED.to_string()));
+        assert_eq!(held(account, again.generation), Ok(again));
     }
 
     // The approved plan requires every credential write to honor the current floor: a change must

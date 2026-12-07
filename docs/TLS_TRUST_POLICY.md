@@ -123,8 +123,15 @@ saves the floor, and finally republishes material prepared under the new generat
 The native generation is retired even when the revocation fails, and either failure
 refuses the change rather than saving a floor the helpers may not have seen. The report
 of the unchanged floor that follows starts a new generation, so work that began under
-the earlier one still writes nothing; a refresh in flight when the floor changes is
-dropped, and its late publication is checked again inside the queue.
+the earlier one still writes nothing.
+
+Queued helper work keeps the authority it started under. Provisioning and invalidation
+name the generation the app reported for them, and the native command refuses one that
+has since been dropped or replaced, so a command that arrives after the change signs in
+nowhere. A refresh that was preparing across the change does not send that command, a
+token issued to it is not stored (storage shares the queue with retirement and purge),
+and its late publication is checked again inside the queue. The refresh that follows
+the change works under the saved floor.
 
 The floor is saved, retired and looked up under one canonical spelling of the account,
 and a report that races a floor change is refused until the change is saved or refused.
@@ -150,7 +157,11 @@ leave. The app therefore keeps refusing that account's floor after the failure, 
 attempt already started cannot resume, a logout sends no invalidation (the local token
 is still deleted) and an automatic restore or reconnect sends no credential. Saving a
 level, or pressing Connect on the sign-in screen, lifts the refusal; it lasts at most as
-long as the app runs. Lifting it serves only work started afterwards: the app counts a
+long as the app runs. Automatic reconnection stops on an outcome only the person can
+change (a refused change, an unreadable saved choice, or a level this build or endpoint
+cannot offer) and returns to the sign-in screen, which names the problem and offers the
+choice and Connect. A save still running, a network failure and a server that cannot
+meet the floor for now keep the usual retries. Lifting it serves only work started afterwards: the app counts a
 revision for each account, moved when a change starts and when one is recovered from,
 and a sign-in, reconnect or logout that began under another revision sends nothing even
 though the same floor is readable again. A live session is left connected. A sign-in from the form also

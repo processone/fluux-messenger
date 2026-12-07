@@ -3394,6 +3394,11 @@ export class Connection extends BaseModule {
       } else if (err instanceof ScramServerVerificationError) {
         // Ends the retry loop with the proof message, which does not read as a wrong password.
         this.sendMachineEvent({ type: 'AUTH_ERROR', error: errorMsg, errorKind: 'unknown' }, 'attemptReconnect:server-unproven')
+      } else if (err instanceof ConnectionError && err.kind === 'connection-policy') {
+        // Another attempt would meet the same answer: return to sign-in, which names it and
+        // offers the person the choice that changes it.
+        this.cancelReconnect()
+        this.stores.connection.setError(errorMsg)
       } else {
         // Signal machine: reconnect failed → back to waiting (attempt/delay are
         // saturated by the state machine once the backoff ceiling is reached).
