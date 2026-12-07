@@ -1,10 +1,12 @@
 # Live XMPP connection security
 
-Settings → Profile → Account shows the active connection's security beside its
-transport. Open Connection to see its measured TLS version, cipher suite, named
-key exchange group and server identity verification, where available. The
-Authentication row continues to show the sign-in mechanism. On short screens,
-Tab focuses the details body for keyboard scrolling.
+On desktop and mobile, Settings → Profile → Account shows the active connection's
+security beside its transport. Open Connection to see its measured TLS version,
+cipher suite, named key exchange group and server identity verification, where
+available. The Authentication row continues to show the sign-in mechanism. On
+short screens, Tab focuses the details body for keyboard scrolling. The web
+version shows only the transport: the browser negotiates TLS itself and reports
+no level, version, suite or group to the page.
 
 Desktop sign-in and Account settings also offer an optional Minimum connection
 level: No minimum, Level 1 or higher, Level 2 or higher, or Level 3 only. The live

@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import type { ConnectionSecurity } from '@fluux/sdk'
 import en from '@/i18n/locales/en.json'
+import { setPlatformForTesting, type PlatformOS, type PlatformShell } from '@/platform'
 import { ConnectionSecurityRow } from './ConnectionSecurityRow'
 
 const state = vi.hoisted(() => ({
@@ -20,7 +21,16 @@ const measured: ConnectionSecurity = {
   suite: { id: 0x1302, name: 'TLS13_AES_256_GCM_SHA384' }, obsolete: [],
 }
 
-beforeEach(() => Object.assign(state, { status: 'online', isConnected: true, connectionMethod: 'proxy', connectionSecurity: measured }))
+let restorePlatform = () => {}
+function host(shell: PlatformShell, os: PlatformOS) {
+  restorePlatform()
+  restorePlatform = setPlatformForTesting({ shell, os })
+}
+beforeEach(() => {
+  host('desktop', 'macos')
+  Object.assign(state, { status: 'online', isConnected: true, connectionMethod: 'proxy', connectionSecurity: measured })
+})
+afterEach(() => restorePlatform())
 
 // The approved Profile reporting design owns the visible text and facts, not algorithm classification.
 describe('live connection row', () => {
@@ -104,5 +114,37 @@ describe('live connection row', () => {
     expect(within(screen.getByRole('dialog')).getAllByText('Not available')).toHaveLength(3)
     expect(screen.getByText('Managed by the browser')).toBeVisible()
     expect(screen.queryByText(/Classical TLS/)).toBeNull()
+  })
+})
+
+// Captain's ruling: the web version does not offer the TLS connection security level. Desktop and
+// mobile keep it; the web keeps the transport the Connection row showed before levels existed.
+describe('connection row by platform', () => {
+  const browserWss: ConnectionSecurity = { status: 'unknown', route: 'websocket', identity: 'browser', version: null, group: null, suite: null, obsolete: [] }
+
+  it('shows only the transport on the web, with no level and no details to open', () => {
+    host('web', 'macos')
+    Object.assign(state, { connectionMethod: 'websocket', connectionSecurity: browserWss })
+    render(view())
+    expect(screen.getByText('Connection')).toBeVisible()
+    expect(screen.getByText('WebSocket')).toBeVisible()
+    expect(screen.queryByText('Encrypted · level unknown')).toBeNull()
+    expect(screen.queryByRole('button')).toBeNull()
+    fireEvent.click(screen.getByText('Connection'))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('shows nothing on the web before a transport is known', () => {
+    host('web', 'macos')
+    Object.assign(state, { status: 'connecting', isConnected: false, connectionMethod: null, connectionSecurity: null })
+    const { container } = render(view())
+    expect(container).toBeEmptyDOMElement()
+  })
+
+  it.each([['desktop', 'linux'], ['desktop', 'windows'], ['mobile', 'ios'], ['mobile', 'android']] as const)('keeps the level and its details on %s %s', (shell, os) => {
+    host(shell, os)
+    render(view())
+    fireEvent.click(screen.getByRole('button', { name: /Connection Level 3/ }))
+    expect(within(screen.getByRole('dialog', { name: 'Connection security' })).getByText('X25519MLKEM768 (0x11EC)')).toBeVisible()
   })
 })

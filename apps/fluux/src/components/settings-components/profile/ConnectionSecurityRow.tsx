@@ -4,11 +4,21 @@ import { ChevronRight } from 'lucide-react'
 import { useConnection, type TlsAlgorithm } from '@fluux/sdk'
 import { ModalShell } from '@/components/ModalShell'
 import { SettingsRow } from '@/components/ui/SettingsRow'
+import { platform } from '@/platform'
 
 export function ConnectionSecurityRow() {
   const { t } = useTranslation()
   const { status, isConnected, connectionMethod, connectionSecurity } = useConnection()
   const [detailsOpen, setDetailsOpen] = useState(false)
+  // A browser negotiates TLS itself and never tells Fluux which algorithms it chose, so the
+  // web shows only the transport, with no security level to read or details to open.
+  if (!platform().nativeXmppProxy) {
+    return connectionMethod ? (
+      <SettingsRow label={t('profile.connection')}>
+        <span className="text-sm text-fluux-muted">{t(`profile.connectionMethod_${connectionMethod}`)}</span>
+      </SettingsRow>
+    ) : null
+  }
   const live = isConnected && connectionSecurity?.status !== 'disconnected' ? connectionSecurity : null
   const state = isConnected ? connectionSecurity?.status ?? 'unavailable'
     : status === 'connecting' || status === 'reconnecting' ? 'checking' : 'disconnected'
