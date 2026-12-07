@@ -190,7 +190,10 @@ in the SASL namespace) is deleted and the password is tried on the same stream.
 Any other failure the server answers the token with ends the connection the
 same way, with an error named `FastTokenFailureError` whose `condition` is the
 server's SASL condition, or null when it gave none in the SASL namespace: the
-password is not sent and the token is deleted.
+password is not sent and the token is deleted. The exception is
+`temporary-auth-failure`, which says the server could not check the token at
+that moment, not that it is wrong: the token is kept and `tokenRemoved` is
+false, so the next connection offers it again.
 
 For explicit logout, call `disconnect({ invalidateFastToken: true })`. The SDK
 removes the local token synchronously, requests server-side invalidation, and

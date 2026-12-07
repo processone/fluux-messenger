@@ -6,6 +6,8 @@ const SASL2 = 'urn:xmpp:sasl:2'
 const STREAM = 'http://etherx.jabber.org/streams'
 /** The failures for which xmpp.js's FAST module drops the token and goes on with the password on the same stream. */
 const DECLINED_TOKEN = ['not-authorized', 'credentials-expired']
+/** The failure after which the SDK keeps the token: the server could not check it then, which does not say it is wrong. */
+const TOKEN_KEPT = 'temporary-auth-failure'
 
 /**
  * The most a FAST exchange holds of what the server sends behind its success
@@ -40,14 +42,16 @@ export class FastServerProofError extends Error {
 /**
  * The server answered a FAST sign-in with a failure other than declining the
  * token, such as `aborted`. The sign-in ends there, without the password, and
- * the stored token is deleted, so the next sign-in uses the password.
+ * the stored token is deleted, so the next sign-in uses the password. After
+ * `temporary-auth-failure` the token is kept instead, so the next sign-in can
+ * use it again once the server recovers, and `tokenRemoved` is false.
  * `condition` is the SASL condition the server gave, or null for none the SDK
  * knows. As for FastServerProofError, the message never says the password was wrong.
  */
 export class FastTokenFailureError extends Error {
   constructor(readonly condition: string | null, readonly tokenRemoved = true) {
     super(`The server ended the sign-in with this device's token (${condition ?? 'no known reason'})`
-      + (tokenRemoved ? '' : '. The token could not be removed from this device'))
+      + (tokenRemoved || condition === TOKEN_KEPT ? '' : '. The token could not be removed from this device'))
     this.name = 'FastTokenFailureError'
   }
 }
@@ -117,7 +121,8 @@ const dispatchers = new WeakMap<object, (element: Element) => void>()
  * holdUntilProof). The stored token is deleted, so the next sign-in uses the
  * password instead of being refused again; the error says when the token could
  * not be removed. A server failure other than a declined token ends the sign-in
- * the same way, with FastTokenFailureError. An exchange whose stream ended
+ * the same way, with FastTokenFailureError, but keeps the token after
+ * `temporary-auth-failure`. An exchange whose stream ended
  * throws FastExchangeEndedError, which the caller drops.
  *
  * Call it before the client connects, as xmpp.js binds its element entry
@@ -146,12 +151,13 @@ export function requireFastServerProof(client: Client, fast: FastModule): void {
     })
     if (!exchange) return accepted
     if (exchange.refusal || exchange.fatal) {
-      const tokenRemoved = await removeToken(fast)
+      const condition = exchange.refusal ? null : conditionName(exchange.failure)
+      const tokenRemoved = condition !== TOKEN_KEPT && await removeToken(fast)
       // Unless the client was discarded meanwhile: nothing waits on its sign-in any more.
       if (!exchange.retired) {
         throw exchange.refusal
           ? new FastServerProofError(exchange.refusal, tokenRemoved)
-          : new FastTokenFailureError(conditionName(exchange.failure), tokenRemoved)
+          : new FastTokenFailureError(condition, tokenRemoved)
       }
     }
     if (exchange.retired) throw new FastExchangeEndedError()

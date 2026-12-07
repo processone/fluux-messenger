@@ -37,9 +37,10 @@ const FAILURES = {
   'failed-without-condition': () => null,
   // xmpp.js reads a condition by its name alone, so it would take this one for a declined token.
   'declined-in-another-namespace': () => xml('not-authorized', { xmlns: 'urn:example:not-sasl' }),
+  'temporarily-failed': () => xml('temporary-auth-failure', { xmlns: NS_SASL }),
 }
 
-/** The server declines the token, as ejabberd 26.09 does, with its condition under a namespace prefix. */
+/** The server declines the token, writing its condition under a namespace prefix, as XML allows. */
 const DECLINES = {
   'declined-with-prefix': () => xml('sasl:not-authorized', { 'xmlns:sasl': NS_SASL }),
   'expired-with-prefix': () => xml('sasl:credentials-expired', { 'xmlns:sasl': NS_SASL }),
@@ -499,6 +500,25 @@ describe('FAST server proof', () => {
     expect(r.handshakeErrors).toEqual([r.errors[0]])
     expect([r.jid, r.onlineEvents, r.ready]).toEqual([JID, 0, []])
     expect(r.remainingToken).toBeNull()
+  })
+
+  // A temporary failure does not say the token is wrong: keeping it lets the
+  // remembered sign-in work again once the server recovers.
+  it('ends the sign-in on a temporary failure from the server, without trying the password, and keeps the token', async () => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'temporarily-failed', handshake: true })
+    expect(r.attempts).toEqual(['HT-SHA-256-NONE'])
+    expect(r.sentPasswords).toEqual([])
+    expect(r.errors).toHaveLength(1)
+    expect(r.errors[0]).toMatchObject({
+      name: 'FastTokenFailureError',
+      condition: 'temporary-auth-failure',
+      tokenRemoved: false,
+      message: "The server ended the sign-in with this device's token (temporary-auth-failure)",
+    })
+    expect(classifyConnectionError(r.errors[0].message)).toBe('unknown')
+    expect(r.handshakeErrors).toEqual([r.errors[0]])
+    expect([r.jid, r.onlineEvents, r.ready]).toEqual([JID, 0, []])
+    expect(r.remainingToken?.token).toBe(TOKEN.token)
   })
 
   // The handshake ends with the stream, at the server's close as at the socket's, without waiting for its deadline.
