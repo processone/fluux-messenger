@@ -23,7 +23,9 @@ interface DiscoveryProof { features: string[]; count: number; epoch: number; con
 interface AccountState { consent: RoomReadConsent; sent: Record<string, Position> }
 interface DiscoveryRequest {
   epoch: number; connection: DiscoveryProof['connection']; task: Promise<boolean>; isCurrent: () => boolean
-  retryStep: number; retryAt?: number; retryTimer?: ReturnType<typeof setTimeout>
+  // retryDue is retryAt's deadline on the elapsed-time clock, so a wall-clock change can
+  // neither stretch nor skip a delay carried across a viewing reset.
+  retryStep: number; retryAt?: number; retryDue?: number; retryTimer?: ReturnType<typeof setTimeout>
 }
 export const ROOM_MARKER_DISCOVERY_RETRY_DELAYS = [5_000, 10_000, 20_000, 40_000, 60_000] as const
 const REQUEST_RETRY_MS = ROOM_MARKER_DISCOVERY_RETRY_DELAYS[0]
@@ -1164,11 +1166,34 @@ export class RoomReadMarkers extends BaseModule {
     this.resetConsentData()
     return Promise.resolve()
   }
+  /**
+   * Ends the viewing session and carries its room checks into the next one. An interrupted
+   * check's late reply is ignored, yet a roster change may have hidden the room's reader
+   * lines until it answered; unasked, they stay hidden until the next roster change.
+   * Transport boundaries do not come through here: the connection a carried check needs is
+   * gone, and reconnecting owns the room's recovery.
+   */
+  protected endViewing(invalidate: () => Promise<void>): Promise<void> {
+    const carried = [...this.discovery.entries()], account = this.account()
+    const ended = invalidate()
+    for (const [key, request] of carried) {
+      const [owner, roomJid] = JSON.parse(key) as [string, string]
+      if (owner !== account || !this.positions.has(key)) continue
+      if (request.retryDue === undefined) { void this.discover(roomJid).catch(() => {}); continue }
+      // A failed check waiting out its delay keeps that delay and step:
+      // a focus change is no reason to ask a failing room early.
+      const query = this.capture()
+      const entry: DiscoveryRequest = { epoch: request.epoch, connection: request.connection, task: Promise.resolve(false), isCurrent: query.isCurrent, retryStep: request.retryStep }
+      this.discovery.set(key, entry)
+      this.retryLater(roomJid, key, entry, query, Math.max(0, request.retryDue - performance.now()))
+    }
+    return ended
+  }
   protected captureViewingBoundary() {
     const lifecycle = this.lifecycle
     return () => lifecycle === this.lifecycle
   }
-  suspendViewing(): Promise<void> { return this.invalidateSession() }
+  suspendViewing(): Promise<void> { return this.endViewing(() => this.invalidateSession()) }
   async refreshForegroundConsent(): Promise<void> { await this.suspendViewing(); await this.refreshSession(false) }
   resumeLifecycle(): void {
     if (this.listeners.size && typeof window !== 'undefined') window.addEventListener('storage', this.onStorage)
@@ -1321,13 +1346,15 @@ export class RoomReadMarkers extends BaseModule {
     if (continuing && (pending.retryAt === undefined || Date.now() < pending.retryAt)) return pending.task
     clearTimeout(pending?.retryTimer)
     const query = this.capture()
-    const task = Promise.resolve().then(() => this.queryDiscovery(roomJid))
-    const entry: DiscoveryRequest = { epoch, connection, task, isCurrent: query.isCurrent, retryStep: continuing ? pending.retryStep : 0 }
+    // A check superseded before it is sent stays unsent: it would duplicate the newer
+    // one, and its failure would put that newer check into backoff.
+    const entry: DiscoveryRequest = { epoch, connection, task: Promise.resolve(false), isCurrent: query.isCurrent, retryStep: continuing ? pending.retryStep : 0 }
+    entry.task = Promise.resolve().then(() => this.discovery.get(key) === entry && this.queryDiscovery(roomJid))
     this.discovery.set(key, entry)
-    void task.finally(() => {
+    void entry.task.finally(() => {
       if (this.discovery.get(key) === entry && entry.retryAt === undefined) this.discovery.delete(key)
     }).catch(() => {})
-    return task
+    return entry.task
   }
 
   private async queryDiscovery(roomJid: string): Promise<boolean> {
@@ -1361,23 +1388,28 @@ export class RoomReadMarkers extends BaseModule {
         request.retryStep = Math.min(request.retryStep + 1, ROOM_MARKER_DISCOVERY_RETRY_DELAYS.length - 1)
         // Slow persistent failures without losing eventual recovery. A new
         // roster/config epoch or connection restarts the initial delay.
-        request.retryAt = Date.now() + delay
-        request.retryTimer = setTimeout(() => {
-          if (this.discovery.get(key) !== request || !query.isCurrent()) return
-          // The elapsed timer is the due signal, even if wall time moved back.
-          request.retryAt = -Infinity
-          const enabled = this.isEnabledFor(roomJid)
-          const held = this.queued.get(key)
-          if (held?.isCurrent() && held.consent === this.consentRevision && this.focused() && enabled) {
-            void this.publishQueued(roomJid).catch(() => {})
-          } else {
-            if (held && this.queued.get(key) === held) this.queued.delete(key)
-            if (this.positions.has(key)) void this.discover(roomJid).catch(() => {})
-          }
-        }, delay)
+        this.retryLater(roomJid, key, request, query, delay)
       }
       return false
     }
+  }
+
+  private retryLater(roomJid: string, key: string, request: DiscoveryRequest, query: { isCurrent: () => boolean }, delay: number) {
+    request.retryAt = Date.now() + delay
+    request.retryDue = performance.now() + delay
+    request.retryTimer = setTimeout(() => {
+      if (this.discovery.get(key) !== request || !query.isCurrent()) return
+      // The elapsed timer is the due signal, even if wall time moved back.
+      request.retryAt = -Infinity
+      const enabled = this.isEnabledFor(roomJid)
+      const held = this.queued.get(key)
+      if (held?.isCurrent() && held.consent === this.consentRevision && this.focused() && enabled) {
+        void this.publishQueued(roomJid).catch(() => {})
+      } else {
+        if (held && this.queued.get(key) === held) this.queued.delete(key)
+        if (this.positions.has(key)) void this.discover(roomJid).catch(() => {})
+      }
+    }, delay)
   }
 
   /** @internal Join-owned exclusions only; not a positive eligibility proof. */
