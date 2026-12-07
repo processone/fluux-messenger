@@ -12,11 +12,12 @@ fn initializes_the_builds_provider_before_any_network_client() {
     tls::init_crypto_provider();
 
     let provider = CryptoProvider::get_default().expect("startup must install a TLS provider");
-    let expected_group = if cfg!(feature = "production-tls") {
-        rustls::NamedGroup::X25519MLKEM768
-    } else {
-        rustls::NamedGroup::X25519
-    };
+    // Production's hybrid preference is Fluux's choice; ring's classical order
+    // is rustls', so the ring build expects whatever rustls lists first.
+    #[cfg(feature = "production-tls")]
+    let expected_group = rustls::NamedGroup::X25519MLKEM768;
+    #[cfg(not(feature = "production-tls"))]
+    let expected_group = rustls::crypto::ring::DEFAULT_KX_GROUPS[0].name();
     assert_eq!(
         provider.kx_groups[0].name(),
         expected_group,

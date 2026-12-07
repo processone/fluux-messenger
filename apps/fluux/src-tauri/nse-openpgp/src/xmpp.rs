@@ -193,9 +193,11 @@ fn config(r: &Request) -> Result<rustls::ClientConfig> {
     ))?;
     #[cfg(not(feature = "synthetic-lab"))]
     let _ = r;
-    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
+    // rustls deprecates ring's provider because ring has no post-quantum key
+    // exchange; this extension builds with ring only.
+    #[allow(deprecated)]
+    let provider = rustls::crypto::ring::default_provider();
+    Ok(rustls::ClientConfig::builder_with_provider(Arc::new(provider))
     .with_safe_default_protocol_versions()?
     .with_root_certificates(roots)
     .with_no_client_auth())
