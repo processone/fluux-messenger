@@ -186,9 +186,9 @@ user-idle = "0.6"
 # makes the Windows backend's API dependency explicit.
 tauri-winrt-notification = "0.8"
 # Installed memory for the [Environment] log line (src/diagnostics.rs) and the
-# process and memory readings for [Resources]. Already in the graph through tauri
-# and tao.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+# process and memory readings for [Resources], and where an exported log's handle
+# is. Already in the graph through tauri and tao.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 # ctor for Linux to set env vars before main() - required for WebKitGTK workaround
 [target.'cfg(target_os = "linux")'.dependencies]

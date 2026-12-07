@@ -1385,10 +1385,9 @@ fn pin_if_plain<P>(is_plain: impl Fn() -> bool, pin: impl FnOnce() -> Option<P>)
     is_plain().then_some(pinned)
 }
 
-/// A real directory, never a link or junction, held open so that every lock, marker, removal and
-/// exported log is that directory's even if its name comes to lead elsewhere. Through the name,
-/// pruning could reach logs outside it, such as those in the folder above the daily one, and the
-/// diagnostics export could read another folder's files.
+/// A real directory, never a link or junction, held open so that every lock, marker and removal
+/// lands in that same directory even if its name comes to lead elsewhere. Through the name,
+/// pruning could reach logs outside it, such as those in the folder above the daily one.
 ///
 /// Unix resolves each name against the open directory. Windows has no such calls, so the path is
 /// pinned instead: it is resolved through every junction above the directory, the handle on the
@@ -1543,11 +1542,8 @@ impl OwnFolder {
 
     /// `dir` by a path with no junction or link above its last name.
     fn resolve(dir: &std::path::Path) -> Option<std::path::PathBuf> {
-        // A drive's root has neither, and cannot be a junction.
-        let (Some(parent), Some(name)) = (dir.parent(), dir.file_name()) else {
-            return std::fs::canonicalize(dir).ok();
-        };
-        Some(std::fs::canonicalize(parent).ok()?.join(name))
+        let parent = std::fs::canonicalize(dir.parent()?).ok()?;
+        Some(parent.join(dir.file_name()?))
     }
 
     /// A lock file nobody can delete while it is open, so its folder stays non-empty.

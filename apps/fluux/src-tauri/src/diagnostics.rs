@@ -4,7 +4,6 @@
 //!
 //! Nothing here uploads: the export is written to a file the person picks.
 
-use crate::OwnFolder;
 use regex::Regex;
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
@@ -739,57 +738,206 @@ fn source_date(name: &str) -> Option<&str> {
     }
 }
 
-/// Holds a log folder open, so that what is found out about it stays true of
-/// the files read from it, whatever comes to bear its name meanwhile. A folder
-/// that is itself a link is followed once, and the second value says so.
-fn hold_folder(dir: &Path) -> io::Result<(OwnFolder, bool)> {
-    let unheld = || io::Error::other("a log folder cannot be held open");
-    // A `--log-file` folder can be relative, which holding on Windows cannot be.
-    let dir = std::path::absolute(dir)?;
-    if let Some(folder) = OwnFolder::open(&dir) {
-        return Ok((folder, false));
-    }
-    if !std::fs::symlink_metadata(&dir)?.is_symlink() {
-        return Err(unheld());
-    }
-    let target = std::fs::canonicalize(&dir)?;
-    let folder = OwnFolder::open(&target).ok_or_else(unheld)?;
-    Ok((folder, true))
+/// A log folder held open for reading only, so that what is found out about it
+/// stays true of the files read from it, whatever comes to bear its name
+/// meanwhile. Reading an export asks no permission to write in the folder.
+///
+/// Unix opens each name against the held folder. Windows has no such call, so a
+/// held folder cannot be renamed or removed, and each folder or log opened below
+/// it is refused unless the system places it there.
+struct SourceFolder {
+    /// Windows only keeps it open.
+    #[cfg_attr(windows, allow(dead_code))]
+    handle: File,
+    /// Where the handle itself is.
+    #[cfg(windows)]
+    path: PathBuf,
+    /// The link that led here, held so that the folder holding it stays that one.
+    #[cfg(windows)]
+    _link: Option<File>,
 }
 
-fn same_folder(one: &OwnFolder, other: &OwnFolder) -> io::Result<bool> {
-    #[cfg(unix)]
+/// A point at which a test changes what is on disk.
+#[derive(Clone, Copy, PartialEq)]
+enum Moment {
+    BeforeChildHold,
+    LinkSeen,
+    BeforeLogsOpen,
+}
+
+#[cfg(test)]
+type Interference = (Moment, Box<dyn FnOnce()>);
+
+#[cfg(test)]
+thread_local! {
+    static INTERFERENCE: std::cell::RefCell<Option<Interference>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn reached(_moment: Moment) {
+    #[cfg(test)]
+    if let Some((_, interfere)) =
+        INTERFERENCE.with_borrow_mut(|set| set.take_if(|(at, _)| *at == _moment))
     {
+        interfere();
+    }
+}
+
+#[cfg(unix)]
+impl SourceFolder {
+    /// Holds `name`, a folder in `parent`, or a path of its own without one. A
+    /// link is followed, and the second value says so.
+    fn hold(parent: Option<&Self>, name: &Path) -> io::Result<(Self, bool)> {
+        use rustix::fs::{Mode, OFlags};
+        use rustix::io::Errno;
+        use std::os::fd::AsFd;
+        let at = parent.map_or(rustix::fs::CWD, |parent| parent.handle.as_fd());
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let (handle, linked) =
+            match rustix::fs::openat(at, name, flags | OFlags::NOFOLLOW, Mode::empty()) {
+                Ok(handle) => (handle, false),
+                Err(Errno::NOTDIR | Errno::LOOP) => {
+                    reached(Moment::LinkSeen);
+                    // One call follows and opens. A plain folder put there
+                    // meanwhile is taken for a link, which gives less of it.
+                    (rustix::fs::openat(at, name, flags, Mode::empty())?, true)
+                }
+                Err(error) => return Err(error.into()),
+            };
+        Ok((Self { handle: handle.into() }, linked))
+    }
+
+    fn is_same(&self, other: &Self) -> io::Result<bool> {
         use std::os::unix::fs::MetadataExt;
-        let (one, other) = (one.handle.metadata()?, other.handle.metadata()?);
+        let (one, other) = (self.handle.metadata()?, other.handle.metadata()?);
         Ok((one.dev(), one.ino()) == (other.dev(), other.ino()))
     }
-    #[cfg(windows)]
-    {
-        Ok(std::fs::canonicalize(&one.path)? == std::fs::canonicalize(&other.path)?)
+
+    fn names(&self) -> io::Result<Vec<std::ffi::OsString>> {
+        use std::os::unix::ffi::OsStrExt;
+        rustix::fs::Dir::read_from(&self.handle)?
+            .map(|entry| {
+                Ok(std::ffi::OsStr::from_bytes(entry?.file_name().to_bytes()).to_os_string())
+            })
+            .collect()
+    }
+
+    fn is_link(&self, name: &str) -> bool {
+        rustix::fs::statat(&self.handle, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
+            .is_ok_and(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode).is_symlink())
+    }
+
+    fn open_file(&self, name: &str) -> io::Result<File> {
+        use rustix::fs::{Mode, OFlags};
+        // A pipe opens at once only when asked not to wait.
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        Ok(rustix::fs::openat(&self.handle, name, flags, Mode::empty())?.into())
     }
 }
 
-/// Opens a held folder's log for reading, refusing a link, and anything but a
-/// regular file before a read could block on it. Unix opens a pipe at once only
-/// when asked not to wait.
-fn open_log(folder: &OwnFolder, name: &str) -> io::Result<File> {
-    #[cfg(unix)]
-    let file = {
-        use rustix::fs::{Mode, OFlags};
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        File::from(rustix::fs::openat(&folder.handle, name, flags, Mode::empty())?)
-    };
-    #[cfg(windows)]
-    let file = {
+/// Opens a link or junction itself, not where it leads.
+#[cfg(windows)]
+const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+
+/// Where an open file or folder is, by the system's own account.
+#[cfg(windows)]
+fn final_path(file: &File) -> io::Result<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, FILE_NAME_NORMALIZED};
+    // The longest path Windows has.
+    let mut buffer = vec![0u16; 32_768];
+    // SAFETY: the handle is open for as long as `file` is borrowed, and the
+    // call writes no further than the slice it is given.
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            HANDLE(file.as_raw_handle()),
+            &mut buffer,
+            FILE_NAME_NORMALIZED,
+        )
+    } as usize;
+    if length == 0 || length >= buffer.len() {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(std::ffi::OsString::from_wide(&buffer[..length]).into())
+}
+
+#[cfg(windows)]
+fn replaced() -> io::Error {
+    io::Error::other("a log folder was replaced")
+}
+
+#[cfg(windows)]
+impl SourceFolder {
+    /// Holds `name`, a folder in `parent`, or a path of its own without one. A
+    /// link or junction is followed, and the second value says so.
+    fn hold(parent: Option<&Self>, name: &Path) -> io::Result<(Self, bool)> {
         use std::os::windows::fs::OpenOptionsExt;
-        // Opens a link itself, which then does not pass for a regular file.
-        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        std::fs::OpenOptions::new()
+        let path = parent.map_or_else(|| name.to_path_buf(), |parent| parent.path.join(name));
+        let open = |flags: u32| {
+            // Needed to open a folder at all.
+            const BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            // Not deletion: while held, it cannot be renamed or removed.
+            const SHARE_READ_AND_WRITE: u32 = 0x1 | 0x2;
+            std::fs::OpenOptions::new()
+                .read(true)
+                .share_mode(SHARE_READ_AND_WRITE)
+                .custom_flags(BACKUP_SEMANTICS | flags)
+                .open(&path)
+        };
+        let entry = open(OPEN_REPARSE_POINT)?;
+        if let Some(parent) = parent {
+            if final_path(&entry)?.parent() != Some(&parent.path) {
+                return Err(replaced());
+            }
+        }
+        let linked = entry.metadata()?.is_symlink();
+        let (handle, link) = if linked {
+            reached(Moment::LinkSeen);
+            (open(0)?, Some(entry))
+        } else {
+            (entry, None)
+        };
+        if !handle.metadata()?.is_dir() {
+            return Err(io::Error::other("a log folder is not a folder"));
+        }
+        let path = final_path(&handle)?;
+        Ok((Self { handle, path, _link: link }, linked))
+    }
+
+    fn is_same(&self, other: &Self) -> io::Result<bool> {
+        Ok(self.path == other.path)
+    }
+
+    fn names(&self) -> io::Result<Vec<std::ffi::OsString>> {
+        std::fs::read_dir(&self.path)?
+            .map(|entry| Ok(entry?.file_name()))
+            .collect()
+    }
+
+    fn is_link(&self, name: &str) -> bool {
+        std::fs::symlink_metadata(self.path.join(name)).is_ok_and(|file| file.is_symlink())
+    }
+
+    fn open_file(&self, name: &str) -> io::Result<File> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = std::fs::OpenOptions::new()
             .read(true)
             .custom_flags(OPEN_REPARSE_POINT)
-            .open(folder.path.join(name))?
-    };
+            .open(self.path.join(name))?;
+        // An empty folder can be made a junction while held.
+        if final_path(&file)?.parent() != Some(&self.path) {
+            return Err(replaced());
+        }
+        Ok(file)
+    }
+}
+
+/// Opens a held folder's log, refusing a link, and anything but a regular file
+/// before a read could block on it.
+fn open_log(folder: &SourceFolder, name: &str) -> io::Result<File> {
+    let file = folder.open_file(name)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -799,13 +947,6 @@ fn open_log(folder: &OwnFolder, name: &str) -> io::Result<File> {
     Ok(file)
 }
 
-#[cfg(test)]
-thread_local! {
-    /// Run once between the listing of a log folder and the opening of its logs.
-    static BEFORE_LOGS_OPEN: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
 /// The logs dated within the `EXPORT_DAYS` days ending on `now`'s UTC date (the
 /// writer rotates in UTC), opened, oldest first, each with the name it is headed
 /// by. `earlier` is the folder above `dir` where releases without the `daily`
@@ -813,9 +954,10 @@ thread_local! {
 /// logs: the writer refuses it, and reading it would put another file in the
 /// export. Where `dir`, below `earlier`, is itself a link or junction, the
 /// writer cannot register there and writes only `.kept.log` names, so nothing
-/// else is taken from where it leads. Each folder is listed and read through the
-/// one hold that classified it. Any failure to hold, list or open is an error: a
-/// partial list would read as a quiet week.
+/// else is taken from where it leads. `dir` is looked up in the held `earlier`,
+/// and each folder is listed and read through the one hold that classified it.
+/// Any failure to hold, list or open is an error: a partial list would read as a
+/// quiet week.
 pub fn log_files_in_window(
     dir: &Path,
     earlier: Option<&Path>,
@@ -827,12 +969,24 @@ pub fn log_files_in_window(
         (Some(_), Some(folder)) => format!("{}/", folder.to_string_lossy()),
         _ => String::new(),
     };
-    let above = earlier.map(hold_folder).transpose()?;
-    let (below, below_is_link) = hold_folder(dir)?;
+    let above = earlier
+        .map(|folder| SourceFolder::hold(None, folder))
+        .transpose()?;
+    reached(Moment::BeforeChildHold);
+    let (below, below_is_link) = match (&above, earlier) {
+        (Some((above, _)), Some(earlier)) => {
+            let name = dir
+                .file_name()
+                .filter(|_| dir.parent() == Some(earlier))
+                .ok_or_else(|| io::Error::other("the daily folder is not in the log folder"))?;
+            SourceFolder::hold(Some(above), Path::new(name))?
+        }
+        _ => SourceFolder::hold(None, dir)?,
+    };
     let linked = above.is_some() && below_is_link;
     // Leading back to `earlier`, `dir` holds nothing that listing lacks.
     let alias = match &above {
-        Some((above, _)) if linked => same_folder(above, &below)?,
+        Some((above, _)) if linked => above.is_same(&below)?,
         _ => false,
     };
     let sources = above
@@ -842,13 +996,8 @@ pub fn log_files_in_window(
         .chain((!alias).then_some((&below, prefix, linked)));
     let mut files = Vec::new();
     for (rank, (folder, prefix, kept_only)) in sources.enumerate() {
-        let names = folder
-            .names()
-            .ok_or_else(|| io::Error::other("a log folder cannot be listed"))?;
-        #[cfg(test)]
-        if let Some(interfere) = BEFORE_LOGS_OPEN.take() {
-            interfere();
-        }
+        let names = folder.names()?;
+        reached(Moment::BeforeLogsOpen);
         for name in names {
             let Some(name) = name.to_str() else {
                 continue;
@@ -1634,6 +1783,163 @@ INFO webview: start server=tls://{addr}:00005223"#,
         std::fs::remove_dir_all(&elsewhere).unwrap();
     }
 
+    fn interfere(at: Moment, change: impl FnOnce() + 'static) {
+        INTERFERENCE.set(Some((at, Box::new(change))));
+    }
+
+    /// Exports `root/logs` and its `daily`, putting another log folder, whose
+    /// `daily` is `other_daily`, in its place at `moment`.
+    fn export_with_log_folder_replaced(
+        root: &Path,
+        moment: Moment,
+        other_daily: impl FnOnce(&Path),
+    ) -> String {
+        let logs = root.join("logs");
+        let other = root.join("other");
+        std::fs::create_dir(&other).unwrap();
+        write(&other, "fluux.2026-03-29.log", "someone else's file\n");
+        other_daily(&other.join("daily"));
+        let (from, moved) = (logs.clone(), root.join("moved"));
+        interfere(moment, move || {
+            // Windows refuses to rename a held folder.
+            if std::fs::rename(&from, moved).is_ok() {
+                std::fs::rename(other, from).unwrap();
+            }
+        });
+
+        let mut out = Vec::new();
+        let scrubber = AddressScrubber::new(RandomState::new());
+        let daily = logs.join("daily");
+        write_export(&mut out, "[Environment]", &daily, Some(&logs), now(), "", scrubber).unwrap();
+        assert!(INTERFERENCE.take().is_none());
+        assert_eq!(root.join("moved").exists(), cfg!(unix));
+        String::from_utf8(out).unwrap()
+    }
+
+    // `daily` is looked up in the log folder that was held: one put at that path
+    // meanwhile must supply neither folder's logs.
+    #[test]
+    fn a_log_folder_replaced_before_daily_is_held_supplies_no_log() {
+        let root = temp_dir("parent-swapped");
+        let daily = root.join("logs").join("daily");
+        std::fs::create_dir_all(&daily).unwrap();
+        write(&root.join("logs"), "fluux.2026-03-29.log", "before the update\n");
+        write(&daily, "fluux.2026-03-30.log", "after the update\n");
+
+        let text = export_with_log_folder_replaced(&root, Moment::BeforeChildHold, |daily| {
+            std::fs::create_dir(daily).unwrap();
+            write(daily, "fluux.2026-03-30.log", "someone else's file\n");
+        });
+        assert!(
+            text.ends_with(
+                "[Environment]\n\n===== fluux.2026-03-29.log =====\nbefore the update\n\
+                 \n===== daily/fluux.2026-03-30.log =====\nafter the update\n"
+            ),
+            "{text}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_log_folder_replaced_as_a_linked_daily_is_followed_supplies_no_log() {
+        let root = temp_dir("link-swapped");
+        let (logs, mine, theirs) = (root.join("logs"), root.join("mine"), root.join("theirs"));
+        for folder in [&logs, &mine, &theirs] {
+            std::fs::create_dir(folder).unwrap();
+        }
+        write(&logs, "fluux.2026-03-29.log", "before the update\n");
+        write(&mine, "fluux.2026-03-30.kept.log", "unprotected\n");
+        write(&theirs, "fluux.2026-03-30.kept.log", "someone else's file\n");
+        link_folder(&mine, &logs.join("daily"));
+
+        let text = export_with_log_folder_replaced(&root, Moment::LinkSeen, |daily| {
+            link_folder(&theirs, daily)
+        });
+        assert!(
+            text.ends_with(
+                "[Environment]\n\n===== fluux.2026-03-29.log =====\nbefore the update\n\
+                 \n===== daily/fluux.2026-03-30.kept.log =====\nunprotected\n"
+            ),
+            "{text}"
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    // Reading logs needs no right to add files beside them.
+    #[test]
+    fn folders_that_take_no_new_file_still_export() {
+        let outer = temp_dir("read-only");
+        let daily = outer.join("daily");
+        std::fs::create_dir(&daily).unwrap();
+        write(&outer, "fluux.2026-03-29.log", "before the update\n");
+        write(&daily, "fluux.2026-03-30.log", "after the update\n");
+        let allow_new_files = |allow: bool| {
+            for folder in [&daily, &outer] {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let mode = if allow { 0o700 } else { 0o500 };
+                    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode))
+                        .unwrap();
+                }
+                // Denies adding a file (WD) and no other right.
+                #[cfg(windows)]
+                {
+                    let user = std::env::var("USERNAME").unwrap();
+                    let (verb, rule) = if allow {
+                        ("/remove:d", user)
+                    } else {
+                        ("/deny", format!("{user}:(WD)"))
+                    };
+                    assert!(std::process::Command::new("icacls")
+                        .arg(folder)
+                        .args([verb, &rule])
+                        .status()
+                        .unwrap()
+                        .success());
+                }
+            }
+        };
+
+        allow_new_files(false);
+        let refused = [&outer, &daily].map(|folder| std::fs::write(folder.join("new"), "").is_err());
+        let mut out = Vec::new();
+        let scrubber = AddressScrubber::new(RandomState::new());
+        let written =
+            write_export(&mut out, "[Environment]", &daily, Some(&outer), now(), "", scrubber);
+        allow_new_files(true);
+        std::fs::remove_dir_all(&outer).unwrap();
+
+        assert_eq!(refused, [true, true], "the folders still take new files");
+        written.unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.ends_with(
+                "\n===== fluux.2026-03-29.log =====\nbefore the update\n\
+                 \n===== daily/fluux.2026-03-30.log =====\nafter the update\n"
+            ),
+            "{text}"
+        );
+    }
+
+    // What a held folder emptied and made a junction would look like: its path
+    // leads to another folder's files.
+    #[cfg(windows)]
+    #[test]
+    fn a_log_that_is_not_in_the_held_folder_is_refused() {
+        let root = temp_dir("outside");
+        let elsewhere = root.join("elsewhere");
+        std::fs::create_dir(&elsewhere).unwrap();
+        write(&elsewhere, "fluux.2026-03-30.log", "someone else's file\n");
+        link_folder(&elsewhere, &root.join("daily"));
+        let (mut held, _) = SourceFolder::hold(None, &root).unwrap();
+        held.path = held.path.join("daily");
+
+        assert!(open_log(&held, "fluux.2026-03-30.log").is_err());
+        drop(held);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     // A folder is classified once and its logs are opened later: a folder put in
     // its place meanwhile must not supply them.
     #[test]
@@ -1645,15 +1951,15 @@ INFO webview: start server=tls://{addr}:00005223"#,
         write(&daily, "fluux.2026-03-30.log", "the folder that was listed\n");
         write(&elsewhere, "fluux.2026-03-30.log", "someone else's file\n");
         let (from, moved, target) = (daily.clone(), outer.join("moved"), elsewhere.clone());
-        BEFORE_LOGS_OPEN.set(Some(Box::new(move || {
+        interfere(Moment::BeforeLogsOpen, move || {
             // Windows refuses to rename a held folder.
             if std::fs::rename(&from, moved).is_ok() {
                 link_folder(&target, &from);
             }
-        })));
+        });
 
         let text = save_linked(&outer);
-        assert!(BEFORE_LOGS_OPEN.take().is_none());
+        assert!(INTERFERENCE.take().is_none());
         assert_eq!(outer.join("moved").exists(), cfg!(unix));
         assert!(
             text.ends_with("\n===== daily/fluux.2026-03-30.log =====\nthe folder that was listed\n"),
