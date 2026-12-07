@@ -449,6 +449,32 @@ describe('XMPPClient Connection', () => {
       expect(mockClientFactory).not.toHaveBeenCalled()
     })
 
+    // xmpp.js leaves the socket open when the server closes the stream, and the
+    // attempt's deadline no longer runs once the attempt ended.
+    it('ends a first sign-in when the server closes the stream, and closes its client', async () => {
+      const connectPromise = xmppClient.connect({
+        jid: 'user@example.com',
+        password: 'secret',
+        server: 'example.com',
+        skipDiscovery: true,
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      const removeAllListeners = vi.fn()
+      const socketEnd = vi.fn()
+      ;(mockXmppClientInstance as any).removeAllListeners = removeAllListeners
+      ;(mockXmppClientInstance as any).socket = { writable: true, end: socketEnd }
+      mockXmppClientInstance._emit('close', { clean: true })
+
+      await expect(connectPromise).rejects.toThrow('Stream closed by the server during connection handshake')
+      expect((xmppClient.connection as any).xmpp).toBeNull()
+      expect(removeAllListeners).toHaveBeenCalled()
+      expect(socketEnd).toHaveBeenCalled()
+      expect(mockStores.connection.setError).toHaveBeenLastCalledWith('Stream closed by the server during connection handshake')
+      mockStores.console.addEvent.mockClear()
+      await vi.advanceTimersByTimeAsync(RECONNECT_ATTEMPT_TIMEOUT_MS)
+      expect(mockStores.console.addEvent).not.toHaveBeenCalledWith(expect.stringContaining('timed out'), 'error')
+    })
+
     it('should route a stalled auto-reconnect-style initial connect into the retry loop', async () => {
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',

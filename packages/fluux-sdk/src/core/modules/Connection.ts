@@ -2557,12 +2557,15 @@ export class Connection extends BaseModule {
         : 'Socket disconnected during connection handshake'))
     })
 
-    // The server closed the stream: xmpp.js stops reading it, and the socket
-    // may stay open until the connection deadline.
+    // The server closed the stream: xmpp.js stops reading it but leaves the
+    // socket open. Ending the attempt here cancels the deadline that would have
+    // discarded the client, so this attempt's client is discarded here. An
+    // attempt that already ended, as on a stream error, keeps its outcome.
     this.xmpp.on('close', () => {
       logInfo(`Connection handshake stream closed (resolved=${resolved})`)
       if (resolved) return
       resolved = true
+      if (this.xmpp === clientAtStart) this.cleanupClient()
       onError(new Error('Stream closed by the server during connection handshake'))
     })
 

@@ -113,7 +113,7 @@ const dispatchers = new WeakMap<object, (element: Element) => void>()
  * proof instead makes `fast.auth` throw FastServerProofError before any child
  * of the success is applied, with no password sent. Until the proof verifies,
  * xmpp.js and the SDK see nothing the server sends besides the SASL2 exchange's
- * success or failure and a stream error ahead of the success (see
+ * success or failure and a stream error, which ends the exchange first (see
  * holdUntilProof). The stored token is deleted, so the next sign-in uses the
  * password instead of being refused again; the error says when the token could
  * not be removed. A server failure other than a declined token ends the sign-in
@@ -196,17 +196,19 @@ export function retireFastExchange(client: object): void {
 
 /**
  * Stands in front of xmpp.js's dispatch of each element the server sends, so
- * no handler of xmpp.js or the SDK sees what a FAST exchange keeps back. Until
- * the success arrives only the SASL2 exchange's success or failure and stream
- * errors pass: anything else, such as a Stream Management acknowledgement, a
- * stanza, a challenge or new stream features, did not come from a server
- * proven to hold the token, and refuses the sign-in. What follows the success
- * is held, then passed on in order once the proof verified and xmpp.js applied
- * the success, except a stream error: it ends the stream, so it retires the
- * exchange and reaches xmpp.js at once, which reports the server's reason
- * as for any stream error. After a refusal, a failure that ends the sign-in or
- * retirement everything is dropped. Namespaces are compared resolved, as xmpp.js's own
- * handlers read them, so a prefixed element is no exception. An exchange ends
+ * no handler of xmpp.js or the SDK sees what a FAST exchange keeps back. A
+ * stream error, before or after the success, ends the stream: it retires the
+ * exchange, so nothing the server sends next counts even before the stream
+ * closes, and reaches xmpp.js at once, which reports the server's reason as
+ * for any stream error. Otherwise, until the success arrives only the SASL2
+ * exchange's success or failure pass: anything else, such as a Stream
+ * Management acknowledgement, a stanza, a challenge or new stream features,
+ * did not come from a server proven to hold the token, and refuses the
+ * sign-in. What follows the success is held, then passed on in order once the
+ * proof verified and xmpp.js applied the success. After a refusal, a failure
+ * that ends the sign-in or retirement everything is dropped. Namespaces are
+ * compared resolved, as xmpp.js's own handlers read them, so a prefixed
+ * element is no exception. An exchange ends
  * with its stream, at the server's stream close or the socket's close,
  * whichever xmpp.js reports first: one still under way then is retired, and a
  * stream xmpp.js opens next on the same client, as when the server redirects
@@ -230,11 +232,11 @@ function holdUntilProof(client: Client): void {
     const exchange = exchanges.get(client)
     if (!exchange) dispatch(element)
     else if (exchange.refusal || exchange.fatal || exchange.retired) return
-    else if (exchange.success && element.is('error', STREAM)) {
+    else if (element.is('error', STREAM)) {
       exchange.retire()
       dispatch(element)
     } else if (exchange.success) hold(client, exchange, element)
-    else if (element.is('success', SASL2) || element.is('failure', SASL2) || element.is('error', STREAM)) {
+    else if (element.is('success', SASL2) || element.is('failure', SASL2)) {
       note(exchange, element)
       dispatch(element)
     } else exchange.refuse('missing')

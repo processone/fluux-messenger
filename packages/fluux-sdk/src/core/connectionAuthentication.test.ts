@@ -23,6 +23,10 @@ const NS_SASL2 = 'urn:xmpp:sasl:2'
 const NS_SASL = 'urn:ietf:params:xml:ns:xmpp-sasl'
 const UNCONFIRMED = xml('message', { to: 'peer@example.invalid', id: 'unconfirmed-1', type: 'chat' }, xml('body', {}, 'sent before the reconnect'))
 
+function serverShutdown() {
+  return xml('error', { xmlns: NS_STREAM }, xml('system-shutdown', { xmlns: 'urn:ietf:params:xml:ns:xmpp-streams' }))
+}
+
 function peerMessage(id = 'peer-1') {
   return xml('message', { from: 'peer@example.invalid/desk', to: `${JID}/fixture-resource`, id, type: 'chat' }, xml('body', {}, 'sent while you were away'))
 }
@@ -52,6 +56,7 @@ const AHEAD = {
   'sasl2-message-before-success': () => xml('message', { xmlns: NS_SASL2, from: 'peer@example.invalid/desk', to: `${JID}/fixture-resource`, id: 'sasl2-message', type: 'chat' }, xml('body', {}, 'x')),
   // HT-SHA-256-NONE has no challenge; xmpp.js answers one by going on with the password.
   'challenge-before-success': () => xml('challenge', { xmlns: NS_SASL2 }),
+  'shutdown-before-success': () => serverShutdown(),
   // A success with a new session, namespace-prefixed, which xmpp.js's SASL2 exchange does not read as one.
   'prefixed-success-before-success': () => {
     const prefixed = fastSuccess('missing', false)
@@ -142,9 +147,11 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
     jid: typedJid, password, server: 'wss://example.invalid/xmpp', rememberSession: true,
   })
   entity.isSecure = () => true // Model the established WSS transport without opening a socket.
-  // Ended by the SDK or the client; neither waits for the socket to close.
+  // Ended by the SDK or the client; neither waits for the socket to close. What the
+  // client writes itself, such as its stream close, is never reported written, so
+  // the stream ends only where a test closes it.
   let socketEnds = 0
-  entity.socket = { end: () => { socketEnds++ } }
+  entity.socket = { end: () => { socketEnds++ }, write: () => {} }
   let streamEnded = false
   const verifications = vi.spyOn(crypto.subtle, 'verify')
   // Every error the client emits, also once the SDK removed its listeners, when emitting one throws.
@@ -491,15 +498,20 @@ describe('FAST server proof', () => {
     expect(r.handshakeErrors.map(error => error.message)).toEqual(handshakeEnd)
   })
 
-  it.each(['valid', 'wrong'] as const)('reports the server\'s stream error behind a success with a %s proof while the proof is checked, applies nothing and keeps the token', async (proof) => {
-    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, proof, answer: 'resumption', handshake: true, afterDeadline: true, then: 'close',
-      trailing: () => [peerMessage(), xml('error', { xmlns: NS_STREAM }, xml('system-shutdown', { xmlns: 'urn:ietf:params:xml:ns:xmpp-streams' }))] })
+  // The stream stays open here: what ends the exchange is the stream error itself.
+  it.each([
+    ['ahead of', 'valid', { answer: 'shutdown-before-success' }, ['features', 'error']],
+    ['ahead of', 'wrong', { answer: 'shutdown-before-success' }, ['features', 'error']],
+    ['behind', 'valid', { answer: 'resumption', trailing: () => [peerMessage(), serverShutdown()] }, ['features', 'success', 'error']],
+    ['behind', 'wrong', { answer: 'resumption', trailing: () => [peerMessage(), serverShutdown()] }, ['features', 'success', 'error']],
+  ] as const)('reports the server\'s stream error %s a success with a %s proof, applies nothing from that success and keeps the token', async (_position, proof, server, received) => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, proof, ...server, handshake: true, afterDeadline: true })
     expect(r.attempts).toEqual(['HT-SHA-256-NONE'])
     expect(r.sentPasswords).toEqual([])
     expect(r.errors).toHaveLength(1)
     expect(r.errors[0]).toMatchObject({ name: 'StreamError', condition: 'system-shutdown' })
     expect([r.emittedErrors, r.handshakeErrors]).toEqual([r.errors, r.errors])
-    expect(r.received).toEqual(['features', 'success', 'error'])
+    expect(r.received).toEqual(received)
     expect([r.ready, r.jid, r.onlineEvents]).toEqual([[], JID, 0])
     expect([r.smEnabled, r.smInbound, r.smQueue, r.settledResumptions]).toEqual([false, 0, ['unconfirmed-1'], []])
     expect(r.remainingToken?.token).toBe(TOKEN.token)
