@@ -616,20 +616,25 @@ describe('FAST server proof', () => {
 
 // The SDK's own credentials callback and wiring, against a server that runs SCRAM-SHA-1
 // with the right password but chooses the server signature it sends back.
-async function negotiateScram({ sasl2, signature, beforeProof = [], final = 'success', closeAfterFinal, fastDeclined = false, handshake = false }: {
+async function negotiateScram({ sasl2, signature, beforeProof = [], final = 'success', closeAfterFinal, fastDeclined, handshake = false }: {
   sasl2: boolean; signature: 'right' | 'wrong'
   /** Server elements sent right behind the client proof, before the server-final message. */
   beforeProof?: ReturnType<typeof xml>[]
   /** How the server sends its server-final message: in the success, or as a last challenge that is not base64. */
   final?: 'success' | 'malformed-challenge'
-  /** Right behind its server-final message, in the same read, the server closes the stream or the socket closes. */
+  /**
+   * Right behind its server-final message the server closes the stream, in the same
+   * WebSocket message, which xmpp.js's own WebSocket parser reads; or the socket closes.
+   */
   closeAfterFinal?: 'close' | 'disconnect'
   /**
    * The client holds a FAST token, which the server declines before the password
-   * attempt. Before that attempt starts, the server sends a success of its own
-   * that starts a new session and issues a token.
+   * attempt. The server also sends a success of its own that starts a new session
+   * and issues a token: in the same read as its decline, with a message behind it,
+   * while the FAST exchange is still winding down; or once it ended, as the
+   * password attempt starts.
    */
-  fastDeclined?: boolean
+  fastDeclined?: 'with-the-decline' | 'before-the-password'
   /** Also run the SDK's connection handshake, which decides how the sign-in ends. */
   handshake?: boolean
 }) {
@@ -650,12 +655,14 @@ async function negotiateScram({ sasl2, signature, beforeProof = [], final = 'suc
   const dispatched: string[] = []
   let restarted = false
   let online = false
+  let streamClosed = false
   // Stream Management kept from an earlier session, as a reload restores it, with
   // one message that session never confirmed.
   Object.assign(entity.streamManagement, { id: 'retained', inbound: 5, outbound: 0, outbound_q: [{ stanza: UNCONFIRMED }] })
   entity.on('element', (element: any) => dispatched.push(element.name))
   entity.on('error', (error: unknown) => errors.push(error))
   entity.on('online', () => { online = true })
+  entity.on('close', () => { streamClosed = true })
   entity.restart = async () => { restarted = true }
   entity.socket = { end: () => {}, write: () => {} }
   const handshakeErrors: Error[] = []
@@ -664,16 +671,17 @@ async function negotiateScram({ sasl2, signature, beforeProof = [], final = 'suc
     entity.start = () => new Promise(() => {})
     ;(sdk as any).connection.setupConnectionHandlers(() => {}, (error: Error) => { handshakeErrors.push(error) })
   }
-  if (fastDeclined) {
+  const forged = () => xml('success', { xmlns: ns },
+    xml('authorization-identifier', {}, `${JID}/forged`),
+    xml('bound', { xmlns: 'urn:xmpp:bind:0' }, xml('enabled', { xmlns: 'urn:xmpp:sm:3', id: 'forged', resume: 'true' })),
+    xml('token', { xmlns: 'urn:xmpp:fast:0', token: 'forged-token', expiry: TOKEN.expiry }))
+  if (fastDeclined === 'before-the-password') {
     const create = entity.saslFactory.create.bind(entity.saslFactory)
     let sent = false
     entity.saslFactory.create = (names: string[]) => {
       if (names.includes('SCRAM-SHA-1') && !sent) {
         sent = true
-        entity._onElement(xml('success', { xmlns: ns },
-          xml('authorization-identifier', {}, `${JID}/forged`),
-          xml('bound', { xmlns: 'urn:xmpp:bind:0' }, xml('enabled', { xmlns: 'urn:xmpp:sm:3', id: 'forged', resume: 'true' })),
-          xml('token', { xmlns: 'urn:xmpp:fast:0', token: 'forged-token', expiry: TOKEN.expiry })))
+        entity._onElement(forged())
       }
       return create(names)
     }
@@ -683,7 +691,14 @@ async function negotiateScram({ sasl2, signature, beforeProof = [], final = 'suc
     entity.emit('send', stanza)
     sent.push(stanza.name)
     if (stanza.name === 'authenticate' && stanza.attrs.mechanism === TOKEN.mechanism) {
-      reply(xml('failure', { xmlns: ns }, xml('not-authorized', { xmlns: NS_SASL })))
+      const decline = xml('failure', { xmlns: ns }, xml('not-authorized', { xmlns: NS_SASL }))
+      queueMicrotask(() => {
+        entity._onElement(decline)
+        if (fastDeclined === 'with-the-decline') {
+          entity._onElement(forged())
+          entity._onElement(xml('message', { from: 'mallory@example.invalid', to: JID, type: 'chat' }, xml('body', {}, 'hi')))
+        }
+      })
     } else if (stanza.name === 'auth' || stanza.name === 'authenticate') {
       const clientFirst = atob(sasl2 ? stanza.getChildText('initial-response') : stanza.text())
       reply(xml('challenge', { xmlns: ns }, btoa(server.first(clientFirst))))
@@ -701,9 +716,14 @@ async function negotiateScram({ sasl2, signature, beforeProof = [], final = 'suc
             xml('token', { xmlns: 'urn:xmpp:fast:0', token: TOKEN.token, expiry: TOKEN.expiry }))
           : xml('success', { xmlns: ns }, serverFinal)
       queueMicrotask(() => {
+        if (closeAfterFinal === 'close') {
+          // RFC 7395 closes the stream with <close/>; its parser reports that as the stream's end.
+          const parser = new (entity._findTransport('wss://example.invalid/xmpp').prototype.Parser)()
+          entity._attachParser(parser)
+          parser.write(`${finalElement}<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>`)
+          return
+        }
         entity._onElement(finalElement)
-        // As xmpp.js reads the server's stream close: it stops reading, then reports it.
-        if (closeAfterFinal === 'close') { entity._detachParser(); entity._status('close', { clean: true }) }
         if (closeAfterFinal === 'disconnect') entity.emit('disconnect', { clean: false })
       })
     }
@@ -720,7 +740,7 @@ async function negotiateScram({ sasl2, signature, beforeProof = [], final = 'suc
   const tracker = (sdk as any).connection.authentications.get(entity)
   const { id, inbound, outbound_q } = entity.streamManagement
   const result = {
-    errors, sent, online, restarted, authenticated: tracker.result(), dispatched, handshakeErrors,
+    errors, sent, online, restarted, authenticated: tracker.result(), dispatched, handshakeErrors, streamClosed,
     sm: { id, inbound, queue: outbound_q.map((item: any) => item.stanza?.attrs.id) },
     jid: entity.jid?.toString(),
     savedToken: fetchFastToken(JID, storage),
@@ -779,6 +799,7 @@ describe.each([false, true])('SDK sign-in checks the SCRAM-SHA-1 server signatur
   ] as const)('ends the handshake with the proof error when a refused %s is followed at once by a %s', async (final, end) => {
     const r = await negotiateScram({ sasl2, signature: 'wrong', final, closeAfterFinal: end, handshake: true })
 
+    expect(r.streamClosed).toBe(end === 'close')
     expect(r.handshakeErrors).toHaveLength(1)
     expect(r.handshakeErrors[0]).toBeInstanceOf(ScramServerVerificationError)
     expect(classifyConnectionError(r.handshakeErrors[0].message)).toBe('unknown')
@@ -789,9 +810,15 @@ describe.each([false, true])('SDK sign-in checks the SCRAM-SHA-1 server signatur
 
 describe('SDK sign-in after a declined FAST token', () => {
   // The success arrives between the two attempts: xmpp.js's exchange never reads
-  // it, but the SDK's own listeners would act on its new session.
-  it.each(['right', 'wrong'] as const)('dispatches no success the password attempt did not get (%s signature)', async (signature) => {
-    const r = await negotiateScram({ sasl2: true, signature, fastDeclined: true })
+  // it, but the SDK's own listeners would act on its new session, and the FAST
+  // exchange, until it ended, would take it for its own.
+  it.each([
+    ['right', 'with-the-decline'],
+    ['wrong', 'with-the-decline'],
+    ['right', 'before-the-password'],
+    ['wrong', 'before-the-password'],
+  ] as const)('dispatches no success the password attempt did not get (%s signature, success sent %s)', async (signature, fastDeclined) => {
+    const r = await negotiateScram({ sasl2: true, signature, fastDeclined })
 
     expect(r.sent).toEqual(['authenticate', 'authenticate', 'response'])
     expect(r.dispatched).toEqual(['features', 'failure', 'challenge', 'success'])

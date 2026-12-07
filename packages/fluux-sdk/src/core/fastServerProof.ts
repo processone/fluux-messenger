@@ -211,14 +211,16 @@ export function retireFastExchange(client: object): void {
  * Management acknowledgement, a stanza, a challenge or new stream features,
  * did not come from a server proven to hold the token, and refuses the
  * sign-in. What follows the success is held, then passed on in order once the
- * proof verified and xmpp.js applied the success. After a refusal, a failure
- * that ends the sign-in or retirement everything is dropped. Namespaces are
- * compared resolved, as xmpp.js's own handlers read them, so a prefixed
- * element is no exception. An exchange ends
- * with its stream, at the server's stream close or the socket's close,
- * whichever xmpp.js reports first: one still under way then is retired, and a
- * stream xmpp.js opens next on the same client, as when the server redirects
- * it, starts with none.
+ * proof verified and xmpp.js applied the success. What follows a failure,
+ * until the exchange ends, is dropped, so a stray reply can neither refuse the
+ * token nor stop the password attempt that follows a declined one. After a
+ * refusal, a failure that ends the sign-in or retirement everything is
+ * dropped. Namespaces are compared resolved, as xmpp.js's own handlers read
+ * them, so a prefixed element is no exception. An exchange ends with its
+ * stream, at the server's stream close or the socket's close, whichever
+ * xmpp.js reports first: one still under way then is retired, and a stream
+ * xmpp.js opens next on the same client, as when the server redirects it,
+ * starts with none.
  *
  * A stand-in for the client without xmpp.js's entry point is left alone.
  */
@@ -242,6 +244,10 @@ function holdUntilProof(client: Client): void {
       exchange.retire()
       dispatch(element)
     } else if (exchange.success) hold(client, exchange, element)
+    // Until the exchange ends, what follows its failure answers no attempt the
+    // client has open: nothing of it counts for or against the token, and once
+    // the token is declined the password attempt still runs.
+    else if (exchange.failure) return
     else if (element.is('success', SASL2) || element.is('failure', SASL2)) {
       note(exchange, element)
       dispatch(element)
