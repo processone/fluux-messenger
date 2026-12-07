@@ -497,6 +497,38 @@ describe('approved minimum connection routing contract', () => {
     expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual(['online'])
   })
 
+  // The same owner rule for a setup that fails: a numbered retry queued behind a held No minimum
+  // fallback is refused only after a wake, and the retry that wake scheduled must settle it.
+  it('leaves a refusal that follows a wake to the retry, which ends at sign-in', async () => {
+    floor = 0
+    const sockets: Array<typeof socket> = []
+    boundary.factory.mockImplementation(() => { sockets.push(newSocket()); return sockets[sockets.length - 1] })
+    setup()
+    const pending = client.connect({ ...options, server: 'wss://xmpp.fixture.test/ws' })
+    await vi.advanceTimersByTimeAsync(0)
+    sockets[0]._emit('online')
+    await pending
+    let complete!: (result: { url: string }) => void
+    vi.mocked(adapter.startProxy).mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    const started = () => vi.mocked(stores.console.addEvent).mock.calls.filter(([message]) => message.startsWith('Reconnect attempt starting')).length
+    sockets[0]._emit('disconnect', { clean: false })
+    await vi.advanceTimersByTimeAsync(1_500)
+    sockets[1]._emit('disconnect', { clean: false, reason: 'socket closed' })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.startProxy).toHaveBeenCalledOnce()
+    floor = 2
+    void client.notifySystemState('awake', 1_000)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(started()).toBe(2)
+    void client.notifySystemState('awake', 1_000)
+    await vi.advanceTimersByTimeAsync(0)
+    complete({ url: 'ws://127.0.0.1:12345' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(started()).toBe(3)
+    expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual(['error'])
+    expect(stores.connection.setError).toHaveBeenLastCalledWith(expect.stringContaining('requires a native TCP endpoint'))
+  })
+
   it('selects native routing, re-reads the saved floor on reconnect and blocks library redirects', async () => {
     setup()
     const pending = client.connect(options)

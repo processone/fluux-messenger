@@ -168,8 +168,9 @@ screen names the problem, offers the choice and waits for Connect, without signi
 itself with remembered credentials. Each reconnection attempt has one owner for its setup,
 transport fallback and outcome: once a wake has put the connection back to waiting, or a
 newer attempt has started, the overtaken one writes no endpoint, starts no client, closes
-no socket and settles nothing, and the next one meets the choice as it then stands. A save still running, a network failure and a server
-that cannot meet the floor for now keep the usual retries. Lifting a refused change serves
+no socket and settles nothing, even when its setup is then refused, and the next one meets
+the choice as it then stands. A save still running, a network failure and a server that
+cannot meet the floor for now keep the usual retries. Lifting a refused change serves
 only work started afterwards: the app counts a revision for each account, moved when a change starts and when one is recovered from,
 and a sign-in, reconnect or logout that began under another revision sends nothing even
 though the same floor is readable again. A live session is left connected. A sign-in from the form also

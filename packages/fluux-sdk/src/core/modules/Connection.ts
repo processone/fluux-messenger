@@ -3140,8 +3140,8 @@ export class Connection extends BaseModule {
       logInfo(`attemptReconnect: superseded during ${step}`)
       return true
     }
-    // Setup and transport fallback also stop once a wake has moved the machine on: the retry
-    // it scheduled owns the connection, even before it starts.
+    // Setup, transport fallback and failure also stop once a wake has moved the machine on: the
+    // retry it scheduled owns the connection, even before it starts.
     const retired = (step: string): boolean => {
       if (superseded(step)) return true
       if (this.isReconnectingSubstate(this.getMachineState(), 'attempting')) return false
@@ -3377,7 +3377,9 @@ export class Connection extends BaseModule {
       }
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Unknown error'
-      if (superseded('attempt failure')) return
+      // Terminal states are not a scheduled retry: a stream error that ended the session still
+      // leaves this client to destroy.
+      if (superseded('attempt failure') || (this.isInReconnectingState() && retired('attempt failure'))) return
       // Guard: if a WAKE event already replaced this attempt's client with a
       // newer one, don't destroy the new client or send CONNECTION_ERROR — the
       // new attempt is already in progress.

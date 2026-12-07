@@ -263,6 +263,9 @@ or signs in if a level was saved before the next attempt, and never stays reconn
 With the floor unchanged, hold a reconnect setup, wake the device and release it both
 before and after the replacement starts; with No minimum, wake during a stalled handshake
 and wait past its timeout. The replacement alone connects and stays online.
+With an explicit WebSocket server, hold a No minimum reconnect in its proxy fallback, raise
+the floor, wake so a numbered retry queues behind it, wake again and release the fallback:
+the next retry ends at the sign-in screen with the reason instead of staying reconnecting.
 With the password remembered, drop a connected session after a refused raise and observe
 that reconnection ends at the sign-in screen with the reason, that the screen sends
 nothing by itself, and that Connect then signs in; the same drop with the server merely
