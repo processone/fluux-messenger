@@ -1,3 +1,4 @@
+import { noteScrollWrite } from './scrollGestureTelemetry'
 import type { DirectionalHistoryCapture } from './directionalHistoryWindowCoordinator'
 import type { MessageVirtualizer } from './messageVirtualizer'
 import type {
@@ -324,7 +325,10 @@ export class DirectionalHistoryBrowserAdapter {
         }
         if (shouldWrite) {
           if (virtualizer) virtualizer.scrollToOffset(boundedTarget, { releaseGesture: true, owner: lease.owner })
-          else scroller.scrollTop = boundedTarget
+          else {
+            scroller.scrollTop = boundedTarget
+            noteScrollWrite('navigation')
+          }
         }
         previousTarget = boundedTarget
         initialized = true

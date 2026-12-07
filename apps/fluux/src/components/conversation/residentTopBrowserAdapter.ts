@@ -1,3 +1,4 @@
+import { noteScrollWrite } from './scrollGestureTelemetry'
 import { createScrollAnimation } from './scrollAnimationStep'
 import type { MessageVirtualizer } from './messageVirtualizer'
 import type {
@@ -35,7 +36,10 @@ export class ResidentTopBrowserAdapter {
     if (!scroller) return false
     const virtualizer = this.options.getVirtualizer()
     if (virtualizer) virtualizer.scrollToOffset(0)
-    else scroller.scrollTop = 0
+    else {
+      scroller.scrollTop = 0
+      noteScrollWrite('navigation')
+    }
     this.options.recordProgrammaticWrite()
     this.options.log?.('RESIDENT TOP: emergency write')
     return true
@@ -83,7 +87,10 @@ export class ResidentTopBrowserAdapter {
     const top = animate(scroller.scrollTop, 0)
     const virtualizer = this.options.getVirtualizer()
     if (virtualizer) virtualizer.scrollToOffset(top, { owner: lease.owner })
-    else scroller.scrollTop = top
+    else {
+      scroller.scrollTop = top
+      noteScrollWrite('navigation')
+    }
     this.options.recordProgrammaticWrite()
     return scroller.scrollTop
   }

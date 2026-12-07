@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { defaultRangeExtractor, elementScroll, useVirtualizer, type Virtualizer } from '@tanstack/react-virtual'
 import type { MessageVirtualizer, ScrollWrite, ScrollWriteOutcome, ScrollWriteOwner } from './messageVirtualizer'
+import { noteRemeasure, noteScrollWrite } from './scrollGestureTelemetry'
 import {
   applyLibraryAdjustment,
   awaitingCommandReadBack,
@@ -436,6 +437,7 @@ export function useTanstackMessageVirtualizer({
           return
         }
         elementScroll(offset, options, instance)
+        if (scroller) noteScrollWrite(source)
         if (record) {
           settleWrite(record, scroller
             ? { status: 'applied', offset: scroller.scrollTop }
@@ -477,10 +479,14 @@ export function useTanstackMessageVirtualizer({
       const delta = above ? options.adjustments ?? 0 : 0
       retargetLibraryWrite(instance, base, delta)
       elementScroll(base - hold, { ...options, adjustments: delta }, instance)
+      // Judged by the result: a delta can be clamped away, and repaying a held correction moves
+      // the reader with no new delta.
+      if (scroller && scroller.scrollTop !== live) noteScrollWrite(source)
       observer?.({ phase: 'after', source, behavior: options.behavior })
       if (instance.scrollElement) reportWritten(instance, instance.scrollElement.scrollTop)
     },
     measureElement: (element, entry, instance) => {
+      noteRemeasure()
       writeObserverRef.current?.({ phase: 'before-measure', source: 'measurement' })
       if (instance.scrollElement && instance.scrollOffset !== instance.scrollElement.scrollTop) {
         // While a scroll is in progress this is reported as motion. At rest it cleared the

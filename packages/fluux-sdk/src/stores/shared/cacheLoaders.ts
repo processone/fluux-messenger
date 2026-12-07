@@ -5,6 +5,7 @@ import { withMessageCacheOperation } from './messageUpdateHandoff'
 import { readAroundBounded, withoutRowsPastSlice } from './aroundTail'
 import { getResidentWindowSize } from './residentWindow'
 import * as timeline from './messageTimeline'
+import { measuredAsync } from '../../utils/measure'
 
 type Kind = 'chat' | 'room'
 
@@ -82,14 +83,15 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
     return withMessageCacheOperation(kind, entityId, async () => {
       if (!isCurrent() || unavailable()) return []
       try {
-        const cached = await messageCache.getMessages(kind, entityId, {
+        // Wall clock from the read's start: the wait a reader sees when a room opens.
+        const cached = await measuredAsync(`cacheLoad:${kind}`, () => messageCache.getMessages(kind, entityId, {
           limit: options.limit ?? 100,
           before: options.before,
           after: options.after,
           // Without `before` the latest rows are wanted, so an old slice never shows and then
           // jumps to recent ones. `oldest` opts out: ascending oldest-N, the true cache bottom.
           latest: !options.before && !options.oldest,
-        }).then(messages => refreshCachedCorrections(messages as M[], isCurrent))
+        }).then(messages => refreshCachedCorrections(messages as M[], isCurrent)))
         if (!isCurrent()) return []
         // `peek` is a pure read, used to compute a catch-up cursor for a non-active entity
         // without pulling its history into RAM; `oldest` is always one too, since the cache
@@ -128,7 +130,7 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
       try {
         const bound = getResidentWindowSize()
         const contextBefore = options.before ?? messageCache.AROUND_CONTEXT_BEFORE
-        const { slice, tailTruncated } = await readAroundBounded(options, bound, anchorRow,
+        const { slice, tailTruncated } = await measuredAsync(`cacheLoad:${kind}`, () => readAroundBounded(options, bound, anchorRow,
           (after) => messageCache.getMessagesAround(kind, entityId, anchorRow, { ...options, ...(after === undefined ? {} : { after }) })
             .then(messages => refreshCachedCorrections(messages as M[], canPublish)),
           (candidate) => {
@@ -137,7 +139,7 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
               adapter.reconcileAround(resident, candidate), candidate,
               (messages) => findMessageRowIndex(messages as never, anchorRow), contextBefore, adapter.timelineConfig(),
             ).newestEvicted
-          })
+          }))
         if (!canPublish()) return []
         if (slice.length > 0) {
           adapter.beforePublish?.(entityId)

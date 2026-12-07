@@ -6,11 +6,17 @@
 
 ## Log Files
 
-Fluux writes daily-rotating log files automatically, named `fluux.YYYY-MM-DD.log` (one per day). These are useful for diagnosing connection issues, crashes, or unexpected behavior.
+Fluux writes daily-rotating log files automatically, named `fluux.YYYY-MM-DD.log` (one per day), in the `daily` folder inside its log folder. These are useful for diagnosing connection issues, crashes, or unexpected behavior.
+
+There Fluux keeps the 14 latest daily logs and removes older ones on the first line it writes after starting and on the first line of a new day. It removes nothing while another Fluux process, such as a development build or a launch whose `--log-file` points into that folder, is writing there, so more logs can accumulate until one runs alone. Logs dated after today, left by a clock change, are kept and not counted. The only logs removed are files named exactly `fluux.YYYY-MM-DD.log`, so a renamed copy stays. To see which processes are writing there, Fluux also keeps small `.fluux-prune.lock` and `.fluux-writer-<id>.lock` files in that folder, and removes the writer files left over by processes that have ended. On Windows it also holds a `.fluux-pin-<id>.tmp` file open there, removed as it closes.
+
+Daily logs that earlier versions wrote directly in the log folder stay where they are and are never removed. A launch with `--log-file` never removes logs, and a folder of your own chosen that way is not pruned. If the option points into `daily`, a later ordinary launch applies the 14-log limit to the logs written there. If `daily` is a link or junction to another folder, nothing is removed.
+
+Where Fluux cannot protect the file it writes (`daily` is a link, the folder cannot take lock files or was replaced while Fluux was starting, or the day's log name is itself a link), it logs to `fluux.YYYY-MM-DD.kept.log` instead. Fluux never removes those files, so include them when you share your logs. If that name cannot be opened safely either, Fluux starts without writing a log file and says so on standard error.
 
 ### Save Diagnostics for a Bug Report
 
-In the desktop app, open **Settings → Storage**, expand **Troubleshooting** and press **Save diagnostics…** under **Logs**. It writes one text file you choose, holding the export time, the setup line and the last 7 days of logs (by UTC date). Chat and server addresses are replaced by `addr:` tokens that are the same within one file and differ between files. Room names, nicknames and other free text can remain, so **review the file before you share it**. Nothing is uploaded.
+In the desktop app, open **Settings → Storage**, expand **Troubleshooting** and press **Save diagnostics…** under **Logs**. It writes one text file you choose, holding the export time, the setup line and the last 7 days of logs (by UTC date). Those include the `.kept.log` files and, while Fluux logs to `daily`, the daily logs earlier versions wrote directly in the log folder; links are left out. If `daily` is itself a link or junction, only the `.kept.log` files are taken from where it leads, since those are the only ones Fluux writes there. It only reads the log folders. Saving over any of these log files is refused. Chat and server addresses are replaced by `addr:` tokens that are the same within one file and differ between files. Room names, nicknames and other free text can remain, so **review the file before you share it**. Nothing is uploaded.
 
 Each start also writes these lines to the log:
 
@@ -24,11 +30,23 @@ The log files themselves are not redacted. Send them only if the export cannot b
 
 | OS      | Path                                                  |
 |---------|-------------------------------------------------------|
-| macOS   | `~/Library/Logs/net.processone.fluux/`                |
-| Linux   | `~/.local/share/net.processone.fluux/logs/`           |
-| Windows | `%LOCALAPPDATA%\net.processone.fluux\logs\`                |
+| macOS   | `~/Library/Logs/net.processone.fluux/daily/`          |
+| Linux   | `~/.local/share/net.processone.fluux/logs/daily/`     |
+| Windows | `%LOCALAPPDATA%\net.processone.fluux\logs\daily\`          |
 
-You can also open the log directory from the app menu: **Reveal Logs in Finder** (macOS) or **Open Logs Folder** (Windows).
+You can also open the log directory from the app menu: **Reveal Logs in Finder** (macOS) or **Open Logs Folder** (Windows). It shows the log folder with `daily` selected, so earlier logs are visible beside it.
+
+### Slow-moment lines
+
+Desktop builds write these lines without any setting, so a report of slowness can be read after the fact. They record no message content or addresses. A line shows what happened around a slow moment; it does not by itself identify the cause.
+
+| Line | Written when | What it carries |
+|------|--------------|-----------------|
+| `[ScrollGesture]` | A message-list gesture had a frame gap of 50 ms or more, or took 100 ms or more to first move (at most one per 5 s) | Duration, time to first movement, input kind and count, wheel unit and median size, frame count, worst and 95th-percentile frame gap, frames over 50 ms, scroll writes by cause, row re-measures, mounted rows, resident messages and size class, whether a history load, a live arrival or a follow-newest run overlapped, slow gestures skipped since the previous line |
+| `[ScrollSummary]` | 10 minutes after a first gesture, covering that window | Gesture and slow-gesture counts, frame gaps in buckets (under 20, 20-50, 50-100, 100-250, 250 ms and over), worst gap, median and 95th-percentile time to first movement |
+| `[LongFrame]` | Windows only (WebKit does not report long frames): a frame took 150 ms or more, or 50 ms or more during a reported gesture (at most one per 2 s) | Duration, blocking time, time before rendering, attributed script time, style and layout time, forced layout time, and the heaviest script's file and function |
+| `[Resources]` | Linux and Windows: at start, every 10 minutes, and beside a slow line (at most one a minute) | Fluux's resident memory (and swapped memory on Linux), the web engine's processes and their resident memory, total and available system memory, swap (Linux) or page file (Windows) size and use |
+| `[SlowStage]` | A store operation took 100 ms or more, or a cache read or conversation or room opening was awaited that long (at most one per 5 s for each) | Stage name and duration. `persist` and `mergeArchive` are time the interface was blocked; `cacheLoad:chat`, `cacheLoad:room`, `roomOpen:chat` and `roomOpen:room` are waiting time, during which it may have stayed responsive |
 
 ### Overriding the Log Directory
 

@@ -12,6 +12,7 @@ import { chatStore } from './chatStore'
 import { roomStore } from './roomStore'
 import { _resetStorageScopeForTesting } from '../utils/storageScope'
 import { setResidentWindowSize } from './shared/residentWindow'
+import { setSlowStageSink } from '../utils/measure'
 import { _clearAllTransientForTesting } from './shared/transientUnread'
 import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
 import type { Message, RoomMessage } from '../core/types'
@@ -504,6 +505,18 @@ describe.each([chatSurface, roomSurface])('timeline scenarios: $name store', (s)
       const read = await s.loadAround('a2')
       expect(ids(read)).toEqual(['a1', 'a2', 'a3'])
       expect(ids(s.window())).toEqual(['a1', 'a2', 'a3'])
+    })
+
+    // FLM-1041 part 2: opening at an anchor waits on this read, so a slow one must be named.
+    it('reports a slow around read as a cache wait', async () => {
+      const stages: string[] = []
+      setSlowStageSink((name) => stages.push(name), 0)
+      try {
+        await s.loadAround('a2')
+      } finally {
+        setSlowStageSink(null)
+      }
+      expect(stages).toContain(`cacheLoad:${s.name}`)
     })
 
     it('returns nothing and leaves the window alone when the around read is empty', async () => {

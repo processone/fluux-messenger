@@ -78,6 +78,7 @@ const SUITES = [
   { name: 'scroll-live-edge', testMatch: 'scroll-live-edge.ts' },
   { name: 'scroll-message-surface', testMatch: 'scroll-message-surface.ts' },
   { name: 'scroll-header-edge', testMatch: 'scroll-header-edge.ts' },
+  { name: 'scroll-slow-moments', testMatch: 'scroll-slow-moments.ts' },
   { name: 'scroll-media-boxes', testMatch: 'scroll-media-boxes.ts' },
   { name: 'scroll-touch-start', testMatch: 'scroll-touch-start.ts' },
   { name: 'message-hover', testMatch: 'message-hover.ts' },

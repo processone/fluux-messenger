@@ -22,6 +22,8 @@ Store caps already in place:
 
 So a genuine leak is almost always in the UI layer (detached DOM, listeners, blob URLs, render loops) rather than store state.
 
+On Linux and Windows desktop builds the log file already records these readings over time, in `[Resources]` lines: see [Slow-moment lines](TROUBLESHOOTING.md#slow-moment-lines). They show whether memory was short, not why the app was slow.
+
 ## Why the Process Stays Running After "Close"
 
 See the [README's close and quit guidance](../README.md#closing-the-window-doesnt-quit-the-app-is-that-normal) for the behavior on each platform and how to fully quit before measuring memory.
@@ -176,6 +178,8 @@ If the app cannot make that export, fall back to the log files. They are **not r
 | macOS   | `~/Library/Logs/net.processone.fluux/`                |
 | Linux   | `~/.local/share/net.processone.fluux/logs/`           |
 | Windows | `%LOCALAPPDATA%\net.processone.fluux\logs\`                |
+
+Current daily logs are in the `daily` folder inside these; earlier versions wrote them directly there. The commands below collect both.
 
 Package them:
 

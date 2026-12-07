@@ -20,6 +20,7 @@ import { platform } from '@/platform'
 import { getComposedActiveElement } from '@/hooks/composedFocus'
 import type { ControllerFrameLoopRegistration } from './controllerFrameLoop'
 import { readUserScrollInput, useScrollContainerBinding } from './useScrollContainerBinding'
+import { noteScrollOverlap, noteScrollWrite, noteScrolled } from './scrollGestureTelemetry'
 import { useViewportResizeReconciliation } from './useViewportResizeReconciliation'
 import { useAmbientAnchorPreservation } from './useAmbientAnchorPreservation'
 import { useMediaGrowthPreservation } from './useMediaGrowthPreservation'
@@ -1018,6 +1019,7 @@ export function useMessageListScroll({
       const element = findMessageTargetElement(scroller, messageReference)
       if (!element) return
       element.scrollIntoView({ block: 'center' })
+      noteScrollWrite('navigation')
       element.classList.add('message-highlight')
       setTimeout(() => element.classList.remove('message-highlight'), TARGET_HIGHLIGHT_MS)
       return
@@ -1145,6 +1147,7 @@ export function useMessageListScroll({
       // persistence. Preserve their isolated one-shot Home behavior inside this scroller; routing
       // it into the live-list controller would reject the request after preventDefault().
       scrollerRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
+      noteScrollWrite('navigation')
       return
     }
     // `triggerLoadOlder` intentionally lets explicit user travel back to the boundary bypass its
@@ -1189,8 +1192,10 @@ export function useMessageListScroll({
       clearTravel: (id, edge) =>
         engine.session.clearTravel(id, edge),
       buildExecutor: buildDirectionalHistoryExecutor,
-      beginDirectionalHistory: (input) =>
-        positioningControllerRef.current?.beginDirectionalHistory(input),
+      beginDirectionalHistory: (input) => {
+        noteScrollOverlap('history')
+        return positioningControllerRef.current?.beginDirectionalHistory(input)
+      },
       cancelWithoutShift: (input) =>
         positioningControllerRef.current?.cancelDirectionalHistoryWithoutShift(input),
       log: debugLog,
@@ -1367,8 +1372,11 @@ export function useMessageListScroll({
     if (positioningControllerRef.current?.ownsMessageTarget()) return reconcileMessageTargetAfterResize()
     if (live.virtualizer || adjustment === 0) return false
     return positioningControllerRef.current?.preserveReadingLayout(id, () => {
-      scroller.scrollTop += adjustment
+      const before = scroller.scrollTop
+      scroller.scrollTop = before + adjustment
       const geometry = readViewportGeometry(scroller, session.observedRowIdFor(id))
+      // A correction the browser clamped away is not one.
+      if (geometry.top !== before) noteScrollWrite('measurement')
       session.recordProgrammaticWrite(id, Date.now(), geometry)
       return geometry.height - geometry.top - geometry.client < 1
     }) ?? false
@@ -1499,6 +1507,7 @@ export function useMessageListScroll({
     getLoggedConversationId: () => latestRef.current.conversationId,
     isDirectionalHistoryPending: (id) =>
       positioningControllerRef.current?.isDirectionalHistoryPending(id) ?? false,
+    getResidentMessageCount: () => live.messageCount,
     isMediaLoadBatchActive: isMediaBatchActive,
     reconcileMessageTargetAfterResize,
     reconcileContentLayout,
@@ -1560,6 +1569,7 @@ export function useMessageListScroll({
 
     const el = e.currentTarget
     const { scrollTop, scrollHeight, clientHeight } = el
+    noteScrolled(scrollTop, e.timeStamp)
     const distFromBottom = scrollHeight - scrollTop - clientHeight
     const now = Date.now()
 

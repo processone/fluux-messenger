@@ -156,6 +156,11 @@ tauri-plugin-updater = "2"
 # 2.5.4 requires the broken deep-link 2.6.2; lift this with the pins above.
 tauri-plugin-single-instance = { version = "=2.5.3", features = ["deep-link"] }
 
+# Log pruning resolves names against an open directory, which std cannot do. Already in the
+# dependency graph; declared here for its direct use.
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
 [target.'cfg(not(any(target_os = "android", target_os = "ios", target_os = "macos")))'.dependencies]
 keyring = { version = "3", features = ["windows-native", "sync-secret-service", "crypto-rust"] }
 
@@ -180,9 +185,10 @@ user-idle = "0.6"
 # the dependency graph through tauri-plugin-notification; declaring it here
 # makes the Windows backend's API dependency explicit.
 tauri-winrt-notification = "0.8"
-# Installed memory for the [Environment] log line (src/diagnostics.rs). Already in
-# the graph through tauri and tao.
-windows = { version = "0.62", features = ["Win32_System_SystemInformation"] }
+# Installed memory for the [Environment] log line (src/diagnostics.rs) and the
+# process and memory readings for [Resources], and where an exported log's handle
+# is. Already in the graph through tauri and tao.
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 # ctor for Linux to set env vars before main() - required for WebKitGTK workaround
 [target.'cfg(target_os = "linux")'.dependencies]
