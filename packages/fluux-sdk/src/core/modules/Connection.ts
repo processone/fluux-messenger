@@ -318,6 +318,8 @@ export class Connection extends BaseModule {
   private disconnectOperationSeq = 0
   /** Aborted with each bump of the sequence, so a waiting attempt can release what it subscribed. */
   private retiredAttempts = new AbortController()
+  // A wake can start another reconnect attempt while an earlier one is still held in setup.
+  private reconnectAttemptSeq = 0
 
   /**
    * Generation of user disconnects. A `connect()` request belongs to the
@@ -3138,6 +3140,7 @@ export class Connection extends BaseModule {
       return
     }
     const minimumRevision = this.deps.getMinimumConnectionRevision?.(this.credentials.jid)
+    const attempt = ++this.reconnectAttemptSeq
 
     // Preflight: if there is no viable authentication credential (no password
     // and no valid FAST token in client storage), opening a connection would only
@@ -3368,11 +3371,10 @@ export class Connection extends BaseModule {
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Unknown error'
       if (cancelledByDisconnect('attempt failure')) return
-      // Guard: if a WAKE event already replaced this attempt's client with a
-      // newer one, don't destroy the new client or send CONNECTION_ERROR — the
-      // new attempt is already in progress.
-      if (this.xmpp != null && this.xmpp !== clientCreatedByThisAttempt) {
-        logInfo(`Stale attemptReconnect catch (client replaced): ${errorMsg}`)
+      // Guard: if a WAKE event already started a newer attempt or client, don't
+      // destroy it or send CONNECTION_ERROR — it owns the outcome now.
+      if (attempt !== this.reconnectAttemptSeq || (this.xmpp != null && this.xmpp !== clientCreatedByThisAttempt)) {
+        logInfo(`Stale attemptReconnect catch (superseded): ${errorMsg}`)
         return
       }
 
@@ -3397,6 +3399,9 @@ export class Connection extends BaseModule {
       } else if (err instanceof ConnectionError && err.kind === 'connection-policy') {
         // Terminal, as a refused first sign-in is: the sign-in screen names it and waits for the
         // person, where a plain disconnect would let it sign in with remembered credentials.
+        // A wake may have put the machine back to waiting, which ignores this: the next attempt
+        // then meets the choice as it stands, and needs the credentials to do so.
+        if (!this.isReconnectingSubstate(this.getMachineState(), 'attempting')) return
         this.credentials = null
         this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg, errorKind: err.kind, permanent: true }, 'attemptReconnect:policy-refused')
       } else {

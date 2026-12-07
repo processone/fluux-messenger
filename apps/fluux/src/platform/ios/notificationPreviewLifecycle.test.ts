@@ -358,6 +358,37 @@ describe('account-scoped notification provisioning triggers', () => {
       expect(useIOSPreviewSettingsStore.getState().missingCredential).toBe(false)
     } finally { provision.release() }
   })
+  // The settings are one store for every controller: a reply that arrives after its controller
+  // unmounted, or during a floor change, must not report a failure over the current outcome.
+  it.each(['a remounted controller', 'a floor change still retiring'])('publishes no failure for a reply held across %s', async (across) => {
+    const provision = deferred()
+    const revoke = deferred()
+    let change: Promise<void> | undefined
+    lab.hold.provision = provision.promise
+    try {
+      stop = startIOSNotificationPreviews(client)
+      await vi.waitFor(() => expect(lab.provisioned).toHaveLength(1))
+      lab.hold.provision = undefined
+      if (across === 'a remounted controller') {
+        stop()
+        stop = startIOSNotificationPreviews(client)
+        await vi.waitFor(() => expect(lab.stored).toHaveLength(1))
+        await vi.waitFor(() => expect(lab.shared).not.toBeNull())
+      } else {
+        lab.hold.revoke = revoke.promise
+        change = commitConnectionMinimum('bob@nse.invalid', 2)
+      }
+      lab.provisionError = 'server-unreachable'
+      provision.release()
+      for (let i = 0; i < 5; i++) await new Promise(done => setTimeout(done, 0))
+      expect(useIOSPreviewSettingsStore.getState().failure).toBeNull()
+    } finally {
+      lab.provisionError = null
+      provision.release()
+      revoke.release()
+      await change
+    }
+  })
   // A released token's invalidation is queued helper work too, retired by a change that follows.
   it('drops a released token invalidation that a floor change overtook', async () => {
     stop = startIOSNotificationPreviews(client)

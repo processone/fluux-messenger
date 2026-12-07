@@ -299,9 +299,12 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     }
     return controller.refresh().then(() => settle(null), (error: unknown) => { settle(failureOf(error)); throw error })
   }
+  // Retirement, purge and unmount also end a refresh's claim on the settings, which every
+  // controller shares: its late outcome must not overwrite what a later one reported.
+  const retire = () => { latest++ }
   refreshActive = refresh
-  invalidateActive = () => controller.invalidate()
-  stopActive = () => controller.stop(true)
+  invalidateActive = () => { retire(); controller.invalidate() }
+  stopActive = () => { retire(); return controller.stop(true) }
   const schedule = () => { void refresh().catch(() => {}) }
   const updateAccount = () => {
     const account = connectionStore.getState().jid?.split('/')[0] ?? null
@@ -324,6 +327,7 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     stopReadLedger()
     unsubscribes.forEach(unsubscribe => unsubscribe())
     if (refreshActive === refresh) { refreshActive = undefined; stopActive = undefined; invalidateActive = undefined }
+    retire()
     void controller.stop().catch(() => {})
   }
 }

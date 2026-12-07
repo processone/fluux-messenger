@@ -379,6 +379,66 @@ describe('approved minimum connection routing contract', () => {
     }
   })
 
+  const refused = () => new MinimumLevelActionError('Minimum connection level was not saved; choose it again before connecting')
+
+  // FLM-1001's explicit recovery must stay reachable when a wake overtakes a held reconnect: the
+  // refusal ends at sign-in or the choice made since signs in, never an endless reconnecting view.
+  it.each([
+    ['still stands', 'error'],
+    ['has been saved since', 'online'],
+  ] as const)('settles a reconnect whose refusal arrived after a wake and %s', async (_case, outcome) => {
+    setup()
+    const pending = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await pending
+    let complete!: (result: { url: string }) => void
+    vi.mocked(adapter.startProxy).mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    socket._emit('disconnect', { clean: false })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(adapter.startProxy).toHaveBeenCalledTimes(2)
+    void client.notifySystemState('awake', 1_000)
+    await vi.advanceTimersByTimeAsync(0)
+    refusal = refused()
+    complete({ url: 'ws://127.0.0.1:12345' })
+    await vi.advanceTimersByTimeAsync(0)
+    if (outcome === 'online') refusal = undefined
+    await vi.advanceTimersByTimeAsync(10_000)
+    if (outcome === 'online') {
+      socket._emit('online')
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual([outcome])
+  })
+
+  it('leaves the outcome to the newer attempt when an overtaken one is refused', async () => {
+    setup()
+    const pending = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await pending
+    let answer!: () => void
+    adapter.minimumLevelsKnown = vi.fn()
+      .mockReturnValueOnce(new Promise<void>(resolve => { answer = resolve }))
+      .mockResolvedValue(undefined)
+    socket._emit('disconnect', { clean: false })
+    await vi.advanceTimersByTimeAsync(5_000)
+    let complete!: (result: { url: string }) => void
+    vi.mocked(adapter.startProxy).mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    void client.notifySystemState('awake', 1_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(adapter.startProxy).toHaveBeenCalledTimes(2)
+    refusal = refused()
+    answer()
+    await vi.advanceTimersByTimeAsync(0)
+    refusal = undefined
+    complete({ url: 'ws://127.0.0.1:12345' })
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual(['online'])
+  })
+
   it('selects native routing, re-reads the saved floor on reconnect and blocks library redirects', async () => {
     setup()
     const pending = client.connect(options)

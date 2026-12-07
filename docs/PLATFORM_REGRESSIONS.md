@@ -255,6 +255,11 @@ that follows provisions under the saved floor. Hold the server's reply to a prov
 change the floor, let the following refresh store its token, then answer the held request
 once with success and once with a credential refusal: the stored token stays and no
 password prompt appears, while a refusal of the current request does show the prompt.
+Also hold a provisioning reply while leaving and reopening the conversations view, and
+across a floor change that is still retiring, then answer it with a failure: the setting
+shows no error from it. Hold a reconnect in its connection setup, wake the device, refuse
+a floor raise and release the setup: the app ends at the sign-in screen with the reason,
+or signs in if a level was saved before the next attempt, and never stays reconnecting.
 With the password remembered, drop a connected session after a refused raise and observe
 that reconnection ends at the sign-in screen with the reason, that the screen sends
 nothing by itself, and that Connect then signs in; the same drop with the server merely
