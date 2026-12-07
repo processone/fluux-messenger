@@ -159,7 +159,10 @@ export interface MessageReceivedOptions {
   /**
    * If true, treat delayed messages as regular incoming messages for unread counting.
    * Needed for 1:1 chats where isDelayed means "offline delivery" (new messages
-   * sent while user was offline), unlike rooms where isDelayed means "MUC history replay".
+   * sent while user was offline), unlike rooms where isDelayed usually means "MUC
+   * history replay". A room message gets it too when it arrived during a resumed
+   * stream's replay and only the account's own server stamped its delay: the
+   * resend of a live message the client missed.
    */
   treatDelayedAsNew?: boolean
 }

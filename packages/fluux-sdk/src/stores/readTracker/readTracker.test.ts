@@ -866,11 +866,21 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
         expect(reason()).toBe('pointer-changed')
       })
 
-      it('declines for an entity showing a count it has never established a position for', async () => {
-        const { memory, storage } = memoryStorage({ isActive: false, readPointer: undefined })
+      it('declines to lower the count of an entity that has never established a position', async () => {
+        archiveCount = { unread: 1 }
+        const { memory, storage } = memoryStorage({ isActive: false, readPointer: undefined, historyFloor: new Date(2) })
         await makeTracker(storage).recompute(ENTITY)
         expect(memory.writes).toBe(0)
         expect(reason()).toBe('pointerless-defer')
+        expect(memory.view.unreadCount).toBe(3)
+      })
+
+      // Five messages missed across a reconnect show as five even before the user opens the entity.
+      it('raises the count of an entity that has never established a position', async () => {
+        archiveCount = { unread: 5 }
+        const { memory, storage } = memoryStorage({ isActive: false, readPointer: undefined, historyFloor: new Date(2) })
+        await makeTracker(storage).recompute(ENTITY)
+        expect(memory.view.unreadCount).toBe(5)
       })
 
       it('retires a background divider the read position has overtaken', async () => {

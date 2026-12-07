@@ -123,7 +123,7 @@ export type RecountDeferralReason =
   | 'active-skipped'
   /** No metadata for the entity — nothing to correct. */
   | 'no-meta'
-  /** No read position was ever established, and a bare zero cannot be trusted. */
+  /** No read position was ever established, and the archive count would lower the shown one. */
   | 'pointerless-defer'
   /** A remote XEP-0490 position is still being resolved. */
   | 'pending-remote-displayed'

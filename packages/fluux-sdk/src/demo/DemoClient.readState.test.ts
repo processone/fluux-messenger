@@ -5,8 +5,8 @@
  * arrival increments the badge even when it is delayed (offline delivery — see
  * `notificationState.onMessageReceived`'s `treatDelayedAsNew`). So the seed has to
  * establish a read position of its own: without one every seeded message lands in
- * the badge, and a pointerless entity carrying a live-accumulated count stands every
- * archive recount down (`pointerless-defer`), so nothing corrects it afterwards.
+ * the badge, and a pointerless entity's archive recount may raise its count but never
+ * lower it (`pointerless-defer`), so nothing corrects that excess afterwards.
  *
  * `Conversation.unreadCount` / `Room.unreadCount` is the demo author's intent, and
  * these tests hold `populateDemo` to it: that many incoming messages after the

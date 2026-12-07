@@ -517,7 +517,7 @@ export function createStoreBindings(
     if (occupant.role !== previousRole) stores.events.clearRoomVoiceRequests(roomJid)
   })
 
-  on('room:message', ({ roomJid, message, isLiveArrival, incrementUnread, incrementMentions }) => {
+  on('room:message', ({ roomJid, message, isLiveArrival, incrementUnread, incrementMentions, treatDelayedAsNew }) => {
     flushOccupants(roomJid)
     const stores = getStores()
     const ignoredUsers = stores.ignore.getIgnoredForRoom(roomJid)
@@ -531,6 +531,7 @@ export function createStoreBindings(
       isLiveArrival,
       incrementUnread: incrementUnread && !doNotNotify,
       incrementMentions: incrementMentions && !doNotNotify,
+      treatDelayedAsNew,
     })
   })
 

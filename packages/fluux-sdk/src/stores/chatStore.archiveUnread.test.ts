@@ -474,7 +474,7 @@ describe('chatStore.recomputeUnreadForConversation — archive-derived unread (P
   // so the commit can only RAISE the badge. Seeded 0, asserted 3: never 0 → 0.
   //
   // The only defer that could apply here is the one being removed:
-  // `pointerlessDefers` needs a nonzero persisted count (it is 0), the floor
+  // `pointerlessDefers` refuses only a count below the persisted one (it is 0), the floor
   // exists, coverage is caught-up and resolves below the floor, and the
   // conversation is not active.
   it('un-migrated legacy read state with a zero persisted count now raises the badge from the archive', async () => {
@@ -499,10 +499,10 @@ describe('chatStore.recomputeUnreadForConversation — archive-derived unread (P
 
   // Control: retiring the legacy stand-down must NOT open the pointerless
   // path it used to overlap with. Same stuck-migration fixture as the two tests
-  // above — the only difference is the nonzero persisted count, which is exactly
-  // what `pointerlessDefers` exists to protect. Neutralise that check and this
+  // above — the only difference is a persisted count above what the archive
+  // derives, which is exactly what `pointerlessDefers` exists to protect. Neutralise that check and this
   // lands the archive-derived 3 over the trusted 6.
-  it('un-migrated legacy read state with a NONZERO persisted count still defers via pointerlessDefers', async () => {
+  it('un-migrated legacy read state with a persisted count above the archive count still defers via pointerlessDefers', async () => {
     await rehydrateWithStuckLegacyReadState(6)
 
     await messageCache.saveMessages('chat', [
@@ -521,10 +521,6 @@ describe('chatStore.recomputeUnreadForConversation — archive-derived unread (P
     await chatStore.getState().recomputeUnreadForConversation(CID)
 
     expect(chatStore.getState().conversationMeta.get(CID)?.unreadCount).toBe(6)
-    // Assert the mechanism, not just the outcome: pointerlessDefers must stop
-    // the derivation before it ever reads the archive, not merely produce a
-    // count that happens to match the seed.
-    expect(vi.mocked(messageCache.countUnreadInArchive)).not.toHaveBeenCalled()
     // #1174 + #1214: proves the `pointerless-defer` reason is still emitted,
     // and still reachable, now that the duplicate guard is gone. (It does NOT
     // pin the number of call sites: a guard that returns emits once whether
@@ -544,7 +540,7 @@ describe('chatStore.recomputeUnreadForConversation — archive-derived unread (P
   // that can stand this recount down. Distinct from the sibling above, which
   // reaches the same guard through the stuck-legacy-migration path rather than
   // a plain pointerless conversation.
-  it('a pointerless conversation with a nonzero persisted count defers at pointerlessDefers, not at the coverage gate', async () => {
+  it('a pointerless conversation whose archive would lower its count defers at pointerlessDefers, not at the coverage gate', async () => {
     await messageCache.saveMessages('chat', [
       archiveMsg('anchor', 400, { stanzaId: 'anchor-stanza' }),
       archiveMsg('m1', 1000),
@@ -557,10 +553,6 @@ describe('chatStore.recomputeUnreadForConversation — archive-derived unread (P
     await chatStore.getState().recomputeUnreadForConversation(CID)
 
     expect(chatStore.getState().conversationMeta.get(CID)?.unreadCount).toBe(6)
-    // Assert the mechanism, not just the outcome: the guard must stop the
-    // derivation before it ever reads the archive, not merely produce a count
-    // that happens to match the seed.
-    expect(vi.mocked(messageCache.countUnreadInArchive)).not.toHaveBeenCalled()
     // #1174 + #1214: proves the `pointerless-defer` reason is still emitted,
     // and still reachable, now that the duplicate guard is gone. (It does NOT
     // pin the number of call sites: a guard that returns emits once whether

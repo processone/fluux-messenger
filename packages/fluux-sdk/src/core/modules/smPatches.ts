@@ -252,7 +252,7 @@ export function patchSmAckQueue(sm: StreamManagement): void {
 }
 
 /** Stanza element names XEP-0198 counts, as xmpp.js's own counter checks them. */
-const COUNTED_STANZAS = new Set(['iq', 'message', 'presence'])
+export const COUNTED_STANZAS: ReadonlySet<string> = new Set(['iq', 'message', 'presence'])
 
 /**
  * Count, in sm.inbound, the stanzas xmpp.js consumes before its stream-management

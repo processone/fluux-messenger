@@ -416,7 +416,12 @@ On an SM resume the delayed pass never runs, so room coverage comes from the
 resume seed instead: rooms joined, MAM-enabled, inactive, and **not** already
 caught up to live are queried with `catchUpRoom`. Caught-up rooms are skipped:
 SM replayed their traffic, and re-querying them on every resume is exactly the
-cost this predicate avoids.
+cost this predicate avoids. The server marks each replayed stanza with a delay
+stamped by its own domain (ejabberd) or the account's bare JID (Prosody); a room
+message that arrives during that replay with every delay stamped that way counts
+as unread like the live message it was, once: a copy the local archive already
+holds does not count again. History the room stamps with its own JID does not
+count, and neither does the same stamp outside a resumed stream's replay.
 
 The seed is evaluated per room rather than once, because `handleSmResumption`
 re-fetches bookmarks after a long disconnect and joins any room that is not

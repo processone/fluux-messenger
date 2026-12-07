@@ -675,10 +675,14 @@ interface ChatState {
    * Reconcile a non-active conversation's unread count against the durable
    * archive: a coverage-gated cursor count from the effective read
    * boundary, plus the transient (`noLocalStore`) overlay, capped at 999 —
-   * never a bounded resident/cache slice. Commits only on an exact
-   * derivation; every uncertain case (un-migrated/pending read state,
-   * pointerless-with-count, incomplete coverage) leaves the last TRUSTED
-   * count untouched rather than writing a provisional one. `mentionsCount` is
+   * never a bounded resident/cache slice. Commits only a derivation that is
+   * exact for the history it covers; every uncertain case (un-migrated/pending
+   * read state, a pointerless derivation below the shown count, incomplete
+   * coverage) leaves the last TRUSTED count untouched rather than writing a
+   * provisional one. With a read pointer the committed count is exact. Without
+   * one it is a lower bound: the derivation sees history from the floor only,
+   * and a higher one replaces unread from before the floor rather than adding
+   * to it (see `pointerlessDefers`). `mentionsCount` is
    * never written here (see `readState.ts`'s `RecomputeOutcome` doc). Latest-
    * wins across concurrent recounts for the same conversation.
    *
@@ -1294,10 +1298,10 @@ function scheduleReadPointerBackfill(
         // `historyFloor`. That is NOT the common case here, though: this backfill
         // only ever enqueues pointerless conversations, and a pre-#1081 restore
         // typically carries a non-zero persisted `unreadCount`. For that shape,
-        // `pointerlessDefers` stands the recount down before `historyFloor` is
-        // ever consulted, and the badge stays stale until the
-        // pointer itself resolves. With a persisted zero (or no floor at all),
-        // `if (!floor) return` defers it too, as it does everywhere.
+        // `pointerlessDefers` refuses any recount that would lower it, so the
+        // badge only rises from `historyFloor` until the pointer itself
+        // resolves. With no floor at all, `if (!floor) return` defers the
+        // recount, as it does everywhere.
         //
         // The read POSITION is still never inferred here: pointerless entities
         // count from the floor and the recount commits nothing but unreadCount,
