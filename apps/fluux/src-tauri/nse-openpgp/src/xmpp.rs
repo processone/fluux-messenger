@@ -6,7 +6,7 @@ use std::{
     sync::mpsc,
 };
 use tls_trust_policy::{classify, Evidence, Identity, Minimum};
-use xml::{stanza, Node};
+use xml::{same_bare_jid, stanza, Node};
 mod sasl;
 use sasl::Purpose;
 pub use sasl::{FastToken, FastUnavailable, Refused};
@@ -712,7 +712,7 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
 fn archive_from(node: &Node, r: &Request) -> bool {
     // The query is addressed to this account's personal archive. A different
     // archive cannot supply client_ids for this ledger (XEP-0313 / XEP-0359).
-    node.attr("from").is_empty() || node.attr("from") == r.wire_account()
+    node.attr("from").is_empty() || same_bare_jid(node.attr("from"), &r.account)
 }
 /// Namespaces that make a body an encryption fallback (including XEP-0380) or a
 /// mutation of another message, rather than the message's own content. A XEP-0428
@@ -759,14 +759,14 @@ fn archived_ox(node: &Node, r: &Request, query: &str) -> Result<Option<Archived>
     let message = forwarded
         .child("message", CLIENT)
         .context("archived message")?;
-    let sender = message.attr("from").split('/').next();
-    let recipient = message.attr("to").split('/').next();
-    if sender == Some(r.wire_account().as_str()) && recipient == Some(r.sender.as_str()) {
+    let sender = message.attr("from").split('/').next().unwrap_or("");
+    let recipient = message.attr("to").split('/').next().unwrap_or("");
+    if same_bare_jid(sender, &r.account) && recipient == r.sender {
         return Ok(None);
     }
     ensure!(
-        sender == Some(r.sender.as_str())
-            && recipient == Some(r.wire_account().as_str())
+        sender == r.sender
+            && same_bare_jid(recipient, &r.account)
             && matches!(message.attr("type"), "" | "chat" | "normal"),
         "message participants"
     );

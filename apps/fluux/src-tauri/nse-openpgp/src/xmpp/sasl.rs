@@ -96,7 +96,7 @@ fn verdict(x: &mut Xmpp, r: &Request) -> Result<Option<Option<FastToken>>> {
                 .context("authorization identifier")?;
             let (bare, resource) = jid.text.split_once('/').context("bound resource")?;
             ensure!(
-                bare == r.wire_account() && !resource.is_empty(),
+                same_bare_jid(bare, &r.account) && !resource.is_empty(),
                 "bound account"
             );
             let token = reply.child("token", FAST).map(|t| FastToken {
@@ -205,7 +205,10 @@ fn legacy(x: &mut Xmpp, r: &Request, features: &Node, opening: &str) -> Result<(
         .and_then(|b| b.child("jid", BIND))
         .context("bind JID")?;
     ensure!(
-        jid.text.split('/').next() == Some(r.wire_account().as_str()),
+        jid.text
+            .split('/')
+            .next()
+            .is_some_and(|bare| same_bare_jid(bare, &r.account)),
         "bound account"
     );
     Ok(())

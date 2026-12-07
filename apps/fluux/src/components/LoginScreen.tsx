@@ -1,5 +1,5 @@
 import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
-import { holdForMinimumSaves } from '@/utils/connectionMinimum'
+import { acceptSavedMinimum, holdForMinimumSaves } from '@/utils/connectionMinimum'
 import { useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
@@ -356,6 +356,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const loginJid = jid.trim()
+    acceptSavedMinimum(loginJid)
     const minimumSaved = holdForMinimumSaves(loginJid)
 
     const serverOptions = getConnectionServerOptions(loginJid, server)

@@ -2047,6 +2047,8 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "chrono",
+ "icu_normalizer",
+ "idna",
  "quick-xml 0.42.0",
  "ring",
  "rustls",

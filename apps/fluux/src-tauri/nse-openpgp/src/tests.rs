@@ -117,6 +117,39 @@ fn encrypt(
 fn envelope(recipient: &str, body: &str) -> String {
     format!("<signcrypt xmlns='urn:xmpp:openpgp:0'><to jid='{recipient}'/><time stamp='2026-10-09T09:00:00Z'/><rpad>synthetic padding</rpad><payload xmlns='jabber:client'><body>{body}</body></payload></signcrypt>")
 }
+// The approved plan keeps compliant previews: a signed recipient may spell the account as its
+// sender's client does, but must name that account.
+#[test]
+fn signed_recipient_accepts_equivalent_spellings_of_the_account_only() {
+    let (bob, alice) = keys();
+    let mut r = request(&bob, &alice);
+    let mut preview = |account: &str, recipient: &str| {
+        r.account = account.into();
+        let xml = envelope(recipient, "synthetic");
+        decrypt_ox(&encrypt(&bob, &alice, &xml, true, false, false), &r)
+    };
+    for (account, recipient) in [
+        ("Bob@NSE.invalid", "Bob@NSE.invalid"),
+        ("Bob@NSE.invalid", "bob@nse.invalid"),
+        ("bob@b\u{fc}cher.invalid", "bob@xn--bcher-kva.invalid."),
+        ("re\u{301}my@nse.invalid", "R\u{e9}my@nse.invalid"),
+    ] {
+        assert_eq!(
+            preview(account, recipient).unwrap(),
+            EventKind::NewMessage {
+                body: "synthetic".into()
+            },
+            "{recipient}"
+        );
+    }
+    for (account, recipient) in [
+        ("Bob@NSE.invalid", "bobby@nse.invalid"),
+        ("bob@b\u{fc}cher.invalid", "bob@bucher.invalid"),
+        ("bob@nse.invalid", "bob@nse.invalid/device"),
+    ] {
+        assert!(preview(account, recipient).is_err(), "{recipient}");
+    }
+}
 #[test]
 fn authenticated_bodyless_reaction_is_classified() {
     let (bob, alice) = keys();

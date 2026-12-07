@@ -87,8 +87,9 @@ pub struct Request {
     pub root_b64: String,
 }
 impl Request {
-    /// The identity the server knows, which it normalizes to lower case. `account` keeps the
-    /// app's spelling, which owns the local key, token and snapshot.
+    /// The spelling sent to the server, which normalizes case. `account` keeps the app's
+    /// spelling, which owns the local key, token and snapshot; incoming addresses are compared
+    /// with [`xml::same_bare_jid`].
     pub(crate) fn wire_account(&self) -> String {
         self.account.to_lowercase()
     }
@@ -248,7 +249,7 @@ impl Prepared {
     }
 }
 pub fn decrypt_ox(ciphertext: &[u8], r: &Request) -> Result<EventKind> {
-    Prepared::new(r)?.decrypt(ciphertext, &r.wire_account())
+    Prepared::new(r)?.decrypt(ciphertext, &r.account)
 }
 #[cfg(test)]
 fn ox_body(xml: &[u8], account: &str) -> Result<String> {
@@ -278,7 +279,7 @@ pub fn run(r: &Request, cancelled: Arc<AtomicBool>) -> Outcome {
             } else {
                 match entry.cipher.as_ref() {
                     Some(cipher) => prepared
-                        .decrypt(cipher, &r.wire_account())
+                        .decrypt(cipher, &r.account)
                         .unwrap_or(EventKind::Unknown),
                     None => entry
                         .plaintext

@@ -236,15 +236,22 @@ choose No minimum from the sign-in screen and from Account during a remembered s
 and observe a successful sign-in; cancel a waiting reconnect, sign in as a replacement,
 then deliver the late reply and observe that it changes nothing. Make a floor raise fail
 while a sign-in is being prepared, and observe that no credential is sent until the
-person connects again. Log out while a raise is being saved and observe the local token
+person connects again. Hold an attempt already started (a reconnect waiting for SASL or
+a stream resume request, and a logout invalidation that has chosen its token), let a
+floor raise be refused, then release it: observe on the server no foreground sign-in,
+resume or invalidation, and the local token still deleted on logout. A new Connect or a
+successful save must then sign in. Log out while a raise is being saved and observe the local token
 deleted and no invalidation session. On the iPhone, preview a message with an already
-unlocked key for an account signed in under another spelling of its address. Under No
+unlocked key for an account signed in under another spelling of its address, and an
+encrypted message whose signed recipient spells that address differently (original case,
+lower case); an envelope naming another account must stay generic. Under No
 minimum, a trusted intentional routing override stays valid, while a numbered floor
 requires the account's own service identity. Raise the floor while a reconnect is
 already waiting to send SASL or a stream resume request, and while a logout invalidation
 has chosen its token but not yet sent it, and observe neither on the server. Save No
-minimum from Account while a remembered sign-in is still preparing, before it waits for
-the native reply, and observe the sign-in screen and then a successful sign-in. While a
+minimum from Account during a remembered sign-in held in each of two places: while it
+reads its saved state, before the connection starts, and while it waits for the native
+reply. Observe the sign-in screen and then a successful sign-in both times. While a
 numbered sign-in waits for a real native reply, save another account's floor and observe
 that the wait continues and then succeeds. Simulator, Swift-harness and extension unit results (the
 mac-mini iOS-target checks of the exact head) are recorded apart from real-device

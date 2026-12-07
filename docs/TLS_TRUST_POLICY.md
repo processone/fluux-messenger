@@ -129,8 +129,11 @@ and a report that races a floor change is refused until the change is saved or r
 That policy key is separate from storage identity: notification keys, the extension's
 token and the snapshot stay under the account's own spelling, so another spelling of an
 address keeps its previews. Helper commands receive both. On the wire the helper signs
-in, binds and reads the archive with the lower-case address the server knows. A floor
-this device cannot offer is reported before any DNS lookup.
+in, binds and reads the archive with the lower-case address the server knows. What comes
+back (the bound address, the archive's sender and participants, and the recipient named
+inside the signed envelope) is compared as an XMPP address: case and Unicode composition
+do not distinguish it, a domain matches in Unicode or ASCII form, and any other account
+is still refused. A floor this device cannot offer is reported before any DNS lookup.
 
 While a floor is being saved the app gives no floor to authenticate with, so every
 sign-in, restore and reconnect that reads it then is refused. Reading it during setup is
@@ -138,10 +141,19 @@ not enough: the SDK reads it again as each SASL element or stream resume request
 written to the socket, so an attempt already waiting on its proxy, stream features or a
 token calculation sends nothing, including a first sign-in and a transport fallback. A
 policy refusal says nothing about the password, so it never triggers the retry with the
-remembered one. A sign-in from the form
-also waits for the save immediately before connecting, and is abandoned if a save failed
-since it was submitted; connecting again is then an explicit choice under the saved
-floor. Save and reconnect applies to whoever is signed in when the save finishes, and
+remembered one.
+
+A change that fails to save leaves the old floor in place, which the person asked to
+leave. The app therefore keeps refusing that account's floor after the failure, so an
+attempt already started cannot resume, a logout sends no invalidation (the local token
+is still deleted) and an automatic restore or reconnect sends no credential. Saving a
+level, or pressing Connect on the sign-in screen, lifts the refusal; it lasts at most as
+long as the app runs. A live session is left connected. A sign-in from the form also
+waits for a pending save immediately before connecting, and is abandoned if that save
+fails after it was submitted. The preview helpers are retired by a refused change like
+any other and are then published again under the saved floor.
+
+Save and reconnect applies to whoever is signed in when the save finishes, and
 reconnects only the account that asked.
 
 Logout deletes the local FAST token first. Its server invalidation is a separate
@@ -154,7 +166,9 @@ answer that lists no level. The wait ends without an answer when that account's 
 is being changed, and the attempt then fails as outdated; another account's save leaves
 it waiting. Disconnect and Cancel reconnection retire it, so a late answer writes
 nothing. A floor saved from Account while a first or remembered sign-in is still
-preparing returns to the sign-in screen. The sign-in controls and Account settings
+preparing returns to the sign-in screen, whether it is still reading its saved state or
+already connecting; the retired request ends as cancelled and cannot take over a sign-in
+started after it. The sign-in controls and Account settings
 stay changeable meanwhile, so No minimum can be chosen and signed in with even if the
 answer never comes.
 

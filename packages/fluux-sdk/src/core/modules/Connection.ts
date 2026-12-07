@@ -724,6 +724,16 @@ export class Connection extends BaseModule {
    * read before any work the caller did ahead of this call.
    */
   async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq): Promise<void> {
+    // One rule for the whole request: after each await, and before each step
+    // that would touch the socket, the proxy or the shared connection state,
+    // a disconnect that happened in the meantime wins.
+    const cancelled = () => this.disconnectOperationSeq !== requestEpoch
+    const throwIfCancelled = () => {
+      if (cancelled()) throw new ConnectionCancelledError()
+    }
+    // First, so a retired request never resolves as if its replacement were its own.
+    throwIfCancelled()
+
     // Guard: if already connecting, connected, or reconnecting, ignore the call.
     // This prevents double-connect races (e.g., rapid button clicks, concurrent
     // auto-connect paths) that would create two XMPP sockets binding the same
@@ -733,15 +743,6 @@ export class Connection extends BaseModule {
       logInfo(`connect() ignored: already in state ${JSON.stringify(currentState)}`)
       return
     }
-
-    // One rule for the whole request: after each await, and before each step
-    // that would touch the socket, the proxy or the shared connection state,
-    // a disconnect that happened in the meantime wins.
-    const cancelled = () => this.disconnectOperationSeq !== requestEpoch
-    const throwIfCancelled = () => {
-      if (cancelled()) throw new ConnectionCancelledError()
-    }
-    throwIfCancelled()
 
     // Signal the machine that a user-initiated connection is starting.
     // CONNECT transitions to `connecting` from idle, disconnected, and terminal states.
@@ -1255,9 +1256,12 @@ export class Connection extends BaseModule {
   }
 
   reconnectForPolicyChange(): void {
+    // A sign-in still loading saved state ahead of the machine shows as connecting in the store only.
+    const firstSignIn = this.getMachineState() === 'connecting'
+      || (this.stores.connection.getStatus() === 'connecting' && !this.isInConnectedState() && !this.isInReconnectingState())
     // Retire setup work as well as the live socket when the saved policy changes.
     this.retireAttempts()
-    if (this.getMachineState() === 'connecting') {
+    if (firstSignIn) {
       // The retired sign-in reports nothing more, and the machine does not retry a first
       // connection: return to sign-in, where the next attempt reads the new floor.
       this.cleanupClient()

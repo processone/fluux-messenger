@@ -61,6 +61,10 @@ export function setMinimumRetirement(hook: Retirement | undefined): void { retir
 
 const pendingSaves = new Map<string, Promise<void>>()
 const failedSaves = new Map<string, number>()
+// A refused change leaves saved a floor the person asked to leave, so nothing authenticates under
+// it, not even an attempt already started, until a person saves a level or presses Connect.
+const refusedChanges = new Set<string>()
+const notSaved = 'Minimum connection level was not saved; choose it again before connecting'
 const saveStarted = 'fluux:tls-minimum-saving'
 
 /** Runs `onStart` when a floor change for `jid` begins, before its outcome is known. */
@@ -84,24 +88,31 @@ export function holdForMinimumSaves(jid: string): () => Promise<void> {
   return async () => {
     while (pendingSaves.has(account)) await pendingSaves.get(account)
     if ((failedSaves.get(account) ?? 0) !== failuresBefore) {
-      throw new Error('Minimum connection level was not saved; choose it again before connecting')
+      throw new Error(notSaved)
     }
   }
 }
 
-/** The floor an authentication may use now: while one is being saved there is none. */
+/** A person pressed Connect: sign in under the saved floor, even after a refused change. */
+export function acceptSavedMinimum(jid: string): void {
+  try { refusedChanges.delete(canonicalAccount(jid)) } catch { /* the sign-in reports the address */ }
+}
+
+/** The floor an authentication may use now: during and after an unsaved change there is none. */
 export function connectionMinimumForSignIn(jid: string): number {
-  if (pendingSaves.has(canonicalAccount(jid))) {
+  const account = canonicalAccount(jid)
+  if (pendingSaves.has(account)) {
     throw new Error('Minimum connection level is being saved; connect again once it is')
   }
+  if (refusedChanges.has(account)) throw new Error(notSaved)
   return readConnectionMinimum(jid)
 }
 
 /**
  * Applies a floor chosen in the interface. Whatever the platform holds under the old floor is
  * retired first, and a retirement that cannot be confirmed refuses the change, so the new floor
- * never takes effect while an older authority can still act. Meanwhile `connectionMinimumForSignIn`
- * refuses every authentication and `holdForMinimumSaves` holds the sign-in form.
+ * never takes effect while an older authority can still act. Meanwhile, and after a refusal,
+ * `connectionMinimumForSignIn` refuses every authentication; `holdForMinimumSaves` holds the form.
  */
 export function commitConnectionMinimum(jid: string, value: number): Promise<void> {
   let account: string
@@ -116,7 +127,9 @@ export function commitConnectionMinimum(jid: string, value: number): Promise<voi
     try {
       await retirement?.begin(account)
       saveConnectionMinimum(jid, value)
+      refusedChanges.delete(account)
     } catch (error) {
+      refusedChanges.add(account)
       failedSaves.set(account, (failedSaves.get(account) ?? 0) + 1)
       throw error
     } finally {

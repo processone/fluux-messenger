@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ConnectionCancelledError } from '../errors'
 import { XMPPClient, bindStoresForTesting } from '../XMPPClient'
 import { createMockXmppClient, createMockStores } from '../test-utils'
 import type { ProxyAdapter } from '../types'
@@ -193,6 +194,30 @@ describe('approved minimum connection routing contract', () => {
     await rejected
     expect(boundary.factory).not.toHaveBeenCalled()
     expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
+  // The same recovery before the connection machine starts: the retired request ends as cancelled,
+  // never as the success of the sign-in that replaced it.
+  it('cancels a sign-in retired during its snapshot read while its replacement carries on', async () => {
+    let loaded: (() => void) | undefined
+    const storageAdapter = {
+      getRoster: () => loaded ? Promise.resolve(null) : new Promise<null>(resolve => { loaded = () => resolve(null) }),
+      getSessionState: async () => null,
+      setSessionState: vi.fn(async () => {}),
+      clearSessionState: vi.fn(async () => {}),
+    }
+    client = new XMPPClient({ debug: false, proxyAdapter: adapter, getMinimumConnectionLevel: () => floor, storageAdapter: storageAdapter as never })
+    stores = createMockStores()
+    bindStoresForTesting(client, stores)
+    const rejected = expect(client.connect(options)).rejects.toThrow(ConnectionCancelledError)
+    await vi.advanceTimersByTimeAsync(0)
+    client.connection.reconnectForPolicyChange()
+    void client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(boundary.factory).toHaveBeenCalledTimes(1)
+    loaded!()
+    await rejected
+    expect(boundary.factory).toHaveBeenCalledTimes(1)
   })
 
   it('keeps startup policy refusal recoverable when automatic retry was requested', async () => {

@@ -108,6 +108,41 @@ describe('LoginScreen minimum refusal', () => {
     } finally { claim(false); setMinimumRetirement(undefined) }
   })
 
+  // The approved plan requires an explicit choice before lower protection is used: after a refused
+  // raise no attempt, started before or after, gets a floor until a person saves one or connects.
+  it('keeps every sign-in refused after a failed raise until a person connects or saves', async () => {
+    saveConnectionMinimum('alex@xmpp.fixture.test', 1)
+    vi.stubGlobal('fetch', async () => { throw new TypeError('offline') })
+    const startProxy = vi.fn(async () => { throw new Error('synthetic-proxy') })
+    const gated = new XMPPClient({
+      getMinimumConnectionLevel: connectionMinimumForSignIn,
+      proxyAdapter: { startProxy, stopProxy: async () => {}, supportsMinimumConnectionLevel: true },
+    })
+    const refuse = async () => {
+      setMinimumRetirement({ begin: () => Promise.reject(new Error('synthetic-retirement-failure')), end: () => {} })
+      try { await expect(commitConnectionMinimum('alex@xmpp.fixture.test', 2)).rejects.toThrow('synthetic-retirement-failure') }
+      finally { setMinimumRetirement(undefined) }
+    }
+    try {
+      await refuse()
+      const i18n = createInstance()
+      await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+      render(<I18nextProvider i18n={i18n}><XMPPProvider client={gated}><LoginScreen /></XMPPProvider></I18nextProvider>)
+      // The saved-credential sign-in is automatic, so it is refused.
+      await screen.findByText(en.connectionMinimum.failureTitle)
+      expect(startProxy).not.toHaveBeenCalled()
+      expect(() => connectionMinimumForSignIn('Alex@XMPP.fixture.test')).toThrow('was not saved')
+      expect(connectionMinimumForSignIn('sam@xmpp.fixture.test')).toBe(0)
+      await waitFor(() => expect(screen.getByRole('button', { name: en.login.connect })).toBeEnabled())
+      fireEvent.click(screen.getByRole('button', { name: en.login.connect }))
+      await waitFor(() => expect(startProxy).toHaveBeenCalled())
+      expect(connectionMinimumForSignIn('alex@xmpp.fixture.test')).toBe(1)
+      await refuse()
+      await commitConnectionMinimum('alex@xmpp.fixture.test', 2)
+      expect(connectionMinimumForSignIn('alex@xmpp.fixture.test')).toBe(2)
+    } finally { cleanup(); await gated.disconnect(); vi.unstubAllGlobals() }
+  })
+
   // Every authentication path reads the floor through this: none may use the old one mid-save.
   it('gives no floor to authenticate with while one is being saved', async () => {
     let release!: () => void

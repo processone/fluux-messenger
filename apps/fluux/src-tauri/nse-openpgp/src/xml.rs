@@ -116,6 +116,21 @@ pub(crate) fn bare_jid(jid: &str) -> bool {
         && !jid.contains('/')
         && !jid.chars().any(|c| c.is_control() || c.is_whitespace())
 }
+/// Whether two bare addresses name one account (RFC 7622): neither case nor Unicode composition
+/// distinguishes them, and a domain is the same as U-labels or A-labels. For comparing what a peer
+/// wrote; the wire, the local keys and the policy key each keep their own spelling.
+pub(crate) fn same_bare_jid(a: &str, b: &str) -> bool {
+    fn identity(jid: &str) -> Option<(String, String)> {
+        let (local, domain) = jid.split_once('@').filter(|_| bare_jid(jid))?;
+        let (domain, valid) = idna::domain_to_unicode(domain.strip_suffix('.').unwrap_or(domain));
+        valid.ok()?;
+        let local = icu_normalizer::ComposingNormalizerBorrowed::new_nfc()
+            .normalize(&local.to_lowercase())
+            .into_owned();
+        Some((local, domain))
+    }
+    a == b || identity(a).is_some_and(|a| identity(b) == Some(a))
+}
 pub(crate) fn ox_event(bytes: &[u8], account: &str) -> Result<EventKind> {
     let root = parse(bytes)?;
     const OX: &str = "urn:xmpp:openpgp:0";
@@ -124,7 +139,7 @@ pub(crate) fn ox_event(bytes: &[u8], account: &str) -> Result<EventKind> {
     ensure!(
         root.children
             .iter()
-            .any(|c| c.name == "to" && c.ns == OX && c.attr("jid") == account),
+            .any(|c| c.name == "to" && c.ns == OX && same_bare_jid(c.attr("jid"), account)),
         "OX recipient"
     );
     ensure!(
