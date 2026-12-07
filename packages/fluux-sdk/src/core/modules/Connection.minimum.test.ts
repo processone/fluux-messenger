@@ -148,6 +148,53 @@ describe('approved minimum connection routing contract', () => {
     expect(boundary.discovery).not.toHaveBeenCalled()
   })
 
+  // The approved plan keeps recovery usable: a floor saved while a first sign-in is still preparing
+  // returns it to sign-in, releases its capability wait, and the next attempt proceeds.
+  it('returns a first sign-in to disconnected when its floor is changed, and lets the next one run', async () => {
+    let released: AbortSignal | undefined
+    adapter.minimumLevelsKnown = (_jid, retired) => new Promise<void>(resolve => {
+      released = retired
+      retired.addEventListener('abort', () => resolve())
+    })
+    setup()
+    const pending = client.connect(options)
+    const rejected = expect(pending).rejects.toThrow()
+    await vi.advanceTimersByTimeAsync(0)
+    floor = 0
+    client.connection.reconnectForPolicyChange()
+    await rejected
+    expect(released?.aborted).toBe(true)
+    expect(stores.connection.setStatus).toHaveBeenLastCalledWith('disconnected')
+    expect(boundary.factory).not.toHaveBeenCalled()
+    void client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(boundary.factory).toHaveBeenCalledTimes(1)
+  })
+
+  // The same recovery while sign-in is still reading stored session state, before any capability
+  // wait exists: the retired attempt must not carry on once the read returns.
+  it('does not carry on a first sign-in retired while its session state was loading', async () => {
+    let loaded!: () => void
+    const storageAdapter = {
+      getSessionState: () => new Promise<null>(resolve => { loaded = () => resolve(null) }),
+      setSessionState: vi.fn(async () => {}),
+      clearSessionState: vi.fn(async () => {}),
+    }
+    client = new XMPPClient({ debug: false, proxyAdapter: adapter, getMinimumConnectionLevel: () => floor, storageAdapter: storageAdapter as never })
+    stores = createMockStores()
+    bindStoresForTesting(client, stores)
+    const pending = client.connect(options)
+    const rejected = expect(pending).rejects.toThrow()
+    await vi.advanceTimersByTimeAsync(0)
+    floor = 0
+    client.connection.reconnectForPolicyChange()
+    expect(stores.connection.setStatus).toHaveBeenLastCalledWith('disconnected')
+    loaded()
+    await rejected
+    expect(boundary.factory).not.toHaveBeenCalled()
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
   it('keeps startup policy refusal recoverable when automatic retry was requested', async () => {
     floor = 4
     setup()

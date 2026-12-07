@@ -199,7 +199,7 @@ impl std::fmt::Display for PolicyUnsupported {
     }
 }
 impl std::error::Error for PolicyUnsupported {}
-/// True when the platform verifier rejected the server's certificate, which no minimum level or
+/// True when the helper's certificate verifier rejected the server's certificate, which no minimum level or
 /// network retry changes.
 pub fn is_untrusted(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
@@ -504,7 +504,7 @@ fn on_endpoint<T>(
     };
     let opening = format!(
         "<stream:stream xmlns='jabber:client' xmlns:stream='{STREAM}' to='{}' version='1.0'>",
-        esc(&r.domain)
+        esc(&r.domain.to_lowercase())
     );
     if !endpoint.direct_tls {
         x.send(&opening)?;
@@ -553,7 +553,7 @@ fn on_endpoint<T>(
     // ejabberd offers SASL2 only on a stream that names its sender; that is sent under TLS only (RFC 6120 §4.7.1).
     let secured = opening.replacen(
         " version=",
-        &format!(" from='{}' version=", esc(&r.account)),
+        &format!(" from='{}' version=", esc(&r.wire_account())),
         1,
     );
     x.send(&secured)?;
@@ -648,7 +648,7 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
     for page in 0..5 {
         let id = format!("nse-mam-{page}");
         let query = format!("nse-preview-{page}");
-        x.send(&format!("<iq type='set' id='{id}' to='{}'><query xmlns='urn:xmpp:mam:2' queryid='{query}'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>urn:xmpp:mam:2</value></field><field var='with'><value>{}</value></field><field var='start'><value>{}</value></field><field var='end'><value>{}</value></field></x><set xmlns='http://jabber.org/protocol/rsm'><max>20</max><before>{}</before></set></query></iq>", esc(&r.account), esc(&r.sender), esc(&r.window_start), esc(&r.window_end), esc(&before)))?;
+        x.send(&format!("<iq type='set' id='{id}' to='{}'><query xmlns='urn:xmpp:mam:2' queryid='{query}'><x xmlns='jabber:x:data' type='submit'><field var='FORM_TYPE' type='hidden'><value>urn:xmpp:mam:2</value></field><field var='with'><value>{}</value></field><field var='start'><value>{}</value></field><field var='end'><value>{}</value></field></x><set xmlns='http://jabber.org/protocol/rsm'><max>20</max><before>{}</before></set></query></iq>", esc(&r.wire_account()), esc(&r.sender), esc(&r.window_start), esc(&r.window_end), esc(&before)))?;
         let mut entries = Vec::new();
         let mut scanned = 0;
         let mut finished = None;
@@ -712,7 +712,7 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
 fn archive_from(node: &Node, r: &Request) -> bool {
     // The query is addressed to this account's personal archive. A different
     // archive cannot supply client_ids for this ledger (XEP-0313 / XEP-0359).
-    node.attr("from").is_empty() || node.attr("from") == r.account
+    node.attr("from").is_empty() || node.attr("from") == r.wire_account()
 }
 /// Namespaces that make a body an encryption fallback (including XEP-0380) or a
 /// mutation of another message, rather than the message's own content. A XEP-0428
@@ -761,12 +761,12 @@ fn archived_ox(node: &Node, r: &Request, query: &str) -> Result<Option<Archived>
         .context("archived message")?;
     let sender = message.attr("from").split('/').next();
     let recipient = message.attr("to").split('/').next();
-    if sender == Some(r.account.as_str()) && recipient == Some(r.sender.as_str()) {
+    if sender == Some(r.wire_account().as_str()) && recipient == Some(r.sender.as_str()) {
         return Ok(None);
     }
     ensure!(
         sender == Some(r.sender.as_str())
-            && recipient == Some(r.account.as_str())
+            && recipient == Some(r.wire_account().as_str())
             && matches!(message.attr("type"), "" | "chat" | "normal"),
         "message participants"
     );
@@ -822,8 +822,13 @@ fn archived_ox(node: &Node, r: &Request, query: &str) -> Result<Option<Archived>
             cipher.is_none() && !marked && !body.trim().is_empty() && body.len() <= LIMIT
         });
     Ok(Some(Archived {
-        uid: crate::identity::personal_archive_id(Some(result.attr("id")), None, None, &r.account)
-            .into(),
+        uid: crate::identity::personal_archive_id(
+            Some(result.attr("id")),
+            None,
+            None,
+            &r.wire_account(),
+        )
+        .into(),
         id,
         origin_id,
         replace,
@@ -1304,6 +1309,40 @@ mod tests {
         assert!(error.is::<Refused>(), "{error:#}");
         assert!(heard(server).contains("mechanism='PLAIN'"));
     }
+    // The server knows accounts in lower case; the app's own spelling still owns the local key
+    // and token, and must not decide whether the preview can sign in.
+    #[test]
+    fn a_mixed_case_account_signs_in_as_the_server_knows_it() {
+        const SUCCESS: &str = "<success xmlns='urn:xmpp:sasl:2'><authorization-identifier>bob@nse.invalid/preview</authorization-identifier><token xmlns='urn:xmpp:fast:0' token='issued' expiry='2099-01-01T00:00:00Z'/></success>";
+        let (address, server) = serve_scripted(
+            &rustls::version::TLS13,
+            script(SASL2_FEATURES, None, vec![SUCCESS]),
+            1,
+        );
+        let mut request = signed_in(
+            address,
+            "",
+            "synthetic-password",
+            Arc::new(|write| {
+                write();
+                true
+            }),
+        );
+        request.account = "Bob@NSE.invalid".into();
+        let token = provision(
+            &request,
+            Instant::now() + DEADLINE,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .unwrap();
+        assert_eq!(token.token, "issued");
+        let seen = heard(server);
+        assert!(seen.contains("from='bob@nse.invalid'"), "{seen}");
+        // base64 of "\0bob\0synthetic-password"
+        assert!(seen.contains("AGJvYgBzeW50aGV0aWMtcGFzc3dvcmQ="), "{seen}");
+        assert_eq!(request.account, "Bob@NSE.invalid");
+    }
+
     // A FAST refusal is followed by the password; that second credential write is a
     // separate admission, so a change during the verdict wait must stop it.
     #[test]
@@ -1807,6 +1846,15 @@ mod tests {
             }
         }
         assert_eq!(selected, Some(b"newer".to_vec()));
+        // The local spelling does not decide which archive entries belong to the account.
+        let mut spelled = r;
+        spelled.account = "Bob@NSE.invalid".into();
+        assert!(
+            archived_ox(&stanza(valid.as_bytes()).unwrap(), &spelled, "nse-preview")
+                .unwrap()
+                .is_some()
+        );
+        let r = spelled;
         for invalid in [
             valid.replacen("bob@nse.invalid", "mallory@nse.invalid", 1),
             valid.replace("nse-preview", "another-query"),

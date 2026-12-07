@@ -240,7 +240,13 @@ person connects again. Log out while a raise is being saved and observe the loca
 deleted and no invalidation session. On the iPhone, preview a message with an already
 unlocked key for an account signed in under another spelling of its address. Under No
 minimum, a trusted intentional routing override stays valid, while a numbered floor
-requires the account's own service identity. Simulator, Swift-harness and extension unit results (the
+requires the account's own service identity. Raise the floor while a reconnect is
+already waiting to send SASL or a stream resume request, and while a logout invalidation
+has chosen its token but not yet sent it, and observe neither on the server. Save No
+minimum from Account while a remembered sign-in is still preparing, before it waits for
+the native reply, and observe the sign-in screen and then a successful sign-in. While a
+numbered sign-in waits for a real native reply, save another account's floor and observe
+that the wait continues and then succeeds. Simulator, Swift-harness and extension unit results (the
 mac-mini iOS-target checks of the exact head) are recorded apart from real-device
 results and prove none of the device scenarios above.
 

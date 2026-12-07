@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { subscribeConnectionMinimum, subscribeMinimumSaveStart } from './connectionMinimum'
+import { connectionMinimumForDisplay, subscribeConnectionMinimum, subscribeMinimumSaveStart } from './connectionMinimum'
 
 const changed = 'fluux:tls-levels-changed'
 // null until the native build answers. Pending is not "supported": nothing is listed
@@ -51,23 +51,29 @@ export function waitForNativeLevels(answer: Promise<void>, waitMs = NATIVE_LEVEL
 }
 
 /**
- * Settles when the native build has answered, however late, or when a floor is being changed.
- * No answer is not "unsupported", so a slow reply neither refuses the saved floor nor spends a
- * one-shot sign-in; a floor change ends the wait, and the attempt then finds itself outdated.
- * A disconnect or cancellation retires the waiting attempt in the SDK.
+ * Settles when the native build has answered, however late, or early when `jid`'s floor is being
+ * changed or the waiting attempt is `retired`. No answer is not "unsupported", so a slow reply
+ * neither refuses the saved floor nor spends a one-shot sign-in, and another account's save
+ * leaves this wait in place. An early settle is not an answer: the attempt then finds itself
+ * outdated.
  */
-export function whenNativeLevelsKnown(): Promise<void> {
-  if (reported !== null) return Promise.resolve()
+export function whenNativeLevelsKnown(jid: string, retired?: AbortSignal): Promise<void> {
+  if (reported !== null || retired?.aborted) return Promise.resolve()
   return new Promise(resolve => {
     const done = () => {
       window.removeEventListener(changed, done)
+      retired?.removeEventListener('abort', done)
       stopSaving()
       stopSaved()
       resolve()
     }
     window.addEventListener(changed, done)
-    const stopSaving = subscribeMinimumSaveStart(done)
-    const stopSaved = subscribeConnectionMinimum(done)
+    retired?.addEventListener('abort', done)
+    const stopSaving = subscribeMinimumSaveStart(jid, done)
+    const before = connectionMinimumForDisplay(jid)
+    const stopSaved = subscribeConnectionMinimum(() => {
+      if (connectionMinimumForDisplay(jid) !== before) done()
+    })
   })
 }
 

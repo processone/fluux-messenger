@@ -15,7 +15,7 @@ let proxyCommandOpId = 0
 
 export const tauriProxyAdapter: ProxyAdapter = {
   get supportsMinimumConnectionLevel() { return availableMinimumLevels().length > 0 },
-  minimumLevelsKnown: () => whenNativeLevelsKnown(),
+  minimumLevelsKnown: (jid, retired) => whenNativeLevelsKnown(jid, retired),
   supportsMinimumLevel: level => availableMinimumLevels().includes(level),
   async startProxy(server: string, policy) {
     const { invoke } = await import('@tauri-apps/api/core')

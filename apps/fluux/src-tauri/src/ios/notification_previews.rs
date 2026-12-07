@@ -140,7 +140,7 @@ const POLICY_CHANGED: &str = "policy-changed";
 /// This device's crypto provider cannot offer the account's minimum level; the server was not asked.
 #[cfg(target_os = "ios")]
 const POLICY_UNSUPPORTED: &str = "minimum-unsupported";
-/// The server's certificate was rejected by the platform verifier.
+/// The server's certificate was rejected against the roots the helper bundles.
 #[cfg(target_os = "ios")]
 const CERTIFICATE_UNTRUSTED: &str = "certificate-untrusted";
 /// The server or its routing could not meet the account's minimum connection level.

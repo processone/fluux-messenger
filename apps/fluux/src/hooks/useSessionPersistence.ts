@@ -432,7 +432,10 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     }
     const savedJid = localStorage.getItem('xmpp-last-jid')
     const savedServer = localStorage.getItem('xmpp-last-server')
-    if (!platform().nativeKeychain || !hasSavedCredentials() || keychainRetryAttempted.current || !savedJid) {
+    // A policy refusal says nothing about the password, and retrying would sign in
+    // under the floor the person was replacing.
+    const refusedByPolicy = classifyConnectionError(connectionStore.getState().error ?? '') === 'connection-policy'
+    if (refusedByPolicy || !platform().nativeKeychain || !hasSavedCredentials() || keychainRetryAttempted.current || !savedJid) {
       endStartup()
       return
     }

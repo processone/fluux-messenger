@@ -62,8 +62,9 @@ fn send_credential(x: &mut Xmpp, r: &Request, text: &str) -> Result<()> {
     admitted(r, || x.send(text))
 }
 
-fn local_part(r: &Request) -> Result<&str> {
-    r.account.split('@').next().context("user")
+fn local_part(r: &Request) -> Result<String> {
+    let account = r.wire_account();
+    Ok(account.split('@').next().context("user")?.to_owned())
 }
 
 /// XEP-0484: `authcid NUL HMAC-SHA-256(token, "Initiator" || cb-data)`, with no channel binding.
@@ -94,7 +95,10 @@ fn verdict(x: &mut Xmpp, r: &Request) -> Result<Option<Option<FastToken>>> {
                 .child("authorization-identifier", SASL2)
                 .context("authorization identifier")?;
             let (bare, resource) = jid.text.split_once('/').context("bound resource")?;
-            ensure!(bare == r.account && !resource.is_empty(), "bound account");
+            ensure!(
+                bare == r.wire_account() && !resource.is_empty(),
+                "bound account"
+            );
             let token = reply.child("token", FAST).map(|t| FastToken {
                 token: t.attr("token").to_owned(),
                 expiry: t.attr("expiry").to_owned(),
@@ -133,7 +137,7 @@ fn sasl2(
             &authenticate_element(
                 r,
                 FAST_MECHANISM,
-                &token_response(user, &r.fast_token),
+                &token_response(&user, &r.fast_token),
                 &extra,
             ),
         )?;
@@ -201,7 +205,7 @@ fn legacy(x: &mut Xmpp, r: &Request, features: &Node, opening: &str) -> Result<(
         .and_then(|b| b.child("jid", BIND))
         .context("bind JID")?;
     ensure!(
-        jid.text.split('/').next() == Some(r.account.as_str()),
+        jid.text.split('/').next() == Some(r.wire_account().as_str()),
         "bound account"
     );
     Ok(())

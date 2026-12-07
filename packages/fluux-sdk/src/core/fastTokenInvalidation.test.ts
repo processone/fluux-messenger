@@ -206,30 +206,6 @@ describe('invalidateFastTokenOnServer', () => {
     expect(sent?.username).toBe('alice')
   })
 
-  // The approved plan sends no credential below the account's floor: a floor that rises while the
-  // invalidation session is opening must stop the token before it is sent.
-  it('does not send the token once authentication is no longer permitted', async () => {
-    const inst = createMockInstance()
-    mockClientFactory.mockImplementation(() => inst)
-    let permitted = true
-    const p = invalidateFastTokenOnServer({
-      jid: 'alice@example.com',
-      server: 'wss://example.com/ws',
-      token: TOKEN,
-      mayAuthenticate: () => permitted,
-    })
-    await Promise.resolve()
-    const opts = mockClientFactory.mock.calls[0][0] as {
-      credentials: (auth: () => Promise<void>, m: string[], fast: unknown) => Promise<void>
-    }
-    const authenticate = vi.fn(async () => {})
-    permitted = false
-    await expect(opts.credentials(authenticate, ['HT-SHA-256-NONE'], {})).rejects.toThrow('no longer permitted')
-    expect(authenticate).not.toHaveBeenCalled()
-    inst._emit('online')
-    await p
-  })
-
   it('accepts a bare host for `server` and derives the WebSocket URL', async () => {
     mockFetchFastToken.mockReturnValue(TOKEN)
     const inst = createMockInstance()

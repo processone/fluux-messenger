@@ -8,7 +8,7 @@ import { TextInput } from './ui/TextInput'
 import { useTranslation } from 'react-i18next'
 import { BrandMark } from './brand/BrandMark'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
-import { useConnectionStatus, useConnectionActions, useXMPPContext, deleteFastToken, classifyConnectionError, validateBareJid } from '@fluux/sdk'
+import { useConnectionStatus, useConnectionActions, useXMPPContext, deleteFastToken, classifyConnectionError, validateBareJid, connectionStore } from '@fluux/sdk'
 import { Loader2, KeyRound, Eye, EyeOff, Wrench } from 'lucide-react'
 import { saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
@@ -58,6 +58,12 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const { connect } = useConnectionActions()
   const { client } = useXMPPContext()
   const { dragRegionProps } = useWindowDrag()
+
+  // A refused hold happens before Connect, so nothing else would show why sign-in stopped.
+  const showMinimumNotSaved = (error: Error): never => {
+    connectionStore.getState().setError(error.message)
+    throw error
+  }
 
   // Workaround: On macOS, the WRY/WKWebView can lose native event delivery
   // after large DOM changes (ChatLayout → LoginScreen). When this happens,
@@ -321,7 +327,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // accepts the sign-in: a password changed later then replaces it.
         const stopSaving = onSignInAccepted(client, loginJid, () => saveSession(loginJid, password, actualServer))
         try {
-          await minimumSaved()
+          await minimumSaved().catch(showMinimumNotSaved)
           await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: true })
         } catch (error) {
           stopSaving()
@@ -417,7 +423,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // Re-enable fallback without letting the form start a parallel keychain attempt.
         hasAutoConnected.current = true
         clearStartupReconnectCancellation()
-        await minimumSaved()
+        await minimumSaved().catch(showMinimumNotSaved)
         await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: rememberMe })
       } catch (error) {
         stopSaving()

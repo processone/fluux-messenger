@@ -63,10 +63,13 @@ const pendingSaves = new Map<string, Promise<void>>()
 const failedSaves = new Map<string, number>()
 const saveStarted = 'fluux:tls-minimum-saving'
 
-/** Runs `onStart` when a floor change begins, before its outcome is known. */
-export function subscribeMinimumSaveStart(onStart: () => void): () => void {
-  window.addEventListener(saveStarted, onStart)
-  return () => window.removeEventListener(saveStarted, onStart)
+/** Runs `onStart` when a floor change for `jid` begins, before its outcome is known. */
+export function subscribeMinimumSaveStart(jid: string, onStart: () => void): () => void {
+  let account: string
+  try { account = canonicalAccount(jid) } catch { return () => {} }
+  const listener = (event: Event) => { if ((event as CustomEvent<string>).detail === account) onStart() }
+  window.addEventListener(saveStarted, listener)
+  return () => window.removeEventListener(saveStarted, listener)
 }
 
 /**
@@ -124,7 +127,7 @@ export function commitConnectionMinimum(jid: string, value: number): Promise<voi
   })()
   tracked = run.catch(() => {})
   pendingSaves.set(account, tracked)
-  window.dispatchEvent(new Event(saveStarted))
+  window.dispatchEvent(new CustomEvent(saveStarted, { detail: account }))
   return run
 }
 

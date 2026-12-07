@@ -103,7 +103,7 @@ describe('LoginScreen minimum refusal', () => {
     try {
       await expect(commitConnectionMinimum('alex@xmpp.fixture.test', 3)).rejects.toThrow('synthetic-retirement-failure')
       claim(true)
-      await new Promise(resolve => setTimeout(resolve, 100))
+      await screen.findByText(en.connectionMinimum.failureTitle)
       expect(connect).not.toHaveBeenCalled()
     } finally { claim(false); setMinimumRetirement(undefined) }
   })
@@ -138,7 +138,7 @@ describe('LoginScreen minimum refusal', () => {
     const startProxy = vi.fn(async () => { throw new Error('synthetic-proxy') })
     const waiting = new fresh.core.XMPPClient({
       getMinimumConnectionLevel: fresh.floor.connectionMinimumForSignIn,
-      proxyAdapter: { startProxy, stopProxy: async () => {}, minimumLevelsKnown: () => fresh.levels.whenNativeLevelsKnown(), supportsMinimumLevel: () => false },
+      proxyAdapter: { startProxy, stopProxy: async () => {}, minimumLevelsKnown: (jid, retired) => fresh.levels.whenNativeLevelsKnown(jid, retired), supportsMinimumLevel: () => false },
     })
     try {
       const i18n = createInstance()

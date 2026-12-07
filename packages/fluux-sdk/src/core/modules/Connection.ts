@@ -69,6 +69,7 @@ import { isConnectionTraceEnabled } from './connectionDiagnostics'
 import { humanizeStreamError } from './streamErrors'
 import { ConnectionError, humanizeTransportError, classifyConnectionError } from './transportErrors'
 import { FastTokenLogoutError, ConnectionCancelledError } from '../errors'
+import { gateAuthenticationWrites } from '../authenticationWriteGate'
 import { AuthenticationTracker } from './authentication'
 import { installXmppClientAdaptations } from './xmppClientAdaptations'
 import { createServerRequest, type ConnectionCredentials, type ConnectionSession, type ResolvedTransport } from './connectionSession'
@@ -315,6 +316,8 @@ export class Connection extends BaseModule {
   // Track previous machine state to detect state-entry side effects
   private previousMachineState: ConnectionStateValue = 'idle'
   private disconnectOperationSeq = 0
+  /** Aborted with each bump of the sequence, so a waiting attempt can release what it subscribed. */
+  private retiredAttempts = new AbortController()
 
   /**
    * Generation of user disconnects. A `connect()` request belongs to the
@@ -886,7 +889,7 @@ export class Connection extends BaseModule {
 
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(jid) ?? 0
-      await this.proxyManager.awaitMinimumSupport(minimum)
+      await this.proxyManager.awaitMinimumSupport(minimum, jid, this.retiredAttempts.signal)
       // A disconnect or newer sign-in during the wait owns the shared policy now.
       throwIfCancelled()
       // The floor may change while the native answer is pending; only the saved one may start a proxy.
@@ -1055,7 +1058,7 @@ export class Connection extends BaseModule {
    *   rejects when neither local deletion nor server invalidation succeeded.
    */
   async disconnect(options: { invalidateFastToken?: boolean } = {}): Promise<void> {
-    const disconnectOp = ++this.disconnectOperationSeq
+    const disconnectOp = this.retireAttempts()
     const disconnectStart = Date.now()
     const logDisconnect = (message: string) => {
       const elapsed = Date.now() - disconnectStart
@@ -1232,13 +1235,19 @@ export class Connection extends BaseModule {
     }
   }
 
+  private retireAttempts(): number {
+    this.retiredAttempts.abort()
+    this.retiredAttempts = new AbortController()
+    return ++this.disconnectOperationSeq
+  }
+
   /**
    * Cancel any pending reconnection attempts.
    */
   cancelReconnect(): void {
     // An attempt between awaits must not resume into a replacement sign-in or its proxy policy.
     if (this.isInReconnectingState()) {
-      this.disconnectOperationSeq += 1
+      this.retireAttempts()
       this.cleanupClient()
     }
     // Signal machine: cancel reconnect → transitions to disconnected
@@ -1247,7 +1256,15 @@ export class Connection extends BaseModule {
 
   reconnectForPolicyChange(): void {
     // Retire setup work as well as the live socket when the saved policy changes.
-    this.disconnectOperationSeq += 1
+    this.retireAttempts()
+    if (this.getMachineState() === 'connecting') {
+      // The retired sign-in reports nothing more, and the machine does not retry a first
+      // connection: return to sign-in, where the next attempt reads the new floor.
+      this.cleanupClient()
+      this.sendMachineEvent({ type: 'DISCONNECT' }, 'connection-policy-change')
+      this.deps.emitSDK('connection:status', { status: 'offline' })
+      return
+    }
     if (this.isInReconnectingState()) {
       this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: 'Minimum connection level changed', errorKind: 'connection-policy' }, 'connection-policy-change')
     }
@@ -2238,6 +2255,12 @@ export class Connection extends BaseModule {
       server = endpoint.toString()
     }
     const nextClient = this.createXmppClient(options, server)
+    // Throws while a new floor is being saved, so a retiring one authenticates nothing.
+    gateAuthenticationWrites(nextClient as unknown as Parameters<typeof gateAuthenticationWrites>[0], () => {
+      if ((this.deps.getMinimumConnectionLevel?.(options.jid) ?? 0) !== minimum) {
+        throw new Error('Minimum connection level changed during setup; retry with the saved requirement')
+      }
+    })
     if (minimum > 0) {
       const connect = nextClient.connect.bind(nextClient)
       // xmpp.js follows see-other-host internally, outside the SDK routing funnel.
@@ -3153,7 +3176,7 @@ export class Connection extends BaseModule {
 
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0
-      await this.proxyManager.awaitMinimumSupport(minimum)
+      await this.proxyManager.awaitMinimumSupport(minimum, session.credentials.jid, this.retiredAttempts.signal)
       if (cancelledByDisconnect('minimum support wait')) return
       if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(this.credentials.jid) ?? 0) !== minimum) {
         throw new Error('Minimum connection level changed while reconnect was waiting; connect again')

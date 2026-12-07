@@ -20,6 +20,7 @@ import { getBareJid, getDomain, getLocalPart } from './jid'
 import { logInfo, logWarn } from './logger'
 import { FAST_TOKEN_INVALIDATION_TIMEOUT_MS } from './modules/connectionTimeouts'
 import { buildUserAgentElement } from './userAgent'
+import { gateAuthenticationWrites } from './authenticationWriteGate'
 
 export interface InvalidateFastTokenOptions {
   /** Full or bare JID of the account whose token should be invalidated */
@@ -149,15 +150,18 @@ export async function invalidateFastTokenOnServer(
           // needs to parse — it won't actually be used because fast.auth
           // will succeed (or fail and surface as an error).
           const mechanism = mechanisms[0] ?? token.mechanism
-          if (options.mayAuthenticate && !options.mayAuthenticate()) {
-            throw new Error('Authentication no longer permitted')
-          }
           await authenticate(
             { username, token },
             mechanism,
             buildUserAgentElement(options.userAgentId),
           )
         },
+      })
+
+      gateAuthenticationWrites(xmppClient, () => {
+        if (options.mayAuthenticate && !options.mayAuthenticate()) {
+          throw new Error('Authentication no longer permitted')
+        }
       })
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

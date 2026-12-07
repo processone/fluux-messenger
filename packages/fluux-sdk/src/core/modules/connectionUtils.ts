@@ -50,6 +50,9 @@ export function forceDestroyClient(client: any): void {
   try {
     if (typeof client.removeAllListeners === 'function') {
       client.removeAllListeners()
+      // A sign-in still awaiting inside xmpp.js reports its failure here later; an 'error'
+      // event nobody listens to would become an unhandled rejection.
+      client.on?.('error', () => {})
     }
     // Work still pending on the client, such as the SDK's sign-in deadline or an
     // IQ timeout, ends in xmpp.js emitting 'error', which throws out of its
