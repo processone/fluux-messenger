@@ -305,6 +305,18 @@ test('OMEMO package paths add their own suites after both builds and keep the br
   }
 })
 
+test('a root lockfile change starts the OMEMO and OpenPGP package suites after both builds', () => {
+  const calls = []
+  // A darwin host admits the Mac-only checks of the native route; the recorder starts nothing.
+  executePlan(planFor(['package-lock.json']), { host: 'darwin', invoke(command, args) { calls.push([command, ...args]) }, write() {} })
+  const started = command => calls.findIndex(call => isDeepStrictEqual(call, command))
+  const suites = ['@fluux/omemo', '@fluux/omemo-plugin', '@fluux/openpgp-plugin'].map(name => ['npm', 'run', 'test:run', `--workspace=${name}`])
+  for (const suite of suites) assert.equal(calls.filter(call => isDeepStrictEqual(call, suite)).length, 1, suite.join(' '))
+  for (const build of [['npm', 'run', 'build:sdk'], ['npm', 'run', 'build', '--workspace=@fluux/omemo']]) {
+    assert.ok(started(build) >= 0 && started(build) < started(suites[1]), `${build.join(' ')} before the OMEMO plugin suite`)
+  }
+})
+
 // Intent: a fresh install, with no compiled workspace output, can run the broad gate and
 // every other selection that type-checks without missing @fluux/sdk or @fluux/omemo declarations.
 test('selections that type-check build the SDK and OMEMO library first; an ordinary app change builds neither', () => {

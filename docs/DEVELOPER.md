@@ -128,7 +128,7 @@ script `scripts/test-affected.sh` uses this same implementation, not another rul
 | Push/NotificationAvatars/NotificationPreviews, notification fixtures | `test:ios-notifications` and platform contracts; diagnostic integration fixtures also run `test:ios-diagnostic` |
 | iOS project/generation/configuration | Project/generated-file/extension contracts and conservative fallback; review additional native steps |
 | TLS, Cargo/build features, native permissions or Tauri configuration | Native crate and production-TLS suites, TLS/feature guards, platform and generation contracts, full JavaScript families |
-| Dependency/lockfile/patch, configuration, setup, deletion/rename, unknown | Full potentially affected families; unknown scope keeps tests + typecheck + build |
+| Dependency/lockfile/patch, configuration, setup, deletion/rename, unknown | Full potentially affected families; unknown scope keeps tests + typecheck + build. The root `package-lock.json` also runs the OMEMO library, OMEMO plugin and OpenPGP package suites, whose dependencies it pins |
 
 The native wording contract runs only its named generation test, not every
 notification runtime test for an ordinary translation edit. Native generation
