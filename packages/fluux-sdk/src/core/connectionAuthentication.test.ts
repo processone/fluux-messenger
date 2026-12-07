@@ -7,6 +7,8 @@ import { createInMemoryFastTokenStorage, saveFastToken, fetchFastToken } from '.
 import { classifyConnectionError } from './modules/transportErrors'
 import { FAST_HOLD_LIMIT, FAST_HOLD_SIZE } from './fastServerProof'
 import { SASL_AUTH_TIMEOUT_MS } from './modules/connectionTimeouts'
+import { ScramServerVerificationError } from './scramServerSignature'
+import { scramSha1Server } from './scramTestServer'
 
 const JID = 'fixture@example.invalid'
 const GOOD = "local-only-ô-Ł-'\"-secret"
@@ -609,5 +611,87 @@ describe('FAST server proof', () => {
       message: "The server did not prove it knows this device's sign-in token (wrong FAST responder proof). The token could not be removed from this device",
     })
     expect(r.remainingToken?.token).toBe(TOKEN.token)
+  })
+})
+
+// The SDK's own credentials callback and wiring, against a server that runs SCRAM-SHA-1
+// with the right password but chooses the server signature it sends back.
+async function negotiateScram({ sasl2, signature }: { sasl2: boolean; signature: 'right' | 'wrong' }) {
+  const password = 'local-only-scram-secret'
+  const storage = createInMemoryFastTokenStorage()
+  const sdk = new XMPPClient({ debug: false, fastTokenStorage: storage, userAgentId: 'local-fixture' })
+  const stores = createMockStores()
+  bindStoresForTesting(sdk, stores)
+  const entity = (sdk as any).connection.createXmppClient({
+    jid: JID, password, server: 'wss://example.invalid/xmpp', rememberSession: true,
+  })
+  entity.isSecure = () => true
+  const server = scramSha1Server(password, { iterations: 256 })
+  const ns = sasl2 ? 'urn:xmpp:sasl:2' : 'urn:ietf:params:xml:ns:xmpp-sasl'
+  const errors: unknown[] = []
+  const sent: string[] = []
+  let restarted = false
+  let online = false
+  entity.on('error', (error: unknown) => errors.push(error))
+  entity.on('online', () => { online = true })
+  entity.restart = async () => { restarted = true }
+  const reply = (element: any) => queueMicrotask(() => entity._onElement(element))
+  entity.send = async (stanza: any) => {
+    entity.emit('send', stanza)
+    sent.push(stanza.name)
+    if (stanza.name === 'auth' || stanza.name === 'authenticate') {
+      const clientFirst = atob(sasl2 ? stanza.getChildText('initial-response') : stanza.text())
+      reply(xml('challenge', { xmlns: ns }, btoa(server.first(clientFirst))))
+    } else if (stanza.name === 'response') {
+      const result = server.final(atob(stanza.text()))
+      expect(result.proofValid).toBe(true)
+      const serverFinal = btoa(`v=${signature === 'right' ? result.signature : Buffer.alloc(20).toString('base64')}`)
+      reply(sasl2
+        ? xml('success', { xmlns: ns }, xml('additional-data', {}, serverFinal),
+          xml('authorization-identifier', {}, `${JID}/inline`),
+          xml('bound', { xmlns: 'urn:xmpp:bind:0' }),
+          xml('token', { xmlns: 'urn:xmpp:fast:0', token: TOKEN.token, expiry: TOKEN.expiry }))
+        : xml('success', { xmlns: ns }, serverFinal))
+    }
+  }
+  entity._onElement(xml('features', { xmlns: 'http://etherx.jabber.org/streams' },
+    xml(sasl2 ? 'authentication' : 'mechanisms', { xmlns: ns },
+      xml('mechanism', {}, 'SCRAM-SHA-1'),
+      ...(sasl2 ? [xml('inline', {},
+        xml('bind', { xmlns: 'urn:xmpp:bind:0' }),
+        xml('fast', { xmlns: 'urn:xmpp:fast:0' }, xml('mechanism', {}, TOKEN.mechanism)))] : []))))
+  // The client derives its SCRAM keys with WebCrypto, one await per iteration.
+  await vi.waitFor(() => expect(online || restarted || errors.length > 0).toBe(true), { timeout: 10_000 })
+  for (let i = 0; i < 20; i++) await Promise.resolve()
+  const tracker = (sdk as any).connection.authentications.get(entity)
+  const result = {
+    errors, sent, online, restarted, authenticated: tracker.result(),
+    savedToken: fetchFastToken(JID, storage),
+    logs: stores.console.addEvent.mock.calls.map(call => call[0]),
+  }
+  sdk.cancelReconnect()
+  return result
+}
+
+describe.each([false, true])('SDK sign-in checks the SCRAM-SHA-1 server signature (SASL2: %s)', (sasl2) => {
+  it('completes when the server proves it knows the password', async () => {
+    const r = await negotiateScram({ sasl2, signature: 'right' })
+    expect(r.errors).toEqual([])
+    expect(r.authenticated).toEqual({ method: 'password', mechanism: 'SCRAM-SHA-1' })
+    expect(r.logs).toContain('Auth succeeded: password (SASL: SCRAM-SHA-1)')
+    expect(sasl2 ? r.online : r.restarted).toBe(true)
+    expect(r.savedToken?.token ?? null).toBe(sasl2 ? TOKEN.token : null)
+  })
+
+  it('refuses a wrong signature without signing in, binding or keeping a FAST token', async () => {
+    const r = await negotiateScram({ sasl2, signature: 'wrong' })
+    expect(r.errors).toHaveLength(1)
+    expect(r.errors[0]).toBeInstanceOf(ScramServerVerificationError)
+    expect(r.authenticated).toBeNull()
+    expect(r.logs.some(line => line.startsWith('Auth succeeded'))).toBe(false)
+    expect(r.online).toBe(false)
+    expect(r.restarted).toBe(false)
+    expect(r.savedToken).toBeNull()
+    expect(r.sent).toEqual([sasl2 ? 'authenticate' : 'auth', 'response'])
   })
 })

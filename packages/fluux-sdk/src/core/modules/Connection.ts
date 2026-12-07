@@ -8,6 +8,7 @@ import { BaseModule, type ModuleDependencies } from './BaseModule'
 import type { ClientState, ConnectOptions, ConnectionMethod, SystemState } from '../types'
 import { getBareJid, getDomain, getLocalPart, getResource } from '../jid'
 import { installUtf8SaslPlain } from '../saslPlainUtf8'
+import { installScramServerCheck, ScramServerVerificationError } from '../scramServerSignature'
 import { getClientIdentity, getClientFeatures } from '../caps'
 import { NS_DISCO_INFO, NS_PING, NS_TIME } from '../namespaces'
 import { logDebug, logInfo, logWarn, logError as logErr } from '../logger'
@@ -993,6 +994,12 @@ export class Connection extends BaseModule {
       if (error instanceof SupersededConnectionAttemptError) {
         logInfo('connect(): stale timed-out attempt superseded, ignoring')
         return
+      }
+      if (error instanceof ScramServerVerificationError) {
+        // The server's side of the stream is signed in, and may hold a bound resource the
+        // client no longer reads. Close it now; doing it before the socket closes on its
+        // own also keeps the disconnect handler from replacing this error with a generic one.
+        this.cleanupClient()
       }
       logError('Connection error:', error.message)
       logErr(`Connection error: ${error.message}`)
@@ -2089,10 +2096,13 @@ export class Connection extends BaseModule {
         const saslStart = Date.now()
         let saslTimeoutId: ReturnType<typeof setTimeout> | undefined
         authentication.begin()
+        scramCheck.begin()
         try {
           await Promise.race([
             Promise.resolve(authenticate(creds, mechanism, userAgent)).then(() => {
               clearTimeout(saslTimeoutId)
+              // Refuse before the legacy stream restart: xmpp.js treats any success as final.
+              scramCheck.assertVerified()
               logInfo(`SASL complete (${Date.now() - saslStart}ms)`)
             }),
             new Promise<never>((_, reject) => {
@@ -2122,6 +2132,7 @@ export class Connection extends BaseModule {
     xmppClient.on('element', element => authentication.received(element))
 
     installUtf8SaslPlain(xmppClient.saslFactory)
+    const scramCheck = installScramServerCheck(xmppClient)
 
     // Wire FAST token persistence to the platform adapter (XEP-0484).
     // Browsers default to localStorage; headless runtimes default to memory.
@@ -2195,10 +2206,10 @@ export class Connection extends BaseModule {
     // - sm.enabled — set by xmpp.js's inline enabled()/resumed() handlers;
     // - a synchronous peek at the SASL2 <success> element for an inline SM
     //   child (directly or inside bind2 <bound>). This closes a race: the
-    //   inline handlers run after `await mech.final()` (SCRAM verification),
-    //   so sm.enabled may not be set yet if <features> is processed right
-    //   behind <success>. Element events fire in stanza order, so the peek
-    //   is always ahead of the features element.
+    //   inline handlers run after `await mech.final()` (the server signature
+    //   check of SCRAM and FAST), so sm.enabled may not be set yet if
+    //   <features> is processed right behind <success>. Element events fire
+    //   in stanza order, so the peek is always ahead of the features element.
     const NS_JABBER_STREAM = 'http://etherx.jabber.org/streams'
     const NS_SM = 'urn:xmpp:sm:3'
     const NS_SASL2 = 'urn:xmpp:sasl:2'

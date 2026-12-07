@@ -82,6 +82,21 @@ applies to an incompatible dependency combination.
 
 SASLprep and additional SCRAM mechanisms are separate changes.
 
+The SDK checks the SCRAM server signature itself (`src/core/scramServerSignature.ts`).
+In xmpp.js 0.14 a SCRAM sign-in completes on any success without comparing the
+server's signature, and SASL2 acts on the success's inline Bind 2, FAST and Stream
+Management results first. The check refuses a success that does not prove the
+server knows the password before xmpp.js reads it. It reads the installed
+`sasl-scram-sha-1` mechanism's state, so keep it, and keep its tests passing, when
+upgrading xmpp.js or that mechanism and when adding a SCRAM mechanism:
+
+```bash
+cd packages/fluux-sdk
+npx vitest run src/core/scramServerSignature.test.ts src/core/connectionAuthentication.test.ts
+```
+
+The packed-SDK check above also runs a SCRAM exchange in each consumer.
+
 ## Project Structure
 
 ```

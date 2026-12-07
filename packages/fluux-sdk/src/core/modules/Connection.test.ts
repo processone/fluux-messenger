@@ -8,6 +8,7 @@ import type { ClientOptions } from '@xmpp/client'
 import { XMPPClient, getInternalSurfaceForTesting, bindStoresForTesting } from '../XMPPClient'
 import { FastTokenLogoutError } from '../errors'
 import { FastServerProofError, FastTokenFailureError } from '../fastServerProof'
+import { ScramServerVerificationError } from '../scramServerSignature'
 import {
   DIRECT_WEBSOCKET_PRECHECK_TIMEOUT_MS,
   FOREGROUND_VERIFY_TIMEOUT_MS,
@@ -1061,6 +1062,33 @@ describe('XMPPClient Connection', () => {
       expect(console.warn).toHaveBeenCalledWith(
         '[XMPP] Initial connection failed (clean: false, reason: unknown). Server: wss://chat.example.com:5281'
       )
+    })
+
+    it('closes the stream and keeps the reason when the server fails the SCRAM signature check', async () => {
+      const socketEnd = vi.fn()
+      ;(mockXmppClientInstance as any).socket = { writable: true, end: socketEnd }
+      const failure = new ScramServerVerificationError('mismatch', 'SCRAM-SHA-1')
+      mockXmppClientInstance.start.mockRejectedValue(failure)
+
+      await expect(xmppClient.connect({
+        jid: 'user@example.com',
+        password: 'secret',
+        server: 'example.com',
+        skipDiscovery: true,
+      })).rejects.toBe(failure)
+
+      // The server's side is signed in: the client closes it rather than wait for it.
+      expect(mockXmppClientInstance.removeAllListeners).toHaveBeenCalled()
+      expect(socketEnd).toHaveBeenCalled()
+      expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message)
+      vi.mocked(mockStores.connection.setError).mockClear()
+      mockClientFactory.mockClear()
+
+      // The close that follows belongs to a cleaned-up client and keeps the reason shown.
+      mockXmppClientInstance._emit('disconnect', { clean: true })
+      expect(mockStores.connection.setError).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(mockClientFactory).not.toHaveBeenCalled()
     })
 
     it('should extract WebSocket close code from CloseEvent reason', async () => {

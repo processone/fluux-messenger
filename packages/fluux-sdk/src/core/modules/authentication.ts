@@ -64,7 +64,7 @@ export class AuthenticationTracker {
     this.report(`Auth refused: ${this.label()} (SASL: ${this.attempt?.mechanism ?? 'unknown'}, source: ${source}, condition: ${condition})`, 'error')
   }
 
-  /** Call only after xmpp.js has also verified any final SCRAM challenge. */
+  /** Call only after the SCRAM server signature check has passed (see scramServerSignature). */
   succeeded(): void {
     this.refused = false
     this.authenticated = this.attempt?.method

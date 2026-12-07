@@ -26,6 +26,7 @@ try {
   writeFileSync(join(consumer, 'check.mjs'), `
     import assert from 'node:assert/strict';
     import { createRequire } from 'node:module';
+    import { createHmac, pbkdf2Sync } from 'node:crypto';
     for (const sdk of [await import('@fluux/sdk/core'), createRequire(import.meta.url)('@fluux/sdk/core')]) {
       sdk.setLogSink(() => {});
       const owner = new sdk.XMPPClient();
@@ -37,12 +38,28 @@ try {
           const response = xmpp.saslFactory.create(['PLAIN']).response({ username: 'élise', password });
           assert.deepEqual(Buffer.from(btoa(response), 'base64'), Buffer.from('\\0élise\\0' + password, 'utf8'));
         }
-        assert.equal(xmpp.saslFactory.create(['SCRAM-SHA-1']).name, 'SCRAM-SHA-1');
+        // The SCRAM server signature check reads the consumer's own SCRAM mechanism.
+        const scram = async () => {
+          const mech = xmpp.saslFactory.create(['SCRAM-SHA-1']);
+          assert.equal(mech.name, 'SCRAM-SHA-1');
+          const credentials = { username: 'alice', password: 'secret' };
+          const bare = (await mech.response(credentials)).slice('n,,'.length);
+          const serverFirst = 'r=' + bare.split(',r=')[1] + 'server,s=' + btoa('salt') + ',i=64';
+          mech.challenge(serverFirst);
+          const clientFinal = await mech.response(credentials);
+          const authMessage = bare + ',' + serverFirst + ',' + clientFinal.slice(0, clientFinal.lastIndexOf(',p='));
+          const serverKey = createHmac('sha1', pbkdf2Sync('secret', 'salt', 64, 20, 'sha1')).update('Server Key').digest();
+          return { mech, signature: createHmac('sha1', serverKey).update(authMessage).digest('base64') };
+        };
+        const right = await scram();
+        right.mech.final('v=' + right.signature);
+        const wrong = await scram();
+        assert.throws(() => wrong.mech.final('v=' + btoa('x'.repeat(20))), { name: 'ScramServerVerificationError' });
       } finally { owner.destroy(); }
     }
   `)
   execFileSync(process.execPath, ['check.mjs'], { cwd: consumer, stdio: 'inherit' })
-  console.log('Packed SDK authenticates with UTF-8 PLAIN in ESM and CommonJS consumers')
+  console.log('Packed SDK authenticates with UTF-8 PLAIN and checks the SCRAM server signature in ESM and CommonJS consumers')
 } finally {
   rmSync(consumer, { recursive: true, force: true })
 }
