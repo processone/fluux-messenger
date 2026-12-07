@@ -26,6 +26,9 @@ try {
   writeFileSync(join(consumer, 'check.mjs'), `
     import assert from 'node:assert/strict';
     import { createRequire } from 'node:module';
+    import { createHmac, pbkdf2Sync } from 'node:crypto';
+    import { xml } from '@xmpp/client';
+    const SASL2 = 'urn:xmpp:sasl:2';
     for (const sdk of [await import('@fluux/sdk/core'), createRequire(import.meta.url)('@fluux/sdk/core')]) {
       sdk.setLogSink(() => {});
       const owner = new sdk.XMPPClient();
@@ -37,12 +40,56 @@ try {
           const response = xmpp.saslFactory.create(['PLAIN']).response({ username: 'élise', password });
           assert.deepEqual(Buffer.from(btoa(response), 'base64'), Buffer.from('\\0élise\\0' + password, 'utf8'));
         }
-        assert.equal(xmpp.saslFactory.create(['SCRAM-SHA-1']).name, 'SCRAM-SHA-1');
+        // A SASL2 SCRAM-SHA-1 sign-in fed through the packed client's element entry point,
+        // as parsed server input is. The server-final rides in the success with inline results.
+        const signIn = async (serverFinal) => {
+          const client = owner.connection.createXmppClient({
+            jid: 'alice@example.test', password: 'secret', server: 'wss://example.test/ws',
+          });
+          const errors = [];
+          let online = false;
+          client.on('error', (error) => errors.push(error));
+          client.on('online', () => { online = true; });
+          const reply = (element) => queueMicrotask(() => client._onElement(element));
+          let bare = '';
+          let serverFirst = '';
+          client.send = async (element) => {
+            // As xmpp.js's own send reports each element it wrote.
+            client.emit('send', element);
+            if (element.is('authenticate', SASL2)) {
+              bare = atob(element.getChildText('initial-response')).slice('n,,'.length);
+              serverFirst = 'r=' + bare.split(',r=')[1] + 'server,s=' + btoa('salt') + ',i=64';
+              reply(xml('challenge', { xmlns: SASL2 }, btoa(serverFirst)));
+            } else if (element.is('response', SASL2)) {
+              const clientFinal = atob(element.text());
+              const authMessage = bare + ',' + serverFirst + ',' + clientFinal.slice(0, clientFinal.lastIndexOf(',p='));
+              const serverKey = createHmac('sha1', pbkdf2Sync('secret', 'salt', 64, 20, 'sha1')).update('Server Key').digest();
+              const signature = createHmac('sha1', serverKey).update(authMessage).digest('base64');
+              reply(xml('success', { xmlns: SASL2 },
+                xml('additional-data', {}, btoa(serverFinal(signature))),
+                xml('authorization-identifier', {}, 'alice@example.test/inline'),
+                xml('bound', { xmlns: 'urn:xmpp:bind:0' })));
+            }
+          };
+          client._onElement(xml('features', { xmlns: 'http://etherx.jabber.org/streams' },
+            xml('authentication', { xmlns: SASL2 }, xml('mechanism', {}, 'SCRAM-SHA-1'),
+              xml('inline', {}, xml('bind', { xmlns: 'urn:xmpp:bind:0' })))));
+          for (let i = 0; i < 200 && !online && errors.length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+          return { online, errors, jid: client.jid?.toString() };
+        };
+        const right = await signIn((signature) => 'v=' + signature);
+        assert.deepEqual(right.errors, []);
+        assert.equal(right.online, true);
+        assert.equal(right.jid, 'alice@example.test/inline');
+        const wrong = await signIn(() => 'v=' + btoa('x'.repeat(20)));
+        assert.equal(wrong.online, false);
+        assert.equal(wrong.errors[0]?.name, 'ScramServerVerificationError');
+        assert.notEqual(wrong.jid, 'alice@example.test/inline');
       } finally { owner.destroy(); }
     }
   `)
   execFileSync(process.execPath, ['check.mjs'], { cwd: consumer, stdio: 'inherit' })
-  console.log('Packed SDK authenticates with UTF-8 PLAIN in ESM and CommonJS consumers')
+  console.log('Packed SDK authenticates with UTF-8 PLAIN and checks the SCRAM server signature in ESM and CommonJS consumers')
 } finally {
   rmSync(consumer, { recursive: true, force: true })
 }

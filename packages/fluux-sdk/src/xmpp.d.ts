@@ -130,6 +130,8 @@ declare module '@xmpp/client' {
     disconnect: (context: DisconnectContext) => void
     /** The server closed the stream; the socket may still be open. */
     close: (context: DisconnectContext) => void
+    /** A new connection begins; a stream restart does not emit it. */
+    connecting: () => void
   }
 
   export interface SaslFactory {
