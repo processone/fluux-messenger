@@ -240,7 +240,15 @@ person connects again. Hold an attempt already started (a reconnect waiting for 
 a stream resume request, and a logout invalidation that has chosen its token), let a
 floor raise be refused, then release it: observe on the server no foreground sign-in,
 resume or invalidation, and the local token still deleted on logout. A new Connect or a
-successful save must then sign in. Log out while a raise is being saved and observe the local token
+successful save must then sign in. Repeat with the old attempt still held while that
+recovery happens: release it afterwards and observe that only the new authentication
+reaches the server, never the held sign-in, resume or invalidation. Save No minimum
+during a remembered sign-in held at its saved-state read, sign in as its replacement,
+let the held read return, and reload: the replacement's saved session must still sign
+in. On the iPhone, hold a native provisioning and an invalidation before their
+credential write, make the snapshot revocation fail during a floor change, then release
+them: the change is refused and the server must receive neither write. The unchanged
+saved floor does not show this. Log out while a raise is being saved and observe the local token
 deleted and no invalidation session. On the iPhone, preview a message with an already
 unlocked key for an account signed in under another spelling of its address, and an
 encrypted message whose signed recipient spells that address differently (original case,

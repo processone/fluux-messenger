@@ -701,6 +701,36 @@ describe('XMPPClient Connection', () => {
       mockFetchFastToken.mockReturnValue(null)
     })
 
+    // FLM-1001's explicit recovery is for new sign-ins: a logout the host has since retired stays
+    // without a credential although the same level is readable again.
+    it('withholds a held logout invalidation once the host has retired it', async () => {
+      let revision = 0
+      xmppClient.destroy()
+      xmppClient = new XMPPClient({ debug: false, getMinimumConnectionLevel: () => 0, getMinimumConnectionRevision: () => revision })
+      bindStoresForTesting(xmppClient, mockStores)
+      const connectPromise = xmppClient.connect({
+        jid: 'user@example.com',
+        password: 'secret',
+        server: 'example.com',
+        skipDiscovery: true,
+      })
+      await Promise.resolve()
+      mockXmppClientInstance._emit('online')
+      await connectPromise
+      mockFetchFastToken.mockReturnValue({ mechanism: 'HT-SHA-256-NONE', token: 'tok', expiry: new Date(Date.now() + 86_400_000).toISOString() })
+      mockInvalidateFastTokenOnServer.mockClear()
+      mockInvalidateFastTokenOnServer.mockResolvedValue({ ok: false })
+
+      await xmppClient.disconnect({ invalidateFastToken: true }).catch(() => {})
+      const { mayAuthenticate } = mockInvalidateFastTokenOnServer.mock.calls[0][0]
+
+      expect(mayAuthenticate()).toBe(true)
+      revision = 1
+      expect(mayAuthenticate()).toBe(false)
+      mockFetchFastToken.mockReturnValue(null)
+      mockInvalidateFastTokenOnServer.mockResolvedValue({ ok: true })
+    })
+
     it('requests server-side FAST token invalidation when invalidateFastToken:true', async () => {
       const stableUserAgentId = '11111111-2222-4333-8444-555555555555'
       xmppClient.destroy()

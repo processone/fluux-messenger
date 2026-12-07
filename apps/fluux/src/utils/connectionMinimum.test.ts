@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { readConnectionMinimum, saveConnectionMinimum } from './connectionMinimum'
+import {
+  acceptSavedMinimum, commitConnectionMinimum, connectionMinimumRevision,
+  readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement,
+} from './connectionMinimum'
 
 beforeEach(() => localStorage.clear())
 
@@ -29,5 +32,29 @@ describe('local connection minimum preferences', () => {
     const spy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new DOMException('Storage unavailable', 'SecurityError') })
     try { expect(() => readConnectionMinimum('alex@xmpp.fixture.test')).toThrow('Storage unavailable') }
     finally { spy.mockRestore() }
+  })
+
+  // FLM-1001's explicit recovery serves new sign-ins: work that began before a change or before its
+  // recovery has to be told apart from work that begins afterwards.
+  it('moves the account revision when a change starts and when one is recovered from', async () => {
+    const started = connectionMinimumRevision('kim@xmpp.fixture.test')
+    setMinimumRetirement({ begin: () => Promise.reject(new Error('synthetic-retirement-failure')), end: () => {} })
+    const refusal = commitConnectionMinimum('Kim@XMPP.fixture.test', 2)
+    const changing = connectionMinimumRevision('kim@xmpp.fixture.test')
+    await expect(refusal).rejects.toThrow('synthetic-retirement-failure')
+    setMinimumRetirement(undefined)
+    expect(changing).not.toBe(started)
+    acceptSavedMinimum('kim@xmpp.fixture.test')
+    const recovered = connectionMinimumRevision('kim@xmpp.fixture.test')
+    expect(recovered).not.toBe(changing)
+    // Pressing Connect with nothing refused retires nothing.
+    acceptSavedMinimum('kim@xmpp.fixture.test')
+    expect(connectionMinimumRevision('kim@xmpp.fixture.test')).toBe(recovered)
+    const saving = commitConnectionMinimum('kim@xmpp.fixture.test', 1)
+    const during = connectionMinimumRevision('kim@xmpp.fixture.test')
+    await saving
+    expect(during).not.toBe(recovered)
+    expect(connectionMinimumRevision('kim@xmpp.fixture.test')).not.toBe(during)
+    expect(connectionMinimumRevision('lee@xmpp.fixture.test')).toBe(0)
   })
 })

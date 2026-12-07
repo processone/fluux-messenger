@@ -79,6 +79,44 @@ describe('authentication at the moment of the send', () => {
     await client.disconnect()
   })
 
+  // A refused change that a person then recovers from leaves the same level readable, so the host's
+  // revision is what keeps the sign-in that was already under way from using it.
+  it.each(['during its token proof', 'while its session state was loading'])('sends no sign-in for an attempt the host retired %s', async when => {
+    let revision = 0
+    const sign = crypto.subtle.sign.bind(crypto.subtle)
+    if (when === 'during its token proof') {
+      vi.spyOn(crypto.subtle, 'sign').mockImplementation((...args) => {
+        revision = 1
+        return sign(...args)
+      })
+    }
+    const fastTokenStorage = createInMemoryFastTokenStorage()
+    fastTokenStorage.setToken('alice@localhost', token)
+    let loaded = () => {}
+    const snapshot = new Promise<null>(resolve => { loaded = () => resolve(null) })
+    const client = new XMPPClient({
+      debug: false,
+      fastTokenStorage,
+      getMinimumConnectionLevel: () => 0,
+      getMinimumConnectionRevision: () => revision,
+      storageAdapter: {
+        getRoster: () => snapshot,
+        getSessionState: async () => null,
+        setSessionState: async () => {},
+        clearSessionState: async () => {},
+      } as never,
+    })
+    bindStoresForTesting(client, createMockStores())
+    const pending = client.connect({ jid: 'alice@localhost', password: 'synthetic-password', server: url })
+    const refused = expect(pending).rejects.toThrow('Minimum connection level changed')
+    if (when === 'while its session state was loading') revision = 1
+    loaded()
+    await refused
+    expect(revision).toBe(1)
+    expect(received).not.toContain('authenticate')
+    await client.disconnect()
+  })
+
   it('does not send a logout invalidation once the floor rose during the token proof', async () => {
     changeFloorDuringTokenProof()
     const result = await invalidateFastTokenOnServer({

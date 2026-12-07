@@ -162,9 +162,13 @@ async function retireAuthorities(account: string): Promise<void> {
   retiring.add(account)
   invalidateActive?.()
   await enqueue(async () => {
-    await write(null)
-    const { invoke } = await import('@tauri-apps/api/core')
-    await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel: null })
+    // Each authority is retired whether or not the other's retirement could be confirmed.
+    try {
+      await write(null)
+    } finally {
+      const { invoke } = await import('@tauri-apps/api/core')
+      await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel: null })
+    }
   })
 }
 /**
@@ -185,8 +189,11 @@ export function installIOSPolicyRetirement(): void {
     const active = connectionStore.getState().jid?.split('/')[0]
     invalidateActive?.()
     void enqueue(async () => {
-      await write(null)
-      await Promise.allSettled([...new Set([...reported, ...(active ? [active] : [])])].map(syncPolicy))
+      try {
+        await write(null)
+      } finally {
+        await Promise.allSettled([...new Set([...reported, ...(active ? [active] : [])])].map(syncPolicy))
+      }
     }).catch(() => {}).finally(() => { void refreshActive?.().catch(() => {}) })
   })
 }

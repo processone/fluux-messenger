@@ -100,6 +100,11 @@ export interface XMPPClientConfig {
   /** Read the current per-account requirement before every new connection attempt; errors fail closed. */
   getMinimumConnectionLevel?: (jid: string) => number
   /**
+   * A per-account number the host changes to retire sign-ins already started: an attempt or logout
+   * that began under another number sends no credential, even once the same level is readable again.
+   */
+  getMinimumConnectionRevision?: (jid: string) => number
+  /**
    * Pull-based predicate the SDK evaluates before each automatic reconnect
    * attempt. Return `false` to suppress auto-reconnect (e.g., after an
    * explicit logout). Evaluated live — no cached copy. Defaults to always-on.

@@ -1,4 +1,4 @@
-import { connectionMinimumForSignIn } from './utils/connectionMinimum'
+import { connectionMinimumForSignIn, connectionMinimumRevision } from './utils/connectionMinimum'
 import { startBadgeDiagnostics } from './utils/badgeDiagnostics'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
@@ -186,6 +186,7 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
         debug={import.meta.env.DEV}
         proxyAdapter={proxyAdapter}
         getMinimumConnectionLevel={platform().shell !== 'web' ? connectionMinimumForSignIn : undefined}
+        getMinimumConnectionRevision={platform().shell !== 'web' ? connectionMinimumRevision : undefined}
         streamManagementMaxSeconds={streamManagementMaxSeconds(platform())}
         shouldAutoReconnect={() => getReconnectIntent() === 'active'}
         e2eePlugins={E2EE_PLUGIN_IDS}

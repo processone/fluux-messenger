@@ -65,6 +65,13 @@ const failedSaves = new Map<string, number>()
 // it, not even an attempt already started, until a person saves a level or presses Connect.
 const refusedChanges = new Set<string>()
 const notSaved = 'Minimum connection level was not saved; choose it again before connecting'
+// Moves when a change starts and when one is recovered from, so work that began before either
+// never authenticates with the floor that is readable afterwards.
+const revisions = new Map<string, number>()
+function retireStarted(account: string): void { revisions.set(account, (revisions.get(account) ?? 0) + 1) }
+export function connectionMinimumRevision(jid: string): number {
+  try { return revisions.get(canonicalAccount(jid)) ?? 0 } catch { return 0 }
+}
 const saveStarted = 'fluux:tls-minimum-saving'
 
 /** Runs `onStart` when a floor change for `jid` begins, before its outcome is known. */
@@ -95,7 +102,10 @@ export function holdForMinimumSaves(jid: string): () => Promise<void> {
 
 /** A person pressed Connect: sign in under the saved floor, even after a refused change. */
 export function acceptSavedMinimum(jid: string): void {
-  try { refusedChanges.delete(canonicalAccount(jid)) } catch { /* the sign-in reports the address */ }
+  try {
+    const account = canonicalAccount(jid)
+    if (refusedChanges.delete(account)) retireStarted(account)
+  } catch { /* the sign-in reports the address */ }
 }
 
 /** The floor an authentication may use now: during and after an unsaved change there is none. */
@@ -128,6 +138,7 @@ export function commitConnectionMinimum(jid: string, value: number): Promise<voi
       await retirement?.begin(account)
       saveConnectionMinimum(jid, value)
       refusedChanges.delete(account)
+      retireStarted(account)
     } catch (error) {
       refusedChanges.add(account)
       failedSaves.set(account, (failedSaves.get(account) ?? 0) + 1)
@@ -140,6 +151,7 @@ export function commitConnectionMinimum(jid: string, value: number): Promise<voi
   })()
   tracked = run.catch(() => {})
   pendingSaves.set(account, tracked)
+  retireStarted(account)
   window.dispatchEvent(new CustomEvent(saveStarted, { detail: account }))
   return run
 }

@@ -723,7 +723,7 @@ export class Connection extends BaseModule {
    * first request is in flight. `requestEpoch` is the {@link disconnectEpoch}
    * read before any work the caller did ahead of this call.
    */
-  async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq): Promise<void> {
+  async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq, minimumRevision = this.deps.getMinimumConnectionRevision?.(jid)): Promise<void> {
     // One rule for the whole request: after each await, and before each step
     // that would touch the socket, the proxy or the shared connection state,
     // a disconnect that happened in the meantime wins.
@@ -872,7 +872,7 @@ export class Connection extends BaseModule {
       const transport: ResolvedTransport = { server: resolvedServer, connectionMethod }
       this.session = { credentials: requestCredentials, requestedServer, transport }
       this.setConnectionMethod(connectionMethod)
-      this.installXmppClient(requestCredentials, transport)
+      this.installXmppClient(requestCredentials, transport, minimumRevision)
       attemptAuthentication = this.xmpp ? this.authentications.get(this.xmpp) : undefined
       const attemptedSmState = this.hydrateStreamManagement(restoredSmState ?? undefined)
       this.setupHandlers()
@@ -1078,6 +1078,7 @@ export class Connection extends BaseModule {
     // (e.g. clearLocalData) without racing with async steps below.
 
     // Capture references needed for async cleanup before nulling them
+    const minimumRevision = this.credentials && this.deps.getMinimumConnectionRevision?.(this.credentials.jid)
     const clientToStop = this.xmpp
     const jidForSmCleanup = this.credentials?.jid
     const serverForInvalidation = this.session?.transport.server
@@ -1134,7 +1135,8 @@ export class Connection extends BaseModule {
     // TLS gate, so only an account without a minimum level may authenticate on it.
     const mayAuthenticate = () => {
       try {
-        return (this.deps.getMinimumConnectionLevel?.(bareJidForFastToken!) ?? 0) === 0
+        return this.deps.getMinimumConnectionRevision?.(bareJidForFastToken!) === minimumRevision
+          && (this.deps.getMinimumConnectionLevel?.(bareJidForFastToken!) ?? 0) === 0
       } catch {
         return false
       }
@@ -2243,7 +2245,7 @@ export class Connection extends BaseModule {
     this.stores.connection.setConnectionMethod(method)
   }
 
-  private installXmppClient(options: ConnectionCredentials, transport: ResolvedTransport): Client {
+  private installXmppClient(options: ConnectionCredentials, transport: ResolvedTransport, minimumRevision: number | undefined): Client {
     const minimum = this.deps.getMinimumConnectionLevel?.(options.jid) ?? 0
     if (minimum !== this.proxyManager.getMinimumLevel() || (minimum > 0 && !this.proxyManager.hasCurrentPolicy())) {
       throw new ConnectionError('Minimum connection level changed during setup; retry with the saved requirement', 'connection-policy')
@@ -2259,9 +2261,11 @@ export class Connection extends BaseModule {
       server = endpoint.toString()
     }
     const nextClient = this.createXmppClient(options, server)
-    // Throws while a new floor is being saved, so a retiring one authenticates nothing.
+    // Throws while a new floor is being saved, so a retiring one authenticates nothing, and stays
+    // shut for this attempt once the host has retired it.
     gateAuthenticationWrites(nextClient as unknown as Parameters<typeof gateAuthenticationWrites>[0], () => {
-      if ((this.deps.getMinimumConnectionLevel?.(options.jid) ?? 0) !== minimum) {
+      if (this.deps.getMinimumConnectionRevision?.(options.jid) !== minimumRevision
+        || (this.deps.getMinimumConnectionLevel?.(options.jid) ?? 0) !== minimum) {
         throw new Error('Minimum connection level changed during setup; retry with the saved requirement')
       }
     })
@@ -3133,6 +3137,7 @@ export class Connection extends BaseModule {
       logInfo('attemptReconnect: guard failed (no credentials or not in reconnecting.attempting)')
       return
     }
+    const minimumRevision = this.deps.getMinimumConnectionRevision?.(this.credentials.jid)
 
     // Preflight: if there is no viable authentication credential (no password
     // and no valid FAST token in client storage), opening a connection would only
@@ -3243,7 +3248,7 @@ export class Connection extends BaseModule {
 
       const connectWithTransport = async (transport: ResolvedTransport): Promise<void> => {
         this.deadSocketRecoveryInProgress = false
-        this.installXmppClient(session.credentials, transport)
+        this.installXmppClient(session.credentials, transport, minimumRevision)
         clientCreatedByThisAttempt = this.xmpp
         const attemptedSmState = this.hydrateStreamManagement(smState ?? undefined)
         this.setupHandlers()

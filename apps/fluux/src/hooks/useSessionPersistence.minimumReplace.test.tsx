@@ -2,13 +2,13 @@ import { expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
-import { XMPPProvider, connectionStore, sessionStorageAdapter, useConnection } from '@fluux/sdk'
+import { ConnectionCancelledError, XMPPProvider, connectionStore, sessionStorageAdapter, useConnection } from '@fluux/sdk'
 import { XMPPClient } from '@fluux/sdk/core'
 import { setPlatformForTesting } from '@/platform'
 import en from '@/i18n/locales/en.json'
 import { connectionMinimumForSignIn, saveConnectionMinimum } from '@/utils/connectionMinimum'
 import { whenNativeLevelsKnown } from '@/utils/nativeMinimumLevels'
-import { saveSession } from '@/utils/sessionStorage'
+import { getSession, saveSession } from '@/utils/sessionStorage'
 import { AccountMinimumConnectionLevel } from '@/components/MinimumConnectionLevel'
 import { LoginScreen } from '@/components/LoginScreen'
 import { useSessionPersistence } from './useSessionPersistence'
@@ -49,6 +49,7 @@ it.each(['snapshot read', 'capability wait'])('replaces a remembered startup hel
     return !startupPending && (status === 'disconnected' || status === 'error') ? <LoginScreen /> : <AccountMinimumConnectionLevel />
   }
   try {
+    const connect = vi.spyOn(waiting, 'connect')
     render(<I18nextProvider i18n={i18n}><XMPPProvider client={waiting}><Shell /></XMPPProvider></I18nextProvider>)
     await waitFor(() => expect(connectionStore.getState().status).toBe('connecting'))
     if (held === 'snapshot read') await waitFor(() => expect(getRoster).toHaveBeenCalled())
@@ -57,11 +58,20 @@ it.each(['snapshot read', 'capability wait'])('replaces a remembered startup hel
     fireEvent.click(screen.getByRole('button', { name: en.common.save }))
     await screen.findByRole('button', { name: en.login.connect })
     expect(connectionStore.getState().status).not.toBe('connecting')
+    expect(getSession()).toMatchObject({ jid: account.jid })
     fireEvent.change(screen.getByLabelText(en.login.jidLabel), { target: { value: account.jid } })
     fireEvent.change(screen.getByLabelText(en.login.passwordLabel), { target: { value: account.password } })
     // The sign-in screen keeps Connect disabled until it has looked up saved credentials.
     await waitFor(() => expect(screen.getByRole('button', { name: en.login.connect })).toBeEnabled())
     fireEvent.click(screen.getByRole('button', { name: en.login.connect }))
     await waitFor(() => expect(startProxy).toHaveBeenCalled())
+    // The session the replacement saves once accepted is its own: the retired request ending later,
+    // here when its snapshot read returns, must leave it in place.
+    saveSession(account.jid, 'replacement-password', account.server)
+    release?.()
+    // A saved floor answers the capability wait itself, which refuses the request as changed.
+    await expect(connect.mock.results[0].value).rejects.toThrow(held === 'snapshot read' ? ConnectionCancelledError : 'changed while sign-in was waiting')
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(getSession()).toMatchObject({ jid: account.jid, password: 'replacement-password' })
   } finally { release?.(); cleanup(); await waiting.disconnect(); restore() }
 })

@@ -268,8 +268,22 @@ describe('account-scoped notification provisioning triggers', () => {
     lab.revokeError = 'keychain-unavailable'
     await expect(commitConnectionMinimum('bob@nse.invalid', 2)).rejects.toBe('keychain-unavailable')
     expect(readConnectionMinimum('bob@nse.invalid')).toBe(0)
-    // Nothing was reported as retired that is not.
-    expect(lab.policy).toEqual([])
+    // The native authority is retired although the snapshot's could not be confirmed, so the report
+    // of the unchanged floor that follows starts a generation the earlier work does not hold.
+    await vi.waitFor(() => expect(lab.policy).toEqual([
+      { accountJid: 'bob@nse.invalid', minimumLevel: null },
+      { accountJid: 'bob@nse.invalid', minimumLevel: 0 },
+    ]))
+  })
+  // A floor saved by another window reaches the native helpers even when the snapshot cannot be revoked.
+  it('reports a floor saved elsewhere although the snapshot cannot be revoked', async () => {
+    stop = startIOSNotificationPreviews(client)
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+    lab.policy = []
+    lab.revokeError = 'keychain-unavailable'
+    saveConnectionMinimum('bob@nse.invalid', 2)
+    await vi.waitFor(() => expect(lab.policy).toContainEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 2 }))
+    lab.revokeError = null
   })
   // A native retirement that fails leaves the earlier generation live, so the change is refused.
   it('refuses the change when the native retirement is rejected', async () => {

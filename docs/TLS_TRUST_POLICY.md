@@ -120,8 +120,10 @@ its authority is the shared snapshot, and each credential write runs inside the 
 lock that the app takes to revoke or publish it. A floor change from sign-in or
 Account settings revokes that snapshot first, then moves the native generation, then
 saves the floor, and finally republishes material prepared under the new generation.
-A revocation or native retirement that fails refuses the change rather than saving a
-floor the helpers may not have seen; a refresh in flight when the floor changes is
+The native generation is retired even when the revocation fails, and either failure
+refuses the change rather than saving a floor the helpers may not have seen. The report
+of the unchanged floor that follows starts a new generation, so work that began under
+the earlier one still writes nothing; a refresh in flight when the floor changes is
 dropped, and its late publication is checked again inside the queue.
 
 The floor is saved, retired and looked up under one canonical spelling of the account,
@@ -148,7 +150,10 @@ leave. The app therefore keeps refusing that account's floor after the failure, 
 attempt already started cannot resume, a logout sends no invalidation (the local token
 is still deleted) and an automatic restore or reconnect sends no credential. Saving a
 level, or pressing Connect on the sign-in screen, lifts the refusal; it lasts at most as
-long as the app runs. A live session is left connected. A sign-in from the form also
+long as the app runs. Lifting it serves only work started afterwards: the app counts a
+revision for each account, moved when a change starts and when one is recovered from,
+and a sign-in, reconnect or logout that began under another revision sends nothing even
+though the same floor is readable again. A live session is left connected. A sign-in from the form also
 waits for a pending save immediately before connecting, and is abandoned if that save
 fails after it was submitted. The preview helpers are retired by a refused change like
 any other and are then published again under the saved floor.
@@ -168,7 +173,7 @@ it waiting. Disconnect and Cancel reconnection retire it, so a late answer write
 nothing. A floor saved from Account while a first or remembered sign-in is still
 preparing returns to the sign-in screen, whether it is still reading its saved state or
 already connecting; the retired request ends as cancelled and cannot take over a sign-in
-started after it. The sign-in controls and Account settings
+started after it, or clear the session that one saved. The sign-in controls and Account settings
 stay changeable meanwhile, so No minimum can be chosen and signed in with even if the
 answer never comes.
 
