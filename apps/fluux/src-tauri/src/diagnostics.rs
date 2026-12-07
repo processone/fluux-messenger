@@ -822,6 +822,15 @@ impl SourceFolder {
             .collect()
     }
 
+    /// Whether the folder has no entry of that name at all, not even a link
+    /// that leads nowhere.
+    fn lacks(&self, name: &Path) -> bool {
+        matches!(
+            rustix::fs::statat(&self.handle, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW),
+            Err(rustix::io::Errno::NOENT)
+        )
+    }
+
     fn is_link(&self, name: &str) -> bool {
         rustix::fs::statat(&self.handle, name, rustix::fs::AtFlags::SYMLINK_NOFOLLOW)
             .is_ok_and(|stat| rustix::fs::FileType::from_raw_mode(stat.st_mode).is_symlink())
@@ -916,6 +925,13 @@ impl SourceFolder {
             .collect()
     }
 
+    /// Whether the folder has no entry of that name at all, not even a link
+    /// that leads nowhere.
+    fn lacks(&self, name: &Path) -> bool {
+        std::fs::symlink_metadata(self.path.join(name))
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    }
+
     fn is_link(&self, name: &str) -> bool {
         std::fs::symlink_metadata(self.path.join(name)).is_ok_and(|file| file.is_symlink())
     }
@@ -956,8 +972,9 @@ fn open_log(folder: &SourceFolder, name: &str) -> io::Result<File> {
 /// writer cannot register there and writes only `.kept.log` names, so nothing
 /// else is taken from where it leads. `dir` is looked up in the held `earlier`,
 /// and each folder is listed and read through the one hold that classified it.
-/// Any failure to hold, list or open is an error: a partial list would read as a
-/// quiet week.
+/// A `dir` that `earlier` has no entry for, as where startup could not create it,
+/// adds nothing. Any other failure to hold, list or open is an error: a partial
+/// list would read as a quiet week.
 pub fn log_files_in_window(
     dir: &Path,
     earlier: Option<&Path>,
@@ -973,27 +990,37 @@ pub fn log_files_in_window(
         .map(|folder| SourceFolder::hold(None, folder))
         .transpose()?;
     reached(Moment::BeforeChildHold);
-    let (below, below_is_link) = match (&above, earlier) {
+    let below = match (&above, earlier) {
         (Some((above, _)), Some(earlier)) => {
             let name = dir
                 .file_name()
                 .filter(|_| dir.parent() == Some(earlier))
+                .map(Path::new)
                 .ok_or_else(|| io::Error::other("the daily folder is not in the log folder"))?;
-            SourceFolder::hold(Some(above), Path::new(name))?
+            match SourceFolder::hold(Some(above), name) {
+                Ok(held) => Some(held),
+                Err(_) if above.lacks(name) => None,
+                Err(error) => return Err(error),
+            }
         }
-        _ => SourceFolder::hold(None, dir)?,
+        _ => Some(SourceFolder::hold(None, dir)?),
     };
-    let linked = above.is_some() && below_is_link;
+    let linked = above.is_some() && below.as_ref().is_some_and(|(_, is_link)| *is_link);
     // Leading back to `earlier`, `dir` holds nothing that listing lacks.
-    let alias = match &above {
-        Some((above, _)) if linked => above.is_same(&below)?,
+    let alias = match (&above, &below) {
+        (Some((above, _)), Some((below, _))) if linked => above.is_same(below)?,
         _ => false,
     };
     let sources = above
         .as_ref()
         .map(|(folder, _)| (folder, String::new(), false))
         .into_iter()
-        .chain((!alias).then_some((&below, prefix, linked)));
+        .chain(
+            below
+                .as_ref()
+                .filter(|_| !alias)
+                .map(|(folder, _)| (folder, prefix, linked)),
+        );
     let mut files = Vec::new();
     for (rank, (folder, prefix, kept_only)) in sources.enumerate() {
         let names = folder.names()?;
@@ -1865,6 +1892,89 @@ INFO webview: start server=tls://{addr}:00005223"#,
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    fn set_new_files(folder: &Path, allow: bool) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = if allow { 0o700 } else { 0o500 };
+            std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        // Denies adding a file (WD) or a folder (AD) and no other right.
+        #[cfg(windows)]
+        {
+            let user = std::env::var("USERNAME").unwrap();
+            let (verb, rule) = if allow {
+                ("/remove:d", user)
+            } else {
+                ("/deny", format!("{user}:(WD,AD)"))
+            };
+            assert!(std::process::Command::new("icacls")
+                .arg(folder)
+                .args([verb, &rule])
+                .status()
+                .unwrap()
+                .success());
+        }
+    }
+
+    // Startup carries on where it cannot create `daily`, and the week of logs
+    // an earlier release wrote must still reach a bug report.
+    #[test]
+    fn a_log_folder_where_daily_could_not_be_created_still_exports() {
+        let outer = temp_dir("no-daily");
+        let daily = outer.join("daily");
+        write(&outer, "fluux.2026-03-30.log", "before the update\n");
+
+        set_new_files(&outer, false);
+        let refused = std::fs::create_dir(&daily).is_err();
+        let mut out = Vec::new();
+        let scrubber = AddressScrubber::new(RandomState::new());
+        let written =
+            write_export(&mut out, "[Environment]", &daily, Some(&outer), now(), "", scrubber);
+        set_new_files(&outer, true);
+        std::fs::remove_dir_all(&outer).unwrap();
+
+        assert!(refused, "the folder still takes a daily folder");
+        written.unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.ends_with("[Environment]\n\n===== fluux.2026-03-30.log =====\nbefore the update\n"),
+            "{text}"
+        );
+    }
+
+    // Something is there and its logs cannot be read: leaving it out would read
+    // as a quiet week.
+    #[test]
+    fn a_daily_entry_that_cannot_be_read_as_a_folder_fails_the_export() {
+        let outer = temp_dir("broken-daily");
+        let daily = outer.join("daily");
+        write(&outer, "fluux.2026-03-30.log", "before the update\n");
+        let export = || {
+            let scrubber = AddressScrubber::new(RandomState::new());
+            let out = &mut Vec::new();
+            write_export(out, "[Environment]", &daily, Some(&outer), now(), "", scrubber)
+        };
+
+        write(&outer, "daily", "not a folder\n");
+        let over_a_file = export();
+        std::fs::remove_file(&daily).unwrap();
+        let target = outer.join("target");
+        std::fs::create_dir(&target).unwrap();
+        link_folder(&target, &daily);
+        std::fs::remove_dir(&target).unwrap();
+        let over_a_dangling_link = export();
+        #[cfg(unix)]
+        std::fs::remove_file(&daily).unwrap();
+        // A junction is removed as the folder it looks like.
+        #[cfg(windows)]
+        std::fs::remove_dir(&daily).unwrap();
+        std::fs::remove_dir_all(&outer).unwrap();
+
+        assert!(over_a_file.is_err(), "a file named daily was left out");
+        assert!(over_a_dangling_link.is_err(), "a link that leads nowhere was left out");
+    }
+
     // Reading logs needs no right to add files beside them.
     #[test]
     fn folders_that_take_no_new_file_still_export() {
@@ -1875,29 +1985,7 @@ INFO webview: start server=tls://{addr}:00005223"#,
         write(&daily, "fluux.2026-03-30.log", "after the update\n");
         let allow_new_files = |allow: bool| {
             for folder in [&daily, &outer] {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::PermissionsExt;
-                    let mode = if allow { 0o700 } else { 0o500 };
-                    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode))
-                        .unwrap();
-                }
-                // Denies adding a file (WD) and no other right.
-                #[cfg(windows)]
-                {
-                    let user = std::env::var("USERNAME").unwrap();
-                    let (verb, rule) = if allow {
-                        ("/remove:d", user)
-                    } else {
-                        ("/deny", format!("{user}:(WD)"))
-                    };
-                    assert!(std::process::Command::new("icacls")
-                        .arg(folder)
-                        .args([verb, &rule])
-                        .status()
-                        .unwrap()
-                        .success());
-                }
+                set_new_files(folder, allow);
             }
         };
 
