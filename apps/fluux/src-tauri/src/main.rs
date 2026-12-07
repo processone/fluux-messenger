@@ -1885,8 +1885,9 @@ fn get_default_log_directory(app: tauri::AppHandle) -> String {
         .into_owned()
 }
 
-/// Save the environment line and the last seven days of `fluux.log`, chat
-/// addresses replaced, to a file the person picks. Nothing is uploaded.
+/// Save the environment line and the last seven days of Fluux's logs, as
+/// `diagnostics::log_files_in_window` chooses them, chat addresses replaced, to
+/// a file the person picks. Nothing is uploaded.
 /// Returns false when the person cancels the save dialog.
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 #[tauri::command]

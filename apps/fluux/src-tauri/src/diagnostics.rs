@@ -7,8 +7,9 @@
 use regex::Regex;
 use std::collections::hash_map::RandomState;
 use std::collections::HashSet;
+use std::fs::File;
 use std::hash::BuildHasher;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Seek, Write};
 use std::net::IpAddr;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -737,58 +738,98 @@ fn source_date(name: &str) -> Option<&str> {
     }
 }
 
+/// Opens a log for reading, refusing a link, and anything but a regular file
+/// before a read could block on it. Unix opens a pipe at once only when asked
+/// not to wait.
+fn open_log(path: &Path) -> io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Opens a link itself, which then does not pass for a regular file.
+        const OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(OPEN_REPARSE_POINT);
+    }
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "a log name is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 /// The logs dated within the `EXPORT_DAYS` days ending on `now`'s UTC date (the
-/// writer rotates in UTC), oldest first, each with the name it is headed by.
-/// `earlier` is the folder above `dir` where releases without the `daily`
+/// writer rotates in UTC), opened, oldest first, each with the name it is headed
+/// by. `earlier` is the folder above `dir` where releases without the `daily`
 /// folder wrote, so its logs of a day come first. A link is not one of Fluux's
 /// logs: the writer refuses it, and reading it would put another file in the
-/// export. Any listing failure is an error: a partial list would read as a
-/// quiet week.
+/// export. Where `dir`, below `earlier`, is itself a link or junction, the
+/// writer cannot register there and writes only `.kept.log` names, so nothing
+/// else is taken from where it leads. Any listing or opening failure is an
+/// error: a partial list would read as a quiet week.
 pub fn log_files_in_window(
     dir: &Path,
     earlier: Option<&Path>,
     now: OffsetDateTime,
-) -> io::Result<Vec<(String, PathBuf)>> {
+) -> io::Result<Vec<(String, File)>> {
     let oldest = (now.date() - Duration::days(EXPORT_DAYS - 1)).to_string();
     let newest = now.date().to_string();
     let prefix = match (earlier, dir.file_name()) {
         (Some(_), Some(folder)) => format!("{}/", folder.to_string_lossy()),
         _ => String::new(),
     };
+    let linked = earlier.is_some() && std::fs::symlink_metadata(dir)?.is_symlink();
+    // Leading back to `earlier`, `dir` holds nothing that listing lacks.
+    let alias = match earlier {
+        Some(above) if linked => std::fs::canonicalize(dir)? == std::fs::canonicalize(above)?,
+        _ => false,
+    };
     let sources = earlier
-        .map(|folder| (folder, String::new()))
+        .map(|folder| (folder, String::new(), false))
         .into_iter()
-        .chain(std::iter::once((dir, prefix)));
+        .chain((!alias).then_some((dir, prefix, linked)));
     let mut files = Vec::new();
-    for (rank, (folder, prefix)) in sources.enumerate() {
+    for (rank, (folder, prefix, kept_only)) in sources.enumerate() {
         for entry in std::fs::read_dir(folder)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let Some(date) = source_date(&name) else {
                 continue;
             };
+            let kept = name.ends_with(".kept.log");
             if date >= oldest.as_str()
                 && date <= newest.as_str()
+                && (kept || !kept_only)
                 && !entry.file_type()?.is_symlink()
             {
-                let key = (date.to_string(), rank, name.ends_with(".kept.log"));
-                files.push((key, format!("{prefix}{name}"), entry.path()));
+                let key = (date.to_string(), rank, kept);
+                files.push((key, format!("{prefix}{name}"), open_log(&entry.path())?));
             }
         }
     }
-    files.sort();
+    files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(files
         .into_iter()
-        .map(|(_, label, path)| (label, path))
+        .map(|(_, label, file)| (label, file))
         .collect())
 }
 
 fn for_each_line(
-    path: &Path,
+    mut file: &File,
     length: u64,
     mut visit: impl FnMut(&str) -> io::Result<()>,
 ) -> io::Result<()> {
-    let mut reader = BufReader::new(std::fs::File::open(path)?.take(length));
+    file.rewind()?;
+    let mut reader = BufReader::new(file.take(length));
     let mut line = Vec::new();
     while reader.read_until(b'\n', &mut line)? > 0 {
         visit(&String::from_utf8_lossy(&line))?;
@@ -809,15 +850,16 @@ pub fn write_export(
     mut scrubber: AddressScrubber,
 ) -> io::Result<()> {
     let mut files = Vec::new();
-    for (label, path) in log_files_in_window(dir, earlier, now)? {
-        // Today's file grows while it is read: both passes stop at this length,
-        // so no line is written that the first pass did not learn from.
-        let length = std::fs::metadata(&path)?.len();
-        for_each_line(&path, length, |line| {
+    for (label, file) in log_files_in_window(dir, earlier, now)? {
+        // Today's file grows while it is read: both passes read this one handle
+        // up to this length, so no line is written that the first pass did not
+        // learn from.
+        let length = file.metadata()?.len();
+        for_each_line(&file, length, |line| {
             scrubber.learn(line);
             Ok(())
         })?;
-        files.push((label, path, length));
+        files.push((label, file, length));
     }
 
     writeln!(out, "Fluux diagnostics")?;
@@ -837,9 +879,9 @@ pub fn write_export(
     if !export_note.is_empty() {
         writeln!(out, "{}", scrubber.scrub(export_note))?;
     }
-    for (label, path, length) in files {
+    for (label, file, length) in files {
         writeln!(out, "\n===== {label} =====")?;
-        for_each_line(&path, length, |line| {
+        for_each_line(&file, length, |line| {
             out.write_all(scrubber.scrub(line).as_bytes())
         })?;
     }
@@ -1476,6 +1518,130 @@ INFO webview: start server=tls://{addr}:00005223"#,
             assert_eq!(std::fs::read_to_string(&source).unwrap(), held);
         }
         std::fs::remove_dir_all(&outer).unwrap();
+    }
+
+    fn link_folder(target: &Path, link: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, link).unwrap();
+        // A junction, unlike a link, needs no privilege to create.
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .status()
+            .unwrap()
+            .success());
+    }
+
+    fn save_linked(outer: &Path) -> String {
+        let saved = outer.join("diagnostics.txt");
+        save_export(&saved, "[Environment]", &outer.join("daily"), Some(outer), now(), "").unwrap();
+        std::fs::read_to_string(saved).unwrap()
+    }
+
+    // Through a `daily` that leads to the log folder itself, a second listing
+    // would repeat every log in the export.
+    #[test]
+    fn a_daily_link_to_the_folder_above_exports_each_log_once() {
+        let outer = temp_dir("alias");
+        write(&outer, "fluux.2026-03-29.log", "before the update\n");
+        write(&outer, "fluux.2026-03-30.kept.log", "unprotected\n");
+        link_folder(&outer, &outer.join("daily"));
+
+        let text = save_linked(&outer);
+        assert!(
+            text.ends_with(
+                "[Environment]\n\n===== fluux.2026-03-29.log =====\nbefore the update\n\
+                 \n===== fluux.2026-03-30.kept.log =====\nunprotected\n"
+            ),
+            "{text}"
+        );
+        std::fs::remove_dir_all(&outer).unwrap();
+    }
+
+    // Where `daily` leads elsewhere, Fluux writes only the spare name there, so
+    // any other dated file is not one of its logs.
+    #[test]
+    fn a_linked_daily_folder_gives_only_its_spare_logs() {
+        let outer = temp_dir("linked");
+        let elsewhere = temp_dir("linked-target");
+        write(&outer, "fluux.2026-03-29.log", "before the update\n");
+        write(&elsewhere, "fluux.2026-03-30.log", "someone else's file\n");
+        write(&elsewhere, "fluux.2026-03-30.kept.log", "unprotected\n");
+        link_folder(&elsewhere, &outer.join("daily"));
+
+        let text = save_linked(&outer);
+        assert!(
+            text.ends_with(
+                "[Environment]\n\n===== fluux.2026-03-29.log =====\nbefore the update\n\
+                 \n===== daily/fluux.2026-03-30.kept.log =====\nunprotected\n"
+            ),
+            "{text}"
+        );
+        std::fs::remove_dir_all(&outer).unwrap();
+        std::fs::remove_dir_all(&elsewhere).unwrap();
+    }
+
+    /// Replaces `source` with another file as the export starts to be written,
+    /// which is after the first pass over the logs.
+    struct ReplacedMidway {
+        source: PathBuf,
+        replacement: Option<PathBuf>,
+        text: Vec<u8>,
+    }
+
+    impl Write for ReplacedMidway {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if let Some(replacement) = self.replacement.take() {
+                std::fs::rename(replacement, &self.source)?;
+            }
+            self.text.write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    // Addresses are learned in a first pass: a file put under the same name after
+    // it would be written without having been learned from, or not be a log.
+    #[test]
+    fn both_passes_read_the_file_that_was_opened() {
+        let dir = temp_dir("replaced");
+        write(&dir, "fluux.2026-03-30.log", "the opened log\n");
+        write(&dir, "other.txt", "a replacement\n");
+        let mut out = ReplacedMidway {
+            source: dir.join("fluux.2026-03-30.log"),
+            replacement: Some(dir.join("other.txt")),
+            text: Vec::new(),
+        };
+        let scrubber = AddressScrubber::new(RandomState::new());
+        write_export(&mut out, "[Environment]", &dir, None, now(), "", scrubber).unwrap();
+
+        let text = String::from_utf8(out.text).unwrap();
+        assert!(out.replacement.is_none() && text.ends_with("the opened log\n"), "{text}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // A pipe under a log's name has no writer, so a plain open would never return.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_under_a_log_name_fails_the_export_without_waiting() {
+        let dir = temp_dir("pipe");
+        let pipe = dir.join("fluux.2026-03-30.log");
+        assert!(std::process::Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success());
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let exported = dir.clone();
+        std::thread::spawn(move || sender.send(export(&exported).is_err()));
+
+        let failed = receiver.recv_timeout(std::time::Duration::from_secs(10));
+        assert_eq!(failed, Ok(true), "the export waited on the pipe or read it");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
