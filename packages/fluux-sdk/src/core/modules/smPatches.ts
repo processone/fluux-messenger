@@ -420,6 +420,9 @@ function startsNewSession(element: Element): boolean {
  * Runs ahead of xmpp.js, which handles `<resumed/>` after this 'element' event.
  * During a FAST sign-in it applies only the success the sign-in accepts, once
  * the server's proof verified, so a refused success leaves the queue as it was.
+ * A SCRAM sign-in relies on the SCRAM check in front of xmpp.js's element entry
+ * point (see scramServerSignature.ts) to empty a success it refuses and drop any
+ * success the client's open attempt does not get, before this listener reads it.
  *
  * Guard: only patches real xmpp.js clients — test mocks (which lack outbound_q)
  * are left untouched.
@@ -431,9 +434,7 @@ export function patchSmResumeQueue(xmppClient: Client, onResumed?: (session: str
   xmppClient.prependListener('element', (element: Element) => {
     if (startsNewSession(element)) {
       afterFastProof(xmppClient, element, () => {
-        // Nothing can have been sent in the new session yet. A SCRAM success gets
-        // here before its server signature is checked; without the old id, one
-        // that then fails the check leaves the kept stanzas alone.
+        // Nothing can have been sent in the new session yet.
         sm.id = ''
         sm.outbound = 0
         sm.outbound_q = []

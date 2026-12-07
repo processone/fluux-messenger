@@ -761,7 +761,7 @@ export const connectionMachine = setup({
       states: {
         /** Resource conflict — another client connected with same resource */
         conflict: {},
-        /** Authentication failed — wrong password or account issue */
+        /** Authentication failed — wrong password, account issue, or a server that failed its SCRAM or FAST proof */
         authFailed: {},
         /** Exhausted all reconnect attempts */
         maxRetries: {},
