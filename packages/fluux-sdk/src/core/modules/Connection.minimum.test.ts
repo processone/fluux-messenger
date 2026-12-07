@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
 import { ConnectionCancelledError, MinimumLevelActionError } from '../errors'
 import { XMPPClient, bindStoresForTesting } from '../XMPPClient'
 import { createMockXmppClient, createMockStores } from '../test-utils'
@@ -360,6 +360,11 @@ describe('approved minimum connection routing contract', () => {
     ['a save still running', () => { refusal = new Error('Minimum connection level is being saved; connect again once it is') }, 'reconnecting'],
     ['a server that cannot meet it for now', () => { vi.mocked(adapter.startProxy).mockRejectedValue(new Error('tls-error minimum-level')) }, 'reconnecting'],
   ] as const)('settles a reconnect as %s requires', async (_case, arrange, outcome) => {
+    // Bug seen on a phone build: its minifier renamed the class, the refusal went unrecognized and
+    // reconnection never ended. Tests run unminified, so rename it here.
+    const className = Object.getOwnPropertyDescriptor(MinimumLevelActionError, 'name')!
+    Object.defineProperty(MinimumLevelActionError, 'name', { ...className, value: 'e' })
+    onTestFinished(() => { Object.defineProperty(MinimumLevelActionError, 'name', className) })
     setup()
     const pending = client.connect(options)
     await vi.advanceTimersByTimeAsync(0)
