@@ -136,6 +136,7 @@ pub fn decrypt_tsk_with_passphrase(message_armored: &str, passphrase: &str) -> R
     let password = Password::from(prepare_passphrase(passphrase));
     let helper = BackupHelper {
         password: &password,
+        policy: &policy,
     };
     let mut decryptor = DecryptorBuilder::from_bytes(message_armored.as_bytes())
         .context("parse backup ciphertext")?
@@ -172,6 +173,7 @@ pub fn decrypt_all_tsks_with_passphrase(
     let password = Password::from(prepare_passphrase(passphrase));
     let helper = BackupHelper {
         password: &password,
+        policy: &policy,
     };
     let mut decryptor = DecryptorBuilder::from_bytes(message_armored.as_bytes())
         .context("parse backup ciphertext")?
@@ -205,6 +207,7 @@ pub fn decrypt_all_tsks_with_passphrase(
 
 struct BackupHelper<'a> {
     password: &'a Password,
+    policy: &'a StandardPolicy<'a>,
 }
 
 impl VerificationHelper for BackupHelper<'_> {
@@ -232,7 +235,10 @@ impl DecryptionHelper for BackupHelper<'_> {
         decrypt: &mut dyn FnMut(Option<SymmetricAlgorithm>, &SessionKey) -> bool,
     ) -> openpgp::Result<Option<Cert>> {
         for skesk in skesks {
-            if let Ok((algo, sk)) = skesk.decrypt(self.password) {
+            // The S2K parameters come from the backup, which the server or
+            // another client wrote; the policy's Argon2 limits refuse ones
+            // that would exhaust memory or time.
+            if let Ok((algo, sk)) = skesk.decrypt_with_policy(self.password, self.policy) {
                 if decrypt(algo, &sk) {
                     return Ok(None);
                 }
