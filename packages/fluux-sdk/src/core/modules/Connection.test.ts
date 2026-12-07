@@ -7,7 +7,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { ClientOptions } from '@xmpp/client'
 import { XMPPClient, getInternalSurfaceForTesting, bindStoresForTesting } from '../XMPPClient'
 import { FastTokenLogoutError } from '../errors'
-import { FastServerProofError } from '../fastServerProof'
+import { FastServerProofError, FastTokenFailureError } from '../fastServerProof'
 import {
   DIRECT_WEBSOCKET_PRECHECK_TIMEOUT_MS,
   FOREGROUND_VERIFY_TIMEOUT_MS,
@@ -416,9 +416,13 @@ describe('XMPPClient Connection', () => {
       )
     })
 
-    // A token sign-in the server failed to prove ends with its own explanation: it
-    // is not a transport failure to retry, and not a wrong password.
-    it('ends a startup sign-in refused for its FAST proof and closes its client instead of retrying it', async () => {
+    // A token sign-in the server failed to prove, or answered with a failure other than
+    // declining the token, ends with its own explanation: it is not a transport failure
+    // to retry, and not a wrong password.
+    it.each([
+      ['refused for its FAST proof', () => new FastServerProofError('wrong')],
+      ['ended by the server with a failure for its FAST token', () => new FastTokenFailureError('aborted')],
+    ])('ends a startup sign-in %s and closes its client instead of retrying it', async (_label, makeRefusal) => {
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',
         server: 'example.com',
@@ -430,7 +434,7 @@ describe('XMPPClient Connection', () => {
       const socketEnd = vi.fn()
       ;(mockXmppClientInstance as any).removeAllListeners = removeAllListeners
       ;(mockXmppClientInstance as any).socket = { writable: true, end: socketEnd }
-      const refusal = new FastServerProofError('wrong')
+      const refusal = makeRefusal()
       mockXmppClientInstance._emit('error', refusal)
 
       await expect(connectPromise).rejects.toBe(refusal)

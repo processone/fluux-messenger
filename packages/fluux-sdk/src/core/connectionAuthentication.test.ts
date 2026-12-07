@@ -5,7 +5,8 @@ import { XMPPClient, bindStoresForTesting } from './XMPPClient'
 import { createMockStores } from './test-utils'
 import { createInMemoryFastTokenStorage, saveFastToken, fetchFastToken } from './fastTokenStorage'
 import { classifyConnectionError } from './modules/transportErrors'
-import { FAST_HOLD_LIMIT } from './fastServerProof'
+import { FAST_HOLD_LIMIT, FAST_HOLD_SIZE } from './fastServerProof'
+import { SASL_AUTH_TIMEOUT_MS } from './modules/connectionTimeouts'
 
 const JID = 'fixture@example.invalid'
 const GOOD = "local-only-ô-Ł-'\"-secret"
@@ -15,14 +16,23 @@ const ROTATED = { token: 'rotated-fixture-token', expiry: '2099-01-02T00:00:00Z'
 
 type Proof = 'valid' | 'missing' | 'wrong' | 'malformed'
 /** What the server sends back for the FAST authenticate. */
-type FastAnswer = 'success' | 'resumption' | 'resumed-without-success' | 'bound-without-success' | 'second-success' | 'redirected' | 'failed' | 'failed-without-condition' | keyof typeof AHEAD
+type FastAnswer = 'success' | 'resumption' | 'resumed-without-success' | 'bound-without-success' | 'second-success' | 'redirected' | keyof typeof FAILURES | keyof typeof AHEAD
 const NS_SM = 'urn:xmpp:sm:3'
 const NS_STREAM = 'http://etherx.jabber.org/streams'
 const NS_SASL2 = 'urn:xmpp:sasl:2'
+const NS_SASL = 'urn:ietf:params:xml:ns:xmpp-sasl'
 const UNCONFIRMED = xml('message', { to: 'peer@example.invalid', id: 'unconfirmed-1', type: 'chat' }, xml('body', {}, 'sent before the reconnect'))
 
 function peerMessage(id = 'peer-1') {
   return xml('message', { from: 'peer@example.invalid/desk', to: `${JID}/fixture-resource`, id, type: 'chat' }, xml('body', {}, 'sent while you were away'))
+}
+
+/** A SASL2 failure other than the token being declined, with the condition it carries. */
+const FAILURES = {
+  'failed': () => xml('aborted', { xmlns: NS_SASL }),
+  'failed-without-condition': () => null,
+  // xmpp.js reads a condition by its name alone, so it would take this one for a declined token.
+  'declined-in-another-namespace': () => xml('not-authorized', { xmlns: 'urn:example:not-sasl' }),
 }
 
 /** What the server sends ahead of a resumption's success. */
@@ -88,13 +98,18 @@ function fastSuccess(proof: Proof, resumption: boolean) {
 
 afterEach(() => { vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks() })
 
-async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid', answer = 'success', trailing = false, then, handshake = false, tokenDeleteFails = false, lateSuccess = false }: {
+async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid = JID, proof = 'valid', answer = 'success', trailing = false, then, afterDeadline = false, handshake = false, tokenDeleteFails = false, lateSuccess = false }: {
   token: boolean; acceptToken: boolean; password?: string; sasl2?: boolean; typedJid?: string; proof?: Proof
   answer?: FastAnswer
   /** The server sends trailingTraffic, or these elements, right behind the success, in the same read. */
   trailing?: boolean | (() => unknown[])
-  /** Right behind that, while the proof is checked, the stream ends or the SDK discards the client (with `handshake`). */
-  then?: 'disconnect' | 'discard'
+  /**
+   * Right behind that, while the proof is checked, the server closes the stream, the
+   * socket closes or the SDK discards the client (with `handshake`).
+   */
+  then?: 'close' | 'disconnect' | 'discard'
+  /** Then the SDK's deadline for the sign-in passes. */
+  afterDeadline?: boolean
   /** Also run the SDK's connection handshake, which decides when the sign-in is ready. */
   handshake?: boolean
   /** Storage that fails to delete the token and cannot be read from then on, as a locked keychain. */
@@ -126,6 +141,8 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
   entity.socket = { end: () => { socketEnds++ } }
   let streamEnded = false
   const verifications = vi.spyOn(crypto.subtle, 'verify')
+  // Every error the client emits, also once the SDK removed its listeners, when emitting one throws.
+  const emitted = vi.spyOn(entity, 'emit')
   const attempts: string[] = []
   const errors: any[] = []
   let accepted = false
@@ -203,15 +220,19 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
           : xml('features', { xmlns: NS_STREAM }, xml('bind', { xmlns: 'urn:ietf:params:xml:ns:xmpp-bind' })))
         return
       }
-      if (fast && (answer === 'failed' || answer === 'failed-without-condition')) {
-        reply(xml('failure', { xmlns: ns }, ...(answer === 'failed' ? [xml('aborted', { xmlns: 'urn:ietf:params:xml:ns:xmpp-sasl' })] : [])))
+      if (fast && answer in FAILURES) {
+        const condition = FAILURES[answer as keyof typeof FAILURES]()
+        reply(xml('failure', { xmlns: ns }, ...(condition ? [condition] : [])))
         return
       }
       reply(!valid
-        ? xml('failure', { xmlns: ns }, xml('not-authorized', { xmlns: 'urn:ietf:params:xml:ns:xmpp-sasl' }))
+        // As ejabberd 26.09 refuses a token or a password over SASL2: text first, then the condition.
+        ? xml('failure', { xmlns: ns }, ...(sasl2 ? [xml('text', {}, 'Invalid username or password')] : []), xml('not-authorized', { xmlns: NS_SASL }))
         : fast ? fastSuccess(proof, answer === 'resumption')
           : xml('success', { xmlns: ns }, ...(sasl2 ? [xml('authorization-identifier', {}, JID)] : [])))
       if (fast && trailing) for (const element of trailing === true ? trailingTraffic(answer === 'resumption') : trailing()) reply(element)
+      // As xmpp.js reads the server's stream close: it stops reading, then reports it.
+      if (fast && then === 'close') { entity._detachParser(); entity._status('close', { clean: true }) }
       if (fast && then === 'disconnect') entity.emit('disconnect', { clean: false })
       if (fast && then === 'discard') (sdk as any).connection.cleanupClient()
       if (fast && then) streamEnded = true
@@ -230,8 +251,9 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
     reply(fastSuccess('missing', false))
     for (let i = 0; i < 20; i++) await Promise.resolve()
   }
+  if (afterDeadline) await vi.advanceTimersByTimeAsync(SASL_AUTH_TIMEOUT_MS)
   const sm = entity.streamManagement
-  const result = { attempts, accepted, sentPasswords, sentUsernames, streamUser: entity.jid?.local, jid: entity.jid?.toString(), onlineEvents, received, smSent, smInbound: sm.inbound, smEnabled: sm.enabled, smQueue: sm.outbound_q.map((item: any) => item.stanza?.attrs.id), smOutbound: sm.outbound, settledResumptions: settledResumptions.mock.calls, ready, handshakeErrors, errors, socketEnds, remainingToken: fetchFastToken(JID, memory), authMethod: stores.connection.setAuthMethod.mock.calls.at(-1)?.[0], authMechanism: stores.connection.setAuthMechanism.mock.calls.at(-1)?.[0], logs: logs() }
+  const result = { attempts, accepted, sentPasswords, sentUsernames, streamUser: entity.jid?.local, jid: entity.jid?.toString(), onlineEvents, received, smSent, smInbound: sm.inbound, smEnabled: sm.enabled, smQueue: sm.outbound_q.map((item: any) => item.stanza?.attrs.id), smOutbound: sm.outbound, settledResumptions: settledResumptions.mock.calls, ready, handshakeErrors, errors, emittedErrors: emitted.mock.calls.filter(([event]) => event === 'error').map(([, error]) => error), socketEnds, remainingToken: fetchFastToken(JID, memory), authMethod: stores.connection.setAuthMethod.mock.calls.at(-1)?.[0], authMechanism: stores.connection.setAuthMechanism.mock.calls.at(-1)?.[0], logs: logs() }
   sdk.cancelReconnect()
   return result
 }
@@ -316,11 +338,11 @@ function expectRefused(r: Negotiation, proof: 'missing' | 'wrong', successRead: 
   expect(r.logs.some(line => line.startsWith('Auth succeeded'))).toBe(false)
 }
 
-/** Nothing the exchange did once its stream ended counted, and the token it was answered for stays. */
+/** Nothing the exchange did once its stream ended counted, nothing was reported, and the token it was answered for stays. */
 function expectRetired(r: Negotiation) {
   expect(r.attempts).toEqual(['HT-SHA-256-NONE'])
   expect(r.sentPasswords).toEqual([])
-  expect(r.errors).toEqual([])
+  expect([r.errors, r.emittedErrors]).toEqual([[], []])
   expect(r.ready).toEqual([])
   expect(r.received).toEqual(['features', 'success'])
   expect([r.jid, r.onlineEvents]).toEqual([JID, 0])
@@ -360,10 +382,10 @@ describe('FAST server proof', () => {
     expect([r.smQueue, r.smOutbound, r.settledResumptions]).toEqual([[], 1, [['previous-sm-id', 1]]])
   })
 
-  it('starts the next stream on the same client afresh when a FAST sign-in\'s stream ends unanswered', async () => {
-    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'redirected' })
+  it('starts the next stream on the same client afresh when a FAST sign-in\'s stream ends unanswered, with nothing reported for the earlier one past its deadline', async () => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'redirected', afterDeadline: true })
     expect(r.attempts).toEqual(['HT-SHA-256-NONE', 'HT-SHA-256-NONE'])
-    expect(r.errors).toEqual([])
+    expect([r.errors, r.emittedErrors]).toEqual([[], []])
     expect(r.jid).toBe(`${JID}/fixture-resource`)
     expect(r.remainingToken?.token).toBe(ROTATED.token)
   })
@@ -411,25 +433,35 @@ describe('FAST server proof', () => {
   })
 
   it.each([
-    ['a failure other than a declined token', 'failed'],
-    ['a failure without a condition', 'failed-without-condition'],
-  ] as const)('ends the sign-in on %s from the server, without trying the password', async (_label, answer) => {
+    ['a failure other than a declined token', 'failed', 'aborted'],
+    ['a failure without a condition', 'failed-without-condition', null],
+    ['a declined token outside the SASL namespace', 'declined-in-another-namespace', null],
+  ] as const)('ends the sign-in on %s from the server, without trying the password, and deletes the token', async (_label, answer, condition) => {
     const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer, handshake: true })
     expect(r.attempts).toEqual(['HT-SHA-256-NONE'])
     expect(r.sentPasswords).toEqual([])
     expect(r.errors).toHaveLength(1)
-    if (answer === 'failed') expect(r.errors[0]).toMatchObject({ name: 'SASLError', condition: 'aborted' })
+    expect(r.errors[0]).toMatchObject({
+      name: 'FastTokenFailureError',
+      condition,
+      tokenRemoved: true,
+      message: `The server ended the sign-in with this device's token (${condition ?? 'no known reason'})`,
+    })
+    expect(classifyConnectionError(r.errors[0].message)).toBe('unknown')
     expect(r.handshakeErrors).toEqual([r.errors[0]])
     expect([r.jid, r.onlineEvents, r.ready]).toEqual([JID, 0, []])
+    expect(r.remainingToken).toBeNull()
   })
 
   it.each([
-    ['valid', 'the stream ends', 'disconnect'],
+    ['valid', 'the server closes the stream', 'close'],
+    ['valid', 'the socket closes', 'disconnect'],
     ['valid', 'the SDK discards the client', 'discard'],
-    ['wrong', 'the stream ends', 'disconnect'],
+    ['wrong', 'the server closes the stream', 'close'],
+    ['wrong', 'the socket closes', 'disconnect'],
     ['wrong', 'the SDK discards the client', 'discard'],
-  ] as const)('applies nothing from a resumption with a %s proof when %s while the proof is checked, and keeps the token', async (proof, _label, then) => {
-    expectRetired(await negotiate({ token: true, acceptToken: true, password: GOOD, proof, answer: 'resumption', trailing: true, then, handshake: true }))
+  ] as const)('applies nothing from a resumption with a %s proof when %s while the proof is checked, reports nothing past the sign-in deadline, and keeps the token', async (proof, _label, then) => {
+    expectRetired(await negotiate({ token: true, acceptToken: true, password: GOOD, proof, answer: 'resumption', trailing: true, then, afterDeadline: true, handshake: true }))
   })
 
   it('refuses a success without proof on the stream after a redirect, which the earlier stream\'s exchange does not apply', async () => {
@@ -453,6 +485,14 @@ describe('FAST server proof', () => {
   it('ends the connection, applying nothing, when the server sends more behind its success than the client holds', async () => {
     const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'resumption', handshake: true,
       trailing: () => Array.from({ length: FAST_HOLD_LIMIT + 1 }, (_, i) => peerMessage(`peer-${i}`)) })
+    expect(r.socketEnds).toBe(1)
+    expectRetired(r)
+  })
+
+  it('ends the connection, applying nothing, when what the server sends behind its success is larger than the client holds', async () => {
+    const body = 'x'.repeat(FAST_HOLD_SIZE / 2)
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer: 'resumption', handshake: true,
+      trailing: () => Array.from({ length: 2 }, (_, i) => xml('message', { from: 'peer@example.invalid/desk', id: `large-${i}`, type: 'chat' }, xml('body', {}, body))) })
     expect(r.socketEnds).toBe(1)
     expectRetired(r)
   })

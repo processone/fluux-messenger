@@ -128,6 +128,8 @@ declare module '@xmpp/client' {
     send: (element: Element) => void
     nonza: (nonza: Element) => void
     disconnect: (context: DisconnectContext) => void
+    /** The server closed the stream; the socket may still be open. */
+    close: (context: DisconnectContext) => void
   }
 
   export interface SaslFactory {

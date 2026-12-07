@@ -67,7 +67,7 @@ import { resolveSmRequestSeconds } from './smResumptionPolicy'
 import { ClientStateIndication } from './clientStateIndication'
 import { fetchFastToken, saveFastToken, deleteFastToken } from '../fastTokenStorage'
 import { invalidateFastTokenOnServer } from '../fastTokenInvalidation'
-import { FastServerProofError, refuseUnverifiedSignIn, requireFastServerProof } from '../fastServerProof'
+import { FastExchangeEndedError, FastServerProofError, FastTokenFailureError, refuseUnverifiedSignIn, requireFastServerProof } from '../fastServerProof'
 import { buildUserAgentElement } from '../userAgent'
 import { ProxyManager } from './proxyManager'
 import { ConnectionSecurityTracker } from './connectionSecurity'
@@ -2097,6 +2097,9 @@ export class Connection extends BaseModule {
           ])
           authentication.succeeded()
         } catch (error) {
+          // Its stream is gone, and with it what the attempt was for: nothing to
+          // report, and a client the SDK discarded has no listener left for an error.
+          if (error instanceof FastExchangeEndedError) return
           authentication.failed()
           throw error
         } finally {
@@ -2743,12 +2746,13 @@ export class Connection extends BaseModule {
       const message = err.message?.toLowerCase() || ''
       logInfo(`Stream error: ${message}`)
 
-      if (err instanceof FastServerProofError) {
+      if (err instanceof FastServerProofError || err instanceof FastTokenFailureError) {
         // Ends this sign-in with its own explanation: neither a transport failure
         // to retry on another endpoint nor a wrong password. xmpp.js leaves the
         // refused stream open, so the client is closed here; cleanupClient keeps
         // its unacknowledged messages for the next session.
-        this.sendMachineEvent({ type: 'AUTH_ERROR', error: err.message }, 'stream-error:fast-proof')
+        this.sendMachineEvent({ type: 'AUTH_ERROR', error: err.message },
+          err instanceof FastServerProofError ? 'stream-error:fast-proof' : 'stream-error:fast-token-failure')
         this.stores.console.addEvent(`Sign-in refused: ${err.message}`, 'error')
         if (this.xmpp === client) this.cleanupClient()
       } else if (message.includes('conflict')) {

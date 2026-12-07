@@ -185,10 +185,12 @@ reported online or resumed, and the password is not sent on that stream. The
 SDK deletes the stored token, so the next connection signs in with the
 password. When the storage adapter cannot delete it, the error says so and its
 `tokenRemoved` is false; the next connection may then offer the same token
-again. A token the server declines (`not-authorized` or `credentials-expired`)
-is deleted and the password is tried on the same stream; any other failure the
-server answers the token with ends the connection with that error, without the
-password.
+again. A token the server declines (`not-authorized` or `credentials-expired`
+in the SASL namespace) is deleted and the password is tried on the same stream.
+Any other failure the server answers the token with ends the connection the
+same way, with an error named `FastTokenFailureError` whose `condition` is the
+server's SASL condition, or null when it gave none in the SASL namespace: the
+password is not sent and the token is deleted.
 
 For explicit logout, call `disconnect({ invalidateFastToken: true })`. The SDK
 removes the local token synchronously, requests server-side invalidation, and
