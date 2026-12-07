@@ -176,7 +176,7 @@ tower = { version = "0.5", features = ["util"] }
 # Same version the app's windowing already resolves to. The Windows minimize
 # tests drive a real window with it (tests/windows_minimize_to_tray.rs).
 [target.'cfg(target_os = "windows")'.dev-dependencies]
-tao = "0.37"
+tao = "0.38"
 
 # user-idle for Windows (macOS uses ioreg, Linux uses direct X11 calls)
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -188,7 +188,7 @@ tauri-winrt-notification = "0.8"
 # Installed memory for the [Environment] log line (src/diagnostics.rs) and the
 # process and memory readings for [Resources], and where an exported log's handle
 # is. Already in the graph through tauri and tao.
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_ProcessStatus", "Win32_System_SystemInformation", "Win32_System_Threading"] }
 
 # ctor for Linux to set env vars before main() - required for WebKitGTK workaround
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -211,7 +211,7 @@ webkit2gtk = { version = "=2.0.2", features = ["v2_32"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # Reuse the vendored runtime dependency; its narrow startup termination gate
 # preserves Wry's navigation delegate and default behavior after startup.
-wry = { version = "=0.57.3", default-features = false, features = ["fluux-startup-recovery"] }
+wry = { version = "=0.58.2", default-features = false, features = ["fluux-startup-recovery"] }
 # Same Security framework wrapper used by iOS; macOS retains file-based items.
 security-framework = "3"
 # Exact native references for interruption-safe retirement of legacy copies.
