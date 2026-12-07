@@ -10,9 +10,17 @@ const reading: ConnectionSecurity = {
   suite: { id: 0x1302, name: 'TLS13_AES_256_GCM_SHA384' }, obsolete: [],
 }
 
-async function boot(page: Page) {
+type Host = { shell: 'desktop' | 'mobile'; os: 'linux' | 'android' }
+
+// The demo runs in a browser, so it is the web unless a journey presents it as an app that reads
+// the native TLS report.
+async function boot(page: Page, host: Host | 'web' = { shell: 'desktop', os: 'linux' }) {
   await bootDemo(page, '/demo.html?tutorial=false')
-  await page.evaluate(() => (window as unknown as { __demoClient: { stopAnimation(): void } }).__demoClient.stopAnimation())
+  await page.evaluate(host => {
+    const w = window as unknown as { __demoClient: { stopAnimation(): void }; __setPlatformForTesting(host: Host): void }
+    w.__demoClient.stopAnimation()
+    if (host !== 'web') w.__setPlatformForTesting(host)
+  }, host)
   await page.getByRole('button', { name: 'Settings', exact: true }).click()
   await page.getByRole('button', { name: 'Profile', exact: true }).click()
   await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor()
@@ -89,7 +97,9 @@ test('pointer-opened Connection details restore the row after Escape and Close',
 })
 
 test('an open Connection detail follows checking and disconnect rather than keeping its previous level', async ({ page }) => {
-  await boot(page)
+  // Desktop reloads its webview before the next sign-in and the demo would come back as the web,
+  // so this journey reads the native report as Android, which keeps the sign-in screen in place.
+  await boot(page, { shell: 'mobile', os: 'android' })
   await nativeReading(page)
   await page.getByRole('button', { name: /Connection Level 3/ }).click()
   await page.evaluate(() => {
@@ -105,4 +115,25 @@ test('an open Connection detail follows checking and disconnect rather than keep
   await expect(dialog).toHaveCount(0)
   await expect(page.getByLabel('JID (Jabber ID)', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: /Connection Level 3/ })).toHaveCount(0)
+})
+
+// Captain's ruling: the web version does not offer the TLS connection security level. A browser
+// negotiates TLS itself, so the web keeps only the transport the Connection row showed before.
+test('the web shows the WebSocket transport without a security level or details', async ({ page }) => {
+  await boot(page, 'web')
+  await page.evaluate(() => {
+    const store = (window as unknown as { __connectionStore: { getState(): { setConnectionMethod(method: string): void; setConnectionSecurity(report: ConnectionSecurity): void } } }).__connectionStore.getState()
+    store.setConnectionMethod('websocket')
+    store.setConnectionSecurity({ status: 'unknown', route: 'websocket', identity: 'browser', version: null, group: null, suite: null, obsolete: [] })
+  })
+  const account = page.locator('section', { has: page.getByRole('heading', { name: 'Account', exact: true }) }).last()
+  await expect(account.getByText('Connection', { exact: true })).toBeVisible()
+  await expect(account.getByText('WebSocket', { exact: true })).toBeVisible()
+  await expect(account.getByText('SCRAM-SHA-256', { exact: true })).toBeVisible()
+  await expect(account.getByText(/level unknown|Not available|Not encrypted/)).toHaveCount(0)
+  await expect(account.getByRole('button', { name: /^Connection/ })).toHaveCount(0)
+  await expect(account.getByLabel('Minimum connection level')).toHaveCount(0)
+  await capture(page, 'web-account')
+  await account.getByText('Connection', { exact: true }).click()
+  await expect(page.getByRole('dialog', { name: 'Connection security' })).toHaveCount(0)
 })
