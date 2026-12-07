@@ -23,7 +23,9 @@ interface DiscoveryProof { features: string[]; count: number; epoch: number; con
 interface AccountState { consent: RoomReadConsent; sent: Record<string, Position> }
 interface DiscoveryRequest {
   epoch: number; connection: DiscoveryProof['connection']; task: Promise<boolean>; isCurrent: () => boolean
-  retryStep: number; retryAt?: number; retryTimer?: ReturnType<typeof setTimeout>
+  // retryDue is retryAt's deadline on the elapsed-time clock, so a wall-clock change can
+  // neither stretch nor skip a delay carried across a viewing reset.
+  retryStep: number; retryAt?: number; retryDue?: number; retryTimer?: ReturnType<typeof setTimeout>
 }
 export const ROOM_MARKER_DISCOVERY_RETRY_DELAYS = [5_000, 10_000, 20_000, 40_000, 60_000] as const
 const REQUEST_RETRY_MS = ROOM_MARKER_DISCOVERY_RETRY_DELAYS[0]
@@ -1177,13 +1179,13 @@ export class RoomReadMarkers extends BaseModule {
     for (const [key, request] of carried) {
       const [owner, roomJid] = JSON.parse(key) as [string, string]
       if (owner !== account || !this.positions.has(key)) continue
-      if (request.retryAt === undefined) { void this.discover(roomJid).catch(() => {}); continue }
+      if (request.retryDue === undefined) { void this.discover(roomJid).catch(() => {}); continue }
       // A failed check waiting out its delay keeps that delay and step:
       // a focus change is no reason to ask a failing room early.
       const query = this.capture()
       const entry: DiscoveryRequest = { epoch: request.epoch, connection: request.connection, task: Promise.resolve(false), isCurrent: query.isCurrent, retryStep: request.retryStep }
       this.discovery.set(key, entry)
-      this.retryLater(roomJid, key, entry, query, Math.max(0, request.retryAt - Date.now()))
+      this.retryLater(roomJid, key, entry, query, Math.max(0, request.retryDue - performance.now()))
     }
     return ended
   }
@@ -1394,6 +1396,7 @@ export class RoomReadMarkers extends BaseModule {
 
   private retryLater(roomJid: string, key: string, request: DiscoveryRequest, query: { isCurrent: () => boolean }, delay: number) {
     request.retryAt = Date.now() + delay
+    request.retryDue = performance.now() + delay
     request.retryTimer = setTimeout(() => {
       if (this.discovery.get(key) !== request || !query.isCurrent()) return
       // The elapsed timer is the due signal, even if wall time moved back.

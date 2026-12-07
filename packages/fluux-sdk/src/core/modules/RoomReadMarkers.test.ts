@@ -980,7 +980,6 @@ describe('RoomReadMarkers', () => {
     expect(send).not.toHaveBeenCalled()
   })
 
-  // Intent (review of the focus recovery): two viewing resets in one turn ask the room once.
   it('asks the room once when two viewing resets in one turn interrupt its check', async () => {
     vi.useFakeTimers()
     await markers.receive(roomJid, marker('archive-a'))
@@ -997,9 +996,7 @@ describe('RoomReadMarkers', () => {
     expect(markers.eligible(roomJid)).toBe(true)
   })
 
-  // Intent (review of the focus recovery): a focus change neither retries a failed room
-  // check early nor drops its retry.
-  it('keeps a failed room check\'s retry delay and step across a focus change', async () => {
+  it.each([['steady', 0], ['moved back an hour', -3_600_000], ['moved forward an hour', 3_600_000]] as const)('keeps a failed room check\'s retry delay and step across a focus change with the wall clock %s', async (_clock, jump) => {
     vi.useFakeTimers()
     await markers.receive(roomJid, marker('archive-a'))
     iq.mockRejectedValue(new Error('Room information unavailable'))
@@ -1007,6 +1004,7 @@ describe('RoomReadMarkers', () => {
     await vi.advanceTimersByTimeAsync(0)
     const failed = iq.mock.calls.length
     await vi.advanceTimersByTimeAsync(1_000)
+    vi.setSystemTime(Date.now() + jump)
     await markers.refreshForegroundConsent()
     await vi.advanceTimersByTimeAsync(ROOM_MARKER_DISCOVERY_RETRY_DELAYS[0] - 1_001)
     expect(iq).toHaveBeenCalledTimes(failed)
