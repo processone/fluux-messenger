@@ -30,14 +30,14 @@ The server field in the login screen accepts several formats. Native endpoint pa
 | `tls://` no port   | `tls://chat.example.com`      | Direct TLS, default port 5223             |
 | `tcp://` URI       | `tcp://chat.example.com:5222` | STARTTLS, skip SRV                        |
 | `tcp://` no port   | `tcp://chat.example.com`      | STARTTLS, default port 5222               |
-| WebSocket URL      | `wss://chat.example.com/ws`   | Bypass proxy, direct WebSocket            |
+| WebSocket URL      | `wss://chat.example.com/ws`   | Direct WebSocket, skips discovery         |
 
 ### Scheme details
 
 - **`tls://`**: Direct TLS connection (the TLS handshake happens immediately on connect, before any XMPP traffic). Default port: 5223.
 - **`tcp://`**: Plain TCP connection with STARTTLS upgrade (the connection starts unencrypted, then upgrades to TLS via the XMPP STARTTLS mechanism). Default port: 5222.
 - **`host:port`** (no scheme). Port 5223 is treated as direct TLS, any other port as STARTTLS. This is a convenience shorthand when you know the port but don't want to type a scheme.
-- **`wss://`** or **`ws://`**. WebSocket URL passed directly to xmpp.js, bypassing the TCP proxy entirely. Useful when the server exposes a native WebSocket endpoint.
+- **`wss://`** or **`ws://`**. WebSocket URL passed directly to xmpp.js; sign-in does not use the TCP proxy. Useful when the server exposes a native WebSocket endpoint. With No minimum, a native app whose reconnect over this URL fails with a non-terminal error can fall back to the proxy for the JID domain (see [Reconnection](#reconnection)).
 
 ### Port heuristic for bare `host:port`
 
@@ -96,14 +96,16 @@ xmpp.js ──WebSocket──► Rust proxy ──[STARTTLS negotiation]──�
 
 ### Reconnection
 
-When the connection drops, the SDK's reconnection logic:
+With No minimum, when the connection drops, the SDK's reconnection logic:
 
-1. Stops the old proxy (the TCP connection is dead)
-2. Starts a fresh proxy using the **original** server string (not the resolved localhost URL)
-3. Creates a new xmpp.js client pointing to the new proxy
-4. Attempts Stream Management session resumption (XEP-0198) if state is available
+1. Retries the endpoint the session last used. When that is a local proxy URL, the running proxy is used without asking the native side for a new one.
+2. If that cached proxy endpoint fails with a non-terminal error, restarts the proxy for the same target and retries once.
+3. If a direct WebSocket fails in a native app with a non-terminal error, falls back to the proxy and keeps using it for the rest of the session. The proxy target is the server the user signed in with, or the JID domain when that server was an explicit WebSocket URL.
+4. Attempts Stream Management session resumption (XEP-0198) if state is available.
 
-The original server string is preserved separately from the resolved credentials to ensure reconnection always goes through the full resolution path.
+Terminal errors, such as refused authentication or a resource conflict, end the attempt without a fallback. A numbered minimum instead starts a fresh native listener for every reconnect and never falls back (see [Connection Resolution](#connection-resolution)).
+
+The server the user signed in with is kept with the installed credentials, separately from their resolved server (a WebSocket or localhost proxy URL), so every proxy start goes through the full resolution path. A proxy listener stays bound to the target it was started for. A No minimum sign-in or reconnect reuses a running listener only when it was also started under No minimum for the same target. Any other listener, for another target such as the previous account's server or for a numbered minimum, is stopped and replaced. Neither the sign-in fallback nor the reconnect fallback goes through a listener set up for a previous endpoint.
 
 ### Resending after a resumption
 
