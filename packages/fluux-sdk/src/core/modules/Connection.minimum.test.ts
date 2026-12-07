@@ -355,8 +355,8 @@ describe('approved minimum connection routing contract', () => {
   // FLM-1001 separates policy from network failure: an outcome only the person can change ends the
   // automatic retries and returns to sign-in; anything that can pass on its own keeps them.
   it.each([
-    ['a choice that was not saved', () => { refusal = new MinimumLevelActionError('Minimum connection level was not saved; choose it again before connecting') }, 'disconnected'],
-    ['a level this build cannot offer', () => { adapter.supportsMinimumLevel = () => false }, 'disconnected'],
+    ['a choice that was not saved', () => { refusal = new MinimumLevelActionError('Minimum connection level was not saved; choose it again before connecting') }, 'error'],
+    ['a level this build cannot offer', () => { adapter.supportsMinimumLevel = () => false }, 'error'],
     ['a save still running', () => { refusal = new Error('Minimum connection level is being saved; connect again once it is') }, 'reconnecting'],
     ['a server that cannot meet it for now', () => { vi.mocked(adapter.startProxy).mockRejectedValue(new Error('tls-error minimum-level')) }, 'reconnecting'],
   ] as const)('settles a reconnect as %s requires', async (_case, arrange, outcome) => {
@@ -371,7 +371,7 @@ describe('approved minimum connection routing contract', () => {
     expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual([outcome])
     expect(stores.console.addEvent).toHaveBeenCalledWith(expect.stringContaining('Reconnect attempt failed: '), 'error')
     const attempts = vi.mocked(stores.console.addEvent).mock.calls.filter(([message]) => message.startsWith('Reconnect attempt failed')).length
-    if (outcome === 'disconnected') {
+    if (outcome === 'error') {
       expect(attempts).toBe(1)
       expect(stores.connection.setError).toHaveBeenLastCalledWith(expect.stringContaining('Minimum connection level'))
     } else {

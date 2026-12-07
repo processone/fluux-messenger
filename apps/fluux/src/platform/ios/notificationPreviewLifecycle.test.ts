@@ -341,6 +341,23 @@ describe('account-scoped notification provisioning triggers', () => {
       expect(lab.provisioned[1].policyGeneration).not.toBe(lab.provisioned[0].policyGeneration)
     } finally { provision.release() }
   })
+  // The same rule for what a retired attempt answers: its refusal must not ask for a password
+  // once the sign-in that followed it holds a working token.
+  it('keeps a retired sign-in\u2019s late refusal out of the settings', async () => {
+    const provision = deferred()
+    lab.hold.provision = provision.promise
+    try {
+      stop = startIOSNotificationPreviews(client)
+      await vi.waitFor(() => expect(lab.provisioned).toHaveLength(1))
+      lab.hold.provision = undefined
+      await commitConnectionMinimum('bob@nse.invalid', 2)
+      await vi.waitFor(() => expect(lab.stored).toHaveLength(1))
+      lab.provisionError = 'credential-refused'
+      provision.release()
+      for (let i = 0; i < 5; i++) await new Promise(done => setTimeout(done, 0))
+      expect(useIOSPreviewSettingsStore.getState().missingCredential).toBe(false)
+    } finally { provision.release() }
+  })
   // A released token's invalidation is queued helper work too, retired by a change that follows.
   it('drops a released token invalidation that a floor change overtook', async () => {
     stop = startIOSNotificationPreviews(client)

@@ -57,6 +57,8 @@ export interface CredentialDependencies {
   tokenStatus: (account: string) => Promise<{ userAgentId: string; present: boolean }>
   provision: (request: { account: string; server: string; password: string; userAgentId: string }) => Promise<{ token: string; expiry: string }>
   storeToken: (token: ExtensionToken) => Promise<void>
+  /** False once this attempt's authority is retired: its answers then describe nothing current. */
+  live?: () => boolean
 }
 /** A password typed under the setting, kept for this app session only. */
 let entered: { account: string; password: string } | null = null
@@ -73,6 +75,9 @@ export async function ensureExtensionCredential(account: string, deps: Credentia
   const password = typed ?? saved?.password ?? ''
   const server = saved?.server || account.split('@')[1]
   const status = await deps.tokenStatus(account)
+  // Checked after each wait, before a request goes out or what it answered reaches the settings.
+  const held = () => { if (deps.live && !deps.live()) throw SUPERSEDED }
+  held()
   if (!status.present) {
     if (!password || (refused?.account === account && refused.password === password)) {
       settings.setMissingCredential(true)
@@ -81,6 +86,7 @@ export async function ensureExtensionCredential(account: string, deps: Credentia
     let issued: { token: string; expiry: string }
     try { issued = await deps.provision({ account, server, password, userAgentId: status.userAgentId }) }
     catch (error) {
+      held()
       if (problemOf(error) === 'refused') {
         refused = { account, password }
         if (typed) entered = null
@@ -89,6 +95,7 @@ export async function ensureExtensionCredential(account: string, deps: Credentia
       throw error
     }
     await deps.storeToken({ account, userAgentId: status.userAgentId, ...issued })
+    held()
   }
   settings.setMissingCredential(false)
   return { password, server }
@@ -263,10 +270,9 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
   }
   const controller = createPreviewController({ state, write, prepare: async (account, live) => {
     const { invoke } = await import('@tauri-apps/api/core')
-    // Native admission refuses this generation once it is dropped; `stillLive` covers a retirement
+    // Native admission refuses this generation once it is dropped; `live` covers a retirement
     // that finished before the report, which then answered with a newer one.
     const policyGeneration = await syncPolicy(account)
-    const stillLive = () => { if (!live()) throw SUPERSEDED }
     const session = getSession(account)
     const found = session?.jid.split('/')[0] === account && session.password ? session : await getCredentials()
     const credentials = found?.jid.split('/')[0] === account ? found : null
@@ -276,15 +282,12 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     const { password } = await ensureExtensionCredential(account, {
       saved: async () => credentials,
       tokenStatus: (account) => invoke('plugin:push|set_notification_preview', { operation: 'fastToken', account }),
-      provision: ({ account, ...request }) => {
-        stillLive()
-        return invoke('ios_notification_preview_provision', { accountJid: account, policyAccount: canonicalAccount(account), policyGeneration, ...request })
-      },
+      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, policyAccount: canonicalAccount(account), policyGeneration, ...request }),
       // Queued with retirement and purge, so a retired attempt's token is never stored after them.
       storeToken: (fastToken) => enqueue(async () => {
-        stillLive()
-        await invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken })
+        if (live()) await invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken })
       }),
+      live,
     })
     return { ...material, password, words: i18n.getResourceBundle(i18n.resolvedLanguage || 'en', 'translation')?.notificationPreview }
   } })

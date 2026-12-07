@@ -251,9 +251,13 @@ them: the change is refused and the server must receive neither write. The uncha
 saved floor does not show this. Also hold a preview refresh before it has called the
 provisioning command, change the floor, then release it: the server must see no sign-in
 from the retired refresh and the extension must keep no token of its, while the refresh
-that follows provisions under the saved floor. Drop a connected session after a refused
-raise and observe that reconnection ends at the sign-in screen with the reason, with no
-further attempts, and that Connect then signs in; the same drop with the server merely
+that follows provisions under the saved floor. Hold the server's reply to a provisioning,
+change the floor, let the following refresh store its token, then answer the held request
+once with success and once with a credential refusal: the stored token stays and no
+password prompt appears, while a refusal of the current request does show the prompt.
+With the password remembered, drop a connected session after a refused raise and observe
+that reconnection ends at the sign-in screen with the reason, that the screen sends
+nothing by itself, and that Connect then signs in; the same drop with the server merely
 unreachable, or below the saved floor, keeps retrying. Log out while a raise is being saved and observe the local token
 deleted and no invalidation session. On the iPhone, preview a message with an already
 unlocked key for an account signed in under another spelling of its address, and an

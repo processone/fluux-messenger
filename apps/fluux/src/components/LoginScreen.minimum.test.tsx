@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
-import { XMPPProvider } from '@fluux/sdk'
+import { XMPPProvider, connectionStore, useConnection } from '@fluux/sdk'
 import { XMPPClient } from '@fluux/sdk/core'
 import { setPlatformForTesting } from '@/platform'
 import { readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement } from '@/utils/connectionMinimum'
@@ -25,6 +25,19 @@ vi.mock('@/utils/keychain', () => ({
   saveCredentials: credentials.save,
   deleteCredentials: credentials.remove,
 }))
+
+// A server that refuses every connection: the browser socket reports an error, then closes unclean.
+class RefusedSocket extends EventTarget {
+  constructor() {
+    super()
+    setTimeout(() => {
+      this.dispatchEvent(new Event('error'))
+      this.dispatchEvent(Object.assign(new Event('close'), { code: 1006, reason: '', wasClean: false }))
+    })
+  }
+  send() {}
+  close() {}
+}
 
 let restore: () => void
 let client: XMPPClient
@@ -142,6 +155,37 @@ describe('LoginScreen minimum refusal', () => {
       expect(connectionMinimumForSignIn('alex@xmpp.fixture.test')).toBe(2)
     } finally { cleanup(); await gated.disconnect(); vi.unstubAllGlobals() }
   })
+
+  // FLM-1001 asks for explicit recovery: a reconnection ended by a refused change shows the reason
+  // on the real sign-in screen, which sends nothing with the remembered password by itself.
+  it('waits for Connect after a refused change ends a reconnection', async () => {
+    saveConnectionMinimum('alex@xmpp.fixture.test', 0)
+    const gated = new XMPPClient({ getMinimumConnectionLevel: connectionMinimumForSignIn })
+    const connect = vi.spyOn(gated, 'connect')
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+    function Shell() {
+      const { status } = useConnection()
+      // App's own routing to the sign-in screen once a session has ended.
+      return status === 'disconnected' || status === 'error' ? <LoginScreen /> : <p>{status}</p>
+    }
+    try {
+      // The first attempt is refused by the server, so the client starts retrying.
+      vi.stubGlobal('WebSocket', RefusedSocket)
+      void gated.connect({ jid: 'alex@xmpp.fixture.test', password: 'fixture-password', server: 'ws://127.0.0.1:5280/ws', skipDiscovery: true, autoRetryOnTransientFailure: true }).catch(() => {})
+      await waitFor(() => expect(connectionStore.getState().status).toBe('reconnecting'), { timeout: 5000 })
+      setMinimumRetirement({ begin: () => Promise.reject(new Error('synthetic-retirement-failure')), end: () => {} })
+      try { await expect(commitConnectionMinimum('alex@xmpp.fixture.test', 2)).rejects.toThrow('synthetic-retirement-failure') }
+      finally { setMinimumRetirement(undefined) }
+      render(<I18nextProvider i18n={i18n}><XMPPProvider client={gated}><Shell /></XMPPProvider></I18nextProvider>)
+      await screen.findByText(en.connectionMinimum.failureTitle, undefined, { timeout: 5000 })
+      await waitFor(() => expect(screen.getByRole('button', { name: en.login.connect })).toBeEnabled())
+      expect(connect).toHaveBeenCalledTimes(1)
+      expect(screen.getByText(en.connectionMinimum.failureTitle)).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: en.login.connect }))
+      await waitFor(() => expect(connect).toHaveBeenCalledTimes(2))
+    } finally { cleanup(); await gated.disconnect(); vi.unstubAllGlobals() }
+  }, 15_000)
 
   // Every authentication path reads the floor through this: none may use the old one mid-save.
   it('gives no floor to authenticate with while one is being saved', async () => {

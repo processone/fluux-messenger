@@ -99,7 +99,8 @@ export type ConnectionMachineEvent =
   | { type: 'CONNECT' }
   | { type: 'DISCONNECT' }
   | { type: 'CONNECTION_SUCCESS' }
-  | { type: 'CONNECTION_ERROR'; error: string; errorKind?: ConnectionErrorKind }
+  /** `permanent`: another attempt would meet the same answer, so reconnection ends. */
+  | { type: 'CONNECTION_ERROR'; error: string; errorKind?: ConnectionErrorKind; permanent?: boolean }
   | { type: 'SOCKET_DIED' }
   | { type: 'SLEEP' }
   | { type: 'WAKE'; sleepDurationMs?: number }
@@ -682,10 +683,17 @@ export const connectionMachine = setup({
               target: '#connection.connected',
               actions: 'resetReconnectState',
             },
-            CONNECTION_ERROR: {
-              target: 'waiting',
-              actions: ['setError', 'incrementAttempt'],
-            },
+            CONNECTION_ERROR: [
+              {
+                guard: ({ event }) => !!event.permanent,
+                target: '#connection.terminal.initialFailure',
+                actions: ['resetReconnectState', 'setError'],
+              },
+              {
+                target: 'waiting',
+                actions: ['setError', 'incrementAttempt'],
+              },
+            ],
             // Socket can die during reconnect attempt (e.g., proxy failure)
             SOCKET_DIED: {
               target: 'waiting',

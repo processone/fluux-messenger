@@ -130,8 +130,10 @@ name the generation the app reported for them, and the native command refuses on
 has since been dropped or replaced, so a command that arrives after the change signs in
 nowhere. A refresh that was preparing across the change does not send that command, a
 token issued to it is not stored (storage shares the queue with retirement and purge),
-and its late publication is checked again inside the queue. The refresh that follows
-the change works under the saved floor.
+and its late publication is checked again inside the queue. Its late reply, success or
+refusal, changes no setting either, so a retired refusal never asks for a password over
+the token that replaced it. The refresh that follows the change works under the saved
+floor, and a refusal it receives is shown.
 
 The floor is saved, retired and looked up under one canonical spelling of the account,
 and a report that races a floor change is refused until the change is saved or refused.
@@ -159,10 +161,11 @@ is still deleted) and an automatic restore or reconnect sends no credential. Sav
 level, or pressing Connect on the sign-in screen, lifts the refusal; it lasts at most as
 long as the app runs. Automatic reconnection stops on an outcome only the person can
 change (a refused change, an unreadable saved choice, or a level this build or endpoint
-cannot offer) and returns to the sign-in screen, which names the problem and offers the
-choice and Connect. A save still running, a network failure and a server that cannot
-meet the floor for now keep the usual retries. Lifting it serves only work started afterwards: the app counts a
-revision for each account, moved when a change starts and when one is recovered from,
+cannot offer) and ends in the same error state as a refused first sign-in. The sign-in
+screen names the problem, offers the choice and waits for Connect, without signing in by
+itself with remembered credentials. A save still running, a network failure and a server
+that cannot meet the floor for now keep the usual retries. Lifting a refused change serves
+only work started afterwards: the app counts a revision for each account, moved when a change starts and when one is recovered from,
 and a sign-in, reconnect or logout that began under another revision sends nothing even
 though the same floor is readable again. A live session is left connected. A sign-in from the form also
 waits for a pending save immediately before connecting, and is abandoned if that save
