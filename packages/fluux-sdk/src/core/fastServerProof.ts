@@ -202,8 +202,10 @@ export function retireFastExchange(client: object): void {
  * stanza, a challenge or new stream features, did not come from a server
  * proven to hold the token, and refuses the sign-in. What follows the success
  * is held, then passed on in order once the proof verified and xmpp.js applied
- * the success. After a refusal, a failure that ends the sign-in or retirement
- * everything is dropped. Namespaces are compared resolved, as xmpp.js's own
+ * the success, except a stream error: it ends the stream, so it retires the
+ * exchange and reaches xmpp.js at once, which reports the server's reason
+ * as for any stream error. After a refusal, a failure that ends the sign-in or
+ * retirement everything is dropped. Namespaces are compared resolved, as xmpp.js's own
  * handlers read them, so a prefixed element is no exception. An exchange ends
  * with its stream, at the server's stream close or the socket's close,
  * whichever xmpp.js reports first: one still under way then is retired, and a
@@ -228,7 +230,10 @@ function holdUntilProof(client: Client): void {
     const exchange = exchanges.get(client)
     if (!exchange) dispatch(element)
     else if (exchange.refusal || exchange.fatal || exchange.retired) return
-    else if (exchange.success) hold(client, exchange, element)
+    else if (exchange.success && element.is('error', STREAM)) {
+      exchange.retire()
+      dispatch(element)
+    } else if (exchange.success) hold(client, exchange, element)
     else if (element.is('success', SASL2) || element.is('failure', SASL2) || element.is('error', STREAM)) {
       note(exchange, element)
       dispatch(element)
@@ -285,7 +290,8 @@ function namespaceOf(element: Element): string | undefined {
  * A SASL failure's condition as xmpp.js reads it, its first child, only when
  * that child is in the SASL namespace. The SDK's order-tolerant wrapper,
  * which xmpp.js's dispatch goes through, already put a condition in that
- * namespace first, as ejabberd sends its text ahead of it.
+ * namespace first, as ejabberd sends its text ahead of it, under its name
+ * without a prefix (see putErrorConditionFirst).
  */
 function conditionOf(failure: Element): Element | undefined {
   const condition = failure.children.find((child): child is Element => typeof child !== 'string')

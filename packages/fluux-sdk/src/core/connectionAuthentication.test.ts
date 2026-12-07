@@ -16,7 +16,7 @@ const ROTATED = { token: 'rotated-fixture-token', expiry: '2099-01-02T00:00:00Z'
 
 type Proof = 'valid' | 'missing' | 'wrong' | 'malformed'
 /** What the server sends back for the FAST authenticate. */
-type FastAnswer = 'success' | 'resumption' | 'resumed-without-success' | 'bound-without-success' | 'second-success' | 'redirected' | keyof typeof FAILURES | keyof typeof AHEAD
+type FastAnswer = 'success' | 'resumption' | 'resumed-without-success' | 'bound-without-success' | 'second-success' | 'redirected' | keyof typeof FAILURES | keyof typeof DECLINES | keyof typeof AHEAD
 const NS_SM = 'urn:xmpp:sm:3'
 const NS_STREAM = 'http://etherx.jabber.org/streams'
 const NS_SASL2 = 'urn:xmpp:sasl:2'
@@ -33,6 +33,12 @@ const FAILURES = {
   'failed-without-condition': () => null,
   // xmpp.js reads a condition by its name alone, so it would take this one for a declined token.
   'declined-in-another-namespace': () => xml('not-authorized', { xmlns: 'urn:example:not-sasl' }),
+}
+
+/** The server declines the token, as ejabberd 26.09 does, with its condition under a namespace prefix. */
+const DECLINES = {
+  'declined-with-prefix': () => xml('sasl:not-authorized', { 'xmlns:sasl': NS_SASL }),
+  'expired-with-prefix': () => xml('sasl:credentials-expired', { 'xmlns:sasl': NS_SASL }),
 }
 
 /** What the server sends ahead of a resumption's success. */
@@ -220,6 +226,10 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
           : xml('features', { xmlns: NS_STREAM }, xml('bind', { xmlns: 'urn:ietf:params:xml:ns:xmpp-bind' })))
         return
       }
+      if (fast && answer in DECLINES) {
+        reply(xml('failure', { xmlns: ns }, xml('text', {}, 'Invalid username or password'), DECLINES[answer as keyof typeof DECLINES]()))
+        return
+      }
       if (fast && answer in FAILURES) {
         const condition = FAILURES[answer as keyof typeof FAILURES]()
         reply(xml('failure', { xmlns: ns }, ...(condition ? [condition] : [])))
@@ -279,6 +289,18 @@ describe('local socketless iOS/web authentication counterfactuals', () => {
     expect(r.errors[0].condition).toBe('not-authorized')
     expect(r.remainingToken).toBeNull()
     expect(r.logs).toContain('Auth refused: password (SASL: PLAIN, source: SASL2, condition: not-authorized)')
+  })
+  it.each([
+    ['not-authorized', 'declined-with-prefix'],
+    ['credentials-expired', 'expired-with-prefix'],
+  ] as const)('a FAST token the server declines with a prefixed %s falls back to the supplied correct password', async (condition, answer) => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, answer })
+    expect(r.attempts).toEqual(['HT-SHA-256-NONE', 'PLAIN'])
+    expect(r.accepted).toBe(true)
+    expect(r.sentPasswords).toEqual([GOOD])
+    expect(r.errors).toEqual([])
+    expect(r.remainingToken).toBeNull()
+    expect(r.logs).toContain(`Auth refused: FAST token (SASL: HT-SHA-256-NONE, source: SASL2, condition: ${condition})`)
   })
   it('a working FAST token masks a stale password, matching a possible successful web path', async () => {
     const r = await negotiate({ token: true, acceptToken: true, password: STALE })
@@ -453,15 +475,34 @@ describe('FAST server proof', () => {
     expect(r.remainingToken).toBeNull()
   })
 
+  // The handshake ends with the stream, at the server's close as at the socket's, without waiting for its deadline.
+  const CLOSED = 'Stream closed by the server during connection handshake'
+  const DISCONNECTED = 'Socket disconnected during connection handshake'
   it.each([
-    ['valid', 'the server closes the stream', 'close'],
-    ['valid', 'the socket closes', 'disconnect'],
-    ['valid', 'the SDK discards the client', 'discard'],
-    ['wrong', 'the server closes the stream', 'close'],
-    ['wrong', 'the socket closes', 'disconnect'],
-    ['wrong', 'the SDK discards the client', 'discard'],
-  ] as const)('applies nothing from a resumption with a %s proof when %s while the proof is checked, reports nothing past the sign-in deadline, and keeps the token', async (proof, _label, then) => {
-    expectRetired(await negotiate({ token: true, acceptToken: true, password: GOOD, proof, answer: 'resumption', trailing: true, then, afterDeadline: true, handshake: true }))
+    ['valid', 'the server closes the stream', 'close', [CLOSED]],
+    ['valid', 'the socket closes', 'disconnect', [DISCONNECTED]],
+    ['valid', 'the SDK discards the client', 'discard', []],
+    ['wrong', 'the server closes the stream', 'close', [CLOSED]],
+    ['wrong', 'the socket closes', 'disconnect', [DISCONNECTED]],
+    ['wrong', 'the SDK discards the client', 'discard', []],
+  ] as const)('applies nothing from a resumption with a %s proof when %s while the proof is checked, reports nothing past the sign-in deadline, and keeps the token', async (proof, _label, then, handshakeEnd) => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, proof, answer: 'resumption', trailing: true, then, afterDeadline: true, handshake: true })
+    expectRetired(r)
+    expect(r.handshakeErrors.map(error => error.message)).toEqual(handshakeEnd)
+  })
+
+  it.each(['valid', 'wrong'] as const)('reports the server\'s stream error behind a success with a %s proof while the proof is checked, applies nothing and keeps the token', async (proof) => {
+    const r = await negotiate({ token: true, acceptToken: true, password: GOOD, proof, answer: 'resumption', handshake: true, afterDeadline: true, then: 'close',
+      trailing: () => [peerMessage(), xml('error', { xmlns: NS_STREAM }, xml('system-shutdown', { xmlns: 'urn:ietf:params:xml:ns:xmpp-streams' }))] })
+    expect(r.attempts).toEqual(['HT-SHA-256-NONE'])
+    expect(r.sentPasswords).toEqual([])
+    expect(r.errors).toHaveLength(1)
+    expect(r.errors[0]).toMatchObject({ name: 'StreamError', condition: 'system-shutdown' })
+    expect([r.emittedErrors, r.handshakeErrors]).toEqual([r.errors, r.errors])
+    expect(r.received).toEqual(['features', 'success', 'error'])
+    expect([r.ready, r.jid, r.onlineEvents]).toEqual([[], JID, 0])
+    expect([r.smEnabled, r.smInbound, r.smQueue, r.settledResumptions]).toEqual([false, 0, ['unconfirmed-1'], []])
+    expect(r.remainingToken?.token).toBe(TOKEN.token)
   })
 
   it('refuses a success without proof on the stream after a redirect, which the earlier stream\'s exchange does not apply', async () => {
