@@ -11,13 +11,16 @@ import { scramSha1Server } from './scramTestServer'
 
 const SASL = 'urn:ietf:params:xml:ns:xmpp-sasl'
 const SASL2 = 'urn:xmpp:sasl:2'
+const STREAM = 'http://etherx.jabber.org/streams'
+const BIND = 'urn:ietf:params:xml:ns:xmpp-bind'
+const SM = 'urn:xmpp:sm:3'
 const DOMAIN = 'example.invalid'
 const WRONG_SIGNATURE = Buffer.alloc(20, 7).toString('base64')
 
 interface Scenario {
   sasl2: boolean
-  /** What the server-final message says, or nothing at all. */
-  final: 'right' | 'wrong' | 'missing' | 'error'
+  /** What the server-final message says, or nothing at all, or a SASL failure in its place. */
+  final: 'right' | 'wrong' | 'missing' | 'error' | 'failure'
   /** Deliver the server-final as a last challenge, followed by an empty success. */
   asChallenge?: boolean
   /** Answer the client-first message with a success carrying this server-final, skipping the exchange. */
@@ -27,14 +30,43 @@ interface Scenario {
   password?: string
   clientNonce?: string
   server?: Parameters<typeof scramSha1Server>[1]
+  /** Server elements sent in the same frame as the stream features, or right behind the client proof. */
+  inject?: { after: 'features' | 'proof'; elements: Element[] }
+  /** Stream Management state kept from an earlier session, with one unacknowledged message. */
+  retained?: boolean
+}
+
+interface SmState {
+  enabled: boolean
+  id: string
+  inbound: number
+  outbound: number
+  outbound_q: { stanza: Element; stamp: string }[]
+  on(event: 'ack', listener: (stanza: Element) => void): void
 }
 
 interface TestConnection {
   _onElement(element: Element): void
   restart(): Promise<void>
   fast: { saveToken(token: unknown): void }
-  streamManagement: { enabled: boolean }
+  streamManagement: SmState
   jid: { toString(): string } | null
+}
+
+/**
+ * What a server could send before proving itself, each acted on by a separate
+ * xmpp.js route: resource binding, Stream Management resumption and its
+ * top-level acknowledgements, and stanza handlers.
+ */
+function trafficBeforeProof(): Element[] {
+  return [
+    xml('features', { xmlns: STREAM }, xml('bind', { xmlns: BIND })),
+    xml('features', { xmlns: STREAM }, xml('sm', { xmlns: SM })),
+    xml('enabled', { xmlns: SM, id: 'forged', resume: 'true' }),
+    xml('a', { xmlns: SM, h: '3' }),
+    xml('r', { xmlns: SM }),
+    xml('message', { from: `mallory@${DOMAIN}`, to: `alice@${DOMAIN}`, type: 'chat' }, xml('body', {}, 'hi')),
+  ]
 }
 
 function features(sasl2: boolean): Element {
@@ -67,6 +99,10 @@ async function signIn(s: Scenario) {
   const clientFinals: string[] = []
   const serverFinals: string[] = []
   const savedTokens: unknown[] = []
+  const stanzas: string[] = []
+  const acked: string[] = []
+  const errors: unknown[] = []
+  const mechanisms: unknown[] = []
   let restarted = false
   let online = false
   let outcome: Promise<void> | undefined
@@ -92,16 +128,39 @@ async function signIn(s: Scenario) {
     }
   }
   if (s.install !== false) check = installScramServerCheck(xmppClient)
+  const created = xmppClient.saslFactory.create.bind(xmppClient.saslFactory)
+  xmppClient.saslFactory.create = (names) => {
+    const mech = created(names)
+    mechanisms.push(mech)
+    return mech
+  }
 
   const conn = xmppClient as unknown as TestConnection
   conn.restart = async () => { restarted = true }
   conn.fast.saveToken = (token) => { savedTokens.push(token) }
+  if (s.retained) {
+    Object.assign(conn.streamManagement, {
+      id: 'retained', inbound: 5, outbound: 2,
+      outbound_q: [{ stanza: xml('message', { id: 'unacknowledged' }), stamp: '' }],
+    })
+  }
+  conn.streamManagement.on('ack', (stanza) => acked.push(stanza.attrs.id))
   xmppClient.on('online', () => { online = true })
-  xmppClient.on('error', () => {})
+  xmppClient.on('stanza', (stanza: Element) => stanzas.push(stanza.name))
+  xmppClient.on('error', (error: unknown) => { errors.push(error) })
 
   const reply = (element: Element) => queueMicrotask(() => conn._onElement(element))
   xmppClient.send = async (element: Element) => {
     sent.push(element.name)
+    if (element.is('iq') && element.getChild('bind', BIND)) {
+      reply(xml('iq', { type: 'result', id: element.attrs.id },
+        xml('bind', { xmlns: BIND }, xml('jid', {}, `alice@${DOMAIN}/bound`))))
+      return
+    }
+    if (element.is('resume', SM)) {
+      reply(xml('resumed', { xmlns: SM, h: '3', previd: element.attrs.previd }))
+      return
+    }
     if (element.is('auth', SASL) || element.is('authenticate', SASL2)) {
       const clientFirst = atob(s.sasl2 ? element.getChildText('initial-response')! : element.text())
       reply(s.premature !== undefined
@@ -118,23 +177,34 @@ async function signIn(s: Scenario) {
     clientFinals.push(clientFinal)
     const { proofValid, signature } = server.final(clientFinal)
     expect(proofValid).toBe(true)
+    if (s.final === 'failure') {
+      reply(xml('failure', { xmlns: ns }, xml('not-authorized', { xmlns: ns })))
+      return
+    }
     const serverFinal = { right: `v=${signature}`, wrong: `v=${WRONG_SIGNATURE}`, error: 'e=invalid-proof', missing: null }[s.final]
     if (serverFinal !== null) serverFinals.push(serverFinal)
+    if (s.inject?.after === 'proof') s.inject.elements.forEach(element => conn._onElement(element))
     reply(s.asChallenge && serverFinal !== null
       ? xml('challenge', { xmlns: ns }, btoa(serverFinal))
       : success(s.sasl2, serverFinal))
   }
 
   conn._onElement(features(s.sasl2))
+  if (s.inject?.after === 'features') s.inject.elements.forEach(element => conn._onElement(element))
   await vi.waitFor(() => expect(outcome).toBeDefined(), { timeout: 10_000 })
   const error = await outcome!.then(() => null, (err: unknown) => err)
   for (let i = 0; i < 10; i++) await Promise.resolve()
+  const { enabled, id, inbound, outbound, outbound_q } = conn.streamManagement
   return {
     error, sent, clientFinals, serverFinals, savedTokens, restarted, online, conn, xmppClient,
-    smEnabled: conn.streamManagement.enabled,
+    stanzas, acked, errors, mechanisms, check,
+    smEnabled: enabled,
+    sm: { enabled, id, inbound, outbound, queued: outbound_q.length },
     jid: conn.jid?.toString(),
   }
 }
+
+const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
 
 describe.each([false, true])('SCRAM-SHA-1 server signature (SASL2: %s)', (sasl2) => {
   const initial = sasl2 ? 'authenticate' : 'auth'
@@ -216,6 +286,85 @@ describe.each([false, true])('SCRAM-SHA-1 server signature (SASL2: %s)', (sasl2)
 
     expect(r.error).toBeNull()
     expect(sasl2 ? r.online : r.restarted).toBe(true)
+  })
+
+  describe.each(['features', 'proof'] as const)('with traffic before the proof, right behind the %s', (after) => {
+    it('acts on none of it and refuses a wrong signature', async () => {
+      const r = await signIn({ sasl2, final: 'wrong', retained: true, inject: { after, elements: trafficBeforeProof() } })
+
+      expect((r.error as ScramServerVerificationError).failure).toBe('mismatch')
+      expect(r.sent).toEqual([initial, 'response'])
+      expect(r.online).toBe(false)
+      expect(r.stanzas).toEqual([])
+      expect(r.acked).toEqual([])
+      expect(r.sm).toEqual({ enabled: false, id: 'retained', inbound: 5, outbound: 2, queued: 1 })
+    })
+
+    it('acts on none of it and still signs in a server that proves itself', async () => {
+      const r = await signIn({ sasl2, final: 'right', inject: { after, elements: trafficBeforeProof() } })
+
+      expect(r.error).toBeNull()
+      expect(r.sent).toEqual([initial, 'response'])
+      expect(r.stanzas).toEqual([])
+      expect(sasl2 ? r.jid : r.restarted).toBe(sasl2 ? `alice@${DOMAIN}/inline` : true)
+    })
+
+    it('without the check, binds, resumes and delivers before any proof (control)', async () => {
+      const r = await signIn({ sasl2, final: 'wrong', install: false, retained: true, inject: { after, elements: trafficBeforeProof() } })
+
+      expect(r.sent).toEqual(expect.arrayContaining(['iq', 'resume', 'a']))
+      expect(r.online).toBe(true)
+      expect(r.stanzas).toContain('message')
+      expect(r.acked).toEqual(['unacknowledged'])
+    })
+  })
+
+  it('keeps a verified session working when a late success arrives', async () => {
+    const r = await signIn({ sasl2, final: 'right' })
+    const jid = r.jid
+    r.conn._onElement(success(sasl2, `v=${WRONG_SIGNATURE}`))
+    r.conn._onElement(xml('message', { from: `bob@${DOMAIN}`, to: `alice@${DOMAIN}`, type: 'chat' }, xml('body', {}, 'hi')))
+    await flush()
+
+    expect(r.errors).toEqual([])
+    expect(r.conn.jid?.toString()).toBe(jid)
+    expect(r.sent).toEqual([initial, 'response'])
+    expect(r.stanzas).toEqual(['message'])
+  })
+
+  it.each(['right', 'wrong', 'failure'] as const)('keeps no SCRAM keys once a sign-in with a %s server-final finishes', async (final) => {
+    const r = await signIn({ sasl2, final })
+
+    expect(r.mechanisms).toHaveLength(1)
+    const [scram] = r.mechanisms as { mech: unknown; response(credentials: object): unknown }[]
+    expect(scram.mech).toBeNull()
+    expect(() => scram.response({ username: 'alice', password: 'correct-horse' })).toThrow('SCRAM-SHA-1 exchange already finished')
+  })
+})
+
+describe('SCRAM-SHA-1 exchange lifetime', () => {
+  const connection = () => {
+    const xmppClient = client({ service: `wss://${DOMAIN}/ws`, domain: DOMAIN, username: 'alice', password: 'x' })
+    return { xmppClient, check: installScramServerCheck(xmppClient) }
+  }
+
+  it('runs one sign-in and one SCRAM exchange at a time on a connection', () => {
+    const { xmppClient, check } = connection()
+    check.begin()
+    expect(() => check.begin()).toThrow('a sign-in is already in progress')
+    xmppClient.saslFactory.create(['SCRAM-SHA-1'])
+    expect(() => xmppClient.saslFactory.create(['SCRAM-SHA-1'])).toThrow('a SCRAM exchange is already in progress')
+  })
+
+  it('starts over when the connection opens a new stream', () => {
+    const { xmppClient, check } = connection()
+    check.begin()
+    const first = xmppClient.saslFactory.create(['SCRAM-SHA-1']) as unknown as { mech: unknown }
+    ;(xmppClient as unknown as { emit(event: string): void }).emit('connecting')
+
+    expect(first.mech).toBeNull()
+    expect(() => check.begin()).not.toThrow()
+    expect(() => xmppClient.saslFactory.create(['SCRAM-SHA-1'])).not.toThrow()
   })
 })
 

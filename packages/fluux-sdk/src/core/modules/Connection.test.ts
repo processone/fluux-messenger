@@ -1091,6 +1091,91 @@ describe('XMPPClient Connection', () => {
       expect(mockClientFactory).not.toHaveBeenCalled()
     })
 
+    // A server that failed the SCRAM proof must not be retried as if the
+    // network had failed: neither through another transport nor by backoff.
+    describe('when the server fails the SCRAM proof', () => {
+      const failure = new ScramServerVerificationError('mismatch', 'SCRAM-SHA-1')
+      const proxyAdapter = () => ({
+        startProxy: vi.fn().mockResolvedValue({ url: 'ws://127.0.0.1:12345' }),
+        stopProxy: vi.fn().mockResolvedValue(undefined),
+      })
+      beforeEach(() => {
+        mockDiscoverWebSocket.mockResolvedValue('wss://chat.example.com/xmpp')
+      })
+
+      it('ends a first sign-in on the direct WebSocket without trying the native proxy', async () => {
+        const adapter = proxyAdapter()
+        const proxyClient = new XMPPClient({ debug: false, proxyAdapter: adapter })
+        bindStoresForTesting(proxyClient, mockStores)
+        mockXmppClientInstance.start.mockRejectedValue(failure)
+        const firstClient = mockClientFactory.mock.calls.length
+
+        const outcome = proxyClient.connect({
+          jid: 'user@example.com',
+          password: 'secret',
+          server: 'chat.example.com',
+        }).then(() => null, (error: unknown) => error)
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(await outcome).toBe(failure)
+        expect(adapter.startProxy).not.toHaveBeenCalled()
+        expect(mockClientFactory.mock.calls.slice(firstClient)).toEqual([
+          [expect.objectContaining({ service: 'wss://chat.example.com/xmpp' })],
+        ])
+        expect((proxyClient.connection as any).getMachineState()).toEqual({ terminal: 'initialFailure' })
+        expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message)
+      })
+
+      it('ends a saved-session startup with the proof error instead of retrying', async () => {
+        mockXmppClientInstance.start.mockRejectedValue(failure)
+
+        const outcome = xmppClient.connect({
+          jid: 'user@example.com',
+          password: 'secret',
+          server: 'example.com',
+          skipDiscovery: true,
+          autoRetryOnTransientFailure: true,
+        }).then(() => null, (error: unknown) => error)
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(await outcome).toBe(failure)
+        mockClientFactory.mockClear()
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(mockClientFactory).not.toHaveBeenCalled()
+        expect((xmppClient.connection as any).getMachineState()).toEqual({ terminal: 'initialFailure' })
+        expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message)
+      })
+
+      it('stops reconnecting, without the proxy fallback, and keeps the proof error', async () => {
+        const adapter = proxyAdapter()
+        const proxyClient = new XMPPClient({ debug: false, proxyAdapter: adapter })
+        bindStoresForTesting(proxyClient, mockStores)
+        const connecting = proxyClient.connect({
+          jid: 'user@example.com',
+          password: 'secret',
+          server: 'chat.example.com',
+        })
+        await vi.advanceTimersByTimeAsync(0)
+        mockXmppClientInstance._emit('online')
+        await connecting
+
+        mockXmppClientInstance._emit('disconnect', { clean: false })
+        const refusingServer = createMockXmppClient()
+        refusingServer.start.mockRejectedValue(failure)
+        mockClientFactory.mockClear()
+        mockClientFactory.mockImplementationOnce(() => refusingServer)
+        await vi.advanceTimersByTimeAsync(1000)
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(mockClientFactory).toHaveBeenCalledTimes(1)
+        expect(adapter.startProxy).not.toHaveBeenCalled()
+        expect((proxyClient.connection as any).getMachineState()).toEqual({ terminal: 'authFailed' })
+        expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message)
+        await vi.advanceTimersByTimeAsync(120_000)
+        expect(mockClientFactory).toHaveBeenCalledTimes(1)
+      })
+    })
+
     it('should extract WebSocket close code from CloseEvent reason', async () => {
       // Simulate failed initial connection
       mockXmppClientInstance.start.mockRejectedValue(new Error('Connection refused'))
@@ -4498,7 +4583,7 @@ describe('XMPPClient Connection', () => {
 
     it('strips <sm> when <success> carried inline SM even if sm.enabled is not set yet', async () => {
       // Race guard: xmpp.js's inline enabled()/resumed() handlers run after
-      // `await mech.final()` (SCRAM server-signature verification), so
+      // `await mech.final()` (FAST's check of the server's additional data), so
       // sm.enabled can still be false when the post-auth features element is
       // processed right behind <success>. The synchronous peek at the
       // <success> children must cover that window.

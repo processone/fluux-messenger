@@ -2,6 +2,7 @@ import type { Client, Element } from '@xmpp/client'
 
 const NS_SASL = 'urn:ietf:params:xml:ns:xmpp-sasl'
 const NS_SASL2 = 'urn:xmpp:sasl:2'
+const NS_STREAM = 'http://etherx.jabber.org/streams'
 
 /** RFC 5802 §7 server-error-value names. Any other value is server text and is not repeated. */
 const SERVER_ERRORS = new Set([
@@ -60,41 +61,44 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
 }
 
 /**
- * Delegates the exchange to the installed mechanism and checks its server-final
- * message, which that mechanism parses but never compares.
+ * One SCRAM exchange. It delegates to the installed mechanism, which parses the
+ * server-final message but never compares it; `settle()` compares it, and is fed
+ * only by the element check below.
  */
 class VerifiedScram {
   readonly name: string
   readonly clientFirst: boolean
+  private mech: InstalledScram | null
   private outcome: 'pending' | 'verified' | ScramServerVerificationError = 'pending'
 
-  constructor(private readonly mech: InstalledScram) {
+  constructor(mech: InstalledScram) {
+    this.mech = mech
     this.name = mech.name
     this.clientFirst = mech.clientFirst
   }
 
   response(credentials: Record<string, unknown>): unknown {
-    return this.mech.response(credentials)
+    return this.installed().response(credentials)
   }
 
   challenge(challenge: string): this {
-    // After the client proof, a challenge can only carry the server-final message:
-    // RFC 6120 §6.3.10 lets a server send it this way, followed by an empty success.
-    if (this.mech._stage === 'final') this.check(challenge)
-    else this.mech.challenge(challenge)
+    if (this.outcome instanceof ScramServerVerificationError) throw this.outcome
+    // After the client proof, a challenge can only carry the server-final message
+    // (RFC 6120 §6.3.10 lets a server send it this way, then an empty success),
+    // and the element check has already compared it.
+    if (!this.awaitsServerFinal()) this.installed().challenge(challenge)
     return this
   }
 
-  /** @xmpp/sasl2 calls this with a success's additional data, and only when there is some. */
-  final(serverFinal: string): void {
-    this.check(serverFinal)
+  awaitsServerFinal(): boolean {
+    return this.mech?._stage === 'final'
   }
 
-  /** Close the exchange on a success, with its additional data if it carried any. */
-  settle(serverFinal: string | null): ScramServerVerificationError | null {
-    if (serverFinal !== null) this.verify(serverFinal)
+  /** Compare a server-final message, or note a success that carried none. A failure is final. */
+  settle(serverFinal: string | null): void {
+    if (this.outcome instanceof ScramServerVerificationError) return
+    if (serverFinal !== null) this.outcome = this.compare(serverFinal)
     else if (this.outcome === 'pending') this.outcome = new ScramServerVerificationError('missing', this.name)
-    return this.error()
   }
 
   error(): ScramServerVerificationError | null {
@@ -102,16 +106,14 @@ class VerifiedScram {
     return this.outcome === 'pending' ? new ScramServerVerificationError('missing', this.name) : this.outcome
   }
 
-  private check(serverFinal: string): void {
-    this.verify(serverFinal)
-    const error = this.error()
-    if (error) throw error
+  /** Drop the installed mechanism, which holds keys derived from the password. */
+  retire(): void {
+    this.mech = null
   }
 
-  /** A failure is final: a later correct signature does not undo it. */
-  private verify(serverFinal: string): void {
-    if (this.outcome instanceof ScramServerVerificationError) return
-    this.outcome = this.compare(serverFinal)
+  private installed(): InstalledScram {
+    if (!this.mech) throw new Error(`${this.name} exchange already finished`)
+    return this.mech
   }
 
   private compare(serverFinal: string): 'verified' | ScramServerVerificationError {
@@ -119,7 +121,7 @@ class VerifiedScram {
     if (first.startsWith('e=')) return new ScramServerVerificationError('server-error', this.name, first.slice(2))
     if (!first.startsWith('v=')) return new ScramServerVerificationError('missing', this.name)
     // Unset before the client proof: no signature can match a success sent that early.
-    const expected = this.mech._serverSignature
+    const expected = this.mech?._serverSignature
     const received = decodeBase64(first.slice(2))
     if (!expected || received === null) return new ScramServerVerificationError('mismatch', this.name)
     const bytes = Uint8Array.from(received, ch => ch.charCodeAt(0))
@@ -140,8 +142,20 @@ function successData(element: Element): string | null {
   return decodeBase64(trimmed) ?? ''
 }
 
+function isSasl(element: Element, name: string): boolean {
+  return element.is(name, NS_SASL) || element.is(name, NS_SASL2)
+}
+
+function offersSignIn(element: Element): boolean {
+  return element.is('features', NS_STREAM)
+    && !!(element.getChild('mechanisms', NS_SASL) || element.getChild('authentication', NS_SASL2))
+}
+
 export interface ScramServerCheck {
-  /** Start a sign-in: forget the SCRAM exchange of any earlier one on this client. */
+  /**
+   * Start this connection's sign-in exchange. Throws when one is already running:
+   * a connection signs in once.
+   */
   begin(): void
   /**
    * Throw when this sign-in used SCRAM and the server did not prove it knows the
@@ -151,42 +165,94 @@ export interface ScramServerCheck {
 }
 
 /**
- * Make SCRAM sign-ins on this client verify the server signature.
+ * Make sign-ins on this client verify the SCRAM server signature, and dispatch
+ * nothing but the sign-in itself until it is accepted.
  *
- * xmpp.js 0.14 never compares the server-final message: legacy SASL ignores the
- * success data, and SASL2 calls the mechanism's `final()` only when the success
- * carries additional data, which the installed SCRAM mechanism lacks anyway.
- * SASL2 also runs the success's inline features (Bind 2, FAST token, Stream
- * Management) before the credentials callback regains control.
+ * xmpp.js 0.14 never compares the SCRAM server-final message: legacy SASL ignores
+ * the success data, and SASL2 calls a mechanism's `final()` only when the success
+ * carries additional data, which the installed SCRAM mechanism lacks anyway. SASL2
+ * also runs the success's inline features (Bind 2, FAST token, Stream Management)
+ * before the credentials callback regains control. Nor does xmpp.js wait for a
+ * sign-in before it binds a resource, resumes or acknowledges Stream Management,
+ * or hands stanzas to their handlers.
  *
- * So the check runs on the element itself, before xmpp.js reads it: an
- * unverified success reaches xmpp.js emptied, so it acts on no inline feature,
- * and nothing else this server sends on the stream is processed. The caller
- * then refuses the sign-in with `assertVerified()`, before the legacy stream
- * restart. Install it before the client starts.
+ * So the check runs on each element before xmpp.js reads it. Until a success is
+ * accepted on this connection, only the first offer of a sign-in, SASL and SASL2
+ * negotiation, and stream errors get through. A SCRAM success is accepted only
+ * when its server-final message, or one sent as a last challenge, proves the
+ * server knows the password. A refused success reaches xmpp.js emptied, so it acts
+ * on no inline feature, and nothing the server sends after it is processed. The
+ * caller then refuses the sign-in with `assertVerified()`, before the legacy
+ * stream restart. Install it before the client starts, after every element hook
+ * that dispatches elements itself, so those run behind it.
  */
 export function installScramServerCheck(client: Client): ScramServerCheck {
-  let current: VerifiedScram | null = null
-  let refused = false
+  let state: 'signing-in' | 'signed-in' | 'refused' = 'signing-in'
+  let offered = false
+  /** The sign-in exchange in progress, and its SCRAM mechanism once xmpp.js creates one. */
+  let exchange: { scram: VerifiedScram | null } | null = null
+  let refusal: ScramServerVerificationError | null = null
+
+  const finish = (scram: VerifiedScram | null): ScramServerVerificationError | null => {
+    const error = scram?.error() ?? null
+    scram?.retire()
+    exchange = null
+    if (error) {
+      refusal = error
+      state = 'refused'
+    }
+    return error
+  }
+
+  client.on('connecting', () => {
+    exchange?.scram?.retire()
+    state = 'signing-in'
+    offered = false
+    exchange = null
+    refusal = null
+  })
 
   const factory = client.saslFactory
   const create = factory.create.bind(factory)
   factory.create = (mechanisms) => {
     const mech = create(mechanisms)
     if (!isScram(mech)) return mech
-    current = new VerifiedScram(mech)
-    return current
+    exchange ??= { scram: null }
+    if (exchange.scram) throw new Error('SASL: a SCRAM exchange is already in progress')
+    exchange.scram = new VerifiedScram(mech)
+    return exchange.scram
+  }
+
+  /** Whether the element is dispatched at all before the sign-in is accepted. */
+  const negotiates = (element: Element): boolean => {
+    if (element.is('error', NS_STREAM)) return true
+    if (element.is(element.name, NS_SASL) || element.is(element.name, NS_SASL2)) return true
+    if (offered || !offersSignIn(element)) return false
+    offered = true
+    return true
   }
 
   const target = client as unknown as { _onElement?: (element: Element) => unknown }
   const onElement = target._onElement
   if (typeof onElement === 'function') {
     target._onElement = function (this: unknown, element: Element) {
-      if (refused) return
-      if (current && (element.is('success', NS_SASL) || element.is('success', NS_SASL2))) {
-        if (current.settle(successData(element))) {
-          refused = true
-          element.children = []
+      if (state === 'refused') return
+      if (state === 'signing-in') {
+        if (!negotiates(element)) return
+        if (isSasl(element, 'success')) {
+          // No sign-in is running for it to complete.
+          if (!exchange) return
+          const scram = exchange.scram
+          scram?.settle(successData(element))
+          if (finish(scram)) element.children = []
+          else state = 'signed-in'
+        } else if (isSasl(element, 'challenge') && exchange?.scram?.awaitsServerFinal()) {
+          const scram = exchange.scram
+          scram.settle(decodeBase64(element.text().trim()) ?? '')
+          // A verified exchange stays open for the empty success that follows.
+          if (scram.error()) finish(scram)
+        } else if (isSasl(element, 'failure')) {
+          exchange?.scram?.retire()
         }
       }
       return onElement.call(this, element)
@@ -195,11 +261,14 @@ export function installScramServerCheck(client: Client): ScramServerCheck {
 
   return {
     begin() {
-      current = null
+      if (exchange) throw new Error('SASL: a sign-in is already in progress on this connection')
+      exchange = { scram: null }
     },
     assertVerified() {
-      const error = current?.error()
-      if (error) throw error
+      if (refusal) throw refusal
+      // A success the element check never saw does not prove anything.
+      const pending = exchange?.scram
+      if (pending) throw pending.error() ?? new ScramServerVerificationError('missing', pending.name)
     },
   }
 }

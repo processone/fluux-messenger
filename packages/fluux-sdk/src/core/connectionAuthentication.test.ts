@@ -616,7 +616,11 @@ describe('FAST server proof', () => {
 
 // The SDK's own credentials callback and wiring, against a server that runs SCRAM-SHA-1
 // with the right password but chooses the server signature it sends back.
-async function negotiateScram({ sasl2, signature }: { sasl2: boolean; signature: 'right' | 'wrong' }) {
+async function negotiateScram({ sasl2, signature, beforeProof = [] }: {
+  sasl2: boolean; signature: 'right' | 'wrong'
+  /** Server elements sent right behind the client proof, before the server-final message. */
+  beforeProof?: ReturnType<typeof xml>[]
+}) {
   const password = 'local-only-scram-secret'
   const storage = createInMemoryFastTokenStorage()
   const sdk = new XMPPClient({ debug: false, fastTokenStorage: storage, userAgentId: 'local-fixture' })
@@ -630,8 +634,12 @@ async function negotiateScram({ sasl2, signature }: { sasl2: boolean; signature:
   const ns = sasl2 ? 'urn:xmpp:sasl:2' : 'urn:ietf:params:xml:ns:xmpp-sasl'
   const errors: unknown[] = []
   const sent: string[] = []
+  const dispatched: string[] = []
   let restarted = false
   let online = false
+  // Stream Management kept from an earlier session, as a reload restores it.
+  Object.assign(entity.streamManagement, { id: 'retained', inbound: 5 })
+  entity.on('element', (element: any) => dispatched.push(element.name))
   entity.on('error', (error: unknown) => errors.push(error))
   entity.on('online', () => { online = true })
   entity.restart = async () => { restarted = true }
@@ -646,6 +654,7 @@ async function negotiateScram({ sasl2, signature }: { sasl2: boolean; signature:
       const result = server.final(atob(stanza.text()))
       expect(result.proofValid).toBe(true)
       const serverFinal = btoa(`v=${signature === 'right' ? result.signature : Buffer.alloc(20).toString('base64')}`)
+      beforeProof.forEach(element => entity._onElement(element))
       reply(sasl2
         ? xml('success', { xmlns: ns }, xml('additional-data', {}, serverFinal),
           xml('authorization-identifier', {}, `${JID}/inline`),
@@ -664,8 +673,9 @@ async function negotiateScram({ sasl2, signature }: { sasl2: boolean; signature:
   await vi.waitFor(() => expect(online || restarted || errors.length > 0).toBe(true), { timeout: 10_000 })
   for (let i = 0; i < 20; i++) await Promise.resolve()
   const tracker = (sdk as any).connection.authentications.get(entity)
+  const { id, inbound } = entity.streamManagement
   const result = {
-    errors, sent, online, restarted, authenticated: tracker.result(),
+    errors, sent, online, restarted, authenticated: tracker.result(), dispatched, sm: { id, inbound },
     savedToken: fetchFastToken(JID, storage),
     logs: stores.console.addEvent.mock.calls.map(call => call[0]),
   }
@@ -693,5 +703,23 @@ describe.each([false, true])('SDK sign-in checks the SCRAM-SHA-1 server signatur
     expect(r.restarted).toBe(false)
     expect(r.savedToken).toBeNull()
     expect(r.sent).toEqual([sasl2 ? 'authenticate' : 'auth', 'response'])
+  })
+
+  // The SDK's own element hooks dispatch some stanzas themselves, such as one with an
+  // unparsable address; none of them may run ahead of the proof.
+  it.each(['right', 'wrong'] as const)('dispatches nothing the server sends before its proof (%s signature)', async (signature) => {
+    const r = await negotiateScram({ sasl2, signature, beforeProof: [
+      xml('features', { xmlns: 'http://etherx.jabber.org/streams' },
+        xml('bind', { xmlns: 'urn:ietf:params:xml:ns:xmpp-bind' }), xml('sm', { xmlns: 'urn:xmpp:sm:3' })),
+      xml('r', { xmlns: 'urn:xmpp:sm:3' }),
+      xml('message', { from: 'mallory@', to: JID, type: 'chat' }, xml('body', {}, 'unparsable sender')),
+      xml('message', { from: 'mallory@example.invalid', to: JID, type: 'chat' }, xml('body', {}, 'hi')),
+    ] })
+
+    expect(r.dispatched).toEqual(['features', 'challenge', 'success'])
+    expect(r.sent).toEqual([sasl2 ? 'authenticate' : 'auth', 'response'])
+    expect(r.sm.inbound).toBe(5)
+    if (signature === 'wrong') expect(r.errors[0]).toBeInstanceOf(ScramServerVerificationError)
+    else expect(r.authenticated).toEqual({ method: 'password', mechanism: 'SCRAM-SHA-1' })
   })
 })

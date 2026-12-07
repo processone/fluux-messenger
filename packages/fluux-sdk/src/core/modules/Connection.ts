@@ -939,7 +939,9 @@ export class Connection extends BaseModule {
             // A cancelled request must neither clean up a client that may by
             // now belong to a newer request, nor start the proxy for it.
             throwIfCancelled()
-            if (this.isInTerminalState()) {
+            // A server that failed the SCRAM proof answered on this endpoint; another
+            // transport to the same account must not hide that refusal.
+            if (this.isInTerminalState() || webSocketError instanceof ScramServerVerificationError) {
               throw webSocketError
             }
             this.stores.console.addEvent(
@@ -1000,6 +1002,8 @@ export class Connection extends BaseModule {
         // client no longer reads. Close it now; doing it before the socket closes on its
         // own also keeps the disconnect handler from replacing this error with a generic one.
         this.cleanupClient()
+        // A saved session's startup retry would only meet the same server again.
+        this.sendMachineEvent({ type: 'SET_RETRY_INITIAL', retry: false }, 'connect:server-unproven')
       }
       logError('Connection error:', error.message)
       logErr(`Connection error: ${error.message}`)
@@ -2132,7 +2136,6 @@ export class Connection extends BaseModule {
     xmppClient.on('element', element => authentication.received(element))
 
     installUtf8SaslPlain(xmppClient.saslFactory)
-    const scramCheck = installScramServerCheck(xmppClient)
 
     // Wire FAST token persistence to the platform adapter (XEP-0484).
     // Browsers default to localStorage; headless runtimes default to memory.
@@ -2185,6 +2188,9 @@ export class Connection extends BaseModule {
       patchSmResumeQueue(xmppClient, (session, h) => this.smPersistence.settleResumed(session, h))
     }
     patchIncomingUnparsableAddress(xmppClient)
+    // After the address patch, so it runs before it: that patch dispatches some
+    // stanzas itself, which must not reach handlers before the SCRAM proof.
+    const scramCheck = installScramServerCheck(xmppClient)
     // Last of the wrappers around xmpp.js's element entry point, so none of the
     // others reads what a FAST exchange holds back.
     if (fastModule) requireFastServerProof(xmppClient, fastModule)
@@ -2206,8 +2212,8 @@ export class Connection extends BaseModule {
     // - sm.enabled — set by xmpp.js's inline enabled()/resumed() handlers;
     // - a synchronous peek at the SASL2 <success> element for an inline SM
     //   child (directly or inside bind2 <bound>). This closes a race: the
-    //   inline handlers run after `await mech.final()` (the server signature
-    //   check of SCRAM and FAST), so sm.enabled may not be set yet if
+    //   inline handlers run after `await mech.final()` (FAST's own check of
+    //   the server's additional data), so sm.enabled may not be set yet if
     //   <features> is processed right behind <success>. Element events fire
     //   in stanza order, so the peek is always ahead of the features element.
     const NS_JABBER_STREAM = 'http://etherx.jabber.org/streams'
@@ -3341,6 +3347,7 @@ export class Connection extends BaseModule {
       try {
         await connectWithOptions(reconnectOptions)
       } catch (reconnectError) {
+        if (reconnectError instanceof ScramServerVerificationError) throw reconnectError
         const errorMsg = reconnectError instanceof Error ? reconnectError.message : String(reconnectError)
 
         // No minimum retains two transport-recovery paths; strict retries cannot fall back:
@@ -3440,6 +3447,9 @@ export class Connection extends BaseModule {
       const isNoCredentials = err instanceof Error && err.message.startsWith('No credentials available')
       if (isNoCredentials) {
         this.sendMachineEvent({ type: 'AUTH_ERROR' }, 'attemptReconnect:no-credentials')
+      } else if (err instanceof ScramServerVerificationError) {
+        // Ends the retry loop with the proof message, which does not read as a wrong password.
+        this.sendMachineEvent({ type: 'AUTH_ERROR', error: errorMsg }, 'attemptReconnect:server-unproven')
       } else {
         // Signal machine: reconnect failed → back to waiting (attempt/delay are
         // saturated by the state machine once the backoff ceiling is reached).
