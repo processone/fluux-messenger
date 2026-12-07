@@ -439,6 +439,64 @@ describe('approved minimum connection routing contract', () => {
     expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual(['online'])
   })
 
+  const newSocket = () => Object.assign(createMockXmppClient(), { connect: vi.fn<(service: string) => Promise<void>>().mockResolvedValue(undefined) })
+
+  // The project's review checklist gives each reconnect one owner: a setup that succeeds after a
+  // wake retired it writes no endpoint and starts no client, with the saved floor unchanged.
+  it.each(['before', 'after'] as const)('discards a setup that succeeds %s the wake starts its replacement', async (when) => {
+    setup()
+    const pending = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await pending
+    let complete!: (result: { url: string }) => void
+    vi.mocked(adapter.startProxy).mockReturnValueOnce(new Promise(resolve => { complete = resolve }))
+    const started = () => vi.mocked(stores.console.addEvent).mock.calls.filter(([message]) => message.startsWith('Reconnect attempt starting')).length
+    socket._emit('disconnect', { clean: false })
+    await vi.advanceTimersByTimeAsync(1_500)
+    expect(adapter.startProxy).toHaveBeenCalledTimes(2)
+    socket = newSocket()
+    void client.notifySystemState('awake', 1_000)
+    // Short of the bound on the held native call, which would reject it instead.
+    await vi.advanceTimersByTimeAsync(when === 'after' ? 3_000 : 0)
+    expect(started()).toBe(when === 'after' ? 2 : 1)
+    complete({ url: `ws://127.0.0.1:1/?fluux-listener=${listenerEpoch}` })
+    await vi.advanceTimersByTimeAsync(0)
+    if (when === 'before') expect(boundary.factory).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(5_000)
+    socket._emit('online')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(boundary.factory).toHaveBeenCalledTimes(2)
+    expect(boundary.factory.mock.lastCall?.[0].service).toContain('127.0.0.1:12345')
+    expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual(['online'])
+  })
+
+  // Same rule for No minimum's proxy fallback: the retired handshake's timeout must not close
+  // the replacement's socket or move it onto another transport.
+  it('leaves the replacement socket alone when a retired handshake times out', async () => {
+    floor = 0
+    const sockets: Array<typeof socket> = []
+    boundary.factory.mockImplementation(() => { sockets.push(newSocket()); return sockets[sockets.length - 1] })
+    setup()
+    const pending = client.connect({ ...options, server: 'wss://xmpp.fixture.test/ws' })
+    await vi.advanceTimersByTimeAsync(0)
+    sockets[0]._emit('online')
+    await pending
+    sockets[0]._emit('disconnect', { clean: false })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(sockets).toHaveLength(2)
+    void client.notifySystemState('awake', 1_000)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(sockets).toHaveLength(3)
+    // Past the retired handshake's timeout, while the replacement is still inside its own.
+    await vi.advanceTimersByTimeAsync(18_000)
+    sockets[2]._emit('online')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+    expect(sockets).toHaveLength(3)
+    expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual(['online'])
+  })
+
   it('selects native routing, re-reads the saved floor on reconnect and blocks library redirects', async () => {
     setup()
     const pending = client.connect(options)

@@ -3102,15 +3102,7 @@ export class Connection extends BaseModule {
   private async attemptReconnect(): Promise<void> {
     logInfo('attemptReconnect: starting')
 
-    // Same rule as connect(): a disconnect that arrives while this attempt is
-    // between awaits ends it, so it neither reconnects the old account nor
-    // touches a client that a newer request installed in the meantime.
     const requestEpoch = this.disconnectOperationSeq
-    const cancelledByDisconnect = (step: string): boolean => {
-      if (this.disconnectOperationSeq === requestEpoch) return false
-      logInfo(`attemptReconnect: cancelled during ${step}`)
-      return true
-    }
 
     // Single systemic reconnect funnel gate (spec change #5). Every reconnect
     // entry — backoff `after`, the display-active/wake kick, and dead-socket
@@ -3141,6 +3133,21 @@ export class Connection extends BaseModule {
     }
     const minimumRevision = this.deps.getMinimumConnectionRevision?.(this.credentials.jid)
     const attempt = ++this.reconnectAttemptSeq
+    // Same rule as connect(): a disconnect that arrives while this attempt is between awaits
+    // ends it, and so does a newer attempt, so it never touches what its replacement owns.
+    const superseded = (step: string): boolean => {
+      if (this.disconnectOperationSeq === requestEpoch && attempt === this.reconnectAttemptSeq) return false
+      logInfo(`attemptReconnect: superseded during ${step}`)
+      return true
+    }
+    // Setup and transport fallback also stop once a wake has moved the machine on: the retry
+    // it scheduled owns the connection, even before it starts.
+    const retired = (step: string): boolean => {
+      if (superseded(step)) return true
+      if (this.isReconnectingSubstate(this.getMachineState(), 'attempting')) return false
+      logInfo(`attemptReconnect: retired during ${step}`)
+      return true
+    }
 
     // Preflight: if there is no viable authentication credential (no password
     // and no valid FAST token in client storage), opening a connection would only
@@ -3163,7 +3170,7 @@ export class Connection extends BaseModule {
     // Without this gate, WebSocket connect fails immediately with ECONNERROR,
     // burning through backoff attempts while the network isn't ready.
     const networkReady = await this.waitForNetworkReady()
-    if (cancelledByDisconnect('network wait')) return
+    if (retired('network wait')) return
     if (!networkReady) {
       logInfo('attemptReconnect: network not available, signaling error to retry later')
       this.stores.console.addEvent('Reconnect skipped: network not available', 'connection')
@@ -3180,7 +3187,7 @@ export class Connection extends BaseModule {
     // exchanges hang on the half-ready path, causing repeated 15s timeouts.
     // A short settle delay lets the OS finish re-establishing connectivity.
     await this.awaitPostWakeSettle('attemptReconnect')
-    if (cancelledByDisconnect('post-wake settle')) return
+    if (retired('post-wake settle')) return
 
     // Track which client this attempt creates, so the outer catch block can
     // detect if a WAKE event replaced it with a newer attempt's client.
@@ -3189,7 +3196,7 @@ export class Connection extends BaseModule {
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0
       await this.proxyManager.awaitMinimumSupport(minimum, session.credentials.jid, this.retiredAttempts.signal)
-      if (cancelledByDisconnect('minimum support wait')) return
+      if (retired('minimum support wait')) return
       if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(this.credentials.jid) ?? 0) !== minimum) {
         throw new Error('Minimum connection level changed while reconnect was waiting; connect again')
       }
@@ -3212,7 +3219,7 @@ export class Connection extends BaseModule {
           }
         } catch { /* storage errors are non-fatal */ }
       }
-      if (cancelledByDisconnect('room list load')) return
+      if (retired('room list load')) return
 
       // Defensive check: verify xmpp.js client is not already online.
       // This shouldn't happen in normal flow, but guards against edge cases.
@@ -3277,7 +3284,7 @@ export class Connection extends BaseModule {
         const domain = getDomain(session.credentials.jid)
         const target = minimum > 0 ? session.requestedServer.address : this.nativeFallbackTarget(domain)
         const fresh = await this.proxyManager.ensureProxy(target, domain)
-        if (cancelledByDisconnect('minimum connection setup')) return
+        if (retired('minimum connection setup')) return
         transport = fresh
         session.transport = transport
         this.setConnectionMethod(transport.connectionMethod)
@@ -3337,13 +3344,13 @@ export class Connection extends BaseModule {
           logInfo(`attemptReconnect: direct WebSocket failed, falling back to proxy for ${proxyServer}`)
         }
 
-        if (cancelledByDisconnect('transport failure')) return
+        if (retired('transport failure')) return
         this.cleanupClient()
         const proxyStart = Date.now()
         const refreshed = shouldRefreshProxy
           ? await this.proxyManager.restartProxy(proxyServer, reconnectDomain)
           : await this.proxyManager.ensureProxy(proxyServer, reconnectDomain)
-        if (cancelledByDisconnect('proxy setup')) return
+        if (retired('proxy setup')) return
         const proxyMs = Date.now() - proxyStart
         transport = refreshed
         session.transport = transport
@@ -3364,17 +3371,18 @@ export class Connection extends BaseModule {
         // through, which sets lastWakeTimestamp. Re-apply the settle window
         // before the proxy retry so SASL doesn't run on a half-ready network.
         await this.awaitPostWakeSettle('attemptReconnect:proxy-fallback')
-        if (cancelledByDisconnect('proxy fallback settle')) return
+        if (retired('proxy fallback settle')) return
 
         await connectWithTransport(transport)
       }
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Unknown error'
-      if (cancelledByDisconnect('attempt failure')) return
-      // Guard: if a WAKE event already started a newer attempt or client, don't
-      // destroy it or send CONNECTION_ERROR — it owns the outcome now.
-      if (attempt !== this.reconnectAttemptSeq || (this.xmpp != null && this.xmpp !== clientCreatedByThisAttempt)) {
-        logInfo(`Stale attemptReconnect catch (superseded): ${errorMsg}`)
+      if (superseded('attempt failure')) return
+      // Guard: if a WAKE event already replaced this attempt's client with a
+      // newer one, don't destroy the new client or send CONNECTION_ERROR — the
+      // new attempt is already in progress.
+      if (this.xmpp != null && this.xmpp !== clientCreatedByThisAttempt) {
+        logInfo(`Stale attemptReconnect catch (client replaced): ${errorMsg}`)
         return
       }
 
@@ -3399,9 +3407,6 @@ export class Connection extends BaseModule {
       } else if (err instanceof ConnectionError && err.kind === 'connection-policy') {
         // Terminal, as a refused first sign-in is: the sign-in screen names it and waits for the
         // person, where a plain disconnect would let it sign in with remembered credentials.
-        // A wake may have put the machine back to waiting, which ignores this: the next attempt
-        // then meets the choice as it stands, and needs the credentials to do so.
-        if (!this.isReconnectingSubstate(this.getMachineState(), 'attempting')) return
         this.credentials = null
         this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg, errorKind: err.kind, permanent: true }, 'attemptReconnect:policy-refused')
       } else {

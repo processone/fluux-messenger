@@ -165,9 +165,10 @@ long as the app runs. Automatic reconnection stops on an outcome only the person
 change (a refused change, an unreadable saved choice, or a level this build or endpoint
 cannot offer) and ends in the same error state as a refused first sign-in. The sign-in
 screen names the problem, offers the choice and waits for Connect, without signing in by
-itself with remembered credentials. Only the current reconnection attempt settles this:
-if a wake has put the connection back to waiting, or started a newer attempt, the
-overtaken one changes nothing and the next one meets the choice as it then stands. A save still running, a network failure and a server
+itself with remembered credentials. Each reconnection attempt has one owner for its setup,
+transport fallback and outcome: once a wake has put the connection back to waiting, or a
+newer attempt has started, the overtaken one writes no endpoint, starts no client, closes
+no socket and settles nothing, and the next one meets the choice as it then stands. A save still running, a network failure and a server
 that cannot meet the floor for now keep the usual retries. Lifting a refused change serves
 only work started afterwards: the app counts a revision for each account, moved when a change starts and when one is recovered from,
 and a sign-in, reconnect or logout that began under another revision sends nothing even

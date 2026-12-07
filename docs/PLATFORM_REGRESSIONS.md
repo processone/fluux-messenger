@@ -260,6 +260,9 @@ across a floor change that is still retiring, then answer it with a failure: the
 shows no error from it. Hold a reconnect in its connection setup, wake the device, refuse
 a floor raise and release the setup: the app ends at the sign-in screen with the reason,
 or signs in if a level was saved before the next attempt, and never stays reconnecting.
+With the floor unchanged, hold a reconnect setup, wake the device and release it both
+before and after the replacement starts; with No minimum, wake during a stalled handshake
+and wait past its timeout. The replacement alone connects and stays online.
 With the password remembered, drop a connected session after a refused raise and observe
 that reconnection ends at the sign-in screen with the reason, that the screen sends
 nothing by itself, and that Connect then signs in; the same drop with the server merely
