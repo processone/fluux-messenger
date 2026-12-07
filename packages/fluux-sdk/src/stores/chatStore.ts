@@ -675,10 +675,14 @@ interface ChatState {
    * Reconcile a non-active conversation's unread count against the durable
    * archive: a coverage-gated cursor count from the effective read
    * boundary, plus the transient (`noLocalStore`) overlay, capped at 999 —
-   * never a bounded resident/cache slice. Commits only on an exact
-   * derivation; every uncertain case (un-migrated/pending read state,
-   * a pointerless count the derivation would lower, incomplete coverage) leaves the last TRUSTED
-   * count untouched rather than writing a provisional one. `mentionsCount` is
+   * never a bounded resident/cache slice. Commits only a derivation that is
+   * exact for the history it covers; every uncertain case (un-migrated/pending
+   * read state, a pointerless derivation below the shown count, incomplete
+   * coverage) leaves the last TRUSTED count untouched rather than writing a
+   * provisional one. With a read pointer the committed count is exact. Without
+   * one it is a lower bound: the derivation sees history from the floor only,
+   * and a higher one replaces unread from before the floor rather than adding
+   * to it (see `pointerlessDefers`). `mentionsCount` is
    * never written here (see `readState.ts`'s `RecomputeOutcome` doc). Latest-
    * wins across concurrent recounts for the same conversation.
    *

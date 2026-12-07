@@ -236,6 +236,10 @@ export class Connection extends BaseModule {
   // Stanzas sent AFTER resume are normal sends that failed for other reasons
   private smResumeCompleted = false
 
+  // The replay window opened at a SASL2 <success> that resumes the stream, held
+  // until the resumed session opens its own (see the `element` listener).
+  private inlineResumeReplay: { client: Client; end: () => void } | null = null
+
   // SM state persistence (cache + storage)
   private smPersistence: SmPersistence
   /** Stream Management resumption duration requested from the server (seconds). */
@@ -2201,12 +2205,21 @@ export class Connection extends BaseModule {
       xmppClient.prependListener('element', (element: Element) => {
         if (element.is('success', NS_SASL2)) {
           const bound = element.getChild('bound', NS_BIND2)
+          const resumed = element.getChild('resumed', NS_SM) || bound?.getChild('resumed', NS_SM)
           inlineSmNegotiated = !!(
             element.getChild('enabled', NS_SM) ||
-            element.getChild('resumed', NS_SM) ||
-            bound?.getChild('enabled', NS_SM) ||
-            bound?.getChild('resumed', NS_SM)
+            resumed ||
+            bound?.getChild('enabled', NS_SM)
           )
+          // The server resends its queue right behind this <success>. xmpp.js
+          // reports the resumption only after awaiting SCRAM verification and its
+          // own resend, so those stanzas reach the modules first: open the replay
+          // window here, in receipt order, until the resumed session opens its own.
+          if (resumed && xmppClient === this.xmpp) {
+            this.endInlineResumeReplay(xmppClient)
+            const end = this.stores.connection.beginReplay?.()
+            if (end) this.inlineResumeReplay = { client: xmppClient, end }
+          }
           return
         }
         if (!element.is('features', NS_JABBER_STREAM)) return
@@ -2223,6 +2236,13 @@ export class Connection extends BaseModule {
     }
 
     return xmppClient
+  }
+
+  private endInlineResumeReplay(client: Client): void {
+    const hold = this.inlineResumeReplay
+    if (hold?.client !== client) return
+    this.inlineResumeReplay = null
+    hold.end()
   }
 
   private setConnectionMethod(method: ConnectionMethod | null): void {
@@ -2664,7 +2684,7 @@ export class Connection extends BaseModule {
         },
         attemptedSmState
       )
-    })
+    }).finally(() => this.endInlineResumeReplay(clientForThisAttempt))
   }
 
   /**
@@ -3066,10 +3086,12 @@ export class Connection extends BaseModule {
       : undefined
     this.disconnectedAtTimestamp = 0
 
-    // Call registered post-connection handler (if set)
-    if (this.onConnectionSuccess) {
-      await this.onConnectionSuccess(isResumption, previouslyJoinedRooms, disconnectDurationMs)
-    }
+    // Call registered post-connection handler (if set). It announces the session
+    // phase before its first await, and a resumed phase opens the session's own
+    // replay window, which takes over from one held since an inline resumption.
+    const connected = this.onConnectionSuccess?.(isResumption, previouslyJoinedRooms, disconnectDurationMs)
+    this.endInlineResumeReplay(connectedClient)
+    await connected
   }
 
   /**

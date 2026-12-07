@@ -15,6 +15,7 @@ import { createMockStores } from './test-utils'
 import type { SessionState, StorageAdapter } from './types'
 import { roomStore } from '../stores/roomStore'
 import { chatStore } from '../stores/chatStore'
+import { connectionStore } from '../stores/connectionStore'
 import { localStorageMock } from './sideEffects.testHelpers'
 
 Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock, writable: true })
@@ -399,6 +400,45 @@ describe('stream management resumption against a controlled XMPP server', { time
     server.requestAck()
     await until(() => server.count('a') > acks)
     expect(Number(server.last('a')!.attrs.h)).toBe(server.sent)
+  })
+
+  // Room messages sent while the client was away come back in that resend, stamped by the
+  // account's server. They are messages the user has not seen, so the client must receive them as
+  // missed live messages, which count unread, not as the room's history. An inline resumption hands
+  // them over before xmpp.js reports the resumption.
+  it.each([
+    ['a traditional <resume/>', false],
+    ['an inline SASL 2', true],
+  ])('receives room messages resent right after %s resumption as missed live messages', async (_mode, inline) => {
+    const room = 'team@conference.example.com'
+    connectionStore.getState().reset()
+    server.inline = inline
+    server.grant = '600'
+    client = new XMPPClient({ debug: false, streamManagementMaxSeconds: 600 })
+    const stores = createMockStores()
+    stores.connection.beginReplay = () => connectionStore.getState().beginReplay()
+    stores.connection.isReceivingReplay = () => connectionStore.getState().isReceivingReplay()
+    stores.room.getRoom = vi.fn((jid: string) => jid === room
+      ? { jid: room, name: 'team', nickname: 'alice', joined: true, isBookmarked: false, occupants: new Map(), messages: [], unreadCount: 0, mentionsCount: 0, typingUsers: new Set() }
+      : undefined) as never
+    bindStoresForTesting(client, stores)
+    const received: Array<{ id: string; missedLive: boolean }> = []
+    client.subscribe('room:message', ({ message, treatDelayedAsNew }) => {
+      received.push({ id: message.id, missedLive: !!treatDelayedAsNew })
+    })
+    await client.connect({
+      jid: 'alice@example.com', password: 'secret', server: `ws://localhost:${server.port}`,
+      skipDiscovery: true, resource: 'web',
+    })
+    await until(() => client.getStreamManagementState() !== null)
+    const resumes = () => inline ? server.inlineAuths.filter(a => a.answered === 'resumed').length : server.count('resume')
+
+    server.held = [1, 2, 3, 4, 5].map(n =>
+      `<message xmlns="jabber:client" from="${room}/bob" to="alice@example.com/web" type="groupchat" id="away-${n}"><body>while away ${n}</body><delay xmlns="urn:xmpp:delay" from="example.com" stamp="2026-01-01T00:00:0${n}Z">Resent</delay></message>`)
+    server.drop()
+    await until(() => resumes() === 1 && received.length === 5)
+
+    expect(received).toEqual([1, 2, 3, 4, 5].map(n => ({ id: `away-${n}`, missedLive: true })))
   })
 
   it('after a real server restart starts a new session, catches up from the archive and rejoins the room once', async () => {
