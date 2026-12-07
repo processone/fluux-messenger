@@ -96,6 +96,8 @@ describe('minimum connection level controls', () => {
   // attempt waits for a native answer that may never come.
   it('keeps Account changeable while a connecting attempt waits for the native answer', async () => {
     vi.resetModules()
+    // The reset gives the component a new platform module, which starts as the web build.
+    ;(await import('@/platform')).setPlatformForTesting({ shell: 'desktop', os: 'linux' })
     const fresh = await import('./MinimumConnectionLevel')
     const floor = await import('@/utils/connectionMinimum')
     floor.saveConnectionMinimum(session.jid, 1)
@@ -179,6 +181,21 @@ describe('minimum connection level controls', () => {
     await act(async () => loadNativeMinimumLevels())
     render(view(entry))
     expect(screen.getAllByRole('option').map(option => option.getAttribute('value'))).toEqual(['0', '1', '2'])
+  })
+
+  // The approved plan offers a minimum only where a native build enforces it (bug: a value left in
+  // web storage showed the selector, though web sign-in never applies it).
+  it.each([
+    ['sign-in', <LoginMinimumConnectionLevel jid="alex@xmpp.fixture.test" disabled={false} />],
+    ['Account', <AccountMinimumConnectionLevel />],
+  ])('%s offers no selector on the web, even with a value saved in web storage', async (_entry, entry) => {
+    restorePlatform?.()
+    restorePlatform = setPlatformForTesting({ shell: 'web' })
+    native.levels = []
+    await act(async () => loadNativeMinimumLevels())
+    saveConnectionMinimum(session.jid, 2)
+    render(view(entry))
+    expect(screen.queryByRole('combobox')).toBeNull()
   })
 
   // A failed or empty native answer is not an enabling answer.

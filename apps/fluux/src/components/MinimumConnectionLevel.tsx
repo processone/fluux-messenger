@@ -1,6 +1,7 @@
 import { useId, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { connectionStore, useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
+import { platform } from '@/platform'
 import { useAvailableMinimumLevels, useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { canonicalAccount, commitConnectionMinimum, connectionMinimumForDisplay, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 
@@ -80,10 +81,11 @@ export function AccountMinimumConnectionLevel() {
 
 /**
  * Whether to show the selector for an account: the build lists a level, or the account
- * already has a floor that must stay visible so it can be changed explicitly.
+ * already has a floor that must stay visible so it can be changed explicitly. The web build
+ * never applies a minimum to sign-in, so a value left in its storage must not offer one.
  */
 export function useMinimumSelectorAvailable(jid: string): boolean {
   const available = useAvailableMinimumLevels()
   const saved = useSavedMinimum(jid)
-  return available.length > 0 || saved !== 0
+  return platform().shell !== 'web' && (available.length > 0 || saved !== 0)
 }
