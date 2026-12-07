@@ -211,6 +211,10 @@ export class Chat extends BaseModule {
   // Live encrypted messages still being decrypted: they reach the store only
   // when their decrypt ends.
   private liveDecrypts = new Set<Promise<void>>()
+  // Stanzas that arrived while a resumed stream replayed its queue. Read at
+  // receipt, since a decrypt can end after the replay window closes; a decrypt
+  // re-enters with the same stanza object.
+  private replayedStanzas = new WeakSet<Element>()
 
   constructor(deps: ModuleDependencies, mamModule: MAM) {
     super(deps)
@@ -232,6 +236,7 @@ export class Chat extends BaseModule {
   }
 
   private handleMessage(stanza: Element): boolean {
+    if (this.deps.stores?.connection?.isReceivingReplay?.()) this.replayedStanzas.add(stanza)
     const { handled } = this.handleMessageInternal(stanza)
     return handled
   }
@@ -2631,11 +2636,13 @@ export class Chat extends BaseModule {
       if (mentions.length > 0) message.mentions = mentions.filter((ref): ref is MentionReference => ref.type === 'mention')
     }
 
-    // A delay stamped only by the account's own server is a resumed stream's
-    // resend of a live message this client never acknowledged. The user has not
-    // seen it, so it counts unread like the live message it was. It still is
-    // not an arrival: it is not notified, and keeps its delay for deduplication.
+    // A resumed stream's replay that carries a delay stamped only by the
+    // account's own server is the resend of a live message this client never
+    // acknowledged. The user has not seen it, so it counts unread like the live
+    // message it was. It still is not an arrival: it is not notified, and keeps
+    // its delay for deduplication.
     const missedLive = !!message.isDelayed && !message.isOutgoing
+      && this.replayedStanzas.has(stanza)
       && isDelayStampedByOwnServer(stanza, this.deps.getCurrentJid())
 
     // SDK event only - binding calls store.addMessage

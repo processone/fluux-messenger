@@ -559,12 +559,13 @@ export interface ParsedMessageContent {
 
 /**
  * Whether every XEP-0203 delay on a room message was stamped by the account's
- * own server, which marks it as a live message this client missed rather than
- * room history. On a resumed stream (XEP-0198) the server resends the stanzas
+ * own server. On a resumed stream (XEP-0198) the server resends the stanzas
  * the client never acknowledged with a delay of its own: ejabberd stamps it
  * from the server's domain, Prosody from the account's bare JID. Room history
  * is stamped by the room itself (XEP-0045 §7.2.13), and a delay with no `from`
  * says nothing about who stamped it, so either keeps the message historical.
+ * The `from` is the sender's claim, not proof of a resend: it marks a missed
+ * live message only on a stanza that arrived while a resumed stream replayed.
  */
 export function isDelayStampedByOwnServer(messageEl: Element, accountJid: string | null | undefined): boolean {
   if (!accountJid) return false

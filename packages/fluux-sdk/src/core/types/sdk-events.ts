@@ -429,9 +429,9 @@ export interface RoomEvents {
     incrementMentions?: boolean
     /**
      * The message is delayed but is a live message this client missed, not the
-     * room's join-time history, so it counts unread. Set when only the account's
-     * own server stamped its delay, as servers do when they resend a resumed
-     * stream's unacknowledged messages.
+     * room's join-time history, so it counts unread. Set when it arrived during
+     * a resumed stream's replay and only the account's own server stamped its
+     * delay, as servers do when they resend unacknowledged messages.
      */
     treatDelayedAsNew?: boolean
   }

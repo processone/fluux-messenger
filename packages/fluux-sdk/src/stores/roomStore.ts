@@ -2257,6 +2257,7 @@ export const roomStore = createStore<RoomState>()(
 
     const previous = roomMessageArrivals.get(roomJid)
     const needsCache = incoming.isDelayed && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
+    let heldInArchive = false
     if (previous || needsCache) {
       const isCurrent = captureRoomCacheRead(roomJid)
       let finish!: () => void
@@ -2266,6 +2267,14 @@ export const roomStore = createStore<RoomState>()(
         if (previous) await previous
         if (!isCurrent()) return
         if (needsCache) incoming = (await get().reconcileHistoryMessages([incoming], { retractionsOnly: true }))[0]
+        // A delayed copy of a message the archive already holds was counted, or
+        // read, when that copy arrived. The resident window cannot show this once
+        // the copy left memory, so only the archive can keep it from counting twice.
+        // Only a copy that would count needs the lookup: an own-server resend, or
+        // one reconciliation made a first delivery because it repeats a live row.
+        if (needsCache && incrementUnread && (treatDelayedAsNew || !incoming.isDelayed)) {
+          heldInArchive = (await messageCache.findMessageCopies('room', roomJid, incoming)).length > 0
+        }
         if (!isCurrent()) return
       } catch {
         if (isCurrent()) logWarn('Room replay reconciliation failed')
@@ -2302,7 +2311,7 @@ export const roomStore = createStore<RoomState>()(
       roomJid,
       messageToAdd,
       { isActive: get().activeRoomJid === roomJid, windowVisible: connectionStore.getState().windowVisible },
-      { increment: incrementUnread, diagnosticKey: badgeMessageKey(message), treatDelayedAsNew },
+      { increment: incrementUnread && !heldInArchive, diagnosticKey: badgeMessageKey(message), treatDelayedAsNew },
     )
     let acceptedMessage = false
 
@@ -2371,8 +2380,8 @@ export const roomStore = createStore<RoomState>()(
       const windowVisible = connectionStore.getState().windowVisible
       const existingMeta = state.roomMeta.get(roomJid)
       const read = roomReadTracker.arrivalCounts(arrivalNote, messageToAdd, { isActive, windowVisible }, {
-        increment: incrementUnread,
-        incrementMentions,
+        increment: incrementUnread && !heldInArchive,
+        incrementMentions: incrementMentions && !heldInArchive,
         treatDelayedAsNew,
       })
       if (!read) return state

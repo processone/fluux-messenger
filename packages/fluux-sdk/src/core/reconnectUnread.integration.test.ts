@@ -487,14 +487,34 @@ describe('unread recount after reconnect MAM', () => {
       xml('delay', { xmlns: 'urn:xmpp:delay', from: delayFrom, stamp: row.timestamp.toISOString() }, ...(text ? [text] : [])))
   }
 
+  // The client opens the replay window as the stream resumes, before the server
+  // resends what it queued, and closes it once the server answers after them.
+  async function duringReplay(...stanzas: Element[]) {
+    const endReplay = connectionStore.getState().beginReplay()
+    for (const stanza of stanzas) chat.handle(stanza)
+    endReplay()
+    await settle()
+  }
+  const FIVE_MISSED = [1, 2, 3, 4, 5].map(i => roomRow(`r${i}`, i * 1000))
+
   it.each([
     ['ejabberd', 'example.test', 'Resent'],
     ['Prosody', OWN, undefined],
-  ])('counts room messages %s resends after a resumed stream', async (_server, delayFrom, text) => {
+  ])('counts five room messages %s resends after one resumed stream', async (_server, delayFrom, text) => {
     roomStore.getState().updateRoom(ROOM, { joined: true })
-    for (const row of ROOM_ROWS.slice(1)) chat.handle(delayedRoomStanza(row, delayFrom, text))
+    await duringReplay(...FIVE_MISSED.map(row => delayedRoomStanza(row, delayFrom, text)))
+    await vi.waitFor(() => expect(counts().room).toBe(5))
+    expect((await cache.getMessages('room', ROOM)).map(message => message.id)).toEqual(['r0', 'r1', 'r2', 'r3', 'r4', 'r5'])
+  })
+
+  // The delay's sender is only a claim: outside a resumed stream's replay the
+  // same stamp does not make a delayed room message unread.
+  it('keeps a room message stamped by the own server read outside a resumed stream', async () => {
+    roomStore.getState().updateRoom(ROOM, { joined: true })
+    chat.handle(delayedRoomStanza(ROOM_ROWS[1], 'example.test', 'Resent'))
     await settle()
-    await vi.waitFor(() => expect(counts().room).toBe(2))
+    expect((await cache.getMessages('room', ROOM)).map(message => message.id)).toEqual(['r0', 'r1'])
+    expect(counts().room).toBe(0)
   })
 
   // The stream can drop after a message reached the client but before the client
@@ -507,18 +527,64 @@ describe('unread recount after reconnect MAM', () => {
       xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: ROOM, id: row.stanzaId })))
     await settle()
     await vi.waitFor(() => expect(counts().room).toBe(1))
-    chat.handle(delayedRoomStanza(row, 'example.test', 'Resent'))
-    await settle()
+    await duringReplay(delayedRoomStanza(row, 'example.test', 'Resent'))
     expect(counts().room).toBe(1)
     expect((await cache.getMessages('room', ROOM)).map(message => message.id)).toEqual(['r0', 'r1'])
   })
 
-  it('keeps join-time room history read', async () => {
+  // A stream can drop before the client acknowledges a message, so the server
+  // resends one the client already holds, the live copy or an earlier resend;
+  // a fresh session's rejoin can repeat a live message in the room's history.
+  // Leaving the room in between releases its copy from memory, which leaves
+  // only the archive to recognise the repeat.
+  it.each([
+    ['resent', 'live'],
+    ['resent', 'resent'],
+    ['repeated in join history', 'live'],
+  ] as const)('counts a room message once when it is %s after leaving the room released its %s copy', async (second, first) => {
     roomStore.getState().updateRoom(ROOM, { joined: true })
-    for (const row of ROOM_ROWS.slice(1)) chat.handle(delayedRoomStanza(row, ROOM))
+    connectionStore.getState().setWindowVisible(false)
+    roomStore.getState().setActiveRoom(ROOM)
+    const row = ROOM_ROWS[1]
+    const resend = () => delayedRoomStanza(row, 'example.test', 'Resent')
+    if (first === 'resent') await duringReplay(resend())
+    else {
+      chat.handle(xml('message', { from: row.from, to: `${OWN}/lab`, type: 'groupchat', id: row.id },
+        xml('body', {}, row.body),
+        xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: ROOM, id: row.stanzaId })))
+      await settle()
+    }
+    await vi.waitFor(() => expect(counts().room).toBe(1))
+    roomStore.getState().setActiveRoom(null)
+    expect(roomStore.getState().messages.get(ROOM) ?? []).toHaveLength(0)
     await settle()
+    expect(counts().room).toBe(1)
+    if (second === 'resent') await duringReplay(resend())
+    else chat.handle(delayedRoomStanza(row, ROOM))
+    await settle(5000)
+    expect(counts().room).toBe(1)
+    expect((await cache.getMessages('room', ROOM)).map(message => message.id)).toEqual(['r0', 'r1'])
+  })
+
+  it('keeps join-time room history read, even during a resumed stream', async () => {
+    roomStore.getState().updateRoom(ROOM, { joined: true })
+    await duringReplay(...ROOM_ROWS.slice(1).map(row => delayedRoomStanza(row, ROOM)))
     expect((await cache.getMessages('room', ROOM)).map(message => message.id)).toEqual(['r0', 'r1', 'r2'])
     expect(counts().room).toBe(0)
+  })
+
+  it('raises a room without a read position by five after one outage that ends in a fresh session', async () => {
+    roomStore.setState(state => ({
+      roomMeta: new Map(state.roomMeta).set(ROOM, { ...state.roomMeta.get(ROOM)!, readPointer: undefined, historyFloor: new Date(BASE + 500) }),
+    }))
+    await reconnect()
+    await vi.waitFor(() => expect(counts().room).toBe(2))
+    connectionStore.getState().setStatus('disconnected')
+    roomStore.getState().resetRoomMAMStates()
+    chatStore.getState().resetMAMStates()
+    roomArchive.push(...[3, 4, 5, 6, 7].map(i => roomRow(`r${i}`, i * 1000)))
+    await reconnect()
+    await vi.waitFor(() => expect(counts().room).toBe(7))
   })
 
   it('counts from a read pointer advanced while the archive write was pending', async () => {

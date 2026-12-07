@@ -255,13 +255,14 @@ export function computeFloor(pointer: ReadPointer | undefined, historyFloor: Dat
 
 /**
  * True when a derivation would LOWER the count of an entity that has never
- * established a read position. Such a count may predate the entity's
- * `historyFloor` (a pre-#1081 entity is stamped `historyFloor = now` at
- * upgrade), so a derivation from that floor can miss what it counted, and
- * committing it would erase real unread. A derivation at or above the shown
- * count is safe: nothing before the floor is lost, and messages the archive
- * gained after it, such as a reconnect's catch-up, are unread because no
- * position says otherwise.
+ * established a read position. Such a count may include unread from before the
+ * entity's `historyFloor` (a pre-#1081 entity is stamped `historyFloor = now`
+ * at upgrade), which a derivation from that floor cannot see, so committing a
+ * lower one could erase real unread. A higher derivation commits: messages the
+ * archive gained after the floor, such as a reconnect's catch-up, are unread
+ * because no position says otherwise. The committed count is then a lower
+ * bound, the larger of the two rather than their sum: 2 unread from before the
+ * floor and 5 archived after it show 5, not 7.
  */
 export function pointerlessDefers(pointer: ReadPointer | undefined, persistedUnread: number, derivedUnread: number): boolean {
   return !pointer && derivedUnread < persistedUnread

@@ -127,8 +127,10 @@ export interface ChatBindings {
    * boundary, plus the transient (`noLocalStore`) overlay, capped at 999 —
    * never a bounded resident/cache slice. Commits only on an exact
    * derivation; every uncertain case (un-migrated/pending read state,
-   * pointerless-with-count, incomplete coverage) leaves the last TRUSTED
-   * count untouched rather than writing a provisional one. `mentionsCount` is
+   * a pointerless derivation below the shown count, incomplete coverage)
+   * leaves the last TRUSTED count untouched rather than writing a provisional
+   * one. A pointerless count rises to a higher derivation, so it is a lower
+   * bound (see `pointerlessDefers`). `mentionsCount` is
    * never written here (see `readState.ts`'s `RecomputeOutcome` doc). Latest-
    * wins across concurrent recounts for the same conversation.
    *
@@ -419,8 +421,10 @@ export interface RoomBindings {
    *: a coverage-gated cursor count from the effective read boundary,
    * plus the transient (`noLocalStore`) overlay, capped at 999 — never a
    * bounded resident/cache slice. Commits only on an exact derivation; every
-   * uncertain case (pointerless-with-count, incomplete coverage) leaves the
-   * last TRUSTED count untouched rather than writing a provisional one.
+   * uncertain case (a pointerless derivation below the shown count, incomplete
+   * coverage) leaves the last TRUSTED count untouched rather than writing a
+   * provisional one. A pointerless count rises to a higher derivation, so it
+   * is a lower bound (see `pointerlessDefers`).
    * Mentions stay on the live `+1` path, but a proven zero unread count
    * clears `mentionsCount` too. Latest-wins across concurrent recounts
    * for the same room.
