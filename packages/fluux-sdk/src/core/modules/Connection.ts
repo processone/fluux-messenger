@@ -236,9 +236,9 @@ export class Connection extends BaseModule {
   // Stanzas sent AFTER resume are normal sends that failed for other reasons
   private smResumeCompleted = false
 
-  // The replay window opened at a SASL2 <success> that resumes the stream, held
-  // until the resumed session opens its own (see the `element` listener).
-  private inlineResumeReplay: { client: Client; end: () => void } | null = null
+  // Stanzas resent behind a SASL2 <success> that resumes the stream, kept from
+  // the modules until that resumption is confirmed (see the `element` listener).
+  private inlineResumeHold: { client: Client; stanzas: Element[] } | null = null
 
   // SM state persistence (cache + storage)
   private smPersistence: SmPersistence
@@ -2211,14 +2211,14 @@ export class Connection extends BaseModule {
             resumed ||
             bound?.getChild('enabled', NS_SM)
           )
-          // The server resends its queue right behind this <success>. xmpp.js
-          // reports the resumption only after awaiting SCRAM verification and its
-          // own resend, so those stanzas reach the modules first: open the replay
-          // window here, in receipt order, until the resumed session opens its own.
+          // The server resends its queue right behind this <success>, but xmpp.js
+          // confirms the resumption only after checking the server's final SASL
+          // data (a FAST token's signature) and resending its own queue. Hold those
+          // stanzas, in receipt order, until the resumed session opens its replay
+          // window: an unconfirmed resumption must not count them as missed.
           if (resumed && xmppClient === this.xmpp) {
-            this.endInlineResumeReplay(xmppClient)
-            const end = this.stores.connection.beginReplay?.()
-            if (end) this.inlineResumeReplay = { client: xmppClient, end }
+            if (this.inlineResumeHold) this.releaseInlineResumeHold(this.inlineResumeHold.client)
+            this.inlineResumeHold = { client: xmppClient, stanzas: [] }
           }
           return
         }
@@ -2238,11 +2238,21 @@ export class Connection extends BaseModule {
     return xmppClient
   }
 
-  private endInlineResumeReplay(client: Client): void {
-    const hold = this.inlineResumeReplay
+  private deliverStanza(stanza: Element): void {
+    this.emit('stanza', stanza)
+    this.onStanza?.(stanza)
+  }
+
+  /**
+   * Hands the stanzas held since an inline resumption to the modules, in receipt
+   * order. Released inside the resumed session's replay window, resent messages
+   * count as missed; released after an attempt that ended unconfirmed, they do not.
+   */
+  private releaseInlineResumeHold(client: Client): void {
+    const hold = this.inlineResumeHold
     if (hold?.client !== client) return
-    this.inlineResumeReplay = null
-    hold.end()
+    this.inlineResumeHold = null
+    for (const stanza of hold.stanzas) this.deliverStanza(stanza)
   }
 
   private setConnectionMethod(method: ConnectionMethod | null): void {
@@ -2684,7 +2694,7 @@ export class Connection extends BaseModule {
         },
         attemptedSmState
       )
-    }).finally(() => this.endInlineResumeReplay(clientForThisAttempt))
+    }).finally(() => this.releaseInlineResumeHold(clientForThisAttempt))
   }
 
   /**
@@ -2763,14 +2773,14 @@ export class Connection extends BaseModule {
     }
 
     // Handle incoming stanzas - call the stanza handler callback if set
+    const client = this.xmpp
     this.xmpp.on('stanza', (stanza) => {
-      // Emit for XMPPClient event emitter
-      this.emit('stanza', stanza)
-
-      // Call stanza routing callback if set
-      if (this.onStanza) {
-        this.onStanza(stanza)
+      const hold = this.inlineResumeHold
+      if (hold?.client === client) {
+        hold.stanzas.push(stanza)
+        return
       }
+      this.deliverStanza(stanza)
     })
 
     // Handle stream errors (including resource conflict and server shutdown)
@@ -3087,10 +3097,10 @@ export class Connection extends BaseModule {
     this.disconnectedAtTimestamp = 0
 
     // Call registered post-connection handler (if set). It announces the session
-    // phase before its first await, and a resumed phase opens the session's own
-    // replay window, which takes over from one held since an inline resumption.
+    // phase before its first await, and a resumed phase opens the session's replay
+    // window, so stanzas held since an inline resumption are released inside it.
     const connected = this.onConnectionSuccess?.(isResumption, previouslyJoinedRooms, disconnectDurationMs)
-    this.endInlineResumeReplay(connectedClient)
+    this.releaseInlineResumeHold(connectedClient)
     await connected
   }
 
@@ -3416,6 +3426,9 @@ export class Connection extends BaseModule {
     }
 
     logInfo('cleanupClient: stopping old client')
+
+    // Before its listeners go: a client dropped mid-resumption still hands over what it received.
+    this.releaseInlineResumeHold(clientToClean)
 
     this.smPersistence.keepUnacknowledged(clientToClean)
 

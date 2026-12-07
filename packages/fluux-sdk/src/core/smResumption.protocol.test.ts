@@ -10,12 +10,14 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { WebSocketServer, type WebSocket } from 'ws'
 import { parse } from 'ltx'
 import type { AddressInfo, Socket } from 'node:net'
+import { createHmac } from 'node:crypto'
 import { XMPPClient, bindStoresForTesting, getInternalSurfaceForTesting } from './XMPPClient'
 import { createMockStores } from './test-utils'
 import type { SessionState, StorageAdapter } from './types'
 import { roomStore } from '../stores/roomStore'
 import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
+import { createInMemoryFastTokenStorage, saveFastToken } from './fastTokenStorage'
 import { localStorageMock } from './sideEffects.testHelpers'
 
 Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock, writable: true })
@@ -43,6 +45,10 @@ class ControlledServer {
   resumable = true
   /** Advertise SASL 2 with inline Bind 2 and Stream Management instead of the traditional negotiation. */
   inline = false
+  /** With `inline`, also accept this FAST token (XEP-0484), proving the server knows it in each <success>. */
+  fastToken: string | undefined = undefined
+  /** Prove the FAST token wrongly, as a server that does not know it would; the client must refuse that <success>. */
+  wrongTokenProof = false
   /** Archive the server answers MAM queries from; it survives a restart, like a real message archive. */
   archive: Array<{ id: string; body: string }> = []
   /** Occupants the server has admitted, per room, for the current process. */
@@ -79,6 +85,7 @@ class ControlledServer {
     this.sockets.add(ws)
     ws.on('close', () => this.sockets.delete(ws))
     let authed = false
+    let provedWrongly = false
     const send = (xml: string) => {
       if (ws.readyState !== ws.OPEN) return // a closing socket delivers nothing more
       if (/^<(iq|message|presence)[\s/>]/.test(xml)) this.sent++
@@ -93,6 +100,7 @@ class ControlledServer {
     }
     const SASL2 = 'urn:xmpp:sasl:2'
     const BIND2 = 'urn:xmpp:bind:0'
+    const FAST = 'urn:xmpp:fast:0'
     const ready = (smAttrs: string) => `<enabled xmlns="${SM}" ${smAttrs}${this.grant ? ` max="${this.grant}"` : ''}/>`
     ws.on('message', (data) => {
       const el = parse(data.toString())
@@ -107,8 +115,9 @@ class ControlledServer {
       }
       if (el.name === 'open') {
         send(`<open xmlns="${FRAMING}" from="example.com" id="s${this.nextId++}" version="1.0" xml:lang="en"/>`)
+        const fast = this.fastToken ? `<fast xmlns="${FAST}"><mechanism>HT-SHA-256-NONE</mechanism></fast>` : ''
         const mechs = this.inline
-          ? `<authentication xmlns="${SASL2}"><mechanism>PLAIN</mechanism><inline><bind xmlns="${BIND2}"><inline><feature var="${SM}"/></inline></bind><sm xmlns="${SM}"/></inline></authentication>`
+          ? `<authentication xmlns="${SASL2}"><mechanism>PLAIN</mechanism><inline><bind xmlns="${BIND2}"><inline><feature var="${SM}"/></inline></bind><sm xmlns="${SM}"/>${fast}</inline></authentication>`
           : '<mechanisms xmlns="urn:ietf:params:xml:ns:xmpp-sasl"><mechanism>PLAIN</mechanism></mechanisms>'
         send(authed
           ? `<stream:features xmlns:stream="http://etherx.jabber.org/streams"><bind xmlns="urn:ietf:params:xml:ns:xmpp-bind"/><sm xmlns="${SM}"/></stream:features>`
@@ -118,10 +127,17 @@ class ControlledServer {
         send('<success xmlns="urn:ietf:params:xml:ns:xmpp-sasl"/>')
       } else if (el.name === 'authenticate') {
         // XEP-0388 with inline Bind 2 (XEP-0386) enable, or inline XEP-0198 resume.
+        // A client that refused the last <success> tries its password on the same stream; end it instead.
+        if (provedWrongly) { ws.close(); return }
         authed = true
         const resume = el.getChild('resume', SM)
         const enable = el.getChild('bind', BIND2)?.getChild('enable', SM)
-        const who = '<authorization-identifier>alice@example.com/web</authorization-identifier>'
+        // HT-SHA-256-NONE: the server proves it knows the token with HMAC(token, "Responder").
+        const proof = el.attrs.mechanism === 'HT-SHA-256-NONE' && this.fastToken
+          ? (this.wrongTokenProof ? Buffer.alloc(32) : createHmac('sha256', this.fastToken).update('Responder').digest()).toString('base64')
+          : ''
+        provedWrongly = !!proof && this.wrongTokenProof
+        const who = `<authorization-identifier>alice@example.com/web</authorization-identifier>${proof ? `<additional-data>${proof}</additional-data>` : ''}`
         if (resume) {
           const ok = this.resumable && resume.attrs.previd === this.lastSm
           this.inlineAuths.push({ resumePrevid: String(resume.attrs.previd), bindEnable: false, answered: ok ? 'resumed' : 'failed', session: this.lastSm })
@@ -405,19 +421,19 @@ describe('stream management resumption against a controlled XMPP server', { time
   // Room messages sent while the client was away come back in that resend, stamped by the
   // account's server. They are messages the user has not seen, so the client must receive them as
   // missed live messages, which count unread, not as the room's history. An inline resumption hands
-  // them over before xmpp.js reports the resumption.
-  it.each([
-    ['a traditional <resume/>', false],
-    ['an inline SASL 2', true],
-  ])('receives room messages resent right after %s resumption as missed live messages', async (_mode, inline) => {
+  // them over before xmpp.js confirms the resumption, which a FAST token's check makes asynchronous.
+  const signInWatchingRoom = async (inline: boolean, fastToken?: string) => {
     const room = 'team@conference.example.com'
     connectionStore.getState().reset()
     server.inline = inline
+    server.fastToken = fastToken
     server.grant = '600'
-    client = new XMPPClient({ debug: false, streamManagementMaxSeconds: 600 })
+    const fastTokenStorage = createInMemoryFastTokenStorage()
+    if (fastToken) saveFastToken('alice@example.com', { mechanism: 'HT-SHA-256-NONE', token: fastToken }, fastTokenStorage)
+    client = new XMPPClient({ debug: false, streamManagementMaxSeconds: 600, fastTokenStorage })
     const stores = createMockStores()
-    stores.connection.beginReplay = () => connectionStore.getState().beginReplay()
-    stores.connection.isReceivingReplay = () => connectionStore.getState().isReceivingReplay()
+    stores.connection.beginReplay = vi.fn(() => connectionStore.getState().beginReplay())
+    stores.connection.isReceivingReplay = vi.fn(() => connectionStore.getState().isReceivingReplay())
     stores.room.getRoom = vi.fn((jid: string) => jid === room
       ? { jid: room, name: 'team', nickname: 'alice', joined: true, isBookmarked: false, occupants: new Map(), messages: [], unreadCount: 0, mentionsCount: 0, typingUsers: new Set() }
       : undefined) as never
@@ -431,14 +447,37 @@ describe('stream management resumption against a controlled XMPP server', { time
       skipDiscovery: true, resource: 'web',
     })
     await until(() => client.getStreamManagementState() !== null)
-    const resumes = () => inline ? server.inlineAuths.filter(a => a.answered === 'resumed').length : server.count('resume')
-
     server.held = [1, 2, 3, 4, 5].map(n =>
       `<message xmlns="jabber:client" from="${room}/bob" to="alice@example.com/web" type="groupchat" id="away-${n}"><body>while away ${n}</body><delay xmlns="urn:xmpp:delay" from="example.com" stamp="2026-01-01T00:00:0${n}Z">Resent</delay></message>`)
+    const events = () => stores.console.addEvent.mock.calls.map(call => String(call[0]))
+    return { received, events }
+  }
+  const inlineResumes = () => server.inlineAuths.filter(a => a.answered === 'resumed').length
+
+  it.each([
+    ['a traditional <resume/>', false, undefined],
+    ['an inline SASL 2', true, undefined],
+    ['an inline SASL 2 with a FAST token', true, 'fixture-token'],
+  ])('receives room messages resent right after %s resumption as missed live messages', async (_mode, inline, fastToken) => {
+    const { received } = await signInWatchingRoom(inline, fastToken)
     server.drop()
-    await until(() => resumes() === 1 && received.length === 5)
+    await until(() => (inline ? inlineResumes() : server.count('resume')) === 1 && received.length === 5)
 
     expect(received).toEqual([1, 2, 3, 4, 5].map(n => ({ id: `away-${n}`, missedLive: true })))
+    expect(server.last(inline ? 'authenticate' : 'auth')!.attrs.mechanism).toBe(fastToken ? 'HT-SHA-256-NONE' : 'PLAIN')
+  })
+
+  // The same resend behind a <success> whose FAST token proof the client refuses: the resumption is
+  // never confirmed, so the messages must not count as missed. They still arrive, as before, as history.
+  it('receives room messages resent behind an inline resumption it refuses as history, not as missed', async () => {
+    const { received, events } = await signInWatchingRoom(true, 'fixture-token')
+    server.wrongTokenProof = true
+    server.drop()
+    await until(() => inlineResumes() === 1 && received.length === 5)
+
+    expect(received).toEqual([1, 2, 3, 4, 5].map(n => ({ id: `away-${n}`, missedLive: false })))
+    expect(events()).toContain('Reconnect attempt failed: Responder message from server was wrong')
+    expect(events().filter(event => event.includes('resumed'))).toEqual([])
   })
 
   it('after a real server restart starts a new session, catches up from the archive and rejoins the room once', async () => {
