@@ -106,7 +106,8 @@ export type ConnectionMachineEvent =
   | { type: 'VERIFY_SUCCESS' }
   | { type: 'VERIFY_FAILED' }
   | { type: 'CONFLICT' }
-  | { type: 'AUTH_ERROR' }
+  /** `error` replaces the generic message, for a refusal that is not a wrong password. */
+  | { type: 'AUTH_ERROR'; error?: string }
   | { type: 'CANCEL_RECONNECT' }
   | { type: 'TRIGGER_RECONNECT' }
   | { type: 'SET_RETRY_INITIAL'; retry: boolean }
@@ -250,9 +251,9 @@ export const connectionMachine = setup({
       lastError: 'Session replaced by another client',
     }),
 
-    setAuthError: assign({
-      lastError: 'Authentication failed',
-    }),
+    setAuthError: assign(({ event }) => ({
+      lastError: event.type === 'AUTH_ERROR' && event.error ? event.error : 'Authentication failed',
+    })),
 
     // Clear target time (entering attempting state)
     clearTargetTime: assign({

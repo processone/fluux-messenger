@@ -177,6 +177,24 @@ starts because the server binds FAST tokens to it. Use
 preferable to the shared Node default. Treat persisted tokens as credentials:
 restrict access to them and never include them in logs.
 
+A token sign-in completes only when the server's success proves that it knows
+the token (the HT-SHA-256-NONE responder message). When that proof is missing,
+undecodable or wrong, the connection fails with an error named
+`FastServerProofError`: nothing in the success is applied, the session is not
+reported online or resumed, and the password is not sent on that stream. The
+SDK deletes the stored token, so the next connection signs in with the
+password. When the storage adapter cannot delete it, the error says so and its
+`tokenRemoved` is false; the next connection may then offer the same token
+again. A token the server declines (`not-authorized` or `credentials-expired`
+in the SASL namespace) is deleted and the password is tried on the same stream.
+Any other failure the server answers the token with ends the connection the
+same way, with an error named `FastTokenFailureError` whose `condition` is the
+server's SASL condition, or null when it gave none in the SASL namespace: the
+password is not sent and the token is deleted. The exception is
+`temporary-auth-failure`, which says the server could not check the token at
+that moment, not that it is wrong: the token is kept and `tokenRemoved` is
+false, so the next connection offers it again.
+
 For explicit logout, call `disconnect({ invalidateFastToken: true })`. The SDK
 removes the local token synchronously, requests server-side invalidation, and
 still disconnects if either operation fails. The promise rejects with

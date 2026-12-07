@@ -147,8 +147,13 @@ function conditionFirst(errorEl: Element, ns: string, textNs: readonly string[])
   if (!Array.isArray(children)) return
   const isElement = (c: unknown): c is Element => typeof c !== 'string'
   const isText = (c: Element) => elementName(c) === 'text'
-  const condition = children.find(c => isElement(c) && !isText(c) && elementNs(c) === ns)
+  const condition = children.find((c): c is Element => isElement(c) && !isText(c) && elementNs(c) === ns)
   if (!condition) return
+  // xmpp.js reads the condition by its name as written, prefix included.
+  if (condition.name !== elementName(condition)) {
+    condition.name = elementName(condition)
+    condition.attrs.xmlns = ns
+  }
   const protocolText = children.filter(c => isElement(c) && isText(c) && textNs.includes(elementNs(c) ?? ''))
   const foreignText = children.filter(c => isElement(c) && isText(c) && !protocolText.includes(c))
   const rest = children.filter(c => c !== condition && !protocolText.includes(c) && !foreignText.includes(c))
@@ -162,8 +167,10 @@ function conditionFirst(errorEl: Element, ns: string, textNs: readonly string[])
  * and acts on it while parsing (`see-other-host` redirects, rejected FAST
  * tokens, auth failures). RFC 6120 (§4.9.3, §6.5, §8.3.2) does not fix the
  * child order, and ejabberd 26.09 (xmpp 1.13.5) sends `<text/>` before the
- * condition, so the condition read as `text`. Covers stream errors, SASL
- * failures and stanza errors. Call it before xmpp.js reads the element.
+ * condition, so the condition read as `text`. A condition with a namespace
+ * prefix loses it, keeping its namespace, as xmpp.js would read the prefix as
+ * part of its name. Covers stream errors, SASL failures and stanza errors.
+ * Call it before xmpp.js reads the element.
  */
 export function putErrorConditionFirst(el: Element): void {
   if (elementName(el) === 'error' && elementNs(el) === NS_STREAM) {

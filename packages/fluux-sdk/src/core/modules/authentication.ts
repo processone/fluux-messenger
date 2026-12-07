@@ -8,11 +8,12 @@ const SASL = 'urn:ietf:params:xml:ns:xmpp-sasl'
 const SASL2 = 'urn:xmpp:sasl:2'
 const FAST = 'urn:xmpp:fast:0'
 const STREAM = 'http://etherx.jabber.org/streams'
-const CONDITIONS = [
+/** The SASL failure conditions (RFC 6120 §6.5, XEP-0388), the only server words diagnostics repeat. */
+export const SASL_CONDITIONS: readonly string[] = [
   'not-authorized', 'credentials-expired', 'account-disabled', 'invalid-authzid',
   'invalid-mechanism', 'mechanism-too-weak', 'temporary-auth-failure',
   'malformed-request', 'incorrect-encoding', 'aborted', 'encryption-required',
-] as const
+]
 
 /** Tracks wire attempts separately from the credentials offered to xmpp.js. */
 export class AuthenticationTracker {
@@ -54,7 +55,7 @@ export class AuthenticationTracker {
         : element.is('error', STREAM) ? 'stream' : null
     if (!source) return
     // Only protocol condition names are diagnostic data; never include server text or payloads.
-    const condition = CONDITIONS.find(name => element.getChild(name)) ?? 'unknown'
+    const condition = SASL_CONDITIONS.find(name => element.getChild(name)) ?? 'unknown'
     if (source !== 'stream' || condition !== 'unknown') this.refused = true
     if (source === 'stream') {
       if (condition !== 'unknown') this.report(`Auth refusal (source: stream, condition: ${condition})`, 'error')
