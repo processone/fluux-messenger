@@ -13,7 +13,9 @@ const native = `${app}/src-tauri`
 const openpgpPlugin = 'packages/openpgp-plugin'
 const omemo = 'packages/omemo'
 const omemoPlugin = 'packages/omemo-plugin'
+const omemoLibrarySuite = 'test:run --workspace=@fluux/omemo'
 const omemoPluginSuite = 'test:run --workspace=@fluux/omemo-plugin'
+const openpgpPluginSuite = 'test:run --workspace=@fluux/openpgp-plugin'
 const mainManifest = `${native}/Cargo.toml`
 const nseManifest = `${native}/nse-openpgp/Cargo.toml`
 const tlsPolicyManifest = `${native}/tls-trust-policy/Cargo.toml`
@@ -161,7 +163,7 @@ export function createPlan(changes, cwd = root) {
     // filename rule below. The OMEMO packages add their own suites and still reach the rules
     // their paths selected before, including the broad gate. The plugin consumes the library,
     // so a library change runs both suites.
-    if (path.startsWith(`${omemo}/`)) npm('test:run --workspace=@fluux/omemo', reason)
+    if (path.startsWith(`${omemo}/`)) npm(omemoLibrarySuite, reason)
     if (path.startsWith(`${omemo}/`) || path.startsWith(`${omemoPlugin}/`)) npm(omemoPluginSuite, reason)
     if (path === 'scripts/test-tls-policy-selection.test.mjs') { gate(reason); continue }
     if (/macos\/CommunicationNotification\.[mh]$|scripts\/(macos-communication\.test\.mjs|native-tests\/MacCommunicationTests\.m)$/.test(path)) {
@@ -193,7 +195,7 @@ export function createPlan(changes, cwd = root) {
     // The OpenPGP package has its own suite and the app consumes it from source, so its files
     // select the package tests plus the app family; its golden key files are also read by Rust.
     if (path.startsWith(`${openpgpPlugin}/`)) {
-      npm('test:run --workspace=@fluux/openpgp-plugin', reason)
+      npm(openpgpPluginSuite, reason)
       if (removed || !/\.test\.ts$/.test(path)) full.add('app')
       if (path.startsWith(`${openpgpPlugin}/src/fixtures/`)) {
         cargo(mainManifest, reason)
@@ -213,6 +215,11 @@ export function createPlan(changes, cwd = root) {
       else gate(`Deletion/rename: ${path}`)
     }
     if (/^(package(-lock)?\.json|patches\/|\.github\/|tsconfig|\.cargo\/|scripts\/test-(local(?:-related)?(?:\.test)?\.mjs|affected\.sh))/.test(path)) {
+      // The root lockfile pins the versions the packages' own dependencies resolve to, such as
+      // @noble/curves and openpgp, so a lockfile-only update can change what their suites test.
+      if (path === 'package-lock.json') {
+        npm(omemoLibrarySuite, reason); npm(omemoPluginSuite, reason); npm(openpgpPluginSuite, reason)
+      }
       gate(reason)
       nodeTest('scripts/test-local-related.test.mjs', reason)
       if (/^(package|patches\/)/.test(path)) { packageContract(reason); nativeConfig(reason) }
