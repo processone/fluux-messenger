@@ -1,11 +1,4 @@
-/**
- * The one live sampler instance and the switch that decides whether it runs.
- *
- * Desktop builds (not the mobile apps) sample always, because the point is a log from a reporter
- * who never turned anything on. The web build stays silent; the demo document turns sampling on in
- * memory for `?slowMoments=1`, which is how the browser tests and the overhead comparison use it.
- */
-import { platform } from '@/platform'
+/** The one live sampler instance; slowMomentSwitch.ts decides whether it is fed. */
 import {
   createScrollGestureSampler,
   type ScrollGestureSampler,
@@ -13,21 +6,7 @@ import {
   type ScrollWriteCause,
 } from './scrollGestureSampler'
 
-let enabledForDocument = false
 let slowGestureListener: ((startMs: number, endMs: number) => void) | null = null
-
-export function enableSlowMomentSampling(): void {
-  enabledForDocument = true
-}
-
-export function isSlowMomentSamplingEnabled(): boolean {
-  if (enabledForDocument) return true
-  try {
-    return platform().shell === 'desktop'
-  } catch {
-    return false
-  }
-}
 
 export function setSlowGestureListener(listener: (startMs: number, endMs: number) => void): void {
   slowGestureListener = listener

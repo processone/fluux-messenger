@@ -1,5 +1,5 @@
 import { startSlowMomentLogs } from './utils/startSlowMomentLogs'
-import { enableSlowMomentSampling } from './components/conversation/scrollGestureTelemetry'
+import { enableSlowMomentSampling } from './components/conversation/slowMomentSwitch'
 import { startBadgeDiagnostics } from './utils/badgeDiagnostics'
 import { ShareInbox } from './components/ShareInbox'
 import { demoShareInbox } from './demo/shareInbox'

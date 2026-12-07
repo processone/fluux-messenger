@@ -1,6 +1,7 @@
 import { useLayoutEffect } from 'react'
 import { chatStore, roomStore } from '@fluux/sdk'
-import { isSlowMomentSamplingEnabled, noteScrollOverlap } from './scrollGestureTelemetry'
+import { noteScrollOverlap } from './scrollGestureTelemetry'
+import { isSlowMomentSamplingEnabled } from './slowMomentSwitch'
 
 type Arrivals = { lastArrivedMessage: Map<string, unknown> }
 

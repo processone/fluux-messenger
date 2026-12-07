@@ -32,7 +32,8 @@ import {
 import { signalAnomaly } from '@/utils/anomalySignal'
 import { isIosDevice } from '@/platform'
 import { refreshDatePillsCoveredByFind } from './datePillFocus'
-import { getScrollGestureSampler, isSlowMomentSamplingEnabled } from './scrollGestureTelemetry'
+import { getScrollGestureSampler } from './scrollGestureTelemetry'
+import { isSlowMomentSamplingEnabled } from './slowMomentSwitch'
 
 export interface ScrollContainerBindingPorts {
   /** Publish the attached scroller: the caller's own ref plus any external one it mirrors. */

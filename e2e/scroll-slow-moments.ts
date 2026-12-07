@@ -7,6 +7,7 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { chromium, expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
+import { GESTURE_IDLE_MS } from '../apps/fluux/src/components/conversation/scrollGestureSampler'
 import { LONG_FRAME_COOLDOWN_MS } from '../apps/fluux/src/utils/slowMomentLogs'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat, settle } from './harness/scrollHarness'
@@ -124,14 +125,21 @@ function instrumentScripting() {
 /** Frame gaps, and scripting per frame, while `act` drives the page. */
 async function recordFrames(page: Page, act: () => Promise<void>, stallAfterMs = 0) {
   await page.evaluate(() => {
-    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number; __wheels: number; __moves: number }
+    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number; __wheels: number; __moves: number; __wheelGapMs: number }
+    store.__wheelGapMs = 0
+    let lastWheelAt: number | null = null
     store.__gaps = []
     store.__recording = true
     store.__wheels = 0
     store.__moves = 0
     const list = document.querySelector('[data-message-list]')!
     let top = list.scrollTop
-    const count = (event: Event) => { if (event.isTrusted) store.__wheels++ }
+    const count = (event: Event) => {
+      if (!event.isTrusted) return
+      store.__wheels++
+      if (lastWheelAt !== null) store.__wheelGapMs = Math.max(store.__wheelGapMs, event.timeStamp - lastWheelAt)
+      lastWheelAt = event.timeStamp
+    }
     list.addEventListener('wheel', count, { passive: true })
     ;(store as unknown as { __stopCounting: () => void }).__stopCounting = () => list.removeEventListener('wheel', count)
     let last = performance.now()
@@ -147,13 +155,13 @@ async function recordFrames(page: Page, act: () => Promise<void>, stallAfterMs =
     store.__scriptMs = 0
   })
   await act()
-  const { gaps, scriptMs, trustedWheels, movedFrames } = await page.evaluate(stall => {
-    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number; __wheels: number; __moves: number }
+  const { gaps, scriptMs, trustedWheels, movedFrames, widestWheelGapMs } = await page.evaluate(stall => {
+    const store = window as unknown as { __gaps: number[]; __recording: boolean; __scriptMs: number; __wheels: number; __moves: number; __wheelGapMs: number }
     store.__recording = false
     ;(store as unknown as { __stopCounting: () => void }).__stopCounting()
     // Outside the readings, and soon enough to fall inside the gesture just recorded.
     if (stall > 0) setTimeout(() => { const end = performance.now() + stall; while (performance.now() < end) { /* forced slow frame */ } }, 0)
-    return { gaps: store.__gaps.slice(1), scriptMs: store.__scriptMs, trustedWheels: store.__wheels, movedFrames: store.__moves }
+    return { gaps: store.__gaps.slice(1), scriptMs: store.__scriptMs, trustedWheels: store.__wheels, movedFrames: store.__moves, widestWheelGapMs: store.__wheelGapMs }
   }, stallAfterMs)
   const sorted = [...gaps].sort((a, b) => a - b)
   return {
@@ -163,6 +171,7 @@ async function recordFrames(page: Page, act: () => Promise<void>, stallAfterMs =
     frames: sorted.length,
     trustedWheels,
     movedFrames,
+    widestWheelGapMs,
   }
 }
 
@@ -203,7 +212,9 @@ test.describe('slow-moment sampler overhead', () => {
             // shows the sampler was live while the readings were taken.
             const sampled = () => lines.filter(line => line.startsWith('[ScrollGesture]'))
               .map(line => Number(/ inputs=(\d+) /.exec(line)![1]))
-            if (condition === 'on') await expect.poll(() => Math.max(0, ...sampled())).toBeGreaterThanOrEqual(30)
+            if (condition === 'on') await expect.poll(() => Math.max(0, ...sampled()), {
+              message: `widest gap between wheel events: ${Math.round(wheel.widestWheelGapMs)} ms; ${GESTURE_IDLE_MS} ms without input or movement ends a gesture, so a loaded host can split this one`,
+            }).toBeGreaterThanOrEqual(30)
             await page.waitForTimeout(500)
             let pan: Awaited<ReturnType<typeof recordFrames>> | null = null
             if (native) {

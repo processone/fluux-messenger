@@ -2,6 +2,7 @@ import { cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Message, Room, RoomMessage } from '@fluux/sdk'
 import * as telemetry from './scrollGestureTelemetry'
+import { enableSlowMomentSampling } from './slowMomentSwitch'
 import { useArrivalOverlap } from './useArrivalOverlap'
 
 // The delivery classification under test is the real stores'.
@@ -21,7 +22,7 @@ describe('useArrivalOverlap', () => {
     chatStore.getState().addMessage(message(conversationId), { isLiveArrival })
 
   beforeEach(() => {
-    telemetry.enableSlowMomentSampling()
+    enableSlowMomentSampling()
     noted.mockClear()
     peer = `emma-${++sequence}@example.org`
     chatStore.getState().addConversation({ id: peer, type: 'chat', name: 'Emma', unreadCount: 0 })
