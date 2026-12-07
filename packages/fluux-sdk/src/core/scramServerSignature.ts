@@ -204,13 +204,17 @@ export function installScramServerCheck(client: Client): ScramServerCheck {
     return error
   }
 
-  client.on('connecting', () => {
+  // A new connection, or the end of this one: whatever the server sends next
+  // belongs to a stream that signs in afresh.
+  const startOver = () => {
     exchange?.scram?.retire()
     state = 'signing-in'
     offered = false
     exchange = null
     refusal = null
-  })
+  }
+  client.on('connecting', startOver)
+  client.on('disconnect', startOver)
 
   const factory = client.saslFactory
   const create = factory.create.bind(factory)

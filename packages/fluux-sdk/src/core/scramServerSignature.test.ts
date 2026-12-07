@@ -356,15 +356,27 @@ describe('SCRAM-SHA-1 exchange lifetime', () => {
     expect(() => xmppClient.saslFactory.create(['SCRAM-SHA-1'])).toThrow('a SCRAM exchange is already in progress')
   })
 
-  it('starts over when the connection opens a new stream', () => {
+  it.each(['connecting', 'disconnect'])('starts over on %s, so the next stream signs in afresh', (event) => {
     const { xmppClient, check } = connection()
+    const entity = xmppClient as unknown as { emit(event: string): void; _onElement(element: Element): void }
+    const offers: string[] = []
+    xmppClient.on('element', element => offers.push(element.name))
+    // xmpp.js reports that the empty offer has no mechanism it can use.
+    xmppClient.on('error', () => {})
+    const offer = () => entity._onElement(xml('features', { xmlns: STREAM }, xml('mechanisms', { xmlns: SASL })))
+    offer()
+    offer()
+    expect(offers).toEqual(['features'])
     check.begin()
     const first = xmppClient.saslFactory.create(['SCRAM-SHA-1']) as unknown as { mech: unknown }
-    ;(xmppClient as unknown as { emit(event: string): void }).emit('connecting')
+
+    entity.emit(event)
 
     expect(first.mech).toBeNull()
     expect(() => check.begin()).not.toThrow()
     expect(() => xmppClient.saslFactory.create(['SCRAM-SHA-1'])).not.toThrow()
+    offer()
+    expect(offers).toEqual(['features', 'features'])
   })
 })
 
