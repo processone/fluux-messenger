@@ -16,7 +16,7 @@ test('the upload indicator stays still while an attachment uploads', async ({ pa
     })
     // The PUT reports 40 % and never finishes: the fill only exists above 0 %, and must hold while it is read.
     XMLHttpRequest.prototype.send = function () {
-      this.upload.onprogress?.({ lengthComputable: true, loaded: 40, total: 100 } as ProgressEvent<XMLHttpRequestEventTarget>)
+      this.upload.onprogress?.call(this, { lengthComputable: true, loaded: 40, total: 100 } as ProgressEvent)
     }
     w.__connectionStore.getState().setHttpUploadService({ jid: 'upload.fluux.chat', maxFileSize: 10_000_000 })
   })
