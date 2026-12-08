@@ -2,16 +2,21 @@ name: Branch pilot (advisory)
 run-name: Advisory pilot for ${{ github.event.workflow_run.head_sha }} (light run ${{ github.event.workflow_run.id }}, attempt ${{ github.event.workflow_run.run_attempt }})
 
 # workflow_run checks belong to the default branch, not the tested candidate.
+# GitHub delivers `requested` once, when a light run is created. `in_progress`
+# arrived two or three times per light run as its later jobs started, and each
+# new pilot cancelled the one before. `requested` is not delivered when a light
+# run is re-run, so a re-run starts no pilot.
 on:
   workflow_run:
     workflows: ['Branch check']
-    types: [in_progress]
+    types: [requested]
     branches: ['inf/**']
 
 permissions:
   contents: read
 
-# Historical light reruns must not cancel the current candidate's feedback.
+# Keyed by version so a light run of one version never cancels the pilot of
+# another; a new light run of the same branch and version replaces its pilot.
 concurrency:
   group: branch-pilot-${{ github.event.workflow_run.head_branch }}-${{ github.event.workflow_run.head_sha }}
   cancel-in-progress: true
