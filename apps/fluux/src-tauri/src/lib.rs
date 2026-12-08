@@ -159,6 +159,7 @@ pub fn run() {
             openpgp::openpgp_backup_import_selected,
             openpgp::openpgp_rotate_encryption_subkey,
             upload::upload_file,
+            upload::cancel_upload,
             download::download_file,
             link_preview::fetch_url_metadata
         ]);

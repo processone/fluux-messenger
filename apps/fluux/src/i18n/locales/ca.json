@@ -1617,6 +1617,9 @@
         "notSupported": "Aquest servidor no permet la pujada de fitxers",
         "fileTooLarge": "El fitxer és massa gran (màx {{max}}MB)",
         "failed": "La pujada ha fallat",
+        "uploadingFile": "S'està pujant {{name}}",
+        "cancelUpload": "Cancel·la la pujada",
+        "timedOut": "S'ha esgotat el temps de la pujada",
         "dropToUpload": "Deixa anar el fitxer per pujar"
     },
     "admin": {

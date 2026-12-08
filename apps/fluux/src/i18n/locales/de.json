@@ -1615,6 +1615,9 @@
         "notSupported": "Datei-Upload wird von diesem Server nicht unterstützt",
         "fileTooLarge": "Datei ist zu groß (max. {{max}}MB)",
         "failed": "Upload fehlgeschlagen",
+        "uploadingFile": "{{name}} wird hochgeladen",
+        "cancelUpload": "Upload abbrechen",
+        "timedOut": "Zeitüberschreitung beim Upload",
         "dropToUpload": "Datei zum Hochladen ablegen"
     },
     "admin": {

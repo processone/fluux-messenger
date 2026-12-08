@@ -1621,6 +1621,9 @@
         "notSupported": "رفع الملفات غير مدعوم من هذا الخادم",
         "fileTooLarge": "الملف كبير جدًا (الحد الأقصى {{max}} ميغابايت)",
         "failed": "فشل الرفع",
+        "uploadingFile": "جارٍ رفع {{name}}",
+        "cancelUpload": "إلغاء الرفع",
+        "timedOut": "انتهت مهلة الرفع",
         "dropToUpload": "أفلت الملف للرفع"
     },
     "admin": {

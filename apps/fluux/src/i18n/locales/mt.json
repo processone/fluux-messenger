@@ -1621,6 +1621,9 @@
         "notSupported": "Upload ta' fajls mhux appoġġjat minn dan is-server",
         "fileTooLarge": "Il-fajl kbir wisq (massimu {{max}}MB)",
         "failed": "Upload falla",
+        "uploadingFile": "Qed jittella’ {{name}}",
+        "cancelUpload": "Ikkanċella t-tlugħ",
+        "timedOut": "Skada l-ħin tat-tlugħ",
         "dropToUpload": "Itfa' fajl biex ittella'"
     },
     "admin": {

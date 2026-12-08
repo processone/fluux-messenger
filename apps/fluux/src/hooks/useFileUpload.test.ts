@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useFileUpload, formatBytes, type FileAttachment } from './useFileUpload'
 
@@ -60,17 +60,18 @@ vi.mock('../utils/thumbnail', () => ({
   getEffectiveMimeType: (...args: unknown[]) => mockGetEffectiveMimeType(...args),
 }))
 
-// Mock XMLHttpRequest to always succeed immediately
+// Mock XMLHttpRequest to succeed immediately, or to hold the request without a reply
 let mockXhrStatus = 200
 let mockXhrShouldFail = false
-let mockXhrShouldTimeout = false
+let mockXhrHeld = false
+let heldXhr: { upload: { onprogress: ((e: ProgressEvent) => void) | null }; abort: ReturnType<typeof vi.fn> } | null = null
 
 vi.stubGlobal('XMLHttpRequest', function(this: {
   status: number
   upload: { onprogress: ((e: ProgressEvent) => void) | null }
   onload: (() => void) | null
   onerror: (() => void) | null
-  ontimeout: (() => void) | null
+  abort: ReturnType<typeof vi.fn>
   open: ReturnType<typeof vi.fn>
   setRequestHeader: ReturnType<typeof vi.fn>
   send: ReturnType<typeof vi.fn>
@@ -79,16 +80,18 @@ vi.stubGlobal('XMLHttpRequest', function(this: {
   this.upload = { onprogress: null }
   this.onload = null
   this.onerror = null
-  this.ontimeout = null
+  this.abort = vi.fn()
   this.open = vi.fn()
   this.setRequestHeader = vi.fn()
   this.send = vi.fn(() => {
+    if (mockXhrHeld) {
+      heldXhr = { upload: this.upload, abort: this.abort }
+      return
+    }
     // Simulate immediate completion
     setTimeout(() => {
       if (mockXhrShouldFail) {
         this.onerror?.()
-      } else if (mockXhrShouldTimeout) {
-        this.ontimeout?.()
       } else {
         this.status = mockXhrStatus
         this.onload?.()
@@ -106,7 +109,8 @@ describe('useFileUpload', () => {
     }
     mockXhrStatus = 200
     mockXhrShouldFail = false
-    mockXhrShouldTimeout = false
+    mockXhrHeld = false
+    heldXhr = null
     // Default: not a media file (no thumbnail/duration/dimensions generation)
     mockIsImageFile.mockReturnValue(false)
     mockIsVideoFile.mockReturnValue(false)
@@ -119,6 +123,10 @@ describe('useFileUpload', () => {
     mockGetVideoDimensions.mockResolvedValue(null)
     // Default: return the file's type or application/octet-stream
     mockGetEffectiveMimeType.mockImplementation((file: File) => file.type || 'application/octet-stream')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   describe('initial state', () => {
@@ -340,24 +348,88 @@ describe('useFileUpload', () => {
       expect(result.current.isUploading).toBe(false)
     })
 
-    it('should handle XHR timeout', async () => {
+    // Intent: a held upload ends on its own, and one that keeps moving is not cut.
+    it('should time out only after 60 s without progress', async () => {
+      vi.useFakeTimers()
       mockRequestUploadSlot.mockResolvedValue({
         putUrl: 'https://upload.example.com/put/abc123',
         getUrl: 'https://upload.example.com/get/abc123',
       })
-      mockXhrShouldTimeout = true
-
+      mockXhrHeld = true
       const { result } = renderHook(() => useFileUpload())
-
       const file = new File(['test'], 'test.txt', { type: 'text/plain' })
 
-      let uploadResult: FileAttachment | null = null
+      let uploadResult: Promise<FileAttachment | null>
       await act(async () => {
-        uploadResult = await result.current.uploadFile(file)
+        uploadResult = result.current.uploadFile(file)
+        await vi.advanceTimersByTimeAsync(50_000)
+        heldXhr!.upload.onprogress?.({ lengthComputable: true, loaded: 2, total: 4 } as ProgressEvent)
+        await vi.advanceTimersByTimeAsync(59_999)
       })
+      expect(result.current.isUploading).toBe(true)
 
-      expect(uploadResult).toBeNull()
-      expect(result.current.error).toBe('Upload timed out')
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+
+      await expect(uploadResult!).resolves.toBeNull()
+      expect(result.current.isUploading).toBe(false)
+      expect(result.current.error).toBe('upload.timedOut')
+      expect(heldXhr!.abort).toHaveBeenCalled()
+    })
+
+    // Intent: Cancel stops the request and is not reported as a failure.
+    it('should abort a held upload on cancel, without an error', async () => {
+      mockRequestUploadSlot.mockResolvedValue({
+        putUrl: 'https://upload.example.com/put/abc123',
+        getUrl: 'https://upload.example.com/get/abc123',
+      })
+      mockXhrHeld = true
+      const { result } = renderHook(() => useFileUpload())
+      const file = new File(['test'], 'test.txt', { type: 'text/plain' })
+
+      let uploadResult: Promise<FileAttachment | null>
+      await act(async () => { uploadResult = result.current.uploadFile(file) })
+      expect(result.current.file).toBe(file)
+
+      await act(async () => { result.current.cancelUpload() })
+
+      await expect(uploadResult!).resolves.toBeNull()
+      expect(heldXhr!.abort).toHaveBeenCalled()
+      expect(result.current.isUploading).toBe(false)
+      expect(result.current.error).toBeNull()
+    })
+
+    // Intent: Cancel does not wait for the slot, and a late slot starts no transfer.
+    it('should not send anything when cancelled while the slot is pending', async () => {
+      let grant: (slot: unknown) => void
+      mockRequestUploadSlot.mockReturnValue(new Promise(resolve => { grant = resolve }))
+      mockXhrHeld = true
+      const { result } = renderHook(() => useFileUpload())
+
+      let uploadResult: Promise<FileAttachment | null>
+      await act(async () => { uploadResult = result.current.uploadFile(new File(['test'], 'test.txt', { type: 'text/plain' })) })
+      await act(async () => { result.current.cancelUpload() })
+      await expect(uploadResult!).resolves.toBeNull()
+
+      await act(async () => {
+        grant({ putUrl: 'https://upload.example.com/put/late', getUrl: 'https://upload.example.com/get/late' })
+      })
+      expect(heldXhr).toBeNull()
+    })
+
+    // Intent: after Cancel the upload service is not told about the file.
+    it('should request no slot when cancelled while the preview is being read', async () => {
+      let finishThumbnail: (result: null) => void
+      mockIsImageFile.mockReturnValue(true)
+      mockGenerateThumbnail.mockReturnValue(new Promise(resolve => { finishThumbnail = resolve }))
+      const { result } = renderHook(() => useFileUpload())
+
+      let uploadResult: Promise<FileAttachment | null>
+      await act(async () => { uploadResult = result.current.uploadFile(new File(['jpeg'], 'holiday.jpg', { type: 'image/jpeg' })) })
+      await act(async () => { result.current.cancelUpload() })
+      await expect(uploadResult!).resolves.toBeNull()
+
+      await act(async () => { finishThumbnail(null) })
+      expect(mockRequestUploadSlot).not.toHaveBeenCalled()
     })
 
     it('should allow upload without max file size limit', async () => {

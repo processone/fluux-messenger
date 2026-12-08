@@ -1615,6 +1615,9 @@
         "notSupported": "See server ei toeta failide üleslaadimist",
         "fileTooLarge": "Fail on liiga suur (maks {{max}}MB)",
         "failed": "Üleslaadimine ebaõnnestus",
+        "uploadingFile": "Üleslaadimine: {{name}}",
+        "cancelUpload": "Katkesta üleslaadimine",
+        "timedOut": "Üleslaadimine aegus",
         "dropToUpload": "Lohista fail üleslaadimiseks"
     },
     "admin": {

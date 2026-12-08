@@ -1617,6 +1617,9 @@
         "notSupported": "Il caricamento file non e supportato da questo server",
         "fileTooLarge": "File troppo grande (max {{max}}MB)",
         "failed": "Caricamento fallito",
+        "uploadingFile": "Caricamento di {{name}}",
+        "cancelUpload": "Annulla caricamento",
+        "timedOut": "Tempo scaduto per il caricamento",
         "dropToUpload": "Rilascia il file per caricarlo"
     },
     "admin": {
