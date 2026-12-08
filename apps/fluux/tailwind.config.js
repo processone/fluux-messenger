@@ -134,6 +134,10 @@ export default {
         },
       },
       animation: {
+        // Tailwind's spin held at 8 positions a turn. Without accelerated compositing
+        // (WebKitGTK on Linux), every frame of a continuous spin re-runs style, layout
+        // and paint on the main thread for as long as it shows.
+        'spin-stepped': 'spin 1s steps(8, end) infinite',
         'tooltip-in': 'tooltip-in var(--fluux-duration-fast) var(--fluux-ease-standard)',
         'toast-in': 'toast-in var(--fluux-duration-base) var(--fluux-ease-standard)',
         'sheet-up': 'sheet-up 220ms var(--fluux-ease-emphasized)',
