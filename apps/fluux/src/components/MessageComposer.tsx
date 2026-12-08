@@ -1218,7 +1218,7 @@ export function MessageComposer({
             /* During upload, show spinner directly instead of the menu toggle */
             <button type="button" disabled className="p-3 text-fluux-brand">
               <div className="relative size-5 flex items-center justify-center">
-                <Loader2 className="size-5 animate-spin" />
+                <Loader2 className="size-5 animate-spin-stepped" />
                 <span className="absolute text-[8px] font-bold">
                   {uploadState.progress}
                 </span>
