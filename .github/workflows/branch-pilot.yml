@@ -152,11 +152,12 @@ jobs:
           retention-days: 7
 
   browser:
-    name: Browser pilot (${{ matrix.engine }}, advisory)
+    name: Browser pilot (${{ matrix.part }}, advisory)
     needs: changes
     if: needs.changes.outputs.browser == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Backstop above the test deadline in scripts/branch-pilot.mjs.
+    timeout-minutes: 14
     continue-on-error: true
     env:
       PILOT_SCOPE: ${{ matrix.engine }}
@@ -164,7 +165,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        engine: [chromium, webkit]
+        # WebKit takes about twice Chromium's time or more; one runner cannot finish the larger selections.
+        include:
+          - { engine: chromium, part: chromium, shard: 1/1, artifact: chromium }
+          - { engine: webkit, part: webkit 1/2, shard: 1/2, artifact: webkit-1 }
+          - { engine: webkit, part: webkit 2/2, shard: 2/2, artifact: webkit-2 }
     steps:
       - *start
       - *controller
@@ -221,11 +226,11 @@ jobs:
         if: steps.selection.outputs.selected == 'true'
         id: tests
         continue-on-error: true
-        run: node scripts/branch-pilot-isolation.mjs run node scripts/branch-pilot.mjs --run --plan=pilot-selection.json
+        run: node scripts/branch-pilot-isolation.mjs run node scripts/branch-pilot.mjs --run --plan=pilot-selection.json --shard=${{ matrix.shard }} --light-started=${{ github.event.workflow_run.run_started_at }}
       - *record
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: pilot-${{ matrix.engine }}
+          name: pilot-${{ matrix.artifact }}
           path: ${{ runner.temp }}/pilot-artifacts/
           retention-days: 7

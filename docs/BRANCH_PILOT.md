@@ -158,9 +158,28 @@ whose Git state points outside the candidate namespace.
 
 ## Outcomes and time budget
 
-Each selected job has a 15-minute backstop and runs in parallel with the light
-check. Browser tests run without retries. Tests retain their existing assertions
-and reports. One actual discovery reading per configuration supplies both the
+Selected jobs run in parallel with the light check. The OMEMO job has a 15-minute
+backstop, each browser job a 14-minute one. Browser tests run without retries.
+Tests retain their existing assertions and reports.
+
+Chromium runs in one job. WebKit takes about twice Chromium's time or more, so its
+selection runs as two Playwright shards in two jobs, with artifacts
+`pilot-webkit-1` and `pilot-webkit-2`. Browser tests stop 13 minutes after the
+triggering light run attempt started, which leaves queueing and setup inside the
+same allowance. A stopped run keeps its report with the tests that did run,
+records `deadlineReached` in its completion record and stays incomplete; with no
+time left, no browser starts. The deadline assumes the light check's JavaScript
+job takes at least eleven minutes. Shorten it if that job gets faster. Very large
+selections, such as every invariant project, do not fit and end this way.
+
+Each shard's record names its `shard` and covers only the tests it ran. A project
+with no test in a shard is `other-shard`, and a shard with no test at all is
+`not-applicable`. Credit a WebKit project with a pass only when both shards ran,
+at least one passed it and the other passed it or reports `other-shard`. A
+candidate whose pilot scripts predate sharding runs the whole WebKit selection in
+both jobs without the deadline; its records name no shard.
+
+One actual discovery reading per configuration supplies both the
 focused policy checks and selection in each engine job. The saved plan carries
 browser identity from the configured browser options, not project-name spelling;
 unresolved or unsupported engines stop selection as incomplete.
@@ -170,7 +189,7 @@ The standalone keyboard configuration retains its own existing dev-server setup.
 Standalone-only runs build the SDK once because that dev server consumes compiled
 SDK exports; combined runs reuse the invariant server's build.
 Job summaries and seven-day artifacts distinguish executed passes, test failures,
-all-skipped successful runs, not-applicable engines and incomplete selection/setup.
+all-skipped successful runs, not-applicable engines or shards and incomplete selection/setup.
 Fatal worker startup and confirmed browser-launch failures remain incomplete, not
 assertion failures, even when Playwright has already assigned a worker index.
 Selection records have a different filename from downstream

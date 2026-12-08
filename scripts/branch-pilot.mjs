@@ -167,12 +167,38 @@ function clearBrowserReports(groups) {
   }
 }
 
-export function runBrowserGroup(group, { stdio = 'inherit', env = process.env, timeout } = {}) {
+// Feedback may arrive at most three minutes after the light check, whose JavaScript job alone
+// takes about twelve. Counting from the light run's start also charges queueing and setup.
+// Keep below the browser job's timeout-minutes, which kills the run without a test report.
+const FEEDBACK_DEADLINE_MS = 13 * 60_000
+
+function runOptions(shard, lightStarted) {
+  const options = {}
+  if (shard !== undefined) {
+    const [, current, total] = /^([1-9]\d*)\/([1-9]\d*)$/.exec(shard) ?? []
+    if (!current || Number(current) > Number(total)) throw new Error('Expected --shard=<current>/<total>')
+    if (Number(total) > 1) options.shard = shard
+  }
+  if (lightStarted !== undefined) {
+    options.deadline = Date.parse(lightStarted) + FEEDBACK_DEADLINE_MS
+    if (!Number.isFinite(options.deadline)) throw new Error('Expected --light-started=<time>')
+  }
+  return options
+}
+
+export function runBrowserGroup(group, { stdio = 'inherit', env = process.env, timeout, shard, deadline } = {}) {
   clearBrowserReports([group])
-  const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--config', group.config, '--retries=0', '--reporter=github,html,json', ...group.projects.map(project => `--project=${project}`)], {
+  const complete = (result, deadlineReached) => writeFileSync(`${group.report}.completion.json`, `${JSON.stringify({ head: checkoutHead(), exitCode: result.status, signal: result.signal ?? null, error: result.error?.message ?? null, shard: shard ?? null, deadlineReached })}\n`)
+  const remaining = deadline === undefined ? undefined : deadline - Date.now()
+  if (remaining <= 0) {
+    complete({ status: null }, true)
+    return { status: 1 }
+  }
+  const limits = [...(shard ? [`--shard=${shard}`] : []), ...(remaining ? [`--global-timeout=${remaining}`] : [])]
+  const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--config', group.config, '--retries=0', '--reporter=github,html,json', ...limits, ...group.projects.map(project => `--project=${project}`)], {
     stdio, timeout, encoding: 'utf8', env: { ...env, PLAYWRIGHT_JSON_OUTPUT_NAME: path.resolve(group.report), PLAYWRIGHT_HTML_OUTPUT_DIR: path.resolve(group.html), PLAYWRIGHT_HTML_OPEN: 'never' },
   })
-  writeFileSync(`${group.report}.completion.json`, `${JSON.stringify({ head: checkoutHead(), exitCode: result.status, signal: result.signal, error: result.error?.message ?? null })}\n`)
+  complete(result, result.status !== 0 && deadline !== undefined && Date.now() >= deadline)
   return result
 }
 
@@ -210,7 +236,7 @@ async function main() {
     if (!plan.projects.length) return
     const groups = plan.runs
     if (!Array.isArray(groups) || groups.some(group => ![invariantConfig, keyboardConfig].includes(group.config) || !Array.isArray(group.projects) || !group.projects.length)) throw new Error('Missing saved execution metadata')
-    process.exitCode = runBrowserGroups(groups)
+    process.exitCode = runBrowserGroups(groups, runOptions(option('shard'), option('light-started')))
     return
   }
   const files = readFileSync(0, 'utf8').split('\0').filter(Boolean)
