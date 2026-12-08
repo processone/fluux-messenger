@@ -102,11 +102,17 @@ async function expectPendingHistory(page: Page, jid: string, expectedHistory: 'c
   const observed = await observe(page, jid)
   if (expectedHistory === 'cached') {
     expect(observed.cachedMessages).toBeGreaterThan(0)
-    await expect.poll(() => main.locator('[data-message-id]').evaluateAll(rows => rows.filter(row => {
-      const r = row.getBoundingClientRect()
-      const v = row.closest('[data-message-list]')!.getBoundingClientRect()
-      return r.height > 0 && r.bottom > v.top && r.top < v.bottom
-    }).length)).toBeGreaterThan(0)
+    // A queued room update can detach rows between selector resolution and evaluation.
+    // Resolve the viewport and its current rows together instead of retaining row handles.
+    await expect.poll(() => page.evaluate(() => {
+      const list = document.querySelector('main [data-message-list]')
+      if (!list) return 0
+      const v = list.getBoundingClientRect()
+      return [...list.querySelectorAll('[data-message-id]')].filter(row => {
+        const r = row.getBoundingClientRect()
+        return r.height > 0 && r.bottom > v.top && r.top < v.bottom
+      }).length
+    })).toBeGreaterThan(0)
   } else {
     expect(observed.cachedMessages).toBe(0)
     await expect(main.getByText('No history available yet', { exact: true })).toBeVisible()

@@ -117,3 +117,41 @@ Native execution is explicit, not part of the fast deterministic gate, and
 requires the real Linux prerequisites.
 Repeat the native journey after changes to this harness. Keep unit/mock evidence,
 native smoke evidence and complete release qualification separate.
+
+## Local-search performance probe
+
+The opt-in search test compares release-mode desktop executables on the same
+installed WebKitGTK. It uses a private network namespace, X11 display, D-Bus and
+fresh HOME/XDG directories and a minimal private device tree. A loopback-only
+XMPP fixture supplies five demo messages; no real account, saved profile,
+host GPU/audio device or external service is used. It needs
+`bwrap`, `ip`, `setpriv`, `timeout`, `xdotool`, `pkg-config` and the GUI tools above.
+Missing tools and startup errors fail the test, rather than count as timings.
+
+Build the candidate with production TLS and embedded production assets, without
+bundling or signing. Use a verified earlier Linux release executable as the
+reference. Reserve resources for two processors and approximately 1.4 GiB before
+running this probe. Choose fresh output and scratch directories outside the
+working copy:
+
+```sh
+FLUUX_SEARCH_APP=/absolute/candidate/fluux \
+FLUUX_SEARCH_REFERENCE=/absolute/reference/fluux-messenger \
+FLUUX_SEARCH_EVIDENCE=/absolute/output/search \
+FLUUX_SEARCH_TEMP=/absolute/scratch/search \
+node scripts/native-tests/linux-gui/search-latency.probe.mjs
+```
+
+`FLUUX_TAURI_DRIVER` optionally selects the installed Tauri driver. The test
+alternates reference/candidate order and runs three native-key trials in each
+fresh profile. Identical candidate/reference executable digests are rejected
+before setup. It prepares `documen`, requires no prefix hit at the real `t` key,
+and verifies the final query, highlighted word and packaging-note snippet in the
+sole result row. It records trusted key-to-result DOM
+timing, executable digests, WebKitGTK version and screenshots. This is not a
+first-painted-pixel measurement. A separated slowdown exceeding 50 ms fails;
+the margin avoids treating sampling/load noise as the reproduced gap over 120 ms.
+Keep the raw readings when evaluating smaller differences. This performance
+probe runs when search/rendering coverage changes, not as a deterministic
+per-change gate. It establishes nothing about proprietary graphics drivers,
+physical compositors or other operating systems.
