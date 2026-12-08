@@ -35,19 +35,6 @@ fn main() {
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=GIT_HASH={}", git_hash);
 
-    // The app binary gets its manifest from tauri-build. Integration tests that
-    // create a real window (tests/windows_minimize_to_tray.rs) need the same
-    // Common Controls 6 dependency, or they fail to start with
-    // STATUS_ENTRYPOINT_NOT_FOUND.
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
-        && std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
-    {
-        println!("cargo:rustc-link-arg-tests=/MANIFEST:EMBED");
-        println!(
-            "cargo:rustc-link-arg-tests=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
-        );
-    }
-
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         // Small public-AppKit/WebKit adapter; no Swift runtime or signing access.
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
@@ -175,5 +162,10 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=UserNotifications");
         println!("cargo:rustc-link-lib=framework=AppKit");
     }
+    // On Windows, tauri-build links its app manifest, with the Common Controls 6
+    // dependency that window-creating tests (tests/windows_minimize_to_tray.rs)
+    // need, into every target of this package, tests included. A second
+    // manifest added through link arguments fails the test links with a
+    // duplicate MANIFEST resource (CVT1100).
     tauri_build::build()
 }
