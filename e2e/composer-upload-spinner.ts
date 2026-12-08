@@ -1,6 +1,4 @@
-// Intent: the composer keeps its upload spinner but turns it in 8 steps a second.
-// A continuous rotation re-renders every frame on Linux (WebKitGTK without accelerated
-// compositing) and costs more processor time than the upload itself.
+// Intent: requested change, keep the upload spinner but step it to 8 positions a second.
 import { test, expect } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
@@ -32,8 +30,9 @@ test('the upload spinner turns through 8 positions a second', async ({ page }) =
       spin.currentTime = ms
       positions.add(getComputedStyle(el).transform)
     }
-    return { state, positions: positions.size, repeats: spin.effect?.getTiming().iterations }
+    const { duration, iterations } = spin.effect!.getTiming()
+    return { state, positions: positions.size, duration, iterations }
   })
 
-  expect(turn).toEqual({ state: 'running', positions: 8, repeats: Infinity })
+  expect(turn).toEqual({ state: 'running', positions: 8, duration: 1000, iterations: Infinity })
 })
