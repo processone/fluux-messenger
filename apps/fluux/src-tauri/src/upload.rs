@@ -443,13 +443,9 @@ mod tests {
     async fn put_gives_up_on_a_held_reply_and_closes_the_connection() {
         let (args, mut received) = upload_service(None, b"photo bytes").await;
 
-        let result = put(
-            &args,
-            b"photo bytes".to_vec(),
-            Duration::from_millis(200),
-            |_, _| {},
-        )
-        .await;
+        let upload = put(&args, b"photo bytes".to_vec(), Duration::from_millis(200), |_, _| {});
+        // Bounded so that a lost timeout fails the test instead of hanging it.
+        let result = tokio::time::timeout(Duration::from_secs(5), upload).await.unwrap();
 
         assert_eq!(result.unwrap_err(), "Upload timed out");
         received.recv().await.unwrap();
@@ -477,7 +473,8 @@ mod tests {
 
         cancel_upload(id).await;
 
-        assert_eq!(upload.await.unwrap().unwrap_err(), "Upload cancelled");
+        let result = tokio::time::timeout(Duration::from_secs(5), upload).await.unwrap();
+        assert_eq!(result.unwrap().unwrap_err(), "Upload cancelled");
         assert_eq!(received.recv().await.unwrap(), "closed");
     }
 

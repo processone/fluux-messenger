@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { useFileUpload, formatBytes, type FileAttachment } from './useFileUpload'
 
@@ -123,6 +123,10 @@ describe('useFileUpload', () => {
     mockGetVideoDimensions.mockResolvedValue(null)
     // Default: return the file's type or application/octet-stream
     mockGetEffectiveMimeType.mockImplementation((file: File) => file.type || 'application/octet-stream')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
   })
 
   describe('initial state', () => {
@@ -370,7 +374,6 @@ describe('useFileUpload', () => {
       expect(result.current.isUploading).toBe(false)
       expect(result.current.error).toBe('upload.timedOut')
       expect(heldXhr!.abort).toHaveBeenCalled()
-      vi.useRealTimers()
     })
 
     // Intent: Cancel stops the request and is not reported as a failure.
