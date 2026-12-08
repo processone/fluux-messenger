@@ -1,15 +1,17 @@
-# Vendored wry 0.57.3
+# Vendored wry 0.58.2
 
-This is the crates.io release of `wry` 0.57.3 with two modifications: the
+This is the crates.io release of `wry` 0.58.2 with two modifications: the
 [tauri-apps/wry#1856](https://github.com/tauri-apps/wry/pull/1856) backport and a
 Fluux-only macOS startup termination gate. The copy is selected through
 `[patch.crates-io]` in `apps/fluux/src-tauri/Cargo.toml`.
 
-Release base: `wry-v0.57.3`, upstream commit
-`3b6eab2de073cd9da7ffeec94016db7441a0caa7` (also recorded in the crate archive).
-The backport is from #1856 at `a1e9973c44f1e6ccb6a1f17a16ded28be26d3ff1`,
-applied unchanged: the release's `url_scheme_handler.rs` is identical to that
-pull request's base, so the vendored file is the pull request's version.
+Release base: `wry-v0.58.2`, upstream commit
+`77a538dbd176c31ea3f354ff0c80d1b698862106`. The crate archive's
+`.cargo_vcs_info.json` records that commit with `dirty: true`, so compare this
+copy with the crates.io archive, not with the tag.
+The backport is from #1856 at `a1e9973c44f1e6ccb6a1f17a16ded28be26d3ff1`. It
+applied unchanged up to 0.57.3; 0.58.2 rewrote the responder around a
+`TaskKeyGuard`, so the backport is re-applied by hand there (see below).
 
 ## Why
 
@@ -28,11 +30,19 @@ dependency in `Cargo.toml`: a response produced off the main thread is dispatche
 to the main queue, where task validation and the full `did*` sequence run as one unit, so
 `stopURLSchemeTask:` cannot interleave with them.
 
+Since 0.58.2, `start_task` creates a `TaskKeyGuard` (holding the web view) whose
+drop removes the task key. The re-applied backport moves that guard into the
+main-thread-bound response context with the task, its UUID and URL, so the
+guard drops on the main thread whether the responder runs or is dropped
+uncalled on a worker. As in #1856, the responder's early validation on the
+calling thread is removed: `response()` validates again on the main thread
+before any `did*` call.
+
 The vendored `Cargo.toml` also allows the Rust lints `deprecated`,
 `unused_variables`, `unused_unsafe`, and `unexpected_cfgs` for this crate. Cargo
 caps diagnostics for registry dependencies, but exposes these upstream warnings
 for a local path dependency. These crate-wide allowances keep the Rust sources
-at 0.57.3 plus the backport; they also suppress future warnings in those categories
+at 0.58.2 plus the backport; they also suppress future warnings in those categories
 within wry. Fluux's own lint settings are unchanged.
 
 `src/wkwebview/mod.rs` imports `NSObject` only under the cfgs of the two branches
@@ -71,7 +81,9 @@ archive, leave out the files this directory omits (`.cargo/`,
 `.cargo_vcs_info.json`, `.license_template`, `CHANGELOG.md`, `Cargo.lock`,
 `Cargo.toml.orig`, `MOBILE.md`, `SECURITY.md`, `renovate.json`), re-apply both
 modifications, the `NSObject` import scoping and the `Cargo.toml` changes above, update the release base here
-and the pin, then run the manual macOS check.
+and the pin, then run the manual macOS check. The Linux `webkit2gtk` dependency
+there is pinned to the version this copy uses (its GTK crates allow one version
+in a build), so move it to the new release's `webkit2gtk` version too.
 
 ## Removing it
 
