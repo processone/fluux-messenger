@@ -59,6 +59,9 @@ export function makeRecord(scope, env = process.env) {
     passed: total.passed + (reading?.passed ?? 0), failed: total.failed + (reading?.failed ?? 0),
     skipped: total.skipped + (reading?.skipped ?? 0), errors: total.errors || !reading || reading.errors,
   }), { passed: 0, failed: 0, skipped: 0, errors: false }) : null
+  // A shard holds only part of the selection, so a project without tests here ran in another one.
+  const shard = completions.find(completion => completion.value?.shard)?.value.shard ?? null
+  const empty = counts => !!counts && !counts.errors && counts.passed + counts.failed + counts.skipped === 0
   const projectOutcomes = projects.map(id => {
     const browser = (Array.isArray(plan?.browsers) ? plan.browsers : []).find(browser => browser.id === id) ?? { id }
     const run = plan.runs?.find(run => run.config === browser.config)
@@ -69,14 +72,17 @@ export function makeRecord(scope, env = process.env) {
     const status = finished && completion.exitCode === 0 ? 'success' : 'failure'
     const counts = typeof browser.name === 'string' && run ? testCounts(report?.value, scope, browser.name) : null
     let outcome = plan.status === 'complete' && finished ? resultOutcome(counts, status) : 'incomplete'
-    // Assertion failures elsewhere in a completed invocation do not undo this project's executed passes.
-    if (plan.status === 'complete' && finished && completion.exitCode === 1 && readings[index]?.failed > 0 && !readings[index]?.errors && counts?.passed > 0 && counts.failed === 0 && !counts.errors) outcome = 'passed'
+    // Assertion failures elsewhere in a completed invocation do not undo this project's own coverage.
+    const failedElsewhere = finished && completion.exitCode === 1 && readings[index]?.failed > 0 && !readings[index]?.errors
+    if (plan.status === 'complete' && failedElsewhere && counts?.passed > 0 && counts.failed === 0 && !counts.errors) outcome = 'passed'
+    if (plan.status === 'complete' && finished && completion.shard && (completion.exitCode === 0 || failedElsewhere) && empty(counts)) outcome = 'other-shard'
     return { ...browser, counts, completion: completion ?? null, outcome }
   })
   let outcome = 'incomplete'
   if (plan?.status === 'complete') {
     if (scope === 'selection') outcome = 'selected'
     else if (scope !== 'omemo' && Array.isArray(plan.projects) && plan.projects.length === 0) outcome = 'not-applicable'
+    else if (shard && env.PILOT_RESULT === 'success' && empty(counts) && completions.every(completion => completion.value?.exitCode === 0)) outcome = 'not-applicable'
     else outcome = resultOutcome(counts, env.PILOT_RESULT)
   }
   const expected = env.PILOT_EXPECTED_HEAD
@@ -98,12 +104,12 @@ export function makeRecord(scope, env = process.env) {
     mergeBase: selectionMatches ? (protectedInputs ? inputs?.mergeBase ?? null : plan?.mergeBase ?? inputs?.mergeBase ?? env.PILOT_BASE ?? null) : null,
     run: env.GITHUB_RUN_ID ?? null,
     attempt: env.GITHUB_RUN_ATTEMPT ?? null,
-    scope, outcome, counts, projectOutcomes,
+    scope, shard, outcome, counts, projectOutcomes,
     started: env.PILOT_STARTED ?? null,
     finished: new Date().toISOString(),
     projects,
     files: protectedInputs ? inputs?.files ?? [] : plan?.files ?? inputs?.files ?? [],
-    problems: [...identityProblems, selection.error, plan?.error, ...reports.map(report => report.error), ...completions.map(completion => completion.error)].filter(Boolean),
+    problems: [...identityProblems, ...(completions.some(completion => completion.value?.deadlineReached) ? ['Browser tests stopped at the feedback deadline'] : []), selection.error, plan?.error, ...reports.map(report => report.error), ...completions.map(completion => completion.error)].filter(Boolean),
   }
 }
 
@@ -113,7 +119,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
   writeFileSync(output, `${JSON.stringify(record, null, 2)}\n`)
   if (process.env.GITHUB_STEP_SUMMARY) {
     const coverage = record.projectOutcomes.map(project => `| ${project.id} | ${project.outcome} | ${project.counts?.passed ?? 0} | ${project.counts?.failed ?? 0} | ${project.counts?.skipped ?? 0} |`).join('\n')
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Branch pilot: ${record.scope}\n\nResult: **${record.outcome}**. Only an executed test pass counts as passing coverage.\n\nThe pilot artifact retains selection, comparison base and test counts. Missing artifacts or timed-out jobs count as incomplete.\n${coverage ? `\n| Selected project | Outcome | Passed | Failed | Skipped |\n| --- | --- | --- | --- | --- |\n${coverage}\n` : ''}`)
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### Branch pilot: ${record.scope}${record.shard ? ` (shard ${record.shard})` : ''}\n\nResult: **${record.outcome}**. Only an executed test pass counts as passing coverage.\n\nThe pilot artifact retains selection, comparison base and test counts. Missing artifacts or timed-out jobs count as incomplete.\n${coverage ? `\n| Selected project | Outcome | Passed | Failed | Skipped |\n| --- | --- | --- | --- | --- |\n${coverage}\n` : ''}`)
   }
   console.log(JSON.stringify(record))
 }
