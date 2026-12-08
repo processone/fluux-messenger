@@ -1,4 +1,3 @@
-// Intent: requested change, keep the upload spinner but step it to 8 positions a second.
 import { test, expect } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
