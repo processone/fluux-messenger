@@ -1576,6 +1576,58 @@ describe('XMPPClient Connection', () => {
       proxyClient.cancelReconnect()
     })
 
+    it.each(['ws://127.0.0.1:5443/xmpp', 'ws://[::1]:5443/xmpp'])(
+      'treats an explicit loopback WebSocket as a direct transport on reconnect (%s)',
+      async (server) => {
+        const adapter = {
+          startProxy: vi.fn().mockResolvedValue({ url: 'ws://127.0.0.1:22345' }),
+          stopProxy: vi.fn().mockResolvedValue(undefined),
+        }
+        const proxyClient = new XMPPClient({ debug: false, proxyAdapter: adapter })
+        bindStoresForTesting(proxyClient, mockStores)
+        const connecting = proxyClient.connect({ jid: 'user@example.com', password: 'secret', server })
+        await vi.advanceTimersByTimeAsync(0)
+        mockXmppClientInstance._emit('online')
+        await connecting
+
+        const directRetry = createMockXmppClient()
+        directRetry.start.mockRejectedValue(new Error('direct websocket failed'))
+        const nativeRetry = createMockXmppClient()
+        mockClientFactory.mockImplementationOnce(() => directRetry).mockImplementationOnce(() => nativeRetry)
+        mockXmppClientInstance._emit('disconnect', { clean: false })
+        await vi.advanceTimersByTimeAsync(1000)
+        nativeRetry._emit('online')
+        await vi.advanceTimersByTimeAsync(0)
+
+        expect(adapter.startProxy).toHaveBeenCalledExactlyOnceWith('example.com')
+        expect(mockClientFactory.mock.calls.slice(-2).map(call => (call as unknown as [ClientOptions])[0].service)).toEqual([
+          server, 'ws://127.0.0.1:22345',
+        ])
+        expect(mockStores.console.addEvent).toHaveBeenCalledWith(
+          expect.stringContaining('Reconnect: direct WebSocket failed'), 'connection',
+        )
+        expect(mockStores.console.addEvent).not.toHaveBeenCalledWith(
+          expect.stringContaining('Reconnect: cached proxy endpoint failed'), 'connection',
+        )
+        proxyClient.cancelReconnect()
+      },
+    )
+
+    it('does not describe an explicit loopback WebSocket as an unreachable native proxy', async () => {
+      const proxyClient = new XMPPClient({ debug: false, proxyAdapter: {
+        startProxy: vi.fn(), stopProxy: vi.fn().mockResolvedValue(undefined),
+      } })
+      bindStoresForTesting(proxyClient, mockStores)
+      mockXmppClientInstance.start.mockRejectedValue(new Error('Connection refused'))
+      await expect(proxyClient.connect({
+        jid: 'user@example.com', password: 'secret', server: 'ws://127.0.0.1:5443/xmpp',
+      })).rejects.toThrow('Connection refused')
+      vi.mocked(mockStores.connection.setError).mockClear()
+      mockXmppClientInstance._emit('disconnect', { clean: false, reason: { code: 1006, reason: '' } })
+      expect(mockStores.connection.setError).toHaveBeenCalledWith('Connection failed: WebSocket closed (code: 1006)')
+      proxyClient.cancelReconnect()
+    })
+
     it('should reuse cached proxy endpoint before refreshing on automatic reconnect', async () => {
       const mockProxyAdapter = {
         startProxy: vi.fn()
@@ -2122,7 +2174,7 @@ describe('XMPPClient Connection', () => {
     })
   })
 
-  describe('disableBuiltInReconnect', () => {
+  describe('built-in xmpp.js reconnection', () => {
     it('should call reconnect.stop() on client creation', async () => {
       const connectPromise = xmppClient.connect({
         jid: 'user@example.com',

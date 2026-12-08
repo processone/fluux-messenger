@@ -1,5 +1,5 @@
 /**
- * Tests for Stream Management patches applied in Connection.createXmppClient()
+ * Tests for Stream Management patches installed by installXmppClientAdaptations()
  *
  * These tests verify:
  * 1. SM ack debouncing: coalesce multiple <r/> responses into one <a/>

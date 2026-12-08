@@ -19,9 +19,9 @@ function exerciseFastHooks(fastTokenStorage) {
   const xmppClient = sdkClient.connection.createXmppClient({
     jid: 'bot@example.com',
     password: 'secret',
-    server: 'wss://example.com/ws',
     rememberSession: true,
-  })
+  }, 'wss://example.com/ws')
+  assert.equal(xmppClient.options.service, 'wss://example.com/ws')
 
   assert.equal(xmppClient.fast.fetchToken(), null)
   xmppClient.fast.saveToken({

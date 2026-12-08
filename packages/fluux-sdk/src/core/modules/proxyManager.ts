@@ -9,6 +9,7 @@
  */
 
 import type { ProxyAdapter } from '../types'
+import type { ResolvedTransport } from './connectionSession'
 import { shouldSkipDiscovery, getWebSocketUrl, resolveWebSocketUrl, type ResolutionLogger } from './serverResolution'
 import { isConnectionTraceEnabled } from './connectionDiagnostics'
 import { PROXY_START_TIMEOUT_MS, PROXY_STOP_TIMEOUT_MS } from './connectionTimeouts'
@@ -20,10 +21,7 @@ export interface ProxyManagerDeps {
 }
 
 /** Result from proxy operations: where to connect + how. */
-export interface ServerResult {
-  server: string
-  connectionMethod: 'proxy' | 'websocket'
-}
+export type ServerResult = ResolvedTransport
 
 // Re-exported for backward compatibility with existing imports/tests.
 export { PROXY_START_TIMEOUT_MS, PROXY_STOP_TIMEOUT_MS }
