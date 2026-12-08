@@ -2,7 +2,10 @@ import { test, expect } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
 
-test('the upload spinner turns through 8 positions a second', async ({ page }) => {
+// Intent: issue #2195, the upload icon stays still; an animated one costs processor time for the whole upload.
+test('the upload indicator stays still while an attachment uploads', async ({ page }) => {
+  // Reduced motion collapses animations, which would hide a returning spin.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   await bootDemo(page, '/demo.html?tutorial=false')
   await page.evaluate(() => {
     const w = window as any
@@ -18,20 +21,7 @@ test('the upload spinner turns through 8 positions a second', async ({ page }) =
   })
   await page.getByPlaceholder('Message Emma Wilson', { exact: true }).press('Enter')
 
-  const spinner = page.locator('.composer-actions svg[class*="lucide-loader"]')
-  await expect(spinner).toBeVisible()
-  const turn = await spinner.evaluate((el) => {
-    const [spin] = el.getAnimations()
-    const state = spin.playState
-    spin.pause()
-    const positions = new Set<string>()
-    for (let ms = 0; ms < 1000; ms += 5) {
-      spin.currentTime = ms
-      positions.add(getComputedStyle(el).transform)
-    }
-    const { duration, iterations } = spin.effect!.getTiming()
-    return { state, positions: positions.size, duration, iterations }
-  })
-
-  expect(turn).toEqual({ state: 'running', positions: 8, duration: 1000, iterations: Infinity })
+  const icon = page.locator('.composer-actions svg.lucide-loader-circle')
+  await expect(icon).toBeVisible()
+  expect(await icon.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
 })

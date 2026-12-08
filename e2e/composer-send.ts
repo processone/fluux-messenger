@@ -348,24 +348,3 @@ for (const action of ['correction', 'retraction'] as const) {
     console.log(JSON.stringify({ action, wording, text: await field.inputValue() }))
   })
 }
-
-// Intent: issue #2195 — the upload indicator stays still; a spinning one costs CPU for the whole upload.
-test('the upload indicator stays still while an attachment uploads', async ({ page }) => {
-  // Reduced motion collapses animations, which would hide a returning spin.
-  await page.emulateMedia({ reducedMotion: 'no-preference' })
-  const field = await openChat(page)
-  await page.evaluate(() => {
-    const w = window as any
-    // A slot that never arrives keeps the composer uploading.
-    w.__demoClient.server.requestUploadSlot = () => new Promise(() => {})
-    w.__connectionStore.getState().setHttpUploadService({ jid: 'upload.fluux.chat', maxFileSize: 10_000_000 })
-  })
-  await page.locator('.composer-actions input[type="file"]').setInputFiles({
-    name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('notes'),
-  })
-  await field.press('Enter')
-
-  const icon = page.locator('.composer-actions button:disabled svg.lucide-loader-circle')
-  await expect(icon).toBeVisible()
-  expect(await icon.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
-})
