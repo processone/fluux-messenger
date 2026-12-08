@@ -92,6 +92,8 @@ async function uploadBlobViaSlot(
   const uploadMimeType = encrypt ? 'application/octet-stream' : mimeType
   const uploadSize = encrypt ? blob.size + GCM_TAG_BYTES : blob.size
 
+  // Reading the file's preview can outlast a Cancel, and a slot request tells the server about the file.
+  throwIfCancelled(signal)
   const slot = await requestSlot(uploadFilename, uploadSize, uploadMimeType)
   // A slot that arrives after Cancel must not start a transfer.
   throwIfCancelled(signal)

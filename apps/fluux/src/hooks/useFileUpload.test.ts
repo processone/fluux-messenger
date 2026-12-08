@@ -416,6 +416,22 @@ describe('useFileUpload', () => {
       expect(heldXhr).toBeNull()
     })
 
+    // Intent: after Cancel the upload service is not told about the file.
+    it('should request no slot when cancelled while the preview is being read', async () => {
+      let finishThumbnail: (result: null) => void
+      mockIsImageFile.mockReturnValue(true)
+      mockGenerateThumbnail.mockReturnValue(new Promise(resolve => { finishThumbnail = resolve }))
+      const { result } = renderHook(() => useFileUpload())
+
+      let uploadResult: Promise<FileAttachment | null>
+      await act(async () => { uploadResult = result.current.uploadFile(new File(['jpeg'], 'holiday.jpg', { type: 'image/jpeg' })) })
+      await act(async () => { result.current.cancelUpload() })
+      await expect(uploadResult!).resolves.toBeNull()
+
+      await act(async () => { finishThumbnail(null) })
+      expect(mockRequestUploadSlot).not.toHaveBeenCalled()
+    })
+
     it('should allow upload without max file size limit', async () => {
       mockHttpUploadService = {
         jid: 'upload.example.com',
