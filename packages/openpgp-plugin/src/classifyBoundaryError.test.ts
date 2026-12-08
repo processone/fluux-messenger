@@ -18,6 +18,7 @@ const rows: Row[] = [
   { name: 'no SKESK matched', input: new Error('no SKESK matched the supplied passphrase'), kind: 'permanent', code: 'wrong-passphrase' },
   { name: 'openpgp.js session key failure', input: new Error('Session key decryption failed.'), kind: 'permanent', code: 'wrong-passphrase' },
   { name: 'openpgp.js incorrect key passphrase', input: new Error('Incorrect key passphrase: Modification detected.'), kind: 'permanent', code: 'wrong-passphrase' },
+  { name: 'backup refused by the decryption policy', input: 'open backup decryptor: backup key derivation exceeds the decryption policy; the passphrase was not checked: Policy rejected argon2 parameters (t: 1, p: 1, m: 4)', kind: 'permanent', code: 'backup-policy-rejected' },
   { name: 'empty backup passphrase', input: new Error('backup passphrase is empty'), kind: 'permanent', code: 'empty-passphrase' },
   // Rust: openpgp_storage.rs
   { name: 'passphrase missing from keychain', input: "passphrase for account 'a@b.c' is not in the keychain or on disk — key material cannot be decrypted", kind: 'permanent', code: 'key-unrecoverable' },
