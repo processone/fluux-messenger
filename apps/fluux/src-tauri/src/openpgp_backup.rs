@@ -132,18 +132,7 @@ pub fn encrypt_tsk_with_passphrase(
 /// the embedded TSK in ASCII-armored form. A wrong passphrase surfaces as
 /// an `Err` rather than a panic — the UI can catch and prompt again.
 pub fn decrypt_tsk_with_passphrase(message_armored: &str, passphrase: &str) -> Result<String> {
-    let policy = StandardPolicy::new();
-    let password = Password::from(prepare_passphrase(passphrase));
-    let helper = BackupHelper {
-        password: &password,
-    };
-    let mut decryptor = DecryptorBuilder::from_bytes(message_armored.as_bytes())
-        .context("parse backup ciphertext")?
-        .with_policy(&policy, None, helper)
-        .context("open backup decryptor (wrong passphrase?)")?;
-
-    let mut tsk_bytes: Vec<u8> = Vec::new();
-    std::io::copy(&mut decryptor, &mut tsk_bytes).context("read decrypted backup")?;
+    let tsk_bytes = decrypt_backup(message_armored, passphrase, &StandardPolicy::new())?;
 
     let cert = Cert::from_bytes(&tsk_bytes).context("parse recovered TSK")?;
     if !cert.is_tsk() {
@@ -168,18 +157,7 @@ pub fn decrypt_all_tsks_with_passphrase(
     message_armored: &str,
     passphrase: &str,
 ) -> Result<Vec<String>> {
-    let policy = StandardPolicy::new();
-    let password = Password::from(prepare_passphrase(passphrase));
-    let helper = BackupHelper {
-        password: &password,
-    };
-    let mut decryptor = DecryptorBuilder::from_bytes(message_armored.as_bytes())
-        .context("parse backup ciphertext")?
-        .with_policy(&policy, None, helper)
-        .context("open backup decryptor (wrong passphrase?)")?;
-
-    let mut tsk_bytes: Vec<u8> = Vec::new();
-    std::io::copy(&mut decryptor, &mut tsk_bytes).context("read decrypted backup")?;
+    let tsk_bytes = decrypt_backup(message_armored, passphrase, &StandardPolicy::new())?;
 
     let mut tsks: Vec<String> = Vec::new();
     for cert_result in CertParser::from_bytes(&tsk_bytes)? {
@@ -203,8 +181,31 @@ pub fn decrypt_all_tsks_with_passphrase(
     Ok(tsks)
 }
 
+/// Decrypt a backup's payload under `policy`, returning the binary TSKs
+/// it holds.
+fn decrypt_backup(
+    message_armored: &str,
+    passphrase: &str,
+    policy: &StandardPolicy<'_>,
+) -> Result<Vec<u8>> {
+    let password = Password::from(prepare_passphrase(passphrase));
+    let helper = BackupHelper {
+        password: &password,
+        policy,
+    };
+    let mut decryptor = DecryptorBuilder::from_bytes(message_armored.as_bytes())
+        .context("parse backup ciphertext")?
+        .with_policy(policy, None, helper)
+        .context("open backup decryptor")?;
+
+    let mut tsk_bytes: Vec<u8> = Vec::new();
+    std::io::copy(&mut decryptor, &mut tsk_bytes).context("read decrypted backup")?;
+    Ok(tsk_bytes)
+}
+
 struct BackupHelper<'a> {
     password: &'a Password,
+    policy: &'a StandardPolicy<'a>,
 }
 
 impl VerificationHelper for BackupHelper<'_> {
@@ -231,14 +232,39 @@ impl DecryptionHelper for BackupHelper<'_> {
         _sym_algo: Option<SymmetricAlgorithm>,
         decrypt: &mut dyn FnMut(Option<SymmetricAlgorithm>, &SessionKey) -> bool,
     ) -> openpgp::Result<Option<Cert>> {
+        let mut passphrase_tried = false;
+        let mut policy_rejection = None;
         for skesk in skesks {
-            if let Ok((algo, sk)) = skesk.decrypt(self.password) {
-                if decrypt(algo, &sk) {
-                    return Ok(None);
+            // The S2K parameters come from the backup, which the server or
+            // another client wrote; the policy's Argon2 limits refuse ones
+            // that would exhaust memory or time.
+            match skesk.decrypt_with_policy(self.password, self.policy) {
+                Ok((algo, sk)) => {
+                    passphrase_tried = true;
+                    if decrypt(algo, &sk) {
+                        return Ok(None);
+                    }
                 }
+                Err(err)
+                    if matches!(
+                        err.downcast_ref::<openpgp::Error>(),
+                        Some(openpgp::Error::PolicyViolation(..))
+                    ) =>
+                {
+                    policy_rejection = Some(err);
+                }
+                Err(_) => passphrase_tried = true,
             }
         }
-        Err(anyhow!("no SKESK matched the supplied passphrase"))
+        match policy_rejection {
+            // The policy refused every SKESK before deriving a key, so the
+            // passphrase was never checked and another one cannot help. The
+            // app tells the two failures apart by these messages.
+            Some(err) if !passphrase_tried => Err(err.context(
+                "backup key derivation exceeds the decryption policy; the passphrase was not checked",
+            )),
+            _ => Err(anyhow!("no SKESK matched the supplied passphrase")),
+        }
     }
 }
 
@@ -298,6 +324,58 @@ mod tests {
         // produce a TSK.
         let msg = format!("{err:#}");
         assert!(!msg.is_empty(), "error must carry a diagnostic");
+    }
+
+    // A backup whose key derivation the policy refuses must not read as a
+    // wrong passphrase, or people are asked to retry a code that is right.
+    #[test]
+    fn policy_rejected_backup_is_not_a_wrong_passphrase() {
+        let tsk = fresh_tsk();
+        let tsk_bytes = Cert::from_bytes(tsk.as_bytes())
+            .unwrap()
+            .as_tsk()
+            .to_vec()
+            .unwrap();
+        let mut sink: Vec<u8> = Vec::new();
+        {
+            let message = Armorer::new(Message::new(&mut sink))
+                .kind(openpgp::armor::Kind::Message)
+                .build()
+                .unwrap();
+            // 2^4 KiB of memory: cheap to derive, should the policy check
+            // be skipped.
+            let s2k = openpgp::crypto::S2K::Argon2 {
+                salt: [7; 16],
+                t: 1,
+                p: 1,
+                m: 4,
+            };
+            let message = Encryptor::with_passwords(message, vec![Password::from("right")])
+                .s2k(s2k)
+                .symmetric_algo(SymmetricAlgorithm::AES256)
+                .aead_algo(AEADAlgorithm::OCB)
+                .build()
+                .unwrap();
+            let mut literal = LiteralWriter::new(message).build().unwrap();
+            literal.write_all(&tsk_bytes).unwrap();
+            literal.finalize().unwrap();
+        }
+        let backup = String::from_utf8(sink).unwrap();
+        decrypt_tsk_with_passphrase(&backup, "right")
+            .expect("the standard policy allows these parameters");
+
+        let mut strict = StandardPolicy::new();
+        strict.clear_argon2_limits();
+        strict.limit_argon2(openpgp::policy::Argon2Limit::new(None, None, None, 3));
+        let Err(err) = decrypt_backup(&backup, "right", &strict) else {
+            panic!("parameters above the policy's ceiling must be refused");
+        };
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("backup key derivation exceeds the decryption policy"),
+            "{msg}"
+        );
+        assert!(!msg.contains("no SKESK matched"), "{msg}");
     }
 
     #[test]

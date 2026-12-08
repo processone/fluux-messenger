@@ -20,6 +20,11 @@ export function classifyBoundaryError(err: unknown): { kind: E2EEErrorKind; code
     return { kind: 'permanent', code: 'keychain-retry-unavailable' }
   }
 
+  // The backup's key derivation exceeds the native policy, which refuses it
+  // before checking the passphrase: another code cannot open it.
+  if (msg.includes('backup key derivation exceeds the decryption policy')) {
+    return { kind: 'permanent', code: 'backup-policy-rejected' }
+  }
   if (msg.includes('no skesk matched') || msg.includes('session key decryption failed') || msg.includes('incorrect key passphrase')) {
     return { kind: 'permanent', code: 'wrong-passphrase' }
   }
