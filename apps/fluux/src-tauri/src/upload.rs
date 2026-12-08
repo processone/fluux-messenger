@@ -424,14 +424,8 @@ mod tests {
         )
         .await;
 
-        put(
-            &args,
-            b"photo bytes".to_vec(),
-            Duration::from_secs(5),
-            |_, _| {},
-        )
-        .await
-        .unwrap();
+        let upload = put(&args, b"photo bytes".to_vec(), Duration::from_secs(5), |_, _| {});
+        tokio::time::timeout(Duration::from_secs(5), upload).await.unwrap().unwrap();
 
         let request = received.recv().await.unwrap();
         assert!(request.contains("content-length: 11\r\n"), "{request}");
