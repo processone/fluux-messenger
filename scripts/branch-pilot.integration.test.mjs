@@ -75,19 +75,26 @@ test('a real project registration change selects its owners instead of shared de
   assert.ok(!selected.includes('modal-keyboard-chromium'))
 })
 
-// This one-line suite addition selected every invariant project, because the parser
-// rejected the .filter() that main wraps around its project list.
+// The project list sits inside .filter(); a suite added to SUITES must still compare as that suite alone.
 test('a suite added to the filtered project list compares as that suite alone', () => {
   assert.deepEqual(configurationImpact(readConfig('c96b6212b^'), readConfig('c96b6212b')),
     { allBrowsers: false, suites: ['scroll-slow-moments'], projects: [] })
+})
+
+// Every real registration edit predates the filter, so this replays one of them
+// (scroll-native-pan-chromium gaining its estimates file) on the filtered list.
+test('a project edited inside the filtered project list compares as that project alone', () => {
+  const current = readConfig('c96b6212b')
+  const earlier = current.replace("testMatch: ['scroll-native-pan.ts', 'scroll-native-pan-estimates.ts'],", "testMatch: 'scroll-native-pan.ts',")
+  assert.notEqual(earlier, current)
+  assert.deepEqual(configurationImpact(earlier, current), { allBrowsers: false, suites: [], projects: ['scroll-native-pan-chromium'] })
 })
 
 // docs/BRANCH_PILOT.md: shared configuration selects all invariant projects, and the
 // filter condition decides which registrations run.
 test('a changed project filter condition selects all invariant projects', () => {
   const current = readConfig('c96b6212b')
-  const earlierFilter = readConfig('1a8f81bb7^').match(/\]\.filter\(.*\),\n/)[0]
-  const edited = current.replace(/\]\.filter\([\s\S]*?\n  \),\n/, earlierFilter)
+  const edited = current.replace("    (!excludeChromiumScrollReading || project.name !== 'scroll-reading-chromium') &&\n", '')
   assert.notEqual(edited, current)
   assert.deepEqual(configurationImpact(current, edited), { allBrowsers: true, suites: [], projects: [] })
 })
