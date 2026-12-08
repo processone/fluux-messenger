@@ -172,7 +172,7 @@ test('all-skipped coverage requires a successful runner, including report public
   }
 }))
 
-function runReport(dir, report, project) {
+function runReport(dir, report, project, limits) {
   const config = path.join(dir, 'playwright.config.mjs')
   writeFileSync(config, `export default ${JSON.stringify({
     // Attribution fixtures must finish passing peers after a sibling assertion fails.
@@ -180,7 +180,7 @@ function runReport(dir, report, project) {
     projects: Array.isArray(project) ? project : [project], reporter: [['json', { outputFile: path.join(dir, report) }]],
   })}`)
   const selected = Array.isArray(project) ? project : [project]
-  return runBrowserGroup({ config, projects: selected.map(project => project.name), report: path.join(dir, report), html: path.join(dir, 'html') }, { stdio: 'pipe', timeout: 30_000, env: { ...process.env, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') } })
+  return runBrowserGroup({ config, projects: selected.map(project => project.name), report: path.join(dir, report), html: path.join(dir, 'html') }, { stdio: 'pipe', timeout: 30_000, env: { ...process.env, GITHUB_STEP_SUMMARY: path.join(dir, 'summary.md') }, ...limits })
 }
 
 function engineFixture(dir, expected) {
@@ -341,4 +341,61 @@ test('a rerun clears every selected group before setup or an earlier spawn can f
   assert.equal(unstarted.outcome, 'incomplete')
   assert.ok(unstarted.projectOutcomes.every(project => project.outcome === 'incomplete'))
   assert.equal(unstarted.projectOutcomes.find(project => project.id === 'modal-keyboard-webkit').completion, null)
+}))
+
+// The pilot splits WebKit over two jobs to fit its feedback budget (docs/BRANCH_PILOT.md).
+test('shards run the selection once between them and claim no coverage for tests held by the other', () => isolated(dir => {
+  const names = ['harness-navigate-room-webkit', 'gpu-termination-webkit']
+  const fixtures = names.map(name => ({ ...engineFixture(dir, 'webkit'), name }))
+  const select = ids => writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan(ids, projects, 'webkit') }))
+  select(names)
+  const ran = ['1/2', '2/2'].map(shard => {
+    const command = runReport(dir, 'pilot-tests.json', fixtures, { shard })
+    assert.equal(command.status, 0, command.stderr)
+    const actual = record(dir, 'webkit', command)
+    assert.equal(actual.shard, shard)
+    assert.equal(actual.outcome, 'passed')
+    assert.equal(actual.counts.passed, 1)
+    assert.deepEqual(actual.projectOutcomes.map(project => project.outcome).sort(), ['other-shard', 'passed'])
+    return actual.projectOutcomes.find(project => project.outcome === 'passed').id
+  })
+  assert.deepEqual(ran.sort(), [...names].sort())
+  select([names[0]])
+  const spare = runReport(dir, 'pilot-tests.json', fixtures[0], { shard: '2/2' })
+  assert.equal(spare.status, 0, spare.stderr)
+  const none = record(dir, 'webkit', spare)
+  assert.equal(none.outcome, 'not-applicable')
+  assert.equal(none.projectOutcomes[0].outcome, 'other-shard')
+}))
+
+// Browser feedback must arrive within the budget, keeping what already ran (docs/BRANCH_PILOT.md).
+test('the feedback deadline stops a run, keeps its executed tests and never records a pass', () => isolated(dir => {
+  const name = 'harness-navigate-room-webkit'
+  writeFileSync(path.join(dir, 'pilot-selection.json'), JSON.stringify({ status: 'complete', head: discovery.head, ...executionPlan([name], projects, 'webkit') }))
+  writeFileSync(path.join(dir, 'slow.test.mjs'), `import { test } from ${JSON.stringify(pathToFileURL(path.resolve('node_modules/@playwright/test/index.mjs')).href)}; test('finishes in time', () => {}); test('outlasts the deadline', () => new Promise(resolve => setTimeout(resolve, 60_000)))`)
+  const fixture = { name, testDir: dir, testMatch: 'slow.test.mjs', use: { browserName: 'webkit' } }
+  const stopped = runReport(dir, 'pilot-tests.json', fixture, { deadline: Date.now() + 8_000 })
+  assert.equal(stopped.status, 1, stopped.stderr)
+  const partial = record(dir, 'webkit', stopped)
+  assert.equal(partial.counts.passed, 1)
+  assert.equal(partial.outcome, 'incomplete')
+  assert.equal(partial.projectOutcomes[0].outcome, 'incomplete')
+  assert.equal(partial.projectOutcomes[0].completion.deadlineReached, true)
+  assert.ok(partial.problems.includes('Browser tests stopped at the feedback deadline'))
+}))
+
+// The workflow hands the runner the light run's start; past the budget no browser may start.
+test('the runner command starts no browser once the light run is older than the browser job backstop', () => isolated(dir => {
+  const planFile = path.join(dir, 'plan.json')
+  const plan = { status: 'complete', head: discovery.head, ...executionPlan(['harness-navigate-room-webkit'], projects, 'webkit') }
+  plan.runs[0].report = path.join(dir, 'pilot-tests.json')
+  writeFileSync(planFile, JSON.stringify(plan))
+  const started = new Date(Date.now() - 14 * 60_000).toISOString()
+  const command = spawnSync(process.execPath, [selector, '--run', `--plan=${planFile}`, '--shard=1/2', `--light-started=${started}`], { encoding: 'utf8', timeout: 30_000 })
+  assert.equal(command.status, 1, command.stderr)
+  assert.equal(existsSync(plan.runs[0].report), false)
+  const completion = JSON.parse(readFileSync(`${plan.runs[0].report}.completion.json`, 'utf8'))
+  assert.equal(completion.deadlineReached, true)
+  assert.equal(completion.shard, '1/2')
+  assert.equal(completion.exitCode, null)
 }))
