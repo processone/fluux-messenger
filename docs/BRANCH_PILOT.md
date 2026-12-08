@@ -5,8 +5,11 @@ The pilot must add early information, not a merge requirement. `branch-check.yml
 sent back from a batch still needs both full workflows at its repaired version.
 Do not make pilot checks required without a separate decision.
 
-The pilot uses GitHub's `workflow_run` event when the existing `Branch check`
-workflow enters `in_progress` on an `inf/**` branch. GitHub associates this
+The pilot uses GitHub's `workflow_run` event when a run of the existing
+`Branch check` workflow is `requested` on an `inf/**` branch. GitHub delivers
+`requested` once per new run. Do not trigger on `in_progress`: GitHub delivered
+it two or three times per light run as its later jobs started, and each new
+pilot cancelled the one before. GitHub associates this
 workflow's checks with the default branch, not the tested candidate. Every pilot
 job explicitly checks out the triggering light run's exact `head_sha`. Pending,
 failed, cancelled and incomplete pilot work therefore does not add a candidate
@@ -82,18 +85,21 @@ accept only regular JSON files up to one MiB. The collector and both host projec
 use fixed failure diagnostics so parser or filesystem errors cannot become Actions
 commands.
 
-Cancellation is keyed by branch and candidate version. A later attempt at the
-same version supersedes its earlier pilot; a rerun of an older version cannot
+Cancellation is keyed by branch and candidate version. A new light run of the
+same version supersedes its earlier pilot; a light run of another version cannot
 enter the current candidate's cancellation group. Different versions can finish
 independently and remain separate observations.
 
 ## Selection
 
-`branch-pilot.yml` starts alongside eligible light runs, including their reruns,
-without adding work to the light workflow itself. It compares the exact triggering
-candidate to its merge base with main as fetched by the full-history checkout,
-retaining both sides of renames. Fetch, diff and discovery failures are visible
-incomplete coverage, not an empty passing selection.
+`branch-pilot.yml` starts once alongside each eligible light run, without adding
+work to the light workflow itself. GitHub does not deliver `requested` when a
+run is re-run, so re-running a light run starts no new pilot and does not cancel
+the version's first pilot, which stays its advisory record. It compares the
+exact triggering candidate to its merge base with main as fetched by the
+full-history checkout, retaining both sides of renames. Fetch, diff and
+discovery failures are visible incomplete coverage, not an empty passing
+selection.
 
 - OMEMO: the existing complete `@fluux/omemo` workspace suite runs for library,
   plugin or SDK inputs, root dependency/lockfile/patch and TypeScript build inputs.
@@ -217,9 +223,11 @@ The acceptance budget is at most three minutes added wait at the 95th percentile
 of matching branch runs. A timeout is not a guarantee of that budget. Measure it,
 including setup and queue delay, rather than comparing unrelated run medians.
 For each exact branch version with selected pilot work, pair its light and pilot
-runs and attempts. Light completion is the latest completion of every applicable blocking light
-job: always-run TLS trust policy and scope detection, JavaScript/build/typecheck/
-lint/unit tests when selected, and Rust when selected. Exclude only the
+runs and attempts. A re-run light attempt has no pilot of its own; pair it with
+that version's pilot rather than recording a missing pilot. Light completion is
+the latest completion of every applicable blocking light job: always-run TLS
+trust policy and scope detection, JavaScript/build/typecheck/lint/unit tests
+when selected, and Rust when selected. Exclude only the
 informational test-change report. Skipped jobs do not add a completion endpoint;
 failed or incomplete blocking jobs remain required, never a successful baseline.
 Keep this inventory current as blocking jobs change. Mixed-scope branches use
