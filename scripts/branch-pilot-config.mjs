@@ -10,8 +10,15 @@ function contracts(text) {
   let foundSuites = false
   let foundProjects = false
   const print = node => printer.printNode(ts.EmitHint.Unspecified, node, source)
+  // Returns the list as shared configuration: an empty array, still inside any .filter() calls.
   function registrations(array, target) {
     while (ts.isAsExpression(array) || ts.isSatisfiesExpression(array)) array = array.expression
+    if (ts.isCallExpression(array) && ts.isPropertyAccessExpression(array.expression) && array.expression.name.text === 'filter') {
+      // A filter only drops registrations, so each one still compares by name. Its condition
+      // decides which of them run and stays shared: changing it selects all invariant projects.
+      const list = registrations(array.expression.expression, target)
+      return ts.factory.updateCallExpression(array, ts.factory.updatePropertyAccessExpression(array.expression, list, array.expression.name), array.typeArguments, array.arguments)
+    }
     if (!ts.isArrayLiteralExpression(array)) throw new Error('Project registrations must be an array')
     for (const entry of array.elements) {
       if (ts.isSpreadElement(entry)) { spreads.push(print(entry)); continue }
@@ -20,18 +27,17 @@ function contracts(text) {
       if (!name || !ts.isStringLiteral(name) || target.has(name.text)) throw new Error('Project registration needs a unique literal name')
       target.set(name.text, print(entry))
     }
+    return ts.factory.createArrayLiteralExpression()
   }
   const transformed = ts.transform(source, [context => {
     const visit = node => {
       if (ts.isVariableDeclaration(node) && node.name.getText(source) === 'SUITES') {
         foundSuites = true
-        registrations(node.initializer, suites)
-        return ts.factory.updateVariableDeclaration(node, node.name, node.exclamationToken, node.type, ts.factory.createArrayLiteralExpression())
+        return ts.factory.updateVariableDeclaration(node, node.name, node.exclamationToken, node.type, registrations(node.initializer, suites))
       }
       if (ts.isPropertyAssignment(node) && node.name.getText(source) === 'projects') {
         foundProjects = true
-        registrations(node.initializer, projects)
-        return ts.factory.updatePropertyAssignment(node, node.name, ts.factory.createArrayLiteralExpression())
+        return ts.factory.updatePropertyAssignment(node, node.name, registrations(node.initializer, projects))
       }
       return ts.visitEachChild(node, visit, context)
     }
