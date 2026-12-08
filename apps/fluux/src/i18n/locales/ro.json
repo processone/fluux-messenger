@@ -1617,6 +1617,9 @@
         "notSupported": "Încărcarea fișierelor nu este suportată de acest server",
         "fileTooLarge": "Fișierul este prea mare (maxim {{max}}MB)",
         "failed": "Încărcarea a eșuat",
+        "uploadingFile": "Se încarcă {{name}}",
+        "cancelUpload": "Anulează încărcarea",
+        "timedOut": "Timpul pentru încărcare a expirat",
         "dropToUpload": "Plasează fișierul pentru a-l încărca"
     },
     "admin": {

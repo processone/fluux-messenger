@@ -1613,6 +1613,9 @@
         "notSupported": "Skráaupphleðsla er ekki studd af þessum þjóni",
         "fileTooLarge": "Skráin er of stór (hámark {{max}}MB)",
         "failed": "Upphleðsla mistókst",
+        "uploadingFile": "Hleð upp {{name}}",
+        "cancelUpload": "Hætta við upphleðslu",
+        "timedOut": "Upphleðslan rann út á tíma",
         "dropToUpload": "Slepptu skrá til að hlaða upp"
     },
     "admin": {

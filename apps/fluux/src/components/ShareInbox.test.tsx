@@ -7,7 +7,7 @@ import { sharedPhoto } from '@/utils/nativePhoto'
 import { ShareInbox } from './ShareInbox'
 import type { ShareInbox as InboxAPI } from '@/utils/shareInbox'
 
-const mocks = vi.hoisted(() => ({ send: vi.fn(), upload: vi.fn(), toChat: vi.fn(), toRoom: vi.fn(), account: 'me@example.com', rosterLoaded: true, encryption: { kind: 'disabled' } as Record<string, unknown> }))
+const mocks = vi.hoisted(() => ({ send: vi.fn(), upload: vi.fn(), cancelUpload: vi.fn(), toChat: vi.fn(), toRoom: vi.fn(), account: 'me@example.com', rosterLoaded: true, encryption: { kind: 'disabled' } as Record<string, unknown> }))
 vi.mock('@fluux/sdk', () => ({
   getStorageScopeJid: () => mocks.account,
   useConnectionStatus: () => ({ jid: mocks.account, isConnected: true }),
@@ -19,7 +19,7 @@ let rooms = new Map()
 const contacts = new Map([['friend@example.com', { name: 'Friend Name' }]])
 vi.mock('@fluux/sdk/react', () => ({ useRoomStore: (select: (s: unknown) => unknown) => select({ rooms }), useRosterStore: (select: (s: unknown) => unknown) => select({ contacts, accountJid: mocks.account, isLoaded: mocks.rosterLoaded }) }))
 vi.mock('@/platform/ios/shareSuggestions', () => ({ donateIOSConversation: vi.fn() }))
-vi.mock('@/hooks/useFileUpload', () => ({ useFileUpload: () => ({ isSupported: true, uploadFile: mocks.upload }) }))
+vi.mock('@/hooks/useFileUpload', () => ({ useFileUpload: () => ({ isSupported: true, uploadFile: mocks.upload, cancelUpload: mocks.cancelUpload }) }))
 vi.mock('@/hooks/useNavigateToTarget', () => ({ useNavigateToTarget: () => ({ navigateToConversation: mocks.toChat, navigateToRoom: mocks.toRoom }) }))
 vi.mock('@/hooks/useConversationEncryptionState', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useConversationEncryptionState')>()),
@@ -28,8 +28,9 @@ vi.mock('@/hooks/useConversationEncryptionState', async (importOriginal) => ({
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('./ModalShell', () => ({ ModalShell: ({ children, onClose }: { children: ReactNode; onClose: () => void }) => <div role="dialog"><button type="button" onClick={onClose}>Close</button>{children}</div> }))
 vi.mock('./ContactSelector', () => ({ ContactSelector: ({ onPick }: { onPick: (jid: string) => void }) => <button type="button" onClick={() => onPick('friend@example.com')}>Friend</button> }))
-vi.mock('./MessageComposer', () => ({ MessageComposer: ({ value, onSend, disabled, sendDisabled, pendingAttachment }: { value: string; onSend: (text: string) => void; disabled: boolean; sendDisabled: boolean; pendingAttachment: { file: File; photo?: { status: string } } | null }) => <>
+vi.mock('./MessageComposer', () => ({ MessageComposer: ({ value, onSend, disabled, sendDisabled, pendingAttachment, uploadState }: { uploadState: { cancel: () => void }; value: string; onSend: (text: string) => void; disabled: boolean; sendDisabled: boolean; pendingAttachment: { file: File; photo?: { status: string } } | null }) => <>
   <button type="button" disabled={disabled || sendDisabled} onClick={() => void onSend(value)}>Send {value}</button>
+  <button type="button" onClick={uploadState.cancel}>Cancel upload</button>
   {pendingAttachment?.photo && <p>{pendingAttachment.photo.status} {pendingAttachment.file.name} {pendingAttachment.file.size}</p>}
 </> }))
 vi.mock('@/utils/nativePhoto', () => ({ sharedPhoto: vi.fn() }))
@@ -49,6 +50,27 @@ beforeEach(() => {
   rooms = new Map()
 })
 describe('imported shares', () => {
+  // Intent: cancelling a shared file's upload sends nothing, keeps the import and shows no error.
+  it('keeps the import without an error after Cancel upload', async () => {
+    let finish: (attachment: null) => void
+    mocks.upload.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    mocks.cancelUpload.mockImplementation(() => finish(null))
+    const api = inbox()
+    vi.mocked(api.file).mockResolvedValue(new File(['x'], 'test.pdf'))
+    render(<ShareInbox api={api} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Friend' }))
+    const send = await screen.findByRole('button', { name: 'Send https://fluux.io' })
+    await waitFor(() => expect(send).toBeEnabled())
+    fireEvent.click(send)
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalled())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel upload' }))
+
+    await waitFor(() => expect(send).toBeEnabled())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(mocks.send).not.toHaveBeenCalled()
+    expect(api.remove).not.toHaveBeenCalled()
+  })
   // Issue #1452: a contact whose keys all wait for a decision would otherwise receive the file unencrypted.
   it('offers no Send to a contact whose keys all wait for a decision, so nothing is uploaded', async () => {
     mocks.encryption = { kind: 'unsupported', needsDecision: true }

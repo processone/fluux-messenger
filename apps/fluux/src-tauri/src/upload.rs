@@ -17,7 +17,8 @@
 //! - `x-extra-headers`: JSON object of extra PUT headers from the slot
 //!
 //! Progress is emitted as `fluux://upload-progress` events (`{id, sent,
-//! total}`), at most once per integer percent. Encryption matches
+//! total}`), at most once per integer percent. `cancel_upload` stops an upload
+//! by its `x-upload-id`. Encryption matches
 //! `MediaEncryption.encryptFile` on the web path: fresh 32-byte key +
 //! 12-byte IV per call, 128-bit auth tag appended to the ciphertext.
 
@@ -27,14 +28,39 @@ use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
 use serde::Serialize;
-use std::io::Read;
+use std::collections::HashMap;
+use std::future::Future;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tauri::http::HeaderMap;
 use tauri::ipc::InvokeBody;
 use tauri::Emitter;
+use tokio::sync::{watch, Notify};
 
 const PROGRESS_EVENT: &str = "fluux://upload-progress";
-const UPLOAD_TIMEOUT_SECS: u64 = 600;
+/// How long an upload may move no bytes and get no reply before it fails. There
+/// is no limit on the whole transfer, so a large file on a slow link finishes.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+const CHUNK_BYTES: usize = 64 * 1024;
+/// Matched by `tauriUpload.ts`, which shows a translated message for it.
+const TIMED_OUT: &str = "Upload timed out";
+const CANCELLED: &str = "Upload cancelled";
+
+static CANCEL_SIGNALS: LazyLock<Mutex<HashMap<String, Arc<Notify>>>> =
+    LazyLock::new(Mutex::default);
+
+fn cancel_signals() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Notify>>> {
+    CANCEL_SIGNALS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+fn cancel_signal(upload_id: &str) -> Arc<Notify> {
+    cancel_signals()
+        .entry(upload_id.to_string())
+        .or_default()
+        .clone()
+}
 
 /// Parsed invoke-header metadata for one upload.
 #[derive(Debug, PartialEq)]
@@ -114,70 +140,92 @@ pub fn encrypt_for_upload(plaintext: &[u8]) -> Result<EncryptedUpload, String> {
     })
 }
 
-/// `Read` adapter that counts bytes handed to reqwest and emits one progress
-/// event per integer-percent step (plus a final 100%).
-struct ProgressReader<R: Read> {
-    inner: R,
-    sent: u64,
-    total: u64,
-    last_percent: u64,
-    app: tauri::AppHandle,
-    upload_id: String,
-}
-
-impl<R: Read> Read for ProgressReader<R> {
-    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        self.sent += n as u64;
-        let percent = (self.sent * 100).checked_div(self.total).unwrap_or(100);
-        if percent > self.last_percent {
-            self.last_percent = percent;
-            let _ = self.app.emit(
-                PROGRESS_EVENT,
-                ProgressPayload {
-                    id: self.upload_id.clone(),
-                    sent: self.sent,
-                    total: self.total,
-                },
-            );
+/// Resolves once `idle` passes without `activity`. The sender lives in the
+/// request body, so once it is gone only the reply is left to wait for.
+async fn stalled(mut activity: watch::Receiver<()>, idle: Duration) {
+    loop {
+        match tokio::time::timeout(idle, activity.changed()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) => return tokio::time::sleep(idle).await,
+            Err(_) => return,
         }
-        Ok(n)
     }
 }
 
-/// Blocking PUT of `bytes` to the slot URL. Runs inside `spawn_blocking` —
-/// never on the main thread (see project rule on sync Tauri commands).
-fn put_blocking(app: tauri::AppHandle, args: &UploadArgs, bytes: Vec<u8>) -> Result<(), String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(UPLOAD_TIMEOUT_SECS))
+/// PUT `bytes` to the slot URL, calling `on_progress(sent, total)` once per
+/// integer-percent step. Dropping the future closes the connection.
+async fn put(
+    args: &UploadArgs,
+    bytes: Vec<u8>,
+    idle: Duration,
+    mut on_progress: impl FnMut(u64, u64) + Send + 'static,
+) -> Result<(), String> {
+    let client = reqwest::Client::builder()
         .build()
         .map_err(|e| format!("upload_file: failed to build HTTP client: {e}"))?;
 
     let total = bytes.len() as u64;
-    let reader = ProgressReader {
-        inner: std::io::Cursor::new(bytes),
-        sent: 0,
-        total,
-        last_percent: 0,
-        app,
-        upload_id: args.upload_id.clone(),
-    };
+    let (activity, watched) = watch::channel(());
+    let mut last_percent = 0;
+    let chunks = futures_util::stream::unfold(0, move |sent: usize| {
+        let chunk = bytes
+            .get(sent..)
+            .filter(|rest| !rest.is_empty())
+            .map(|rest| rest[..rest.len().min(CHUNK_BYTES)].to_vec());
+        let next = chunk.map(|chunk| {
+            let sent = sent + chunk.len();
+            let _ = activity.send(());
+            let percent = (sent as u64 * 100).checked_div(total).unwrap_or(100);
+            if percent > last_percent {
+                last_percent = percent;
+                on_progress(sent as u64, total);
+            }
+            (Ok::<_, std::io::Error>(chunk), sent)
+        });
+        std::future::ready(next)
+    });
 
     let mut request = client
         .put(&args.put_url)
         .header("Content-Type", &args.content_type)
-        .body(reqwest::blocking::Body::sized(reader, total));
+        // A streamed body has no length of its own, and upload services require one.
+        .header("Content-Length", total)
+        .body(reqwest::Body::wrap_stream(chunks));
     for (name, value) in &args.extra_headers {
         request = request.header(name, value);
     }
 
-    let response = request
-        .send()
-        .map_err(|e| format!("upload_file: PUT request failed: {e}"))?;
+    let response = tokio::select! {
+        response = request.send() => response.map_err(|e| format!("upload_file: PUT request failed: {e}"))?,
+        () = stalled(watched, idle) => return Err(TIMED_OUT.to_string()),
+    };
     if !response.status().is_success() {
         return Err(format!("Upload failed: {}", response.status().as_u16()));
     }
     Ok(())
+}
+
+/// Run `work` unless `cancel_upload(upload_id)` is called first, which drops it.
+async fn cancellable<T>(
+    upload_id: &str,
+    work: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let cancel = cancel_signal(upload_id);
+    let result = tokio::select! {
+        // A cancel that arrived first leaves a stored permit; it wins.
+        biased;
+        () = cancel.notified() => Err(CANCELLED.to_string()),
+        result = work => result,
+    };
+    cancel_signals().remove(upload_id);
+    result
+}
+
+/// Stop the upload with this id. The cancel may be handled before its
+/// `upload_file` call starts, so it is kept until that call picks it up.
+#[tauri::command]
+pub async fn cancel_upload(upload_id: String) {
+    cancel_signal(&upload_id).notify_one();
 }
 
 /// Upload a file to an XEP-0363 slot, optionally AES-256-GCM-encrypting it
@@ -197,24 +245,46 @@ pub async fn upload_file(
         }
     };
 
-    tauri::async_runtime::spawn_blocking(move || {
-        let (payload, response) = if args.encrypt {
+    cancellable(&args.upload_id, async {
+        let encrypt = args.encrypt;
+        // Encryption is CPU work, kept off the async workers.
+        let (payload, response) = tauri::async_runtime::spawn_blocking(move || {
+            if !encrypt {
+                return Ok((
+                    bytes,
+                    UploadResponse {
+                        key: None,
+                        iv: None,
+                    },
+                ));
+            }
             let encrypted = encrypt_for_upload(&bytes)?;
-            (
+            Ok::<_, String>((
                 encrypted.ciphertext,
                 UploadResponse {
                     key: Some(BASE64.encode(encrypted.key)),
                     iv: Some(BASE64.encode(encrypted.iv)),
                 },
-            )
-        } else {
-            (bytes, UploadResponse { key: None, iv: None })
-        };
-        put_blocking(app, &args, payload)?;
+            ))
+        })
+        .await
+        .map_err(|e| format!("upload_file: task join error: {e}"))??;
+
+        let id = args.upload_id.clone();
+        put(&args, payload, IDLE_TIMEOUT, move |sent, total| {
+            let _ = app.emit(
+                PROGRESS_EVENT,
+                ProgressPayload {
+                    id: id.clone(),
+                    sent,
+                    total,
+                },
+            );
+        })
+        .await?;
         Ok(response)
     })
     .await
-    .map_err(|e| format!("upload_file: task join error: {e}"))?
 }
 
 #[cfg(test)]
@@ -304,5 +374,131 @@ mod tests {
         let b = encrypt_for_upload(b"x").unwrap();
         assert_ne!(a.key, b.key);
         assert_ne!(a.iv, b.iv);
+    }
+
+    /// A loopback upload service: reports the request it received, never
+    /// replies unless `reply` is set, and reports when the client hangs up.
+    async fn upload_service(
+        reply: Option<&'static str>,
+        expected_body: &'static [u8],
+    ) -> (UploadArgs, tokio::sync::mpsc::UnboundedReceiver<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        crate::tls::init_crypto_provider();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/slot/photo.jpg", listener.local_addr().unwrap());
+        let (events, received) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buffer = [0u8; 4096];
+            while !request.ends_with(expected_body) {
+                let n = socket.read(&mut buffer).await.unwrap();
+                assert!(n > 0, "client hung up before sending the body");
+                request.extend_from_slice(&buffer[..n]);
+            }
+            events
+                .send(String::from_utf8_lossy(&request).to_lowercase())
+                .unwrap();
+            if let Some(reply) = reply {
+                socket.write_all(reply.as_bytes()).await.unwrap();
+            }
+            while !matches!(socket.read(&mut buffer).await, Ok(0) | Err(_)) {}
+            let _ = events.send("closed".to_string());
+        });
+        let args = UploadArgs {
+            put_url: url,
+            content_type: "image/jpeg".into(),
+            encrypt: false,
+            upload_id: uuid::Uuid::new_v4().to_string(),
+            extra_headers: vec![],
+        };
+        (args, received)
+    }
+
+    // Intent: upload services require the slot's declared size on the PUT.
+    #[tokio::test]
+    async fn put_declares_its_length_and_succeeds_on_a_reply() {
+        let (args, mut received) = upload_service(
+            Some("HTTP/1.1 201 Created\r\ncontent-length: 0\r\n\r\n"),
+            b"photo bytes",
+        )
+        .await;
+
+        let upload = put(&args, b"photo bytes".to_vec(), Duration::from_secs(5), |_, _| {});
+        tokio::time::timeout(Duration::from_secs(5), upload).await.unwrap().unwrap();
+
+        let request = received.recv().await.unwrap();
+        assert!(request.contains("content-length: 11\r\n"), "{request}");
+        assert!(!request.contains("transfer-encoding"), "{request}");
+    }
+
+    // Intent: a held upload ends on its own instead of waiting ten minutes.
+    #[tokio::test]
+    async fn put_gives_up_on_a_held_reply_and_closes_the_connection() {
+        let (args, mut received) = upload_service(None, b"photo bytes").await;
+
+        let upload = put(&args, b"photo bytes".to_vec(), Duration::from_millis(200), |_, _| {});
+        // Bounded so that a lost timeout fails the test instead of hanging it.
+        let result = tokio::time::timeout(Duration::from_secs(5), upload).await.unwrap();
+
+        assert_eq!(result.unwrap_err(), "Upload timed out");
+        received.recv().await.unwrap();
+        assert_eq!(received.recv().await.unwrap(), "closed");
+    }
+
+    // Intent: Cancel stops the transfer itself, not only the spinner.
+    #[tokio::test]
+    async fn cancel_upload_closes_a_held_connection() {
+        let (args, mut received) = upload_service(None, b"photo bytes").await;
+        let id = args.upload_id.clone();
+        let upload = tokio::spawn(async move {
+            cancellable(
+                &args.upload_id,
+                put(
+                    &args,
+                    b"photo bytes".to_vec(),
+                    Duration::from_secs(30),
+                    |_, _| {},
+                ),
+            )
+            .await
+        });
+        received.recv().await.unwrap();
+
+        cancel_upload(id).await;
+
+        let result = tokio::time::timeout(Duration::from_secs(5), upload).await.unwrap();
+        assert_eq!(result.unwrap().unwrap_err(), "Upload cancelled");
+        assert_eq!(received.recv().await.unwrap(), "closed");
+    }
+
+    // Intent: Cancel pressed before the native upload has started still holds.
+    #[tokio::test]
+    async fn a_cancel_that_arrives_first_stops_the_upload() {
+        let id = uuid::Uuid::new_v4().to_string();
+        cancel_upload(id.clone()).await;
+
+        let result = cancellable(&id, async { Ok::<_, String>("sent") }).await;
+
+        assert_eq!(result.unwrap_err(), "Upload cancelled");
+    }
+
+    // Intent: the limit is on a stall, so a slow upload that keeps moving is not cut.
+    #[tokio::test(start_paused = true)]
+    async fn an_upload_that_keeps_moving_is_not_stalled() {
+        let (activity, watched) = watch::channel(());
+        let started = tokio::time::Instant::now();
+        let body = tokio::spawn(async move {
+            for _ in 0..20 {
+                tokio::time::sleep(Duration::from_secs(50)).await;
+                activity.send(()).unwrap();
+            }
+        });
+
+        stalled(watched, IDLE_TIMEOUT).await;
+
+        // 20 steps of 50 s, then 60 s waiting for the reply.
+        assert_eq!(started.elapsed().as_secs(), 1060);
+        body.await.unwrap();
     }
 }

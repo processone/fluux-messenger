@@ -1617,6 +1617,9 @@
         "notSupported": "O envio de ficheiros não é suportado por este servidor",
         "fileTooLarge": "O ficheiro é demasiado grande (máx. {{max}}MB)",
         "failed": "Falha no envio",
+        "uploadingFile": "A carregar {{name}}",
+        "cancelUpload": "Cancelar carregamento",
+        "timedOut": "O carregamento excedeu o tempo limite",
         "dropToUpload": "Largue o ficheiro para enviar"
     },
     "admin": {

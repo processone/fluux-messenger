@@ -144,6 +144,9 @@ interface UploadState {
   progress: number
   error: string | null
   clearError: () => void
+  /** The file being uploaded. */
+  file?: File
+  cancel?: () => void
 }
 
 export type { ComposerAutocompleteAriaProps }
@@ -351,6 +354,18 @@ export function MessageComposer({
   const submitting = useRef(false)
   // A large photo still being prepared, failed, or too large for the server cannot be sent yet.
   const photoBlocked = !editingMessage && photoBlocksSend(pendingAttachment, encryptionState?.kind === 'encrypted')
+  // The staged file can differ from the uploading one: switching conversation drops
+  // the preview while the upload runs on, and another file can be staged after it.
+  const uploadingPreview = !!uploadState?.isUploading && !editingMessage && !!pendingAttachment && pendingAttachment.file === uploadState.file
+  const cancelUploadButton = uploadState?.isUploading && uploadState.cancel ? (
+    <button
+      type="button"
+      onClick={uploadState.cancel}
+      className="px-2 py-1 rounded text-xs font-medium text-fluux-muted hover:text-fluux-error hover:bg-fluux-hover transition-colors flex-shrink-0"
+    >
+      {t('upload.cancelUpload')}
+    </button>
+  ) : null
   const sendDisabled = sendGated || photoBlocked
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   const [editAttachmentRemoved, setEditAttachmentRemoved] = useState(false)
@@ -1156,16 +1171,27 @@ export function MessageComposer({
               </p>
             )}
           </div>
-          <Tooltip content={t('chat.removeAttachment')} position="top">
-            <button
-              type="button"
-              onClick={onRemovePendingAttachment}
-              className="p-1 text-fluux-muted hover:text-fluux-error transition-colors flex-shrink-0"
-              aria-label={t('chat.removeAttachment')}
-            >
-              <X className="size-4" />
-            </button>
-          </Tooltip>
+          {uploadingPreview ? cancelUploadButton : (
+            <Tooltip content={t('chat.removeAttachment')} position="top">
+              <button
+                type="button"
+                onClick={onRemovePendingAttachment}
+                className="p-1 text-fluux-muted hover:text-fluux-error transition-colors flex-shrink-0"
+                aria-label={t('chat.removeAttachment')}
+              >
+                <X className="size-4" />
+              </button>
+            </Tooltip>
+          )}
+        </div>
+      )}
+
+      {!uploadingPreview && cancelUploadButton && (
+        <div className="px-3 py-1 flex items-center gap-2 border-b border-fluux-border">
+          <p className="text-xs text-fluux-muted flex-1 min-w-0 truncate">
+            {t('upload.uploadingFile', { name: uploadState?.file?.name ?? '' })}
+          </p>
+          {cancelUploadButton}
         </div>
       )}
 

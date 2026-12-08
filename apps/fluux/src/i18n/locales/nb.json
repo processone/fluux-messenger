@@ -1613,6 +1613,9 @@
         "notSupported": "Filopplasting støttes ikke av denne serveren",
         "fileTooLarge": "Filen er for stor (maks {{max}}MB)",
         "failed": "Opplasting mislyktes",
+        "uploadingFile": "Laster opp {{name}}",
+        "cancelUpload": "Avbryt opplasting",
+        "timedOut": "Opplastingen ble tidsavbrutt",
         "dropToUpload": "Slipp fil for å laste opp"
     },
     "admin": {

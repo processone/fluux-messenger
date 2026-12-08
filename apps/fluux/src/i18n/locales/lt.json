@@ -1617,6 +1617,9 @@
         "notSupported": "Šis serveris nepalaiko failų įkėlimo",
         "fileTooLarge": "Failas per didelis (maks. {{max}}MB)",
         "failed": "Įkėlimas nepavyko",
+        "uploadingFile": "Įkeliama: {{name}}",
+        "cancelUpload": "Atšaukti įkėlimą",
+        "timedOut": "Baigėsi įkėlimo laikas",
         "dropToUpload": "Įmeskite failą įkelti"
     },
     "admin": {

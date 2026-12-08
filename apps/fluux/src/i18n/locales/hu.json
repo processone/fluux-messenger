@@ -1613,6 +1613,9 @@
         "notSupported": "A fájlfeltöltést nem támogatja ez a szerver",
         "fileTooLarge": "A fájl túl nagy (maximum {{max}} MB)",
         "failed": "A feltöltés sikertelen",
+        "uploadingFile": "{{name}} feltöltése",
+        "cancelUpload": "Feltöltés megszakítása",
+        "timedOut": "A feltöltés időtúllépés miatt leállt",
         "dropToUpload": "Engedje el a fájlt a feltöltéshez"
     },
     "admin": {

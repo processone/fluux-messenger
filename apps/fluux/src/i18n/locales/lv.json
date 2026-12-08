@@ -1616,6 +1616,9 @@
         "notSupported": "Šis serveris neatbalsta failu augšupielādi",
         "fileTooLarge": "Fails ir pārāk liels (maks. {{max}}MB)",
         "failed": "Augšupielāde neizdevās",
+        "uploadingFile": "Augšupielādē: {{name}}",
+        "cancelUpload": "Atcelt augšupielādi",
+        "timedOut": "Augšupielādes laiks beidzies",
         "dropToUpload": "Nometiet failu, lai augšupielādētu"
     },
     "admin": {

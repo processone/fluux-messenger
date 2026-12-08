@@ -1619,6 +1619,9 @@
         "notSupported": "Ní thacaíonn an freastalaí seo le huaslódáil comhad",
         "fileTooLarge": "Tá an comhad rómhór (uasmhéid {{max}}MB)",
         "failed": "Theip ar uaslódáil",
+        "uploadingFile": "Á uaslódáil: {{name}}",
+        "cancelUpload": "Cealaigh an uaslódáil",
+        "timedOut": "Chuaigh an uaslódáil thar am",
         "dropToUpload": "Scaoil comhad le huaslódáil"
     },
     "admin": {

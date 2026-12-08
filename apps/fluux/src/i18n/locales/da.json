@@ -1613,6 +1613,9 @@
         "notSupported": "Filupload understøttes ikke af denne server",
         "fileTooLarge": "Filen er for stor (maks {{max}}MB)",
         "failed": "Upload mislykkedes",
+        "uploadingFile": "Uploader {{name}}",
+        "cancelUpload": "Annuller upload",
+        "timedOut": "Upload fik timeout",
         "dropToUpload": "Slip fil for at uploade"
     },
     "admin": {

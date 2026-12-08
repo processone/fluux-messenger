@@ -1615,6 +1615,9 @@
         "notSupported": "העלאת קבצים אינה נתמכת בשרת זה",
         "fileTooLarge": "הקובץ גדול מדי (מקסימום {{max}}MB)",
         "failed": "ההעלאה נכשלה",
+        "uploadingFile": "מעלה את {{name}}",
+        "cancelUpload": "ביטול ההעלאה",
+        "timedOut": "פג הזמן להעלאה",
         "dropToUpload": "שחרר קובץ להעלאה"
     },
     "admin": {

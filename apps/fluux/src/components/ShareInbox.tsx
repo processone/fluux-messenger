@@ -77,6 +77,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
   }
   const { sendMessage } = useChatActions()
   const upload = useFileUpload()
+  const uploadCancelled = useRef(false)
   // A large photo is prepared from the import in place; only the representation chosen is loaded.
   const { pendingAttachment, stageShared, choosePhoto, clear } = usePendingAttachment(upload.maxFileSize)
   const file = pendingAttachment?.file
@@ -99,12 +100,17 @@ function SharedItemDialog({ item, api, onRemoved }: {
     setBusy(true)
     void remove().catch(() => setError(true)).finally(() => { busyRef.current = false; setBusy(false) })
   }
+  const cancelUpload = () => {
+    uploadCancelled.current = true
+    upload.cancelUpload()
+  }
   const send = async (body: string) => {
     if (!target || busyRef.current || sent) return false
     if (encryption.kind === 'keyLocked') { unlock(); return false }
     busyRef.current = true
     setBusy(true)
     setError(false)
+    uploadCancelled.current = false
     const snapshot = current.current
     try {
       await trackSend(deliverShare(body, file, {
@@ -132,7 +138,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
         remove,
       }))
       return true
-    } catch { setError(true); return false }
+    } catch { setError(!uploadCancelled.current); return false }
     finally { busyRef.current = false; setBusy(false) }
   }
   return <ModalShell align="top" dialogLabel={t('sharing.title')} title={t('sharing.title')} onClose={cancel} width="max-w-md" panelClassName="max-h-[80dvh] flex flex-col">
@@ -159,7 +165,7 @@ function SharedItemDialog({ item, api, onRemoved }: {
         onChoosePhoto={mode => { choosePhoto(mode).catch(() => setError(true)) }}
         pendingAttachment={pendingAttachment}
         isUploadSupported={upload.isSupported}
-        uploadState={{ isUploading: upload.isUploading, progress: upload.progress, error: upload.error, clearError: upload.clearError }}
+        uploadState={{ isUploading: upload.isUploading, progress: upload.progress, file: upload.file, error: upload.error, clearError: upload.clearError, cancel: cancelUpload }}
         encryptionState={encryption} onEncryptionClick={encryption.kind === 'keyLocked' ? unlock : undefined}
         disabled={(!loaded && !pendingAttachment?.photo) || busy || !isConnected || sent}
         sendDisabled={blocked || (!!file && !upload.isSupported)}

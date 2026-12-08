@@ -1613,6 +1613,9 @@
         "notSupported": "此服务器不支持文件上传",
         "fileTooLarge": "文件太大（最大 {{max}} MB）",
         "failed": "上传失败",
+        "uploadingFile": "正在上传 {{name}}",
+        "cancelUpload": "取消上传",
+        "timedOut": "上传超时",
         "dropToUpload": "将文件拖放到此处上传"
     },
     "admin": {

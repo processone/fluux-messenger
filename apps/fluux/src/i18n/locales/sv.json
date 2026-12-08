@@ -1613,6 +1613,9 @@
         "notSupported": "Filuppladdning stöds inte av denna server",
         "fileTooLarge": "Filen är för stor (max {{max}}MB)",
         "failed": "Uppladdning misslyckades",
+        "uploadingFile": "Laddar upp {{name}}",
+        "cancelUpload": "Avbryt uppladdning",
+        "timedOut": "Uppladdningen tog för lång tid",
         "dropToUpload": "Släpp fil för att ladda upp"
     },
     "admin": {

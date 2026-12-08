@@ -7,6 +7,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: listenMock }))
 
 import { uploadFileTauri } from './tauriUpload'
+import { UploadCancelledError, UploadTimeoutError } from './uploadAbort'
 
 function bytesOf(...values: number[]): ArrayBuffer {
   return new Uint8Array(values).buffer
@@ -153,5 +154,33 @@ describe('uploadFileTauri', () => {
       encrypt: false,
     })
     expect(listenMock).not.toHaveBeenCalled()
+  })
+
+  // Intent: Cancel stops the native transfer and releases the caller at once.
+  it('asks the native side to cancel this upload id and rejects without waiting for it', async () => {
+    invokeMock.mockImplementation((command: string) => command === 'upload_file' ? new Promise(() => {}) : Promise.resolve())
+    const controller = new AbortController()
+    const upload = uploadFileTauri({
+      bytes: bytesOf(1),
+      putUrl: 'https://up.example.com/slot/5',
+      contentType: 'image/jpeg',
+      encrypt: false,
+      signal: controller.signal,
+    })
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalled())
+
+    controller.abort()
+
+    await expect(upload).rejects.toBeInstanceOf(UploadCancelledError)
+    const uploadId = decodeHeaderValue(invokeMock.mock.calls[0][2].headers['x-upload-id'])
+    expect(invokeMock).toHaveBeenLastCalledWith('cancel_upload', { uploadId })
+  })
+
+  // Intent: a native timeout reaches the person as a timeout, not a generic failure.
+  it('turns the native timeout text into an UploadTimeoutError', async () => {
+    invokeMock.mockRejectedValue('Upload timed out')
+    await expect(
+      uploadFileTauri({ bytes: bytesOf(1), putUrl: 'https://up.example.com/slot/6', contentType: 'image/jpeg', encrypt: false }),
+    ).rejects.toBeInstanceOf(UploadTimeoutError)
   })
 })

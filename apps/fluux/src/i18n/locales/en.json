@@ -1613,6 +1613,9 @@
         "notSupported": "File upload is not supported by this server",
         "fileTooLarge": "File is too large (max {{max}}MB)",
         "failed": "Upload failed",
+        "uploadingFile": "Uploading {{name}}",
+        "cancelUpload": "Cancel upload",
+        "timedOut": "Upload timed out",
         "dropToUpload": "Drop file to upload"
     },
     "admin": {
