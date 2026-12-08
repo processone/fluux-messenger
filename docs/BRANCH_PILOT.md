@@ -118,7 +118,9 @@ incomplete coverage, not an empty passing selection.
 - Invariant configuration changes compare old and new registration lists at the
   exact comparison base. Project additions or edits select their current owners;
   shared defaults, engine mapping or unrecognized configuration shapes select all
-  invariant projects. The record retains that distinction and changed old/new
+  invariant projects. A `.filter(...)` around the project list keeps its
+  registrations comparable one by one; its condition is shared configuration, so
+  changing it selects all invariant projects. The record retains that distinction and changed old/new
   suite and project names. Pilot infrastructure
   changes select OMEMO and the small room-navigation projects to exercise both
   engines. Ordinary unrelated changes select neither family.

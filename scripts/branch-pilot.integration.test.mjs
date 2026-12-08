@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { execFileSync } from 'node:child_process'
 import { readFileSync, copyFileSync, rmSync, constants } from 'node:fs'
 import path from 'node:path'
 import { readDiscovery, discoverProjects, selectProjects, executionPlan } from './branch-pilot.mjs'
+import { configurationImpact } from './branch-pilot-config.mjs'
 
 const inventory = JSON.parse(readFileSync(new URL('./fixtures/branch-pilot-projects.json', import.meta.url), 'utf8'))
 const projects = discoverProjects(inventory)
+const readConfig = ref => execFileSync('git', ['show', `${ref}:e2e/playwright.e2e.config.ts`], { encoding: 'utf8' })
 
 // A captured real inventory keeps policy exclusions strict without rejecting future valid owners.
 test('changed invariant files select exactly their configured engines', async () => {
@@ -61,18 +64,39 @@ test('runtime media fixtures and shared install configuration select their owner
 })
 
 test('a real project registration change selects its owners instead of shared defaults', async () => {
-  const { execFileSync } = await import('node:child_process')
-  const { configurationImpact } = await import('./branch-pilot-config.mjs')
-  const read = ref => execFileSync('git', ['show', `${ref}:e2e/playwright.e2e.config.ts`], { encoding: 'utf8' })
-  const impact = configurationImpact(read('80a2b940^'), read('80a2b940'))
+  const impact = configurationImpact(readConfig('80a2b940^'), readConfig('80a2b940'))
   assert.deepEqual(impact, { allBrowsers: false, suites: ['search-filters'], projects: [] })
   assert.deepEqual(await selectProjects(['e2e/playwright.e2e.config.ts', 'e2e/search-filters.ts'], projects, impact), ['search-filters-chromium', 'search-filters-webkit'])
-  const shared = configurationImpact(read('254ec7b6^'), read('254ec7b6'))
+  const shared = configurationImpact(readConfig('254ec7b6^'), readConfig('254ec7b6'))
   assert.equal(shared.allBrowsers, true)
   const selected = await selectProjects(['e2e/playwright.e2e.config.ts'], projects, shared)
   assert.ok(selected.includes('archiving-chromium'))
   assert.ok(selected.includes('focus-ring-webkit'))
   assert.ok(!selected.includes('modal-keyboard-chromium'))
+})
+
+// The project list sits inside .filter(); a suite added to SUITES must still compare as that suite alone.
+test('a suite added to the filtered project list compares as that suite alone', () => {
+  assert.deepEqual(configurationImpact(readConfig('c96b6212b^'), readConfig('c96b6212b')),
+    { allBrowsers: false, suites: ['scroll-slow-moments'], projects: [] })
+})
+
+// Every real registration edit predates the filter, so this replays one of them
+// (scroll-native-pan-chromium gaining its estimates file) on the filtered list.
+test('a project edited inside the filtered project list compares as that project alone', () => {
+  const current = readConfig('c96b6212b')
+  const earlier = current.replace("testMatch: ['scroll-native-pan.ts', 'scroll-native-pan-estimates.ts'],", "testMatch: 'scroll-native-pan.ts',")
+  assert.notEqual(earlier, current)
+  assert.deepEqual(configurationImpact(earlier, current), { allBrowsers: false, suites: [], projects: ['scroll-native-pan-chromium'] })
+})
+
+// docs/BRANCH_PILOT.md: shared configuration selects all invariant projects, and the
+// filter condition decides which registrations run.
+test('a changed project filter condition selects all invariant projects', () => {
+  const current = readConfig('c96b6212b')
+  const edited = current.replace("    (!excludeChromiumScrollReading || project.name !== 'scroll-reading-chromium') &&\n", '')
+  assert.notEqual(edited, current)
+  assert.deepEqual(configurationImpact(current, edited), { allBrowsers: true, suites: [], projects: [] })
 })
 
 test('standalone keyboard inputs select their actual configured engines', async () => {
