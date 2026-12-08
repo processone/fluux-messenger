@@ -1215,7 +1215,6 @@ export function MessageComposer({
         {/* Attach menu — combines attachment + poll into a single "+" button */}
         <div className="relative [grid-area:add] composer-drawer-item" ref={attachMenuRef} onMouseDown={keepDrawerOpenOnPress}>
           {uploadState?.isUploading ? (
-            /* During upload, show its progress instead of the menu toggle */
             <button type="button" disabled className="p-3 text-fluux-brand">
               <div className="relative size-5 flex items-center justify-center">
                 <Loader2 className="size-5" />

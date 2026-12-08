@@ -351,6 +351,8 @@ for (const action of ['correction', 'retraction'] as const) {
 
 // Intent: issue #2195 — the upload indicator stays still; a spinning one costs CPU for the whole upload.
 test('the upload indicator stays still while an attachment uploads', async ({ page }) => {
+  // Reduced motion collapses animations, which would hide a returning spin.
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const field = await openChat(page)
   await page.evaluate(() => {
     const w = window as any
@@ -363,7 +365,7 @@ test('the upload indicator stays still while an attachment uploads', async ({ pa
   })
   await field.press('Enter')
 
-  const indicator = page.locator('.composer-actions button:disabled', { hasText: '0' })
-  await expect(indicator.locator('svg')).toBeVisible()
-  expect(await indicator.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
+  const icon = page.locator('.composer-actions button:disabled svg.lucide-loader-circle')
+  await expect(icon).toBeVisible()
+  expect(await icon.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
 })
