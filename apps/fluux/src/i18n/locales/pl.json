@@ -1619,6 +1619,9 @@
         "notSupported": "Przesyłanie plików nie jest obsługiwane przez ten serwer",
         "fileTooLarge": "Plik jest za duży (maks. {{max}}MB)",
         "failed": "Przesyłanie nie powiodło się",
+        "uploadingFile": "Przesyłanie pliku {{name}}",
+        "cancelUpload": "Anuluj przesyłanie",
+        "timedOut": "Przekroczono limit czasu przesyłania",
         "dropToUpload": "Upuść plik, aby przesłać"
     },
     "admin": {

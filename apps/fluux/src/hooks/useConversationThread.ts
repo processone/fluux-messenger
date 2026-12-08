@@ -66,7 +66,7 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   } = source
 
   const isConnected = useConnectionStore((s) => s.status) === 'online'
-  const { uploadFile, isUploading, progress, isSupported, error: uploadError, clearError: clearUploadError, maxFileSize } = useFileUpload()
+  const { uploadFile, cancelUpload, isUploading, progress, file: uploadingFile, isSupported, error: uploadError, clearError: clearUploadError, maxFileSize } = useFileUpload()
   const { processMessageForLinkPreview } = useLinkPreview()
   const { resolvedMode } = useMode()
 
@@ -116,8 +116,8 @@ export function useConversationThread<M extends ThreadMessage>(source: Conversat
   }, [])
 
   const uploadState = useMemo(
-    () => ({ isUploading, progress, error: uploadError, clearError: clearUploadError }),
-    [isUploading, progress, uploadError, clearUploadError],
+    () => ({ isUploading, progress, file: uploadingFile, error: uploadError, clearError: clearUploadError, cancel: cancelUpload }),
+    [isUploading, progress, uploadingFile, uploadError, clearUploadError, cancelUpload],
   )
 
   // Composer handle, separate from the focus-zone ref

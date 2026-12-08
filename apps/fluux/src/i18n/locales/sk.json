@@ -1618,6 +1618,9 @@
         "notSupported": "Nahrávanie súborov nie je podporované týmto serverom",
         "fileTooLarge": "Súbor je príliš veľký (max {{max}}MB)",
         "failed": "Nahrávanie zlyhalo",
+        "uploadingFile": "Nahráva sa {{name}}",
+        "cancelUpload": "Zrušiť nahrávanie",
+        "timedOut": "Časový limit nahrávania vypršal",
         "dropToUpload": "Pustite súbor pre nahranie"
     },
     "admin": {

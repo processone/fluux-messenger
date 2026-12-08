@@ -1615,6 +1615,9 @@
         "notSupported": "Prijenos datoteka nije podržan od ovog poslužitelja",
         "fileTooLarge": "Datoteka je prevelika (maks. {{max}}MB)",
         "failed": "Prijenos nije uspio",
+        "uploadingFile": "Prijenos datoteke {{name}}",
+        "cancelUpload": "Otkaži prijenos",
+        "timedOut": "Isteklo je vrijeme za prijenos",
         "dropToUpload": "Ispustite datoteku za prijenos"
     },
     "admin": {

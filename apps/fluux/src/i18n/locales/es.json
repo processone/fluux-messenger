@@ -1617,6 +1617,9 @@
         "notSupported": "La subida de archivos no es compatible con este servidor",
         "fileTooLarge": "El archivo es muy grande (máximo {{max}}MB)",
         "failed": "Error en la subida",
+        "uploadingFile": "Subiendo {{name}}",
+        "cancelUpload": "Cancelar subida",
+        "timedOut": "Se agotó el tiempo de la subida",
         "dropToUpload": "Suelta el archivo para subir"
     },
     "admin": {

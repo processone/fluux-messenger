@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   useXMPP,
@@ -24,6 +24,13 @@ import {
 } from '@/utils/thumbnail'
 import { platform } from '@/platform'
 import { uploadFileTauri } from '@/utils/tauriUpload'
+import {
+  throwIfCancelled,
+  untilCancelled,
+  UploadCancelledError,
+  UploadTimeoutError,
+  UPLOAD_IDLE_TIMEOUT_MS,
+} from '@/utils/uploadAbort'
 import { GCM_TAG_BYTES } from '@/utils/photoReduction'
 import { createUploadProgressReporter } from './uploadProgressReporter'
 
@@ -31,6 +38,8 @@ interface UploadState {
   isUploading: boolean
   progress: number  // 0-100
   error: string | null
+  /** The file being uploaded, while `isUploading`. */
+  file?: File
 }
 
 export type { FileAttachment, ThumbnailInfo }
@@ -77,12 +86,15 @@ async function uploadBlobViaSlot(
   encrypt: boolean,
   requestSlot: RequestSlot,
   onProgress: (percent: number) => void,
+  signal: AbortSignal,
 ): Promise<SlotUploadOutcome> {
   const uploadFilename = encrypt ? `${crypto.randomUUID()}.bin` : filename
   const uploadMimeType = encrypt ? 'application/octet-stream' : mimeType
   const uploadSize = encrypt ? blob.size + GCM_TAG_BYTES : blob.size
 
   const slot = await requestSlot(uploadFilename, uploadSize, uploadMimeType)
+  // A slot that arrives after Cancel must not start a transfer.
+  throwIfCancelled(signal)
 
   if (platform().nativeUploads) {
     const encryption = await uploadFileTauri({
@@ -92,6 +104,7 @@ async function uploadBlobViaSlot(
       headers: slot.headers,
       encrypt,
       onProgress,
+      signal,
     })
     return { getUrl: slot.getUrl, encryption, appliedRetentionSeconds: slot.appliedRetentionSeconds }
   }
@@ -111,6 +124,7 @@ async function uploadBlobViaSlot(
     uploadMimeType,
     slot.headers,
     onProgress,
+    signal,
   )
   return { getUrl: slot.getUrl, encryption, appliedRetentionSeconds: slot.appliedRetentionSeconds }
 }
@@ -138,6 +152,13 @@ export function useFileUpload() {
     progress: 0,
     error: null,
   })
+
+  const running = useRef(new Set<AbortController>())
+
+  /** Stop the running upload; its `uploadFile` call resolves null without an error. */
+  const cancelUpload = useCallback(() => {
+    for (const controller of running.current) controller.abort()
+  }, [])
 
   // `setState` from useState is stable, so no deps are needed here.
   const clearError = useCallback(() => {
@@ -176,9 +197,12 @@ export function useFileUpload() {
       return null
     }
 
-    setState({ isUploading: true, progress: 0, error: null })
+    setState({ isUploading: true, progress: 0, error: null, file })
+    const controller = new AbortController()
+    const { signal } = controller
+    running.current.add(controller)
 
-    try {
+    const transfer = async () => {
       // Generate thumbnail for images and videos (non-blocking, can fail silently)
       // Also extract original dimensions for XEP-0446 file metadata
       let thumbnailResult: ThumbnailResult | null = null
@@ -228,7 +252,9 @@ export function useFileUpload() {
       const progressReporter = createUploadProgressReporter(
         file.size,
         thumbnailSize,
-        overall => setState(s => ({ ...s, progress: overall })),
+        overall => {
+          if (!signal.aborted) setState(s => ({ ...s, progress: overall }))
+        },
       )
 
       const effectiveMimeType = getEffectiveMimeType(file)
@@ -239,6 +265,7 @@ export function useFileUpload() {
         shouldEncrypt,
         requestSlot,
         (progress) => progressReporter.setMain(progress),
+        signal,
       )
 
       // Upload thumbnail if generated. Encrypted attachments get an
@@ -255,6 +282,7 @@ export function useFileUpload() {
           shouldEncrypt,
           requestSlot,
           (progress) => progressReporter.setThumbnail(progress),
+          signal,
         )
 
         appliedRetentionSeconds = appliedRetentionSeconds !== undefined && thumb.appliedRetentionSeconds !== undefined
@@ -271,6 +299,13 @@ export function useFileUpload() {
           ...(thumb.encryption && { encryption: thumb.encryption }),
         }
       }
+
+      return { main, thumbnailInfo, appliedRetentionSeconds, effectiveMimeType, width, height, duration }
+    }
+
+    try {
+      const { main, thumbnailInfo, appliedRetentionSeconds, effectiveMimeType, width, height, duration } =
+        await untilCancelled(transfer(), signal)
 
       options?.onRetentionApplied?.(appliedRetentionSeconds)
       setState({ isUploading: false, progress: 100, error: null })
@@ -293,15 +328,20 @@ export function useFileUpload() {
         ...(main.encryption && { encryption: main.encryption }),
       }
     } catch (err) {
-      const message = err instanceof Error ? err.message : t('upload.failed')
+      let message: string | null = err instanceof Error ? err.message : t('upload.failed')
+      if (err instanceof UploadTimeoutError) message = t('upload.timedOut')
+      if (err instanceof UploadCancelledError) message = null
       setState({ isUploading: false, progress: 0, error: message })
       return null
+    } finally {
+      running.current.delete(controller)
     }
   }, [httpUploadService, t, requestUploadSlot, client])
 
   return {
     ...state,
     uploadFile,
+    cancelUpload,
     clearError,
     isSupported: !!httpUploadService,
     maxFileSize: httpUploadService?.maxFileSize,
@@ -316,12 +356,36 @@ async function uploadWithXHR(
   file: File,
   contentType: string,
   headers?: Record<string, string>,
-  onProgress?: (progress: number) => void
+  onProgress?: (progress: number) => void,
+  signal?: AbortSignal
 ): Promise<void> {
+  throwIfCancelled(signal)
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
+    let idle: ReturnType<typeof setTimeout> | undefined
 
+    const settle = (error?: Error) => {
+      clearTimeout(idle)
+      signal?.removeEventListener('abort', cancel)
+      if (error) reject(error)
+      else resolve()
+    }
+    const cancel = () => {
+      settle(new UploadCancelledError())
+      xhr.abort()
+    }
+    const restartIdleTimer = () => {
+      clearTimeout(idle)
+      idle = setTimeout(() => {
+        settle(new UploadTimeoutError())
+        xhr.abort()
+      }, UPLOAD_IDLE_TIMEOUT_MS)
+    }
+
+    // The body is sent: the wait for the reply gets the same allowance.
+    xhr.upload.onload = restartIdleTimer
     xhr.upload.onprogress = (e) => {
+      restartIdleTimer()
       if (e.lengthComputable) {
         onProgress?.(Math.round((e.loaded / e.total) * 100))
       }
@@ -329,18 +393,14 @@ async function uploadWithXHR(
 
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
-        resolve()
+        settle()
       } else {
-        reject(new Error(`Upload failed: ${xhr.status}`))
+        settle(new Error(`Upload failed: ${xhr.status}`))
       }
     }
 
     xhr.onerror = () => {
-      reject(new Error('Network error during upload'))
-    }
-
-    xhr.ontimeout = () => {
-      reject(new Error('Upload timed out'))
+      settle(new Error('Network error during upload'))
     }
 
     xhr.open('PUT', url)
@@ -355,6 +415,8 @@ async function uploadWithXHR(
     // Set content type
     xhr.setRequestHeader('Content-Type', contentType)
 
+    signal?.addEventListener('abort', cancel, { once: true })
+    restartIdleTimer()
     xhr.send(file)
   })
 }

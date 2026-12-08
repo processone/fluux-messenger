@@ -1616,6 +1616,9 @@
         "notSupported": "L'envoi de fichiers n'est pas pris en charge par ce serveur",
         "fileTooLarge": "Le fichier est trop volumineux (max {{max}} Mo)",
         "failed": "Échec de l'envoi",
+        "uploadingFile": "Envoi de {{name}}",
+        "cancelUpload": "Annuler l'envoi",
+        "timedOut": "Le délai d'envoi est dépassé",
         "dropToUpload": "Déposer le fichier pour l'envoyer"
     },
     "admin": {

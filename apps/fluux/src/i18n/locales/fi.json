@@ -1613,6 +1613,9 @@
         "notSupported": "Tämä palvelin ei tue tiedostojen latausta",
         "fileTooLarge": "Tiedosto on liian suuri (enintään {{max}}MB)",
         "failed": "Lataus epäonnistui",
+        "uploadingFile": "Ladataan: {{name}}",
+        "cancelUpload": "Peruuta lataus",
+        "timedOut": "Lataus aikakatkaistiin",
         "dropToUpload": "Pudota tiedosto ladataksesi"
     },
     "admin": {

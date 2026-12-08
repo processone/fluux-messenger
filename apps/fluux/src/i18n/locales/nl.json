@@ -1613,6 +1613,9 @@
         "notSupported": "Bestand uploaden wordt niet ondersteund door deze server",
         "fileTooLarge": "Bestand is te groot (max {{max}}MB)",
         "failed": "Upload mislukt",
+        "uploadingFile": "{{name}} wordt geüpload",
+        "cancelUpload": "Upload annuleren",
+        "timedOut": "Time-out bij uploaden",
         "dropToUpload": "Bestand neerzetten om te uploaden"
     },
     "admin": {

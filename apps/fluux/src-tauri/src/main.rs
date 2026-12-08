@@ -2354,6 +2354,7 @@ fn main() {
             exit_app,
             link_preview::fetch_url_metadata,
             upload::upload_file,
+            upload::cancel_upload,
             download::download_file,
             xmpp_proxy::commands::start_xmpp_proxy,
             xmpp_proxy::commands::get_xmpp_tls_status,

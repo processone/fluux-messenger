@@ -1613,6 +1613,9 @@
         "notSupported": "이 서버에서는 파일 업로드가 지원되지 않습니다",
         "fileTooLarge": "파일이 너무 큽니다 (최대 {{max}}MB)",
         "failed": "업로드 실패",
+        "uploadingFile": "{{name}} 업로드 중",
+        "cancelUpload": "업로드 취소",
+        "timedOut": "업로드 시간이 초과되었습니다",
         "dropToUpload": "업로드할 파일 드롭"
     },
     "admin": {

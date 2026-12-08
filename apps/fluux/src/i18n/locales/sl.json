@@ -1619,6 +1619,9 @@
         "notSupported": "Ta strežnik ne podpira nalaganja datotek",
         "fileTooLarge": "Datoteka je prevelika (največ {{max}}MB)",
         "failed": "Nalaganje ni uspelo",
+        "uploadingFile": "Nalaganje datoteke {{name}}",
+        "cancelUpload": "Prekliči nalaganje",
+        "timedOut": "Čas za nalaganje je potekel",
         "dropToUpload": "Spustite datoteko za nalaganje"
     },
     "admin": {

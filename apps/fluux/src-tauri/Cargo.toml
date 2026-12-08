@@ -85,7 +85,7 @@ base64 = "0.23"
 # WebCrypto AES-256-GCM shape used by the web build (tag appended).
 aes-gcm = "0.11"
 # Preserve reqwest's non-TLS defaults, but use the provider installed at startup.
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "charset", "http2", "system-proxy", "rustls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["blocking", "charset", "http2", "stream", "system-proxy", "rustls-no-provider"] }
 # Open Graph extraction for link previews (link_preview.rs).
 scraper = "0.29"
 
