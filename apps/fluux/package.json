@@ -52,7 +52,7 @@
     "@fluux/sdk": "*",
     "@lexical/history": "^0.54.0",
     "@lexical/plain-text": "^0.54.0",
-    "@tanstack/react-virtual": "3.14.32",
+    "@tanstack/react-virtual": "3.14.28",
     "@tauri-apps/plugin-clipboard-manager": "^2.0.0",
     "@tauri-apps/plugin-dialog": "^2.6.0",
     "@tauri-apps/plugin-fs": "^2.2.0",
@@ -81,7 +81,7 @@
     "zustand": "^5.0.0"
   },
   "devDependencies": {
-    "@babel/core": "^8.0.0",
+    "@babel/core": "^7.29.13",
     "@eslint/js": "^10.0.0",
     "@rolldown/plugin-babel": "^0.3.0",
     "@tailwindcss/container-queries": "^0.1.1",
