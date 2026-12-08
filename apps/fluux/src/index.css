@@ -240,6 +240,8 @@
      adjacent ramp steps, so on dark canvases a shadow alone barely reads: the
      panel also carries a brighter hairline and a top-edge highlight. */
   --fluux-shadow-panel: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 2px 4px rgba(0, 0, 0, 0.32), 0 12px 36px rgba(0, 0, 0, 0.42);
+  --fluux-panel-shadow-image: url('./assets/panel-shadow-dark.svg');
+  --fluux-panel-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   --fluux-panel-border: rgba(255, 255, 255, 0.11);
   /* How far the chrome frame recedes below the theme sidebar tone so the inset
      content panel stands forward. Dark only: in light mode the white panel on
@@ -672,6 +674,8 @@
   --fluux-glass-specular-sheen: linear-gradient(115deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.1) 42%);
   --fluux-shadow-overlay: 0 20px 50px rgba(20, 27, 48, 0.18);
   --fluux-shadow-panel: 0 1px 2px rgba(20, 27, 48, 0.06), 0 6px 22px rgba(20, 27, 48, 0.07);
+  --fluux-panel-shadow-image: url('./assets/panel-shadow-light.svg');
+  --fluux-panel-highlight: none;
   --fluux-panel-border: rgba(0, 0, 0, 0.07);
   --fluux-chrome-shade: 0%;
 
@@ -1065,6 +1069,15 @@ em-emoji-picker {
     border-radius: var(--fluux-radius-l);
     box-shadow: var(--fluux-shadow-panel);
     overflow: hidden;
+  }
+  :root[data-tauri="true"][data-platform="linux"] .content-panel {
+    /* WebKitGTK repaints the large blur during the adjacent search spinner's
+       animation, delaying IndexedDB callbacks. Cache the outer shadow as an
+       image; the 72px gutter contains its blur and the slices keep corners fixed. */
+    border-image: var(--fluux-panel-shadow-image) 144 / 144px / 72px stretch;
+    outline: 1px solid var(--fluux-panel-border);
+    outline-offset: -1px;
+    box-shadow: var(--fluux-panel-highlight);
   }
 }
 
