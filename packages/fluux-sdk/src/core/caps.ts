@@ -5,7 +5,7 @@
  * this client supports (e.g., PEP notifications for avatars).
  */
 
-import { sha1 } from '@noble/hashes/legacy'
+import { sha1 } from '@noble/hashes/legacy.js'
 import {
   NS_CHATSTATES,
   NS_DISCO_INFO,

@@ -1,6 +1,6 @@
-import { sha256 as nobleSha256 } from '@noble/hashes/sha2'
-import { hmac } from '@noble/hashes/hmac'
-import { hkdf as nobleHkdf } from '@noble/hashes/hkdf'
+import { sha256 as nobleSha256 } from '@noble/hashes/sha2.js'
+import { hmac } from '@noble/hashes/hmac.js'
+import { hkdf as nobleHkdf } from '@noble/hashes/hkdf.js'
 
 export function sha256(data: Uint8Array): Uint8Array {
   return nobleSha256(data)
