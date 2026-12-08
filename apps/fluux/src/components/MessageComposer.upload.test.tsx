@@ -1,9 +1,8 @@
-// Intent: requested change, show a ring that fills with the percentage while a file uploads.
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { MessageComposer } from './MessageComposer'
 
-describe('MessageComposer upload ring', () => {
+describe('MessageComposer upload ring (#2195)', () => {
   it('fills with the upload percentage', () => {
     const composer = (progress: number) => (
       <MessageComposer placeholder="Message" onSend={vi.fn()}

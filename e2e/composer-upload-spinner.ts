@@ -11,8 +11,13 @@ test('the upload indicator stays still while an attachment uploads', async ({ pa
     const w = window as any
     w.__demoClient.stopAnimation()
     w.__demoClient.messages.sendChatState = async () => {}
-    // A slot that never arrives keeps the composer uploading.
-    w.__demoClient.server.requestUploadSlot = () => new Promise(() => {})
+    w.__demoClient.server.requestUploadSlot = async () => ({
+      putUrl: 'https://upload.fluux.chat/notes.txt', getUrl: 'https://upload.fluux.chat/notes.txt', headers: {},
+    })
+    // The PUT reports 40 % and never finishes: the fill only exists above 0 %, and must hold while it is read.
+    XMLHttpRequest.prototype.send = function () {
+      this.upload.onprogress?.({ lengthComputable: true, loaded: 40, total: 100 } as ProgressEvent<XMLHttpRequestEventTarget>)
+    }
     w.__connectionStore.getState().setHttpUploadService({ jid: 'upload.fluux.chat', maxFileSize: 10_000_000 })
   })
   await activateChat(page, 'emma@fluux.chat')
@@ -23,5 +28,6 @@ test('the upload indicator stays still while an attachment uploads', async ({ pa
 
   const icon = page.locator('.composer-actions [data-testid="upload-ring"]')
   await expect(icon).toBeVisible()
+  await expect(icon.getByTestId('upload-ring-fill')).toHaveAttribute('stroke-dasharray', '40 100')
   expect(await icon.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
 })

@@ -27,7 +27,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'changed',
       items: [
-        'While a file uploads, the message box shows a ring that fills with the percentage instead of a spinning icon, which uses less processor time',
+        'While a file uploads, the message box shows a ring that fills with the percentage without spinning',
         'The login screen\'s Advanced mode is now an on/off switch on its own row under Remember me, the same switch as in Settings, with the server field opening right after it',
         'A search result preview now holds up to 300 messages, then says the earlier ones are in the conversation and offers Go to message. A message request preview shows the newest 300; accepting the request still moves every message to the chat',
         'The account menu groups What\'s New, keyboard shortcuts (on desktop), Report an issue and About under one Help & info entry, with View profile next to Log out',
