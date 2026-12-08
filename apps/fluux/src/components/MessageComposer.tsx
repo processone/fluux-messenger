@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, useId, Suspense, lazy, type ReactNode, type RefObject, type Ref, useImperativeHandle } from 'react'
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop, notifyUserInput } from '@/utils/renderLoopDetector'
-import { Send, Smile, Paperclip, Reply, X, Pencil, Loader2, Image, FileText, Trash2, BarChart3, Plus, Lock, Shield, ShieldCheck, ShieldAlert, Terminal } from 'lucide-react'
+import { Send, Smile, Paperclip, Reply, X, Pencil, Image, FileText, Trash2, BarChart3, Plus, Lock, Shield, ShieldCheck, ShieldAlert, Terminal } from 'lucide-react'
 import { useClickOutside, useEmojiAutocomplete } from '@/hooks'
 import { useFloatingLayerBounds } from '@/hooks/useFloatingLayerBounds'
 import { EmojiAutocompleteMenu } from './composer/EmojiAutocompleteMenu'
@@ -1217,7 +1217,17 @@ export function MessageComposer({
           {uploadState?.isUploading ? (
             <button type="button" disabled className="p-3 text-fluux-brand">
               <div className="relative size-5 flex items-center justify-center">
-                <Loader2 className="size-5" />
+                {/* No animation: an animated icon costs processor time for the whole upload (#2195). */}
+                <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" data-testid="upload-ring">
+                  <circle cx="12" cy="12" r="10" opacity="0.25" />
+                  {uploadState.progress > 0 && (
+                    <circle
+                      cx="12" cy="12" r="10" pathLength="100" transform="rotate(-90 12 12)" data-testid="upload-ring-fill"
+                      // A 100-long dash leaves a hairline seam at the top, so a full ring is undashed.
+                      strokeDasharray={uploadState.progress < 100 ? `${uploadState.progress} 100` : undefined}
+                    />
+                  )}
+                </svg>
                 <span className="absolute text-[8px] font-bold">
                   {uploadState.progress}
                 </span>

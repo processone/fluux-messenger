@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
 
-// Intent: issue #2195, the upload icon stays still; an animated one costs processor time for the whole upload.
+// Intent: issue #2195, the upload ring is not animated; an animated icon costs processor time for the whole upload.
 test('the upload indicator stays still while an attachment uploads', async ({ page }) => {
   // Reduced motion collapses animations, which would hide a returning spin.
   await page.emulateMedia({ reducedMotion: 'no-preference' })
@@ -21,7 +21,7 @@ test('the upload indicator stays still while an attachment uploads', async ({ pa
   })
   await page.getByPlaceholder('Message Emma Wilson', { exact: true }).press('Enter')
 
-  const icon = page.locator('.composer-actions svg.lucide-loader-circle')
+  const icon = page.locator('.composer-actions [data-testid="upload-ring"]')
   await expect(icon).toBeVisible()
   expect(await icon.evaluate(el => el.getAnimations({ subtree: true }).length)).toBe(0)
 })
