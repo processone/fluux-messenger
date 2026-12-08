@@ -134,9 +134,6 @@ export default {
         },
       },
       animation: {
-        // Stepped because software-rendered WebKitGTK re-ran style, layout and paint for
-        // every frame of this spinner's continuous rotation.
-        'spin-stepped': 'spin 1s steps(8, end) infinite',
         'tooltip-in': 'tooltip-in var(--fluux-duration-fast) var(--fluux-ease-standard)',
         'toast-in': 'toast-in var(--fluux-duration-base) var(--fluux-ease-standard)',
         'sheet-up': 'sheet-up 220ms var(--fluux-ease-emphasized)',
