@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useXMPPContext, flushPersistentStorage } from '@fluux/sdk'
 import { markShuttingDown } from '@/utils/appShutdown'
+import { flushBadgeDiagnostics } from '@/utils/badgeDiagnostics'
 
 /**
  * Set up Tauri app close handlers for graceful XMPP disconnect.
@@ -57,9 +58,12 @@ export function useTauriCloseHandler(): void {
           // after any await can lose up to a window of state. `pagehide` is
           // not reliable inside the webview on window close.
           flushPersistentStorage()
+          flushBadgeDiagnostics()
 
           await disconnectBestEffort()
           await invoke('stop_xmpp_proxy').catch(() => {})
+          // Best effort for diagnostics recorded while disconnecting; the flush above already holds the rest.
+          flushBadgeDiagnostics()
           await invoke('exit_app').catch(() => {})
         })
       } catch {
