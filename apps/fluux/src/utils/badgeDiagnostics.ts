@@ -173,13 +173,14 @@ function cancelWrite(): void {
   clearTimeout(writeTimer)
   writeTimer = undefined
 }
-function writePending(): void {
+/** Saves a pending journal write at once, for exits that may run neither the timer nor pagehide. */
+export function flushBadgeDiagnostics(): void {
   if (writeTimer === undefined) return
   cancelWrite()
   journal?.sweep()
 }
 function writeWhenHidden(): void {
-  if (document.visibilityState === 'hidden') writePending()
+  if (document.visibilityState === 'hidden') flushBadgeDiagnostics()
 }
 /** Start before React renders; no debug switch, server request or account access. */
 export function startBadgeDiagnostics(): () => void {
@@ -190,7 +191,7 @@ function installBadgeDiagnostics(): () => void {
   if (stop) return stop
   // Before any subscription, so a host without a window fails here and leaves nothing installed.
   // A page being closed or sent to the background may not run the pending timer.
-  window.addEventListener('pagehide', writePending)
+  window.addEventListener('pagehide', flushBadgeDiagnostics)
   document.addEventListener('visibilitychange', writeWhenHidden)
   current().sweep()
   let chatScope = getStorageScopeJid()
@@ -236,7 +237,7 @@ function installBadgeDiagnostics(): () => void {
   ]
   stop = () => {
     subscriptions.forEach(off => off())
-    window.removeEventListener('pagehide', writePending)
+    window.removeEventListener('pagehide', flushBadgeDiagnostics)
     document.removeEventListener('visibilitychange', writeWhenHidden)
     clearTimeout(expiryTimer)
     expiryTimer = undefined
