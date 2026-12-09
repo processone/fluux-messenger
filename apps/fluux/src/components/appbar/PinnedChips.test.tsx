@@ -228,6 +228,24 @@ describe('PinnedChips', () => {
       expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([bob.jid, cara.jid, alice.jid])
     })
 
+    // Intent: left and right are what the person sees, so a right-to-left layout swaps them.
+    describe('in a right-to-left layout', () => {
+      beforeEach(() => {
+        const real = window.getComputedStyle.bind(window)
+        vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) =>
+          el.getAttribute('role') === 'group' ? ({ direction: 'rtl' } as CSSStyleDeclaration) : real(el, pseudo))
+      })
+
+      it('moves a pin toward the end of the list on Move left', () => {
+        setPins(alice, bob, cara)
+        render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+        rightClick(alice.jid)
+        expect(screen.getByRole('button', { name: 'pins.moveRight' })).toBeDisabled()
+        fireEvent.click(screen.getByRole('button', { name: 'pins.moveLeft' }))
+        expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([bob.jid, alice.jid, cara.jid])
+      })
+    })
+
     it('unpins only the chip it was opened on', () => {
       setPins(alice, bob)
       render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
@@ -295,6 +313,18 @@ describe('PinnedChips', () => {
       fireEvent.click(chip)
       expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([alice.jid, bob.jid])
       expect(open).toHaveBeenCalledWith('messages', alice.jid)
+    })
+
+    // Intent: in a right-to-left layout the chips run right to left, so dragging toward the left edge moves a chip later.
+    it('moves a chip later when dragged toward the left edge in a right-to-left layout', () => {
+      const real = window.getComputedStyle.bind(window)
+        vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) =>
+          el.getAttribute('role') === 'group' ? ({ direction: 'rtl' } as CSSStyleDeclaration) : real(el, pseudo))
+      layout()
+      setPins(alice, bob, cara)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      drag(alice.jid, 50, 20)
+      expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([bob.jid, cara.jid, alice.jid])
     })
 
     // Intent: a drag released over the conversation, away from the bar, is abandoned.

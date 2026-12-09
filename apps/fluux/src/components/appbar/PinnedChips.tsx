@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRight, PinOff } from 'lucide-react'
 import { getLocalPart, pinnedStore, roomActivityTone, type PinnedConversation } from '@fluux/sdk'
@@ -117,10 +117,18 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
   const visibleCount = Math.max(0, estimatedCount - extraFold)
   const layoutKey = `${availableWidth}|${displays.map((p) => p.name).join('\u0000')}`
   useLayoutEffect(() => { setExtraFold(0) }, [layoutKey])
-  useLayoutEffect(() => {
-    const width = rowRef.current?.getBoundingClientRect().width ?? 0
-    if (Number.isFinite(availableWidth) && width > availableWidth + 0.5 && visibleCount > 0) setExtraFold((n) => n + 1)
-  })
+  // Measured when the row's size changes, not on every render: chips re-render on each message and presence update.
+  const [rowEl, setRowEl] = useState<HTMLDivElement | null>(null)
+  const attachRow = useCallback((el: HTMLDivElement | null) => { rowRef.current = el; setRowEl(el) }, [])
+  useEffect(() => {
+    if (!rowEl || typeof ResizeObserver === 'undefined' || !Number.isFinite(availableWidth)) return
+    const check = () => {
+      if (rowEl.getBoundingClientRect().width > availableWidth + 0.5 && visibleCount > 0) setExtraFold((n) => n + 1)
+    }
+    const observer = new ResizeObserver(check)
+    observer.observe(rowEl)
+    return () => observer.disconnect()
+  }, [rowEl, availableWidth, visibleCount])
   const visible = displays.slice(0, visibleCount)
   const hidden = displays.slice(visibleCount)
   if (displays.length === 0) return null
@@ -196,7 +204,7 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
   const hiddenOpen = hidden.some((p) => p.open)
 
   return (
-    <div ref={rowRef} role="group" aria-label={t('pins.group')} data-testid="pinned-chips" className="flex items-center gap-1 min-w-0 flex-shrink-0">
+    <div ref={attachRow} role="group" aria-label={t('pins.group')} data-testid="pinned-chips" className="flex items-center gap-1 min-w-0 flex-shrink-0">
       {visible.map((pin) => {
         const dragging = drag?.jid === pin.jid
         return (

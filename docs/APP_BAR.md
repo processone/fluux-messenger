@@ -37,8 +37,10 @@ for navigation and the command palette.
   copy. Right-click or Shift+F10 on a chip offers Unpin, Move left and Move
   right; pointer-event drag also reorders (HTML drag and drop is blocked by
   the Tauri window on Windows). Chips that do not fit fold into a `+N` menu so
-  at least 160 px of bar stays free to drag the window (`utils/pinnedBar.ts`
-  estimates widths, so the fold is deterministic). On Windows the title takes
+  at least 160 px of bar stay free to drag the window, except in the narrowest
+  macOS window (360 px), where the `+N` button alone leaves about 112 px
+  (`utils/pinnedBar.ts` estimates chip widths; the chip row then measures
+  itself and folds one more chip while it overflows). On Windows the title takes
   the room the pins leave. Ctrl/Cmd+1 to 9 open pins 1 to 9 in the desktop app
   only. The bar, and so pins, are absent on touch and narrow web windows.
 

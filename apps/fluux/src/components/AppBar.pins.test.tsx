@@ -196,21 +196,24 @@ describe('AppBar pinned conversations', () => {
     const estimated = chipJids().length
     unmount()
     barWidth(1280, (row) => row.querySelectorAll('[data-pin-jid]').length * 200)
+    // jsdom has no layout engine to notify a resize: report one when an element is observed.
+    vi.stubGlobal('ResizeObserver', class { cb: () => void; constructor(cb: () => void) { this.cb = cb } observe() { this.cb() } disconnect() {} unobserve() {} })
     renderBar()
     expect(chipJids().length).toBeLessThan(estimated)
     expect(document.querySelector('[data-pin-more]')).not.toBeNull()
+    vi.unstubAllGlobals()
   })
 
   it('re-measures when the bar is resized', () => {
     usePlatform('desktop', 'macos')
-    let observed: (() => void) | undefined
-    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { observed = cb } observe() {} disconnect() {} unobserve() {} })
+    const observed: Array<() => void> = []
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { observed.push(cb) } observe() {} disconnect() {} unobserve() {} })
     barWidth(1400)
     pinAll()
     renderBar()
     const wide = chipJids().length
     barWidth(700)
-    act(() => observed?.())
+    act(() => observed.forEach((cb) => cb()))
     expect(chipJids().length).toBeLessThan(wide)
     vi.unstubAllGlobals()
   })
