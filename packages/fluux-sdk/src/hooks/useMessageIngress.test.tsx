@@ -144,6 +144,38 @@ it.each(['delete', 'reset', 'account switch'] as const)('forgets tokens on %s wi
 })
 
 
+// A 1:1 message a resumed stream resent reaches the store only after its archive check.
+it('advances chat ingress only as a resent message reaches acceptance', async () => {
+  const available = vi.spyOn(messageCache, 'isMessageCacheAvailable').mockReturnValue(true)
+  let release!: () => void
+  const lookup = vi.spyOn(messageCache, 'findMessageCopies').mockImplementation(() =>
+    new Promise(resolve => { release = () => resolve([]) }))
+  const { result, rerender } = renderHook(() => ({ ...useChatActive(), client: useXMPPContext().client }), { wrapper })
+  try {
+    act(() => result.current.client['emitSDK']('chat:message', {
+      message: { ...createMessage(ACTIVE, 'Resent', { id: 'resent', timestamp: new Date(1000) }), isDelayed: true },
+      isLiveArrival: true,
+      resentAfterResume: true,
+    }))
+    rerender()
+    expect(result.current.activeMessageIngressVersion).toBe(0)
+    expect(result.current.activeMessages).toHaveLength(0)
+    const snapshots: number[] = []
+    const unsubscribe = chatStore.subscribe(state => {
+      if (state.messages.get(ACTIVE)?.some(message => message.id === 'resent')) snapshots.push(getMessageIngressVersion('chat', ACTIVE))
+    })
+    try {
+      await act(async () => { release() })
+    } finally { unsubscribe() }
+    expect(snapshots[0]).toBeGreaterThan(0)
+    expect(result.current.activeMessageIngressVersion).toBe(snapshots[0])
+    expect(result.current.activeMessages.map(message => message.id)).toEqual(['resent'])
+  } finally {
+    lookup.mockRestore()
+    available.mockRestore()
+  }
+})
+
 it('advances only as queued history and whispers reach acceptance', async () => {
   const available = vi.spyOn(messageCache, 'isMessageCacheAvailable').mockReturnValue(true)
   const releases: Array<() => void> = []

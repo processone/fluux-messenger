@@ -612,19 +612,39 @@ describe('unread recount after reconnect MAM', () => {
     expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1', 'c2', 'c3', 'c4', 'c5'])
   })
 
+  // An archive page stores 1:1 messages without counting them, so a fresh
+  // session's offline delivery of a message one stored still counts: outside a
+  // resumed stream's replay the server's delay stamp does not mark a resend.
+  it('counts a 1:1 offline message an archive page stored before its delivery', async () => {
+    rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
+    const row = CHAT_ROWS[1]
+    await cache.saveMessages('chat', [row])
+    chat.handle(chatStanza(row, { from: 'example.test', text: 'Offline Storage' }))
+    await settle()
+    expect(counts().chat).toBe(1)
+    expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1'])
+  })
+
   // A stream can drop before the client acknowledges a message, and a page
   // killed without its unload handlers saves an acknowledgement count older than
   // what it stored, so the resumed stream resends a message the client already
   // holds, the live copy or an earlier resend. Leaving the conversation released
   // its copy from memory, which leaves only the archive to recognise it.
-  it.each(['live', 'resent'] as const)('counts a 1:1 message once when it is resent after leaving the conversation released its %s copy', async (first) => {
+  // A message sent to another of the account's devices reaches this one as a
+  // carbon, whose resend carries the server's delay outside the forwarded copy.
+  it.each(['live', 'resent', 'carbon'] as const)('counts a 1:1 message once when it is resent after leaving the conversation released its %s copy', async (first) => {
     rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
     connectionStore.getState().setWindowVisible(false)
     chatStore.getState().setActiveConversation(CHAT)
     const row = CHAT_ROWS[1]
-    if (first === 'resent') await duringReplay(chatStanza(row, EJABBERD_RESEND))
+    const copy = (delay?: { from: string; text?: string }) => first === 'carbon'
+      ? xml('message', { from: OWN, to: `${OWN}/lab` },
+        ...(delay ? [xml('delay', { xmlns: 'urn:xmpp:delay', from: delay.from, stamp: row.timestamp.toISOString() }, ...(delay.text ? [delay.text] : []))] : []),
+        xml('received', { xmlns: 'urn:xmpp:carbons:2' }, xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, chatStanza(row))))
+      : chatStanza(row, delay)
+    if (first === 'resent') await duringReplay(copy(EJABBERD_RESEND))
     else {
-      chat.handle(chatStanza(row))
+      chat.handle(copy())
       await settle()
     }
     await vi.waitFor(() => expect(counts().chat).toBe(1))
@@ -632,7 +652,7 @@ describe('unread recount after reconnect MAM', () => {
     expect(chatStore.getState().messages.get(CHAT) ?? []).toHaveLength(0)
     await settle()
     expect(counts().chat).toBe(1)
-    await duringReplay(chatStanza(row, EJABBERD_RESEND))
+    await duringReplay(copy(EJABBERD_RESEND))
     await settle(5000)
     expect(counts().chat).toBe(1)
     expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1'])

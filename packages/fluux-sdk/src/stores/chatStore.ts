@@ -597,11 +597,12 @@ interface ChatState {
   updateConversationName: (id: string, name: string) => void
   deleteConversation: (id: string) => void
   /**
-   * A delayed incoming message commits once the local archive was checked for it,
-   * and counts as unread only if the archive did not hold it already. Later
-   * arrivals and message updates for its conversation wait behind that check.
+   * A delayed incoming message a resumed stream resent commits once the local
+   * archive was checked for it, and counts as unread only if the archive did not
+   * hold it already. Later arrivals and message updates for its conversation wait
+   * behind that check.
    */
-  addMessage: (msg: Message, options?: { isLiveArrival?: boolean }) => void
+  addMessage: (msg: Message, options?: { isLiveArrival?: boolean; resentAfterResume?: boolean; onAccepted?: () => void }) => void
   markAsRead: (conversationId: string) => void
   /** Esc / mark-all-read: use the resident tail (lastMessage if empty) as a
    *  candidate under `advance` / `hasFloorResolutionEvidence` in `shared/readPointer.ts`.
@@ -1018,11 +1019,6 @@ export function chatReadStateGeneration(conversationId: string): ReadStateGenera
 }
 
 let chatCacheEpoch = 0
-
-/** Test-only: settles once the conversation's arrivals pending now are committed or dropped. */
-export function _chatArrivalsSettledForTesting(conversationId: string): Promise<void> {
-  return chatMessageArrivals.get(conversationId) ?? Promise.resolve()
-}
 
 /** Test-only: drop all per-conversation archive-save chain entries. */
 export function _resetChatArchiveSavesForTesting(): void {
@@ -2006,17 +2002,19 @@ export const chatStore = createStore<ChatState>()(
         })
       },
 
-      addMessage: (incoming, { isLiveArrival = true } = {}) => {
-        // Every delayed 1:1 copy counts as new, so a copy of a message the archive
-        // already holds would count twice: that message was counted, or read, when
-        // it first arrived. The resident window cannot show this once that copy left
-        // memory, as when a resumed stream resends what it delivered before the client
-        // acknowledged it, so only the archive can.
-        const checkArchive = !!incoming.isDelayed && !incoming.isOutgoing && !isNoLocalStore(incoming)
-          && messageCache.isMessageCacheAvailable()
+      addMessage: (incoming, { isLiveArrival = true, resentAfterResume = false, onAccepted } = {}) => {
+        // Every delayed 1:1 copy counts as new. A resumed stream resends what the
+        // client never acknowledged, which can be a message it already counted, or
+        // read, when its first copy arrived. The resident window cannot show this
+        // once that copy left memory, so only the archive can. Other delayed
+        // messages skip the check: an archive page stores offline messages without
+        // counting them, so the archive holding one says nothing about its count.
+        const checkArchive = resentAfterResume && !!incoming.isDelayed && !incoming.isOutgoing
+          && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
         commitChatArrivalInOrder(incoming.conversationId, checkArchive
           ? async () => (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming)).length > 0
           : undefined, (heldInArchive) => {
+          onAccepted?.()
           // XEP-0424: a retraction can outrun its target (live retraction against a
           // non-resident message, out-of-order delivery). Tombstone BEFORE the
           // append so the cache write below persists the tombstone — patching

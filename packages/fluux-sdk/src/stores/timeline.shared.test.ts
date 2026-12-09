@@ -8,7 +8,7 @@
  * (occupants, bookmarks, conversation lists) stays in each store's own suites.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { chatStore, _chatArrivalsSettledForTesting } from './chatStore'
+import { chatStore } from './chatStore'
 import { roomStore } from './roomStore'
 import { _resetStorageScopeForTesting } from '../utils/storageScope'
 import { setResidentWindowSize } from './shared/residentWindow'
@@ -114,10 +114,7 @@ const chatSurface: TimelineSurface = {
       from: CHAT_ID, body: id, timestamp: new Date(iso), isOutgoing: false, ...extra,
     } as Message
   },
-  add: (m) => {
-    chatStore.getState().addMessage(m as Message)
-    return _chatArrivalsSettledForTesting(CHAT_ID)
-  },
+  add: (m) => chatStore.getState().addMessage(m as Message),
   window: () => chatStore.getState().messages.get(CHAT_ID) ?? [],
   seed: (ms) => chatStore.setState(s => ({ messages: new Map(s.messages).set(CHAT_ID, ms as Message[]) })),
   getMessage: (id) => chatStore.getState().getMessage(CHAT_ID, id),
@@ -260,7 +257,7 @@ describe.each([chatSurface, roomSurface])('timeline scenarios: $name store', (s)
       s.add(s.message('l1', '2024-01-15T10:01:00Z'))
       s.add(s.message('l2', '2024-01-15T10:02:00Z'))
       vi.mocked(messageCache.saveMessageWithResult).mockClear()
-      // Both stores check a delayed arrival against the cache first, so its add is awaited.
+      // A room settles a delayed arrival against the cache first, so its add is awaited.
       await s.add(s.message('late', '2024-01-15T09:00:00Z', { isDelayed: true }))
       expect(ids(s.window())).toEqual(['l1', 'l2'])
       expect(messageCache.saveMessageWithResult).toHaveBeenCalledTimes(1)
