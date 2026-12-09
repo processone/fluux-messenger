@@ -1261,6 +1261,70 @@ html, body {
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
   }
+
+  /* The native iPhone app (data-edge-top, set in main.tsx) lets every screen paint
+     under the status bar: #root keeps only its side padding, and each top-level
+     surface adds the inset to its own top padding with .edge-top, the way the
+     bottom edge already works. The two halves must change together, or content
+     would sit under the clock. */
+  :root[data-edge-top] #root {
+    padding-top: 0;
+  }
+  :root[data-edge-top] .edge-top {
+    /* --edge-top-min keeps a surface's own top padding where the inset is 0
+       (landscape) instead of replacing it. */
+    padding-top: max(var(--edge-top-min, 0px), env(safe-area-inset-top));
+  }
+  /* Only the rail adds the inset to its own pt-3; every other surface takes the
+     generic rule above. */
+  :root[data-edge-top] .icon-rail.edge-top {
+    padding-top: calc(0.75rem + env(safe-area-inset-top));
+  }
+
+  /* Sign-in: the glow is part of the screen's own background rather than a fixed
+     layer inside the scroller (on iPhone WebKit that layer stops at the inset
+     line). A scroller's background stays with its box, so the glow stays put
+     while the form scrolls. */
+  :root[data-edge-top] .login-glow-layer {
+    display: none;
+  }
+  :root[data-edge-top] .login-surface {
+    background-image: radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--fluux-bg-accent), transparent 88%), transparent 70%);
+    background-size: 100% 20rem;
+    background-repeat: no-repeat;
+  }
+
+  /* A light frost over the status bar while sign-in content scrolls under the
+     clock; clear at scroll top so the glow shows through. It sticks to the top
+     edge of the scroller and pulls itself back over the scroller's own top
+     padding, so it takes no room. -webkit-backdrop-filter comes first so the
+     minifier keeps both (see .fluux-glass). */
+  .login-frost {
+    display: none;
+  }
+  :root[data-edge-top] .login-frost {
+    display: block;
+    position: sticky;
+    /* Sticky offsets are measured from the scroller's padding edge. */
+    top: calc(-1 * env(safe-area-inset-top));
+    z-index: 20;
+    height: env(safe-area-inset-top);
+    margin-top: calc(-1 * env(safe-area-inset-top));
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity var(--fluux-duration-fast) var(--fluux-ease-standard);
+    background-color: color-mix(in srgb, var(--fluux-bg), transparent 45%);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+  }
+  :root[data-edge-top] .login-frost[data-scrolled="true"] {
+    opacity: 1;
+  }
+  :root[data-edge-top][data-transparency="reduced"] .login-frost {
+    background-color: var(--fluux-bg);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* A half-open foldable iPhone in landscape (useHingePosture): the rail and the

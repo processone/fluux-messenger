@@ -231,7 +231,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
       {/* Icon Rail — top clearance is now provided by the desktop AppBar
           (which hosts the macOS traffic lights), so the rail just needs a small
           top padding rather than the old traffic-light gap. */}
-      <div className="icon-rail flex flex-col items-center pt-3 pb-safe-3 gap-2">
+      <div className="icon-rail edge-top flex flex-col items-center pt-3 pb-safe-3 gap-2">
         {/* Fluux logo - enable with VITE_SHOW_LOGO=true */}
         {import.meta.env.VITE_SHOW_LOGO === 'true' && (
           <img
@@ -320,7 +320,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
       </div>
 
       {/* Main Content */}
-      <div className={`${mobileRailOnly ? 'hidden md:flex' : 'flex'} flex-1 flex-col min-w-0`}>
+      <div className={`${mobileRailOnly ? 'hidden md:flex' : 'flex'} edge-top flex-1 flex-col min-w-0`}>
         {/* Header - with drag region for window movement */}
         <div data-testid="sidebar-header" className="h-14 px-4 flex items-center border-b border-fluux-bg shadow-sm" {...dragRegionProps}>
           <div className="flex-1 min-w-0 type-pane-title text-fluux-text">
