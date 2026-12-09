@@ -1296,6 +1296,18 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
 
   const [moderateError, setModerateError] = useState<string | null>(null)
   const [moderateBusy, setModerateBusy] = useState(false)
+  // A removal can hide this row (Spam removals are filtered from the list) before the
+  // ban answers; its failure then has no dialog left to show in and goes to a toast.
+  // Re-armed in the effect body so StrictMode's cleanup/re-run keeps it true.
+  const mountedRef = useRef(true)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  const reportModerateError = (message: string, toastKey?: string) => {
+    if (mountedRef.current) setModerateError(message)
+    else if (toastKey) addToast('error', message)
+  }
 
   const closeModerateDialog = () => {
     setShowModerateConfirm(false)
@@ -1317,20 +1329,20 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
       try {
         await moderateMessage(roomJid, stanzaId, reason)
       } catch {
-        setModerateError(t('chat.failedToDeleteMessage'))
+        reportModerateError(t('chat.failedToDeleteMessage'))
         return
       }
       if (banAfterModerate && senderBareJidForBan) {
         try {
           await setAffiliation(roomJid, senderBareJidForBan, 'outcast', reason)
         } catch {
-          setModerateError(t('rooms.banError'))
+          reportModerateError(t('rooms.banError'), 'toast')
           return
         }
       }
-      closeModerateDialog()
+      if (mountedRef.current) closeModerateDialog()
     } finally {
-      setModerateBusy(false)
+      if (mountedRef.current) setModerateBusy(false)
     }
   }
 
@@ -1595,6 +1607,8 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
       {showModerateConfirm && (
         <ModalOverlay
           onClose={closeModerateDialog}
+          dismissable={!moderateBusy}
+          onEscape={moderateBusy ? () => {} : undefined}
           panelClassName="p-4"
         >
           {({ close }) => (
@@ -1604,6 +1618,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
             {onModerateSender && message.occupantId && getRoomModerationId(message) && (
               <button
                 type="button"
+                disabled={moderateBusy}
                 className="w-full px-3 py-2 mb-3 rounded-lg border border-fluux-brand text-fluux-brand text-sm text-start [overflow-wrap:anywhere] hover:bg-fluux-selection transition-colors"
                 onClick={() => {
                   closeModerateDialog()
@@ -1648,6 +1663,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
               <button
                 type="button"
                 onClick={close}
+                disabled={moderateBusy}
                 className="px-4 py-2 text-sm text-fluux-text bg-fluux-hover hover:bg-fluux-active rounded-lg transition-colors"
               >
                 {t('common.cancel')}

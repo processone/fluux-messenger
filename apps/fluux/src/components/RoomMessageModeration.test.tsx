@@ -1,8 +1,9 @@
 import 'fake-indexeddb/auto'
 import { clearAllMessages, saveMessage, getMessage } from '@fluux/sdk/cache'
+import { useToastStore } from '@/stores/toastStore'
 import { roomStore } from '@fluux/sdk/stores'
 import type { ComponentProps } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import i18n from 'i18next'
 import en from '@/i18n/locales/en.json'
@@ -232,9 +233,6 @@ it.each(['Enter', 'button'])('refuses %s after an open dialog loses moderator pe
   expect(props.moderateMessage).not.toHaveBeenCalled()
 })
 
-// FLM-1223: the Remove message dialog closed before its requests were sent and
-// launched removal and ban together, so a failed removal still banned the sender
-// and no failure was ever shown.
 describe('remove and ban from the Remove message dialog', () => {
   const openBanDialog = (props: ReturnType<typeof listProps>) => {
     props.room = { ...room, occupants: new Map([...room.occupants, ['Alice', { nick: 'Alice', role: 'participant', affiliation: 'member', occupantId: 'sender', jid: 'alice@example.com/phone' }]]) }
@@ -270,6 +268,28 @@ describe('remove and ban from the Remove message dialog', () => {
     props.setAffiliation = vi.fn().mockRejectedValue(new Error('not-allowed'))
     openBanDialog(props)
     expect(await screen.findByRole('alert')).toHaveTextContent(en.rooms.banError)
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
+  })
+  it('reports a ban failure with a toast when the removal already hid the row', async () => {
+    const props = listProps()
+    let failBan!: (error: Error) => void
+    props.moderateMessage = vi.fn().mockResolvedValue(undefined)
+    props.setAffiliation = vi.fn(() => new Promise<void>((_, reject) => { failBan = reject }))
+    const toasts = vi.spyOn(useToastStore.getState(), 'addToast')
+    openBanDialog(props)
+    await waitFor(() => expect(props.setAffiliation).toHaveBeenCalled())
+    // A Spam removal marks the message moderated and the list stops rendering it.
+    cleanup()
+    failBan(new Error('not-allowed'))
+    await waitFor(() => expect(toasts).toHaveBeenCalledWith('error', en.rooms.banError))
+  })
+
+  it('cannot be dismissed while its requests are in flight', async () => {
+    const props = listProps()
+    props.moderateMessage = vi.fn(() => new Promise<void>(() => {}))
+    openBanDialog(props)
+    expect(screen.getByRole('button', { name: en.common.cancel })).toBeDisabled()
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
     expect(screen.getByRole('textbox')).toBeInTheDocument()
   })
 })
