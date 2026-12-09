@@ -331,8 +331,6 @@ impl KeyStorage {
                 encrypted,
                 stored.clone(),
                 || self.read_recovery_passphrases(jid),
-                || self.read_legacy_passphrase(jid),
-                |passphrase| self.adopt_legacy_passphrase(jid, passphrase),
             )
         })();
         match loaded {
@@ -380,7 +378,7 @@ impl KeyStorage {
         Ok(Some(PersistedKey { cert, backing }))
     }
 
-    // One selector keeps injected and production stores identical in all six paths.
+    // Test injection takes precedence so no storage path falls through to the OS.
     #[cfg(any(target_os = "macos", test))]
     fn secret_store(&self) -> Option<&dyn crate::credentials::SecretStore> {
         #[cfg(test)]
@@ -401,26 +399,6 @@ impl KeyStorage {
         }
         let _ = jid;
         Ok(Vec::new())
-    }
-
-    fn read_legacy_passphrase(&self, jid: &str) -> Result<Option<Vec<u8>>> {
-        #[cfg(any(target_os = "macos", test))]
-        if let Some(store) = self.secret_store() {
-            return read_legacy_passphrase_from(store, jid);
-        }
-        let _ = jid;
-        Ok(None)
-    }
-
-    fn adopt_legacy_passphrase(&self, jid: &str, passphrase: &[u8]) -> Result<()> {
-        #[cfg(any(target_os = "macos", test))]
-        if let Some(store) = self.secret_store() {
-            return store
-                .adopt_legacy(&keyring_account(jid), &B64.encode(passphrase))
-                .map_err(|error| anyhow!(error));
-        }
-        let _ = (jid, passphrase);
-        Err(anyhow!("Legacy adoption is unavailable for this store"))
     }
 
     /// Restore `cert` for `jid` from a backup without migrating: its protecting
@@ -770,16 +748,13 @@ impl KeyStorage {
     }
 }
 
-// R2: recovery is conditional on a key file already existing and on the current
-// passphrase being missing or failing real decryption. Never guess that an
-// older value is newer merely because it differs.
+// Recovery copies already in the current bundle may unlock an existing key,
+// but must never replace its active passphrase or read old per-account items.
 fn unlock_persisted_key(
     jid: &str,
     encrypted: Cert,
     stored: Option<(Vec<u8>, PassphraseBacking)>,
     recovery: impl FnOnce() -> Result<Vec<Vec<u8>>>,
-    legacy: impl FnOnce() -> Result<Option<Vec<u8>>>,
-    adopt: impl FnOnce(&[u8]) -> Result<()>,
 ) -> Result<PersistedKey> {
     let failure = if let Some((passphrase, backing)) = stored {
         match decrypt_cert_secrets(encrypted.clone(), &Password::from(passphrase)) {
@@ -789,8 +764,7 @@ fn unlock_persisted_key(
     } else {
         anyhow!("passphrase for account '{jid}' is not in the keychain or on disk — key material cannot be decrypted")
     };
-    // Loaded candidates never discard the original failure or require reading
-    // individual legacy copies. The conditional legacy read below is separate.
+    // A failed loaded copy must not hide the original unlock classification.
     match recovery() {
         Ok(candidates) => {
             for passphrase in candidates {
@@ -808,29 +782,6 @@ fn unlock_persisted_key(
             }
         }
         Err(error) => tracing::warn!("OpenPGP recovery-copy lookup failed: {error:#}"),
-    }
-    let recovered = match legacy() {
-        Ok(value) => value,
-        Err(error) => {
-            tracing::warn!("OpenPGP legacy recovery failed: {error:#}");
-            return Err(failure);
-        }
-    };
-    if let Some(passphrase) = recovered {
-        let cert = match decrypt_cert_secrets(encrypted, &Password::from(passphrase.clone())) {
-            Ok(cert) => cert,
-            Err(error) => {
-                tracing::warn!("OpenPGP legacy passphrase could not unlock the key: {error:#}");
-                return Err(failure);
-            }
-        };
-        // A refused backup/adoption write leaves the previous slot untouched.
-        // The recovered key remains usable using its old protected backing.
-        let _ = adopt(&passphrase);
-        return Ok(PersistedKey {
-            cert,
-            backing: PassphraseBacking::Keychain,
-        });
     }
     Err(failure)
 }
@@ -962,21 +913,6 @@ fn read_recovery_passphrases_from(
             }
         })
         .collect())
-}
-
-#[cfg(any(target_os = "macos", test))]
-fn read_legacy_passphrase_from(
-    store: &(impl crate::credentials::SecretStore + ?Sized),
-    jid: &str,
-) -> Result<Option<Vec<u8>>> {
-    store
-        .legacy_candidate(&keyring_account(jid))
-        .map_err(|error| anyhow!(NativeStorageReadError(error)))?
-        .map(|encoded| {
-            B64.decode(encoded.trim())
-                .context("legacy keychain passphrase is not valid base64")
-        })
-        .transpose()
 }
 
 // iOS has no `keyring` backend with the accessibility a background
@@ -2159,120 +2095,12 @@ mod tests {
             .to_string()
             .contains("quit and reopen"));
     }
-    // FLM-79 R2: a real key created by the older app remains decryptable after
-    // its bundle passphrase becomes stale or is missing.
-    #[test]
-    fn missing_or_stale_bundle_passphrase_recovers_from_valid_legacy_item() {
-        use std::cell::Cell;
-        let cert = generate_cert("alice@example.com");
-        let legacy_passphrase = b"older-release-key-passphrase".to_vec();
-        let encrypted = encrypt_cert_secrets(
-            cert.clone(),
-            &Password::from(legacy_passphrase.clone()),
-            Some(Argon2Params::CHEAP_FOR_TESTS),
-        )
-        .unwrap();
-        for stored in [
-            None,
-            Some((
-                b"stale-bundle-passphrase".to_vec(),
-                PassphraseBacking::Keychain,
-            )),
-        ] {
-            let reads = Cell::new(0);
-            let adopted = std::cell::RefCell::new(None);
-            let loaded = unlock_persisted_key(
-                "alice@example.com",
-                encrypted.clone(),
-                stored,
-                || Ok(Vec::new()),
-                || {
-                    reads.set(reads.get() + 1);
-                    Ok(Some(legacy_passphrase.clone()))
-                },
-                |passphrase| {
-                    *adopted.borrow_mut() = Some(passphrase.to_vec());
-                    Ok(())
-                },
-            )
-            .unwrap();
-            assert_eq!(loaded.cert.fingerprint(), cert.fingerprint());
-            assert_eq!(reads.get(), 1);
-            assert_eq!(*adopted.borrow(), Some(legacy_passphrase.clone()));
-        }
-        let loaded = unlock_persisted_key(
-            "alice@example.com",
-            encrypted.clone(),
-            Some((legacy_passphrase.clone(), PassphraseBacking::Keychain)),
-            || panic!("valid current passphrase must not read recovery copies"),
-            || panic!("valid current passphrase must not read a legacy item"),
-            |_| panic!("valid current passphrase must not be rewritten"),
-        )
-        .unwrap();
-        assert_eq!(loaded.cert.fingerprint(), cert.fingerprint());
-        assert!(unlock_persisted_key(
-            "alice@example.com",
-            encrypted.clone(),
-            None,
-            || Ok(Vec::new()),
-            || Ok(Some(b"wrong-legacy-passphrase".to_vec())),
-            |_| panic!("unvalidated legacy value must never be adopted")
-        )
-        .is_err());
-        // A failed bundle write must not discard a successfully recovered key.
-        assert!(unlock_persisted_key(
-            "alice@example.com",
-            encrypted,
-            None,
-            || Ok(Vec::new()),
-            || Ok(Some(legacy_passphrase)),
-            |_| Err(anyhow!("revision unavailable"))
-        )
-        .is_ok());
-    }
-    // FLM-79 S3: secondary errors must not hide the primary recovery classification.
-    #[test]
-    fn failed_legacy_reads_preserve_the_original_unlock_failure() {
-        let cert = generate_cert("alice@example.com");
-        let encrypted = encrypt_cert_secrets(
-            cert,
-            &Password::from(b"correct".to_vec()),
-            Some(Argon2Params::CHEAP_FOR_TESTS),
-        )
-        .unwrap();
-        for stored in [None, Some((b"stale".to_vec(), PassphraseBacking::Keychain))] {
-            let original = unlock_persisted_key(
-                "alice@example.com",
-                encrypted.clone(),
-                stored.clone(),
-                || Ok(Vec::new()),
-                || Ok(None),
-                |_| Ok(()),
-            )
-            .unwrap_err();
-            for secondary in [
-                "old-item authorization refused",
-                "legacy keychain passphrase is not valid base64",
-            ] {
-                let failed = unlock_persisted_key(
-                    "alice@example.com",
-                    encrypted.clone(),
-                    stored.clone(),
-                    || Ok(Vec::new()),
-                    || Err(anyhow!(secondary)),
-                    |_| panic!("failed recovery cannot be adopted"),
-                )
-                .unwrap_err();
-                assert_eq!(format!("{failed:#}"), format!("{original:#}"));
-            }
-        }
-    }
 
-    // FLM-79 S5: exercise the real KeyStorage -> legacy_candidate -> adoption
-    // wiring against an actual encrypted key and the real logical Secrets store.
+    // Already-bundled copies must keep different local key files usable without
+    // changing the shared slot, even when individual old items are inaccessible.
     #[cfg(not(target_os = "ios"))]
     #[test]
-    fn load_recovers_legacy_key_and_preserves_the_other_identitys_passphrase() {
+    fn loaded_copies_unlock_both_identities_without_legacy_reads_or_writes() {
         use crate::{
             credentials::SecretStore,
             macos_secrets::{Backend, Secrets, StoreError},
@@ -2289,7 +2117,6 @@ mod tests {
             items: Arc<Mutex<BTreeMap<String, String>>>,
             legacy_reads: Arc<AtomicUsize>,
             writes: Arc<AtomicUsize>,
-            fail_legacy: bool,
         }
         impl SecretStore for Memory {
             fn get(&self, a: &str) -> std::result::Result<Option<String>, String> {
@@ -2309,9 +2136,7 @@ mod tests {
             fn read(&self, a: &str) -> std::result::Result<Option<String>, StoreError> {
                 if a.starts_with("openpgp_passphrase:") {
                     self.legacy_reads.fetch_add(1, Ordering::SeqCst);
-                    if self.fail_legacy {
-                        return Err("old-item authorization refused".into());
-                    }
+                    return Err(StoreError::denied());
                 }
                 self.get(a).map_err(Into::into)
             }
@@ -2337,33 +2162,24 @@ mod tests {
             Some(Argon2Params::CHEAP_FOR_TESTS),
         )
         .unwrap();
-        for (missing, invalid_base64, denied) in [
-            (true, false, false),
-            (false, false, false),
-            (true, true, false),
-            (false, false, true),
-        ] {
+        {
             let raw = Memory {
                 items: Arc::new(Mutex::new(BTreeMap::new())),
                 legacy_reads: Arc::new(AtomicUsize::new(0)),
                 writes: Arc::new(AtomicUsize::new(0)),
-                fail_legacy: denied,
             };
             let mut items = BTreeMap::new();
-            if !missing {
-                items.insert(account.clone(), B64.encode(&old_passphrase));
-            }
+            items.insert(account.clone(), B64.encode(&valid_passphrase));
+            items.insert(
+                format!("{}previous", crate::macos_secrets::recovery_prefix(&account)),
+                B64.encode(&old_passphrase),
+            );
             raw.set(
                 "secrets-v1",
                 &serde_json::json!({"version":1,"items":items}).to_string(),
             )
             .unwrap();
-            let encoded = if invalid_base64 {
-                "not valid base64".to_string()
-            } else {
-                B64.encode(&valid_passphrase)
-            };
-            raw.set(&account, &encoded).unwrap();
+            raw.set(&account, &B64.encode(&valid_passphrase)).unwrap();
             let secrets = Arc::new(Secrets::new(raw.clone()));
             let dir = fresh_tmp_dir();
             let mut storage = KeyStorage::for_testing(dir.clone());
@@ -2375,84 +2191,52 @@ mod tests {
                 encrypted_current.as_tsk().armored().to_vec().unwrap(),
             )
             .unwrap();
-            let loaded = storage.load(jid);
-            assert_eq!(raw.legacy_reads.load(Ordering::SeqCst), 1);
-            if invalid_base64 || denied {
-                let message = format!("{:#}", loaded.unwrap_err());
-                assert!(message.contains(if missing {
-                    "passphrase for account"
-                } else {
-                    "decrypt persisted TSK"
-                }));
-            } else {
+            let loaded = storage.load(jid).unwrap().unwrap();
+            assert_eq!(loaded.cert.fingerprint(), current_cert.fingerprint());
+            assert_eq!(raw.legacy_reads.load(Ordering::SeqCst), 0);
+            let bundle: serde_json::Value =
+                serde_json::from_str(&raw.get("secrets-v1").unwrap().unwrap()).unwrap();
+            let previous = bundle["items"][format!("{}previous", crate::macos_secrets::recovery_prefix(&account))]
+                .as_str()
+                .unwrap();
+            assert_eq!(
+                decrypt_cert_secrets(
+                    encrypted_old.clone(),
+                    &Password::from(B64.decode(previous).unwrap())
+                )
+                .unwrap()
+                .fingerprint(),
+                old_cert.fingerprint()
+            );
+            let other_dir = fresh_tmp_dir();
+            let mut other = KeyStorage::for_testing(other_dir.clone());
+            other.use_keychain = true;
+            other.allow_file_fallback = false;
+            fs::write(
+                other.key_file_path(jid).unwrap(),
+                encrypted_old.as_tsk().armored().to_vec().unwrap(),
+            )
+            .unwrap();
+            // Switching local key files must not replace the shared active passphrase.
+            let saved = raw.items.lock().unwrap().clone();
+            let writes = raw.writes.load(Ordering::SeqCst);
+            for _ in 0..3 {
+                other.store_override = Some(Arc::new(Secrets::new(raw.clone())));
                 assert_eq!(
-                    loaded.unwrap().unwrap().cert.fingerprint(),
-                    current_cert.fingerprint()
+                    other.load(jid).unwrap().unwrap().cert.fingerprint(),
+                    old_cert.fingerprint()
                 );
-                assert_eq!(
-                    secrets.get(&account).unwrap(),
-                    Some(B64.encode(&valid_passphrase))
-                );
+                storage.store_override = Some(Arc::new(Secrets::new(raw.clone())));
                 assert_eq!(
                     storage.load(jid).unwrap().unwrap().cert.fingerprint(),
                     current_cert.fingerprint()
                 );
-                assert_eq!(raw.legacy_reads.load(Ordering::SeqCst), 1);
-                if !missing {
-                    let bundle: serde_json::Value =
-                        serde_json::from_str(&raw.get("secrets-v1").unwrap().unwrap()).unwrap();
-                    let previous_encoded = B64.encode(&old_passphrase);
-                    let replaced = bundle["items"]
-                        .as_object()
-                        .unwrap()
-                        .iter()
-                        .find(|(name, value)| {
-                            name.as_str() != account.as_str()
-                                && value.as_str() == Some(previous_encoded.as_str())
-                        })
-                        .unwrap()
-                        .1
-                        .as_str()
-                        .unwrap();
-                    let saved = B64.decode(replaced).unwrap();
-                    assert_eq!(
-                        decrypt_cert_secrets(encrypted_old.clone(), &Password::from(saved))
-                            .unwrap()
-                            .fingerprint(),
-                        old_cert.fingerprint()
-                    );
-                    let other_dir = fresh_tmp_dir();
-                    let mut other = KeyStorage::for_testing(other_dir.clone());
-                    other.use_keychain = true;
-                    other.allow_file_fallback = false;
-                    fs::write(
-                        other.key_file_path(jid).unwrap(),
-                        encrypted_old.as_tsk().armored().to_vec().unwrap(),
-                    )
-                    .unwrap();
-                    // FLM-104 I2, captain's memory-only choice: switching and
-                    // relaunching identities must not flip the shared slot.
-                    let saved = raw.items.lock().unwrap().clone();
-                    let writes = raw.writes.load(Ordering::SeqCst);
-                    for _ in 0..3 {
-                        other.store_override = Some(Arc::new(Secrets::new(raw.clone())));
-                        assert_eq!(
-                            other.load(jid).unwrap().unwrap().cert.fingerprint(),
-                            old_cert.fingerprint()
-                        );
-                        storage.store_override = Some(Arc::new(Secrets::new(raw.clone())));
-                        assert_eq!(
-                            storage.load(jid).unwrap().unwrap().cert.fingerprint(),
-                            current_cert.fingerprint()
-                        );
-                        assert_eq!(raw.legacy_reads.load(Ordering::SeqCst), 1);
-                        assert_eq!(raw.writes.load(Ordering::SeqCst), writes);
-                        assert_eq!(*raw.items.lock().unwrap(), saved);
-                    }
-                    println!("Release/Dev encrypted key files unlock across three relaunches each, without writes or old-item reads");
-                    fs::remove_dir_all(other_dir).unwrap();
-                }
+                assert_eq!(raw.legacy_reads.load(Ordering::SeqCst), 0);
+                assert_eq!(raw.writes.load(Ordering::SeqCst), writes);
+                assert_eq!(*raw.items.lock().unwrap(), saved);
             }
+            println!("Release/Dev encrypted key files unlock across three relaunches each, without writes or old-item reads");
+            fs::remove_dir_all(other_dir).unwrap();
             fs::remove_dir_all(dir).unwrap();
         }
     }

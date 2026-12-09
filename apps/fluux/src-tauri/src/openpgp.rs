@@ -3037,8 +3037,7 @@ mod tests {
         }
     }
 
-    /// A stand-in keychain whose user refuses the items named in `refused`.
-    /// Every read of an old item is logged; nothing touches a real keychain.
+    /// Models refused current or old items without consulting an OS keychain.
     #[derive(Clone, Default)]
     struct RefusingKeychain {
         items: Arc<Mutex<std::collections::BTreeMap<String, String>>>,
@@ -3202,40 +3201,121 @@ mod tests {
         assert!(!state.storage.has_persisted_key("carol@example.com"));
     }
 
-    /// FLM-304: a key whose combined-item secret no longer unlocks it, and
-    /// whose old per-account item the user refused, is the other locked case.
-    /// The retry reads only that item, once, and unlocks the same key.
+    // The chosen removal applies after sign-in too: each process must reach the
+    // real persisted-key prewarm without ever consulting an old passphrase.
     #[test]
-    fn flm304_retry_rereads_a_refused_old_item_for_a_desynced_key() {
+    fn signed_in_prewarm_keeps_old_only_keys_locked_across_processes() {
+        use crate::credentials::{SecretStore, StoredCredentials};
+        const CHILD: &str = "FLUUX_PREWARM_FIXTURE";
+        const TEST: &str =
+            "openpgp::tests::signed_in_prewarm_keeps_old_only_keys_locked_across_processes";
         let jid = "alice@example.com";
         let account = "openpgp_passphrase:alice@example.com";
+        if let Some(root) = std::env::var_os(CHILD) {
+            let root = std::path::PathBuf::from(root);
+            let keychain = RefusingKeychain::default();
+            *keychain.items.lock().unwrap() =
+                serde_json::from_slice(&std::fs::read(root.join("items.json")).unwrap()).unwrap();
+            let original_items = keychain.items.lock().unwrap().clone();
+            if std::env::var_os("FLUUX_PREWARM_REFUSED").is_some() {
+                keychain.refuse(&[account]);
+            }
+            let secrets = Arc::new(crate::macos_secrets::Secrets::new(keychain.clone()));
+            let credentials = crate::credentials::load(secrets.as_ref()).unwrap().unwrap();
+            assert_eq!(credentials.jid, jid);
+            let dir = root.join("keys");
+            let files = key_files(&dir);
+            let state = Arc::new(OpenpgpState::for_testing_with_storage(
+                KeyStorage::for_testing_with_store(dir.clone(), secrets),
+            ));
+            assert!(state.storage.has_persisted_key(&credentials.jid));
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            state.prewarm_if_persisted(credentials.jid.clone(), "Alice".into());
+            while state.blocking_run_count() == 0 {
+                std::thread::yield_now();
+            }
+            let locked = rt
+                .block_on(state.ensure_key(credentials.jid.clone(), "Alice".into()))
+                .unwrap_err();
+            assert!(
+                locked.contains("passphrase for account") || locked.contains("decrypt persisted TSK"),
+                "{locked}"
+            );
+            assert_eq!(
+                state.keychain_retry_available(jid),
+                Ok(KeychainRetryAvailability::NotHeld)
+            );
+            let unavailable = rt
+                .block_on(state.retry_keychain_access(jid.into()))
+                .unwrap_err();
+            assert!(
+                unavailable.starts_with("openpgp-keychain-retry-unavailable:"),
+                "{unavailable}"
+            );
+            assert_eq!(*keychain.reads.lock().unwrap(), ["secrets-v1"]);
+            assert_eq!(*keychain.items.lock().unwrap(), original_items);
+            assert_eq!(key_files(&dir), files);
+            println!("signed-in prewarm: current bundle read once; old passphrase reads=0; key stays locked; retry unavailable; original key and items unchanged");
+            return;
+        }
+        let root = fresh_tmp_dir();
+        let dir = root.join("keys");
         let keychain = RefusingKeychain::default();
-        let dir = fresh_tmp_dir();
-        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        let original = keychain.launch(&dir).ensure_key_sync(jid, "Alice").unwrap();
-        // The old item keeps the working secret; the combined item lost it.
-        let bundle = keychain.items.lock().unwrap()["secrets-v1"].clone();
-        let mut parsed: serde_json::Value = serde_json::from_str(&bundle).unwrap();
-        let working = parsed["items"][account].as_str().unwrap().to_owned();
-        parsed["items"][account] = "c3RhbGU=".into();
-        keychain.set_secret("secrets-v1", &parsed.to_string());
+        let first = keychain.launch(&dir);
+        first.ensure_key_sync(jid, "Alice").unwrap();
+        let mut bundle: serde_json::Value =
+            serde_json::from_str(&keychain.get("secrets-v1").unwrap().unwrap()).unwrap();
+        let working = bundle["items"][account].as_str().unwrap().to_owned();
         keychain.set_secret(account, &working);
-        keychain.refuse(&[account]);
-
-        let state = keychain.launch(&dir);
-        let locked = state.ensure_key_sync(jid, "Alice").unwrap_err();
-        assert!(locked.contains("decrypt persisted TSK"), "{locked}");
-        let old_reads = || keychain.reads.lock().unwrap().iter().filter(|a| *a == account).count();
-        assert_eq!(old_reads(), 1);
-        assert!(state.ensure_key_sync(jid, "Alice").is_err());
-        assert_eq!(state.keychain_retry_available(jid), Ok(KeychainRetryAvailability::Held));
-        assert_eq!(old_reads(), 1, "no read without the user's request");
-
-        keychain.refuse(&[]);
-        let unlocked = rt.block_on(state.retry_keychain_access(jid.into())).unwrap();
-        assert_eq!(unlocked.fingerprint, original.fingerprint);
-        assert_eq!(old_reads(), 2);
-        assert_eq!(keychain.items.lock().unwrap()[account], working, "the old item is kept");
+        for stale in [false, true] {
+            if stale {
+                bundle["items"][account] = "c3RhbGU=".into();
+            } else {
+                bundle["items"].as_object_mut().unwrap().remove(account);
+            }
+            keychain.set_secret("secrets-v1", &bundle.to_string());
+            crate::credentials::save(
+                &crate::macos_secrets::Secrets::new(keychain.clone()),
+                &StoredCredentials {
+                    jid: jid.into(),
+                    password: "new-sign-in-password".into(),
+                    server: None,
+                },
+            )
+            .unwrap();
+            std::fs::write(
+                root.join("items.json"),
+                serde_json::to_vec(&*keychain.items.lock().unwrap()).unwrap(),
+            )
+            .unwrap();
+            for refused in [false, true] {
+                for launch in 1..=2 {
+                    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+                    child
+                        .args([TEST, "--exact", "--nocapture", "--test-threads=1"])
+                        .env(CHILD, &root)
+                        .env_remove("FLUUX_PREWARM_REFUSED");
+                    if refused {
+                        child.env("FLUUX_PREWARM_REFUSED", "1");
+                    }
+                    let output = child.output().expect("start isolated signed-in prewarm");
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    let stderr = String::from_utf8_lossy(&output.stderr);
+                    assert!(
+                        output.status.success(),
+                        "stale={stale}, refused={refused}, launch={launch}: {stdout}\n{stderr}"
+                    );
+                    assert!(
+                        stdout.contains("1 passed; 0 failed"),
+                        "child ran no exact prewarm test: {stdout}\n{stderr}"
+                    );
+                    println!("stale={stale}, refused={refused}, launch={launch}: {stdout}");
+                }
+            }
+        }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// FLM-408 R2: a granted read whose secret still cannot unlock the key
@@ -3249,28 +3329,29 @@ mod tests {
         let dir = fresh_tmp_dir();
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         keychain.launch(&dir).ensure_key_sync(jid, "Alice").unwrap();
-        // Neither the combined item nor the old item holds the working secret.
+        // A granted current bundle can still contain a stale passphrase.
         let bundle = keychain.items.lock().unwrap()["secrets-v1"].clone();
         let mut parsed: serde_json::Value = serde_json::from_str(&bundle).unwrap();
         parsed["items"][account] = "c3RhbGU=".into();
         keychain.set_secret("secrets-v1", &parsed.to_string());
         keychain.set_secret(account, "b2xk");
-        keychain.refuse(&[account]);
+        keychain.refuse(&["secrets-v1"]);
+        keychain.reads.lock().unwrap().clear();
 
         let state = keychain.launch(&dir);
         assert!(state.ensure_key_sync(jid, "Alice").is_err());
         assert_eq!(state.keychain_retry_available(jid), Ok(KeychainRetryAvailability::Held));
-        let old_reads = || keychain.reads.lock().unwrap().iter().filter(|a| *a == account).count();
-        assert_eq!(old_reads(), 1);
+        let current_reads = || keychain.reads.lock().unwrap().iter().filter(|a| *a == "secrets-v1").count();
+        assert_eq!(current_reads(), 1);
 
         keychain.refuse(&[]);
         let failed = rt.block_on(state.retry_keychain_access(jid.into())).unwrap_err();
         assert!(!failed.starts_with("openpgp-keychain-refused:"), "{failed}");
-        assert_eq!(old_reads(), 2);
+        assert_eq!(current_reads(), 2);
         assert_eq!(state.keychain_retry_available(jid), Ok(KeychainRetryAvailability::NotHeld));
         let unavailable = rt.block_on(state.retry_keychain_access(jid.into())).unwrap_err();
         assert!(unavailable.starts_with("openpgp-keychain-retry-unavailable:"), "{unavailable}");
-        assert_eq!(old_reads(), 2, "nothing is left to ask again");
+        assert_eq!(current_reads(), 2, "nothing is left to ask again");
     }
 
     /// FLM-408 R4: a retry whose caller gave up while macOS's prompt stays

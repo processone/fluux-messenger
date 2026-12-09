@@ -599,26 +599,24 @@ it does not import unrelated old tokens or passphrases. Existing `secrets-v1` an
 legacy item is not imported: the next MCP start generates a new token, and existing MCP clients
 must be configured again with that token.
 
-Legacy-only OpenPGP passphrases and separately stored backup/recovery copies are no longer loaded
-automatically. A user may need a passphrase or backup recovery to unlock an existing key. The
-conditional OpenPGP `legacy_candidate` read remains: when a persisted key cannot be unlocked with
-the current passphrase or loaded recovery candidates, it can read the individual legacy passphrase
-and still prompt. A refusal is cached until explicit retry or restart. This change does not promise
-to eliminate current-item prompts or this separate recovery prompt.
+Legacy-only OpenPGP passphrases and separately stored backup/recovery copies are never loaded,
+including during prewarm, normal unlock or keychain retry. An existing key protected only by one
+of those items stays locked at every launch without an old-item prompt. The user must restore
+from a backup or replace the key; fresh sign-in does not recover encrypted history. Already-loaded
+`keychain-recovery:` copies inside the current bundle remain usable. This does not eliminate
+prompts for a refused current bundle.
 
 Normal reads and keep-data logout do not clear denials. Explicit full wipe (`force: true`, including
 `--clear-storage`) can retry a refused combined item once; OpenPGP Settings retry can reread its
-held current-item or conditional legacy refusal once per press. A second denial remains cached.
+held current-bundle refusal once per press. A second denial remains cached.
 Deterministic decode/version failures are never cleared by that retry.
 
-Retained originals are a compatibility snapshot, not a synchronization mechanism. Once `secrets-v1`
-exists, ordinary startup does not import later changes made by 0.18.0; the validated OpenPGP recovery
-path below is an explicit exception. New-version saves and token resets update the combined item only.
-Explicit logout removes the
-matching JID and `last_user` from the combined item, the old layout, and their migration backups;
-OpenPGP forget does the same for its passphrase. Erasure also clears cached outcomes for matching
-backup/recovery names whose reads failed, so a successful erase cannot leave the account blocked
-by a deleted copy's error when saving its next key. Forget runs its locks, disk work and keychain
+Retained originals are a compatibility snapshot, not a synchronization mechanism. Ordinary startup
+never imports later changes made by 0.18.0. New-version saves and token resets update the combined
+item only. Explicit logout removes the matching JID and `last_user` from the combined item, the old
+layout, and their migration backups; OpenPGP forget does the same for its passphrase, including
+account-scoped recovery copies already inside the bundle.
+Forget runs its locks, disk work and keychain
 authorization on the blocking pool, so the command does not freeze the window. Each account's unlock,
 backup import, subkey rotation and forget take turns, in request order: an unlock requested after a
 forget's deadline passes waits until forget ends, so a replacement key is never saved under the
@@ -650,26 +648,17 @@ recovery atomically writes the previous key back and attempts to remove the sibl
 `restore_recovery_*` and `interrupted_second_restore_recovers_on_restart` storage tests cover this
 contract.
 
-When a key file exists but the combined passphrase is missing or fails real decryption, OpenPGP
-requests the same-named old item on demand. A completed read or denial is cached per account for the
-launch; transient failures may retry. Only a candidate that decrypts that key is adopted into the
-bundle. Adoption preserves a different replaced value under a unique, account-scoped
-`keychain-recovery:` name, without overwriting an older recovery copy. The normal layout writes this
-copy and the new slot together in one atomic combined-item update and one revision bump. Explicit forget
-also removes these matching copies. Unlock tries these already-loaded, account-scoped recovery copies
-before reading an old item or reporting key-unrecoverable. A matching loaded copy is validated by
-decrypting the key and used in memory, without adopting it back into the shared slot. Release and Dev
-can therefore unlock different local key files without flipping that slot, bumping the revision or
-invalidating the other running cache. Recovery from a validated old item still adopts safely and
-preserves the replaced value. Readable loaded copies need no extra keychain read or prompt. Invalid copies are
-skipped, and failed lookup preserves the original unlock error. A valid current passphrase never
-reads recovery copies or the old item. If recovery fails (including a denied read or
-invalid legacy base64), it is logged, but the original missing/decrypt failure is returned so the UI
-still recognizes `key-unrecoverable`. If persisting the adoption fails, the
-valid recovered key remains usable using its old protected backing, and the write failure is logged.
-This exceptional recovery may request access to that older item once. Stale passwords and MCP tokens
-are not guessed from differing strings: detecting which value is valid requires authentication
-outside this storage layer. The encrypted key files and browser/IndexedDB data are untouched; the native app has no OMEMO keychain backend, and
+When a key file exists but the current passphrase is missing or fails real decryption, unlock
+tries only account-scoped `keychain-recovery:` copies already loaded from `secrets-v1`. A copy that
+decrypts the key is used in memory, without replacing the active slot, bumping the revision or
+invalidating another running cache. Release and Dev can therefore unlock different local key
+files without flipping their shared slot. Invalid copies are skipped; failed lookup preserves the
+original missing/decrypt error so the UI still recognizes `key-unrecoverable`. A valid current
+passphrase never looks up recovery copies. Explicit forget removes the matching bundled copies.
+No path reads or adopts an individual old passphrase, even after an explicit keychain retry.
+Keys protected only by old items stay locked until backup recovery or replacement; creating a
+new key does not decrypt history protected by the previous key. The encrypted key files and
+browser/IndexedDB data are untouched; the native app has no OMEMO keychain backend, and
 unrecognized entries under the service are preserved too.
 
 Startup no longer requests migration approvals for individual old items. A trusted current bundle
@@ -835,20 +824,21 @@ FLUUX_E2E_PORT=5197 npm run test:e2e -- --project=backup-recovery-chromium --pro
 bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-recovery-server server
 bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-recovery-file file
 bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-recovery-retry retry
-bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-recovery-retry-desync retry-desync
 
 ```
 
 The former `migration-*` and `retry-copy` journeys required automatic enumeration of individual
 legacy items and have been retired. The storage regression suite now checks that startup leaves
 those items unread, including refused originals and separately stored backup/recovery copies.
-The `retry` and `retry-desync` journeys retain the separate conditional OpenPGP recovery read.
+The former `retry-desync` journey depended on old-item passphrase recovery and is also retired.
+The `retry` journey now exercises a refused current bundle; server/file fixtures keep the valid
+passphrase only in an old item, which must remain unread before and after backup recovery.
 
 Each native invocation runs restore and process restart with the same scratch storage, bounds its
 owned processes and refuses to replay an existing lab. It substitutes `security` and `codesign`
 commands and rejects any attempted use. The host runs only with `--run-recovery-host` and a scratch
 HOME marker; normal `cargo test` compiles it but does not open a window. The `retry` journey keeps
-the key's real passphrase in its old fixture item, declines the startup restore, opens the Settings
+the key's real passphrase in its refused current bundle, declines the startup restore, opens the Settings
 panel, refuses the first press and allows the last. Between them, a press waits on a held prompt
 until its time limit (shortened for that press) expires: the store must answer `pending`, the panel
 must keep the failure and its button, and once the prompt is refused the store must answer `held`
@@ -858,13 +848,9 @@ offer **Use the unlocked key**, whose press reads nothing. Before the first and 
 calls the login prewarm and the normal unlock,
 unregisters the plugin and lets the App's registration hook register a new one (declining the restore the App offers again), reconnects, and reopens Settings. The driver
 marks each of these steps in the operation log, which must show no read in any of them or after the
-refused held prompt, one conditional read for this key's old passphrase at startup and one request
-for that item per press, none when the unlocked key is used, the key file unchanged while locked,
-no fresh-account route, and only the adopted current bundle read on restart. The `retry-desync`
-journey gives the combined item a stale passphrase, so nothing migrates and the key is desynced; it
-runs the same presses and steps from the panel inside the startup identity choice, and its log must show only
-that account's old item, once at startup and once per press, then only the combined item after
-restart. After each restore,
+refused held prompt, one current-bundle read at startup and one request for that item per press,
+none when the unlocked key is used, the key file unchanged while locked, no fresh-account route,
+and only the current bundle read on restart. No journey may read an individual old item. After each restore,
 the `server` and `file` journeys check that the restored account is not offered the retry, that a
 direct retry request answers with the restored key, and that nothing reads an old item. These fixtures prove the
 application and injected native storage chain, not a real login keychain, signing identity, remote

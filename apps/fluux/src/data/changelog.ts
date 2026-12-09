@@ -28,7 +28,8 @@ export const changelog: ChangelogEntry[] = [
       type: 'changed',
       items: [
         'Fluux uses less processor time while many messages arrive, such as when catching up after a reconnect: it now saves its badge diagnostics at most once a second instead of after every badge decision',
-        'macOS: Fluux no longer automatically imports old individual keychain items at launch. Existing combined secrets still work; if your sign-in was saved only in the old items, sign in again. Old items are kept, and OpenPGP recovery may still request access to an old passphrase',
+        'macOS: Fluux no longer imports old individual keychain items at launch. Existing combined secrets still work; if your sign-in was saved only in the old items, sign in again. Old items are kept',
+        'macOS: OpenPGP no longer reads old individual passphrases at launch or during recovery, so those items cannot prompt again. If your key depends on one, it stays locked until you restore from a backup or create a new key. Signing in again or creating a new key does not recover encrypted history',
         'macOS: if your MCP token was saved only in an old individual keychain item, Fluux creates a new token at the next MCP start. Set up your MCP clients again with the new token',
         'While a file uploads, the message box shows a ring that fills with the percentage without spinning',
         'The login screen\'s Advanced mode is now an on/off switch on its own row under Remember me, the same switch as in Settings, with the server field opening right after it',

@@ -1,10 +1,9 @@
 //! FLM-343: opt-in, unsigned native app journey. This executable includes the
 //! production OpenPGP commands with test-only storage constructors. There is no
 //! OS credential store, signing or installed application access.
-//! FLM-304 adds the `retry` journey: the user's explicit retry of a refused
-//! keychain read from the Settings Advanced panel, and `retry-desync`: the same
-//! retry inside the startup identity choice, for a key whose combined item holds
-//! a stale passphrase and whose refused old item holds the real one.
+//! The `retry` journey exercises explicit retry of a refused current bundle
+//! from Settings. Server/file recovery instead leaves old-only keys locked
+//! until backup restore; neither path reads an individual old passphrase.
 #![allow(dead_code)]
 #[cfg(not(test))]
 compile_error!("the recovery host requires test-only storage constructors");
@@ -38,7 +37,7 @@ mod host {
     };
     const JID: &str = "you@fluux.chat";
     fn retry_item() -> String {
-        openpgp_storage::keyring_account(JID)
+        "secrets-v1".into()
     }
     fn old_items() -> Vec<String> {
         let mut names = OLD_ITEMS.map(String::from).to_vec();
@@ -63,8 +62,8 @@ mod host {
             *lock.lock().unwrap() = open;
             answered.notify_all();
         }
-        /// FLM-304: set by the journey between its two retries; stands in for
-        /// the user allowing the macOS prompt. Without it every old item is refused.
+        /// Existing protected items require a simulated grant; newly written
+        /// fresh restore storage must remain independent of that authorization.
         fn granted(&self) -> bool {
             self.root.join("keychain-granted").is_file()
         }
@@ -108,10 +107,9 @@ mod host {
     impl Backend for Files {
         fn read(&self, a: &str) -> Result<Option<String>, StoreError> {
             self.audit("read", a);
-            // Items written before the app ran ask the user, who refuses
-            // unless the journey granted access; the app's own bundle item
-            // asks nothing.
-            if a != "secrets-fresh-v1" && a != "secrets-v1" && self.read_items().contains_key(a) {
+            // Refuse existing protected items until explicitly granted; the
+            // fresh restore item is independent of that authorization.
+            if a != "secrets-fresh-v1" && self.read_items().contains_key(a) {
                 let (lock, answered) = &*self.prompt;
                 drop(answered.wait_while(lock.lock().unwrap(), |open| *open).unwrap());
                 if !self.granted() {
@@ -206,8 +204,7 @@ mod host {
         fixture.raw.set_prompt_open(false);
     }
 
-    /// Old items read in each part of the retry journey, split at its notes.
-    fn old_reads_by_step(operations: &str, names: &[String]) -> Vec<(String, Vec<String>)> {
+    fn reads_by_step(operations: &str, names: &[String]) -> Vec<(String, Vec<String>)> {
         let mut steps = vec![("startup".to_string(), Vec::new())];
         for line in operations.split("phase restart\n").next().unwrap().lines() {
             if let Some(label) = line.strip_prefix("note ") {
@@ -249,7 +246,7 @@ mod host {
         {
             return Err("decrypt mismatch".into());
         }
-        let retry = fixture.source.starts_with("retry");
+        let retry = fixture.source == "retry";
         let old_names = old_items();
         let fresh = fixture.raw.fresh_accounts().map_err(|e| e.to_string())?;
         // The retry unlocks the existing key; it never restores into fresh items.
@@ -279,6 +276,12 @@ mod host {
             "restore"
         };
         let operations = fs::read_to_string(fixture.root.join("operations.log")).unwrap();
+        if operations.lines().any(|line| {
+            line.strip_prefix("read ")
+                .is_some_and(|item| old_names.iter().any(|name| name == item))
+        }) {
+            return Err("recovery read an individual old item".into());
+        }
         if operations.lines().any(|line| line.starts_with("delete ")) {
             return Err("recovery attempted a deletion".into());
         }
@@ -292,8 +295,7 @@ mod host {
                 .filter(|item| old_names.iter().any(|name| name.as_str() == *item))
                 .map(str::to_string)
                 .collect();
-            // Successful recovery adopts the validated passphrase into the
-            // bundle; restart must never scan retained originals again.
+            // Restart reads only current or restored storage, never originals.
             let expected: &[String] = &[];
             if restarted_old != expected {
                 return Err(format!("wrong restart legacy reads: {restarted_old:?}"));
@@ -317,15 +319,14 @@ mod host {
         // Before each click, a prewarm, the normal unlock, the App's
         // registration of a new plugin, a reconnect and the panel shown again
         // (FLM-408 R3) each read nothing. recovery_note proved the key file
-        // unchanged up to each step. Conditional recovery reads only this
-        // key's old item, never a service-wide migration scan. FLM-408 R4:
+        // unchanged up to each step. The retry reads only the current bundle,
+        // never an individual old item. FLM-408 R4:
         // after the first refusal, a press that outlives its time limit on an
         // open prompt reads once, and nothing reads while it waits or after
         // the user refuses that prompt. FLM-408 R5: from Settings, the user
         // allows the last press's prompt only after it timed out; its reads
         // unlock the key, and the press that then uses it reads nothing.
         if retry && !fixture.restart {
-            let late_grant = fixture.source == "retry";
             let refused = vec![retry_item()];
             let granted = refused.clone();
             let startup = refused.clone();
@@ -339,17 +340,15 @@ mod host {
                     expected.push(("click-1".into(), refused.clone()));
                     expected.push(("timeout-1".into(), refused.clone()));
                     expected.push(("answered-1".into(), Vec::new()));
-                } else if late_grant {
+                } else {
                     expected.push(("timeout-2".into(), granted.clone()));
                     expected.push(("ready-2".into(), Vec::new()));
                     expected.push(("click-2".into(), Vec::new()));
-                } else {
-                    expected.push(("click-2".into(), granted.clone()));
                 }
             }
-            let steps = old_reads_by_step(&operations, &old_names);
+            let steps = reads_by_step(&operations, &[retry_item()]);
             if steps != expected {
-                return Err(format!("old items read outside an explicit retry: {steps:?}"));
+                return Err(format!("current bundle read outside an explicit retry: {steps:?}"));
             }
         }
         fs::write(fixture.root.join(format!("{phase}-passed")), b"passed")
@@ -377,13 +376,7 @@ mod host {
         fs::create_dir_all(&root).unwrap();
         let restart = root.join("restore-passed").exists();
         let source = std::env::var("FLUUX_RECOVERY_SOURCE").unwrap_or_else(|_| "server".into());
-        assert!([
-            "server",
-            "file",
-            "retry",
-            "retry-desync"
-        ]
-        .contains(&source.as_str()));
+        assert!(["server", "file", "retry"].contains(&source.as_str()));
         let raw = Files {
             root: root.clone(),
             lock: Arc::new(Mutex::new(())),
@@ -408,26 +401,21 @@ mod host {
                 .encrypt(JID, &[original.public_armored], &envelope)
                 .unwrap();
             fs::write(root.join("original-ciphertext.asc"), ciphertext).unwrap();
-            if source.starts_with("retry") {
-                // FLM-304: the old keychain item holds this key's real
-                // passphrase, so only a granted read of it unlocks the key.
-                let pass = root.join("keys").join("openpgp").join(format!("{JID}.pass"));
-                let mut items = raw.read_items();
+            let pass = root.join("keys").join("openpgp").join(format!("{JID}.pass"));
+            let encoded = fs::read_to_string(&pass).unwrap().trim().to_owned();
+            let mut items = raw.read_items();
+            items.insert(format!("openpgp_passphrase:{JID}"), encoded.clone());
+            if source == "retry" {
                 items.insert(
-                    format!("openpgp_passphrase:{JID}"),
-                    fs::read_to_string(&pass).unwrap().trim().into(),
+                    "secrets-v1".into(),
+                    serde_json::json!({"version": 1, "items": {format!("openpgp_passphrase:{JID}"): encoded}}).to_string(),
                 );
-                if source == "retry-desync" {
-                    // The combined item exists, so nothing migrates, and its
-                    // stale passphrase leaves the key desynced.
-                    items.insert(
-                        "secrets-v1".into(),
-                        serde_json::json!({"version": 1, "items": {format!("openpgp_passphrase:{JID}"): "b2xk"}}).to_string(),
-                    );
-                }
-                fs::write(root.join("fixture-items.json"), serde_json::to_vec(&items).unwrap()).unwrap();
-                fs::remove_file(pass).unwrap();
             }
+            fs::write(
+                root.join("fixture-items.json"),
+                serde_json::to_vec(&items).unwrap(),
+            ).unwrap();
+            fs::remove_file(pass).unwrap();
             fs::copy(root.join("fixture-items.json"), root.join("initial-items.json")).unwrap();
             fs::copy(
                 root.join("keys/openpgp/you@fluux.chat.tsk.asc"),
@@ -460,7 +448,7 @@ mod host {
                 openpgp::openpgp_validate_cert, openpgp::openpgp_encrypt, openpgp::openpgp_decrypt])
             .setup(move |app| {
                 // The retry is offered only when the server has no backup.
-                let url = format!("http://127.0.0.1:5197/demo.html?tutorial=false&e2ee=recovery{}", if source.starts_with("retry") { "&recoveryBackup=absent" } else { "" });
+                let url = format!("http://127.0.0.1:5197/demo.html?tutorial=false&e2ee=recovery{}", if source == "retry" { "&recoveryBackup=absent" } else { "" });
                 tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External(url.parse().unwrap()))
                     .initialization_script(format!("window.__FLUUX_RECOVERY_RESTART__ = {}; window.__FLUUX_RECOVERY_META__ = {}; window.__FLUUX_RECOVERY_SOURCE__ = {};", restart, metadata(), serde_json::to_string(&source).unwrap()))
                     .initialization_script(format!("window.__FLUUX_RECOVERY_EXPECTED_BUILD__ = {};", serde_json::to_string(&std::env::var("FLUUX_RECOVERY_BUILD").expect("run the recovery launcher to identify its app build")).unwrap()))

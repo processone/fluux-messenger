@@ -1,6 +1,7 @@
 //! macOS keychain access lists belong to items, not services. Share one cached
-//! item across desktop consumers. Startup never imports or retires legacy items;
-//! conditional OpenPGP recovery and explicit erasure remain separate operations.
+//! item across desktop consumers. No unlock or retry reads legacy passphrases;
+//! old-only keys stay locked until backup restore or replacement. Only explicit
+//! logout/forget erases retained legacy items.
 use crate::credentials::SecretStore;
 use crate::keychain_refusal::{RefusalState, RefusedRetry};
 use serde::{Deserialize, Serialize};
@@ -121,21 +122,12 @@ pub trait Backend: SecretStore {
 struct Bundle {
     version: u32,
     items: BTreeMap<String, String>,
-    // On-demand OpenPGP recovery reads, never serialized into the live bundle.
-    #[serde(skip)]
-    legacy_reads: BTreeMap<String, StoreResult<Option<String>>>,
-}
-impl Bundle {
-    fn failed_read(&self, account: &str) -> Option<&StoreError> {
-        self.legacy_reads.get(account)?.as_ref().err()
-    }
 }
 impl Default for Bundle {
     fn default() -> Self {
         Self {
             version: 1,
             items: BTreeMap::new(),
-            legacy_reads: BTreeMap::new(),
         }
     }
 }
@@ -226,29 +218,10 @@ impl<S: Backend> Secrets<S> {
             return Ok(bundle);
         }
         // Absence is a new store, not permission to decrypt old per-account
-        // items. Retain them for older clients and conditional OpenPGP recovery.
+        // items. Retain them for older clients; old-only keys need backup restore
+        // or replacement rather than an authorization prompt on each launch.
         Ok(Bundle::default())
     }
-    pub fn legacy_candidate(&self, account: &str) -> Result<Option<String>, String> {
-        self.access("legacy recovery", |bundle| {
-            if let Some(result) = bundle.legacy_reads.get(account) {
-                return result.clone();
-            }
-            let result = self.store.read(account);
-            // A completed read (including absence) or a user denial is one-shot.
-            // A transient platform failure still retries, like the bundle read.
-            if result
-                .as_ref()
-                .err()
-                .is_none_or(|error| error.user_denial())
-            {
-                bundle.legacy_reads.insert(account.into(), result.clone());
-            }
-            result
-        })
-        .map_err(|error| error.to_string())
-    }
-
     pub fn recovery_candidates(&self, account: &str) -> Result<Vec<String>, String> {
         self.access("recovery copies", |bundle| {
             let prefix = recovery_prefix(account);
@@ -258,34 +231,6 @@ impl<S: Backend> Secrets<S> {
                 .filter(|(name, _)| name.starts_with(&prefix))
                 .map(|(_, value)| value.clone())
                 .collect())
-        })
-        .map_err(|error| error.to_string())
-    }
-
-    pub fn adopt_legacy(&self, account: &str, secret: &str) -> Result<(), String> {
-        self.access("adopt legacy", |bundle| {
-            if bundle
-                .items
-                .get(account)
-                .is_some_and(|current| current == secret)
-            {
-                return Ok(());
-            }
-            let mut adopted = bundle.clone();
-            if let Some(previous) = bundle.items.get(account).cloned().filter(|previous| {
-                !bundle.items.iter().any(|(name, value)| {
-                    name.starts_with(&recovery_prefix(account)) && value == previous
-                })
-            }) {
-                let name = format!("{}{}", recovery_prefix(account), uuid::Uuid::new_v4());
-                adopted.items.insert(name.clone(), previous.clone());
-            }
-            // In the normal layout both values share one atomic item update.
-            // Do not add an intermediate write (and revision bump).
-            adopted.items.insert(account.into(), secret.into());
-            self.store.set(ACCOUNT, &Self::encode(&adopted)?)?;
-            *bundle = adopted;
-            Ok(())
         })
         .map_err(|error| error.to_string())
     }
@@ -410,8 +355,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
         };
         let held = match cache.as_ref() {
             Some(Err(error)) => error.user_denial(),
-            Some(Ok(bundle)) => bundle.failed_read(account).is_some_and(StoreError::user_denial),
-            None => false,
+            _ => false,
         };
         Ok(if held { RefusalState::Held } else { RefusalState::NotHeld })
     }
@@ -442,45 +386,14 @@ impl<S: Backend> SecretStore for Secrets<S> {
                     }
                 }
             }
-            Some(Ok(bundle)) => {
-                let Some(_) = bundle.failed_read(account).filter(|error| error.user_denial())
-                else {
-                    return Ok(RefusedRetry::NothingRefused);
-                };
-                let source = account.to_string();
-                match self.store.read(&source) {
-                    Ok(value) => {
-                        bundle.legacy_reads.insert(source, Ok(value));
-                        Ok(RefusedRetry::Read)
-                    }
-                    Err(error) if error.user_denial() => {
-                        bundle.legacy_reads.insert(source, Err(error));
-                        Ok(RefusedRetry::RefusedAgain)
-                    }
-                    // The earlier refusal stays cached, including for a copy.
-                    Err(error) => Err(error.to_string()),
-                }
-            }
             _ => Ok(RefusedRetry::NothingRefused),
         }
-    }
-    fn legacy_candidate(&self, account: &str) -> Result<Option<String>, String> {
-        if self.is_fresh(account).map_err(|e| e.to_string())? {
-            return Ok(None);
-        }
-        Secrets::legacy_candidate(self, account)
     }
     fn recovery_candidates(&self, account: &str) -> Result<Vec<String>, String> {
         if self.is_fresh(account).map_err(|e| e.to_string())? {
             return Ok(Vec::new());
         }
         Secrets::recovery_candidates(self, account)
-    }
-    fn adopt_legacy(&self, account: &str, secret: &str) -> Result<(), String> {
-        if self.is_fresh(account).map_err(|e| e.to_string())? {
-            return Err("A restored account never adopts old items".into());
-        }
-        Secrets::adopt_legacy(self, account, secret)
     }
     fn get(&self, account: &str) -> Result<Option<String>, String> {
         if self.is_fresh(account).map_err(|e| e.to_string())? {
@@ -565,7 +478,6 @@ impl<S: Backend> Secrets<S> {
             let mut changed = false;
             for name in &copies {
                 changed |= updated.items.remove(name).is_some();
-                updated.legacy_reads.insert(name.clone(), Ok(None));
             }
             if changed {
                 self.store.set(ACCOUNT, &Self::encode(&updated)?)?;
@@ -1443,7 +1355,6 @@ mod tests {
         reads: Mutex<Vec<String>>,
         scans: Mutex<usize>,
         writes: Mutex<Vec<String>>,
-        snapshots: Mutex<Vec<BTreeMap<String, String>>>,
         deletes: Mutex<Vec<String>>,
         read_error: Mutex<Option<(StoreError, usize)>>,
         fresh_read_error: Mutex<Option<(StoreError, usize)>>,
@@ -1472,12 +1383,6 @@ mod tests {
                 account.into(),
                 secret.into(),
             );
-            if is_bundle(account) {
-                let stored = self.items.lock().unwrap().get(account).cloned().unwrap();
-                if let Ok(bundle) = serde_json::from_str::<Bundle>(&stored) {
-                    self.snapshots.lock().unwrap().push(bundle.items);
-                }
-            }
             Ok(())
         }
         fn delete(&self, account: &str) -> Result<(), String> {
@@ -1640,27 +1545,6 @@ mod tests {
         assert!(restarted.store.deletes.lock().unwrap().is_empty());
     }
 
-    // Conditional OpenPGP recovery remains a separate authorization boundary.
-    #[test]
-    fn legacy_recovery_can_still_request_access_without_a_current_bundle() {
-        let raw = legacy();
-        let account = "openpgp_passphrase:alice@example.com";
-        raw.item_read_errors.lock().unwrap().insert(
-            account.into(), (StoreError::denied(), 1));
-        let store = Secrets::new(raw);
-        assert!(store.get(account).unwrap().is_none());
-        assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT]);
-        assert!(store.legacy_candidate(account).is_err());
-        assert!(store.legacy_candidate(account).is_err());
-        assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT, account]);
-        assert_eq!(store.refused_access(account), Ok(RefusalState::Held));
-        assert_eq!(store.retry_refused_access(account), Ok(RefusedRetry::Read));
-        assert_eq!(store.legacy_candidate(account).unwrap().as_deref(), Some("dGVzdC1wYXNz"));
-        assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT, account, account]);
-        assert!(store.get(account).unwrap().is_none());
-        assert_eq!(*store.store.scans.lock().unwrap(), 0);
-    }
-
     // FLM-66: all startup consumers share exactly one item read.
     #[test]
     fn startup_reads_one_keychain_item_once() {
@@ -1785,8 +1669,6 @@ mod tests {
         assert_eq!(store.get(bob).unwrap().as_deref(), Some("aW5hY3RpdmUta2V5"));
         assert_eq!(store.get("mcp-token").unwrap().as_deref(), Some("test-token"));
         assert!(crate::credentials::load(&store).unwrap().is_some());
-        // Never an old-layout candidate for the restored account.
-        assert_eq!(SecretStore::legacy_candidate(&store, alice).unwrap(), None);
         assert!(SecretStore::recovery_candidates(&store, alice).unwrap().is_empty());
         // Later writes stay in the fresh item.
         store.set(alice, "rotated").unwrap();
@@ -1881,45 +1763,6 @@ mod tests {
         assert_eq!(store.refused_access(account), Ok(RefusalState::Held));
         assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT, ACCOUNT]);
         assert_eq!(store.retry_refused_access(account), Ok(RefusedRetry::Read));
-    }
-
-    // FLM-304: a refused old item of one account is retried for that account
-    // only, and only on request.
-    #[test]
-    fn flm304_retry_rereads_only_this_accounts_refused_old_item() {
-        let alice = "openpgp_passphrase:alice@example.com";
-        let bob = "openpgp_passphrase:bob@example.org";
-        let store = combined();
-        store
-            .store
-            .item_read_errors
-            .lock()
-            .unwrap()
-            .insert(alice.into(), (StoreError::denied(), 2));
-        let alice_reads = || {
-            store
-                .store
-                .reads
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|a| *a == alice)
-                .count()
-        };
-        assert!(store.legacy_candidate(alice).is_err());
-        assert!(store.legacy_candidate(alice).is_err());
-        assert_eq!(alice_reads(), 1);
-        assert_eq!(store.refused_access(alice), Ok(RefusalState::Held));
-        assert_eq!(store.refused_access(bob), Ok(RefusalState::NotHeld));
-        assert_eq!(store.retry_refused_access(bob), Ok(RefusedRetry::NothingRefused));
-
-        assert_eq!(store.retry_refused_access(alice), Ok(RefusedRetry::RefusedAgain));
-        assert!(store.legacy_candidate(alice).is_err());
-        assert_eq!(alice_reads(), 2);
-        assert_eq!(store.retry_refused_access(alice), Ok(RefusedRetry::Read));
-        assert_eq!(store.legacy_candidate(alice).unwrap().as_deref(), Some("dGVzdC1wYXNz"));
-        assert_eq!(alice_reads(), 3);
-        assert!(store.store.reads.lock().unwrap().iter().all(|a| a != bob));
     }
 
     // FLM-304 with FLM-343: a restored account never reads its old items, so
@@ -2241,41 +2084,9 @@ mod tests {
         store.store.set(account, "late-old-copy").unwrap();
         store.delete(account).unwrap();
         assert!(!store.store.items.lock().unwrap().contains_key(account));
-        assert!(store.legacy_candidate(account).unwrap().is_none());
+        assert!(store.get(account).unwrap().is_none());
     }
-    // FLM-79 R2: a recovery read is on-demand and bounded to once per account.
-    #[test]
-    fn legacy_recovery_reads_once_and_adoption_survives_restart() {
-        let store = combined();
-        let account = "openpgp_passphrase:alice@example.com";
-        assert!(store.get(account).unwrap().is_some());
-        store.store.set(account, "cmVwbGFjZWQta2V5").unwrap();
-        assert_eq!(
-            store.legacy_candidate(account).unwrap().as_deref(),
-            Some("cmVwbGFjZWQta2V5")
-        );
-        assert_eq!(
-            store.legacy_candidate(account).unwrap().as_deref(),
-            Some("cmVwbGFjZWQta2V5")
-        );
-        assert_eq!(
-            store
-                .store
-                .reads
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|a| a.as_str() == account)
-                .count(),
-            1
-        );
-        store.set(account, "cmVwbGFjZWQta2V5").unwrap();
-        let store = Secrets::new(store.store);
-        assert_eq!(
-            store.get(account).unwrap().as_deref(),
-            Some("cmVwbGFjZWQta2V5")
-        );
-    }
+
     // FLM-79 R4: status codes, not error wording, govern denial caching.
     #[test]
     fn denial_text_without_a_denial_code_is_not_cached() {
@@ -2310,47 +2121,41 @@ mod tests {
         let store = Secrets::new(store.store);
         assert!(store.get(account).unwrap().is_none());
     }
-    // FLM-79 S4 / FLM-84 F4: one atomic adoption preserves the replaced value
-    // alongside the new slot; explicit forget removes the recovery copy too.
+    fn loaded_recovery_store() -> Secrets<FakeStore> {
+        let raw = combined().store;
+        let mut bundle: Bundle = serde_json::from_str(&raw.get(ACCOUNT).unwrap().unwrap()).unwrap();
+        for (account, value) in [
+            ("openpgp_passphrase:alice@example.com", "dGVzdC1wYXNz"),
+            ("openpgp_passphrase:bob@example.org", "aW5hY3RpdmUta2V5"),
+        ] {
+            bundle.items.insert(
+                format!("{}previous", recovery_prefix(account)),
+                value.into(),
+            );
+        }
+        raw.set(ACCOUNT, &Secrets::<FakeStore>::encode(&bundle).unwrap())
+            .unwrap();
+        raw.reads.lock().unwrap().clear();
+        Secrets::new(raw)
+    }
+
+    // Existing bundled copies remain available, and explicit forget still erases them.
     #[test]
-    fn adoption_preserves_replaced_values_before_overwrite() {
-        let store = combined();
+    fn explicit_forget_removes_loaded_recovery_copies() {
+        let store = loaded_recovery_store();
         let account = "openpgp_passphrase:alice@example.com";
-        let previous = store.get(account).unwrap().unwrap();
-        store.store.snapshots.lock().unwrap().clear();
-        store.store.writes.lock().unwrap().clear();
-        store.adopt_legacy(account, "recovered-passphrase").unwrap();
-        assert_eq!(*store.store.writes.lock().unwrap(), [ACCOUNT]);
-        let snapshots = store.store.snapshots.lock().unwrap();
-        assert_eq!(snapshots.len(), 1);
-        let saved = snapshots[0]
-            .iter()
-            .find(|(name, value)| {
-                name.starts_with(&recovery_prefix(account)) && *value == &previous
-            })
-            .unwrap()
-            .0
-            .clone();
-        assert_eq!(snapshots[0].get(&saved), Some(&previous));
-        assert_eq!(
-            snapshots[0].get(account).map(String::as_str),
-            Some("recovered-passphrase")
-        );
-        drop(snapshots);
-        store.adopt_legacy(account, "another-passphrase").unwrap();
-        assert_eq!(*store.store.writes.lock().unwrap(), [ACCOUNT, ACCOUNT]);
-        let bundle: Bundle =
-            serde_json::from_str(store.store.items.lock().unwrap().get(ACCOUNT).unwrap()).unwrap();
-        assert_eq!(
-            bundle
-                .items
-                .keys()
-                .filter(|name| name.starts_with(&recovery_prefix(account)))
-                .count(),
-            2
-        );
+        let saved = format!("{}previous", recovery_prefix(account));
+        assert_eq!(store.get(&saved).unwrap().as_deref(), Some("dGVzdC1wYXNz"));
         store.delete(account).unwrap();
+        assert!(store.get(account).unwrap().is_none());
         assert!(store.get(&saved).unwrap().is_none());
+        assert!(store.recovery_candidates(account).unwrap().is_empty());
+        assert_eq!(
+            store
+                .recovery_candidates("openpgp_passphrase:bob@example.org")
+                .unwrap(),
+            ["aW5hY3RpdmUta2V5"]
+        );
         assert!(!store.store.items.lock().unwrap().contains_key(account));
     }
     // FLM-79 S1: real bundle deletion errors still allow macOS pointer cleanup.
@@ -2365,33 +2170,19 @@ mod tests {
         let store = Secrets::new(store.store);
         assert!(crate::credentials::load(&store).unwrap().is_none());
     }
-    // FLM-79 S4: a backup write failure must leave the replaced value live.
-    #[test]
-    fn refused_recovery_backup_never_overwrites_the_replaced_value() {
-        let store = combined();
-        let account = "openpgp_passphrase:alice@example.com";
-        let previous = store.get(account).unwrap().unwrap();
-        *store.store.fail_write.lock().unwrap() = true;
-        assert!(store.adopt_legacy(account, "new-passphrase").is_err());
-        assert_eq!(store.get(account).unwrap(), Some(previous.clone()));
-        assert!(store.recovery_candidates(account).unwrap().is_empty());
-        let restarted = Secrets::new(store.store);
-        assert_eq!(restarted.get(account).unwrap(), Some(previous));
-        assert!(restarted.recovery_candidates(account).unwrap().is_empty());
-    }
-    // Captain's T2: selecting an account's loaded recovery copies must not
-    // decrypt another keychain item or include another account's copies.
+
+    // Account-scoped loaded copies must not cause another physical keychain read.
     #[test]
     fn recovery_copy_lookup_uses_only_the_loaded_account_values() {
-        let store = combined();
-        let alice = "openpgp_passphrase:alice@example.com";
-        let previous = store.get(alice).unwrap().unwrap();
-        store.adopt_legacy(alice, "new-alice-passphrase").unwrap();
-        store
-            .adopt_legacy("openpgp_passphrase:bob@example.org", "new-bob-passphrase")
-            .unwrap();
+        let store = loaded_recovery_store();
+        store.get("last_user").unwrap();
         store.store.reads.lock().unwrap().clear();
-        assert_eq!(store.recovery_candidates(alice).unwrap(), [previous]);
+        assert_eq!(
+            store
+                .recovery_candidates("openpgp_passphrase:alice@example.com")
+                .unwrap(),
+            ["dGVzdC1wYXNz"]
+        );
         assert!(store.store.reads.lock().unwrap().is_empty());
     }
     // FLM-93 F2: explicit wipe retries cached Deny/Cancel once, not ordinary logout.
