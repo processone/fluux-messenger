@@ -932,6 +932,7 @@
             "toolLocations": "Où trouver ces outils ?",
             "consoleLocation": "Une fois ce mode activé, ouvrez la console depuis la palette de commandes.",
             "serverLocation": "Le champ du serveur personnalisé apparaît sur l’écran de connexion.",
+            "minimumLocation": "Le niveau de connexion minimal apparaît sur l’écran de connexion puis, une fois connecté, sous Connexion dans Profil › Compte.",
             "title": "Avancé",
             "warning": "Ces options sont réservées aux utilisateurs avertis. Les modifier peut empêcher la connexion ou affaiblir la sécurité.",
             "empty": "Les options avancées apparaîtront ici.",

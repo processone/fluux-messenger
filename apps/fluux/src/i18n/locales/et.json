@@ -1367,6 +1367,7 @@
             "toolLocations": "Kust need tööriistad leida?",
             "consoleLocation": "Pärast selle režiimi lubamist ava konsool käsupaletist.",
             "serverLocation": "Kohandatud serveri väli ilmub sisselogimiskuvale.",
+            "minimumLocation": "Minimaalne ühenduse tase kuvatakse sisselogimisekraanil ning pärast sisselogimist jaotises Ühendus alajaotuses Profiil › Konto.",
             "title": "Täpsem",
             "warning": "Need valikud on mõeldud kogenud kasutajatele. Nende muutmine võib ühenduse katkestada või turvalisust nõrgendada.",
             "empty": "Täpsemad valikud kuvatakse siin.",

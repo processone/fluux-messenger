@@ -929,6 +929,7 @@
             "toolLocations": "Where to find these tools",
             "consoleLocation": "Once this mode is enabled, open the console from the command palette.",
             "serverLocation": "The custom server field appears on the sign-in screen.",
+            "minimumLocation": "The minimum connection level appears on the sign-in screen and, once signed in, under Connection in Profile › Account.",
             "title": "Advanced",
             "warning": "These options are for advanced users. Changing them can break connectivity or weaken security.",
             "empty": "Advanced options will appear here.",

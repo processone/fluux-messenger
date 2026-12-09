@@ -4,6 +4,7 @@ import { setPlatformForTesting } from '@/platform'
 import { saveConnectionMinimum } from '@/utils/connectionMinimum'
 import { loadNativeMinimumLevels } from '@/utils/nativeMinimumLevels'
 import { AccountSection } from './AccountSection'
+import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 
 const native = vi.hoisted(() => ({ levels: [] as number[] }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => native.levels }))
@@ -17,7 +18,7 @@ vi.mock('@/hooks/useRouteSync', () => ({ useRouteSync: () => ({ navigateToSettin
 vi.mock('./ConnectionSecurityRow', () => ({ ConnectionSecurityRow: () => null }))
 
 let restore: () => void
-beforeEach(() => { localStorage.clear(); restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' }) })
+beforeEach(() => { localStorage.clear(); useAdvancedModeStore.getState().setAdvancedMode(false); restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' }) })
 afterEach(() => restore())
 
 // The approved plan keeps the selector reachable through the real Account section on a phone;
@@ -41,6 +42,7 @@ describe('Account section minimum level on a phone', () => {
   })
 
   it('lists Levels 1 and 2 when the qualified build reports them', async () => {
+    useAdvancedModeStore.getState().setAdvancedMode(true)
     native.levels = [1, 2]
     await loadNativeMinimumLevels()
     render(<AccountSection onChangePassword={vi.fn()} />)

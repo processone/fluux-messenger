@@ -1373,6 +1373,7 @@
             "toolLocations": "Fejn issib dawn l-għodod",
             "consoleLocation": "Wara li tattiva din il-modalità, iftaħ il-console mill-paletta tal-kmandi.",
             "serverLocation": "Il-qasam tas-server personalizzat jidher fuq l-iskrin tad-dħul.",
+            "minimumLocation": "Il-livell minimu tal-konnessjoni jidher fuq l-iskrin tad-dħul u, wara d-dħul, taħt Konnessjoni f’Profil › Kont.",
             "title": "Avvanzat",
             "warning": "Dawn l-għażliet huma għal utenti avvanzati. Il-bidla tagħhom tista' tkisser il-konnessjoni jew iddgħajjef is-sigurtà.",
             "empty": "L-għażliet avvanzati se jidhru hawn.",

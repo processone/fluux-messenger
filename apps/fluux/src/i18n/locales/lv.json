@@ -1368,6 +1368,7 @@
             "toolLocations": "Kur atrast šos rīkus",
             "consoleLocation": "Pēc šī režīma ieslēgšanas atveriet konsoli no komandu paletes.",
             "serverLocation": "Pielāgotā servera lauks parādās pieteikšanās ekrānā.",
+            "minimumLocation": "Minimālais savienojuma līmenis ir redzams pieteikšanās ekrānā, bet pēc pieteikšanās — sadaļā Savienojums sadaļā Profils › Konts.",
             "title": "Papildu",
             "warning": "Šīs opcijas ir paredzētas pieredzējušiem lietotājiem. To maiņa var pārtraukt savienojumu vai vājināt drošību.",
             "empty": "Papildu opcijas tiks parādītas šeit.",

@@ -5,6 +5,12 @@ All notable changes to Fluux Messenger are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased] - 0.19.1
+
+### Added
+
+- Desktop: an optional minimum connection level, which makes Fluux refuse a sign-in below the level you choose. It is an advanced option: turn on Advanced mode to see it on the sign-in screen, after the server field, and in Profile > Account. A level you saved stays visible and enforced with Advanced mode off. The web version does not offer it
+
 ## [0.19.0] - 2026-11-30
 
 ### Added

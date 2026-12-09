@@ -1365,6 +1365,7 @@
             "toolLocations": "Mistä nämä työkalut löytyvät?",
             "consoleLocation": "Kun tämä tila on käytössä, avaa konsoli komentopaletista.",
             "serverLocation": "Mukautetun palvelimen kenttä näkyy kirjautumisnäkymässä.",
+            "minimumLocation": "Pienin yhteystaso näkyy kirjautumisnäytössä ja kirjautumisen jälkeen kohdassa Yhteys kohdassa Profiili › Tili.",
             "title": "Lisäasetukset",
             "warning": "Nämä asetukset on tarkoitettu kokeneille käyttäjille. Niiden muuttaminen voi katkaista yhteyden tai heikentää tietoturvaa.",
             "empty": "Lisäasetukset näkyvät tässä.",

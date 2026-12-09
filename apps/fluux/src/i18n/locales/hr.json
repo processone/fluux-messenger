@@ -1367,6 +1367,7 @@
             "toolLocations": "Gdje pronaći ove alate",
             "consoleLocation": "Nakon uključivanja ovog načina otvorite konzolu iz palete naredbi.",
             "serverLocation": "Polje prilagođenog poslužitelja prikazuje se na zaslonu za prijavu.",
+            "minimumLocation": "Najniža razina veze prikazuje se na zaslonu za prijavu, a nakon prijave u odjeljku Veza u Profil › Račun.",
             "title": "Napredno",
             "warning": "Ove su opcije namijenjene naprednim korisnicima. Njihova promjena može narušiti vezu ili oslabiti sigurnost.",
             "empty": "Napredne će se opcije pojaviti ovdje.",

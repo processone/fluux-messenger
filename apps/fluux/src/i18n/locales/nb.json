@@ -1365,6 +1365,7 @@
             "toolLocations": "Hvor finner du disse verktøyene?",
             "consoleLocation": "Åpne konsollen fra kommandopaletten når denne modusen er aktivert.",
             "serverLocation": "Feltet for en egendefinert server vises på innloggingsskjermen.",
+            "minimumLocation": "Laveste tilkoblingsnivå vises på påloggingsskjermen og, etter pålogging, under Tilkobling i Profil › Konto.",
             "title": "Avansert",
             "warning": "Disse innstillingene er for avanserte brukere. Å endre dem kan bryte tilkoblingen eller svekke sikkerheten.",
             "empty": "Avanserte innstillinger vises her.",

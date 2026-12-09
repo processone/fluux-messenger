@@ -1365,6 +1365,7 @@
             "toolLocations": "Waar vind je deze hulpmiddelen?",
             "consoleLocation": "Open na het inschakelen van deze modus de console via het opdrachtenpalet.",
             "serverLocation": "Het veld voor een eigen server verschijnt op het aanmeldscherm.",
+            "minimumLocation": "Het minimale verbindingsniveau staat op het aanmeldscherm en, na het aanmelden, onder Verbinding in Profiel › Account.",
             "title": "Geavanceerd",
             "warning": "Deze opties zijn voor gevorderde gebruikers. Ze wijzigen kan de verbinding verstoren of de beveiliging verzwakken.",
             "empty": "Geavanceerde opties verschijnen hier.",

@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next'
+import { platform } from '@/platform'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { SettingsGroup } from '@/components/ui/SettingsGroup'
 import { SettingsRow } from '@/components/ui/SettingsRow'
@@ -30,6 +31,12 @@ export function AdvancedSettings() {
           <h4 className="text-sm font-medium text-fluux-text">{t('login.serverLabel')}</h4>
           <p className="mt-1 text-xs text-fluux-muted">{t('settings.advanced.serverLocation')}</p>
         </div>
+        {platform().shell !== 'web' && (
+          <div>
+            <h4 className="text-sm font-medium text-fluux-text">{t('connectionMinimum.label')}</h4>
+            <p className="mt-1 text-xs text-fluux-muted">{t('settings.advanced.minimumLocation')}</p>
+          </div>
+        )}
       </SettingsDisclosure>
     </section>
   )

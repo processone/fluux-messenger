@@ -1365,6 +1365,7 @@
             "toolLocations": "Hol találhatók ezek az eszközök?",
             "consoleLocation": "A mód bekapcsolása után nyissa meg a konzolt a parancspalettáról.",
             "serverLocation": "Az egyéni kiszolgáló mezője a bejelentkezési képernyőn jelenik meg.",
+            "minimumLocation": "A minimális kapcsolati szint a bejelentkezési képernyőn jelenik meg, bejelentkezés után pedig a Profil › Fiók menü Kapcsolat részében.",
             "title": "Speciális",
             "warning": "Ezek a beállítások haladó felhasználóknak szólnak. Módosításuk megszakíthatja a kapcsolatot vagy gyengítheti a biztonságot.",
             "empty": "A speciális beállítások itt jelennek meg.",
