@@ -1,4 +1,4 @@
-import { cbc } from '@noble/ciphers/aes'
+import { cbc } from '@noble/ciphers/aes.js'
 import { hkdf, hmacSha256 } from './hash'
 import { bytesEqual } from './bytes'
 

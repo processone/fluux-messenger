@@ -1,5 +1,4 @@
-import { x25519 as nobleX } from '@noble/curves/ed25519'
-import { ed25519, edwardsToMontgomeryPub, edwardsToMontgomeryPriv } from '@noble/curves/ed25519'
+import { ed25519, x25519 as nobleX } from '@noble/curves/ed25519.js'
 import type { Rng } from './bytes'
 
 export const x25519 = {
@@ -23,10 +22,10 @@ export function generateEd25519(rng: Rng): { priv: Uint8Array; pub: Uint8Array }
 
 /** Convert an Ed25519 public key to its Curve25519 (Montgomery) u-coordinate. */
 export function ed25519PubToMontgomery(edPub: Uint8Array): Uint8Array {
-  return edwardsToMontgomeryPub(edPub)
+  return ed25519.utils.toMontgomery(edPub)
 }
 
 /** Convert an Ed25519 seed to the clamped Montgomery scalar usable for X25519 DH. */
 export function ed25519SeedToMontgomeryPriv(seed: Uint8Array): Uint8Array {
-  return edwardsToMontgomeryPriv(seed)
+  return ed25519.utils.toMontgomerySecret(seed)
 }

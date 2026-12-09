@@ -1,4 +1,4 @@
-import { cbc } from '@noble/ciphers/aes'
+import { cbc } from '@noble/ciphers/aes.js'
 import { x25519, generateX25519 } from '../primitives/curve'
 import { hkdf, hmacSha256 } from '../primitives/hash'
 import { concatBytes, bytesEqual } from '../primitives/bytes'
