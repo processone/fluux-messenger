@@ -162,3 +162,12 @@ export function connectionMinimumForDisplay(jid: string): number {
   try { canonicalAccount(jid) } catch { return 0 }
   try { return readConnectionMinimum(jid) } catch { return -1 }
 }
+
+/** Test-only: tests that share this module start with no change pending, failed or refused. */
+export function resetConnectionMinimumForTesting(): void {
+  retirement = undefined
+  pendingSaves.clear()
+  failedSaves.clear()
+  refusedChanges.clear()
+  revisions.clear()
+}
