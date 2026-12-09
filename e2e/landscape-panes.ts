@@ -140,7 +140,9 @@ for (const phone of PHONES) {
       expect(open!.right - phone.inset).toBeCloseTo(56 + 13.65 * 16, 0)
       await shot(page, 'slide-open')
 
-      // A control that is not a row (the archive toggle) leaves the list open.
+      // Controls that are not rows leave the list open: the archive toggle, and a message request's Ignore inside the list.
+      await page.locator('.sidebar-scroll').getByRole('button', { name: 'Ignore' }).first().click()
+      await expect(listColumn).toBeVisible()
       await page.getByTestId('sidebar-header').locator('button').first().click()
       await expect(listColumn).toBeVisible()
       await page.getByTestId('sidebar-header').locator('button').first().click()
@@ -166,6 +168,12 @@ for (const phone of PHONES) {
       await page.locator('.sidebar-row').filter({ hasText: 'Team Chat' }).first().click()
       await expect(listColumn).toBeHidden()
       await expect(page.locator('[data-conversation-column] header')).toContainText('Team Chat')
+
+      // The rail back to a tab with a remembered conversation restores it under the list, which stays open.
+      await page.locator('[data-nav="messages"]').click()
+      await expect(page.locator('[data-conversation-column] header')).toContainText('Emma Wilson')
+      await expect(listColumn).toBeVisible()
+      await expect(backdrop).toBeVisible()
     })
   })
 }

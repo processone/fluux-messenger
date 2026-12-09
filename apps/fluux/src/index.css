@@ -2118,12 +2118,29 @@ input[type="range"]::-moz-range-thumb {
   height: 3.5rem;
   height: round(3.5rem, 1px);
 }
+/* A header whose text may wrap below 768 px (Settings) grows from the same height there and is fixed above it. */
+.pane-header-min {
+  min-height: 3.5rem;
+}
+@media (min-width: 768px) {
+  .pane-header-min {
+    height: 3.5rem;
+  }
+}
 /* A touch screen in landscape (hooks/usePaneMode sets data-compact-landscape) has about 390 px of
    height or less: both headers drop to 2.75rem, which still holds a 44 pt target. */
 :root[data-compact-landscape] .aurora-horizon,
 :root[data-compact-landscape] .pane-header {
   height: 2.75rem;
   height: round(2.75rem, 1px);
+}
+:root[data-compact-landscape] .pane-header-min {
+  min-height: 2.75rem;
+}
+@media (min-width: 768px) {
+  :root[data-compact-landscape] .pane-header-min {
+    height: 2.75rem;
+  }
 }
 /* The list beside the chat is the rail plus 13.65rem, so it widens with the text size instead of
    following the width saved on a desktop. */

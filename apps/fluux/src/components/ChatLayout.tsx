@@ -903,13 +903,24 @@ function ChatLayoutContent() {
     selectedContact?.jid, adminCategory, searchPreviewResult ? 'search' : null,
   ].join('|')
   // The slide-over list closes when what the main pane shows changes within a view (a row, a
-  // dialog's new chat, a notification), but stays open when the rail only switches the view.
-  const slideSeen = useRef({ view: sidebarView, key: mainViewKey })
+  // dialog's new chat, a notification, another search result), but stays open when the rail only
+  // switches the view. A rail switch restores the remembered conversation or room asynchronously,
+  // so a pending activation counts as its target already landing.
+  const chatLanding = useChatStore((s) => (s.activationPending ? s.activationTarget : s.activeConversationId))
+  const roomLanding = useRoomStore((s) => (s.activationPending ? s.activationTarget : s.activeRoomJid))
+  const slideKey = [
+    settingsCategory, previewJid, roomLanding, chatLanding, selectedContact?.jid, adminCategory, searchPreviewResult?.indexId,
+  ].join('|')
+  const slideSeen = useRef({ view: sidebarView, key: slideKey })
   useEffect(() => {
     const seen = slideSeen.current
-    slideSeen.current = { view: sidebarView, key: mainViewKey }
-    if (seen.view === sidebarView && seen.key !== mainViewKey) setSlideListOpen(false)
-  }, [sidebarView, mainViewKey])
+    slideSeen.current = { view: sidebarView, key: slideKey }
+    if (seen.view === sidebarView && seen.key !== slideKey) setSlideListOpen(false)
+  }, [sidebarView, slideKey])
+  // A list docked beside an empty main pane is not the modal list the rail opened.
+  useEffect(() => {
+    if (!hasActiveContent) setSlideListOpen(false)
+  }, [hasActiveContent])
   const mainViewBack = sidebarView === 'settings' ? handleSettingsBack
     : previewJid ? () => setPreviewJid(null)
     : activeRoomJid ? handleRoomBack

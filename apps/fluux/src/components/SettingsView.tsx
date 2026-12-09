@@ -93,7 +93,7 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
   return (
     <div className="h-full flex flex-col bg-fluux-chat">
       {/* Header */}
-      <div className="pane-header shrink-0 px-4 flex items-center border-b border-fluux-bg shadow-sm" {...dragRegionProps}>
+      <div className="pane-header-min shrink-0 px-4 flex items-center border-b border-fluux-bg shadow-sm" {...dragRegionProps}>
         {/* Back to the Encryption overview, at every width */}
         {encryptionSubPage && (
           <button
