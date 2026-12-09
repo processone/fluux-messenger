@@ -12,8 +12,9 @@
 import type { SideEffectHost } from './sideEffectHost'
 import type { SideEffectsOptions } from './chatSideEffects'
 import { connectionStore } from '../stores/connectionStore'
-import { pinnedStore } from '../stores/pinnedStore'
+import { pinnedStore, samePins } from '../stores/pinnedStore'
 import { getBareJid } from './jid'
+import type { PinnedConversation } from './types/pinned'
 import { logInfo, logWarn } from './logger'
 
 const PUBLISH_DEBOUNCE_MS = 1_000
@@ -34,6 +35,8 @@ export function setupPinnedConversationsSideEffects(
   let epoch = 0
   let timer: ReturnType<typeof setTimeout> | undefined
   let publishing = false
+  // The list a publish is sending: the server's notification of it can arrive before the publish's result.
+  let inFlight: PinnedConversation[] | undefined
   let failures = 0
 
   const state = () => pinnedStore.getState()
@@ -55,6 +58,7 @@ export function setupPinnedConversationsSideEffects(
     const mine = epoch
     const sent = s.pins
     publishing = true
+    inFlight = sent
     try {
       await client.internal.pinnedConversations.publish(sent)
       if (mine !== epoch) return
@@ -75,6 +79,7 @@ export function setupPinnedConversationsSideEffects(
     } finally {
       if (mine === epoch) {
         publishing = false
+        inFlight = undefined
         // An edit made while this publish was in flight needs its own.
         if (state().dirty && !timer && failures === 0) schedule()
       }
@@ -128,9 +133,17 @@ export function setupPinnedConversationsSideEffects(
 
   const unsubscribeNotify = client.subscribe('pinned:synced', (update) => {
     // A push before the first read is answered is as good as a read: it is the server's list.
+    // Our own publish coming back: acknowledge it, so edits made since stay edits rather than being merged against the old base.
+    if (inFlight && samePins(update.pins, inFlight)) {
+      state().markPublished(inFlight)
+      return
+    }
     state().reconcile(update.pins)
     if (state().synced && state().dirty) schedule()
   })
+
+  // A destroyed room takes its bookmark with it, so its pin goes too.
+  const unsubscribeRoomRemoved = client.subscribe('room:removed', ({ roomJid }) => state().unpin(roomJid))
 
   const unsubscribeStore = pinnedStore.subscribe((next, previous) => {
     if (next.pins !== previous.pins && next.dirty) {
@@ -154,6 +167,6 @@ export function setupPinnedConversationsSideEffects(
   return () => {
     epoch += 1
     clearTimer()
-    unsubscribePhase(); unsubscribeNotify(); unsubscribeStore(); unsubscribeAccount(); unsubscribeConnection()
+    unsubscribePhase(); unsubscribeNotify(); unsubscribeRoomRemoved(); unsubscribeStore(); unsubscribeAccount(); unsubscribeConnection()
   }
 }

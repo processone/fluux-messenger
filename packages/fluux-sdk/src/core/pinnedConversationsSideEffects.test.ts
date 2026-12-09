@@ -136,6 +136,46 @@ describe('setupPinnedConversationsSideEffects', () => {
     expect(publish).not.toHaveBeenCalled()
   })
 
+  // Intent: this device's own publish, notified back before its result, is an acknowledgment, not another device's edit.
+  it('keeps a reorder made while a publish is in flight when its echo arrives first', async () => {
+    await freshSession()
+    pinnedStore.getState().pin(alice.jid, 'chat')
+    pinnedStore.getState().pin(team.jid, 'room')
+    let finish!: () => void
+    publish.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve }))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(publish).toHaveBeenCalledWith([alice, team])
+    pinnedStore.getState().moveTo(team.jid, 0)
+    client._emitSDK('pinned:synced', { pins: [alice, team] })
+    finish()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(pinnedStore.getState().pins).toEqual([team, alice])
+    expect(publish).toHaveBeenLastCalledWith([team, alice])
+  })
+
+  it('keeps an unpin made while a publish is in flight when its echo arrives first', async () => {
+    await freshSession()
+    pinnedStore.getState().pin(alice.jid, 'chat')
+    let finish!: () => void
+    publish.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve }))
+    await vi.advanceTimersByTimeAsync(1_000)
+    pinnedStore.getState().unpin(alice.jid)
+    client._emitSDK('pinned:synced', { pins: [alice] })
+    finish()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(pinnedStore.getState().pins).toEqual([])
+    expect(publish).toHaveBeenLastCalledWith([])
+  })
+
+  // Intent: destroying a room removes its bookmark, so its pin goes with it.
+  it('unpins a room that was destroyed', async () => {
+    await freshSession()
+    pinnedStore.getState().pin(team.jid, 'room')
+    pinnedStore.getState().pin(alice.jid, 'chat')
+    client._emitSDK('room:removed', { roomJid: team.jid })
+    expect(pinnedStore.getState().pins).toEqual([alice])
+  })
+
   it('keeps pins on the device when the server refuses the node', async () => {
     fetch.mockResolvedValue({ status: 'refused' })
     await freshSession()
