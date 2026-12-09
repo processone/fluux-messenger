@@ -1,6 +1,6 @@
 // Intent: the desktop certificate-trust flow works in the real macOS app window. Drives the Dev app through System Events UI scripting
 // (needs Accessibility access for the controlling process and an unlocked screen; it reads state as text and takes no screenshots); the macOS counterpart of journey.mjs.
-// Usage: osascript -l JavaScript macos-window.js DATA.json EVIDENCE_DIR
+// Usage: osascript -l JavaScript macos-window.js DATA.json EVIDENCE_DIR LOCALES_DIR   (LOCALES_DIR is apps/fluux/src/i18n/locales: labels match the English and French text, as the app follows the system language)
 ObjC.import('Foundation')
 const se = Application('System Events')
 const app = Application.currentApplication(); app.includeStandardAdditions = true
@@ -13,6 +13,11 @@ const norm = text => text.replace(/[^0-9a-fA-F]/g, '').toLowerCase()
 function run(argv) {
   const data = JSON.parse(read(argv[0]))
   const evidence = argv[1]
+  const locales = ['en', 'fr'].map(code => JSON.parse(read(`${argv[2]}/${code}.json`)))
+  // A label is every language's text for one locale key, lower-cased; a name given as a plain string matches itself.
+  const L = key => locales.map(tree => key.split('.').reduce((node, part) => node && node[part], tree)).filter(Boolean).map(text => text.toLowerCase())
+  const names = name => Array.isArray(name) ? name : [name.toLowerCase()]
+  const has = (text, name) => names(name).some(candidate => text.toLowerCase().includes(candidate))
   const proc = se.processes.byName('fluux')
   const account = `${data.user}@${data.domain}`
   const signedIn = {}
@@ -37,9 +42,9 @@ function run(argv) {
     for (let i = 0; i < (seconds || 30) * 2; i++) { const value = probe(); if (value) return value; sleep(0.5) }
     throw new Error(`Timed out: ${description}`)
   }
-  const button = name => waitFor(`button ${name}`, () => all().find(item => /Button|CheckBox|MenuItem/.test(item.role || '') && label(item).toLowerCase().includes(name.toLowerCase())), 30)
+  const button = name => waitFor(`button ${names(name)[0]}`, () => all().find(item => /Button|CheckBox|MenuItem/.test(item.role || '') && has(label(item), name)), 30)
   const press = name => { const item = button(name); try { item.el.actions.byName('AXPress').perform() } catch (e) { item.el.click() } sleep(0.7) }
-  const hasButton = name => !!all().find(item => /Button/.test(item.role || '') && label(item).toLowerCase().includes(name.toLowerCase()))
+  const hasButton = name => !!all().find(item => /Button/.test(item.role || '') && has(label(item), name))
   const fields = () => all().filter(item => /TextField|TextArea/.test(item.role || ''))
   function type(item, text) {
     item.el.focused = true; sleep(0.3)
@@ -51,56 +56,91 @@ function run(argv) {
   const shot = name => write(`${evidence}/${name}.txt`, texts().join('\n'))
   const shown = () => { const t = texts().find(text => norm(text).length === 64 && /^[0-9A-Fa-f: \n]+$/.test(text.trim())); return t ? norm(t) : null }
 
-  function signIn(server) {
-    // A fresh login form: sign out is not scripted, so every sign-in starts from the login screen the app returns to after Forget or refusal.
-    const f = fields()
-    type(f[0], account)
-    const secure = all().find(item => /SecureTextField/.test(item.role || ''))
-    type(secure, data.password)
-    if (!fields().some(item => /server/i.test(label(item)) || item.el.placeholderValue && /server/i.test(item.el.placeholderValue()))) press('Advanced')
-    const server_field = fields().find(item => /server/i.test(label(item)) || (attr(item.el, 'placeholderValue') || '').match(/server|xmpp/i)) || fields()[1]
-    type(server_field, server)
-    press('Sign in')
+  const T = {
+    connect: L('login.connect'), advanced: L('login.advancedMode'), remember: L('login.rememberMe'), review: L('login.certificate.review'),
+    trust: L('login.certificate.trust'), forget: L('login.certificate.forget'), trusted: L('login.certificate.trusted').concat(L('profile.tls.identity_pinned')),
+    changed: L('login.certificate.changedTitle'), settings: L('sidebar.settings'), profile: L('settings.categories.profile'),
+    connection: L('profile.connection'), logOut: L('menu.logOut'),
   }
+  const server = name => fields().find(item => /server|serveur/i.test(label(item) + (attr(item.el, 'placeholderValue') || ''))) || fields()[1]
+
+  // A login form: the first one is the launch screen; later ones come from Log out. "Remember me" stays off so nothing reaches the system keychain.
+  function signIn(address) {
+    waitFor('login form', () => hasButton(T.connect), 30)
+    type(fields()[0], account)
+    type(all().find(item => attr(item.el, 'subrole') === 'AXSecureTextField'), data.password)
+    const remember = all().find(item => /CheckBox/.test(item.role || '') && has(label(item), T.remember) && attr(item.el, 'subrole') !== 'AXSwitch')
+    if (remember && Number(attr(remember.el, 'value')) === 1) { remember.el.actions.byName('AXPress').perform(); sleep(0.4) }
+    const advanced = all().find(item => attr(item.el, 'subrole') === 'AXSwitch' && has(label(item), T.advanced))
+    if (advanced && Number(attr(advanced.el, 'value')) !== 1) { advanced.el.actions.byName('AXPress').perform(); sleep(0.6) }
+    type(waitFor('server field', () => server(), 10), address)
+    press(T.connect)
+  }
+  const isSignedIn = () => all().some(item => /Button|RadioButton|CheckBox/.test(item.role || '') && has(label(item), T.settings))
   const outcome = () => waitFor('sign-in outcome', () => {
-    if (hasButton('Settings') || all().some(item => /settings/i.test(item.desc) && /Button|RadioButton/.test(item.role))) return { signedIn: true }
-    if (hasButton('Review certificate')) return { signedIn: false, review: 'untrusted', alert: texts().join(' | ') }
-    if (texts().some(text => /Certificate changed/i.test(text))) return { signedIn: false, review: 'changed', alert: texts().join(' | ') }
+    if (isSignedIn() && !hasButton(T.connect)) return { signedIn: true }
+    if (hasButton(T.review)) return { signedIn: false, review: 'untrusted', alert: texts().join(' | ') }
+    if (texts().some(text => has(text, T.changed))) return { signedIn: false, review: 'changed', alert: texts().join(' | ') }
     return null
   }, 90)
+  const logOut = () => { press(T.logOut); waitFor('login form after Log out', () => hasButton(T.connect), 30) }
+  const must2 = (result, signed, review, message) => must(result.signedIn === signed && result.review === review, message)
 
-  // Self-signed certificate over direct TLS: refused, reviewed with the field empty, trusted.
-  const server = `tls://127.0.0.1:${data.ports.self.tls}`
-  signIn(server)
+  // 1. Self-signed certificate: refused, reviewed, a one-digit-off fingerprint keeps Trust off, an empty field trusts and signs in.
+  const selfAddress = `tls://127.0.0.1:${data.ports.self.tls}`
+  signIn(selfAddress)
   let result = outcome()
-  must(!result.signedIn && result.review === 'untrusted', 'The self-signed server must be refused with a Review offer')
+  must2(result, false, 'untrusted', 'The self-signed server must be refused with a Review offer')
   shot('self-signed-refused'); log('refused', result)
-  press('Review certificate')
+  press(T.review)
   must(shown() === data.fingerprints.self, 'The review shows another certificate than the server serves')
-  const typedField = fields().find(item => /fingerprint|paste/i.test(label(item))) || fields()[fields().length - 1]
+  shot('review')
+  const typedField = fields().find(item => /fingerprint|empreinte/i.test(label(item) + (attr(item.el, 'placeholderValue') || ''))) || fields()[fields().length - 1]
   const digits = data.fingerprints.self
   type(typedField, digits.slice(0, -1) + (digits.endsWith('0') ? '1' : '0'))
-  const trustItem = button('Trust and retry')
-  must(attr(trustItem.el, 'enabled') === false, 'A fingerprint one digit off must keep Trust and retry disabled')
+  must(attr(button(T.trust).el, 'enabled') === false, 'A fingerprint one digit off must keep Trust and retry disabled')
   shot('one-digit-off')
   type(typedField, '')
-  must(attr(button('Trust and retry').el, 'enabled') !== false, 'An empty field must leave Trust and retry enabled')
-  shot('before-trust')
-  press('Trust and retry')
+  must(attr(button(T.trust).el, 'enabled') !== false, 'An empty field must leave Trust and retry enabled')
+  press(T.trust)
   result = outcome()
   must(result.signedIn, 'Trusting must sign in')
-  signedIn.self = 1
+  signedIn.self = (signedIn.self || 0) + 1
   log('trusted', result)
-  // Connection details: Profile > Connection > Server identity.
-  press('Settings'); press('Profile'); press('Connection')
-  const identity = waitFor('identity line', () => texts().find(text => /certificate you trusted/i.test(text)), 20)
-  must(identity, 'The identity line must say certificate you trusted')
+
+  // Connection details, then Forget certificate in Profile.
+  press(T.settings); press(T.profile); press(T.connection)
+  const identity = waitFor('identity line', () => texts().find(text => has(text, T.trusted)), 20)
   shot('connection-details'); log('identity', { identity })
   se.keyCode(53)
-  press('Forget certificate')
-  waitFor('Forget certificate to disappear', () => !hasButton('Forget certificate'), 20)
+  press(T.forget)
+  waitFor('Forget certificate to disappear', () => !hasButton(T.forget), 20)
   shot('forgot-in-profile')
-  // The same server is refused again after Forget; then a different certificate at the trusted account's address is Certificate changed.
-  write(`${evidence}/result.json`, JSON.stringify({ result: 'pass', account, signedIn, note: 'macOS window run: self-signed trust, one-digit-off, empty-field trust, identity line, Forget' }, null, 2))
+
+  // 2. After Forget the same server is refused again.
+  se.keyCode(53); logOut()
+  signIn(selfAddress)
+  result = outcome()
+  must2(result, false, 'untrusted', 'After Forget the server must be refused again')
+  shot('refused-after-forget'); log('refused-after-forget', result)
+
+  // 3. Trust again, then a different certificate at the trusted account's address: Certificate changed, both fingerprints, no sign-in, no reconnect.
+  press(T.review); press(T.trust)
+  result = outcome()
+  must(result.signedIn, 'Trusting again must sign in')
+  signedIn.self = (signedIn.self || 0) + 1
+  logOut()
+  signIn(`tls://127.0.0.1:${data.ports.changed.tls}`)
+  result = outcome()
+  must2(result, false, 'changed', 'A different certificate must read Certificate changed')
+  const both = norm(texts().join(''))
+  must(both.includes(data.fingerprints.self) && both.includes(data.fingerprints.changed), 'Certificate changed must show both fingerprints')
+  shot('certificate-changed'); log('certificate-changed', result)
+  sleep(8)
+  must(!isSignedIn() && texts().some(text => has(text, T.changed)), 'The app must not sign in or reconnect after Certificate changed')
+  press(T.forget)
+  waitFor('Forget on the changed panel', () => !hasButton(T.forget), 20)
+  shot('changed-forgotten')
+  write(`${evidence}/result.json`, JSON.stringify({ result: 'pass', account, signedIn, note: 'macOS window run: refusal, review, one digit off, empty-field trust, identity line, Forget in Profile, refusal after Forget, certificate changed with both fingerprints and no reconnect, Forget on the panel' }, null, 2))
   return 'done'
 }
