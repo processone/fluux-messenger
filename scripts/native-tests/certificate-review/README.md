@@ -55,18 +55,23 @@ scripts/native-tests/certificate-review/run.sh servers /absolute/new/work-dir /a
 Evidence: screenshots and `journey.jsonl` under `harness/`, `prosody-*.log`, `fixture-events.jsonl`, `dns-events.jsonl`,
 `fingerprints.json`, `private-leaf.txt` and `verify.json`.
 
-macOS (no WebDriver exists for the macOS web view, so the window is driven through System Events). Build the Dev app, keep the Mac
+macOS (no WebDriver exists for the macOS web view, so the window is driven through System Events). Run the disposable lab build, never
+the Dev app: the Dev app reads this account's saved Fluux items from the login keychain at launch, and Log out with "Clean local data"
+deletes them; a scratch `HOME` does not isolate the keychain. The lab build keeps secrets in memory. Keep the Mac
 unlocked and awake, grant the controlling process Accessibility access, and give the app an isolated home:
 
 ```sh
 scripts/native-tests/certificate-review/run.sh hold /absolute/new/work-dir /absolute/new/evidence-dir &   # servers; writes evidence-dir/data.json
-HOME=/absolute/isolated-home FLUUX_ANOMALY=1 target/debug/fluux &
+npm run build
+TAURI_CONFIG="$(cat scripts/lab/startup-recovery/lab.conf.json)" cargo build --locked --manifest-path apps/fluux/src-tauri/Cargo.toml \
+  --bin fluux --features production-tls,startup-recovery-lab,tauri/custom-protocol
+HOME=/absolute/scratch-home FLUUX_STARTUP_LAB_HOME=/absolute/scratch-home apps/fluux/src-tauri/target/debug/fluux &
 osascript -l JavaScript scripts/native-tests/certificate-review/macos-window.js evidence-dir/data.json evidence-dir apps/fluux/src/i18n/locales
 touch /absolute/new/work-dir/stop    # stops the servers and copies the Prosody logs
 node scripts/native-tests/certificate-review/verify.mjs evidence-dir
 ```
 
-The script follows the system language (English or French labels), keeps "Remember me" off so nothing reaches the keychain, and writes
+The script follows the system language (English or French labels), keeps "Remember me" off, and writes
 each state's accessibility text as `.txt`, `journey.jsonl` and `result.json`; it takes no screenshots. It covers refusal, review,
 a one-digit-off fingerprint, trust with an empty field, the identity line, Forget in Profile, refusal after Forget, and Certificate changed with
 both fingerprints and no reconnect.
