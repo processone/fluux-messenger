@@ -69,7 +69,6 @@ describe('connectionStore', () => {
     })
   })
 
-
   describe('reset', () => {
     it('should reset all state to initial values', () => {
       // Set some state first
@@ -275,4 +274,20 @@ describe('connectionStore', () => {
     })
   })
 
+})
+
+describe('connection error category', () => {
+  it('keeps an explicit category independently of the message and clears both together', () => {
+    const store = connectionStore.getState()
+    store.setError('Connexion refusée', 'connection-policy')
+    expect(connectionStore.getState()).toMatchObject({ error: 'Connexion refusée', errorKind: 'connection-policy' })
+    store.setError('Another failure')
+    expect(connectionStore.getState().errorKind).toBe('unknown')
+    store.setError(null)
+    expect(connectionStore.getState().errorKind).toBeNull()
+    store.setError('SASL: not-authorized')
+    expect(connectionStore.getState().errorKind).toBe('auth')
+    store.reset()
+    expect(connectionStore.getState().errorKind).toBeNull()
+  })
 })

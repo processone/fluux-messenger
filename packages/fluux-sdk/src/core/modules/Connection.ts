@@ -67,7 +67,7 @@ import { ProxyManager } from './proxyManager'
 import { ConnectionSecurityTracker } from './connectionSecurity'
 import { isConnectionTraceEnabled } from './connectionDiagnostics'
 import { humanizeStreamError } from './streamErrors'
-import { humanizeTransportError, classifyConnectionError } from './transportErrors'
+import { ConnectionError, humanizeTransportError, classifyConnectionError } from './transportErrors'
 import { FastTokenLogoutError, ConnectionCancelledError } from '../errors'
 import { AuthenticationTracker } from './authentication'
 import { installXmppClientAdaptations } from './xmppClientAdaptations'
@@ -414,7 +414,7 @@ export class Connection extends BaseModule {
 
       // Sync error to store
       if (snapshot.context.lastError) {
-        this.stores.connection.setError(snapshot.context.lastError)
+        this.stores.connection.setError(snapshot.context.lastError, snapshot.context.lastErrorKind ?? undefined)
       }
 
       // Entering reconnecting.waiting schedules the next attempt in the state machine.
@@ -440,7 +440,7 @@ export class Connection extends BaseModule {
           const errorMsg = err instanceof Error ? err.message : String(err)
           logErr(`attemptReconnect: unhandled rejection: ${errorMsg}`)
           this.sendMachineEvent(
-            { type: 'CONNECTION_ERROR', error: errorMsg },
+            { type: 'CONNECTION_ERROR', error: errorMsg, errorKind: classifyConnectionError(err) },
             'attemptReconnect:unhandled-rejection'
           )
         })
@@ -889,7 +889,7 @@ export class Connection extends BaseModule {
       this.proxyManager.setMinimumLevel(minimum)
       if (minimum > 0) {
         if (userProvidedWebSocketUrl || !canUseProxy) {
-          throw new Error('Minimum connection level requires a supported native TCP endpoint, not WebSocket')
+          throw new ConnectionError('Minimum connection level requires a supported native TCP endpoint, not WebSocket', 'connection-policy')
         }
         preferWebSocketFirst = false
       }
@@ -1009,7 +1009,7 @@ export class Connection extends BaseModule {
         // Retry even a first login: the credentials were never tested.
         this.sendMachineEvent({ type: 'SET_RETRY_INITIAL', retry: true }, 'connect:suspended-attempt')
       }
-      if (classifyConnectionError(error.message) === 'connection-policy') {
+      if (classifyConnectionError(error) === 'connection-policy') {
         // Startup policy refusals may precede credentials installation. Leave a
         // recoverable sign-in error, never a retry loop without an account.
         this.sendMachineEvent({ type: 'SET_RETRY_INITIAL', retry: false }, 'connect:policy-refused')
@@ -1020,12 +1020,12 @@ export class Connection extends BaseModule {
       // to true by the caller), or — if a CONFLICT/AUTH_ERROR fired
       // synchronously from the stream-error handler — the machine is
       // already in a terminal state and CONNECTION_ERROR is ignored.
-      this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: displayError }, 'connect:connection-error')
+      this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: displayError, errorKind: classifyConnectionError(error) }, 'connect:connection-error')
       this.stores.console.addEvent(`Connection error: ${error.message}`, 'error')
       // Emit SDK event for connection error
       const discoveryFailure = attemptAuthentication?.wasRefused() || isAuthStreamError(error.message.toLowerCase())
         ? null : discoveryContext.failure
-      this.deps.emitSDK('connection:status', { status: 'error', error: displayError, discoveryFailure })
+      this.deps.emitSDK('connection:status', { status: 'error', error: displayError, errorKind: classifyConnectionError(error), discoveryFailure })
       this.emit('error', error)
       // Decide whether to throw based on the machine's POST-event state.
       // If the machine is in reconnecting.* the retry loop owns the outcome
@@ -1227,7 +1227,7 @@ export class Connection extends BaseModule {
     // Retire setup work as well as the live socket when the saved policy changes.
     this.disconnectOperationSeq += 1
     if (this.isInReconnectingState()) {
-      this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: 'Minimum connection level changed' }, 'connection-policy-change')
+      this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: 'Minimum connection level changed', errorKind: 'connection-policy' }, 'connection-policy-change')
     }
     this.handleDeadSocket({ source: 'connection-policy-change', immediateReconnect: true })
   }
@@ -2101,7 +2101,7 @@ export class Connection extends BaseModule {
             new Promise<never>((_, reject) => {
               saslTimeoutId = setTimeout(() => {
                 logErr(`SASL timeout after ${SASL_AUTH_TIMEOUT_MS}ms`)
-                reject(new Error('SASL authentication timed out'))
+                reject(new ConnectionError('SASL authentication timed out', 'timeout'))
               }, SASL_AUTH_TIMEOUT_MS)
             }),
           ])
@@ -2203,10 +2203,10 @@ export class Connection extends BaseModule {
   private installXmppClient(options: ConnectionCredentials, transport: ResolvedTransport): Client {
     const minimum = this.deps.getMinimumConnectionLevel?.(options.jid) ?? 0
     if (minimum !== this.proxyManager.getMinimumLevel() || (minimum > 0 && !this.proxyManager.hasCurrentPolicy())) {
-      throw new Error('Minimum connection level changed during setup; retry with the saved requirement')
+      throw new ConnectionError('Minimum connection level changed during setup; retry with the saved requirement', 'connection-policy')
     }
     if (minimum > 0 && transport.connectionMethod !== 'proxy') {
-      throw new Error('Minimum connection level requires a native TCP connection')
+      throw new ConnectionError('Minimum connection level requires a native TCP connection', 'connection-policy')
     }
     let server = this.connectionSecurity.start(transport.connectionMethod, transport.server)
     if (minimum > 0) {
@@ -2221,7 +2221,7 @@ export class Connection extends BaseModule {
       // xmpp.js follows see-other-host internally, outside the SDK routing funnel.
       nextClient.connect = service => service === server
         ? connect(service)
-        : Promise.reject(new Error('Minimum connection level forbids server-directed transport changes'))
+        : Promise.reject(new ConnectionError('Minimum connection level forbids server-directed transport changes', 'connection-policy'))
     }
     this.xmpp = nextClient
     this.connectionGeneration += 1
@@ -2505,9 +2505,9 @@ export class Connection extends BaseModule {
           ? rawReason.reason
           : ''
       const transportMessage = humanizeTransportError(bridgeReason)
-      fail(new Error(transportMessage
+      fail(new ConnectionError(transportMessage
         ? `${transportMessage} (${bridgeReason})`
-        : 'Socket disconnected during connection handshake'))
+        : 'Socket disconnected during connection handshake', classifyConnectionError(bridgeReason)))
     })
 
     // The server closed the stream: xmpp.js stops reading it but leaves the
@@ -2598,7 +2598,7 @@ export class Connection extends BaseModule {
         const message = `${timeoutLabel} timed out after ${Math.round(elapsed / 1000)}s`
         reject(didTimerSleepThrough(elapsed, RECONNECT_ATTEMPT_TIMEOUT_MS)
           ? new SuspendedConnectionAttemptError(message)
-          : new Error(message))
+          : new ConnectionError(message, 'timeout'))
       }, RECONNECT_ATTEMPT_TIMEOUT_MS)
 
       const abortHandlers = this.setupConnectionHandlers(
@@ -2728,7 +2728,7 @@ export class Connection extends BaseModule {
         // to retry on another endpoint nor a wrong password. xmpp.js leaves the
         // refused stream open, so the client is closed here; cleanupClient keeps
         // its unacknowledged messages for the next session.
-        this.sendMachineEvent({ type: 'AUTH_ERROR', error: err.message },
+        this.sendMachineEvent({ type: 'AUTH_ERROR', error: err.message, errorKind: 'unknown' },
           err instanceof FastServerProofError ? 'stream-error:fast-proof' : 'stream-error:fast-token-failure')
         this.stores.console.addEvent(`Sign-in refused: ${err.message}`, 'error')
         if (this.xmpp === client) this.cleanupClient()
@@ -2904,7 +2904,7 @@ export class Connection extends BaseModule {
           } else {
             errorMsg = 'Connection failed. Check your server address and try again.'
           }
-          this.stores.connection.setError(errorMsg)
+          this.stores.connection.setError(errorMsg, classifyConnectionError(reason))
           this.stores.console.addEvent('Initial connection failed (no auto-reconnect)', 'connection')
           console.warn(`[XMPP] Initial connection failed (clean: ${wasClean}, reason: ${reason || 'unknown'}). Server: ${this.requestedServerForLog() || 'unknown'}`)
           // Clear credentials so login form shows fresh
@@ -3334,11 +3334,11 @@ export class Connection extends BaseModule {
         this.sendMachineEvent({ type: 'AUTH_ERROR' }, 'attemptReconnect:no-credentials')
       } else if (err instanceof ScramServerVerificationError) {
         // Ends the retry loop with the proof message, which does not read as a wrong password.
-        this.sendMachineEvent({ type: 'AUTH_ERROR', error: errorMsg }, 'attemptReconnect:server-unproven')
+        this.sendMachineEvent({ type: 'AUTH_ERROR', error: errorMsg, errorKind: 'unknown' }, 'attemptReconnect:server-unproven')
       } else {
         // Signal machine: reconnect failed → back to waiting (attempt/delay are
         // saturated by the state machine once the backoff ceiling is reached).
-        this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg }, 'attemptReconnect:error')
+        this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg, errorKind: classifyConnectionError(err) }, 'attemptReconnect:error')
       }
     }
   }

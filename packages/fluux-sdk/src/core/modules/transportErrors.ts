@@ -24,6 +24,22 @@ export type ConnectionErrorKind =
   | 'auth'
   | 'unknown'
 
+const CONNECTION_ERROR_KINDS = new Set<unknown>([
+  'connection-policy', 'tls-certificate', 'tls-other', 'connection-refused', 'timeout', 'auth', 'unknown',
+])
+
+function isConnectionErrorKind(value: unknown): value is ConnectionErrorKind {
+  return CONNECTION_ERROR_KINDS.has(value)
+}
+
+/** Connection failure whose category does not depend on its display message. */
+export class ConnectionError extends Error {
+  constructor(message: string, readonly kind: ConnectionErrorKind, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'ConnectionError'
+  }
+}
+
 /** Clear, actionable wording for each transport class we expect to relay. */
 const TRANSPORT_ERROR_MESSAGES: Record<string, string> = {
   'minimum-level': 'Minimum connection level was not met. No sign-in data was sent. Retry or edit the endpoint without lowering your minimum.',
@@ -69,10 +85,13 @@ function isAuthErrorText(text: string): boolean {
 }
 
 /**
- * Classify a connection error string into a coarse kind the UI maps to localized
- * error UX. Single source of truth for parsing connection errors.
+ * Prefer a structured category. Text parsing supports unstructured errors from
+ * xmpp.js, native bridge close reasons, and older SDK consumers.
  */
-export function classifyConnectionError(error: string): ConnectionErrorKind {
+export function classifyConnectionError(value: unknown): ConnectionErrorKind {
+  // SDK entry points are separate bundles, so their Error constructors can differ.
+  if (value && typeof value === 'object' && 'kind' in value && isConnectionErrorKind(value.kind)) return value.kind
+  const error = value instanceof Error ? value.message : typeof value === 'string' ? value : ''
   if (!error) return 'unknown'
   if (error.toLowerCase().includes('minimum connection level') || extractTransportErrorClass(error) === 'minimum-level') return 'connection-policy'
   const cls = extractTransportErrorClass(error)

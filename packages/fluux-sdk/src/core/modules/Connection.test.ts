@@ -207,7 +207,7 @@ describe('XMPPClient Connection', () => {
       xmppClient.subscribe('connection:status', status)
       mockXmppClientInstance.start.mockRejectedValue(new Error(message))
       await expect(xmppClient.connect({ jid: 'user@example.com', password: 'secret', server: 'example.invalid', fallbackWebSocketUrl: 'wss://fallback.example.invalid/xmpp' })).rejects.toThrow(message)
-      expect(status).toHaveBeenLastCalledWith({ status: 'error', error: message, discoveryFailure: message.startsWith('not-authorized') ? null : { domain: 'example.invalid', target: 'wss://fallback.example.invalid/xmpp', transport: 'websocket' } })
+      expect(status).toHaveBeenLastCalledWith({ status: 'error', error: message, errorKind: message.startsWith('not-authorized') ? 'auth' : 'unknown', discoveryFailure: message.startsWith('not-authorized') ? null : { domain: 'example.invalid', target: 'wss://fallback.example.invalid/xmpp', transport: 'websocket' } })
       expect(mockStores.console.addEvent).toHaveBeenCalledWith(expect.stringContaining('XEP-0156 discovery for example.invalid'), 'connection')
     })
 
@@ -226,7 +226,7 @@ describe('XMPPClient Connection', () => {
           throw new Error('account-disabled')
         })
         await expect(xmppClient.connect({ jid: 'user@example.com', password: 'secret', server: 'example.invalid', fallbackWebSocketUrl: 'wss://fallback.example.invalid/xmpp' })).rejects.toThrow('account-disabled')
-        expect(status).toHaveBeenLastCalledWith({ status: 'error', error: 'account-disabled', discoveryFailure: null })
+        expect(status).toHaveBeenLastCalledWith({ status: 'error', error: 'account-disabled', errorKind: 'unknown', discoveryFailure: null })
         expect(mockStores.console.addEvent).toHaveBeenCalledWith(expect.stringContaining('XEP-0156 discovery for example.invalid'), 'connection')
       }
     )
@@ -372,12 +372,12 @@ describe('XMPPClient Connection', () => {
       await expect(xmppClient.connect({ jid: 'user@example.com', password: 'secret', server: 'example.com' }))
         .rejects.toThrow('Connection refused')
       expect(status).toHaveBeenLastCalledWith({
-        status: 'error', error: 'Connection refused',
+        status: 'error', error: 'Connection refused', errorKind: 'unknown',
         discoveryFailure: { domain: 'example.com', target: 'wss://example.com/ws', transport: 'websocket' },
       })
       await expect(xmppClient.connect({ jid: 'user@example.com', password: 'secret', server: 'wss://explicit.example/ws' }))
         .rejects.toThrow('Connection refused')
-      expect(status).toHaveBeenLastCalledWith({ status: 'error', error: 'Connection refused', discoveryFailure: null })
+      expect(status).toHaveBeenLastCalledWith({ status: 'error', error: 'Connection refused', errorKind: 'unknown', discoveryFailure: null })
       expect(mockStores.console.addEvent).toHaveBeenCalledWith(
         'XEP-0156 discovery skipped: Server contains explicit WebSocket URL wss://explicit.example/ws', 'connection'
       )
@@ -443,7 +443,7 @@ describe('XMPPClient Connection', () => {
       expect((xmppClient.connection as any).xmpp).toBeNull()
       expect(removeAllListeners).toHaveBeenCalled()
       expect(socketEnd).toHaveBeenCalled()
-      expect(mockStores.connection.setError).toHaveBeenLastCalledWith(refusal.message)
+      expect(mockStores.connection.setError).toHaveBeenLastCalledWith(refusal.message, 'unknown')
       expect(mockStores.connection.setStatus).not.toHaveBeenCalledWith('reconnecting')
       mockClientFactory.mockClear()
       await vi.advanceTimersByTimeAsync(RECONNECT_ATTEMPT_TIMEOUT_MS)
@@ -470,7 +470,7 @@ describe('XMPPClient Connection', () => {
       expect((xmppClient.connection as any).xmpp).toBeNull()
       expect(removeAllListeners).toHaveBeenCalled()
       expect(socketEnd).toHaveBeenCalled()
-      expect(mockStores.connection.setError).toHaveBeenLastCalledWith('Stream closed by the server during connection handshake')
+      expect(mockStores.connection.setError).toHaveBeenLastCalledWith('Stream closed by the server during connection handshake', 'unknown')
       mockStores.console.addEvent.mockClear()
       await vi.advanceTimersByTimeAsync(RECONNECT_ATTEMPT_TIMEOUT_MS)
       expect(mockStores.console.addEvent).not.toHaveBeenCalledWith(expect.stringContaining('timed out'), 'error')
@@ -1080,7 +1080,7 @@ describe('XMPPClient Connection', () => {
       // The server's side is signed in: the client closes it rather than wait for it.
       expect(mockXmppClientInstance.removeAllListeners).toHaveBeenCalled()
       expect(socketEnd).toHaveBeenCalled()
-      expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message)
+      expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message, 'unknown')
       vi.mocked(mockStores.connection.setError).mockClear()
       mockClientFactory.mockClear()
 
@@ -1123,7 +1123,7 @@ describe('XMPPClient Connection', () => {
           [expect.objectContaining({ service: 'wss://chat.example.com/xmpp' })],
         ])
         expect((proxyClient.connection as any).getMachineState()).toEqual({ terminal: 'initialFailure' })
-        expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message)
+        expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message, 'unknown')
       })
 
       it('ends a saved-session startup with the proof error instead of retrying', async () => {
@@ -1143,7 +1143,7 @@ describe('XMPPClient Connection', () => {
         await vi.advanceTimersByTimeAsync(120_000)
         expect(mockClientFactory).not.toHaveBeenCalled()
         expect((xmppClient.connection as any).getMachineState()).toEqual({ terminal: 'initialFailure' })
-        expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message)
+        expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message, 'unknown')
       })
 
       it('stops reconnecting, without the proxy fallback, and keeps the proof error', async () => {
@@ -1170,7 +1170,7 @@ describe('XMPPClient Connection', () => {
         expect(mockClientFactory).toHaveBeenCalledTimes(1)
         expect(adapter.startProxy).not.toHaveBeenCalled()
         expect((proxyClient.connection as any).getMachineState()).toEqual({ terminal: 'authFailed' })
-        expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message)
+        expect(mockStores.connection.setError).toHaveBeenLastCalledWith(failure.message, 'unknown')
         await vi.advanceTimersByTimeAsync(120_000)
         expect(mockClientFactory).toHaveBeenCalledTimes(1)
       })
@@ -1344,7 +1344,7 @@ describe('XMPPClient Connection', () => {
         .rejects.toThrow('Connection refused')
       const resolvedServer = method === 'proxy' ? 'ws://127.0.0.1:12345' : rediscovered ?? 'wss://example.com/ws'
       expect(status).toHaveBeenLastCalledWith({
-        status: 'error', error: 'Connection refused',
+        status: 'error', error: 'Connection refused', errorKind: 'unknown',
         discoveryFailure: {
           domain: 'example.com', target: method === 'proxy' ? 'example.com' : resolvedServer,
           transport: method === 'proxy' ? 'native-tcp' : 'websocket',
@@ -1624,7 +1624,7 @@ describe('XMPPClient Connection', () => {
       })).rejects.toThrow('Connection refused')
       vi.mocked(mockStores.connection.setError).mockClear()
       mockXmppClientInstance._emit('disconnect', { clean: false, reason: { code: 1006, reason: '' } })
-      expect(mockStores.connection.setError).toHaveBeenCalledWith('Connection failed: WebSocket closed (code: 1006)')
+      expect(mockStores.connection.setError).toHaveBeenCalledWith('Connection failed: WebSocket closed (code: 1006)', 'unknown')
       proxyClient.cancelReconnect()
     })
 
@@ -2701,7 +2701,7 @@ describe('XMPPClient Connection', () => {
       expect(mockStores.connection.setStatus).toHaveBeenCalledWith('error')
 
       // Should set error message
-      expect(mockStores.connection.setError).toHaveBeenCalledWith('Session replaced by another client')
+      expect(mockStores.connection.setError).toHaveBeenCalledWith('Session replaced by another client', 'unknown')
 
       // Advance timers - no reconnect should be scheduled
       await vi.advanceTimersByTimeAsync(5000)
@@ -2783,7 +2783,7 @@ describe('XMPPClient Connection', () => {
       expect(mockStores.connection.setStatus).toHaveBeenCalledWith('error')
 
       // Should set error message
-      expect(mockStores.connection.setError).toHaveBeenCalledWith('Authentication failed')
+      expect(mockStores.connection.setError).toHaveBeenCalledWith('Authentication failed', 'auth')
     })
 
     it('should not classify stanza type=auth errors as auth stream failures', async () => {

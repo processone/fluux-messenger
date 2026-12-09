@@ -1,3 +1,4 @@
+import type { ConnectionErrorKind } from '../modules/transportErrors'
 import type { ChatMessageTarget } from './chat'
 import type { DiscoveryFailure } from './connection'
 import type { MessageActor } from '../../utils/messageIdentity'
@@ -38,6 +39,7 @@ export interface ConnectionEvents {
   'connection:status': {
     status: 'connecting' | 'online' | 'offline' | 'error' | 'reconnecting'
     error?: string
+    errorKind?: ConnectionErrorKind
     discoveryFailure?: DiscoveryFailure | null
   }
 

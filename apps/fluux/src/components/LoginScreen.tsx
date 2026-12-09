@@ -52,7 +52,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   useEffect(() => { void reportStartupShell() }, [])
   detectRenderLoop('LoginScreen')
   const { t, i18n } = useTranslation()
-  const { status, error, discoveryFailure } = useConnectionStatus()
+  const { status, error, errorKind, discoveryFailure } = useConnectionStatus()
   const { connect } = useConnectionActions()
   const { client } = useXMPPContext()
   const { dragRegionProps } = useWindowDrag()
@@ -244,7 +244,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
     // Clear FAST token on auth failure (web) — prevents stale token from
     // triggering auto-connect loops on next tab open
-    if (classifyConnectionError(error) === 'auth') {
+    if ((errorKind ?? classifyConnectionError(error)) === 'auth') {
       const savedJid = localStorage.getItem(STORAGE_KEY_JID)
       if (savedJid) {
         deleteFastToken(savedJid)
@@ -253,10 +253,10 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
     // Reveal server field on connection errors that aren't auth failures,
     // so the user can manually specify a server address
-    if (classifyConnectionError(error) !== 'auth') {
+    if ((errorKind ?? classifyConnectionError(error)) !== 'auth') {
       setShowServerField(true)
     }
-  }, [error, loadedFromKeychain, usesKeychain])
+  }, [error, errorKind, loadedFromKeychain, usesKeychain])
 
   // Keyboard shortcut: Cmd+, (Mac) / Ctrl+, (other) toggles server field
   useEffect(() => {
@@ -614,7 +614,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
           {/* Error Message */}
           {error && (
-            <LoginErrorPanel kind={classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure} />
+            <LoginErrorPanel kind={errorKind ?? classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure} />
           )}
 
           {/* Submit Button */}

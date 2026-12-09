@@ -8,6 +8,7 @@
  * Only No minimum permits WebSocket fallback; numbered floors fail closed.
  */
 
+import { ConnectionError } from './transportErrors'
 import type { ProxyAdapter } from '../types'
 import type { ResolvedTransport } from './connectionSession'
 import { shouldSkipDiscovery, getWebSocketUrl, resolveWebSocketUrl, type ResolutionLogger } from './serverResolution'
@@ -54,10 +55,10 @@ export class ProxyManager {
 
   setMinimumLevel(value: number): void {
     if (!Number.isInteger(value) || value < 0 || value > 3) {
-      throw new Error('Minimum connection level is invalid; choose a supported minimum explicitly')
+      throw new ConnectionError('Minimum connection level is invalid; choose a supported minimum explicitly', 'connection-policy')
     }
     if (value > 0 && !this.deps.proxyAdapter?.supportsMinimumConnectionLevel) {
-      throw new Error('Minimum connection level requires a supported native TCP connection')
+      throw new ConnectionError('Minimum connection level requires a supported native TCP connection', 'connection-policy')
     }
     this.minimumLevel = value
   }
@@ -238,7 +239,7 @@ export class ProxyManager {
     const target = server || domain
 
     if (minimumLevel > 0 && /^wss?:\/\//i.test(target)) {
-      throw new Error('Minimum connection level requires a native TCP endpoint, not WebSocket')
+      throw new ConnectionError('Minimum connection level requires a native TCP endpoint, not WebSocket', 'connection-policy')
     }
 
     // Numbered minimums get an attempt-owned listener; no policy snapshot is reused.
@@ -255,7 +256,7 @@ export class ProxyManager {
         await this.stopProxyUnlocked(minimumLevel > 0)
       } catch (err) {
         if (minimumLevel > 0) {
-          throw new Error('Minimum connection level could not retire the previous connection; retry without lowering it', { cause: err })
+          throw new ConnectionError('Minimum connection level could not retire the previous connection; retry without lowering it', 'connection-policy', { cause: err })
         }
         const errorMsg = err instanceof Error ? err.message : String(err)
         this.deps.console.addEvent(`Failed to stop proxy before restart: ${errorMsg}`, 'error')
@@ -291,7 +292,7 @@ export class ProxyManager {
         this.retirementUncertain = true
         this.listener = null
         this.lifecycleState = 'stopped'
-        throw new Error(`Minimum connection level could not be established: ${err instanceof Error ? err.message : String(err)}`, { cause: err })
+        throw new ConnectionError(`Minimum connection level could not be established: ${err instanceof Error ? err.message : String(err)}`, 'connection-policy', { cause: err })
       }
       // Only No minimum retains the existing WebSocket recovery path.
       const errorMsg = err instanceof Error ? err.message : String(err)
@@ -334,7 +335,7 @@ export class ProxyManager {
         await this.stopProxyUnlocked(minimumLevel > 0)
       } catch (err) {
         if (minimumLevel > 0) {
-          throw new Error('Minimum connection level could not retire the previous connection; retry without lowering it', { cause: err })
+          throw new ConnectionError('Minimum connection level could not retire the previous connection; retry without lowering it', 'connection-policy', { cause: err })
         }
         const errorMsg = err instanceof Error ? err.message : String(err)
         this.deps.console.addEvent(`Failed to stop proxy during restart: ${errorMsg}`, 'error')

@@ -1,3 +1,4 @@
+import { ConnectionError } from './modules/transportErrors'
 import { xml, type Client, type Element, type FastAuthArgs, type FastAuthenticateArgs, type FastModule, type SaslFactory } from '@xmpp/client'
 import { SASL_CONDITIONS } from './modules/authentication'
 
@@ -28,13 +29,12 @@ type Proof = 'missing' | 'wrong'
 
 /**
  * A FAST success the client refused: the server did not prove it holds the
- * token. The message avoids the words that make classifyConnectionError report
- * a wrong password: the password was never tried.
+ * token. This is not a credential rejection: the password was never tried.
  */
-export class FastServerProofError extends Error {
+export class FastServerProofError extends ConnectionError {
   constructor(readonly proof: Proof, readonly tokenRemoved = true) {
     super(`The server did not prove it knows this device's sign-in token (${proof} FAST responder proof)`
-      + (tokenRemoved ? '' : '. The token could not be removed from this device'))
+      + (tokenRemoved ? '' : '. The token could not be removed from this device'), 'unknown')
     this.name = 'FastServerProofError'
   }
 }
@@ -48,10 +48,10 @@ export class FastServerProofError extends Error {
  * `condition` is the SASL condition the server gave, or null for none the SDK
  * knows. As for FastServerProofError, the message never says the password was wrong.
  */
-export class FastTokenFailureError extends Error {
+export class FastTokenFailureError extends ConnectionError {
   constructor(readonly condition: string | null, readonly tokenRemoved = true) {
     super(`The server ended the sign-in with this device's token (${condition ?? 'no known reason'})`
-      + (tokenRemoved || condition === TOKEN_KEPT ? '' : '. The token could not be removed from this device'))
+      + (tokenRemoved || condition === TOKEN_KEPT ? '' : '. The token could not be removed from this device'), 'unknown')
     this.name = 'FastTokenFailureError'
   }
 }

@@ -1,3 +1,4 @@
+import type { ConnectionErrorKind } from '../modules/transportErrors'
 import type { NotifyLevel } from '../notifyLevel'
 import type { ArchiveSignal } from '../../utils/archiveSignal'
 import type { ChatMessageTarget } from './chat'
@@ -59,7 +60,7 @@ export interface ConnectionBindings {
   setStatus: (status: ConnectionStatus) => void
   setIsVerifying: (isVerifying: boolean) => void
   setJid: (jid: string | null) => void
-  setError: (error: string | null) => void
+  setError: (error: string | null, kind?: ConnectionErrorKind) => void
   setReconnectState: (attempt: number, reconnectTargetTime: number | null) => void
   setServerInfo: (info: ServerInfo | null) => void
   setConnectionMethod: (method: ConnectionMethod | null) => void

@@ -704,7 +704,7 @@ export type { XMPPStanzaError, XMPPErrorType } from './utils/xmppError'
 // for side effects (core/mdsSideEffects) via a relative import.
 
 // Transport error classification and humanization
-export { classifyConnectionError, extractTransportErrorClass, humanizeTransportError } from './core/modules/transportErrors'
+export { ConnectionError, classifyConnectionError, extractTransportErrorClass, humanizeTransportError } from './core/modules/transportErrors'
 export type { ConnectionErrorKind } from './core/modules/transportErrors'
 
 // The failures a caller distinguishes by type rather than by message.

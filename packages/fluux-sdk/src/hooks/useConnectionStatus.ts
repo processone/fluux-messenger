@@ -1,3 +1,4 @@
+import type { ConnectionErrorKind } from '../core/modules/transportErrors'
 import type { DiscoveryFailure } from '../core/types/connection'
 import { useMemo } from 'react'
 import { useConnectionStore } from '../react/storeHooks'
@@ -29,6 +30,7 @@ export function useConnectionStatus(): {
   status: ConnectionStatus
   jid: string | null
   error: string | null
+  errorKind: ConnectionErrorKind | null
   discoveryFailure: DiscoveryFailure | null
   isConnected: boolean
   isConnecting: boolean
@@ -37,6 +39,7 @@ export function useConnectionStatus(): {
   const status = useConnectionStore((s) => s.status)
   const jid = useConnectionStore((s) => s.jid)
   const discoveryFailure = useConnectionStore((s) => s.discoveryFailure)
+  const errorKind = useConnectionStore((s) => s.errorKind)
   const error = useConnectionStore((s) => s.error)
 
   return useMemo(
@@ -44,11 +47,12 @@ export function useConnectionStatus(): {
       status,
       jid,
       error,
+      errorKind,
       discoveryFailure,
       isConnected: status === 'online',
       isConnecting: status === 'connecting',
       isReconnecting: status === 'reconnecting',
     }),
-    [status, jid, error, discoveryFailure]
+    [status, jid, error, errorKind, discoveryFailure]
   )
 }

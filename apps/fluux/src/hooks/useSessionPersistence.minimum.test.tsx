@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import { XMPPProvider } from '@fluux/sdk'
+import { ConnectionError, XMPPProvider } from '@fluux/sdk'
 import { XMPPClient } from '@fluux/sdk/core'
 import { setPlatformForTesting } from '@/platform'
 import { readConnectionMinimum, saveConnectionMinimum } from '@/utils/connectionMinimum'
@@ -36,4 +36,12 @@ it('keeps saved session credentials when restore cannot enforce its minimum', as
   await waitFor(() => expect(policyRead).toHaveBeenCalled())
   expect(getSession()).toEqual(expect.objectContaining(account))
   expect(readConnectionMinimum(account.jid)).toBe(3)
+})
+
+it('keeps saved credentials for a structured policy error without recognizable wording', async () => {
+  policyRead.mockImplementationOnce(() => { throw new ConnectionError('Connexion refusée', 'connection-policy') })
+  render(<XMPPProvider client={client}><Startup /></XMPPProvider>)
+  await screen.findByText('done')
+  await waitFor(() => expect(policyRead).toHaveBeenCalled())
+  expect(getSession()).toEqual(expect.objectContaining(account))
 })

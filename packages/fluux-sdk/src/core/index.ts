@@ -90,3 +90,6 @@ export {
 export type { AesgcmUriParts } from './modules/AesgcmUri'
 
 export { isSpamModerated } from '../utils/moderation'
+
+export { ConnectionError, classifyConnectionError } from './modules/transportErrors'
+export type { ConnectionErrorKind } from './modules/transportErrors'
