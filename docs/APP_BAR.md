@@ -38,7 +38,7 @@ for navigation and the command palette.
   right; pointer-event drag also reorders (HTML drag and drop is blocked by
   the Tauri window on Windows). Chips that do not fit fold into a `+N` menu so
   at least 160 px of bar stay free to drag the window, except in the narrowest
-  macOS window (360 px), where the `+N` button alone leaves about 112 px
+  macOS window (360 px), where the `+N` button alone leaves 102 px
   (`utils/pinnedBar.ts` estimates chip widths; the chip row then measures
   itself and folds one more chip while it overflows). On Windows the title takes
   the room the pins leave. Ctrl/Cmd+1 to 9 open pins 1 to 9 in the desktop app

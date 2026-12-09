@@ -145,6 +145,19 @@ describe('AppBar pinned conversations', () => {
       if (visible < NAMES.length) expect(document.querySelector('[data-pin-more]')).toHaveTextContent(`+${NAMES.length - visible}`)
     })
 
+    // Intent: the plan's adverse case: in the narrowest macOS window (360 px) the 160 px cannot be kept,
+    // so nothing but +N shows and the free width is reported, not claimed as 160.
+    it('shows only +N in the 360 px macOS window, leaving 102 px between +N and the palette button', () => {
+      usePlatform('desktop', 'macos')
+      barWidth(360)
+      pinAll()
+      renderBar()
+      expect(chipJids()).toEqual([])
+      expect(document.querySelector('[data-pin-more]')).toHaveTextContent(`+${NAMES.length}`)
+      // Traffic-light inset 84 + end padding 8 + arrows 58 + gap 8 + +N 40 + palette button 60 = 258 of 360.
+      expect(360 - 84 - 8 - ARROWS_WIDTH - BAR_ITEM_GAP - MORE_BUTTON_WIDTH - PALETTE_PILL_WIDTH).toBe(102)
+    })
+
     it('folds more pins into +N when the window narrows', () => {
       usePlatform('desktop', 'macos')
       barWidth(1280)
