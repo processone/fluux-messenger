@@ -2105,7 +2105,41 @@
         "saveReconnect": "Issejvja u erġa’ qabbad",
         "description": "Japplika għal dan il-kont fuq dan l-apparat.",
         "invalid": "Il-minimu ssejvjat huwa invalidu jew mhux appoġġjat",
-        "failureTitle": "Il-minimu tal-konnessjoni ma ntlaħaqx",
-        "failureBody": "Ma ntbagħtet ebda data tad-dħul. Erġa’ pprova jew editja s-server mingħajr ma tbiddel il-minimu."
+        "notSaved": "Il-livell li għażilt ma ġiex issejvjat, għalhekk il-livell ta’ qabel għadu japplika. Erġa’ pprova.",
+        "accountAddress": "Ma jistax jiġi ssejvjat livell għal dan l-indirizz tal-kont. Daħħlu bħala name@example.com, mingħajr port jew path.",
+        "refusal": {
+            "server": {
+                "title": "Is-server ma laħaqx il-livell minimu tiegħek",
+                "body": "Ma ntbagħtet ebda data tad-dħul. Biex iżżomm il-minimu tiegħek, erġa’ kkonnettja jew editja l-indirizz tas-server. Biex tuża dan is-server xorta waħda, agħżel livell aktar baxx."
+            },
+            "unavailable": {
+                "title": "Il-livell minimu mhux disponibbli fuq dan l-apparat",
+                "body": "Dan l-apparat ma jistax joffri l-livell minimu ssejvjat għal dan il-kont, għalhekk ma ntbagħtet ebda data tad-dħul. Agħżel livell ieħor, imbagħad ikkonnettja."
+            },
+            "endpoint": {
+                "title": "Il-livell minimu jeħtieġ konnessjoni diretta",
+                "body": "Livell minimu jaħdem biss fuq konnessjoni diretta TLS jew STARTTLS, mhux fuq indirizz WebSocket, għalhekk ma ntbagħtet ebda data tad-dħul. Ħalli l-indirizz tas-server vojt, daħħal indirizz tls:// jew tcp://, jew agħżel “Ebda minimu”."
+            },
+            "changed": {
+                "title": "Il-livell minimu nbidel waqt id-dħul",
+                "body": "Dan id-dħul waqaf qabel ma ntbagħtet kwalunkwe data tad-dħul. Erġa’ kkonnettja biex tuża l-livell magħżul issa."
+            },
+            "notSaved": {
+                "title": "Il-livell minimu ma ġiex issejvjat",
+                "body": "L-aħħar bidla tiegħek fil-livell minimu ma setgħetx tiġi ssejvjata, għalhekk il-livell ta’ qabel għadu japplika. Ma ntbagħtet ebda data tad-dħul. Agħżel il-livell mill-ġdid, jew ikkonnettja biex tidħol bil-livell ta’ qabel."
+            },
+            "invalid": {
+                "title": "Ma setax jinqara l-livell minimu tiegħek",
+                "body": "Il-livell minimu ssejvjat għal dan il-kont ma setax jinqara, għalhekk ma ntbagħtet ebda data tad-dħul. Agħżel livell, imbagħad ikkonnettja."
+            },
+            "setup": {
+                "title": "Il-konnessjoni ma setgħetx titħejja",
+                "body": "L-app ma setgħetx tħejji konnessjoni fil-livell minimu tiegħek, għalhekk ma ntbagħtet ebda data tad-dħul. Erġa’ kkonnettja. Jekk tibqa’ tfalli, erġa’ ibda l-app."
+            },
+            "account": {
+                "title": "Iċċekkja l-indirizz tal-kont tiegħek",
+                "body": "Dan l-indirizz tal-kont ma jistax jintuża biex tidħol, għalhekk ma ntbagħtet ebda data tad-dħul. Daħħlu bħala name@example.com, mingħajr port jew path, imbagħad ikkonnettja."
+            }
+        }
     }
 }

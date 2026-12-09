@@ -113,10 +113,40 @@ describe('minimum connection level controls', () => {
     const reason = 'Minimum connection level is unsupported by this TLS provider'
     render(view(<LoginErrorPanel kind={classifyConnectionError(reason)} rawError={reason} />))
     const alert = screen.getByRole('alert')
-    expect(alert).toHaveTextContent(en.connectionMinimum.failureTitle)
-    expect(alert).toHaveTextContent(en.connectionMinimum.failureBody)
+    expect(alert).toHaveTextContent(en.connectionMinimum.refusal.unavailable.title)
+    expect(alert).toHaveTextContent(en.connectionMinimum.refusal.unavailable.body)
     fireEvent.click(screen.getByText('Technical details'))
     expect(screen.getByText(reason)).toBeVisible()
+  })
+
+  it.each(['sign-in', 'Account'])('says a refused %s save left the earlier level in force', async entry => {
+    saveConnectionMinimum(session.jid, 1)
+    setMinimumRetirement({ begin: () => Promise.reject(new Error('synthetic keychain write failure')), end: () => {} })
+    try {
+      render(view(entry === 'sign-in'
+        ? <LoginMinimumConnectionLevel jid={session.jid} disabled={false} />
+        : <AccountMinimumConnectionLevel />))
+      fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
+      if (entry === 'Account') fireEvent.click(screen.getByRole('button', { name: en.connectionMinimum.saveReconnect }))
+      expect(await screen.findByRole('alert')).toHaveTextContent(en.connectionMinimum.notSaved)
+      const cause = screen.getByText(/synthetic keychain write failure/)
+      expect(cause).not.toBeVisible()
+      fireEvent.click(screen.getByText('Technical details'))
+      expect(cause).toBeVisible()
+      expect(readConnectionMinimum(session.jid)).toBe(1)
+    } finally { setMinimumRetirement(undefined) }
+  })
+
+  it('asks to correct an account address that cannot hold a level', async () => {
+    const address = 'alex@xmpp.fixture.test:5222'
+    render(view(<LoginMinimumConnectionLevel jid={address} disabled={false} />))
+    const select = screen.getByRole('combobox')
+    expect(select).toHaveValue('0')
+    expect(screen.queryByRole('option', { name: en.connectionMinimum.invalid })).toBeNull()
+    fireEvent.change(select, { target: { value: '2' } })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(en.connectionMinimum.accountAddress)
+    expect(alert).not.toHaveTextContent(en.connectionMinimum.notSaved)
   })
 
   // Save and reconnect applies to the account that asked, judged by who is signed in when the save

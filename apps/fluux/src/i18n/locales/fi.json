@@ -2091,7 +2091,41 @@
         "saveReconnect": "Tallenna ja yhdistä uudelleen",
         "description": "Koskee tätä tiliä tällä laitteella.",
         "invalid": "Tallennettu vähimmäistaso on virheellinen tai sitä ei tueta",
-        "failureTitle": "Yhteyden vähimmäistaso ei täyty",
-        "failureBody": "Kirjautumistietoja ei lähetetty. Yritä uudelleen tai muokkaa palvelinta muuttamatta vähimmäistasoa."
+        "notSaved": "Valitsemaasi tasoa ei tallennettu, joten aiempi taso on yhä voimassa. Yritä uudelleen.",
+        "accountAddress": "Tälle tilin osoitteelle ei voi tallentaa tasoa. Kirjoita se muodossa name@example.com ilman porttia tai polkua.",
+        "refusal": {
+            "server": {
+                "title": "Palvelin ei täytä vähimmäistasoasi",
+                "body": "Kirjautumistietoja ei lähetetty. Säilytä vähimmäistaso yhdistämällä uudelleen tai muokkaamalla palvelimen osoitetta. Jos haluat silti käyttää tätä palvelinta, valitse matalampi taso."
+            },
+            "unavailable": {
+                "title": "Vähimmäistaso ei ole käytettävissä tällä laitteella",
+                "body": "Tämä laite ei pysty tarjoamaan tälle tilille tallennettua vähimmäistasoa, joten kirjautumistietoja ei lähetetty. Valitse toinen taso ja yhdistä sitten."
+            },
+            "endpoint": {
+                "title": "Vähimmäistaso vaatii suoran yhteyden",
+                "body": "Vähimmäistaso toimii vain suoralla TLS- tai STARTTLS-yhteydellä, ei WebSocket-osoitteella, joten kirjautumistietoja ei lähetetty. Jätä palvelimen osoite tyhjäksi, anna tls://- tai tcp://-osoite tai valitse ”Ei vähimmäistasoa”."
+            },
+            "changed": {
+                "title": "Vähimmäistaso muuttui kirjautumisen aikana",
+                "body": "Tämä kirjautuminen keskeytyi ennen kuin kirjautumistietoja lähetettiin. Yhdistä uudelleen käyttääksesi nyt valittua tasoa."
+            },
+            "notSaved": {
+                "title": "Vähimmäistasoa ei tallennettu",
+                "body": "Viimeisintä vähimmäistason muutostasi ei voitu tallentaa, joten aiempi taso on yhä voimassa. Kirjautumistietoja ei lähetetty. Valitse taso uudelleen tai yhdistä kirjautuaksesi aiemmalla tasolla."
+            },
+            "invalid": {
+                "title": "Vähimmäistasoa ei voitu lukea",
+                "body": "Tälle tilille tallennettua vähimmäistasoa ei voitu lukea, joten kirjautumistietoja ei lähetetty. Valitse taso ja yhdistä sitten."
+            },
+            "setup": {
+                "title": "Yhteyttä ei voitu valmistella",
+                "body": "Sovellus ei voinut valmistella yhteyttä vähimmäistasollasi, joten kirjautumistietoja ei lähetetty. Yhdistä uudelleen. Jos ongelma jatkuu, käynnistä sovellus uudelleen."
+            },
+            "account": {
+                "title": "Tarkista tilisi osoite",
+                "body": "Tällä tilin osoitteella ei voi kirjautua, joten kirjautumistietoja ei lähetetty. Kirjoita se muodossa name@example.com ilman porttia tai polkua ja yhdistä sitten."
+            }
+        }
     }
 }

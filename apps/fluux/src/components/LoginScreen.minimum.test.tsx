@@ -63,7 +63,7 @@ describe('LoginScreen minimum refusal', () => {
     const i18n = createInstance()
     await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
     render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
-    await screen.findByText(en.connectionMinimum.failureTitle)
+    await screen.findByText(en.connectionMinimum.refusal.unavailable.title)
     expect(credentials.save).not.toHaveBeenCalled()
     expect(credentials.remove).not.toHaveBeenCalled()
     fireEvent.change(screen.getByLabelText(en.login.passwordLabel), { target: { value: 'fixture-corrected-password' } })
@@ -84,7 +84,7 @@ describe('LoginScreen minimum refusal', () => {
       const i18n = createInstance()
       await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
       render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
-      await screen.findByText(en.connectionMinimum.failureTitle)
+      await screen.findByText(en.connectionMinimum.refusal.unavailable.title)
       await waitFor(() => expect(policyRead).toHaveBeenCalled())
       await new Promise(resolve => setTimeout(resolve, 50))
       const readsBefore = policyRead.mock.calls.length
@@ -116,7 +116,7 @@ describe('LoginScreen minimum refusal', () => {
     try {
       await expect(commitConnectionMinimum('alex@xmpp.fixture.test', 3)).rejects.toThrow('synthetic-retirement-failure')
       claim(true)
-      await screen.findByText(en.connectionMinimum.failureTitle)
+      await screen.findByText(en.connectionMinimum.refusal.notSaved.title)
       expect(connect).not.toHaveBeenCalled()
     } finally { claim(false); setMinimumRetirement(undefined) }
   })
@@ -142,7 +142,7 @@ describe('LoginScreen minimum refusal', () => {
       await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
       render(<I18nextProvider i18n={i18n}><XMPPProvider client={gated}><LoginScreen /></XMPPProvider></I18nextProvider>)
       // The saved-credential sign-in is automatic, so it is refused.
-      await screen.findByText(en.connectionMinimum.failureTitle)
+      await screen.findByText(en.connectionMinimum.refusal.notSaved.title)
       expect(startProxy).not.toHaveBeenCalled()
       expect(() => connectionMinimumForSignIn('Alex@XMPP.fixture.test')).toThrow('was not saved')
       expect(connectionMinimumForSignIn('sam@xmpp.fixture.test')).toBe(0)
@@ -178,10 +178,10 @@ describe('LoginScreen minimum refusal', () => {
       try { await expect(commitConnectionMinimum('alex@xmpp.fixture.test', 2)).rejects.toThrow('synthetic-retirement-failure') }
       finally { setMinimumRetirement(undefined) }
       render(<I18nextProvider i18n={i18n}><XMPPProvider client={gated}><Shell /></XMPPProvider></I18nextProvider>)
-      await screen.findByText(en.connectionMinimum.failureTitle, undefined, { timeout: 5000 })
+      await screen.findByText(en.connectionMinimum.refusal.notSaved.title, undefined, { timeout: 5000 })
       await waitFor(() => expect(screen.getByRole('button', { name: en.login.connect })).toBeEnabled())
       expect(connect).toHaveBeenCalledTimes(1)
-      expect(screen.getByText(en.connectionMinimum.failureTitle)).toBeInTheDocument()
+      expect(screen.getByText(en.connectionMinimum.refusal.notSaved.title)).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: en.login.connect }))
       await waitFor(() => expect(connect).toHaveBeenCalledTimes(2))
     } finally { cleanup(); await gated.disconnect(); vi.unstubAllGlobals() }

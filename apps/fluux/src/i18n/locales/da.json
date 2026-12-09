@@ -2091,7 +2091,41 @@
         "saveReconnect": "Gem og forbind igen",
         "description": "Gælder for denne konto på denne enhed.",
         "invalid": "Det gemte minimum er ugyldigt eller understøttes ikke",
-        "failureTitle": "Forbindelsesminimum ikke opfyldt",
-        "failureBody": "Der blev ikke sendt loginoplysninger. Prøv igen, eller rediger serveren uden at ændre dit minimum."
+        "notSaved": "Det valgte niveau blev ikke gemt, så det tidligere gælder stadig. Prøv igen.",
+        "accountAddress": "Der kan ikke gemmes et niveau for denne kontoadresse. Angiv den som name@example.com uden port eller sti.",
+        "refusal": {
+            "server": {
+                "title": "Serveren opfylder ikke dit minimumsniveau",
+                "body": "Der blev ikke sendt loginoplysninger. Hvis du vil beholde dit minimum, skal du oprette forbindelse igen eller redigere serveradressen. Hvis du vil bruge denne server alligevel, skal du vælge et lavere niveau."
+            },
+            "unavailable": {
+                "title": "Minimumsniveauet er ikke tilgængeligt på denne enhed",
+                "body": "Denne enhed kan ikke tilbyde det minimumsniveau, der er gemt for denne konto, så der blev ikke sendt loginoplysninger. Vælg et andet niveau, og opret derefter forbindelse."
+            },
+            "endpoint": {
+                "title": "Minimumsniveauet kræver en direkte forbindelse",
+                "body": "Et minimumsniveau virker kun via en direkte TLS- eller STARTTLS-forbindelse, ikke via en WebSocket-adresse, så der blev ikke sendt loginoplysninger. Lad serveradressen være tom, angiv en tls://- eller tcp://-adresse, eller vælg »Intet minimum«."
+            },
+            "changed": {
+                "title": "Minimumsniveauet blev ændret under login",
+                "body": "Dette login stoppede, før der blev sendt loginoplysninger. Opret forbindelse igen for at bruge det niveau, der nu er valgt."
+            },
+            "notSaved": {
+                "title": "Minimumsniveauet blev ikke gemt",
+                "body": "Din seneste ændring af minimumsniveauet kunne ikke gemmes, så det tidligere niveau gælder stadig. Der blev ikke sendt loginoplysninger. Vælg niveauet igen, eller opret forbindelse for at logge ind med det tidligere niveau."
+            },
+            "invalid": {
+                "title": "Dit minimumsniveau kunne ikke læses",
+                "body": "Det minimumsniveau, der er gemt for denne konto, kunne ikke læses, så der blev ikke sendt loginoplysninger. Vælg et niveau, og opret derefter forbindelse."
+            },
+            "setup": {
+                "title": "Forbindelsen kunne ikke forberedes",
+                "body": "Appen kunne ikke forberede en forbindelse på dit minimumsniveau, så der blev ikke sendt loginoplysninger. Opret forbindelse igen. Hvis det bliver ved med at mislykkes, skal du genstarte appen."
+            },
+            "account": {
+                "title": "Kontrollér din kontoadresse",
+                "body": "Denne kontoadresse kan ikke bruges til login, så der blev ikke sendt loginoplysninger. Angiv den som name@example.com uden port eller sti, og opret derefter forbindelse."
+            }
+        }
     }
 }
