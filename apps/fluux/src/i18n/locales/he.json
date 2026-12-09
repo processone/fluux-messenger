@@ -1583,6 +1583,15 @@
         "chooseDifferentSource": "בחר מקור אחר",
         "takePhoto": "צלם תמונה"
     },
+    "pins": {
+        "group": "שיחות מוצמדות",
+        "pinToTopBar": "הצמדה לסרגל העליון",
+        "unpinFromTopBar": "ביטול הצמדה מהסרגל העליון",
+        "unpin": "ביטול הצמדה",
+        "moveLeft": "הזזה שמאלה",
+        "moveRight": "הזזה ימינה",
+        "more": "עוד שיחות מוצמדות"
+    },
     "shortcuts": {
         "title": "קיצורי מקלדת",
         "navigation": "ניווט",
@@ -1594,6 +1603,7 @@
         "toggleLightDarkMode": "החלף בין מצב בהיר/כהה",
         "javascriptConsole": "קונסולת JavaScript (אם מופעל)",
         "nextUnread": "שיחה שלא נקראה הבאה",
+        "openPinned": "פתיחת שיחה מוצמדת",
         "messagesView": "תצוגת הודעות",
         "roomsView": "תצוגת חדרים",
         "connectionsView": "תצוגת אנשי קשר",

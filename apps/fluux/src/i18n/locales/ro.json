@@ -1585,6 +1585,15 @@
         "chooseDifferentSource": "Alege o altă sursă",
         "takePhoto": "Fă o fotografie"
     },
+    "pins": {
+        "group": "Conversații fixate",
+        "pinToTopBar": "Fixează în bara de sus",
+        "unpinFromTopBar": "Anulează fixarea din bara de sus",
+        "unpin": "Anulează fixarea",
+        "moveLeft": "Mută la stânga",
+        "moveRight": "Mută la dreapta",
+        "more": "Mai multe conversații fixate"
+    },
     "shortcuts": {
         "title": "Scurtături de tastatură",
         "navigation": "Navigare",
@@ -1596,6 +1605,7 @@
         "toggleLightDarkMode": "Comută modul luminos/întunecat",
         "javascriptConsole": "Consolă JavaScript (dacă este activată)",
         "nextUnread": "Următoarea conversație necitită",
+        "openPinned": "Deschide conversația fixată",
         "messagesView": "Mesaje",
         "roomsView": "Camere",
         "connectionsView": "Contacte",

@@ -15,6 +15,7 @@ import { Tooltip } from './Tooltip'
 import { ConnectionStepSlot } from './ConnectionStep'
 import { UpdateStatus } from './UpdateStatus'
 import { useWindowDrag } from '@/hooks'
+import { usePinAction } from '@/hooks/usePinnedConversations'
 import { renderTextWithLinks } from '@/utils/messageStyles'
 import { AvatarCropModal } from './AvatarCropModal'
 import { InviteToRoomModal } from './InviteToRoomModal'
@@ -38,6 +39,8 @@ import {
   Search,
   Bookmark,
   CalendarDays,
+  Pin,
+  PinOff,
 } from 'lucide-react'
 
 export interface RoomHeaderProps {
@@ -88,6 +91,7 @@ export function RoomHeader({
   const [avatarError, setAvatarError] = useState<string | null>(null)
   const { dragRegionProps } = useWindowDrag()
   const savedCount = useSavedCountInConversation(room.jid)
+  const pin = usePinAction(room.jid, 'room')
   const showSaved = !!onShowSavedInConversation && savedCount > 0
   const configModalOpen = useRoomUiStore((s) => s.configModalOpen)
   const inviteModalOpen = useRoomUiStore((s) => s.inviteModalOpen)
@@ -212,6 +216,9 @@ export function RoomHeader({
             entries={[
               ...(showSaved
                 ? [{ kind: 'action', key: 'saved', label: `${t('saved.title')} (${savedCount})`, icon: Bookmark, onSelect: onShowSavedInConversation } as OverflowEntry]
+                : []),
+              ...(pin
+                ? [{ kind: 'action', key: 'pin', label: pin.label, icon: pin.pinned ? PinOff : Pin, onSelect: pin.toggle } as OverflowEntry]
                 : []),
               ...(onSearchInConversation
                 ? [{ kind: 'action', key: 'search', label: t('chat.searchInConversation', 'Search in conversation'), icon: Search, onSelect: onSearchInConversation, kebabClassName: kebabClass('search') } as OverflowEntry]

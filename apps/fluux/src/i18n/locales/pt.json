@@ -1585,6 +1585,15 @@
         "chooseDifferentSource": "Escolher outra origem",
         "takePhoto": "Tirar fotografia"
     },
+    "pins": {
+        "group": "Conversas fixadas",
+        "pinToTopBar": "Fixar na barra superior",
+        "unpinFromTopBar": "Desafixar da barra superior",
+        "unpin": "Desafixar",
+        "moveLeft": "Mover para a esquerda",
+        "moveRight": "Mover para a direita",
+        "more": "Mais conversas fixadas"
+    },
     "shortcuts": {
         "title": "Atalhos de teclado",
         "navigation": "Navegação",
@@ -1596,6 +1605,7 @@
         "toggleLightDarkMode": "Alternar modo claro/escuro",
         "javascriptConsole": "Consola JavaScript (se ativada)",
         "nextUnread": "Próxima conversa não lida",
+        "openPinned": "Abrir conversa fixada",
         "messagesView": "Mensagens",
         "roomsView": "Salas",
         "connectionsView": "Contactos",

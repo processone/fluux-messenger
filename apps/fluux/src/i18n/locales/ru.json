@@ -1585,6 +1585,15 @@
         "chooseDifferentSource": "Выбрать другой источник",
         "takePhoto": "Сделать фото"
     },
+    "pins": {
+        "group": "Закреплённые беседы",
+        "pinToTopBar": "Закрепить на верхней панели",
+        "unpinFromTopBar": "Открепить с верхней панели",
+        "unpin": "Открепить",
+        "moveLeft": "Переместить влево",
+        "moveRight": "Переместить вправо",
+        "more": "Другие закреплённые беседы"
+    },
     "shortcuts": {
         "title": "Горячие клавиши",
         "navigation": "Навигация",
@@ -1596,6 +1605,7 @@
         "toggleLightDarkMode": "Переключить светлую/тёмную тему",
         "javascriptConsole": "Консоль JavaScript (если доступна)",
         "nextUnread": "Следующий непрочитанный разговор",
+        "openPinned": "Открыть закреплённую беседу",
         "messagesView": "Сообщения",
         "roomsView": "Комнаты",
         "connectionsView": "Контакты",

@@ -1587,6 +1587,15 @@
         "chooseDifferentSource": "Izberite drug vir",
         "takePhoto": "Posnemi fotografijo"
     },
+    "pins": {
+        "group": "Pripeti pogovori",
+        "pinToTopBar": "Pripni v zgornjo vrstico",
+        "unpinFromTopBar": "Odpni iz zgornje vrstice",
+        "unpin": "Odpni",
+        "moveLeft": "Premakni levo",
+        "moveRight": "Premakni desno",
+        "more": "Več pripetih pogovorov"
+    },
     "shortcuts": {
         "title": "Bližnjice na tipkovnici",
         "navigation": "Navigacija",
@@ -1598,6 +1607,7 @@
         "toggleLightDarkMode": "Preklopi svetli/temni način",
         "javascriptConsole": "JavaScript konzola (če je na voljo)",
         "nextUnread": "Naslednji neprebrani pogovor",
+        "openPinned": "Odpri pripeti pogovor",
         "messagesView": "Sporočila",
         "roomsView": "Sobe",
         "connectionsView": "Stiki",

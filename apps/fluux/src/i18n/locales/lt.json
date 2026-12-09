@@ -1585,6 +1585,15 @@
         "chooseDifferentSource": "Pasirinkti kitą šaltinį",
         "takePhoto": "Fotografuoti"
     },
+    "pins": {
+        "group": "Prisegti pokalbiai",
+        "pinToTopBar": "Prisegti prie viršutinės juostos",
+        "unpinFromTopBar": "Atsegti nuo viršutinės juostos",
+        "unpin": "Atsegti",
+        "moveLeft": "Perkelti į kairę",
+        "moveRight": "Perkelti į dešinę",
+        "more": "Daugiau prisegtų pokalbių"
+    },
     "shortcuts": {
         "title": "Spartieji klavišai",
         "navigation": "Navigacija",
@@ -1596,6 +1605,7 @@
         "toggleLightDarkMode": "Perjungti šviesų/tamsų režimą",
         "javascriptConsole": "JavaScript konsolė (jei įjungta)",
         "nextUnread": "Kitas neskaitytas pokalbis",
+        "openPinned": "Atidaryti prisegtą pokalbį",
         "messagesView": "Žinutės",
         "roomsView": "Kambariai",
         "connectionsView": "Kontaktai",

@@ -24,6 +24,7 @@ const h = vi.hoisted(() => ({
 }))
 
 vi.mock('@fluux/sdk/react', () => ({
+  usePinnedStore: (select: (s: { pins: unknown[] }) => unknown) => select({ pins: [] }),
   useRoomStore: (selector: (s: {
     getRoom: (jid: string) => Room | null
     drafts: Map<string, string>

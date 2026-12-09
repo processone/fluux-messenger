@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type SyntheticEvent } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type SyntheticEvent } from 'react'
 import { useNavigate, useLocation, useNavigationType } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
@@ -10,6 +10,9 @@ import { platform } from '@/platform'
 import { useCustomWindowChrome } from '@/platform/windowChrome'
 import { formatWindowTitle, useNativeWindowTitle, useOpenConversationName } from '@/hooks/useWindowTitle'
 import { WINDOW_CONTROLS_WIDTH } from './WindowControls'
+import { PinnedChips } from './appbar/PinnedChips'
+import { usePinnedStore } from '@fluux/sdk/react'
+import { chipsAvailableWidth } from '@/utils/pinnedBar'
 
 // Minimal shape of the Tauri window methods we drive for window dragging.
 type DraggableWindow = { startDragging: () => Promise<void>; toggleMaximize: () => Promise<void> }
@@ -49,13 +52,32 @@ function WindowTitle() {
  * the native caption takes the mouse first, so those handlers only run if the
  * webview ignores the drag region.
  */
-export const AppBar = memo(function AppBar() {
+export interface AppBarProps {
+  /** Opens a pinned conversation the way the command palette opens a result. */
+  onOpenPinned?: (view: 'messages' | 'rooms', jid: string) => void
+}
+
+export const AppBar = memo(function AppBar({ onOpenPinned }: AppBarProps = {}) {
   const isDesktop = useIsDesktop()
   const hasHover = useHasHover()
   const isFullscreen = useFullscreen()
   const navigate = useNavigate()
   const { t } = useTranslation()
   const toggleModal = useModalStore((s) => s.toggle)
+  const hasPins = usePinnedStore((s) => s.pins.length > 0)
+
+  // The bar's own width decides how many chips fit; the viewport is not enough in a resizable window.
+  const [barEl, setBarEl] = useState<HTMLDivElement | null>(null)
+  const [barWidth, setBarWidth] = useState(0)
+  useLayoutEffect(() => {
+    if (!barEl) return
+    const measure = () => setBarWidth(barEl.getBoundingClientRect().width)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(barEl)
+    return () => observer.disconnect()
+  }, [barEl])
 
   // Read at render time (not module scope) so a test can state a host per case.
   const { shell, os, overlaysNativeWindowControls } = platform()
@@ -136,6 +158,7 @@ export const AppBar = memo(function AppBar() {
 
   return (
     <div
+      ref={setBarEl}
       onMouseDownCapture={blockModalInteraction}
       onClickCapture={blockModalInteraction}
       onMouseDown={handleDragMouseDown}
@@ -169,6 +192,21 @@ export const AppBar = memo(function AppBar() {
           <ChevronRight className="size-5" />
         </button>
       </div>
+
+      {hasPins && onOpenPinned && (
+        <PinnedChips
+          onOpen={onOpenPinned}
+          // A bar that has not been measured (zero width) folds nothing: there is no layout to fit.
+          availableWidth={barWidth > 0
+            ? chipsAvailableWidth({
+                barWidth,
+                paddingStart: needsTrafficLightInset ? TRAFFIC_LIGHT_INSET : 8,
+                paddingEnd: reservesWindowControls ? WINDOW_CONTROLS_WIDTH : 8,
+                hasPalettePill: !isTitleBar,
+              })
+            : Number.POSITIVE_INFINITY}
+        />
+      )}
 
       {isTitleBar ? (
         <WindowTitle />

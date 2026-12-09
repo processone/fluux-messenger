@@ -1585,6 +1585,15 @@
         "chooseDifferentSource": "Scegli altra sorgente",
         "takePhoto": "Scatta foto"
     },
+    "pins": {
+        "group": "Conversazioni fissate",
+        "pinToTopBar": "Fissa nella barra superiore",
+        "unpinFromTopBar": "Rimuovi dalla barra superiore",
+        "unpin": "Rimuovi",
+        "moveLeft": "Sposta a sinistra",
+        "moveRight": "Sposta a destra",
+        "more": "Altre conversazioni fissate"
+    },
     "shortcuts": {
         "title": "Scorciatoie da tastiera",
         "navigation": "Navigazione",
@@ -1596,6 +1605,7 @@
         "toggleLightDarkMode": "Attiva/disattiva modalità chiara/scura",
         "javascriptConsole": "Console JavaScript (se abilitata)",
         "nextUnread": "Prossima conversazione non letta",
+        "openPinned": "Apri la conversazione fissata",
         "messagesView": "Messaggi",
         "roomsView": "Stanze",
         "connectionsView": "Contatti",

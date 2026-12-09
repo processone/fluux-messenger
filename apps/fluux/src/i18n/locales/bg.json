@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "Изберете друг източник",
         "takePhoto": "Направи снимка"
     },
+    "pins": {
+        "group": "Закачени разговори",
+        "pinToTopBar": "Закачане в горната лента",
+        "unpinFromTopBar": "Откачане от горната лента",
+        "unpin": "Откачане",
+        "moveLeft": "Преместване наляво",
+        "moveRight": "Преместване надясно",
+        "more": "Още закачени разговори"
+    },
     "shortcuts": {
         "title": "Клавишни комбинации",
         "navigation": "Навигация",
@@ -1592,6 +1601,7 @@
         "toggleLightDarkMode": "Превключи светъл/тъмен режим",
         "javascriptConsole": "JavaScript конзола (ако е налична)",
         "nextUnread": "Следващ непрочетен разговор",
+        "openPinned": "Отваряне на закачен разговор",
         "messagesView": "Съобщения",
         "roomsView": "Стаи",
         "connectionsView": "Контакти",

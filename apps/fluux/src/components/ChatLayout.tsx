@@ -23,13 +23,14 @@ const StrangerRequestPreviewView = lazy(() => import('./StrangerRequestPreviewVi
 import { ShortcutHelp } from './ShortcutHelp'
 import { CommandPalette } from './CommandPalette'
 import { AppBar } from './AppBar'
+import { platform } from '@/platform'
 import { ToastContainer } from './ToastContainer'
 import { CreateRoomModal } from './CreateRoomModal'
 import { BrowseRoomsModal } from './BrowseRoomsModal'
 import { BrandMark } from './brand/BrandMark'
 import {
   // Vanilla stores for imperative .getState() access
-  chatStore, roomStore, consoleStore, adminStore, rosterStore, searchStore,
+  chatStore, roomStore, pinnedStore, consoleStore, adminStore, rosterStore, searchStore,
   useRosterActions, useEvents, useBlocking, getBareJid, getLocalPart, getDomain,
   useChatActions, useRoomActions, useXMPPContext, getStorageScopeJid,
   type Contact, type Conversation, type AdminCategory
@@ -726,6 +727,13 @@ function ChatLayoutContent() {
     }
   }
 
+  // A pinned conversation opens the way a command-palette result does.
+  const openPinned = (view: 'messages' | 'rooms', jid: string) => handleSidebarViewChange(view, jid)
+  const openPinnedByIndex = (index: number) => {
+    const pin = pinnedStore.getState().pins[index]
+    if (pin) openPinned(pin.kind === 'room' ? 'rooms' : 'messages', pin.jid)
+  }
+
   // Handle creating quick chat from keyboard shortcut
   const handleCreateQuickChat = () => {
     navigateToRooms()
@@ -820,6 +828,8 @@ function ChatLayoutContent() {
 
   const shortcuts = useKeyboardShortcuts({
     onToggleShortcutHelp: toggleShortcutHelp,
+    // The web app leaves Ctrl+1-9 to the browser's tabs.
+    onOpenPinned: platform().shell === 'desktop' ? openPinnedByIndex : undefined,
     onToggleConsole: toggleConsole,
     onOpenSettings: () => handleSidebarViewChange('settings'),
     onQuitApp: handleQuitApp,
@@ -1168,7 +1178,7 @@ function ChatLayoutContent() {
       {/* Desktop window app bar — hosts macOS traffic lights + nav/search/settings.
           On the desktop app it always renders (even in a narrow window); on the
           web it renders null on mobile, where the single-pane layout owns nav. */}
-      <AppBar />
+      <AppBar onOpenPinned={openPinned} />
 
       {/* Main content area */}
       <div className={`chrome-frame flex flex-1 min-h-0 ${previewBack ? 'relative overflow-hidden' : ''}`}>

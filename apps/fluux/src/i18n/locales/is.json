@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "Veldu annan uppruna",
         "takePhoto": "Taka mynd"
     },
+    "pins": {
+        "group": "Fest samtöl",
+        "pinToTopBar": "Festa á efri stikuna",
+        "unpinFromTopBar": "Losa af efri stiku",
+        "unpin": "Losa",
+        "moveLeft": "Færa til vinstri",
+        "moveRight": "Færa til hægri",
+        "more": "Fleiri föst samtöl"
+    },
     "shortcuts": {
         "title": "Flýtilyklar",
         "navigation": "Fletting",
@@ -1592,6 +1601,7 @@
         "toggleLightDarkMode": "Víxla ljósu/dökku stillingu",
         "javascriptConsole": "JavaScript ráðstöð (ef virk)",
         "nextUnread": "Næsta ólesna samtal",
+        "openPinned": "Opna fast samtal",
         "messagesView": "Skilaboð",
         "roomsView": "Herbergi",
         "connectionsView": "Tengiliðir",

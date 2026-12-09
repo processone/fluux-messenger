@@ -1585,6 +1585,15 @@
         "chooseDifferentSource": "Tria una altra font",
         "takePhoto": "Fes una foto"
     },
+    "pins": {
+        "group": "Converses fixades",
+        "pinToTopBar": "Fixa a la barra superior",
+        "unpinFromTopBar": "Deixa de fixar de la barra superior",
+        "unpin": "Deixa de fixar",
+        "moveLeft": "Mou a l'esquerra",
+        "moveRight": "Mou a la dreta",
+        "more": "Més converses fixades"
+    },
     "shortcuts": {
         "title": "Dreceres de teclat",
         "navigation": "Navegació",
@@ -1596,6 +1605,7 @@
         "toggleLightDarkMode": "Commuta mode clar/fosc",
         "javascriptConsole": "Consola JavaScript (si disponible)",
         "nextUnread": "Conversa no llegida següent",
+        "openPinned": "Obre la conversa fixada",
         "messagesView": "Missatges",
         "roomsView": "Sales",
         "connectionsView": "Contactes",

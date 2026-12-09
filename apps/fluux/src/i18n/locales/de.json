@@ -1583,6 +1583,15 @@
         "chooseDifferentSource": "Andere Quelle wählen",
         "takePhoto": "Foto aufnehmen"
     },
+    "pins": {
+        "group": "Angeheftete Unterhaltungen",
+        "pinToTopBar": "An obere Leiste anheften",
+        "unpinFromTopBar": "Von oberer Leiste lösen",
+        "unpin": "Lösen",
+        "moveLeft": "Nach links verschieben",
+        "moveRight": "Nach rechts verschieben",
+        "more": "Weitere angeheftete Unterhaltungen"
+    },
     "shortcuts": {
         "title": "Tastaturkürzel",
         "navigation": "Navigation",
@@ -1594,6 +1603,7 @@
         "toggleLightDarkMode": "Hell-/Dunkelmodus umschalten",
         "javascriptConsole": "JavaScript-Konsole (falls aktiviert)",
         "nextUnread": "Nächste ungelesene Unterhaltung",
+        "openPinned": "Angeheftete Unterhaltung öffnen",
         "messagesView": "Nachrichten",
         "roomsView": "Räume",
         "connectionsView": "Kontakte",

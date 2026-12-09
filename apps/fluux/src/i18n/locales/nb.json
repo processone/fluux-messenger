@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "Velg en annen kilde",
         "takePhoto": "Ta bilde"
     },
+    "pins": {
+        "group": "Festede samtaler",
+        "pinToTopBar": "Fest til toppfeltet",
+        "unpinFromTopBar": "Løsne fra toppfeltet",
+        "unpin": "Løsne",
+        "moveLeft": "Flytt til venstre",
+        "moveRight": "Flytt til høyre",
+        "more": "Flere festede samtaler"
+    },
     "shortcuts": {
         "title": "Hurtigtaster",
         "navigation": "Navigering",
@@ -1592,6 +1601,7 @@
         "toggleLightDarkMode": "Veksle lys/mørk modus",
         "javascriptConsole": "JavaScript-konsoll (hvis aktivert)",
         "nextUnread": "Neste uleste samtale",
+        "openPinned": "Åpne festet samtale",
         "messagesView": "Meldinger",
         "roomsView": "Rom",
         "connectionsView": "Kontakter",

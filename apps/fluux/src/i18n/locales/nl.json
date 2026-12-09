@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "Kies andere bron",
         "takePhoto": "Foto maken"
     },
+    "pins": {
+        "group": "Vastgezette gesprekken",
+        "pinToTopBar": "Vastzetten op de bovenbalk",
+        "unpinFromTopBar": "Losmaken van de bovenbalk",
+        "unpin": "Losmaken",
+        "moveLeft": "Naar links verplaatsen",
+        "moveRight": "Naar rechts verplaatsen",
+        "more": "Meer vastgezette gesprekken"
+    },
     "shortcuts": {
         "title": "Sneltoetsen",
         "navigation": "Navigatie",
@@ -1592,6 +1601,7 @@
         "toggleLightDarkMode": "Lichte/donkere modus wisselen",
         "javascriptConsole": "JavaScript-console (indien ingeschakeld)",
         "nextUnread": "Volgend ongelezen gesprek",
+        "openPinned": "Vastgezet gesprek openen",
         "messagesView": "Berichten",
         "roomsView": "Kamers",
         "connectionsView": "Contacten",

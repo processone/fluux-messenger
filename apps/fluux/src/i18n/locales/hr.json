@@ -1583,6 +1583,15 @@
         "chooseDifferentSource": "Odaberi drugi izvor",
         "takePhoto": "Snimi fotografiju"
     },
+    "pins": {
+        "group": "Prikvačeni razgovori",
+        "pinToTopBar": "Prikvači na gornju traku",
+        "unpinFromTopBar": "Otkvači s gornje trake",
+        "unpin": "Otkvači",
+        "moveLeft": "Pomakni ulijevo",
+        "moveRight": "Pomakni udesno",
+        "more": "Više prikvačenih razgovora"
+    },
     "shortcuts": {
         "title": "Tipkovnički prečaci",
         "navigation": "Navigacija",
@@ -1594,6 +1603,7 @@
         "toggleLightDarkMode": "Prebaci svijetli/tamni način",
         "javascriptConsole": "JavaScript konzola (ako je dostupna)",
         "nextUnread": "Sljedeći nepročitani razgovor",
+        "openPinned": "Otvori prikvačeni razgovor",
         "messagesView": "Poruke",
         "roomsView": "Sobe",
         "connectionsView": "Kontakti",

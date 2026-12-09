@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "Vælg anden kilde",
         "takePhoto": "Tag billede"
     },
+    "pins": {
+        "group": "Fastgjorte samtaler",
+        "pinToTopBar": "Fastgør til topbjælken",
+        "unpinFromTopBar": "Frigør fra topbjælken",
+        "unpin": "Frigør",
+        "moveLeft": "Flyt til venstre",
+        "moveRight": "Flyt til højre",
+        "more": "Flere fastgjorte samtaler"
+    },
     "shortcuts": {
         "title": "Tastaturgenveje",
         "navigation": "Navigation",
@@ -1592,6 +1601,7 @@
         "toggleLightDarkMode": "Skift lys/mørk tilstand",
         "javascriptConsole": "JavaScript-konsol (hvis aktiveret)",
         "nextUnread": "Næste ulæste samtale",
+        "openPinned": "Åbn fastgjort samtale",
         "messagesView": "Beskeder",
         "roomsView": "Rum",
         "connectionsView": "Kontakter",

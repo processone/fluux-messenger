@@ -40,7 +40,10 @@ import {
   Zap,
   Loader2,
   Plus,
+  Pin,
+  PinOff,
 } from 'lucide-react'
+import { usePinAction } from '@/hooks/usePinnedConversations'
 import { ListEmpty } from '../ui/ListEmpty'
 import { SidebarMenuPortal } from './SidebarMenuPortal'
 
@@ -341,6 +344,7 @@ export const RoomItem = memo(function RoomItem({
   const room = useRoomStore((s) => s.getRoom(roomJid))
   const draft = useRoomStore((s) => s.drafts.get(roomJid))
   const ignoredForRoom = useIgnoreStore((s) => s.ignoredUsers[roomJid] ?? EMPTY_IGNORED_ARRAY)
+  const pin = usePinAction(roomJid, 'room')
 
   if (!room) return null
 
@@ -506,6 +510,17 @@ export const RoomItem = memo(function RoomItem({
             >
               <LogIn className="size-4" />
               <span>{t('rooms.joinRoom')}</span>
+            </button>
+          )}
+
+          {pin && (
+            <button
+              type="button"
+              onClick={() => { menu.close(); pin.toggle() }}
+              className="focus-ring-inset w-full px-3 py-2 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors"
+            >
+              {pin.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+              <span>{pin.label}</span>
             </button>
           )}
 

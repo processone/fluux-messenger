@@ -1585,6 +1585,15 @@
         "chooseDifferentSource": "Вибрати інше джерело",
         "takePhoto": "Зробити фото"
     },
+    "pins": {
+        "group": "Закріплені розмови",
+        "pinToTopBar": "Закріпити на верхній панелі",
+        "unpinFromTopBar": "Відкріпити з верхньої панелі",
+        "unpin": "Відкріпити",
+        "moveLeft": "Перемістити ліворуч",
+        "moveRight": "Перемістити праворуч",
+        "more": "Інші закріплені розмови"
+    },
     "shortcuts": {
         "title": "Гарячі клавіші",
         "navigation": "Навігація",
@@ -1596,6 +1605,7 @@
         "toggleLightDarkMode": "Перемкнути світлу/темну тему",
         "javascriptConsole": "Консоль JavaScript (якщо доступна)",
         "nextUnread": "Наступна непрочитана розмова",
+        "openPinned": "Відкрити закріплену розмову",
         "messagesView": "Повідомлення",
         "roomsView": "Кімнати",
         "connectionsView": "Контакти",
