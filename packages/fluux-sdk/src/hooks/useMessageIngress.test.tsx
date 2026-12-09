@@ -149,7 +149,7 @@ it('advances chat ingress only as a resent message reaches acceptance', async ()
   const available = vi.spyOn(messageCache, 'isMessageCacheAvailable').mockReturnValue(true)
   let release!: () => void
   const lookup = vi.spyOn(messageCache, 'findMessageCopies').mockImplementation(() =>
-    new Promise(resolve => { release = () => resolve([]) }))
+    new Promise<[]>(resolve => { release = () => resolve([]) }))
   const { result, rerender } = renderHook(() => ({ ...useChatActive(), client: useXMPPContext().client }), { wrapper })
   try {
     act(() => result.current.client['emitSDK']('chat:message', {

@@ -7,7 +7,7 @@ const versions: Record<ConversationKind, Map<string, number>> = {
 let sequence = 0
 
 // SDK message-event bindings advance these tokens at store acceptance, including
-// queued room arrivals after reconciliation and delayed 1:1 arrivals after their
+// queued room arrivals after reconciliation and resent 1:1 arrivals after their
 // archive check. Cache hydration, read pointers and viewport work cannot manufacture
 // ingress progress. Existing store subscriptions deliver the snapshot to active hooks
 // without adding a separate render per arrival.

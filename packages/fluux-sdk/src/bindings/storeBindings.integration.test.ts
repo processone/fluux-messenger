@@ -205,7 +205,7 @@ describe('SDK Event Bindings Integration', () => {
       xmppClient['emitSDK']('chat:message', { message, isLiveArrival: true } as any)
 
       // Assert
-      expect(mockStores.chat.addMessage).toHaveBeenCalledWith(message, { isLiveArrival: true })
+      expect(mockStores.chat.addMessage).toHaveBeenCalledWith(message, { isLiveArrival: true, onAccepted: expect.any(Function) })
     })
 
     it('should call store.room.setRoomJoined when emitSDK(room:joined) is called', () => {
