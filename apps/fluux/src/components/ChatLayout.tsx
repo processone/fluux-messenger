@@ -884,8 +884,8 @@ function ChatLayoutContent() {
   // dialog's new chat, a notification, another search result), but stays open when the rail only
   // switches the view. A rail switch restores the remembered conversation or room asynchronously,
   // so a pending activation counts as its target already landing.
-  const chatLanding = useChatStore((s) => (s.activationPending ? s.activationTarget : s.activeConversationId))
-  const roomLanding = useRoomStore((s) => (s.activationPending ? s.activationTarget : s.activeRoomJid))
+  const chatLanding = useChatStore((s) => s.activationPending ? s.activationTarget : s.activeConversationId)
+  const roomLanding = useRoomStore((s) => s.activationPending ? s.activationTarget : s.activeRoomJid)
   const slideKey = [
     settingsCategory, previewJid, roomLanding, chatLanding, selectedContact?.jid, adminCategory, searchPreviewResult?.indexId,
   ].join('|')
