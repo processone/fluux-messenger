@@ -67,3 +67,36 @@ test('shows no bar and no pin entry on a narrow window', async ({ page }) => {
   await expect(page.getByRole('button', { name: /top bar/ })).toHaveCount(0)
   await expect(page.getByTestId('pinned-chips')).toHaveCount(0)
 })
+
+// Intent: however narrow the window gets, the chips fold into +N and the bar keeps at least 160 px free to drag.
+test('keeps 160 px of the bar free while pins fold into +N', async ({ page }) => {
+  await boot(page, 1280)
+  await page.locator('[data-nav="messages"]').click()
+  const rows = page.getByRole('complementary').locator('[data-conv-id]')
+  const total = Math.min(await rows.count(), 8)
+  expect(total).toBeGreaterThanOrEqual(6)
+  for (let i = 0; i < total; i++) {
+    await rows.nth(i).click({ button: 'right' })
+    await page.getByRole('button', { name: 'Pin to top bar' }).click()
+  }
+  await expect.poll(async () => (await chips(page).count())).toBeGreaterThan(0)
+  const freeWidth = () => page.evaluate(() => {
+    const bar = document.querySelector('.window-drag-region') as HTMLElement
+    const row = document.querySelector('[data-testid="pinned-chips"]') as HTMLElement
+    const pill = bar.getBoundingClientRect()
+    return Math.round(pill.right - row.getBoundingClientRect().right)
+  })
+  let previousVisible = Infinity
+  for (const width of [1280, 1000, 800]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect.poll(freeWidth).toBeGreaterThanOrEqual(160)
+    const visible = await chips(page).count()
+    expect(visible).toBeLessThanOrEqual(previousVisible)
+    previousVisible = visible
+    const hidden = total - visible
+    if (hidden > 0) await expect(page.locator('[data-pin-more]')).toHaveText(`+${hidden}`)
+    else await expect(page.locator('[data-pin-more]')).toHaveCount(0)
+  }
+  expect(previousVisible).toBeLessThan(total)
+  await page.screenshot({ path: test.info().outputPath('folded-bar.png'), clip: { x: 0, y: 0, width: 800, height: 60 } })
+})
