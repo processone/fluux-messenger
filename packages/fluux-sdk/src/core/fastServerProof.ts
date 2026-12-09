@@ -72,38 +72,94 @@ interface HashedTokenMechanism {
   final?: (data: string) => Promise<void>
 }
 
-/** One FAST exchange on a client, from its <authenticate/> until its proof verified or it ended. */
-interface Exchange {
-  /** The client sent its <authenticate/>; a reply sent before then answers none of this exchange. */
-  requested: boolean
-  verified: boolean
-  refusal: Proof | null
-  /**
-   * Its stream ended, or the SDK discarded the client, before the exchange was
-   * over: nothing it still does counts, and the token is neither saved nor removed.
-   */
-  retired: boolean
-  /** The server's failure, which ends the sign-in unless it declines the token. */
-  failure: Element | null
-  /** The failure ended the sign-in: what the server sends next is dropped, as after a refusal. */
-  fatal: boolean
-  /** Settles only by rejecting, when the exchange is refused or retired while it waits on the server. */
-  ended: Promise<never>
-  refuse(proof: Proof): void
-  retire(): void
-  /** The success xmpp.js's SASL2 exchange acts on. */
-  success: Element | null
-  /** The success came without proof and carries a placeholder instead. */
-  missing: boolean
-  /** What the server sent after the success, kept from xmpp.js and the SDK until the proof verifies. */
-  held: Element[]
-  /** The characters of XML in `held`, serialized. */
-  heldSize: number
-  /** The SDK's own handling of the success, run once its proof verified. */
-  afterVerified: (() => void)[]
+type FastExchangeState =
+  | { phase: 'preparing' }
+  | { phase: 'awaiting-reply' }
+  | { phase: 'verifying-proof'; success: Element; missing: boolean }
+  | { phase: 'verified'; success: Element }
+  | { phase: 'failure-received'; failure: Element }
+  | { phase: 'failed'; failure: Element }
+  | { phase: 'refused'; proof: Proof }
+  | { phase: 'retired' }
+
+/** One FAST exchange on a client, from its request until its proof verifies or it ends. */
+class FastExchange {
+  private current: FastExchangeState = { phase: 'preparing' }
+  private rejectEnded!: (error: Error) => void
+  /** Rejects when a refusal or retirement overtakes the pending SASL2 exchange. */
+  readonly ended = new Promise<never>((_, reject) => { this.rejectEnded = reject })
+  /** What arrived behind the success, withheld until its proof and inline children are applied. */
+  held: Element[] = []
+  /** Characters of serialized XML in `held`. */
+  heldSize = 0
+  afterVerified: (() => void)[] = []
+
+  get state(): Readonly<FastExchangeState> {
+    return this.current
+  }
+
+  requestSent(): void {
+    if (this.current.phase === 'preparing') this.current = { phase: 'awaiting-reply' }
+  }
+
+  receiveSuccess(success: Element, missing: boolean): boolean {
+    if (this.current.phase !== 'awaiting-reply') return false
+    this.current = { phase: 'verifying-proof', success, missing }
+    return true
+  }
+
+  receiveFailure(failure: Element): void {
+    if (this.current.phase === 'awaiting-reply') this.current = { phase: 'failure-received', failure }
+  }
+
+  proofVerified(): void {
+    if (this.current.phase !== 'verifying-proof') throw new FastExchangeEndedError()
+    this.current = { phase: 'verified', success: this.current.success }
+    for (const action of this.afterVerified.splice(0)) {
+      this.assertVerified()
+      action()
+    }
+    this.assertVerified()
+  }
+
+  private assertVerified(): void {
+    if (this.current.phase !== 'verified') throw new FastExchangeEndedError()
+  }
+
+  failSignIn(): void {
+    if (this.current.phase === 'failure-received') this.current = { phase: 'failed', failure: this.current.failure }
+  }
+
+  refuse(proof: Proof): void {
+    switch (this.current.phase) {
+      case 'failure-received':
+      case 'refused':
+      case 'failed':
+      case 'verified':
+      case 'retired':
+        return
+      default:
+        this.current = { phase: 'refused', proof }
+        this.discardHeld()
+        this.rejectEnded(new FastServerProofError(proof))
+    }
+  }
+
+  retire(): void {
+    if (this.current.phase === 'retired') return
+    this.current = { phase: 'retired' }
+    this.discardHeld()
+    this.rejectEnded(new FastExchangeEndedError())
+  }
+
+  private discardHeld(): void {
+    this.held = []
+    this.heldSize = 0
+    this.afterVerified = []
+  }
 }
 
-const exchanges = new WeakMap<object, Exchange>()
+const exchanges = new WeakMap<object, FastExchange>()
 /** xmpp.js's own handling of an element the server sent, per client. */
 const dispatchers = new WeakMap<object, (element: Element) => void>()
 
@@ -136,7 +192,7 @@ export function requireFastServerProof(client: Client, fast: FastModule): void {
   const auth = fast.auth.bind(fast)
   fast.auth = async (args: FastAuthArgs) => {
     const entity = args.entity
-    let exchange: Exchange | undefined
+    let exchange: FastExchange | undefined
     const accepted = await auth({
       ...args,
       // fast.auth uses its entity only to emit a failed exchange and to pass it
@@ -152,17 +208,18 @@ export function requireFastServerProof(client: Client, fast: FastModule): void {
       },
     })
     if (!exchange) return accepted
-    if (exchange.refusal || exchange.fatal) {
-      const condition = exchange.refusal ? null : conditionName(exchange.failure)
+    const state = exchange.state
+    if (state.phase === 'refused' || state.phase === 'failed') {
+      const condition = state.phase === 'failed' ? conditionName(state.failure) : null
       const tokenRemoved = condition !== TOKEN_KEPT && await removeToken(fast)
       // Unless the client was discarded meanwhile: nothing waits on its sign-in any more.
-      if (!exchange.retired) {
-        throw exchange.refusal
-          ? new FastServerProofError(exchange.refusal, tokenRemoved)
+      if (exchange.state.phase !== 'retired') {
+        throw state.phase === 'refused'
+          ? new FastServerProofError(state.proof, tokenRemoved)
           : new FastTokenFailureError(condition, tokenRemoved)
       }
     }
-    if (exchange.retired) throw new FastExchangeEndedError()
+    if (exchange.state.phase === 'retired') throw new FastExchangeEndedError()
     return accepted
   }
 }
@@ -175,9 +232,14 @@ export function requireFastServerProof(client: Client, fast: FastModule): void {
  */
 export function afterFastProof(entity: object, element: Element, action: () => void): void {
   const exchange = exchanges.get(entity)
-  if (!exchange) action()
-  else if (element !== exchange.success || exchange.refusal || exchange.retired) return
-  else if (exchange.verified) action()
+  if (!exchange) {
+    action()
+    return
+  }
+  const state = exchange.state
+  if (state.phase !== 'verifying-proof' && state.phase !== 'verified') return
+  if (element !== state.success) return
+  if (state.phase === 'verified') action()
   else exchange.afterVerified.push(action)
 }
 
@@ -189,7 +251,7 @@ export function afterFastProof(entity: object, element: Element, action: () => v
  */
 export function refuseUnverifiedSignIn(entity: object): boolean {
   const exchange = exchanges.get(entity)
-  if (!exchange || exchange.verified) return false
+  if (!exchange || exchange.state.phase === 'verified') return false
   exchange.refuse('missing')
   return true
 }
@@ -242,23 +304,27 @@ function holdUntilProof(client: Client): void {
   // xmpp.js reports each element once written, before the server can answer it.
   client.on('send', (element: Element) => {
     const exchange = exchanges.get(client)
-    if (exchange && element.is('authenticate', SASL2)) exchange.requested = true
+    if (exchange && element.is('authenticate', SASL2)) exchange.requestSent()
   })
   target._onElement = (element: Element) => {
     const exchange = exchanges.get(client)
     if (!exchange) dispatch(element)
-    else if (exchange.refusal || exchange.fatal || exchange.retired) return
+    else if (
+      exchange.state.phase === 'refused'
+      || exchange.state.phase === 'failed'
+      || exchange.state.phase === 'retired'
+    ) return
     else if (element.is('error', STREAM)) {
       exchange.retire()
       dispatch(element)
-    } else if (exchange.success) hold(client, exchange, element)
+    } else if (exchange.state.phase === 'verifying-proof' || exchange.state.phase === 'verified') hold(client, exchange, element)
     // Until the exchange ends, what follows its failure answers no attempt the
     // client has open: nothing of it counts for or against the token, and once
     // the token is declined the password attempt still runs.
-    else if (exchange.failure) return
+    else if (exchange.state.phase === 'failure-received') return
     else if (element.is('success', SASL2) || element.is('failure', SASL2)) {
       // Sent before the client's request, it answers none: the real reply still counts.
-      if (!exchange.requested) return
+      if (exchange.state.phase !== 'awaiting-reply') return
       note(exchange, element)
       dispatch(element)
     } else exchange.refuse('missing')
@@ -274,17 +340,17 @@ function holdUntilProof(client: Client): void {
  * exchange of an earlier stream reads that success too, and so also stops in
  * its own `final`.
  */
-function note(exchange: Exchange, element: Element): void {
+function note(exchange: FastExchange, element: Element): void {
   if (namespaceOf(element) !== SASL2) return
-  if (element.name === 'failure') exchange.failure ??= element
+  if (element.name === 'failure') exchange.receiveFailure(element)
   if (element.name !== 'success') return
-  exchange.success = element
-  if (element.getChildText('additional-data')) return
-  exchange.missing = true
-  element.children.unshift(xml('additional-data', {}, 'AA=='))
+  const missing = !element.getChildText('additional-data')
+  if (exchange.receiveSuccess(element, missing) && missing) {
+    element.children.unshift(xml('additional-data', {}, 'AA=='))
+  }
 }
 
-function hold(client: Client, exchange: Exchange, element: Element): void {
+function hold(client: Client, exchange: FastExchange, element: Element): void {
   // The SASL2 exchange is over, so a second success or other SASL2 element is no part of it.
   if (namespaceOf(element) === SASL2) return
   exchange.heldSize += element.toString().length
@@ -299,7 +365,7 @@ function hold(client: Client, exchange: Exchange, element: Element): void {
 }
 
 /** Ends a verified exchange: what the server sent after its success reaches the session in order. */
-function release(entity: object, exchange: Exchange): void {
+function release(entity: object, exchange: FastExchange): void {
   exchanges.delete(entity)
   const dispatch = dispatchers.get(entity)
   for (const element of exchange.held) dispatch?.(element)
@@ -328,8 +394,8 @@ function declinesToken(failure: Element): boolean {
   return !!condition && DECLINED_TOKEN.includes(condition.name)
 }
 
-function conditionName(failure: Element | null): string | null {
-  const name = failure && conditionOf(failure)?.name
+function conditionName(failure: Element): string | null {
+  const name = conditionOf(failure)?.name
   return name && SASL_CONDITIONS.includes(name) ? name : null
 }
 
@@ -338,34 +404,8 @@ function endsSignIn(error: unknown): boolean {
   return error instanceof FastServerProofError || error instanceof FastTokenFailureError || error instanceof FastExchangeEndedError
 }
 
-function startExchange(entity: Client): Exchange {
-  let reject!: (error: Error) => void
-  const exchange: Exchange = {
-    requested: false,
-    verified: false,
-    refusal: null,
-    retired: false,
-    failure: null,
-    fatal: false,
-    ended: new Promise<never>((_, onEnded) => { reject = onEnded }),
-    refuse(proof) {
-      exchange.refusal ??= proof
-      exchange.held = []
-      exchange.afterVerified = []
-      reject(new FastServerProofError(exchange.refusal))
-    },
-    retire() {
-      exchange.retired = true
-      exchange.held = []
-      exchange.afterVerified = []
-      reject(new FastExchangeEndedError())
-    },
-    success: null,
-    missing: false,
-    held: [],
-    heldSize: 0,
-    afterVerified: [],
-  }
+function startExchange(entity: Client): FastExchange {
+  const exchange = new FastExchange()
   exchanges.set(entity, exchange)
   return exchange
 }
@@ -382,7 +422,7 @@ async function removeToken(fast: FastModule): Promise<boolean> {
 async function authenticateWithProof(
   authenticate: FastAuthArgs['authenticate'],
   args: FastAuthenticateArgs,
-  exchange: Exchange,
+  exchange: FastExchange,
 ): Promise<void> {
   const { entity, saslFactory } = args
   const factory: SaslFactory = {
@@ -391,7 +431,8 @@ async function authenticateWithProof(
       if (!mechanism) return mechanism
       const verify = mechanism.final?.bind(mechanism)
       mechanism.final = async (data) => {
-        if (exchange.missing || !verify) exchange.refuse('missing')
+        const state = exchange.state
+        if (state.phase !== 'verifying-proof' || state.missing || !verify) exchange.refuse('missing')
         else {
           try {
             await verify(data)
@@ -399,13 +440,12 @@ async function authenticateWithProof(
             exchange.refuse('wrong')
           }
         }
-        // Also set when the exchange was refused or retired while verify was
-        // running. Throwing stops xmpp.js's SASL2 exchange before it applies
-        // the success, and removes its listener.
-        if (exchange.refusal) throw new FastServerProofError(exchange.refusal)
-        if (exchange.retired) throw new FastExchangeEndedError()
-        exchange.verified = true
-        for (const action of exchange.afterVerified.splice(0)) action()
+        // A refusal or retirement can overtake the asynchronous proof check.
+        // Throwing stops xmpp.js before it applies the success and removes its listener.
+        const result = exchange.state
+        if (result.phase === 'refused') throw new FastServerProofError(result.proof)
+        if (result.phase === 'retired') throw new FastExchangeEndedError()
+        exchange.proofVerified()
       }
       return mechanism
     },
@@ -422,18 +462,19 @@ async function authenticateWithProof(
 }
 
 /** What a FAST exchange that failed throws to xmpp.js's FAST module. */
-function failure(entity: object, exchange: Exchange, error: unknown): unknown {
-  if (exchange.retired) return new FastExchangeEndedError()
+function failure(entity: object, exchange: FastExchange, error: unknown): unknown {
+  if (exchange.state.phase === 'retired') return new FastExchangeEndedError()
   // Whatever failed between the success and its verified proof, such as
   // additional-data that is not base64, the success is refused.
-  if (exchange.success && !exchange.verified) exchange.refuse('wrong')
-  if (exchange.refusal) return new FastServerProofError(exchange.refusal)
+  if (exchange.state.phase === 'verifying-proof') exchange.refuse('wrong')
+  const state = exchange.state
+  if (state.phase === 'refused') return new FastServerProofError(state.proof)
   // A failure the server answered with ends the sign-in unless it declines the
   // token. xmpp.js's FAST module does not read FastTokenFailureError as a
   // declined token, so it neither deletes the token nor goes on with the password.
-  if (exchange.failure && !declinesToken(exchange.failure)) {
-    exchange.fatal = true
-    return new FastTokenFailureError(conditionName(exchange.failure))
+  if (state.phase === 'failure-received' && !declinesToken(state.failure)) {
+    exchange.failSignIn()
+    return new FastTokenFailureError(conditionName(state.failure))
   }
   // xmpp.js's FAST module goes on with the password on this stream when the
   // server declined the token, when it never answered, as when the connection
