@@ -14,7 +14,7 @@ export function ShortcutHelp({ shortcuts, onClose }: ShortcutHelpProps) {
   // Note: Escape to close is handled by the global escape hierarchy in useKeyboardShortcuts
 
   // Group shortcuts by category
-  const groupedShortcuts = shortcuts.reduce((acc, shortcut) => {
+  const groupedShortcuts = shortcuts.filter((shortcut) => !shortcut.hidden).reduce((acc, shortcut) => {
     if (!acc[shortcut.category]) {
       acc[shortcut.category] = []
     }

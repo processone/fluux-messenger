@@ -8,6 +8,7 @@ import {
   subscribeDecryptionActivity,
   isMessageDecrypting,
   roomStore,
+  pinnedStore,
   isPreviewableMessage,
   type Conversation,
 } from '@fluux/sdk'
@@ -25,7 +26,8 @@ import { useDayChange } from '@/hooks/useDayChange'
 import { AvatarUnreadBadge } from './AvatarUnreadBadge'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { useConversationFileDrop } from '@/hooks/useConversationFileDrop'
-import { Trash2, Archive, ArchiveRestore, MessageCircle, Loader2 } from 'lucide-react'
+import { Trash2, Archive, ArchiveRestore, MessageCircle, Loader2, Pin, PinOff } from 'lucide-react'
+import { usePinAction } from '@/hooks/usePinnedConversations'
 import { ListEmpty } from '../ui/ListEmpty'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { MessageRequestsBanner } from './MessageRequestsBanner'
@@ -419,6 +421,14 @@ function ConversationContextMenu({
   const { targetItem, close } = useSidebarListMenu<Conversation>()
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
+  const pin = usePinAction(targetItem?.id ?? '', 'chat')
+  const pinButton = pin && (
+    <MenuButton
+      onClick={() => { close(); pin.toggle() }}
+      icon={pin.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
+      label={pin.label}
+    />
+  )
 
   const handleArchive = () => {
     if (targetItem) {
@@ -446,6 +456,8 @@ function ConversationContextMenu({
     if (deleteTargetId) {
       setShowDeleteConfirm(false)
       onDelete(deleteTargetId)
+      // A deleted chat leaves no chip that reopens it.
+      pinnedStore.getState().unpin(deleteTargetId)
       setDeleteTargetId(null)
     }
   }
@@ -455,6 +467,7 @@ function ConversationContextMenu({
       <SidebarListMenuPortal>
         {isArchived ? (
           <>
+            {pinButton}
             <MenuButton
               onClick={handleUnarchive}
               icon={<ArchiveRestore className="size-4" />}
@@ -469,6 +482,7 @@ function ConversationContextMenu({
           </>
         ) : (
           <>
+            {pinButton}
             <MenuButton
               onClick={handleArchive}
               icon={<Archive className="size-4" />}

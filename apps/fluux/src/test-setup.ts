@@ -518,6 +518,10 @@ vi.mock('@fluux/sdk/react', () => ({
     const state = { entries: {}, pending: {}, loaded: true, limit: undefined, refusals: 0 }
     return selector ? selector(state) : state
   }),
+  usePinnedStore: vi.fn((selector) => {
+    const state = { pins: [], dirty: false, synced: false, refused: false }
+    return selector ? selector(state) : state
+  }),
   useRosterStore: vi.fn((selector) => {
     const state = {
       contacts: new Map(),

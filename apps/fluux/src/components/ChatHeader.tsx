@@ -21,9 +21,10 @@ import { getTranslatedStatusText } from '@/utils/statusText'
 import { Tooltip } from './Tooltip'
 import { ConnectionStepSlot } from './ConnectionStep'
 import { UpdateStatus } from './UpdateStatus'
-import { Archive, ArchiveRestore, ArrowLeft, Ban, CalendarDays, Clock, Copy, Hash, Bookmark, Loader2, Lock, Pencil, Search, Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX, Trash2, User, UserPlus } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowLeft, Ban, CalendarDays, Clock, Copy, Hash, Bookmark, Loader2, Lock, Pencil, Pin, PinOff, Search, Shield, ShieldAlert, ShieldCheck, ShieldOff, ShieldX, Trash2, User, UserPlus } from 'lucide-react'
 import { waitsOnlyForTrustData, type ConversationEncryptionState } from '@/hooks/useConversationEncryptionState'
 import { useWebUnlockDialogStore } from '@/stores/webUnlockDialogStore'
+import { usePinAction } from '@/hooks/usePinnedConversations'
 import { HeaderOverflowKebab, type OverflowEntry } from './header/HeaderOverflowKebab'
 import { inlineClass, kebabClass } from './header/headerOverflow'
 import { trustVisual } from '@/e2ee/trustVisual'
@@ -108,6 +109,7 @@ export function ChatHeader({
   const [pending, setPending] = useState<'block' | 'remove' | 'rename' | null>(null)
 
   const savedCount = useSavedCountInConversation(jid)
+  const pin = usePinAction(jid ?? '', 'chat')
   const showSaved = !!onShowSavedInConversation && savedCount > 0
 
   // One list for the ⋯ menu and the right-click menu: saved messages, search (inline on wide
@@ -127,6 +129,9 @@ export function ChatHeader({
   }
   if (onJumpToDate) {
     overflowEntries.push({ kind: 'action', key: 'jumpToDate', label: t('chat.jumpToDate.title'), icon: CalendarDays, onSelect: onJumpToDate })
+  }
+  if (pin && jid) {
+    overflowEntries.push({ kind: 'action', key: 'pin', label: pin.label, icon: pin.pinned ? PinOff : Pin, onSelect: pin.toggle })
   }
   if (!isGroupChat) {
     if (onRenameContact) {

@@ -238,18 +238,19 @@ interface MenuButtonProps {
   icon: ReactNode
   label: string
   variant?: 'default' | 'danger'
+  disabled?: boolean
   /** Extra classes appended to the row, e.g. `py-3` for a comfortable touch target. */
   className?: string
 }
 
-export function MenuButton({ onClick, icon, label, variant = 'default', className = '', buttonRef }: MenuButtonProps) {
+export function MenuButton({ onClick, icon, label, variant = 'default', className = '', buttonRef, disabled }: MenuButtonProps) {
   const baseClasses = 'focus-ring-inset w-full px-3 py-2 touch:py-3 flex items-center gap-3 text-start transition-colors'
   const variantClasses = variant === 'danger'
     ? 'text-fluux-error hover:bg-fluux-red hover:text-white'
     : 'text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent'
 
   return (
-    <button ref={buttonRef} type="button" onClick={onClick} className={`${baseClasses} ${variantClasses} ${className}`}>
+    <button ref={buttonRef} type="button" onClick={onClick} disabled={disabled} className={`${baseClasses} ${variantClasses} ${className} disabled:opacity-40 disabled:pointer-events-none`}>
       {icon}
       <span>{label}</span>
     </button>

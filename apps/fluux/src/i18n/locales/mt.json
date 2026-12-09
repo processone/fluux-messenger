@@ -1589,6 +1589,15 @@
         "chooseDifferentSource": "Agħżel sors differenti",
         "takePhoto": "Ħu Ritratt"
     },
+    "pins": {
+        "group": "Konverżazzjonijiet imwaħħla",
+        "pinToTopBar": "Waħħal mal-bar ta' fuq",
+        "unpinFromTopBar": "Neħħi mill-bar ta' fuq",
+        "unpin": "Neħħi t-twaħħil",
+        "moveLeft": "Mexxi fix-xellug",
+        "moveRight": "Mexxi fuq il-lemin",
+        "more": "Aktar konverżazzjonijiet imwaħħla"
+    },
     "shortcuts": {
         "title": "Shortcuts tat-Tastiera",
         "navigation": "Navigazzjoni",
@@ -1600,6 +1609,8 @@
         "toggleLightDarkMode": "Ibdel il-modalità ċara/skura",
         "javascriptConsole": "Konsla JavaScript (jekk disponibbli)",
         "nextUnread": "Il-konverżazzjoni mhux moqrija li jmiss",
+        "openPinned": "Iftaħ il-konverżazzjoni mwaħħla",
+        "togglePin": "Waħħal mal-bar ta' fuq / Neħħi mill-bar ta' fuq",
         "messagesView": "Messaġġi",
         "roomsView": "Kmamar",
         "connectionsView": "Kuntatti",
