@@ -1,0 +1,142 @@
+/**
+ * The native iPhone app lets each screen paint under the status bar (data-edge-top
+ * on <html>, set by main.tsx). jsdom has no layout, so the two halves of that
+ * change - #root's top padding removed, each screen's own added - are proved here
+ * with Chromium's emulated UIKit insets, the way e2e/code-fullscreen.ts does.
+ * WebKitGTK cannot emulate insets; the native simulator owns that proof.
+ *
+ * Set IOS_TOP_EDGE_SHOTS=<dir> to also save a picture of each screen.
+ */
+import { test, expect, devices, type Page } from '@playwright/test'
+import { bootDemo } from './harness/demoBoot'
+
+const SHOTS = process.env.IOS_TOP_EDGE_SHOTS
+const INSET = 62
+
+type W = Window & {
+  __connectionStore?: { getState: () => { setStatus: (s: string) => void } }
+  __settingsStore?: { getState: () => { setThemeMode: (m: string) => void } }
+}
+
+/** The colour a person sees at (x, y): the first opaque background up the tree. */
+const colourAt = (page: Page, x: number, y: number) => page.evaluate(([px, py]) => {
+  for (let el = document.elementFromPoint(px, py); el; el = el.parentElement) {
+    const c = getComputedStyle(el).backgroundColor
+    if (c !== 'rgba(0, 0, 0, 0)' && c !== 'transparent') return c
+  }
+  return 'none'
+}, [x, y] as const)
+
+/** Tops of every visible control, in CSS px. */
+const controlTops = (page: Page) => page.evaluate(() => {
+  const found: { name: string; top: number }[] = []
+  for (const el of document.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [role="button"], h1, h2')) {
+    const r = el.getBoundingClientRect()
+    const s = getComputedStyle(el)
+    if (r.width === 0 || r.height === 0 || s.visibility === 'hidden' || s.display === 'none') continue
+    if (r.bottom <= 0 || r.top >= window.innerHeight || el.closest('[inert],[aria-hidden="true"]')) continue
+    // Message rows scrolled under the header are covered by it, not shown.
+    const hit = document.elementFromPoint(r.left + r.width / 2, Math.max(r.top, 0) + Math.min(r.height, 8) / 2)
+    if (!hit || !el.contains(hit)) continue
+    found.push({ name: (el.getAttribute('aria-label') ?? el.textContent ?? el.tagName).trim().slice(0, 30), top: Math.round(r.top) })
+  }
+  return found
+})
+
+for (const theme of ['light', 'dark'] as const) {
+  test.describe(`iPhone ${theme}`, () => {
+    test.use({
+      viewport: { width: 440, height: 956 },
+      deviceScaleFactor: 3,
+      hasTouch: true,
+      isMobile: true,
+      userAgent: devices['iPhone 16 Pro Max'].userAgent,
+    })
+
+    async function boot(page: Page, hash: string, edge = true) {
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+        insets: { top: INSET, topMax: INSET, bottom: 34, bottomMax: 34, left: 0, leftMax: 0, right: 0, rightMax: 0 },
+      })
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await bootDemo(page, '/demo.html?tutorial=false')
+      await page.evaluate(([t, e]) => {
+        const w = window as W
+        w.__settingsStore!.getState().setThemeMode(t as string)
+        if (e) document.documentElement.dataset.edgeTop = 'true'
+      }, [theme, edge] as const)
+      await page.evaluate(h => { window.location.hash = h }, hash)
+      await page.waitForTimeout(400)
+    }
+
+    const shot = async (page: Page, name: string) => {
+      if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}-${theme}.png` })
+    }
+
+    test('sign-in: glow is the screen background, controls clear the inset', async ({ page }) => {
+      await boot(page, '#/messages')
+      await page.evaluate(() => (window as W).__connectionStore!.getState().setStatus('disconnected'))
+      const surface = page.locator('.login-surface')
+      await expect(surface).toBeVisible()
+      await shot(page, 'signin')
+      // The glow belongs to the surface; the fixed layer that stopped at the inset line is gone.
+      await expect(surface).toHaveCSS('background-image', /radial-gradient/)
+      await expect(page.locator('.login-glow-layer')).toBeHidden()
+      expect(await page.evaluate(() => document.querySelector('.login-surface')!.getBoundingClientRect().top)).toBe(0)
+      // Same colour source above and below the inset line: one unbroken surface.
+      expect(await colourAt(page, 220, 2)).toBe(await colourAt(page, 220, INSET + 2))
+      for (const c of await controlTops(page)) expect.soft(c.top, c.name).toBeGreaterThanOrEqual(INSET)
+
+      // Frost: clear at scroll top, then a blurred strip of inset height once content scrolls under it.
+      const frost = page.locator('.login-frost')
+      await expect(frost).toHaveCSS('opacity', '0')
+      const box = await frost.boundingBox()
+      expect(box).toMatchObject({ y: 0, height: INSET })
+      // The form fits a tall phone; a shorter window gives it something to scroll.
+      await page.setViewportSize({ width: 440, height: 620 })
+      await surface.evaluate(el => { el.scrollTop = 200 })
+      await expect(frost).toHaveCSS('opacity', '1')
+      expect(await frost.boundingBox()).toMatchObject({ y: 0, height: INSET })
+      expect(await frost.evaluate(el => getComputedStyle(el).backdropFilter)).toContain('blur(10px)')
+      expect(await frost.evaluate(el => getComputedStyle(el).backgroundColor)).toMatch(/0\.55\)$|55%/)
+      await shot(page, 'signin-scrolled')
+      await page.evaluate(() => { document.documentElement.dataset.transparency = 'reduced' })
+      expect(await frost.evaluate(el => getComputedStyle(el).backgroundColor)).not.toMatch(/0\.55\)/)
+      expect(await frost.evaluate(el => getComputedStyle(el).backdropFilter)).toBe('none')
+    })
+
+    test('without the native flag the sign-in keeps today\'s layout', async ({ page }) => {
+      await boot(page, '#/messages', false)
+      await page.evaluate(() => (window as W).__connectionStore!.getState().setStatus('disconnected'))
+      await expect(page.locator('.login-surface')).toBeVisible()
+      expect(await page.evaluate(() => getComputedStyle(document.getElementById('root')!).paddingTop)).toBe(`${INSET}px`)
+      await expect(page.locator('.login-glow-layer')).toBeVisible()
+      await expect(page.locator('.login-frost')).toBeHidden()
+      expect(await page.evaluate(() => document.querySelector('.login-surface')!.getBoundingClientRect().top)).toBe(INSET)
+    })
+
+    for (const [name, hash] of [
+      ['conversation-list', '#/messages'],
+      ['conversation', '#/messages/emma%40fluux.chat'],
+      ['rooms', '#/rooms'],
+      ['contacts', '#/contacts'],
+      ['search', '#/search'],
+      ['room', '#/rooms/team%40conference.fluux.chat'],
+      ['contact-profile', '#/contacts/emma%40fluux.chat'],
+      ['settings', '#/settings'],
+      ['settings-category', '#/settings/privacy'],
+      ['encryption-method', '#/settings/encryption/openpgp'],
+    ] as const) {
+      test(`${name}: surface reaches the top edge, controls clear the inset`, async ({ page }) => {
+        await boot(page, hash)
+        await shot(page, name)
+        expect(await page.evaluate(() => getComputedStyle(document.getElementById('root')!).paddingTop)).toBe('0px')
+        for (const c of await controlTops(page)) expect.soft(c.top, c.name).toBeGreaterThanOrEqual(INSET)
+        // The edge shows the same colour as the header just under the inset line.
+        for (const x of name === 'conversation-list' ? [28, 220] : [220]) {
+          expect.soft(await colourAt(page, x, 2), `x=${x}`).toBe(await colourAt(page, x, INSET + 4))
+        }
+      })
+    }
+  })
+}

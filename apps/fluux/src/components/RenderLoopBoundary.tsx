@@ -143,7 +143,7 @@ export class RenderLoopBoundary extends Component<Props, State> {
       const t = i18n.t.bind(i18n)
       const isRenderLoop = isRenderLoopError(this.state.error)
       return (
-        <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-fluux-bg p-8">
+        <div className="edge-top fixed inset-0 z-[9999] flex items-center justify-center bg-fluux-bg p-8">
           {/* The only caption a frameless window has once the app tree is gone.
               Zero-height wherever the OS draws the title bar. */}
           <div data-tauri-drag-region className="absolute top-0 inset-x-0 h-[var(--fluux-window-titlebar-height)]" />

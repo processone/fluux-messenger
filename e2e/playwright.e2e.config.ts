@@ -98,6 +98,7 @@ const SUITES = [
   { name: 'connection-step', testMatch: 'connection-step.ts' },
   { name: 'connection-security', testMatch: 'connection-security.ts' },
   { name: 'hinge-layout', testMatch: 'hinge-layout.ts' },
+  { name: 'ios-top-edge', testMatch: 'ios-top-edge.ts' },
   { name: 'harness-activate-chat', testMatch: 'harness-activate-chat.ts' },
   { name: 'harness-navigate-room', testMatch: 'harness-navigate-room.ts' },
   { name: 'harness-boot-readiness', testMatch: 'harness-boot-readiness.ts' },
