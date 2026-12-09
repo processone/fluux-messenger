@@ -2095,7 +2095,41 @@
         "saveReconnect": "Guardar y reconectar",
         "description": "Se aplica a esta cuenta en este dispositivo.",
         "invalid": "El mínimo guardado no es válido o no es compatible",
-        "failureTitle": "No se cumple el mínimo de conexión",
-        "failureBody": "No se enviaron datos de inicio de sesión. Reintenta o edita el servidor sin cambiar tu mínimo."
+        "notSaved": "El nivel que elegiste no se guardó, así que sigue aplicándose el anterior. Inténtalo de nuevo.",
+        "accountAddress": "No se puede guardar un nivel para esta dirección de cuenta. Escríbela como name@example.com, sin puerto ni ruta.",
+        "refusal": {
+            "server": {
+                "title": "El servidor no cumple tu nivel mínimo",
+                "body": "No se enviaron datos de inicio de sesión. Para mantener tu mínimo, vuelve a conectar o edita la dirección del servidor. Para usar este servidor de todos modos, elige un nivel inferior."
+            },
+            "unavailable": {
+                "title": "Nivel mínimo no disponible en este dispositivo",
+                "body": "Este dispositivo no puede ofrecer el nivel mínimo guardado para esta cuenta, así que no se enviaron datos de inicio de sesión. Elige otro nivel y luego conecta."
+            },
+            "endpoint": {
+                "title": "El nivel mínimo requiere una conexión directa",
+                "body": "Un nivel mínimo solo funciona con una conexión TLS o STARTTLS directa, no con una dirección WebSocket, así que no se enviaron datos de inicio de sesión. Deja vacía la dirección del servidor, introduce una dirección tls:// o tcp://, o elige «Sin mínimo»."
+            },
+            "changed": {
+                "title": "El nivel mínimo cambió durante el inicio de sesión",
+                "body": "Este inicio de sesión se detuvo antes de enviar datos de inicio de sesión. Vuelve a conectar para usar el nivel elegido ahora."
+            },
+            "notSaved": {
+                "title": "Nivel mínimo no guardado",
+                "body": "Tu último cambio del nivel mínimo no se pudo guardar, así que sigue aplicándose el nivel anterior. No se enviaron datos de inicio de sesión. Elige el nivel de nuevo o conecta para iniciar sesión con el nivel anterior."
+            },
+            "invalid": {
+                "title": "No se pudo leer tu nivel mínimo",
+                "body": "No se pudo leer el nivel mínimo guardado para esta cuenta, así que no se enviaron datos de inicio de sesión. Elige un nivel y luego conecta."
+            },
+            "setup": {
+                "title": "No se pudo preparar la conexión",
+                "body": "La aplicación no pudo preparar una conexión con tu nivel mínimo, así que no se enviaron datos de inicio de sesión. Vuelve a conectar. Si sigue fallando, reinicia la aplicación."
+            },
+            "account": {
+                "title": "Revisa la dirección de tu cuenta",
+                "body": "Esta dirección de cuenta no se puede usar para iniciar sesión, así que no se enviaron datos de inicio de sesión. Escríbela como name@example.com, sin puerto ni ruta, y luego conecta."
+            }
+        }
     }
 }

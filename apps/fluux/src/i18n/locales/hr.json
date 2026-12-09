@@ -2095,7 +2095,41 @@
         "saveReconnect": "Spremi i ponovno poveži",
         "description": "Vrijedi za ovaj račun na ovom uređaju.",
         "invalid": "Spremljeni minimum nije valjan ili nije podržan",
-        "failureTitle": "Minimum veze nije ispunjen",
-        "failureBody": "Podaci za prijavu nisu poslani. Pokušajte ponovno ili uredite poslužitelj bez promjene minimuma."
+        "notSaved": "Odabrana razina nije spremljena, pa i dalje vrijedi prethodna. Pokušajte ponovno.",
+        "accountAddress": "Za ovu adresu računa nije moguće spremiti razinu. Unesite je u obliku name@example.com, bez porta ili putanje.",
+        "refusal": {
+            "server": {
+                "title": "Poslužitelj ne zadovoljava vašu minimalnu razinu",
+                "body": "Podaci za prijavu nisu poslani. Da biste zadržali minimum, ponovno se povežite ili uredite adresu poslužitelja. Da biste ipak koristili ovaj poslužitelj, odaberite nižu razinu."
+            },
+            "unavailable": {
+                "title": "Minimalna razina nije dostupna na ovom uređaju",
+                "body": "Ovaj uređaj ne može ponuditi minimalnu razinu spremljenu za ovaj račun, pa podaci za prijavu nisu poslani. Odaberite drugu razinu, a zatim se povežite."
+            },
+            "endpoint": {
+                "title": "Minimalna razina zahtijeva izravnu vezu",
+                "body": "Minimalna razina radi samo preko izravne TLS ili STARTTLS veze, ne preko WebSocket adrese, pa podaci za prijavu nisu poslani. Ostavite adresu poslužitelja praznom, unesite tls:// ili tcp:// adresu ili odaberite „Bez minimuma”."
+            },
+            "changed": {
+                "title": "Minimalna razina promijenjena je tijekom prijave",
+                "body": "Ova se prijava zaustavila prije slanja ikakvih podataka za prijavu. Ponovno se povežite da biste koristili sada odabranu razinu."
+            },
+            "notSaved": {
+                "title": "Minimalna razina nije spremljena",
+                "body": "Vaša posljednja promjena minimalne razine nije se mogla spremiti, pa i dalje vrijedi prethodna razina. Podaci za prijavu nisu poslani. Ponovno odaberite razinu ili se povežite da biste se prijavili s prethodnom razinom."
+            },
+            "invalid": {
+                "title": "Nije moguće pročitati minimalnu razinu",
+                "body": "Minimalnu razinu spremljenu za ovaj račun nije moguće pročitati, pa podaci za prijavu nisu poslani. Odaberite razinu, a zatim se povežite."
+            },
+            "setup": {
+                "title": "Nije moguće pripremiti vezu",
+                "body": "Aplikacija nije mogla pripremiti vezu na vašoj minimalnoj razini, pa podaci za prijavu nisu poslani. Ponovno se povežite. Ako i dalje ne uspijeva, ponovno pokrenite aplikaciju."
+            },
+            "account": {
+                "title": "Provjerite adresu računa",
+                "body": "Ova adresa računa ne može se koristiti za prijavu, pa podaci za prijavu nisu poslani. Unesite je u obliku name@example.com, bez porta ili putanje, a zatim se povežite."
+            }
+        }
     }
 }

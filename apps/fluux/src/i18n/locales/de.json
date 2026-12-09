@@ -2093,7 +2093,41 @@
         "saveReconnect": "Speichern und neu verbinden",
         "description": "Gilt für dieses Konto auf diesem Gerät.",
         "invalid": "Gespeichertes Minimum ist ungültig oder wird nicht unterstützt",
-        "failureTitle": "Mindestverbindungsstufe nicht erreicht",
-        "failureBody": "Es wurden keine Anmeldedaten gesendet. Versuchen Sie es erneut oder bearbeiten Sie den Server, ohne Ihr Minimum zu ändern."
+        "notSaved": "Die gewählte Stufe wurde nicht gespeichert, daher gilt weiterhin die vorherige. Versuchen Sie es erneut.",
+        "accountAddress": "Für diese Kontoadresse kann keine Stufe gespeichert werden. Geben Sie sie als name@example.com ohne Port oder Pfad ein.",
+        "refusal": {
+            "server": {
+                "title": "Server erfüllt Ihre Mindeststufe nicht",
+                "body": "Es wurden keine Anmeldedaten gesendet. Um Ihr Minimum beizubehalten, verbinden Sie sich erneut oder bearbeiten Sie die Serveradresse. Um diesen Server dennoch zu nutzen, wählen Sie eine niedrigere Stufe."
+            },
+            "unavailable": {
+                "title": "Mindeststufe auf diesem Gerät nicht verfügbar",
+                "body": "Dieses Gerät kann die für dieses Konto gespeicherte Mindeststufe nicht bieten, daher wurden keine Anmeldedaten gesendet. Wählen Sie eine andere Stufe und verbinden Sie sich dann."
+            },
+            "endpoint": {
+                "title": "Mindeststufe erfordert eine direkte Verbindung",
+                "body": "Eine Mindeststufe funktioniert nur über eine direkte TLS- oder STARTTLS-Verbindung, nicht über eine WebSocket-Adresse, daher wurden keine Anmeldedaten gesendet. Lassen Sie die Serveradresse leer, geben Sie eine tls://- oder tcp://-Adresse ein oder wählen Sie „Kein Minimum“."
+            },
+            "changed": {
+                "title": "Mindeststufe während der Anmeldung geändert",
+                "body": "Diese Anmeldung wurde beendet, bevor Anmeldedaten gesendet wurden. Verbinden Sie sich erneut, um die jetzt gewählte Stufe zu verwenden."
+            },
+            "notSaved": {
+                "title": "Mindeststufe nicht gespeichert",
+                "body": "Ihre letzte Änderung der Mindeststufe konnte nicht gespeichert werden, daher gilt weiterhin die vorherige Stufe. Es wurden keine Anmeldedaten gesendet. Wählen Sie die Stufe erneut oder verbinden Sie sich mit der vorherigen Stufe."
+            },
+            "invalid": {
+                "title": "Mindeststufe konnte nicht gelesen werden",
+                "body": "Die für dieses Konto gespeicherte Mindeststufe konnte nicht gelesen werden, daher wurden keine Anmeldedaten gesendet. Wählen Sie eine Stufe und verbinden Sie sich dann."
+            },
+            "setup": {
+                "title": "Verbindung konnte nicht vorbereitet werden",
+                "body": "Die App konnte keine Verbindung mit Ihrer Mindeststufe vorbereiten, daher wurden keine Anmeldedaten gesendet. Verbinden Sie sich erneut. Wenn es weiterhin fehlschlägt, starten Sie die App neu."
+            },
+            "account": {
+                "title": "Prüfen Sie Ihre Kontoadresse",
+                "body": "Mit dieser Kontoadresse ist keine Anmeldung möglich, daher wurden keine Anmeldedaten gesendet. Geben Sie sie als name@example.com ohne Port oder Pfad ein und verbinden Sie sich dann."
+            }
+        }
     }
 }

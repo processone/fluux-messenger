@@ -2097,7 +2097,41 @@
         "saveReconnect": "Salvează și reconectează",
         "description": "Se aplică acestui cont pe acest dispozitiv.",
         "invalid": "Minimul salvat este invalid sau neacceptat",
-        "failureTitle": "Minimul conexiunii nu este îndeplinit",
-        "failureBody": "Nu au fost trimise date de autentificare. Reîncearcă sau editează serverul fără a schimba minimul."
+        "notSaved": "Nivelul ales nu a fost salvat, așa că se aplică în continuare cel anterior. Încearcă din nou.",
+        "accountAddress": "Nu se poate salva un nivel pentru această adresă de cont. Introdu-o sub forma name@example.com, fără port sau cale.",
+        "refusal": {
+            "server": {
+                "title": "Serverul nu îndeplinește nivelul tău minim",
+                "body": "Nu au fost trimise date de autentificare. Pentru a păstra minimul, conectează-te din nou sau editează adresa serverului. Pentru a folosi totuși acest server, alege un nivel mai mic."
+            },
+            "unavailable": {
+                "title": "Nivelul minim nu este disponibil pe acest dispozitiv",
+                "body": "Acest dispozitiv nu poate oferi nivelul minim salvat pentru acest cont, așa că nu au fost trimise date de autentificare. Alege alt nivel, apoi conectează-te."
+            },
+            "endpoint": {
+                "title": "Nivelul minim necesită o conexiune directă",
+                "body": "Un nivel minim funcționează doar printr-o conexiune TLS sau STARTTLS directă, nu printr-o adresă WebSocket, așa că nu au fost trimise date de autentificare. Lasă adresa serverului goală, introdu o adresă tls:// sau tcp:// ori alege „Fără minim”."
+            },
+            "changed": {
+                "title": "Nivelul minim s-a schimbat în timpul autentificării",
+                "body": "Această autentificare s-a oprit înainte de a trimite date de autentificare. Conectează-te din nou pentru a folosi nivelul ales acum."
+            },
+            "notSaved": {
+                "title": "Nivelul minim nu a fost salvat",
+                "body": "Ultima ta modificare a nivelului minim nu a putut fi salvată, așa că se aplică în continuare nivelul anterior. Nu au fost trimise date de autentificare. Alege din nou nivelul sau conectează-te pentru a te autentifica cu nivelul anterior."
+            },
+            "invalid": {
+                "title": "Nivelul minim nu a putut fi citit",
+                "body": "Nivelul minim salvat pentru acest cont nu a putut fi citit, așa că nu au fost trimise date de autentificare. Alege un nivel, apoi conectează-te."
+            },
+            "setup": {
+                "title": "Conexiunea nu a putut fi pregătită",
+                "body": "Aplicația nu a putut pregăti o conexiune la nivelul tău minim, așa că nu au fost trimise date de autentificare. Conectează-te din nou. Dacă problema persistă, repornește aplicația."
+            },
+            "account": {
+                "title": "Verifică adresa contului",
+                "body": "Această adresă de cont nu poate fi folosită pentru autentificare, așa că nu au fost trimise date de autentificare. Introdu-o sub forma name@example.com, fără port sau cale, apoi conectează-te."
+            }
+        }
     }
 }

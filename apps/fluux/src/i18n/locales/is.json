@@ -2091,7 +2091,41 @@
         "saveReconnect": "Vista og tengjast aftur",
         "description": "Gildir fyrir þennan reikning á þessu tæki.",
         "invalid": "Vistað lágmark er ógilt eða ekki stutt",
-        "failureTitle": "Lágmark tengingar ekki uppfyllt",
-        "failureBody": "Engin innskráningargögn voru send. Reyndu aftur eða breyttu þjóninum án þess að breyta lágmarkinu."
+        "notSaved": "Stigið sem þú valdir var ekki vistað, svo fyrra stigið gildir áfram. Reyndu aftur.",
+        "accountAddress": "Ekki er hægt að vista stig fyrir þetta vistfang aðgangs. Sláðu það inn sem name@example.com, án gáttar eða slóðar.",
+        "refusal": {
+            "server": {
+                "title": "Þjónninn uppfyllir ekki lágmarksstigið þitt",
+                "body": "Engin innskráningargögn voru send. Til að halda lágmarkinu skaltu tengjast aftur eða breyta vistfangi þjónsins. Til að nota þennan þjón samt skaltu velja lægra stig."
+            },
+            "unavailable": {
+                "title": "Lágmarksstig er ekki í boði á þessu tæki",
+                "body": "Þetta tæki getur ekki boðið upp á lágmarksstigið sem er vistað fyrir þennan aðgang, svo engin innskráningargögn voru send. Veldu annað stig og tengstu síðan."
+            },
+            "endpoint": {
+                "title": "Lágmarksstig krefst beinnar tengingar",
+                "body": "Lágmarksstig virkar aðeins yfir beina TLS- eða STARTTLS-tengingu, ekki WebSocket-vistfang, svo engin innskráningargögn voru send. Skildu vistfang þjónsins eftir autt, sláðu inn tls://- eða tcp://-vistfang, eða veldu „Ekkert lágmark“."
+            },
+            "changed": {
+                "title": "Lágmarksstigi breytt meðan á innskráningu stóð",
+                "body": "Þessi innskráning stöðvaðist áður en nokkur innskráningargögn voru send. Tengstu aftur til að nota stigið sem nú er valið."
+            },
+            "notSaved": {
+                "title": "Lágmarksstig var ekki vistað",
+                "body": "Ekki tókst að vista síðustu breytingu þína á lágmarksstiginu, svo fyrra stigið gildir áfram. Engin innskráningargögn voru send. Veldu stigið aftur, eða tengstu til að skrá þig inn með fyrra stiginu."
+            },
+            "invalid": {
+                "title": "Ekki tókst að lesa lágmarksstigið þitt",
+                "body": "Ekki tókst að lesa lágmarksstigið sem er vistað fyrir þennan aðgang, svo engin innskráningargögn voru send. Veldu stig og tengstu síðan."
+            },
+            "setup": {
+                "title": "Ekki tókst að undirbúa tenginguna",
+                "body": "Forritið gat ekki undirbúið tengingu á lágmarksstiginu þínu, svo engin innskráningargögn voru send. Tengstu aftur. Ef þetta heldur áfram að mistakast skaltu endurræsa forritið."
+            },
+            "account": {
+                "title": "Athugaðu vistfang aðgangsins",
+                "body": "Ekki er hægt að skrá sig inn með þessu vistfangi aðgangs, svo engin innskráningargögn voru send. Sláðu það inn sem name@example.com, án gáttar eða slóðar, og tengstu síðan."
+            }
+        }
     }
 }

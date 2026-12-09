@@ -2091,7 +2091,41 @@
         "saveReconnect": "Opslaan en opnieuw verbinden",
         "description": "Geldt voor dit account op dit apparaat.",
         "invalid": "Opgeslagen minimum is ongeldig of niet ondersteund",
-        "failureTitle": "Verbindingsminimum niet bereikt",
-        "failureBody": "Er zijn geen aanmeldgegevens verzonden. Probeer opnieuw of bewerk de server zonder uw minimum te wijzigen."
+        "notSaved": "Het gekozen niveau is niet opgeslagen, dus het vorige blijft gelden. Probeer het opnieuw.",
+        "accountAddress": "Voor dit accountadres kan geen niveau worden opgeslagen. Voer het in als name@example.com, zonder poort of pad.",
+        "refusal": {
+            "server": {
+                "title": "Server voldoet niet aan uw minimumniveau",
+                "body": "Er zijn geen aanmeldgegevens verzonden. Om uw minimum te behouden, maakt u opnieuw verbinding of bewerkt u het serveradres. Om deze server toch te gebruiken, kiest u een lager niveau."
+            },
+            "unavailable": {
+                "title": "Minimumniveau niet beschikbaar op dit apparaat",
+                "body": "Dit apparaat kan het voor dit account opgeslagen minimumniveau niet bieden, dus er zijn geen aanmeldgegevens verzonden. Kies een ander niveau en maak daarna verbinding."
+            },
+            "endpoint": {
+                "title": "Minimumniveau vereist een directe verbinding",
+                "body": "Een minimumniveau werkt alleen via een directe TLS- of STARTTLS-verbinding, niet via een WebSocket-adres, dus er zijn geen aanmeldgegevens verzonden. Laat het serveradres leeg, voer een tls://- of tcp://-adres in of kies ‘Geen minimum’."
+            },
+            "changed": {
+                "title": "Minimumniveau gewijzigd tijdens het aanmelden",
+                "body": "Deze aanmelding is gestopt voordat er aanmeldgegevens werden verzonden. Maak opnieuw verbinding om het nu gekozen niveau te gebruiken."
+            },
+            "notSaved": {
+                "title": "Minimumniveau niet opgeslagen",
+                "body": "Uw laatste wijziging van het minimumniveau kon niet worden opgeslagen, dus het vorige niveau blijft gelden. Er zijn geen aanmeldgegevens verzonden. Kies het niveau opnieuw of maak verbinding om u aan te melden met het vorige niveau."
+            },
+            "invalid": {
+                "title": "Minimumniveau kon niet worden gelezen",
+                "body": "Het voor dit account opgeslagen minimumniveau kon niet worden gelezen, dus er zijn geen aanmeldgegevens verzonden. Kies een niveau en maak daarna verbinding."
+            },
+            "setup": {
+                "title": "Verbinding kon niet worden voorbereid",
+                "body": "De app kon geen verbinding op uw minimumniveau voorbereiden, dus er zijn geen aanmeldgegevens verzonden. Maak opnieuw verbinding. Als het blijft mislukken, start de app dan opnieuw."
+            },
+            "account": {
+                "title": "Controleer uw accountadres",
+                "body": "Met dit accountadres kunt u zich niet aanmelden, dus er zijn geen aanmeldgegevens verzonden. Voer het in als name@example.com, zonder poort of pad, en maak daarna verbinding."
+            }
+        }
     }
 }

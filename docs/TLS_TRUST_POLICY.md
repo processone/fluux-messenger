@@ -94,10 +94,17 @@ TLS handshake. The independent measured-socket gate runs before bridge startup o
 replay of pending frames. Bypassed identity verification cannot meet a minimum.
 
 Policy failures are distinct from password failures and do not save new credentials
-or clear existing session credentials.
-Retry or edit the endpoint without lowering the floor; only an explicit preference
-change permits a lower level. iOS notification helpers and mobile enforcement remain
-outside this desktop change.
+or clear existing session credentials. The sign-in screen titles each refusal by its
+cause and keeps the cause under Technical details. A server below the floor can be
+retried or its address edited while the floor stays, or used by choosing a lower level.
+A level this device cannot offer, an unreadable saved choice or a change that was not
+saved asks for a level to be chosen; a WebSocket address asks for a direct address or
+No minimum; a change made while the attempt waited asks for Connect. An account address
+the floor cannot be keyed on, such as one with a port or path, refuses every sign-in on
+the device, so its panel and the selector ask for the address to be corrected. Any other
+refused save says beside the selector that the earlier level still applies. Only an explicit
+preference change permits a lower level. iOS notification helpers and mobile
+enforcement remain outside this desktop change.
 
 ## Mobile enforcement
 

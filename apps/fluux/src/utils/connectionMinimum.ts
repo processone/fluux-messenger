@@ -157,6 +157,8 @@ export function commitConnectionMinimum(jid: string, value: number): Promise<voi
 }
 
 export function connectionMinimumForDisplay(jid: string): number {
-  if (!validateBareJid(getBareJid(jid.trim())).valid) return 0
+  // No level can be saved for an address the floor cannot key, so none is shown as broken; the
+  // sign-in refusal asks for the address to be corrected instead.
+  try { canonicalAccount(jid) } catch { return 0 }
   try { return readConnectionMinimum(jid) } catch { return -1 }
 }

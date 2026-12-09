@@ -2099,7 +2099,41 @@
         "saveReconnect": "Sábháil agus athcheangail",
         "description": "Baineann sé leis an gcuntas seo ar an ngléas seo.",
         "invalid": "Tá an t-íosleibhéal sábháilte neamhbhailí nó gan tacaíocht",
-        "failureTitle": "Níor baineadh íosleibhéal an naisc amach",
-        "failureBody": "Níor seoladh sonraí sínithe isteach. Bain triail eile as nó cuir an freastalaí in eagar gan an t-íosleibhéal a athrú."
+        "notSaved": "Níor sábháladh an leibhéal a roghnaigh tú, mar sin tá an ceann roimhe i bhfeidhm fós. Bain triail eile as.",
+        "accountAddress": "Ní féidir leibhéal a shábháil don seoladh cuntais seo. Cuir isteach é mar name@example.com, gan port ná cosán.",
+        "refusal": {
+            "server": {
+                "title": "Níor shásaigh an freastalaí d'íosleibhéal",
+                "body": "Níor seoladh sonraí sínithe isteach. Chun d'íosleibhéal a choinneáil, ceangail arís nó cuir seoladh an fhreastalaí in eagar. Chun an freastalaí seo a úsáid mar sin féin, roghnaigh leibhéal níos ísle."
+            },
+            "unavailable": {
+                "title": "Níl an t-íosleibhéal ar fáil ar an ngléas seo",
+                "body": "Ní féidir leis an ngléas seo an t-íosleibhéal atá sábháilte don chuntas seo a thairiscint, mar sin níor seoladh sonraí sínithe isteach. Roghnaigh leibhéal eile, ansin ceangail."
+            },
+            "endpoint": {
+                "title": "Teastaíonn nasc díreach ón íosleibhéal",
+                "body": "Ní oibríonn íosleibhéal ach thar nasc díreach TLS nó STARTTLS, ní thar sheoladh WebSocket, mar sin níor seoladh sonraí sínithe isteach. Fág seoladh an fhreastalaí folamh, cuir isteach seoladh tls:// nó tcp://, nó roghnaigh “Gan íosleibhéal”."
+            },
+            "changed": {
+                "title": "Athraíodh an t-íosleibhéal le linn síniú isteach",
+                "body": "Stopadh an síniú isteach seo sular seoladh aon sonraí sínithe isteach. Ceangail arís chun an leibhéal atá roghnaithe anois a úsáid."
+            },
+            "notSaved": {
+                "title": "Níor sábháladh an t-íosleibhéal",
+                "body": "Níorbh fhéidir an t-athrú is déanaí ar an íosleibhéal a shábháil, mar sin tá an leibhéal roimhe i bhfeidhm fós. Níor seoladh sonraí sínithe isteach. Roghnaigh an leibhéal arís, nó ceangail chun síniú isteach leis an leibhéal roimhe."
+            },
+            "invalid": {
+                "title": "Níorbh fhéidir d'íosleibhéal a léamh",
+                "body": "Níorbh fhéidir an t-íosleibhéal atá sábháilte don chuntas seo a léamh, mar sin níor seoladh sonraí sínithe isteach. Roghnaigh leibhéal, ansin ceangail."
+            },
+            "setup": {
+                "title": "Níorbh fhéidir an nasc a ullmhú",
+                "body": "Níorbh fhéidir leis an aip nasc a ullmhú ag d'íosleibhéal, mar sin níor seoladh sonraí sínithe isteach. Ceangail arís. Má leanann sé ag teip, atosaigh an aip."
+            },
+            "account": {
+                "title": "Seiceáil seoladh do chuntais",
+                "body": "Ní féidir an seoladh cuntais seo a úsáid chun síniú isteach, mar sin níor seoladh sonraí sínithe isteach. Cuir isteach é mar name@example.com, gan port ná cosán, ansin ceangail."
+            }
+        }
     }
 }

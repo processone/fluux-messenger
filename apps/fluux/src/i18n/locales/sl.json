@@ -2101,7 +2101,41 @@
         "saveReconnect": "Shrani in znova poveži",
         "description": "Velja za ta račun na tej napravi.",
         "invalid": "Shranjeni minimum ni veljaven ali ni podprt",
-        "failureTitle": "Minimum povezave ni dosežen",
-        "failureBody": "Podatki za prijavo niso bili poslani. Poskusite znova ali uredite strežnik brez spreminjanja minimuma."
+        "notSaved": "Izbrana raven ni bila shranjena, zato še vedno velja prejšnja. Poskusite znova.",
+        "accountAddress": "Za ta naslov računa ni mogoče shraniti ravni. Vnesite ga v obliki name@example.com, brez vrat ali poti.",
+        "refusal": {
+            "server": {
+                "title": "Strežnik ne dosega vaše najnižje ravni",
+                "body": "Podatki za prijavo niso bili poslani. Če želite ohraniti minimum, se znova povežite ali uredite naslov strežnika. Če želite ta strežnik vseeno uporabiti, izberite nižjo raven."
+            },
+            "unavailable": {
+                "title": "Najnižja raven v tej napravi ni na voljo",
+                "body": "Ta naprava ne more zagotoviti najnižje ravni, shranjene za ta račun, zato podatki za prijavo niso bili poslani. Izberite drugo raven in se nato povežite."
+            },
+            "endpoint": {
+                "title": "Najnižja raven zahteva neposredno povezavo",
+                "body": "Najnižja raven deluje le prek neposredne povezave TLS ali STARTTLS, ne prek naslova WebSocket, zato podatki za prijavo niso bili poslani. Pustite naslov strežnika prazen, vnesite naslov tls:// ali tcp:// ali izberite »Brez minimuma«."
+            },
+            "changed": {
+                "title": "Najnižja raven se je med prijavo spremenila",
+                "body": "Ta prijava se je ustavila, preden so bili poslani kakršni koli podatki za prijavo. Znova se povežite, da uporabite zdaj izbrano raven."
+            },
+            "notSaved": {
+                "title": "Najnižja raven ni bila shranjena",
+                "body": "Vaše zadnje spremembe najnižje ravni ni bilo mogoče shraniti, zato še vedno velja prejšnja raven. Podatki za prijavo niso bili poslani. Znova izberite raven ali se povežite in prijavite s prejšnjo ravnjo."
+            },
+            "invalid": {
+                "title": "Najnižje ravni ni bilo mogoče prebrati",
+                "body": "Najnižje ravni, shranjene za ta račun, ni bilo mogoče prebrati, zato podatki za prijavo niso bili poslani. Izberite raven in se nato povežite."
+            },
+            "setup": {
+                "title": "Povezave ni bilo mogoče pripraviti",
+                "body": "Aplikacija ni mogla pripraviti povezave na vaši najnižji ravni, zato podatki za prijavo niso bili poslani. Znova se povežite. Če težava ostaja, znova zaženite aplikacijo."
+            },
+            "account": {
+                "title": "Preverite naslov računa",
+                "body": "Tega naslova računa ni mogoče uporabiti za prijavo, zato podatki za prijavo niso bili poslani. Vnesite ga v obliki name@example.com, brez vrat ali poti, in se nato povežite."
+            }
+        }
     }
 }

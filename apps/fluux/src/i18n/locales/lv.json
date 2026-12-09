@@ -2096,7 +2096,41 @@
         "saveReconnect": "Saglabāt un savienot atkārtoti",
         "description": "Attiecas uz šo kontu šajā ierīcē.",
         "invalid": "Saglabātais minimums ir nederīgs vai netiek atbalstīts",
-        "failureTitle": "Savienojuma minimums nav sasniegts",
-        "failureBody": "Pieteikšanās dati netika nosūtīti. Mēģiniet vēlreiz vai rediģējiet serveri, nemainot minimumu."
+        "notSaved": "Izvēlētais līmenis netika saglabāts, tāpēc joprojām ir spēkā iepriekšējais. Mēģiniet vēlreiz.",
+        "accountAddress": "Šai konta adresei nevar saglabāt līmeni. Ievadiet to formā name@example.com bez porta vai ceļa.",
+        "refusal": {
+            "server": {
+                "title": "Serveris neatbilst jūsu minimālajam līmenim",
+                "body": "Pieteikšanās dati netika nosūtīti. Lai saglabātu minimumu, savienojieties vēlreiz vai rediģējiet servera adresi. Lai tomēr izmantotu šo serveri, izvēlieties zemāku līmeni."
+            },
+            "unavailable": {
+                "title": "Minimālais līmenis šajā ierīcē nav pieejams",
+                "body": "Šī ierīce nevar nodrošināt šim kontam saglabāto minimālo līmeni, tāpēc pieteikšanās dati netika nosūtīti. Izvēlieties citu līmeni un pēc tam savienojieties."
+            },
+            "endpoint": {
+                "title": "Minimālajam līmenim nepieciešams tiešs savienojums",
+                "body": "Minimālais līmenis darbojas tikai ar tiešu TLS vai STARTTLS savienojumu, nevis ar WebSocket adresi, tāpēc pieteikšanās dati netika nosūtīti. Atstājiet servera adresi tukšu, ievadiet tls:// vai tcp:// adresi vai izvēlieties “Bez minimuma”."
+            },
+            "changed": {
+                "title": "Minimālais līmenis mainījās pieteikšanās laikā",
+                "body": "Šī pieteikšanās tika pārtraukta, pirms tika nosūtīti pieteikšanās dati. Savienojieties vēlreiz, lai izmantotu tagad izvēlēto līmeni."
+            },
+            "notSaved": {
+                "title": "Minimālais līmenis netika saglabāts",
+                "body": "Jūsu pēdējo minimālā līmeņa izmaiņu nevarēja saglabāt, tāpēc joprojām ir spēkā iepriekšējais līmenis. Pieteikšanās dati netika nosūtīti. Izvēlieties līmeni vēlreiz vai savienojieties, lai pieteiktos ar iepriekšējo līmeni."
+            },
+            "invalid": {
+                "title": "Neizdevās nolasīt jūsu minimālo līmeni",
+                "body": "Šim kontam saglabāto minimālo līmeni neizdevās nolasīt, tāpēc pieteikšanās dati netika nosūtīti. Izvēlieties līmeni un pēc tam savienojieties."
+            },
+            "setup": {
+                "title": "Neizdevās sagatavot savienojumu",
+                "body": "Lietotne nevarēja sagatavot savienojumu ar jūsu minimālo līmeni, tāpēc pieteikšanās dati netika nosūtīti. Savienojieties vēlreiz. Ja kļūda atkārtojas, restartējiet lietotni."
+            },
+            "account": {
+                "title": "Pārbaudiet sava konta adresi",
+                "body": "Ar šo konta adresi nevar pieteikties, tāpēc pieteikšanās dati netika nosūtīti. Ievadiet to formā name@example.com bez porta vai ceļa un pēc tam savienojieties."
+            }
+        }
     }
 }

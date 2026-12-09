@@ -2093,7 +2093,41 @@
         "saveReconnect": "Salvesta ja ühenda uuesti",
         "description": "Kehtib selle konto kohta selles seadmes.",
         "invalid": "Salvestatud miinimum on vigane või toetamata",
-        "failureTitle": "Ühenduse miinimum ei ole täidetud",
-        "failureBody": "Sisselogimisandmeid ei saadetud. Proovi uuesti või muuda serverit miinimumi muutmata."
+        "notSaved": "Valitud taset ei salvestatud, seega kehtib endiselt eelmine. Proovi uuesti.",
+        "accountAddress": "Selle konto aadressi jaoks ei saa taset salvestada. Sisesta see kujul name@example.com, ilma pordi ja teeta.",
+        "refusal": {
+            "server": {
+                "title": "Server ei vasta sinu miinimumtasemele",
+                "body": "Sisselogimisandmeid ei saadetud. Miinimumi säilitamiseks ühenda uuesti või muuda serveri aadressi. Selle serveri kasutamiseks vali madalam tase."
+            },
+            "unavailable": {
+                "title": "Miinimumtase pole selles seadmes saadaval",
+                "body": "See seade ei saa pakkuda sellele kontole salvestatud miinimumtaset, seega sisselogimisandmeid ei saadetud. Vali muu tase ja seejärel ühenda."
+            },
+            "endpoint": {
+                "title": "Miinimumtase nõuab otseühendust",
+                "body": "Miinimumtase toimib ainult otsese TLS- või STARTTLS-ühenduse kaudu, mitte WebSocketi aadressiga, seega sisselogimisandmeid ei saadetud. Jäta serveri aadress tühjaks, sisesta tls:// või tcp:// aadress või vali „Miinimum puudub“."
+            },
+            "changed": {
+                "title": "Miinimumtase muutus sisselogimise ajal",
+                "body": "See sisselogimine peatus enne sisselogimisandmete saatmist. Ühenda uuesti, et kasutada praegu valitud taset."
+            },
+            "notSaved": {
+                "title": "Miinimumtaset ei salvestatud",
+                "body": "Sinu viimast miinimumtaseme muudatust ei saanud salvestada, seega kehtib endiselt eelmine tase. Sisselogimisandmeid ei saadetud. Vali tase uuesti või ühenda, et logida sisse eelmise tasemega."
+            },
+            "invalid": {
+                "title": "Miinimumtaset ei õnnestunud lugeda",
+                "body": "Sellele kontole salvestatud miinimumtaset ei õnnestunud lugeda, seega sisselogimisandmeid ei saadetud. Vali tase ja seejärel ühenda."
+            },
+            "setup": {
+                "title": "Ühendust ei õnnestunud ette valmistada",
+                "body": "Rakendus ei suutnud sinu miinimumtasemega ühendust ette valmistada, seega sisselogimisandmeid ei saadetud. Ühenda uuesti. Kui see ikka ei õnnestu, taaskäivita rakendus."
+            },
+            "account": {
+                "title": "Kontrolli konto aadressi",
+                "body": "Selle konto aadressiga ei saa sisse logida, seega sisselogimisandmeid ei saadetud. Sisesta see kujul name@example.com, ilma pordi ja teeta, ning seejärel ühenda."
+            }
+        }
     }
 }

@@ -449,7 +449,7 @@ describe('LoginScreen', () => {
             })
             localStorage.setItem('xmpp-last-jid', 'alice@example.com')
             render(<LoginScreen />)
-            expect(screen.getByText('connectionMinimum.failureTitle')).toBeInTheDocument()
+            expect(screen.getByText('connectionMinimum.refusal.setup.title')).toBeInTheDocument()
             expect(mockDeleteFastToken).not.toHaveBeenCalled()
         })
 
