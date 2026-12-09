@@ -190,3 +190,18 @@ for (const phone of PHONES) {
     })
   })
 }
+
+// Batch #2224: on Linux WebKit the script-set pane mode stayed 'two' for seconds after the window
+// shrank, so a window outside compact landscape must follow the width by CSS, as on main.
+test('a narrowed window hides the list even before the pane mode is republished', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 })
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.locator('.sidebar-row').filter({ hasText: 'Emma Wilson' }).first().click()
+  await expect(page.getByTestId('sidebar-pane')).toBeVisible()
+
+  await page.setViewportSize({ width: 320, height: 844 })
+  await expect(page.getByTestId('sidebar-pane')).toBeHidden()
+  // The state the CI trace showed: the attribute still saying two panes at 320 px.
+  await page.evaluate(() => { document.documentElement.dataset.panes = 'two' })
+  await expect(page.getByTestId('sidebar-pane')).toBeHidden()
+})

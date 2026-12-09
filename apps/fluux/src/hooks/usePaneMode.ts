@@ -162,24 +162,13 @@ export function installPaneMode(): void {
     cleanups.push(() => observer.disconnect())
   }
   if (typeof window.matchMedia === 'function') {
-    // The viewport conditions the layout rule reads. Their change events fire from the engine's
-    // own layout, so the mode follows a viewport resize even where the window's resize event or
-    // the observers above do not run (WebKitGTK does not follow Playwright's setViewportSize).
+    // The viewport conditions the layout rule reads, for the components that render by mode:
+    // WebKitGTK can report a window resize before innerWidth has changed.
     for (const text of ['(hover: none)', `(min-width: ${TWO_PANE_MIN_WIDTH}px)`, `(max-height: ${COMPACT_MAX_HEIGHT - 1}px)`, '(orientation: landscape)']) {
       const query = window.matchMedia(text)
       query.addEventListener('change', notify)
       cleanups.push(() => query.removeEventListener('change', notify))
     }
-  }
-  const viewport = window.visualViewport
-  if (viewport) {
-    // iOS Safari reports the zoomed visual viewport through innerWidth and fires no window resize
-    // on pinch zoom, so a zoomed-in viewport must not re-run the rule: zoom keeps its layout.
-    // Only zoomed in: WebKitGTK reports a scale below 1 while the window shrinks, and this
-    // event is then the one that carries the new width.
-    const onViewportResize = () => { if (viewport.scale <= 1.01) notify() }
-    viewport.addEventListener('resize', onViewportResize)
-    cleanups.push(() => viewport.removeEventListener('resize', onViewportResize))
   }
   stopWatching = () => {
     for (const cleanup of cleanups) cleanup()
