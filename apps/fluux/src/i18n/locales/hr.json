@@ -1471,6 +1471,7 @@
             "unknown": "Šifrirano · nepoznata razina",
             "outside-defined-levels": "Šifrirano · izvan definiranih razina",
             "plaintext": "Nije šifrirano",
+            "encrypted": "Šifrirano",
             "identity-unverified": "Identitet poslužitelja nije potvrđen",
             "checking": "Provjera veze",
             "disconnected": "Nije povezano",

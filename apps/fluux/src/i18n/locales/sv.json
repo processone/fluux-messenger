@@ -1469,6 +1469,7 @@
             "unknown": "Krypterad · okänd nivå",
             "outside-defined-levels": "Krypterad · utanför definierade nivåer",
             "plaintext": "Inte krypterad",
+            "encrypted": "Krypterat",
             "identity-unverified": "Serverns identitet har inte verifierats",
             "checking": "Kontrollerar anslutningen",
             "disconnected": "Inte ansluten",

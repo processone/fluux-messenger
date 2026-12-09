@@ -1469,6 +1469,7 @@
             "unknown": "Encrypted · level unknown",
             "outside-defined-levels": "Encrypted · outside defined levels",
             "plaintext": "Not encrypted",
+            "encrypted": "Encrypted",
             "identity-unverified": "Server identity not verified",
             "checking": "Checking connection",
             "disconnected": "Not connected",

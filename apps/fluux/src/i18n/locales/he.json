@@ -1471,6 +1471,7 @@
             "unknown": "מוצפן · הרמה אינה ידועה",
             "outside-defined-levels": "מוצפן · מחוץ לרמות שהוגדרו",
             "plaintext": "לא מוצפן",
+            "encrypted": "מוצפן",
             "identity-unverified": "זהות השרת לא אומתה",
             "checking": "החיבור נבדק",
             "disconnected": "לא מחובר",
