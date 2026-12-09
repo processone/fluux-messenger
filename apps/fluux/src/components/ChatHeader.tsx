@@ -205,7 +205,7 @@ export function ChatHeader({
         <button
           type="button"
           onClick={onBack}
-          className="p-1 -ms-1 rounded hover:bg-fluux-hover md:hidden tap-target"
+          className="p-1 -ms-1 rounded hover:bg-fluux-hover multi-pane:hidden tap-target"
           aria-label={t('conversations.backToConversations')}
         >
           <ArrowLeft className="size-5 text-fluux-muted rtl-mirror" />

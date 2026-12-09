@@ -12,7 +12,7 @@ import { ListEmpty } from '../ui/ListEmpty'
 import { useDayChange } from '@/hooks/useDayChange'
 import { useSavedScopeStore, useSavedSelectionStore } from '@/stores/savedScopeStore'
 import { useSavedList } from '@/hooks/useSavedList'
-import { useIsSmallScreen } from '@/hooks/useIsMobileWeb'
+import { usePaneMode } from '@/hooks/usePaneMode'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { formatConversationTime } from '@/utils/dateFormat'
 import type { SavedOpenProblem } from '@/hooks/useSavedOpener'
@@ -142,7 +142,7 @@ export function SavedView({ problems, onOpen }: {
   // The central pane shows the selected message only on a wide window with no conversation open
   // (a conversation's Saved button keeps it open beside the list). There a click shows the
   // message and a double-click opens its conversation; otherwise a click opens the conversation.
-  const small = useIsSmallScreen()
+  const small = usePaneMode() === 'one'
   const chatOpen = useChatStore((s) => !!s.activeConversationId)
   const roomOpen = useRoomStore((s) => !!s.activeRoomJid)
   const conversationOpen = chatOpen || roomOpen
