@@ -5,9 +5,9 @@ import { I18nextProvider } from 'react-i18next'
 import { XMPPProvider, connectionStore, useConnection } from '@fluux/sdk'
 import { XMPPClient } from '@fluux/sdk/core'
 import { setPlatformForTesting } from '@/platform'
-import { readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement } from '@/utils/connectionMinimum'
+import { readConnectionMinimum, resetConnectionMinimumForTesting, saveConnectionMinimum, setMinimumRetirement } from '@/utils/connectionMinimum'
 import en from '@/i18n/locales/en.json'
-import { loadNativeMinimumLevels } from '@/utils/nativeMinimumLevels'
+import { loadNativeMinimumLevels, resetNativeMinimumLevelsForTesting } from '@/utils/nativeMinimumLevels'
 import { commitConnectionMinimum, connectionMinimumForSignIn } from '@/utils/connectionMinimum'
 import { LoginScreen } from './LoginScreen'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
@@ -53,6 +53,11 @@ beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
   useAdvancedModeStore.getState().setAdvancedMode(false)
+  // Both modules keep their state for the whole file: a refused change or a native answer left
+  // by one test would otherwise decide how the next one signs in.
+  resetConnectionMinimumForTesting()
+  resetNativeMinimumLevelsForTesting()
+  native.levels = []
   restore = setPlatformForTesting({ shell: 'desktop', os: 'linux' })
   client = new XMPPClient({ getMinimumConnectionLevel: policyRead })
   saveConnectionMinimum('alex@xmpp.fixture.test', 3)
