@@ -75,7 +75,7 @@ describe('installPaneMode', () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: false,
       media: query,
-      addEventListener: (_: string, fn: () => void) => { if (query !== '(hover: none)') listeners.push(fn) },
+      addEventListener: (_: string, fn: () => void) => { if (query === '(min-width: 768px)') listeners.push(fn) },
       removeEventListener: () => {},
     }))
     try {
@@ -90,6 +90,28 @@ describe('installPaneMode', () => {
       expect(document.documentElement.dataset.panes).toBe('one')
     } finally {
       vi.unstubAllGlobals()
+    }
+  })
+
+  // Review of the batch repair: pinch zoom changes innerWidth on iOS without a window resize,
+  // and must not switch the layout.
+  it('keeps its layout while the visual viewport is zoomed', () => {
+    const handlers: Array<() => void> = []
+    const viewport = { scale: 2, addEventListener: (_: string, fn: () => void) => { handlers.push(fn) }, removeEventListener: () => {} }
+    Object.defineProperty(window, 'visualViewport', { value: viewport, configurable: true })
+    try {
+      Object.defineProperty(window, 'innerWidth', { value: 1000, writable: true, configurable: true })
+      Object.defineProperty(window, 'innerHeight', { value: 800, writable: true, configurable: true })
+      installPaneMode()
+      window.innerWidth = 500
+      handlers.forEach((fn) => fn())
+      expect(document.documentElement.dataset.panes).toBe('two')
+
+      viewport.scale = 1
+      handlers.forEach((fn) => fn())
+      expect(document.documentElement.dataset.panes).toBe('one')
+    } finally {
+      Object.defineProperty(window, 'visualViewport', { value: undefined, configurable: true })
     }
   })
 })
