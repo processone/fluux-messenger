@@ -92,6 +92,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     window.location.reload()
   }, [])
 
+  const [scrolled, setScrolled] = useState(false)
   const [jid, setJid] = useState('')
 
   // Whether the JID field has been blurred at least once — only then do we show
@@ -436,12 +437,15 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   }
 
   return (
-    <div className="h-full bg-fluux-bg overflow-y-auto relative">
+    <div className="login-surface edge-top h-full bg-fluux-bg overflow-y-auto relative" onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 0)}>
+      <div className="login-frost" data-scrolled={scrolled} aria-hidden="true" />
       {/* Window drag region - covers top area for title bar */}
       <div className="absolute top-0 inset-x-0 h-8" {...dragRegionProps} />
-      {/* The viewport owns the glow so it also paints behind the mobile status bar. */}
+      {/* The viewport owns the glow so it also paints behind the mobile status bar.
+          The native iPhone hides this layer: .login-surface draws the glow as its own
+          background there, because this fixed layer stops at the inset line. */}
       <div
-        className="pointer-events-none fixed inset-x-0 top-0 h-80 z-0"
+        className="login-glow-layer pointer-events-none fixed inset-x-0 top-0 h-80 z-0"
         style={{ background: 'radial-gradient(60% 100% at 50% 0%, color-mix(in srgb, var(--fluux-bg-accent), transparent 88%), transparent 70%)' }}
         aria-hidden="true"
       />

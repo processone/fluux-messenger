@@ -1195,7 +1195,7 @@ function ChatLayoutContent() {
 
         {/* Main Content Area */}
         {/* Hidden on mobile when no conversation/room selected */}
-        <main ref={mobileMainRef} className={`${hasActiveContent ? 'flex' : 'hidden md:flex'} ${previewBack ? 'relative z-10 shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : mobileOccupants ? 'relative' : ''} content-panel flex-1 flex-col bg-fluux-chat min-w-0 min-h-0`}>
+        <main ref={mobileMainRef} className={`${hasActiveContent ? 'flex' : 'hidden md:flex'} ${previewBack ? 'relative z-10 shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : mobileOccupants ? 'relative' : ''} content-panel edge-top flex-1 flex-col bg-fluux-chat min-w-0 min-h-0`}>
           <RegionErrorBoundary region="main" resetKey={mainViewKey} onBack={mainViewBack}>
           {sidebarView === 'settings' ? (
             // One stable tree for every settings screen, so crossing the breakpoint or opening a
@@ -1249,7 +1249,7 @@ function ChatLayoutContent() {
               covered={mobileOccupants && !previewOccupantsBack}
               onCloseMobileOccupants={() => occupantsPane.back(() => setShowRoomOccupants(false))}
               renderMobileOccupants={mobileOccupants ? (panel) => (
-                <div ref={occupantPaneRef} className={`absolute inset-0 z-10 flex flex-col bg-fluux-chat ${previewOccupantsBack ? 'shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : ''}`}>
+                <div ref={occupantPaneRef} className={`edge-top absolute inset-0 z-10 flex flex-col bg-fluux-chat ${previewOccupantsBack ? 'shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : ''}`}>
                   {panel}
                 </div>
               ) : undefined}

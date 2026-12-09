@@ -219,6 +219,13 @@ export default defineConfig({
       testMatch: 'anomaly-smoke.ts',
       use: { ...devices['Desktop Chrome'] },
     },
+    // Chromium only: Emulation.setSafeAreaInsetsOverride is a CDP command, which
+    // Playwright exposes only in Chromium; WebKit cannot emulate UIKit insets.
+    {
+      name: 'ios-top-edge-chromium',
+      testMatch: 'ios-top-edge.ts',
+      use: { ...devices['Desktop Chrome'] },
+    },
     // WebKit only: it checks the harness's fast failure when macOS WebKit terminates a page
     // after its GPU helper exits three times (e2e/harness/webkitTermination.ts). Elsewhere the
     // test skips itself.

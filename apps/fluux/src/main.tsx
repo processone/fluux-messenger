@@ -35,6 +35,7 @@ import { platform } from './platform'
 import { streamManagementMaxSeconds } from './platform/capabilities'
 import { detectWindowChrome } from './platform/windowChrome'
 import { installMobileViewport } from './utils/mobileViewport'
+import { installEdgeTop } from './utils/edgeTop'
 import { installScrollbarReveal } from './utils/scrollbarReveal'
 import { installFocusRings } from './utils/focusRings'
 import { installKeychainFastTokens } from './utils/keychainFastTokenStorage'
@@ -49,6 +50,7 @@ import { installKeychainFastTokens } from './utils/keychainFastTokenStorage'
 // Desktop windows have no notch/home-indicator, so dropping the insets there is
 // purely correct; the web PWA keeps them.
 if (platform().shell === 'desktop') document.documentElement.dataset.tauri = 'true'
+installEdgeTop()
 void detectWindowChrome()
 installMobileViewport()
 installScrollbarReveal()

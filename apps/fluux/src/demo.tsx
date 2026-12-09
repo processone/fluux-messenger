@@ -47,9 +47,11 @@ import './index.css'
 import { installNotificationSettingsFixture } from './demo/notificationSettingsFixture'
 import { ShellSettledProbe } from './demo/shellSettledProbe'
 import { installMobileViewport } from './utils/mobileViewport'
+import { installEdgeTop } from './utils/edgeTop'
 import { installScrollbarReveal } from './utils/scrollbarReveal'
 import { installFocusRings } from './utils/focusRings'
 
+installEdgeTop()
 installMobileViewport()
 installScrollbarReveal()
 installFocusRings()
