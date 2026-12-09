@@ -2090,7 +2090,36 @@
         "saveReconnect": "Save and reconnect",
         "description": "Applies to this account on this device.",
         "invalid": "Stored minimum is invalid or unsupported",
-        "failureTitle": "Connection minimum not met",
-        "failureBody": "No sign-in data was sent. Retry or edit the server without changing your minimum."
+        "notSaved": "The level you chose wasn't saved, so the earlier one still applies. Try again.",
+        "refusal": {
+            "server": {
+                "title": "Server didn't meet your minimum level",
+                "body": "No sign-in data was sent. To keep your minimum, connect again or edit the server address. To use this server anyway, choose a lower level."
+            },
+            "unavailable": {
+                "title": "Minimum level not available on this device",
+                "body": "This device can't offer the minimum level saved for this account, so no sign-in data was sent. Choose another level, then connect."
+            },
+            "endpoint": {
+                "title": "Minimum level needs a direct connection",
+                "body": "A minimum level works only over a direct TLS or STARTTLS connection, not a WebSocket address, so no sign-in data was sent. Leave the server address empty, enter a tls:// or tcp:// address, or choose No minimum."
+            },
+            "changed": {
+                "title": "Minimum level changed during sign-in",
+                "body": "This sign-in stopped before any sign-in data was sent. Connect again to use the level now chosen."
+            },
+            "notSaved": {
+                "title": "Minimum level not saved",
+                "body": "Your last change to the minimum level couldn't be saved, so the earlier level still applies. No sign-in data was sent. Choose the level again, or connect to sign in with the earlier level."
+            },
+            "invalid": {
+                "title": "Couldn't read your minimum level",
+                "body": "The minimum level saved for this account couldn't be read, so no sign-in data was sent. Choose a level, then connect."
+            },
+            "setup": {
+                "title": "Couldn't prepare the connection",
+                "body": "The app couldn't prepare a connection at your minimum level, so no sign-in data was sent. Connect again. If it keeps failing, restart the app."
+            }
+        }
     }
 }

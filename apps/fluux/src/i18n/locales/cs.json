@@ -2100,7 +2100,36 @@
         "saveReconnect": "Uložit a znovu připojit",
         "description": "Platí pro tento účet na tomto zařízení.",
         "invalid": "Uložené minimum je neplatné nebo nepodporované",
-        "failureTitle": "Minimum připojení nebylo splněno",
-        "failureBody": "Nebyly odeslány žádné přihlašovací údaje. Zkuste to znovu nebo upravte server beze změny minima."
+        "notSaved": "Zvolená úroveň nebyla uložena, takže nadále platí předchozí. Zkuste to znovu.",
+        "refusal": {
+            "server": {
+                "title": "Server nesplňuje vaši minimální úroveň",
+                "body": "Nebyly odeslány žádné přihlašovací údaje. Chcete-li minimum zachovat, připojte se znovu nebo upravte adresu serveru. Chcete-li tento server přesto použít, zvolte nižší úroveň."
+            },
+            "unavailable": {
+                "title": "Minimální úroveň není na tomto zařízení dostupná",
+                "body": "Toto zařízení nemůže nabídnout minimální úroveň uloženou pro tento účet, takže nebyly odeslány žádné přihlašovací údaje. Zvolte jinou úroveň a pak se připojte."
+            },
+            "endpoint": {
+                "title": "Minimální úroveň vyžaduje přímé připojení",
+                "body": "Minimální úroveň funguje jen přes přímé připojení TLS nebo STARTTLS, ne přes adresu WebSocket, takže nebyly odeslány žádné přihlašovací údaje. Nechte adresu serveru prázdnou, zadejte adresu tls:// nebo tcp://, nebo zvolte „Bez minima“."
+            },
+            "changed": {
+                "title": "Minimální úroveň se během přihlašování změnila",
+                "body": "Toto přihlášení se zastavilo dříve, než byly odeslány jakékoli přihlašovací údaje. Připojte se znovu, aby se použila nyní zvolená úroveň."
+            },
+            "notSaved": {
+                "title": "Minimální úroveň nebyla uložena",
+                "body": "Vaši poslední změnu minimální úrovně se nepodařilo uložit, takže nadále platí předchozí úroveň. Nebyly odeslány žádné přihlašovací údaje. Zvolte úroveň znovu, nebo se připojte a přihlaste se s předchozí úrovní."
+            },
+            "invalid": {
+                "title": "Minimální úroveň nelze načíst",
+                "body": "Minimální úroveň uloženou pro tento účet nelze načíst, takže nebyly odeslány žádné přihlašovací údaje. Zvolte úroveň a pak se připojte."
+            },
+            "setup": {
+                "title": "Připojení nelze připravit",
+                "body": "Aplikace nemohla připravit připojení s vaší minimální úrovní, takže nebyly odeslány žádné přihlašovací údaje. Připojte se znovu. Pokud se to stále nedaří, restartujte aplikaci."
+            }
+        }
     }
 }

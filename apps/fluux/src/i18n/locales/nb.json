@@ -2090,7 +2090,36 @@
         "saveReconnect": "Lagre og koble til igjen",
         "description": "Gjelder denne kontoen på denne enheten.",
         "invalid": "Lagret minimum er ugyldig eller støttes ikke",
-        "failureTitle": "Tilkoblingsminimum ikke oppfylt",
-        "failureBody": "Ingen innloggingsdata ble sendt. Prøv igjen eller rediger serveren uten å endre minimumsgrensen."
+        "notSaved": "Nivået du valgte ble ikke lagret, så det forrige gjelder fortsatt. Prøv igjen.",
+        "refusal": {
+            "server": {
+                "title": "Serveren oppfyller ikke minstenivået ditt",
+                "body": "Ingen innloggingsdata ble sendt. For å beholde minimumsgrensen kobler du til på nytt eller redigerer serveradressen. For å bruke denne serveren likevel velger du et lavere nivå."
+            },
+            "unavailable": {
+                "title": "Minstenivået er ikke tilgjengelig på denne enheten",
+                "body": "Denne enheten kan ikke tilby minstenivået som er lagret for denne kontoen, så ingen innloggingsdata ble sendt. Velg et annet nivå, og koble deretter til."
+            },
+            "endpoint": {
+                "title": "Minstenivået krever en direkte tilkobling",
+                "body": "Et minstenivå fungerer bare over en direkte TLS- eller STARTTLS-tilkobling, ikke via en WebSocket-adresse, så ingen innloggingsdata ble sendt. La serveradressen stå tom, skriv inn en tls://- eller tcp://-adresse, eller velg «Ingen minimumsgrense»."
+            },
+            "changed": {
+                "title": "Minstenivået ble endret under innloggingen",
+                "body": "Denne innloggingen stoppet før noen innloggingsdata ble sendt. Koble til på nytt for å bruke nivået som nå er valgt."
+            },
+            "notSaved": {
+                "title": "Minstenivået ble ikke lagret",
+                "body": "Den siste endringen av minstenivået kunne ikke lagres, så det forrige nivået gjelder fortsatt. Ingen innloggingsdata ble sendt. Velg nivået på nytt, eller koble til for å logge inn med det forrige nivået."
+            },
+            "invalid": {
+                "title": "Kunne ikke lese minstenivået ditt",
+                "body": "Minstenivået som er lagret for denne kontoen, kunne ikke leses, så ingen innloggingsdata ble sendt. Velg et nivå, og koble deretter til."
+            },
+            "setup": {
+                "title": "Kunne ikke klargjøre tilkoblingen",
+                "body": "Appen kunne ikke klargjøre en tilkobling på minstenivået ditt, så ingen innloggingsdata ble sendt. Koble til på nytt. Start appen på nytt hvis det fortsatt mislykkes."
+            }
+        }
     }
 }

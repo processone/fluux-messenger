@@ -2100,7 +2100,36 @@
         "saveReconnect": "Zapisz i połącz ponownie",
         "description": "Dotyczy tego konta na tym urządzeniu.",
         "invalid": "Zapisane minimum jest nieprawidłowe lub nieobsługiwane",
-        "failureTitle": "Nie spełniono minimum połączenia",
-        "failureBody": "Nie wysłano danych logowania. Spróbuj ponownie lub edytuj serwer bez zmiany minimum."
+        "notSaved": "Wybrany poziom nie został zapisany, więc nadal obowiązuje poprzedni. Spróbuj ponownie.",
+        "refusal": {
+            "server": {
+                "title": "Serwer nie spełnia Twojego minimalnego poziomu",
+                "body": "Nie wysłano danych logowania. Aby zachować minimum, połącz się ponownie lub edytuj adres serwera. Aby mimo to użyć tego serwera, wybierz niższy poziom."
+            },
+            "unavailable": {
+                "title": "Minimalny poziom niedostępny na tym urządzeniu",
+                "body": "To urządzenie nie może zapewnić minimalnego poziomu zapisanego dla tego konta, więc nie wysłano danych logowania. Wybierz inny poziom, a następnie połącz się."
+            },
+            "endpoint": {
+                "title": "Minimalny poziom wymaga bezpośredniego połączenia",
+                "body": "Minimalny poziom działa tylko przez bezpośrednie połączenie TLS lub STARTTLS, a nie przez adres WebSocket, więc nie wysłano danych logowania. Pozostaw adres serwera pusty, wpisz adres tls:// lub tcp:// albo wybierz „Bez minimum”."
+            },
+            "changed": {
+                "title": "Minimalny poziom zmienił się podczas logowania",
+                "body": "To logowanie zostało przerwane przed wysłaniem danych logowania. Połącz się ponownie, aby użyć obecnie wybranego poziomu."
+            },
+            "notSaved": {
+                "title": "Minimalny poziom nie został zapisany",
+                "body": "Nie udało się zapisać ostatniej zmiany minimalnego poziomu, więc nadal obowiązuje poprzedni poziom. Nie wysłano danych logowania. Wybierz poziom ponownie lub połącz się, aby zalogować się z poprzednim poziomem."
+            },
+            "invalid": {
+                "title": "Nie można odczytać minimalnego poziomu",
+                "body": "Nie można odczytać minimalnego poziomu zapisanego dla tego konta, więc nie wysłano danych logowania. Wybierz poziom, a następnie połącz się."
+            },
+            "setup": {
+                "title": "Nie można przygotować połączenia",
+                "body": "Aplikacja nie mogła przygotować połączenia na Twoim minimalnym poziomie, więc nie wysłano danych logowania. Połącz się ponownie. Jeśli problem się powtarza, uruchom aplikację ponownie."
+            }
+        }
     }
 }

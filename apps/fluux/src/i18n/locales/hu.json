@@ -2090,7 +2090,36 @@
         "saveReconnect": "Mentés és újracsatlakozás",
         "description": "Erre a fiókra vonatkozik ezen az eszközön.",
         "invalid": "A mentett minimum érvénytelen vagy nem támogatott",
-        "failureTitle": "A kapcsolat nem éri el a minimumot",
-        "failureBody": "Nem küldtünk bejelentkezési adatokat. Próbálja újra, vagy módosítsa a kiszolgálót a minimum megváltoztatása nélkül."
+        "notSaved": "A választott szint nem lett mentve, ezért továbbra is az előző érvényes. Próbálja újra.",
+        "refusal": {
+            "server": {
+                "title": "A szerver nem éri el a minimális szintet",
+                "body": "Nem küldtünk bejelentkezési adatokat. A minimum megtartásához csatlakozzon újra, vagy módosítsa a szerver címét. Ha mégis ezt a szervert szeretné használni, válasszon alacsonyabb szintet."
+            },
+            "unavailable": {
+                "title": "A minimális szint nem érhető el ezen az eszközön",
+                "body": "Ez az eszköz nem tudja biztosítani a fiókhoz mentett minimális szintet, ezért nem küldtünk bejelentkezési adatokat. Válasszon másik szintet, majd csatlakozzon."
+            },
+            "endpoint": {
+                "title": "A minimális szinthez közvetlen kapcsolat kell",
+                "body": "A minimális szint csak közvetlen TLS- vagy STARTTLS-kapcsolaton működik, WebSocket-címen nem, ezért nem küldtünk bejelentkezési adatokat. Hagyja üresen a szerver címét, adjon meg egy tls:// vagy tcp:// címet, vagy válassza a „Nincs minimum” lehetőséget."
+            },
+            "changed": {
+                "title": "A minimális szint megváltozott bejelentkezés közben",
+                "body": "Ez a bejelentkezés leállt, mielőtt bármilyen bejelentkezési adatot elküldtünk volna. Csatlakozzon újra a most választott szint használatához."
+            },
+            "notSaved": {
+                "title": "A minimális szint nem lett mentve",
+                "body": "A minimális szint legutóbbi módosítását nem sikerült menteni, ezért továbbra is az előző szint érvényes. Nem küldtünk bejelentkezési adatokat. Válassza ki újra a szintet, vagy csatlakozzon az előző szinttel."
+            },
+            "invalid": {
+                "title": "Nem sikerült beolvasni a minimális szintet",
+                "body": "Nem sikerült beolvasni a fiókhoz mentett minimális szintet, ezért nem küldtünk bejelentkezési adatokat. Válasszon szintet, majd csatlakozzon."
+            },
+            "setup": {
+                "title": "Nem sikerült előkészíteni a kapcsolatot",
+                "body": "Az alkalmazás nem tudott kapcsolatot előkészíteni a minimális szinten, ezért nem küldtünk bejelentkezési adatokat. Csatlakozzon újra. Ha továbbra sem sikerül, indítsa újra az alkalmazást."
+            }
+        }
     }
 }

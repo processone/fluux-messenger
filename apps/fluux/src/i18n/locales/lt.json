@@ -2098,7 +2098,36 @@
         "saveReconnect": "Įrašyti ir prisijungti iš naujo",
         "description": "Taikoma šiai paskyrai šiame įrenginyje.",
         "invalid": "Įrašytas minimumas netinkamas arba nepalaikomas",
-        "failureTitle": "Ryšio minimumas nepasiektas",
-        "failureBody": "Prisijungimo duomenys neišsiųsti. Bandykite dar kartą arba redaguokite serverį nekeisdami minimumo."
+        "notSaved": "Pasirinktas lygis neišsaugotas, todėl vis dar taikomas ankstesnis. Bandykite dar kartą.",
+        "refusal": {
+            "server": {
+                "title": "Serveris neatitinka jūsų mažiausio lygio",
+                "body": "Prisijungimo duomenys neišsiųsti. Norėdami išlaikyti minimumą, prisijunkite dar kartą arba redaguokite serverio adresą. Norėdami vis tiek naudoti šį serverį, pasirinkite žemesnį lygį."
+            },
+            "unavailable": {
+                "title": "Mažiausias lygis šiame įrenginyje nepasiekiamas",
+                "body": "Šis įrenginys negali pasiūlyti šiai paskyrai išsaugoto mažiausio lygio, todėl prisijungimo duomenys neišsiųsti. Pasirinkite kitą lygį ir prisijunkite."
+            },
+            "endpoint": {
+                "title": "Mažiausiam lygiui reikia tiesioginio ryšio",
+                "body": "Mažiausias lygis veikia tik per tiesioginį TLS arba STARTTLS ryšį, o ne per WebSocket adresą, todėl prisijungimo duomenys neišsiųsti. Palikite serverio adresą tuščią, įveskite tls:// arba tcp:// adresą arba pasirinkite „Be minimumo“."
+            },
+            "changed": {
+                "title": "Mažiausias lygis pasikeitė prisijungiant",
+                "body": "Šis prisijungimas sustabdytas prieš išsiunčiant prisijungimo duomenis. Prisijunkite dar kartą, kad būtų naudojamas dabar pasirinktas lygis."
+            },
+            "notSaved": {
+                "title": "Mažiausias lygis neišsaugotas",
+                "body": "Paskutinio mažiausio lygio pakeitimo nepavyko išsaugoti, todėl vis dar taikomas ankstesnis lygis. Prisijungimo duomenys neišsiųsti. Pasirinkite lygį dar kartą arba prisijunkite su ankstesniu lygiu."
+            },
+            "invalid": {
+                "title": "Nepavyko nuskaityti jūsų mažiausio lygio",
+                "body": "Nepavyko nuskaityti šiai paskyrai išsaugoto mažiausio lygio, todėl prisijungimo duomenys neišsiųsti. Pasirinkite lygį ir prisijunkite."
+            },
+            "setup": {
+                "title": "Nepavyko paruošti ryšio",
+                "body": "Programai nepavyko paruošti ryšio su jūsų mažiausiu lygiu, todėl prisijungimo duomenys neišsiųsti. Prisijunkite dar kartą. Jei vis tiek nepavyksta, paleiskite programą iš naujo."
+            }
+        }
     }
 }

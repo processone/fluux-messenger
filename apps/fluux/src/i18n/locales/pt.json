@@ -2094,7 +2094,36 @@
         "saveReconnect": "Guardar e voltar a ligar",
         "description": "Aplica-se a esta conta neste dispositivo.",
         "invalid": "O mínimo guardado é inválido ou não é suportado",
-        "failureTitle": "Mínimo de ligação não atingido",
-        "failureBody": "Não foram enviados dados de início de sessão. Tente novamente ou edite o servidor sem alterar o mínimo."
+        "notSaved": "O nível escolhido não foi guardado, por isso continua a aplicar-se o anterior. Tente novamente.",
+        "refusal": {
+            "server": {
+                "title": "O servidor não cumpre o seu nível mínimo",
+                "body": "Não foram enviados dados de início de sessão. Para manter o seu mínimo, ligue novamente ou edite o endereço do servidor. Para usar este servidor mesmo assim, escolha um nível inferior."
+            },
+            "unavailable": {
+                "title": "Nível mínimo indisponível neste dispositivo",
+                "body": "Este dispositivo não consegue oferecer o nível mínimo guardado para esta conta, por isso não foram enviados dados de início de sessão. Escolha outro nível e depois ligue."
+            },
+            "endpoint": {
+                "title": "O nível mínimo requer uma ligação direta",
+                "body": "Um nível mínimo só funciona numa ligação TLS ou STARTTLS direta, não num endereço WebSocket, por isso não foram enviados dados de início de sessão. Deixe o endereço do servidor vazio, introduza um endereço tls:// ou tcp://, ou escolha «Sem mínimo»."
+            },
+            "changed": {
+                "title": "O nível mínimo mudou durante o início de sessão",
+                "body": "Este início de sessão parou antes de enviar dados de início de sessão. Ligue novamente para usar o nível agora escolhido."
+            },
+            "notSaved": {
+                "title": "Nível mínimo não guardado",
+                "body": "A sua última alteração ao nível mínimo não pôde ser guardada, por isso continua a aplicar-se o nível anterior. Não foram enviados dados de início de sessão. Escolha o nível novamente ou ligue para iniciar sessão com o nível anterior."
+            },
+            "invalid": {
+                "title": "Não foi possível ler o seu nível mínimo",
+                "body": "Não foi possível ler o nível mínimo guardado para esta conta, por isso não foram enviados dados de início de sessão. Escolha um nível e depois ligue."
+            },
+            "setup": {
+                "title": "Não foi possível preparar a ligação",
+                "body": "A aplicação não conseguiu preparar uma ligação com o seu nível mínimo, por isso não foram enviados dados de início de sessão. Ligue novamente. Se continuar a falhar, reinicie a aplicação."
+            }
+        }
     }
 }

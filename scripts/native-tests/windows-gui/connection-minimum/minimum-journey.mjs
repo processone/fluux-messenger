@@ -40,10 +40,11 @@ export async function run(client,config,evidence,appPid,picture) {
   }
   const stored=()=>client.execute('return localStorage.getItem(arguments[0])',[key])
   const row=()=>client.execute(`return [...document.querySelectorAll('button')].find(element=>element.querySelector('label')?.textContent.trim()==='Connection')?.innerText || ''`)
-  const policyError=async()=> {
+  const serverBelow="Server didn't meet your minimum level"
+  const policyError=async title=> {
     await until(async()=>{
       assert.equal(await client.execute('return !!document.querySelector("#jid")&&!document.querySelector("#jid").disabled'),true)
-      assert.ok((await client.execute('return document.querySelector("form [role=alert]")?.innerText || ""')).includes('Connection minimum not met'))
+      assert.ok((await client.execute('return document.querySelector("form [role=alert]")?.innerText || ""')).includes(title))
     },'Refusal did not expose a recoverable policy error',60000)
   }
   const verifyOffers=events=> {
@@ -97,7 +98,7 @@ export async function run(client,config,evidence,appPid,picture) {
   await click('button[type="submit"]')
   if(!data.allowed) {
     if(data.kind==='certificate')await until(async()=>assert.ok((await client.execute('return document.querySelector("form [role=alert], form .text-fluux-error")?.innerText || ""')).length),'Certificate refusal did not appear',60000)
-    else if(data.floor>0)await policyError()
+    else if(data.floor>0)await policyError(data.kind==='websocket'?'Minimum level needs a direct connection':serverBelow)
     else await until(async()=>{assert.equal(await client.execute('return !!document.querySelector("#jid")&&!document.querySelector("#jid").disabled'),true);assert.ok((await client.execute('return document.querySelector("form [role=alert], form .text-fluux-error")?.innerText || ""')).length)},'No minimum failure did not finish',60000)
     const final=await snapshot()
     assert.deepEqual(counts(final.events),{auth:0,resume:0,message:0})
@@ -135,7 +136,7 @@ export async function run(client,config,evidence,appPid,picture) {
     assert.deepEqual(await client.execute('return Object.fromEntries(Object.entries(sessionStorage).filter(([key])=>key==="xmpp-session"||key.startsWith("xmpp-session:")))'),session)
     const refused=current.events.filter(event=>event.event==='handshake-refused').length
     await client.command('POST',`/session/${client.id}/refresh`,{})
-    await policyError()
+    await policyError(serverBelow)
     await until(async()=>assert.ok((await snapshot()).events.filter(event=>event.event==='handshake-refused').length>refused),'Saved-session reload did not retry the minimum')
     assert.deepEqual(counts((await snapshot()).events),sent)
     assert.deepEqual(await client.execute('return Object.fromEntries(Object.entries(sessionStorage).filter(([key])=>key==="xmpp-session"||key.startsWith("xmpp-session:")))'),session)

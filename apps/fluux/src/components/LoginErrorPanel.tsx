@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { ShieldAlert, AlertTriangle } from 'lucide-react'
 import { extractTransportErrorClass, type ConnectionErrorKind, type DiscoveryFailure } from '@fluux/sdk'
+import { minimumRefusal } from '@/utils/minimumRefusal'
 
 interface LoginErrorPanelProps {
   kind: ConnectionErrorKind
@@ -45,8 +46,9 @@ export function LoginErrorPanel({ kind, rawError, discoveryFailure }: LoginError
   let title: string
   let body: string
   if (kind === 'connection-policy') {
-    title = t('connectionMinimum.failureTitle')
-    body = t('connectionMinimum.failureBody')
+    const refusal = minimumRefusal(rawError)
+    title = t(`connectionMinimum.refusal.${refusal}.title`)
+    body = t(`connectionMinimum.refusal.${refusal}.body`)
   } else if (kind === 'tls-certificate') {
     title = t('login.errors.tlsCertTitle')
     body = t(`login.errors.cert.${certBodyKey(extractTransportErrorClass(rawError))}`)

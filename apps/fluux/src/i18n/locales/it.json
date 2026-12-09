@@ -2094,7 +2094,36 @@
         "saveReconnect": "Salva e riconnetti",
         "description": "Si applica a questo account su questo dispositivo.",
         "invalid": "Il minimo salvato non è valido o non è supportato",
-        "failureTitle": "Minimo della connessione non raggiunto",
-        "failureBody": "Nessun dato di accesso è stato inviato. Riprova o modifica il server senza cambiare il minimo."
+        "notSaved": "Il livello scelto non è stato salvato, quindi resta valido quello precedente. Riprova.",
+        "refusal": {
+            "server": {
+                "title": "Il server non raggiunge il tuo livello minimo",
+                "body": "Nessun dato di accesso è stato inviato. Per mantenere il minimo, riconnettiti o modifica l'indirizzo del server. Per usare comunque questo server, scegli un livello inferiore."
+            },
+            "unavailable": {
+                "title": "Livello minimo non disponibile su questo dispositivo",
+                "body": "Questo dispositivo non può offrire il livello minimo salvato per questo account, quindi nessun dato di accesso è stato inviato. Scegli un altro livello, poi connettiti."
+            },
+            "endpoint": {
+                "title": "Il livello minimo richiede una connessione diretta",
+                "body": "Un livello minimo funziona solo con una connessione TLS o STARTTLS diretta, non con un indirizzo WebSocket, quindi nessun dato di accesso è stato inviato. Lascia vuoto l'indirizzo del server, inserisci un indirizzo tls:// o tcp://, oppure scegli «Nessun minimo»."
+            },
+            "changed": {
+                "title": "Livello minimo cambiato durante l'accesso",
+                "body": "Questo accesso si è interrotto prima di inviare dati di accesso. Riconnettiti per usare il livello scelto ora."
+            },
+            "notSaved": {
+                "title": "Livello minimo non salvato",
+                "body": "L'ultima modifica al livello minimo non è stata salvata, quindi resta valido il livello precedente. Nessun dato di accesso è stato inviato. Scegli di nuovo il livello, oppure connettiti per accedere con il livello precedente."
+            },
+            "invalid": {
+                "title": "Impossibile leggere il livello minimo",
+                "body": "Il livello minimo salvato per questo account non può essere letto, quindi nessun dato di accesso è stato inviato. Scegli un livello, poi connettiti."
+            },
+            "setup": {
+                "title": "Impossibile preparare la connessione",
+                "body": "L'app non è riuscita a preparare una connessione al tuo livello minimo, quindi nessun dato di accesso è stato inviato. Riconnettiti. Se continua a non funzionare, riavvia l'app."
+            }
+        }
     }
 }

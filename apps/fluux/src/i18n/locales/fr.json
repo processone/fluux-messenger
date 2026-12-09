@@ -2093,7 +2093,36 @@
         "saveReconnect": "Enregistrer et reconnecter",
         "description": "S’applique à ce compte sur cet appareil.",
         "invalid": "Le minimum enregistré est invalide ou non pris en charge",
-        "failureTitle": "Minimum de connexion non atteint",
-        "failureBody": "Aucune donnée de connexion n’a été envoyée. Réessayez ou modifiez le serveur sans changer votre minimum."
+        "notSaved": "Le niveau choisi n’a pas été enregistré ; le précédent reste appliqué. Réessayez.",
+        "refusal": {
+            "server": {
+                "title": "Le serveur n’atteint pas votre niveau minimal",
+                "body": "Aucune donnée de connexion n’a été envoyée. Pour conserver votre minimum, reconnectez-vous ou modifiez l’adresse du serveur. Pour utiliser ce serveur malgré tout, choisissez un niveau inférieur."
+            },
+            "unavailable": {
+                "title": "Niveau minimal indisponible sur cet appareil",
+                "body": "Cet appareil ne peut pas offrir le niveau minimal enregistré pour ce compte ; aucune donnée de connexion n’a donc été envoyée. Choisissez un autre niveau, puis connectez-vous."
+            },
+            "endpoint": {
+                "title": "Le niveau minimal exige une connexion directe",
+                "body": "Un niveau minimal ne fonctionne qu’avec une connexion TLS ou STARTTLS directe, pas avec une adresse WebSocket ; aucune donnée de connexion n’a donc été envoyée. Laissez l’adresse du serveur vide, saisissez une adresse tls:// ou tcp://, ou choisissez « Aucun minimum »."
+            },
+            "changed": {
+                "title": "Niveau minimal modifié pendant la connexion",
+                "body": "Cette connexion s’est arrêtée avant l’envoi de toute donnée de connexion. Reconnectez-vous pour utiliser le niveau désormais choisi."
+            },
+            "notSaved": {
+                "title": "Niveau minimal non enregistré",
+                "body": "Votre dernière modification du niveau minimal n’a pas pu être enregistrée ; le niveau précédent reste donc appliqué. Aucune donnée de connexion n’a été envoyée. Choisissez à nouveau le niveau, ou connectez-vous avec le niveau précédent."
+            },
+            "invalid": {
+                "title": "Impossible de lire votre niveau minimal",
+                "body": "Le niveau minimal enregistré pour ce compte n’a pas pu être lu ; aucune donnée de connexion n’a donc été envoyée. Choisissez un niveau, puis connectez-vous."
+            },
+            "setup": {
+                "title": "Impossible de préparer la connexion",
+                "body": "L’application n’a pas pu préparer une connexion à votre niveau minimal ; aucune donnée de connexion n’a donc été envoyée. Reconnectez-vous. Si le problème persiste, redémarrez l’application."
+            }
+        }
     }
 }

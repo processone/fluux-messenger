@@ -2090,7 +2090,36 @@
         "saveReconnect": "Spara och anslut igen",
         "description": "Gäller det här kontot på den här enheten.",
         "invalid": "Sparat minimum är ogiltigt eller stöds inte",
-        "failureTitle": "Anslutningsminimum uppfylls inte",
-        "failureBody": "Inga inloggningsuppgifter skickades. Försök igen eller redigera servern utan att ändra ditt minimum."
+        "notSaved": "Den valda nivån sparades inte, så den tidigare gäller fortfarande. Försök igen.",
+        "refusal": {
+            "server": {
+                "title": "Servern uppfyller inte din lägsta nivå",
+                "body": "Inga inloggningsuppgifter skickades. Anslut igen eller redigera serveradressen för att behålla ditt minimum. Välj en lägre nivå för att ändå använda den här servern."
+            },
+            "unavailable": {
+                "title": "Lägsta nivån är inte tillgänglig på den här enheten",
+                "body": "Den här enheten kan inte erbjuda den lägsta nivå som sparats för kontot, så inga inloggningsuppgifter skickades. Välj en annan nivå och anslut sedan."
+            },
+            "endpoint": {
+                "title": "Lägsta nivån kräver en direkt anslutning",
+                "body": "En lägsta nivå fungerar bara över en direkt TLS- eller STARTTLS-anslutning, inte via en WebSocket-adress, så inga inloggningsuppgifter skickades. Lämna serveradressen tom, ange en tls://- eller tcp://-adress eller välj ”Inget minimum”."
+            },
+            "changed": {
+                "title": "Lägsta nivån ändrades under inloggningen",
+                "body": "Inloggningen avbröts innan några inloggningsuppgifter skickades. Anslut igen för att använda den nivå som nu är vald."
+            },
+            "notSaved": {
+                "title": "Lägsta nivån sparades inte",
+                "body": "Din senaste ändring av lägsta nivån kunde inte sparas, så den tidigare nivån gäller fortfarande. Inga inloggningsuppgifter skickades. Välj nivån igen eller anslut för att logga in med den tidigare nivån."
+            },
+            "invalid": {
+                "title": "Det gick inte att läsa din lägsta nivå",
+                "body": "Den lägsta nivå som sparats för kontot kunde inte läsas, så inga inloggningsuppgifter skickades. Välj en nivå och anslut sedan."
+            },
+            "setup": {
+                "title": "Det gick inte att förbereda anslutningen",
+                "body": "Appen kunde inte förbereda en anslutning på din lägsta nivå, så inga inloggningsuppgifter skickades. Anslut igen. Starta om appen om det fortsätter att misslyckas."
+            }
+        }
     }
 }

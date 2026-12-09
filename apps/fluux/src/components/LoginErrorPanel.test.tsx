@@ -97,4 +97,16 @@ describe('LoginErrorPanel', () => {
     expect(screen.getByText('login.errors.tlsOtherTitle')).toBeInTheDocument()
     expect(screen.getByText('login.errors.tlsOtherBody')).toBeInTheDocument()
   })
+
+  it.each([
+    ['Bridge closed: tls-error minimum-level', 'server'],
+    ['Minimum connection level changed while sign-in was waiting; connect again', 'changed'],
+    ['Minimum connection level was not saved; choose it again before connecting', 'notSaved'],
+  ])('gives the minimum refusal "%s" the %s title and advice, keeping its cause', (reason, refusal) => {
+    render(<LoginErrorPanel kind="connection-policy" rawError={reason} />)
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(screen.getByText(`connectionMinimum.refusal.${refusal}.title`)).toBeInTheDocument()
+    expect(screen.getByText(`connectionMinimum.refusal.${refusal}.body`)).toBeInTheDocument()
+    expect(screen.getByText(reason)).toBeInTheDocument()
+  })
 })
