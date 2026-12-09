@@ -66,16 +66,18 @@ scripts/native-tests/certificate-review/run.sh hold /absolute/new/work-dir /abso
 npm run build
 TAURI_CONFIG="$(cat scripts/lab/startup-recovery/lab.conf.json)" cargo build --locked --manifest-path apps/fluux/src-tauri/Cargo.toml \
   --bin fluux --features production-tls,startup-recovery-lab,tauri/custom-protocol
-HOME=/absolute/scratch-home FLUUX_STARTUP_LAB_HOME=/absolute/scratch-home apps/fluux/src-tauri/target/debug/fluux &
-osascript -l JavaScript scripts/native-tests/certificate-review/macos-window.js evidence-dir/data.json evidence-dir apps/fluux/src/i18n/locales
+osascript -l JavaScript scripts/native-tests/certificate-review/macos-window.js evidence-dir/data.json evidence-dir apps/fluux/src/i18n/locales \
+  "$PWD/apps/fluux/src-tauri/target/debug/fluux" /absolute/scratch-home
 touch /absolute/new/work-dir/stop    # stops the servers and copies the Prosody logs
 node scripts/native-tests/certificate-review/verify.mjs evidence-dir
 ```
 
-The script follows the system language (English or French labels), keeps "Remember me" off, and writes
-each state's accessibility text as `.txt`, `journey.jsonl` and `result.json`; it takes no screenshots. It covers refusal, review,
-a one-digit-off fingerprint, trust with an empty field, the identity line, Forget in Profile, refusal after Forget, and Certificate changed with
-both fingerprints and no reconnect.
+The script starts the app itself, with the scratch home, once for every sign-in; if it stops early, end the app it left
+running. It follows the system language (English or French labels), keeps "Remember me" off, and writes each state's
+accessibility text as `.txt`, `journey.jsonl` and `result.json`; it takes no screenshots. It covers steps 1 to 6 above
+through the window, and reads the app's own record file for what Account settings cannot show. A sign-in more than three
+minutes after launch makes the app's wake detector reload and sign in again; the script counts that from the app's log
+into `signedIn` and `reconnects`, so `verify.mjs` compares the exact number.
 
 ## Limits
 
