@@ -132,28 +132,8 @@ PY
     "$LAB/fixture" create "$FLUUX_PROBE_KEYCHAIN" "$HOME/password"
     probe owner "$invalid"
   done
-  # The retained explicit cleanup helper has its own no-dialog policy; startup never schedules it.
-  export FLUUX_PROBE_KEYCHAIN="$HOME/cleanup-trusted.keychain-db"
-  "$LAB/fixture" legacy-approved "$FLUUX_PROBE_KEYCHAIN" "$HOME/password" "$LAB/owner" "$LAB/reader"
-  probe owner cleanup-prepare
-  probe owner cleanup-busy
-  probe owner cleanup-trusted
-  # The untrusted identity can read the shared combined item, but cannot
-  # authorize reads or deletes of the owner's retained old items.
-  export FLUUX_PROBE_KEYCHAIN="$HOME/cleanup-untrusted.keychain-db"
-  "$LAB/fixture" approved "$FLUUX_PROBE_KEYCHAIN" "$HOME/password" "$LAB/owner" "$LAB/reader"
-  probe owner seed
-  probe reader cleanup-untrusted
-  probe owner legacy-read
-  # A writer from the old layout ignores revision coordination. Attempt deletion
-  # by the stale item reference, then verify its replacement survives.
-  export FLUUX_PROBE_KEYCHAIN="$HOME/cleanup-race.keychain-db"
-  "$LAB/fixture" create "$FLUUX_PROBE_KEYCHAIN" "$HOME/password"
-  probe owner seed
-  probe owner cleanup-race
   # Pure failure/recovery tests also execute under the scratch HOME.
   "$LAB/owner" macos_secrets::tests:: --nocapture
-  "$LAB/owner" macos_secrets::cleanup:: --nocapture
   "$LAB/owner" credentials::tests:: --nocapture
   "$LAB/owner" openpgp_storage::tests:: --nocapture
   "$LAB/owner" openpgp::tests::forget --nocapture

@@ -2888,8 +2888,8 @@ mod tests {
     }
 
     /// Backup recovery must preserve identity and other accounts whether the
-    /// current bundle is refused or absent. Individual legacy items are no
-    /// longer imported, so their refusal cannot block an empty current store.
+    /// current bundle is refused or absent. An empty current store remains
+    /// usable without authorization for unrelated individual legacy items.
     /// Restored storage must stay usable after restart without old-item reads.
     #[test]
     fn flm299_backup_import_without_migration_recovers_after_refused_keychain() {

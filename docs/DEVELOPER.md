@@ -595,7 +595,9 @@ individual legacy items and never schedules automatic duplicate cleanup. Readabl
 originals alike remain untouched by launch and ordinary saves. Users whose remembered credentials
 exist only in legacy items need to sign in again. Their next save writes only a new current bundle;
 it does not import unrelated old tokens or passphrases. Existing `secrets-v1` and restored
-`secrets-fresh-v1` data keep their existing storage and routing.
+`secrets-fresh-v1` data keep their existing storage and routing. A token held only in an individual
+legacy item is not imported: the next MCP start generates a new token, and existing MCP clients
+must be configured again with that token.
 
 Legacy-only OpenPGP passphrases and separately stored backup/recovery copies are no longer loaded
 automatically. A user may need a passphrase or backup recovery to unlock an existing key. The
@@ -607,8 +609,7 @@ to eliminate current-item prompts or this separate recovery prompt.
 Normal reads and keep-data logout do not clear denials. Explicit full wipe (`force: true`, including
 `--clear-storage`) can retry a refused combined item once; OpenPGP Settings retry can reread its
 held current-item or conditional legacy refusal once per press. A second denial remains cached.
-Deterministic decode/version failures are never cleared by that retry. The retained legacy cleanup
-helper is not scheduled by startup; its isolated native tests still exercise its no-dialog policy.
+Deterministic decode/version failures are never cleared by that retry.
 
 Retained originals are a compatibility snapshot, not a synchronization mechanism. Once `secrets-v1`
 exists, ordinary startup does not import later changes made by 0.18.0; the validated OpenPGP recovery
@@ -630,8 +631,8 @@ retains its existing stop-on-failure ordering. Startup does not schedule duplica
 A light scratch-keychain probe showed prompt-free deletion for the owner and an already-trusted Dev
 identity. An untrusted Dev identity was refused with `-25244` while dialogs were disabled. Therefore,
 explicit cross-identity erasure is not unconditionally prompt-free: it may need authorization, and
-refused old copies can remain. Explicit logout/forget permit prompts to erase every matching copy;
-the retained cleanup helper instead retains copies that need authorization. On untrusted identities, logout may ask once
+refused old copies can remain. Explicit logout/forget permit prompts to erase every matching copy.
+On untrusted identities, logout may ask once
 per old item, including backups. Only explicit macOS keep-data logout allows two minutes for
 credential authorization, without a competing shorter deadline. Login with Remember me unchecked,
 full wipes, `--clear-storage`, and other platforms retain their previous 2.5-second bounded wait.
@@ -699,11 +700,9 @@ The launcher builds the Rust test host, copies it into old-release and Dev ad-ho
 explicit keychains under a scratch `HOME` with `FM3000_LOCAL_CODESIGN_DIR`. It tests two-process
 startup without migration for readable, refused and invalid legacy sources. Current-bundle fixtures
 are prepared explicitly, never by asking production startup to migrate them. It retains one-denial
-and shared-identity coverage, an obsolete pending-cleanup field with a changed original, explicit
-helper cleanup, preservation of untrusted/restored/foreign copies, no-op writes, atomic revisions,
-unavailable revision tracking, token rotation and logout. The helper is exercised directly in this
-launcher, not scheduled by app startup. Its real scratch-keychain/signing commands require consent;
-a scratch HOME alone does not isolate the real keychain search list.
+and shared-identity coverage, an obsolete pending-cleanup field with a changed original,
+no-op writes, atomic revisions, unavailable revision tracking, token rotation and logout.
+Every native keychain operation targets the launcher's explicit disposable keychain.
 A second process reads while another reader holds the
 shared revision lock; exclusive writes still exclude readers and writers. A test barrier pauses a production
 read after revision capture and before native lookup for each combined item. The other identity completes

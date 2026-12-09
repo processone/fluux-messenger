@@ -44,14 +44,8 @@ index 4894bd64..36634de9 100644
              let _access = super::AccessScope::begin();
              let _revision = if is_bundle(account) {
                  Some(self.begin_write(account)?)
-@@ -1141,9 +1145,13 @@ mod native {
+@@ -1141,5 +1145,7 @@ mod native {
      impl Backend for Keychain {
-         #[cfg(not(test))]
-         fn schedule_cleanup(&self) {
-+            // LAB ONLY (FLM-258): no legacy cleanup helper, which would reach the real keychain.
-+            if self.keychain.is_none() { return; }
-             cleanup::schedule(&self.observed_revision);
-         }
          fn fresh_accounts(&self) -> StoreResult<Vec<String>> {
 +            // LAB ONLY (FLM-258): never read the installed Fluux's fresh-start record.
 +            if self.keychain.is_none() { return Ok(Vec::new()); }
@@ -79,8 +73,8 @@ index 4894bd64..36634de9 100644
  
          fn accounts(&self) -> StoreResult<Vec<String>> {
 +            if self.keychain.is_none() { return Ok(Vec::new()); }
-             // Enumeration is a native keychain operation too; retry/migration
-             // may reach it before startup has qualified (FLM-403 F4 and F31).
+             // Explicit erasure can enumerate before startup has qualified;
+             // account attributes still belong to the observed native boundary.
              let _access = super::AccessScope::begin();
 diff --git a/apps/fluux/src-tauri/src/notifications/macos.rs b/apps/fluux/src-tauri/src/notifications/macos.rs
 index f6c29da1..976962fa 100644

@@ -1,8 +1,6 @@
 //! macOS keychain access lists belong to items, not services. Share one cached
 //! item across desktop consumers. Startup never imports or retires legacy items;
 //! conditional OpenPGP recovery and explicit erasure remain separate operations.
-#[path = "macos_secrets/cleanup.rs"]
-mod cleanup;
 use crate::credentials::SecretStore;
 use crate::keychain_refusal::{RefusalState, RefusedRetry};
 use serde::{Deserialize, Serialize};
@@ -48,16 +46,6 @@ const RECOVERY_PREFIX: &str = "keychain-recovery:";
 pub(crate) fn recovery_prefix(account: &str) -> String {
     format!("{RECOVERY_PREFIX}{}:{account}:", account.len())
 }
-fn legacy_owner(name: &str) -> Option<&str> {
-    if let Some(account) = name.strip_prefix(BACKUP_PREFIX) {
-        return Some(account);
-    }
-    let (length, rest) = name.strip_prefix(RECOVERY_PREFIX)?.split_once(':')?;
-    let length = length.parse::<usize>().ok()?;
-    let account = rest.get(..length)?;
-    rest.get(length..)?.starts_with(':').then_some(account)
-}
-
 /// Preserve platform status independently of localized/display error text.
 #[derive(Debug, Clone)]
 pub struct StoreError {
@@ -116,10 +104,6 @@ pub trait Backend: SecretStore {
     fn read(&self, account: &str) -> StoreResult<Option<String>>;
     /// Account attributes only; this must not decrypt secrets.
     fn accounts(&self) -> StoreResult<Vec<String>>;
-    /// Queue best-effort maintenance only after a usable combined item loads.
-    /// Preserve authorization policy. Native combined/fresh reads and writes
-    /// may wait for the helper to finish and synchronize revisions.
-    fn schedule_cleanup(&self) {}
     /// Accounts whose secret the user restored from a backup instead of
     /// migrating. Their secrets live only in the fresh item.
     /// An unreadable record is an error, never an empty list: silently
@@ -702,18 +686,6 @@ mod native {
             &self,
             exclusive: bool,
         ) -> Result<(std::fs::File, std::path::PathBuf, u64), String> {
-            self.revision_lock(exclusive, true)
-        }
-        pub(super) fn cleanup_revision(
-            &self,
-        ) -> Result<(std::fs::File, std::path::PathBuf, u64), String> {
-            self.revision_lock(true, false)
-        }
-        fn revision_lock(
-            &self,
-            exclusive: bool,
-            wait: bool,
-        ) -> Result<(std::fs::File, std::path::PathBuf, u64), String> {
             use std::{fs::OpenOptions, os::unix::fs::OpenOptionsExt};
             let path = self.revision_path()?;
             std::fs::create_dir_all(path.parent().ok_or("Missing revision directory")?)
@@ -729,11 +701,7 @@ mod native {
                 .map_err(|e| e.to_string())?;
             // Readers hold this only to capture the revision, never while
             // waiting for keychain authorization. Writes stay exclusive through mutation.
-            if !wait {
-                file.try_lock().map_err(|error| {
-                    format!("Secrets are busy or unavailable; cleanup deferred: {error}")
-                })?;
-            } else if exclusive {
+            if exclusive {
                 file.lock().map_err(|e| e.to_string())?;
             } else {
                 file.lock_shared().map_err(|e| e.to_string())?;
@@ -876,10 +844,6 @@ mod native {
         }
     }
     impl Backend for Keychain {
-        #[cfg(not(test))]
-        fn schedule_cleanup(&self) {
-            cleanup::schedule(&self.observed_revision);
-        }
         fn fresh_accounts(&self) -> StoreResult<Vec<String>> {
             match std::fs::read_to_string(self.fresh_marker_path()?) {
                 Ok(text) => Ok(text.lines().map(str::to_string).collect()),
@@ -1063,39 +1027,6 @@ mod native {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    // Disposable startup qualification must never reach native secret storage,
-    // even through the new maintenance entry point. The invalid revision sentinel
-    // also prevents a broken guard from reaching any keychain data in this test.
-    #[cfg(feature = "startup-recovery-lab")]
-    #[test]
-    fn cleanup_respects_disposable_startup_isolation() {
-        let dir = std::env::temp_dir().join(format!("fluux-cleanup-lab-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(dir.join(".secrets-revision")).unwrap();
-        let keychain = Keychain { revision_dir: Some(dir.clone()), ..Keychain::default() };
-        let error = cleanup::perform(&keychain).unwrap_err().to_string();
-        assert!(error.contains("disabled") && error.contains("startup lab"), "{error}");
-        assert!(!dir.join(".secrets-revision.lock").exists());
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(test)]
-    pub(super) fn probe_command(action: &str) -> std::process::Command {
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command
-            .args([
-                "macos_secrets::native::native_keychain_probe",
-                "--exact",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env("FLUUX_PROBE_ACTION", action);
-        command
-    }
-    #[cfg(test)]
-    pub(super) fn probe_child(action: &str) -> std::process::Output {
-        probe_command(action).output().unwrap()
-    }
-
     // FLM-66 / FLM-79: production backend, explicit disposable keychains only.
     #[cfg(test)]
     #[test]
@@ -1113,112 +1044,6 @@ mod native {
             keychain: Some(SecKeychain::open(&path).unwrap()),
             ..Keychain::default()
         };
-        // Deferred cleanup disables interaction only in its child process. The parent must keep its
-        // normal authorization policy, including explicit logout and forget.
-        if action == "cleanup-worker" {
-            match cleanup::perform(&raw) {
-                Ok(report) => cleanup::print_report(&report),
-                Err(error) => {
-                    eprintln!("Legacy keychain cleanup deferred: {error}");
-                    std::process::exit(1);
-                }
-            }
-            return;
-        }
-        if matches!(
-            action.as_str(),
-            "cleanup-trusted" | "cleanup-untrusted" | "cleanup-busy"
-        ) {
-            assert!(SecKeychain::user_interaction_allowed().unwrap());
-            let logical = Secrets::new(raw);
-            assert!(crate::credentials::load(&logical).unwrap().is_some());
-            let raw = &logical.store;
-            let combined = raw.get(ACCOUNT).unwrap();
-            let fresh = raw.get(FRESH_ACCOUNT).unwrap();
-            let names = raw.accounts().unwrap();
-            let busy = action == "cleanup-busy";
-            let held = busy.then(|| raw.revision(false).unwrap().0);
-            let stale_fresh = if action == "cleanup-trusted" {
-                let stale = raw.revision(false).unwrap().2 - 1;
-                raw.observed_revision
-                    .lock()
-                    .unwrap()
-                    .insert(FRESH_ACCOUNT.into(), stale);
-                Some(stale)
-            } else {
-                None
-            };
-            let result = cleanup::invoke(&raw.observed_revision, probe_command("cleanup-worker"));
-            drop(held);
-            if busy {
-                assert!(result.unwrap_err().contains("busy"));
-            } else {
-                println!("{}", result.unwrap());
-            }
-            if let Some(stale) = stale_fresh {
-                assert_eq!(
-                    raw.observed_revision.lock().unwrap().get(FRESH_ACCOUNT),
-                    Some(&stale)
-                );
-            }
-            assert!(SecKeychain::user_interaction_allowed().unwrap());
-            assert_eq!(raw.read_item(ACCOUNT).unwrap(), combined);
-            assert_eq!(raw.read_item(FRESH_ACCOUNT).unwrap(), fresh);
-            let remaining = raw.accounts().unwrap();
-            if action == "cleanup-untrusted" || busy {
-                assert_eq!(
-                    remaining.into_iter().collect::<BTreeSet<_>>(),
-                    names.into_iter().collect::<BTreeSet<_>>()
-                );
-                if busy {
-                    println!("busy revision lock deferred cleanup without waiting; every copy and parent interaction policy preserved");
-                } else {
-                    println!(
-                        "untrusted old copies retained silently; parent interaction policy unchanged"
-                    );
-                }
-            } else {
-                assert_eq!(
-                    remaining.into_iter().collect::<BTreeSet<_>>(),
-                    BTreeSet::from([
-                        ACCOUNT.to_string(),
-                        FRESH_ACCOUNT.to_string(),
-                        "openpgp_passphrase:alice@example.com".into(),
-                        "foreign-entry".into(),
-                    ])
-                );
-                assert_eq!(
-                    crate::credentials::load(&logical)
-                        .unwrap()
-                        .unwrap()
-                        .password,
-                    "test-password"
-                );
-                assert_eq!(
-                    logical.get("mcp-token").unwrap().as_deref(),
-                    Some("test-token")
-                );
-                assert_eq!(
-                    logical
-                        .get("openpgp_passphrase:alice@example.com")
-                        .unwrap()
-                        .as_deref(),
-                    Some("ZnJlc2gtcGFzcw==")
-                );
-                println!("verified originals and migration backup retired; login/token/fresh passphrase survive restart; foreign and restored copies untouched");
-                logical
-                    .set("mcp-token", "normal-save-after-cleanup")
-                    .unwrap();
-                let reader = probe_child("cleanup-normal-read");
-                assert!(
-                    reader.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&reader.stderr)
-                );
-                println!("normal cached combined save after cleanup persists in a fresh process");
-            }
-            return;
-        }
         if action == "prompt-read" {
             // Manual native qualification only: the launcher supplies an
             // explicit disposable item whose ACL excludes this test identity.
@@ -1230,73 +1055,6 @@ mod native {
             return;
         }
         let _no_dialogs = SecKeychain::disable_user_interaction().unwrap();
-        if action == "cleanup-normal-read" {
-            let logical = Secrets::new(raw);
-            assert_eq!(
-                logical.get("mcp-token").unwrap().as_deref(),
-                Some("normal-save-after-cleanup")
-            );
-            assert_eq!(
-                logical
-                    .get("openpgp_passphrase:alice@example.com")
-                    .unwrap()
-                    .as_deref(),
-                Some("ZnJlc2gtcGFzcw==")
-            );
-            return;
-        }
-        if action == "cleanup-recreate-originals" {
-            crate::credentials::save(
-                &raw,
-                &crate::credentials::StoredCredentials {
-                    jid: "alice@example.com".into(),
-                    password: "older-recreated-password".into(),
-                    server: None,
-                },
-            )
-            .unwrap();
-            raw.set("mcp-token", "older-recreated-token").unwrap();
-            raw.set(
-                "openpgp_passphrase:alice@example.com",
-                "older-recreated-passphrase",
-            )
-            .unwrap();
-            return;
-        }
-        if action == "cleanup-race-write" {
-            raw.set("mcp-token", "older-app-raced-token").unwrap();
-            return;
-        }
-        if action == "cleanup-race-read" {
-            assert_eq!(
-                raw.get("mcp-token").unwrap().as_deref(),
-                Some("older-app-raced-token")
-            );
-            return;
-        }
-        if action == "cleanup-race" {
-            cleanup::changed_reference(&raw);
-            println!("a separate older-style write survives a stale-reference deletion attempt, confirmed by a fresh reader");
-            return;
-        }
-        if action == "cleanup-prepare" {
-            raw.set("identity-migration-backup:mcp-token", "previous-token")
-                .unwrap();
-            raw.set("foreign-entry", "opaque").unwrap();
-            let logical = Secrets::new(raw);
-            assert_eq!(
-                logical.get("mcp-token").unwrap().as_deref(),
-                Some("test-token")
-            );
-            let raw = logical.store;
-            assert!(raw.get(FRESH_ACCOUNT).unwrap().is_none());
-            let fresh = serde_json::json!({"version":1,"items":{"openpgp_passphrase:alice@example.com":"ZnJlc2gtcGFzcw=="}});
-            raw.set(FRESH_ACCOUNT, &fresh.to_string()).unwrap();
-            raw.mark_fresh_account("openpgp_passphrase:alice@example.com")
-                .unwrap();
-            println!("prepared verified originals, migration backup, a foreign item and independent restored storage");
-            return;
-        }
         // Saving must not wait for the other copy's access prompt (R1).
         // The launcher releases this barrier only after the writer has finished.
         // Native operations still target the explicit disposable keychain.
@@ -1660,8 +1418,6 @@ pub use native::secrets;
 mod lab;
 #[cfg(all(target_os = "macos", feature = "startup-recovery-lab"))]
 pub use lab::secrets;
-#[cfg(target_os = "macos")]
-pub(crate) use cleanup::run_worker as run_cleanup_worker;
 
 #[cfg(test)]
 mod tests {
@@ -1699,7 +1455,6 @@ mod tests {
         mark_failures_after_publish: Mutex<usize>,
         // After a failed mark, the record can no longer be read back.
         unreadable_after_failed_mark: Mutex<bool>,
-        scheduled_cleanup: Mutex<usize>,
         // Failures of reads of one named old item, and how many remain.
         item_read_errors: Mutex<BTreeMap<String, (StoreError, usize)>>,
         access_observer: Option<AccessObserver>,
@@ -1735,9 +1490,6 @@ mod tests {
         }
     }
     impl Backend for FakeStore {
-        fn schedule_cleanup(&self) {
-            *self.scheduled_cleanup.lock().unwrap() += 1;
-        }
         fn fresh_accounts(&self) -> StoreResult<Vec<String>> {
             if *self.fresh_unreadable.lock().unwrap() {
                 return Err("marker unreadable".into());
@@ -1848,7 +1600,7 @@ mod tests {
         }
     }
 
-    // Removing migration must not change current-item refusal caching.
+    // A refused current bundle is read once per launch, not once per consumer.
     #[test]
     fn refused_current_bundle_still_reads_once_per_launch() {
         let mut store = combined();
@@ -2669,17 +2421,6 @@ mod tests {
                 }
             }
         }
-    }
-
-    // Retaining the originals includes not scheduling the old automatic cleanup.
-    #[test]
-    fn startup_never_schedules_legacy_cleanup() {
-        let store = combined();
-        assert!(store.get("mcp-token").unwrap().is_some());
-        assert_eq!(*store.store.scheduled_cleanup.lock().unwrap(), 0);
-        let restarted = Secrets::new(store.store);
-        assert!(restarted.get("mcp-token").unwrap().is_some());
-        assert_eq!(*restarted.store.scheduled_cleanup.lock().unwrap(), 0);
     }
 
     #[test]
