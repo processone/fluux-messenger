@@ -52,7 +52,7 @@ scripts/native-tests/certificate-review/run.sh windows /absolute/new/work-dir /a
 scripts/native-tests/certificate-review/run.sh servers /absolute/new/work-dir /absolute/new/evidence-dir
 ```
 
-Evidence: screenshots and `journey.jsonl` under `harness/`, `prosody-*.log`, `fixture-events.jsonl`, `dns-events.jsonl`,
+Evidence: screenshots, `journey.jsonl` and, on Linux, the app's own logs (`app-logs/`) under `harness/`, `prosody-*.log`, `fixture-events.jsonl`, `dns-events.jsonl`,
 `fingerprints.json`, `private-leaf.txt` and `verify.json`.
 
 macOS (no WebDriver exists for the macOS web view, so the window is driven through System Events). Run the disposable lab build, never

@@ -255,11 +255,13 @@ async function main() {
       process.off('SIGINT', onInt)
       try { await log?.close() } finally {
         // The app's own log lives in the disposable profile; a failed journey is diagnosed from it.
+        // A copy error is recorded, not thrown: the profile holds a copied X authorization and must still be removed.
+        const appLogErrors = []
         for (const identity of await readdir(join(profile, 'data')).catch(() => [])) {
-          await cp(join(profile, 'data', identity, 'logs'), join(options.evidence, 'app-logs', identity), { recursive: true }).catch(error => { if (error.code !== 'ENOENT') throw error })
+          await cp(join(profile, 'data', identity, 'logs'), join(options.evidence, 'app-logs', identity), { recursive: true }).catch(error => { if (error.code !== 'ENOENT') appLogErrors.push(`${identity}: ${error.message}`) })
         }
         await rm(profile, { recursive: true, force: true })
-        await writeFile(join(options.evidence, 'cleanup.json'), JSON.stringify({ profile, removed: true, group: child?.pid, remaining: child?.pid ? await groupMembers(child.pid) : [], inheritedDisplayUntouched: true, interrupted: interrupted ?? null }, null, 2))
+        await writeFile(join(options.evidence, 'cleanup.json'), JSON.stringify({ profile, removed: true, group: child?.pid, remaining: child?.pid ? await groupMembers(child.pid) : [], inheritedDisplayUntouched: true, interrupted: interrupted ?? null, appLogErrors }, null, 2))
       }
     }
   }

@@ -75,6 +75,8 @@ message, keyring operation or remote service is part of this journey.
 
 `identity.json`, `session.jsonl`, `native.log`, `login.png` and `cleanup.json`
 identify the executable and runtime, record assertions and preserve the result.
+`app-logs/` holds the app's own log files, copied before the profile is removed;
+`cleanup.json` lists any that could not be copied.
 Missing prerequisites, startup failures and assertion failures are errors, never
 skipped passes. The native session has a two-minute deadline (a journey's `deadlineSeconds` replaces it), followed by bounded
 shutdown (SIGKILL escalation after three seconds). Individual protocol requests
