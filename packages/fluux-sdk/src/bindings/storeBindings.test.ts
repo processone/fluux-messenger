@@ -108,7 +108,7 @@ describe('createStoreBindings', () => {
         isOutgoing: false,
       }
       mockClient.emit('chat:message', { message, isLiveArrival: true })
-      expect(mockStores.chat.addMessage).toHaveBeenCalledWith(message, { isLiveArrival: true })
+      expect(mockStores.chat.addMessage).toHaveBeenCalledWith(message, { isLiveArrival: true, onAccepted: expect.any(Function) })
     })
 
     it('should handle chat:conversation', () => {

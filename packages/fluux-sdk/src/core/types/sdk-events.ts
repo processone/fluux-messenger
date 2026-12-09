@@ -127,6 +127,12 @@ export interface ChatEvents {
   'chat:message': {
     message: Message
     isLiveArrival: boolean
+    /**
+     * The delayed message arrived during a resumed stream's replay and only the
+     * account's own server stamped its delay, as servers do when they resend
+     * unacknowledged messages, so the client may already hold a copy of it.
+     */
+    resentAfterResume?: boolean
   }
 
   /** New conversation created */
