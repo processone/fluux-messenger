@@ -251,9 +251,12 @@ function run(argv) {
   const both = norm(texts().join(''))
   must(both.includes(data.fingerprints.private) && both.includes(data.fingerprints.changed), 'Certificate changed must show both fingerprints')
   shot('certificate-changed'); log('certificate-changed', changed)
-  const attempts = logged(/Starting proxy/)
+  // One line per connection: a reconnect to the same server reuses the listener, so "Starting proxy" would not show it.
+  const connections = () => logged(/Proxy connection handling started/)
+  const attempts = connections()
+  must(attempts > 0, 'The app log shows no connection')
   sleep(8)
-  must(!isSignedIn() && texts().some(text => has(text, T.changed)) && logged(/Starting proxy/) === attempts, 'The app must not sign in or reconnect after Certificate changed')
+  must(!isSignedIn() && texts().some(text => has(text, T.changed)) && connections() === attempts, 'The app must not sign in or reconnect after Certificate changed')
   press(T.forget)
   waitFor('Forget on the changed panel', () => !hasButton(T.forget), 20)
   shot('changed-forgotten')
@@ -275,6 +278,7 @@ function run(argv) {
   must(!tooLow.signedIn && has(tooLow.alert, T.belowMinimum), `A TLS 1.2-only server must fail minimum 2: ${tooLow.alert.slice(0, 300)}`)
   shot('tls12-minimum-refused'); log('tls12-minimum', tooLow)
   quit()
+  write(`${evidence}/app.log`, appLog().join('\n'))
   write(`${evidence}/result.json`, JSON.stringify({ result: 'pass', account, signedIn, reconnects }, null, 2))
   return 'done'
 }

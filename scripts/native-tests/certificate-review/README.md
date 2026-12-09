@@ -74,7 +74,7 @@ node scripts/native-tests/certificate-review/verify.mjs evidence-dir
 
 The script starts the app itself, with the scratch home, once for every sign-in; if it stops early, end the app it left
 running. It follows the system language (English or French labels), keeps "Remember me" off, and writes each state's
-accessibility text as `.txt`, `journey.jsonl` and `result.json`; it takes no screenshots. It covers steps 1 to 6 above
+accessibility text as `.txt`, `journey.jsonl`, the app's log as `app.log` and `result.json`; it takes no screenshots. It covers steps 1 to 6 above
 through the window, and reads the app's own record file for what Account settings cannot show. A sign-in more than three
 minutes after launch makes the app's wake detector reload and sign in again; the script counts that from the app's log
 into `signedIn` and `reconnects`, so `verify.mjs` compares the exact number.
