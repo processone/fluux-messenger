@@ -114,4 +114,24 @@ describe('installPaneMode', () => {
       Object.defineProperty(window, 'visualViewport', { value: undefined, configurable: true })
     }
   })
+
+  // Batch #2224 repair: Linux WebKit stayed on two panes at 320 px when the guard published
+  // at scale 1 only; the likely cause is a scale below 1 while the window shrinks.
+  it('follows a visual viewport resize reported below scale 1', () => {
+    const handlers: Array<() => void> = []
+    const viewport = { scale: 1, addEventListener: (_: string, fn: () => void) => { handlers.push(fn) }, removeEventListener: () => {} }
+    Object.defineProperty(window, 'visualViewport', { value: viewport, configurable: true })
+    try {
+      Object.defineProperty(window, 'innerWidth', { value: 1000, writable: true, configurable: true })
+      Object.defineProperty(window, 'innerHeight', { value: 800, writable: true, configurable: true })
+      installPaneMode()
+
+      viewport.scale = 0.25
+      window.innerWidth = 320
+      handlers.forEach((fn) => fn())
+      expect(document.documentElement.dataset.panes).toBe('one')
+    } finally {
+      Object.defineProperty(window, 'visualViewport', { value: undefined, configurable: true })
+    }
+  })
 })

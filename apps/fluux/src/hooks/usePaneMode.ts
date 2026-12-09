@@ -174,8 +174,10 @@ export function installPaneMode(): void {
   const viewport = window.visualViewport
   if (viewport) {
     // iOS Safari reports the zoomed visual viewport through innerWidth and fires no window resize
-    // on pinch zoom, so a zoomed viewport must not re-run the rule: zoom keeps its layout.
-    const onViewportResize = () => { if (viewport.scale === 1) notify() }
+    // on pinch zoom, so a zoomed-in viewport must not re-run the rule: zoom keeps its layout.
+    // Only zoomed in: WebKitGTK reports a scale below 1 while the window shrinks, and this
+    // event is then the one that carries the new width.
+    const onViewportResize = () => { if (viewport.scale <= 1.01) notify() }
     viewport.addEventListener('resize', onViewportResize)
     cleanups.push(() => viewport.removeEventListener('resize', onViewportResize))
   }
