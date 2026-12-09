@@ -49,8 +49,9 @@ export async function run(client, config, evidence, appPid, picture) {
   })
 
   // A new login screen without a saved session; the English text the selectors below rely on is set first.
+  // The remembered address and server go too: on desktop the form restores them late, over what was just typed.
   async function freshLogin() {
-    await client.execute('sessionStorage.clear(); localStorage.setItem("i18nextLng", "en")')
+    await client.execute('sessionStorage.clear(); localStorage.removeItem("xmpp-last-jid"); localStorage.removeItem("xmpp-last-server"); localStorage.setItem("i18nextLng", "en")')
     await client.command('POST', `/session/${client.id}/refresh`, {})
     await until(async () => assert.equal(await find('#jid'), true), 'The login form did not appear', 60000)
   }
@@ -222,7 +223,7 @@ export async function run(client, config, evidence, appPid, picture) {
 
   // 7. Sign in by domain only: SRV lists a direct TLS and a STARTTLS endpoint presenting the same certificate, and one Trust and retry completes.
   if (data.srv) {
-    // An empty server field and no minimum: the form still holds the previous step's address and level.
+    // An empty server field and no minimum.
     await expectRefusedWithReview('srv-first', await signIn(account, ''))
     const trusted = await trust(data.fingerprints.self, 'empty')
     assert.equal(trusted.signedIn, true, 'Trust and retry by domain must complete on the first retry')
