@@ -23,6 +23,27 @@
         "dismiss": "Opusti"
     },
     "login": {
+        "certificate": {
+            "review": "Preglej potrdilo",
+            "intro": "Fluux ni mogel preveriti, kdo je izdal to potrdilo. Zaupajte mu samo, če se njegov prstni odtis SHA-256 ujema s tistim, ki vam ga je dal skrbnik strežnika. Geslo se pošlje šele po ujemanju.",
+            "account": "Račun",
+            "domain": "Strežnik",
+            "address": "Naslov",
+            "validity": "Veljavno od {{from}} do {{to}}",
+            "fingerprint": "Prstni odtis SHA-256",
+            "paste": "Prstni odtis od skrbnika strežnika",
+            "mismatch": "Prstni odtis se ne ujema.",
+            "trust": "Zaupaj in poskusi znova",
+            "cancel": "Prekliči",
+            "changedTitle": "Potrdilo se je spremenilo",
+            "changedBody": "Strežnik je poslal drugo potrdilo, kot ste mu zaupali za ta račun, zato je bila prijava ustavljena.",
+            "trusted": "Potrdilo, ki ste mu zaupali",
+            "sent": "Potrdilo, ki ga je poslal strežnik",
+            "forget": "Pozabi potrdilo",
+            "forgotten": "Potrdilo je pozabljeno. Naslednja prijava bo uporabila običajna preverjanja potrdil.",
+            "notReviewable": "To potrdilo je poteklo ali je izdano za drugo ime, zato mu ni mogoče zaupati.",
+            "failed": "Tega koraka ni bilo mogoče dokončati: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Povežite se s svojim XMPP strežnikom",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Potrdilo strežnika je poteklo. Obrnite se na skrbnika strežnika. Če je naslov napačen, uredite polje strežnika spodaj.",
                 "nameMismatch": "Potrdilo strežnika je bilo izdano za drugo ime gostitelja. Preverite naslov strežnika spodaj ali se obrnite na skrbnika strežnika.",
                 "untrusted": "Potrdilo strežnika je samopodpisano ali izdano s strani neznane ustanove, zato mu ni mogoče zaupati. Preverite naslov strežnika ali se obrnite na skrbnika strežnika.",
-                "generic": "Varnostnega potrdila strežnika ni mogoče preveriti. Preverite naslov strežnika spodaj ali se obrnite na skrbnika strežnika."
+                "generic": "Varnostnega potrdila strežnika ni mogoče preveriti. Preverite naslov strežnika spodaj ali se obrnite na skrbnika strežnika.",
+                "changed": "Strežnik je poslal drugo potrdilo, kot ste mu zaupali za ta račun, zato je bila prijava ustavljena. Preden zaupate novemu, se posvetujte s skrbnikom strežnika."
             }
         },
         "advancedMode": "Napredni način"
@@ -1441,6 +1463,8 @@
         "copyVersionInfo": "Kopiraj informacije o različici"
     },
     "profile": {
+        "trustedCertificate": "Zaupanja vredno potrdilo",
+        "trustedCertificateDescription": "Zaupali ste temu potrdilu strežnika za {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Preverjanje pristnosti",
         "deviceDetails": "Podrobnosti naprav",
         "sessionId": "ID seje",
@@ -1491,7 +1515,8 @@
             "version": "Različica TLS",
             "suite": "Nabor šifer",
             "group": "Skupina za izmenjavo ključev",
-            "identity": "Preverjanje identitete strežnika",
+            "identity": "Identiteta strežnika",
+            "identity_pinned": "Potrdilo, ki ste mu zaupali",
             "identity_verified": "Preverjena",
             "identity_bypassed": "Preskočeno",
             "identity_unknown": "Ni na voljo",

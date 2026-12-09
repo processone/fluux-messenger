@@ -1,4 +1,5 @@
 import type { ProxyAdapter, ProxyTlsSnapshot } from '@fluux/sdk'
+import { platform } from '@/platform'
 import { availableMinimumLevels, whenNativeLevelsKnown } from './nativeMinimumLevels'
 
 /**
@@ -17,7 +18,14 @@ export const tauriProxyAdapter: ProxyAdapter = {
   get supportsMinimumConnectionLevel() { return availableMinimumLevels().length > 0 },
   minimumLevelsKnown: (jid, retired) => whenNativeLevelsKnown(jid, retired),
   supportsMinimumLevel: level => availableMinimumLevels().includes(level),
-  async startProxy(server: string, policy) {
+  async hasTrustedCertificate(jid: string) {
+    // Phones keep today's checks: they have no trusted-certificate record.
+    if (platform().shell !== 'desktop') return false
+    const { getTrustedCertificate } = await import('./certificateTrust')
+    // A failed read rejects, so an unreadable record stops sign-in instead of reading as none.
+    return (await getTrustedCertificate(jid)) !== null
+  },
+  async startProxy(server: string, policy, context) {
     const { invoke } = await import('@tauri-apps/api/core')
     const startedAt = Date.now()
     const opId = ++proxyCommandOpId
@@ -25,7 +33,7 @@ export const tauriProxyAdapter: ProxyAdapter = {
     try {
       const result = await invoke<{ url: string }>(
         'start_xmpp_proxy',
-        policy ? { server, minimumLevel: policy.minimumLevel } : { server },
+        { server, ...(policy ? { minimumLevel: policy.minimumLevel } : {}), ...(context ? { account: context.account } : {}) },
       )
       console.info(
         `[ProxyAdapter] op#${opId} start_xmpp_proxy ok in ${Date.now() - startedAt}ms url=${result.url}`

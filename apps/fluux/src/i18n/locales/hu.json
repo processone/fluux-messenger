@@ -23,6 +23,27 @@
         "dismiss": "Elutasítás"
     },
     "login": {
+        "certificate": {
+            "review": "Tanúsítvány áttekintése",
+            "intro": "A Fluux nem tudta ellenőrizni, ki állította ki ezt a tanúsítványt. Csak akkor bízzon benne, ha az SHA-256 ujjlenyomata egyezik azzal, amelyet a szerver adminisztrátora adott. A jelszó csak az egyezés után kerül elküldésre.",
+            "account": "Fiók",
+            "domain": "Szerver",
+            "address": "Cím",
+            "validity": "Érvényes: {{from}} – {{to}}",
+            "fingerprint": "SHA-256 ujjlenyomat",
+            "paste": "Ujjlenyomat a szerver adminisztrátorától",
+            "mismatch": "Az ujjlenyomat nem egyezik.",
+            "trust": "Megbízás és újrapróbálás",
+            "cancel": "Mégse",
+            "changedTitle": "A tanúsítvány megváltozott",
+            "changedBody": "A szerver más tanúsítványt küldött, mint amelyben ennél a fióknál megbízott, ezért a bejelentkezés leállt.",
+            "trusted": "Tanúsítvány, amelyben megbízott",
+            "sent": "A szerver által küldött tanúsítvány",
+            "forget": "Tanúsítvány elfelejtése",
+            "forgotten": "A tanúsítvány elfelejtve. A következő bejelentkezés a szokásos tanúsítvány-ellenőrzéseket használja.",
+            "notReviewable": "Ez a tanúsítvány lejárt, vagy más névre állították ki, ezért nem megbízható.",
+            "failed": "Ezt a lépést nem sikerült befejezni: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Csatlakozás az XMPP szerverhez",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "A szerver tanúsítványa lejárt. Vegye fel a kapcsolatot a szerver adminisztrátorával. Ha a cím hibás, szerkessze az alábbi szerver mezőt.",
                 "nameMismatch": "A szerver tanúsítványát más gazdagépnévre állították ki. Ellenőrizze az alábbi szerver címét, vagy vegye fel a kapcsolatot a szerver adminisztrátorával.",
                 "untrusted": "A szerver tanúsítványa önaláírt vagy ismeretlen hatóság által kiállított, ezért nem megbízható. Ellenőrizze a szerver címét, vagy vegye fel a kapcsolatot a szerver adminisztrátorával.",
-                "generic": "A szerver biztonsági tanúsítványa nem ellenőrizhető. Ellenőrizze az alábbi szerver címét, vagy vegye fel a kapcsolatot a szerver adminisztrátorával."
+                "generic": "A szerver biztonsági tanúsítványa nem ellenőrizhető. Ellenőrizze az alábbi szerver címét, vagy vegye fel a kapcsolatot a szerver adminisztrátorával.",
+                "changed": "A szerver más tanúsítványt küldött, mint amelyben ennél a fióknál megbízott, ezért a bejelentkezés leállt. Az új tanúsítványban való megbízás előtt egyeztessen a szerver adminisztrátorával."
             }
         },
         "advancedMode": "Speciális mód"
@@ -1435,6 +1457,8 @@
         "copyVersionInfo": "Verzióinformáció másolása"
     },
     "profile": {
+        "trustedCertificate": "Megbízható tanúsítvány",
+        "trustedCertificateDescription": "Megbízott ebben a szerver-tanúsítványban a következőhöz: {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Hitelesítés",
         "deviceDetails": "Eszközadatok",
         "sessionId": "Munkamenet-azonosító",
@@ -1485,7 +1509,8 @@
             "version": "TLS-verzió",
             "suite": "Titkosítási csomag",
             "group": "Kulcscserecsoport",
-            "identity": "Kiszolgálóazonosság ellenőrzése",
+            "identity": "Szerver azonossága",
+            "identity_pinned": "Tanúsítvány, amelyben megbízott",
             "identity_verified": "Ellenőrizve",
             "identity_bypassed": "Megkerülve",
             "identity_unknown": "Nem érhető el",

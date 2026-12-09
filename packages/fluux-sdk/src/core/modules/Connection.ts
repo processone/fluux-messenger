@@ -67,7 +67,7 @@ import { ProxyManager } from './proxyManager'
 import { ConnectionSecurityTracker } from './connectionSecurity'
 import { isConnectionTraceEnabled } from './connectionDiagnostics'
 import { humanizeStreamError } from './streamErrors'
-import { ConnectionError, humanizeTransportError, classifyConnectionError } from './transportErrors'
+import { ConnectionError, humanizeTransportError, classifyConnectionError, extractTransportErrorClass } from './transportErrors'
 import { FastTokenLogoutError, ConnectionCancelledError } from '../errors'
 import { gateAuthenticationWrites } from '../authenticationWriteGate'
 import { AuthenticationTracker } from './authentication'
@@ -893,9 +893,18 @@ export class Connection extends BaseModule {
 
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(jid) ?? 0
+      // A trusted certificate is honored by native TLS only; read it before choosing any transport.
+      const trustedCertificate = await this.proxyManager.refreshTrustedCertificate(jid)
+      throwIfCancelled()
       await this.proxyManager.awaitMinimumSupport(minimum, jid, this.retiredAttempts.signal)
       // A disconnect or newer sign-in during the wait owns the shared policy now.
       throwIfCancelled()
+      if (trustedCertificate) {
+        if (userProvidedWebSocketUrl || !canUseProxy) {
+          throw new ConnectionError('A trusted certificate requires a native TCP endpoint, not WebSocket', 'connection-policy')
+        }
+        preferWebSocketFirst = false
+      }
       // The floor may change while the native answer is pending; only the saved one may start a proxy.
       if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(jid) ?? 0) !== minimum) {
         throw new Error('Minimum connection level changed while sign-in was waiting; connect again')
@@ -3192,6 +3201,8 @@ export class Connection extends BaseModule {
 
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0
+      const trustedCertificate = await this.proxyManager.refreshTrustedCertificate(session.credentials.jid)
+      if (retired('trusted certificate read')) return
       await this.proxyManager.awaitMinimumSupport(minimum, session.credentials.jid, this.retiredAttempts.signal)
       if (retired('minimum support wait')) return
       if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0) !== minimum) {
@@ -3277,7 +3288,7 @@ export class Connection extends BaseModule {
       }
 
       let transport = session.transport
-      if (minimum > 0 || (this.connectionMethod === 'proxy' && !this.proxyManager.hasCurrentPolicy())) {
+      if (minimum > 0 || (trustedCertificate && transport.connectionMethod !== 'proxy') || (this.connectionMethod === 'proxy' && !this.proxyManager.hasCurrentPolicy())) {
         const domain = getDomain(session.credentials.jid)
         const target = minimum > 0 ? session.requestedServer.address : this.nativeFallbackTarget(domain)
         const fresh = await this.proxyManager.ensureProxy(target, domain)
@@ -3317,7 +3328,7 @@ export class Connection extends BaseModule {
         //      rather than retrying the same doomed URL forever.
         const shouldRefreshProxy = minimum === 0 && reconnectUsesCachedProxy && !this.isInTerminalState()
         const shouldFallBackToProxy =
-          minimum === 0 && !reconnectUsesCachedProxy &&
+          minimum === 0 && !trustedCertificate && !reconnectUsesCachedProxy &&
           this.proxyManager.hasProxy &&
           !this.isInTerminalState()
 
@@ -3411,7 +3422,10 @@ export class Connection extends BaseModule {
       } else {
         // Signal machine: reconnect failed → back to waiting (attempt/delay are
         // saturated by the state machine once the backoff ceiling is reached).
-        this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg, errorKind: classifyConnectionError(err) }, 'attemptReconnect:error')
+        // A changed trusted certificate answers the same on every retry, and only the person can
+        // review or forget it, so automatic reconnection ends.
+        const certificateChanged = extractTransportErrorClass(errorMsg) === 'certificate-changed'
+        this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg, errorKind: classifyConnectionError(err), ...(certificateChanged ? { permanent: true } : {}) }, 'attemptReconnect:error')
       }
     }
   }

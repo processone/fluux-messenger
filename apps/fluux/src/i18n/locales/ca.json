@@ -23,6 +23,27 @@
         "dismiss": "Descarta"
     },
     "login": {
+        "certificate": {
+            "review": "Revisa el certificat",
+            "intro": "Fluux no ha pogut comprovar qui ha emès aquest certificat. Confieu-hi només si l'empremta SHA-256 coincideix amb la que us ha donat l'administrador del servidor. La contrasenya només s'envia quan coincideixi.",
+            "account": "Compte",
+            "domain": "Servidor",
+            "address": "Adreça",
+            "validity": "Vàlid del {{from}} al {{to}}",
+            "fingerprint": "Empremta SHA-256",
+            "paste": "Empremta de l'administrador del servidor",
+            "mismatch": "L'empremta no coincideix.",
+            "trust": "Confia-hi i torna-ho a provar",
+            "cancel": "Cancel·la",
+            "changedTitle": "El certificat ha canviat",
+            "changedBody": "El servidor ha enviat un certificat diferent del que vau confiar per a aquest compte, de manera que s'ha aturat l'inici de sessió.",
+            "trusted": "Certificat en què vau confiar",
+            "sent": "Certificat que ha enviat el servidor",
+            "forget": "Oblida el certificat",
+            "forgotten": "S'ha oblidat el certificat. El proper inici de sessió farà les comprovacions de certificat habituals.",
+            "notReviewable": "Aquest certificat ha caducat o s'ha emès per a un altre nom, de manera que no s'hi pot confiar.",
+            "failed": "No s'ha pogut completar aquest pas: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Connecta't al teu servidor XMPP",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "El certificat del servidor ha caducat. Contacteu amb l'administrador del servidor. Si l'adreça és incorrecta, editeu el camp del servidor a continuació.",
                 "nameMismatch": "El certificat del servidor s'ha emès per a un nom d'amfitrió diferent. Comproveu l'adreça del servidor a continuació o contacteu amb l'administrador.",
                 "untrusted": "El certificat del servidor és autofirmat o emès per una autoritat desconeguda, de manera que no es pot confiar. Comproveu l'adreça del servidor o contacteu amb l'administrador.",
-                "generic": "No s'ha pogut verificar el certificat de seguretat del servidor. Comproveu l'adreça del servidor a continuació o contacteu amb l'administrador."
+                "generic": "No s'ha pogut verificar el certificat de seguretat del servidor. Comproveu l'adreça del servidor a continuació o contacteu amb l'administrador.",
+                "changed": "El servidor ha enviat un certificat diferent del que vau confiar per a aquest compte, de manera que s'ha aturat l'inici de sessió. Consulteu l'administrador del servidor abans de confiar en el nou."
             }
         },
         "advancedMode": "Mode avançat"
@@ -1439,6 +1461,8 @@
         "copyVersionInfo": "Copia informació de versió"
     },
     "profile": {
+        "trustedCertificate": "Certificat de confiança",
+        "trustedCertificateDescription": "Vau confiar en aquest certificat del servidor per a {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autenticació",
         "deviceDetails": "Detalls dels dispositius",
         "sessionId": "Identificador de sessió",
@@ -1489,7 +1513,8 @@
             "version": "Versió de TLS",
             "suite": "Conjunt de xifratge",
             "group": "Grup d’intercanvi de claus",
-            "identity": "Verificació de la identitat del servidor",
+            "identity": "Identitat del servidor",
+            "identity_pinned": "Certificat en què vau confiar",
             "identity_verified": "Verificada",
             "identity_bypassed": "Omessa",
             "identity_unknown": "No disponible",

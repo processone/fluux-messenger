@@ -1,0 +1,45 @@
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useConnection } from '@fluux/sdk'
+import { SettingsRow } from '@/components/ui/SettingsRow'
+import { platform } from '@/platform'
+import { forgetTrustedCertificate, formatFingerprint, getTrustedCertificate, type TrustedCertificate } from '@/utils/certificateTrust'
+
+/** Shows the one certificate this account trusts, with Forget certificate. Desktop only. */
+export function TrustedCertificateRow() {
+  const { t } = useTranslation()
+  const { jid } = useConnection()
+  const [saved, setSaved] = useState<TrustedCertificate | null>(null)
+  const [error, setError] = useState('')
+  const desktop = platform().shell === 'desktop'
+
+  useEffect(() => {
+    if (!desktop || !jid) return
+    let live = true
+    setSaved(null)
+    getTrustedCertificate(jid).then(found => { if (live) setSaved(found) }, () => undefined)
+    return () => { live = false }
+  }, [desktop, jid])
+
+  if (!desktop || !jid || !saved) return null
+  const forget = async () => {
+    try {
+      await forgetTrustedCertificate(jid)
+      setSaved(null)
+    } catch (failure) {
+      setError(t('login.certificate.failed', { error: String(failure) }))
+    }
+  }
+  return (
+    <SettingsRow
+      label={t('profile.trustedCertificate')}
+      description={error || t('profile.trustedCertificateDescription', { domain: saved.domain, fingerprint: formatFingerprint(saved.fingerprint) })}
+      className="[&_p]:break-all"
+    >
+      <button type="button" onClick={forget}
+        className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm">
+        {t('login.certificate.forget')}
+      </button>
+    </SettingsRow>
+  )
+}

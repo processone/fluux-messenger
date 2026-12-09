@@ -23,6 +23,27 @@
         "dismiss": "Loobu"
     },
     "login": {
+        "certificate": {
+            "review": "Vaata sertifikaat üle",
+            "intro": "Fluux ei suutnud kontrollida, kes selle sertifikaadi välja andis. Usalda seda ainult siis, kui selle SHA-256 sõrmejälg langeb kokku serveri administraatori antuga. Parool saadetakse alles pärast kokkulangemist.",
+            "account": "Konto",
+            "domain": "Server",
+            "address": "Aadress",
+            "validity": "Kehtib alates {{from}} kuni {{to}}",
+            "fingerprint": "SHA-256 sõrmejälg",
+            "paste": "Sõrmejälg serveri administraatorilt",
+            "mismatch": "Sõrmejälg ei ühti.",
+            "trust": "Usalda ja proovi uuesti",
+            "cancel": "Tühista",
+            "changedTitle": "Sertifikaat muutus",
+            "changedBody": "Server saatis teistsuguse sertifikaadi kui see, mida selle konto jaoks usaldasid, seega sisselogimine peatati.",
+            "trusted": "Sertifikaat, mida usaldasid",
+            "sent": "Sertifikaat, mille server saatis",
+            "forget": "Unusta sertifikaat",
+            "forgotten": "Sertifikaat unustati. Järgmine sisselogimine kasutab tavalisi sertifikaadikontrolle.",
+            "notReviewable": "See sertifikaat on aegunud või välja antud teisele nimele, seega ei saa seda usaldada.",
+            "failed": "Seda sammu ei õnnestunud lõpule viia: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Ühenda oma XMPP serveriga",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Serveri sertifikaat on aegunud. Võta ühendust serveri administraatoriga. Kui aadress on vale, muuda allpool olevat serverivälja.",
                 "nameMismatch": "Serveri sertifikaat on väljastatud teisele hosti nimele. Kontrolli allpool olevat serveri aadressi või võta ühendust serveri administraatoriga.",
                 "untrusted": "Serveri sertifikaat on iseallkirjastatud või väljastatud tundmatu asutuse poolt, seega ei saa seda usaldada. Kontrolli serveri aadressi või võta ühendust serveri administraatoriga.",
-                "generic": "Serveri turvasertifikaati ei õnnestunud kontrollida. Kontrolli allpool olevat serveri aadressi või võta ühendust serveri administraatoriga."
+                "generic": "Serveri turvasertifikaati ei õnnestunud kontrollida. Kontrolli allpool olevat serveri aadressi või võta ühendust serveri administraatoriga.",
+                "changed": "Server saatis teistsuguse sertifikaadi kui see, mida selle konto jaoks usaldasid, seega sisselogimine peatati. Pea enne uue usaldamist nõu serveri administraatoriga."
             }
         },
         "advancedMode": "Täpsem režiim"
@@ -1437,6 +1459,8 @@
         "copyVersionInfo": "Kopeeri versiooni teave"
     },
     "profile": {
+        "trustedCertificate": "Usaldatud sertifikaat",
+        "trustedCertificateDescription": "Usaldasid seda serveri sertifikaati domeenile {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autentimine",
         "deviceDetails": "Seadmete üksikasjad",
         "sessionId": "Seansi ID",
@@ -1487,7 +1511,8 @@
             "version": "TLS-i versioon",
             "suite": "Šifrikomplekt",
             "group": "Võtmevahetusrühm",
-            "identity": "Serveri identiteedi kontroll",
+            "identity": "Serveri identiteet",
+            "identity_pinned": "Sertifikaat, mida usaldasid",
             "identity_verified": "Kontrollitud",
             "identity_bypassed": "Vahele jäetud",
             "identity_unknown": "Pole saadaval",

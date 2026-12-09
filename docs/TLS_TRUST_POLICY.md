@@ -239,6 +239,47 @@ certificate the verifier rejected, a device whose provider cannot offer the floo
 an unreachable server; an attempt dropped locally because the floor changed is not
 shown as a server problem. The generic notification fallback stays in place.
 
+## Certificates you trust (desktop)
+
+A server whose certificate has no known issuer (self-signed, or signed by a private authority)
+is refused like any other untrusted certificate, under every minimum. The numbered levels do
+not change and no level accepts such a certificate: a level still ranks only the measured
+encryption, and a certificate nobody vouched for stays outside the levels.
+
+On macOS, Windows and Linux the sign-in refusal panel instead offers **Review certificate**,
+with Advanced mode on or off, when the only fault is an unknown issuer. The person pastes the
+64-digit SHA-256 fingerprint the server's administrator gave them; case, colons and spaces
+are ignored and **Trust and retry** is enabled only on an exact match. Cancel is the default.
+
+- **Native decision.** The refusal creates a single-use challenge in the native proxy, bound
+  to that attempt, window, account, XMPP domain, address, port, route (direct TLS or
+  STARTTLS) and the presented fingerprint. Cancel, an edit to the address or a new attempt
+  withdraws it. The next matching handshake consumes it.
+- **Check before secrets.** The handshake that consumes the challenge compares the leaf's
+  SHA-256 exactly, checks the name and dates, and verifies the handshake signature against
+  the leaf's key. Only then is the certificate saved, after the minimum-level gate. No
+  password, token or session resumption is sent before the check passes, and resumption and
+  early data are off for pinned handshakes. The pin builds no chain: rustls-webpki rejects a
+  self-signed authority certificate used as the server's own, so a hash is compared instead.
+- **One per account.** Native storage keeps at most one certificate per account, following
+  the XMPP domain. Another account, or the same account on a different domain, is untouched.
+- **Native only.** A trusted account connects over native TLS only: no WebSocket discovery,
+  no `wss://` address and no WebSocket fallback.
+- **Changed certificate.** A different certificate for a trusted account stops sign-in with
+  *Certificate changed*, shows both fingerprints and ends automatic reconnection. The panel
+  offers Review (when the new certificate is still valid for the name) and **Forget
+  certificate**. Expired certificates and wrong names are never offered for trust.
+- **Forget.** Profile › Account and the panel remove the record. The next sign-in uses
+  the usual checks.
+
+Identity reporting adds a `pinned` identity, shown as *Server identity: certificate you
+trusted*. It ranks like `verified`: the level stays the measured encryption, so a
+fingerprint-checked certificate meets the numbered minimums its encryption reaches. The
+developer flag `--dangerous-insecure-tls` remains a bypass that meets no minimum.
+
+The web cannot do this, because the browser owns TLS; wss:// in the built-in browser,
+phones, the iOS preview helper, uploads and link previews are unchanged.
+
 ## Checks
 
 ```sh

@@ -23,6 +23,27 @@
         "dismiss": "Noraidīt"
     },
     "login": {
+        "certificate": {
+            "review": "Pārskatīt sertifikātu",
+            "intro": "Fluux nevarēja pārbaudīt, kas izsniedzis šo sertifikātu. Uzticieties tam tikai tad, ja tā SHA-256 pirkstu nospiedums sakrīt ar servera administratora sniegto. Parole tiek nosūtīta tikai pēc sakritības.",
+            "account": "Konts",
+            "domain": "Serveris",
+            "address": "Adrese",
+            "validity": "Derīgs no {{from}} līdz {{to}}",
+            "fingerprint": "SHA-256 pirkstu nospiedums",
+            "paste": "Pirkstu nospiedums no servera administratora",
+            "mismatch": "Pirkstu nospiedums nesakrīt.",
+            "trust": "Uzticēties un mēģināt vēlreiz",
+            "cancel": "Atcelt",
+            "changedTitle": "Sertifikāts mainījies",
+            "changedBody": "Serveris nosūtīja citu sertifikātu nekā to, kam uzticējāties šim kontam, tāpēc pieteikšanās tika apturēta.",
+            "trusted": "Sertifikāts, kam uzticējāties",
+            "sent": "Sertifikāts, ko nosūtīja serveris",
+            "forget": "Aizmirst sertifikātu",
+            "forgotten": "Sertifikāts aizmirsts. Nākamajā pieteikšanās reizē tiks izmantotas ierastās sertifikātu pārbaudes.",
+            "notReviewable": "Šī sertifikāta derīguma termiņš ir beidzies vai tas izsniegts citam nosaukumam, tāpēc tam nevar uzticēties.",
+            "failed": "Šo darbību neizdevās pabeigt: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Savienojieties ar savu XMPP serveri",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Servera sertifikāts ir beidzies. Sazinieties ar servera administratoru. Ja adrese ir nepareiza, rediģējiet servera lauku zemāk.",
                 "nameMismatch": "Servera sertifikāts ir izsniegts citam resursdatora nosaukumam. Pārbaudiet servera adresi zemāk vai sazinieties ar servera administratoru.",
                 "untrusted": "Servera sertifikāts ir pašparakstīts vai izsniegts no nezināmas iestādes, tāpēc tam nevar uzticēties. Pārbaudiet servera adresi vai sazinieties ar servera administratoru.",
-                "generic": "Neizdevās pārbaudīt servera drošības sertifikātu. Pārbaudiet servera adresi zemāk vai sazinieties ar servera administratoru."
+                "generic": "Neizdevās pārbaudīt servera drošības sertifikātu. Pārbaudiet servera adresi zemāk vai sazinieties ar servera administratoru.",
+                "changed": "Serveris nosūtīja citu sertifikātu nekā to, kam uzticējāties šim kontam, tāpēc pieteikšanās tika apturēta. Pirms uzticaties jaunajam, vērsieties pie servera administratora."
             }
         },
         "advancedMode": "Papildu režīms"
@@ -1438,6 +1460,8 @@
         "copyVersionInfo": "Kopēt versijas informāciju"
     },
     "profile": {
+        "trustedCertificate": "Uzticams sertifikāts",
+        "trustedCertificateDescription": "Jūs uzticējāties šim servera sertifikātam domēnam {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autentifikācija",
         "deviceDetails": "Ierīču informācija",
         "sessionId": "Sesijas ID",
@@ -1488,7 +1512,8 @@
             "version": "TLS versija",
             "suite": "Šifru komplekts",
             "group": "Atslēgu apmaiņas grupa",
-            "identity": "Servera identitātes pārbaude",
+            "identity": "Servera identitāte",
+            "identity_pinned": "Sertifikāts, kam uzticējāties",
             "identity_verified": "Pārbaudīta",
             "identity_bypassed": "Apieta",
             "identity_unknown": "Nav pieejams",

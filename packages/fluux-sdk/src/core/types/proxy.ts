@@ -58,9 +58,17 @@ export interface ProxyAdapter {
    * @param server - Server specification
    * @param policy - Optional policy; omit it or set minimumLevel to zero for No minimum.
    * Numbered minimums require advertised support and a fresh policy-bound listener.
+   * @param context - Optional account the connection signs in for. A desktop adapter uses
+   * it to apply that account's trusted certificate; it never changes the minimum level.
    * @returns Local WebSocket URL and connection method
    */
-  startProxy(server: string, policy?: { minimumLevel: number }): Promise<ProxyStartResult>
+  startProxy(server: string, policy?: { minimumLevel: number }, context?: { account: string }): Promise<ProxyStartResult>
+
+  /**
+   * Whether `jid` has a trusted server certificate saved natively. Such an account connects
+   * over native TLS only: never through WebSocket discovery, a WebSocket URL or a fallback.
+   */
+  hasTrustedCertificate?(jid: string): Promise<boolean>
 
   /** An adapter must opt in before the SDK delegates a numbered minimum. */
   supportsMinimumConnectionLevel?: boolean
@@ -94,7 +102,7 @@ export interface TlsAlgorithm {
 export type ConnectionSecurity = { status: 'disconnected' } | {
   status: 'level0' | 'level1' | 'level2' | 'level3' | 'unknown' | 'outside-defined-levels' | 'plaintext' | 'identity-unverified'
   route: 'websocket' | 'direct-tls' | 'starttls'
-  identity: 'verified' | 'bypassed' | 'unknown' | 'browser'
+  identity: 'verified' | 'pinned' | 'bypassed' | 'unknown' | 'browser'
   version: TlsAlgorithm | null
   group: TlsAlgorithm | null
   suite: TlsAlgorithm | null

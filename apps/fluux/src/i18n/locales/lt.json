@@ -23,6 +23,27 @@
         "dismiss": "Atmesti"
     },
     "login": {
+        "certificate": {
+            "review": "Peržiūrėti sertifikatą",
+            "intro": "Fluux nepavyko patikrinti, kas išdavė šį sertifikatą. Juo pasitikėkite tik jei jo SHA-256 kontrolinis kodas sutampa su gautu iš serverio administratoriaus. Slaptažodis siunčiamas tik jiems sutapus.",
+            "account": "Paskyra",
+            "domain": "Serveris",
+            "address": "Adresas",
+            "validity": "Galioja nuo {{from}} iki {{to}}",
+            "fingerprint": "SHA-256 kontrolinis kodas",
+            "paste": "Kontrolinis kodas iš serverio administratoriaus",
+            "mismatch": "Kontrolinis kodas nesutampa.",
+            "trust": "Pasitikėti ir bandyti dar kartą",
+            "cancel": "Atšaukti",
+            "changedTitle": "Sertifikatas pasikeitė",
+            "changedBody": "Serveris atsiuntė kitą sertifikatą nei tas, kuriuo pasitikėjote šiai paskyrai, todėl prisijungimas sustabdytas.",
+            "trusted": "Sertifikatas, kuriuo pasitikėjote",
+            "sent": "Serverio atsiųstas sertifikatas",
+            "forget": "Pamiršti sertifikatą",
+            "forgotten": "Sertifikatas pamirštas. Kitas prisijungimas naudos įprastus sertifikatų patikrinimus.",
+            "notReviewable": "Šio sertifikato galiojimas baigėsi arba jis išduotas kitam vardui, todėl juo negalima pasitikėti.",
+            "failed": "Šio veiksmo atlikti nepavyko: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Prisijunkite prie savo XMPP serverio",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Serverio sertifikatas baigė galioti. Susisiekite su serverio administratoriumi. Jei adresas neteisingas, redaguokite serverio lauką žemiau.",
                 "nameMismatch": "Serverio sertifikatas išduotas kitam pagrindinio kompiuterio vardui. Patikrinkite serverio adresą žemiau arba susisiekite su serverio administratoriumi.",
                 "untrusted": "Serverio sertifikatas yra pasirašytas paties arba išduotas nežinomos institucijos, todėl jo negalima pasitikėti. Patikrinkite serverio adresą arba susisiekite su serverio administratoriumi.",
-                "generic": "Nepavyko patikrinti serverio saugos sertifikato. Patikrinkite serverio adresą žemiau arba susisiekite su serverio administratoriumi."
+                "generic": "Nepavyko patikrinti serverio saugos sertifikato. Patikrinkite serverio adresą žemiau arba susisiekite su serverio administratoriumi.",
+                "changed": "Serveris atsiuntė kitą sertifikatą nei tas, kuriuo pasitikėjote šiai paskyrai, todėl prisijungimas sustabdytas. Prieš pasitikėdami nauju, pasitarkite su serverio administratoriumi."
             }
         },
         "advancedMode": "Išplėstinis režimas"
@@ -1439,6 +1461,8 @@
         "copyVersionInfo": "Kopijuoti versijos informaciją"
     },
     "profile": {
+        "trustedCertificate": "Patikimas sertifikatas",
+        "trustedCertificateDescription": "Pasitikėjote šiuo serverio sertifikatu, skirtu {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Tapatybės patvirtinimas",
         "deviceDetails": "Įrenginių informacija",
         "sessionId": "Seanso ID",
@@ -1489,7 +1513,8 @@
             "version": "TLS versija",
             "suite": "Šifrų rinkinys",
             "group": "Raktų apsikeitimo grupė",
-            "identity": "Serverio tapatybės tikrinimas",
+            "identity": "Serverio tapatybė",
+            "identity_pinned": "Sertifikatas, kuriuo pasitikėjote",
             "identity_verified": "Patvirtinta",
             "identity_bypassed": "Praleistas",
             "identity_unknown": "Nepasiekiama",

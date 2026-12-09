@@ -1,0 +1,148 @@
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { platform } from '@/platform'
+import {
+  formatFingerprint, forgetTrustedCertificate, getCertificateReview, normalizeFingerprint,
+  trustCertificate, withdrawCertificateReview, type CertificateReview as Review,
+} from '@/utils/certificateTrust'
+
+interface CertificateReviewProps {
+  /** Bare address the refused sign-in was for. */
+  account: string
+  /** The refusal text; a new one is a new attempt and withdraws the review. */
+  rawError: string
+  /** Signs in again; the native side runs a fresh handshake. */
+  onRetry: () => void
+}
+
+/**
+ * Review certificate, Certificate changed and Forget certificate, on the refusal panel.
+ * Trust is never saved here: the typed fingerprint approves one native challenge, and only
+ * the fresh handshake that follows saves the certificate.
+ */
+export function CertificateReview({ account, rawError, onRetry }: CertificateReviewProps) {
+  const { t, i18n } = useTranslation()
+  const [review, setReview] = useState<Review | null>(null)
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState('')
+  const [message, setMessage] = useState('')
+  const desktop = platform().shell === 'desktop'
+
+  useEffect(() => {
+    if (!desktop) return
+    let live = true
+    let challenge: string | null = null
+    setReview(null)
+    setOpen(false)
+    setTyped('')
+    setMessage('')
+    getCertificateReview(account).then(found => {
+      if (!live) return
+      challenge = found?.challenge ?? null
+      setReview(found)
+    }, () => undefined)
+    // Leaving, editing the address or a new attempt withdraws what was approved or pending.
+    return () => {
+      live = false
+      if (challenge) void withdrawCertificateReview(account, challenge).catch(() => undefined)
+    }
+  }, [account, rawError, desktop])
+
+  if (!desktop || !review) return null
+
+  const date = (seconds: number) =>
+    new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }).format(new Date(seconds * 1000))
+  const matches = normalizeFingerprint(typed) === review.fingerprint
+  const mismatch = typed.trim() !== '' && !matches
+  const fail = (error: unknown) => setMessage(t('login.certificate.failed', { error: String(error) }))
+
+  const forget = async () => {
+    try {
+      await forgetTrustedCertificate(account)
+      await withdrawCertificateReview(account, review.challenge)
+      setReview(null)
+      setOpen(false)
+      setMessage(t('login.certificate.forgotten'))
+    } catch (error) {
+      fail(error)
+    }
+  }
+
+  const trust = async () => {
+    try {
+      await trustCertificate(account, review.challenge, typed)
+      onRetry()
+    } catch (error) {
+      fail(error)
+    }
+  }
+
+  const changed = review.kind === 'changed'
+  return (
+    <div className="mt-2 space-y-2 border-t border-fluux-red/30 pt-2 text-fluux-text">
+      {changed && (
+        <>
+          <p className="font-medium">{t('login.certificate.changedTitle')}</p>
+          <p>{t('login.certificate.changedBody')}</p>
+          <dl className="space-y-1 text-xs">
+            <div><dt className="text-fluux-muted">{t('login.certificate.trusted')}</dt>
+              <dd className="font-mono break-all">{formatFingerprint(review.savedFingerprint ?? '')}</dd></div>
+            <div><dt className="text-fluux-muted">{t('login.certificate.sent')}</dt>
+              <dd className="font-mono break-all">{formatFingerprint(review.fingerprint)}</dd></div>
+          </dl>
+          {!review.reviewable && <p className="text-xs">{t('login.certificate.notReviewable')}</p>}
+        </>
+      )}
+      {!open && (
+        <div className="flex flex-wrap gap-2">
+          {review.reviewable && (
+            <button type="button" onClick={() => setOpen(true)}
+              className="px-3 py-1.5 rounded-lg bg-fluux-brand text-fluux-text-on-accent text-sm">
+              {t('login.certificate.review')}
+            </button>
+          )}
+          {changed && (
+            <button type="button" onClick={forget}
+              className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm">
+              {t('login.certificate.forget')}
+            </button>
+          )}
+        </div>
+      )}
+      {open && (
+        <div className="space-y-2" role="group" aria-label={t('login.certificate.review')}>
+          <p className="text-xs">{t('login.certificate.intro')}</p>
+          <dl className="space-y-1 text-xs">
+            <div><dt className="text-fluux-muted">{t('login.certificate.account')}</dt><dd className="break-all">{review.account}</dd></div>
+            <div><dt className="text-fluux-muted">{t('login.certificate.domain')}</dt><dd className="break-all">{review.domain}</dd></div>
+            <div><dt className="text-fluux-muted">{t('login.certificate.address')}</dt>
+              <dd className="break-all">{review.host}:{review.port} · {t(`profile.tls.route_${review.route}`)}</dd></div>
+            <div><dt className="text-fluux-muted">{t('login.certificate.validity', { from: date(review.notBefore), to: date(review.notAfter) })}</dt></div>
+            <div><dt className="text-fluux-muted">{t('login.certificate.fingerprint')}</dt>
+              <dd className="font-mono break-all select-all">{formatFingerprint(review.fingerprint)}</dd></div>
+          </dl>
+          <label className="block text-xs">
+            {t('login.certificate.paste')}
+            <input type="text" value={typed} onChange={event => setTyped(event.target.value)}
+              autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
+              aria-invalid={mismatch}
+              className="mt-1 w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-2 py-1.5 font-mono text-xs" />
+          </label>
+          {mismatch && <p role="alert" className="text-xs">{t('login.certificate.mismatch')}</p>}
+          <div className="flex flex-wrap gap-2">
+            {/* Cancel is the default: nothing is trusted unless the fingerprint matched and Trust was pressed. */}
+            <button type="button" autoFocus onClick={() => { setOpen(false); setTyped('') }}
+              className="px-3 py-1.5 rounded-lg bg-fluux-brand text-fluux-text-on-accent text-sm">
+              {t('login.certificate.cancel')}
+            </button>
+            <button type="button" disabled={!matches} onClick={trust}
+              className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm disabled:opacity-50">
+              {t('login.certificate.trust')}
+            </button>
+          </div>
+        </div>
+      )}
+      {message && <p role="status" className="text-xs">{message}</p>}
+    </div>
+  )
+}

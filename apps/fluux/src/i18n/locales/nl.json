@@ -23,6 +23,27 @@
         "dismiss": "Verwerpen"
     },
     "login": {
+        "certificate": {
+            "review": "Certificaat bekijken",
+            "intro": "Fluux kon niet controleren wie dit certificaat heeft uitgegeven. Vertrouw het alleen als de SHA-256-vingerafdruk overeenkomt met die van je serverbeheerder. Je wachtwoord wordt pas verstuurd als ze overeenkomen.",
+            "account": "Account",
+            "domain": "Server",
+            "address": "Adres",
+            "validity": "Geldig van {{from}} tot {{to}}",
+            "fingerprint": "SHA-256-vingerafdruk",
+            "paste": "Vingerafdruk van je serverbeheerder",
+            "mismatch": "De vingerafdruk komt niet overeen.",
+            "trust": "Vertrouwen en opnieuw proberen",
+            "cancel": "Annuleren",
+            "changedTitle": "Certificaat gewijzigd",
+            "changedBody": "De server heeft een ander certificaat gestuurd dan het certificaat dat je voor dit account vertrouwde, dus het inloggen is gestopt.",
+            "trusted": "Certificaat dat je vertrouwde",
+            "sent": "Certificaat dat de server stuurde",
+            "forget": "Certificaat vergeten",
+            "forgotten": "Certificaat vergeten. Bij de volgende keer inloggen gelden de gebruikelijke certificaatcontroles.",
+            "notReviewable": "Dit certificaat is verlopen of uitgegeven voor een andere naam, dus het kan niet worden vertrouwd.",
+            "failed": "Deze stap kon niet worden voltooid: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Verbind met je XMPP-server",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Het certificaat van de server is verlopen. Neem contact op met de serverbeheerder. Als het adres onjuist is, bewerk dan het serverveld hieronder.",
                 "nameMismatch": "Het certificaat van de server is uitgegeven voor een andere hostnaam. Controleer het serveradres hieronder of neem contact op met de serverbeheerder.",
                 "untrusted": "Het certificaat van de server is zelfondertekend of uitgegeven door een onbekende autoriteit, zodat het niet vertrouwd kan worden. Controleer het serveradres of neem contact op met de serverbeheerder.",
-                "generic": "Het beveiligingscertificaat van de server kon niet worden geverifieerd. Controleer het serveradres hieronder of neem contact op met de serverbeheerder."
+                "generic": "Het beveiligingscertificaat van de server kon niet worden geverifieerd. Controleer het serveradres hieronder of neem contact op met de serverbeheerder.",
+                "changed": "De server heeft een ander certificaat gestuurd dan het certificaat dat je voor dit account vertrouwde, dus het inloggen is gestopt. Overleg met de serverbeheerder voordat je het nieuwe vertrouwt."
             }
         },
         "advancedMode": "Geavanceerde modus"
@@ -1435,6 +1457,8 @@
         "copyVersionInfo": "Versie-info kopieren"
     },
     "profile": {
+        "trustedCertificate": "Vertrouwd certificaat",
+        "trustedCertificateDescription": "Je vertrouwde dit servercertificaat voor {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Authenticatie",
         "deviceDetails": "Apparaatdetails",
         "sessionId": "Sessie-ID",
@@ -1485,7 +1509,8 @@
             "version": "TLS-versie",
             "suite": "Versleutelingssuite",
             "group": "Sleuteluitwisselingsgroep",
-            "identity": "Verificatie van serveridentiteit",
+            "identity": "Serveridentiteit",
+            "identity_pinned": "Certificaat dat je vertrouwde",
             "identity_verified": "Geverifieerd",
             "identity_bypassed": "Omzeild",
             "identity_unknown": "Niet beschikbaar",

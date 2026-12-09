@@ -23,6 +23,27 @@
         "dismiss": "Dispensar"
     },
     "login": {
+        "certificate": {
+            "review": "Rever certificado",
+            "intro": "O Fluux não conseguiu verificar quem emitiu este certificado. Confie nele apenas se a impressão digital SHA-256 corresponder à que o administrador do servidor lhe deu. A sua palavra-passe só é enviada depois de corresponder.",
+            "account": "Conta",
+            "domain": "Servidor",
+            "address": "Endereço",
+            "validity": "Válido de {{from}} a {{to}}",
+            "fingerprint": "Impressão digital SHA-256",
+            "paste": "Impressão digital do administrador do servidor",
+            "mismatch": "A impressão digital não corresponde.",
+            "trust": "Confiar e tentar novamente",
+            "cancel": "Cancelar",
+            "changedTitle": "Certificado alterado",
+            "changedBody": "O servidor enviou um certificado diferente daquele em que confiou para esta conta, por isso o início de sessão foi interrompido.",
+            "trusted": "Certificado em que confiou",
+            "sent": "Certificado enviado pelo servidor",
+            "forget": "Esquecer certificado",
+            "forgotten": "Certificado esquecido. O próximo início de sessão usará as verificações de certificado habituais.",
+            "notReviewable": "Este certificado expirou ou foi emitido para outro nome, pelo que não é de confiança.",
+            "failed": "Não foi possível concluir este passo: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Ligar ao seu servidor XMPP",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "O certificado do servidor expirou. Contacte o administrador do servidor. Se o endereço estiver errado, edite o campo do servidor abaixo.",
                 "nameMismatch": "O certificado do servidor foi emitido para um nome de anfitrião diferente. Verifique o endereço do servidor abaixo ou contacte o administrador do servidor.",
                 "untrusted": "O certificado do servidor é auto-assinado ou emitido por uma autoridade desconhecida, pelo que não é de confiança. Verifique o endereço do servidor ou contacte o administrador do servidor.",
-                "generic": "Não foi possível verificar o certificado de segurança do servidor. Verifique o endereço do servidor abaixo ou contacte o administrador do servidor."
+                "generic": "Não foi possível verificar o certificado de segurança do servidor. Verifique o endereço do servidor abaixo ou contacte o administrador do servidor.",
+                "changed": "O servidor enviou um certificado diferente daquele em que confiou para esta conta, por isso o início de sessão foi interrompido. Consulte o administrador do servidor antes de confiar no novo."
             }
         },
         "advancedMode": "Modo avançado"
@@ -1440,6 +1462,8 @@
         "copyVersionInfo": "Copiar informações de versão"
     },
     "profile": {
+        "trustedCertificate": "Certificado de confiança",
+        "trustedCertificateDescription": "Confiou neste certificado do servidor para {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autenticação",
         "deviceDetails": "Detalhes dos dispositivos",
         "sessionId": "Identificador da sessão",
@@ -1490,7 +1514,8 @@
             "version": "Versão TLS",
             "suite": "Conjunto de cifras",
             "group": "Grupo de troca de chaves",
-            "identity": "Verificação da identidade do servidor",
+            "identity": "Identidade do servidor",
+            "identity_pinned": "Certificado em que confiou",
             "identity_verified": "Verificada",
             "identity_bypassed": "Ignorada",
             "identity_unknown": "Indisponível",
