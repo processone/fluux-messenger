@@ -34,8 +34,8 @@ async function boot(page: Page, shell: 'desktop' | 'web', levels: number[]) {
 const setAdvanced = (page: Page, on: boolean) =>
   page.evaluate(on => (window as unknown as W).__advancedModeStore.getState().setAdvancedMode(on), on)
 
-async function saveLevel(page: Page, level: number) {
-  await page.evaluate(([account, level]) => localStorage.setItem(`fluux:tls-minimum:${encodeURIComponent(account as string)}`, String(level)), [ACCOUNT, level] as const)
+async function saveLevel(page: Page, level: number, account = ACCOUNT) {
+  await page.evaluate(([account, level]) => localStorage.setItem(`fluux:tls-minimum:${encodeURIComponent(account as string)}`, String(level)), [account, level] as const)
 }
 
 async function openSignIn(page: Page) {
@@ -84,10 +84,10 @@ test.describe('Minimum connection level in Advanced mode', () => {
       return { toggleBeforeServer: follows(toggle, server), serverBeforeSelect: follows(server, select) }
     })
     expect(order).toEqual({ toggleBeforeServer: true, serverBeforeSelect: true })
+    await shot(page, 'signin-advanced-on', info)
     // Revealed for this address, the selector stays when the switch that revealed it goes off again.
     await setAdvanced(page, false)
     await expect(selector(page)).toBeVisible()
-    await shot(page, 'signin-advanced-on', info)
   })
 
   test('sign-in: a saved Level 2 keeps the selector with Advanced mode off', async ({ page }, info) => {
@@ -116,6 +116,10 @@ test.describe('Minimum connection level in Advanced mode', () => {
   test('the web never shows the selector, even with Advanced mode on and a saved level', async ({ page }, info) => {
     await boot(page, 'web', [])
     await saveLevel(page, 2)
+    // Profile shows the demo's signed-in account, so its own level is saved too: a hidden selector there is the web rule's doing.
+    const signedIn = await page.evaluate(() => (window as unknown as { __connectionStore: { getState(): { jid: string | null } } }).__connectionStore.getState().jid)
+    expect(signedIn).toBeTruthy()
+    await saveLevel(page, 2, signedIn!.split('/')[0])
     await setAdvanced(page, true)
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByRole('button', { name: 'Profile', exact: true }).click()
