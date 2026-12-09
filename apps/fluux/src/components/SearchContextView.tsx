@@ -278,7 +278,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
   return (
     <div className="flex flex-col h-full bg-fluux-surface/50">
       {/* Header */}
-      <header className="h-14 px-4 flex items-center border-b border-fluux-bg shadow-sm gap-3" {...dragRegionProps}>
+      <header className="pane-header px-4 flex items-center border-b border-fluux-bg shadow-sm gap-3" {...dragRegionProps}>
         {/* Back button - mobile */}
         {onBack && (
           <button

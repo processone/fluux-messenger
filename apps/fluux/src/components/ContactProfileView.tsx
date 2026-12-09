@@ -246,7 +246,7 @@ export function ContactProfileView({
       <div className="h-full flex flex-col bg-fluux-chat">
         {/* Header */}
         <div
-          className="h-14 px-4 flex items-center gap-2 border-b border-fluux-bg shadow-sm"
+          className="pane-header px-4 flex items-center gap-2 border-b border-fluux-bg shadow-sm"
           {...dragRegionProps}
         >
           {onBack && (

@@ -66,7 +66,7 @@ interface SidebarProps {
   mobileRailOnly?: boolean
   /**
    * Slide-over layout only: the list is shown over the conversation (`modal`, dimming it and
-   * holding focus) or docked because no conversation is open. `onSlideChange` opens and closes it.
+   * holding focus) or docked beside the main pane because no conversation is open. `onChange` opens and closes it.
    */
   slideOver?: { shown: boolean; modal: boolean; onChange: (open: boolean) => void }
   onSelectContact?: (contact: Contact) => void
@@ -219,12 +219,14 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
   // In the slide-over layout a rail button also opens the list over the conversation, or closes it
   // when its own list is already open.
   const railNavigate = (view: SidebarView) => {
-    if (slide) slideOver?.onChange(!(slideModal && view === sidebarView))
+    // A docked list already stands beside the main pane; opening it would put it over the next conversation.
+    if (slide && !(slideShown && !slideModal)) slideOver?.onChange(!(slideModal && view === sidebarView))
     onViewChange(view)
   }
 
   // The open slide-over list holds focus: Tab cycles through the rail and the list, and Escape
   // closes it. Capture phase, so the layout's own Escape handling never also acts.
+  const onSlideChange = slideOver?.onChange
   useEffect(() => {
     if (!slideModal) return
     const aside = sidebarRef.current
@@ -233,14 +235,15 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
     const list = aside.querySelector<HTMLElement>('.focus-zone')
     list?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' && event.key !== 'Tab') return
+      // A dialog or menu opened from the list owns both keys.
+      if (document.querySelector('[data-modal="true"], [role="dialog"], [role="menu"]')) return
       if (event.key === 'Escape') {
-        if (document.querySelector('[data-modal="true"], [role="dialog"], [role="menu"]')) return
         event.preventDefault()
         event.stopPropagation()
-        slideOver?.onChange(false)
+        onSlideChange?.(false)
         return
       }
-      if (event.key !== 'Tab') return
       const stops = [...aside.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex="0"]')]
         .filter((el) => !el.hasAttribute('disabled') && el.checkVisibility?.({ visibilityProperty: true }) !== false)
       if (stops.length === 0) return
@@ -263,15 +266,13 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
       document.removeEventListener('keydown', onKeyDown, true)
       if (opener?.isConnected && !aside.contains(opener)) opener.focus({ preventScroll: true })
     }
-  }, [slideModal, slideOver])
+  }, [slideModal, onSlideChange])
 
-  // A tap on a row, or on any control inside the list, chooses something and closes the list.
+  // A tap on a row closes the list, also when the row is already the open one. Any other way the
+  // main pane's content changes is closed by the layout.
   const closeSlideOnChoice = (event: React.MouseEvent) => {
-    if (!slideShown) return
-    const target = event.target as HTMLElement
-    if (target.closest('.sidebar-scroll') && target.closest('button, a[href], [role="button"], [role="option"], .sidebar-row')) {
-      slideOver?.onChange(false)
-    }
+    if (!slideModal) return
+    if ((event.target as HTMLElement).closest('.sidebar-scroll .sidebar-row')) onSlideChange?.(false)
   }
 
   // Double-click to reset to default width
@@ -286,7 +287,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
     <aside
       ref={sidebarRef}
       className={`relative bg-fluux-sidebar chrome-sidebar flex select-none flex-shrink-0${hingeColumns ? ' hinge-aside' : ''}${slideModal ? ' z-40' : ''}`}
-      style={{ width: hingeColumns ? undefined : slide ? RAIL_WIDTH_PX : isDesktop ? sidebarWidth : mobileRailOnly ? 'auto' : '100%' }}
+      style={{ width: hingeColumns ? undefined : slide ? (slideShown && !slideModal ? `calc(${RAIL_WIDTH_PX}px + ${LIST_WIDTH_REM}rem)` : RAIL_WIDTH_PX) : isDesktop ? sidebarWidth : mobileRailOnly ? 'auto' : '100%' }}
       data-slide-over={slide ? (slideShown ? 'open' : 'closed') : undefined}
     >
       {/* Icon Rail — top clearance is now provided by the desktop AppBar
@@ -383,8 +384,8 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
       {/* Main Content */}
       <div
         data-testid="sidebar-list-column"
-        className={`${slide ? (slideShown ? 'flex absolute inset-y-0 z-40 bg-fluux-sidebar border-e border-fluux-bg shadow-xl' : 'hidden') : mobileRailOnly ? 'hidden multi-pane:flex' : 'flex'} edge-top flex-1 flex-col min-w-0`}
-        style={slide ? { insetInlineStart: RAIL_WIDTH_PX, width: `${LIST_WIDTH_REM}rem` } : undefined}
+        className={`${slide ? (slideModal ? 'flex absolute inset-y-0 z-40 bg-fluux-sidebar border-e border-fluux-bg shadow-xl' : slideShown ? 'flex' : 'hidden') : mobileRailOnly ? 'hidden multi-pane:flex' : 'flex'} edge-top flex-1 flex-col min-w-0`}
+        style={slide ? (slideModal ? { insetInlineStart: RAIL_WIDTH_PX, width: `${LIST_WIDTH_REM}rem` } : { width: `${LIST_WIDTH_REM}rem` }) : undefined}
         onClick={closeSlideOnChoice}
       >
         {/* Header - with drag region for window movement */}

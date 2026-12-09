@@ -13,7 +13,7 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { chatStore, roomStore, searchStore, type Contact } from '@fluux/sdk'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { useRouteSync, type NavigateOptions, type SettingsNavigateOptions } from './useRouteSync'
-import { getPaneMode, isListFirst } from './usePaneMode'
+import { isListFirst } from './usePaneMode'
 import type { SidebarView } from '@/components/sidebar-components/types'
 import { shouldReplaceOnSelect } from '@/utils/navigationHistory'
 
@@ -130,7 +130,7 @@ export function useViewNavigation(selectedContact: Contact | null): ViewNavigati
         // On a wide window a conversation's Saved button opens the tab beside that conversation,
         // which stays open (choosing the Saved tab itself closes it, see navigateToView). On a
         // small screen an open conversation would hide the list, so it closes as for search.
-        if (getPaneMode() === 'one') {
+        if (isListFirst()) {
           if (currentConversationId) setActiveConversation(null)
           if (currentRoomJid) setActiveRoom(null)
         }

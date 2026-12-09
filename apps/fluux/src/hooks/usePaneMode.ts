@@ -4,7 +4,7 @@ import { platform } from '@/platform'
 /**
  * How the conversation list and the conversation share the window. This module is the only owner of
  * that decision; the style sheet reads it from <html data-panes> through the `one-pane:`,
- * `two-pane:`, `slide-over-pane:` and `multi-pane:` Tailwind variants, and code reads it here.
+ * `two-pane:` and `multi-pane:` (two or slide-over) Tailwind variants, and code reads it here.
  *
  * - `one`: the list and the conversation take the window one at a time (a back arrow returns).
  * - `two`: the list stands beside the conversation.
@@ -118,10 +118,14 @@ export function isListFirst(): boolean {
   return getPaneMode() !== 'two'
 }
 
+/** The mode the last publish resolved: components read it on every render, so it costs no style reads. */
+let snapshot: PaneMode | null = null
+
 function publish(): void {
   const inputs = read()
   const root = document.documentElement
-  root.dataset.panes = ATTRIBUTE_VALUE[resolvePaneMode(inputs)]
+  snapshot = resolvePaneMode(inputs)
+  root.dataset.panes = ATTRIBUTE_VALUE[snapshot]
   if (isCompactLandscape(inputs)) root.dataset.compactLandscape = 'true'
   else delete root.dataset.compactLandscape
 }
@@ -148,7 +152,7 @@ export function installPaneMode(): void {
   const el = ensureProbe()
   if (el && typeof ResizeObserver !== 'undefined') {
     const observer = new ResizeObserver(notify)
-    observer.observe(el)
+    observer.observe(el, { box: 'border-box' })
     cleanups.push(() => observer.disconnect())
   }
   if (typeof MutationObserver !== 'undefined') {
@@ -174,6 +178,7 @@ export function uninstallPaneMode(): void {
   stopWatching?.()
   probe?.remove()
   probe = null
+  snapshot = null
   delete document.documentElement.dataset.panes
   delete document.documentElement.dataset.compactLandscape
 }
@@ -186,5 +191,5 @@ function subscribe(onChange: () => void): () => void {
 
 /** The pane mode, reactive. */
 export function usePaneMode(): PaneMode {
-  return useSyncExternalStore(subscribe, getPaneMode, () => 'two')
+  return useSyncExternalStore(subscribe, () => snapshot ?? getPaneMode(), () => 'two')
 }

@@ -902,6 +902,14 @@ function ChatLayoutContent() {
     sidebarView, settingsCategory, previewJid, activeRoomJid, activeConversationId,
     selectedContact?.jid, adminCategory, searchPreviewResult ? 'search' : null,
   ].join('|')
+  // The slide-over list closes when what the main pane shows changes within a view (a row, a
+  // dialog's new chat, a notification), but stays open when the rail only switches the view.
+  const slideSeen = useRef({ view: sidebarView, key: mainViewKey })
+  useEffect(() => {
+    const seen = slideSeen.current
+    slideSeen.current = { view: sidebarView, key: mainViewKey }
+    if (seen.view === sidebarView && seen.key !== mainViewKey) setSlideListOpen(false)
+  }, [sidebarView, mainViewKey])
   const mainViewBack = sidebarView === 'settings' ? handleSettingsBack
     : previewJid ? () => setPreviewJid(null)
     : activeRoomJid ? handleRoomBack

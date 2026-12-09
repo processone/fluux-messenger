@@ -93,7 +93,7 @@ for (const phone of PHONES) {
       // Every control shares the input's row: none is a row below it.
       for (const offset of row.offsets) expect(offset).toBeLessThan(24)
       // 44 pt targets stay 44 pt.
-      for (const size of row.targets) expect(size).toBeGreaterThanOrEqual(40)
+      for (const size of row.targets) expect(size).toBeGreaterThanOrEqual(44)
 
       const messages = await box(page, '[data-message-list]')
       if (phone.height === 390) expect(messages!.height).toBeGreaterThanOrEqual(240)
@@ -103,6 +103,14 @@ for (const phone of PHONES) {
     test('the list slides over the conversation only when it does not fit beside it', async ({ page, browserName }) => {
       await boot(page, browserName)
       const mode: Mode = browserName === 'chromium' ? phone.chromium : phone.webkit
+      if (mode === 'slide') {
+        // With no conversation open the list is docked: the main pane sits beside it, not under it.
+        const docked = await box(page, '[data-testid="sidebar-list-column"]')
+        const main = await box(page, 'main.content-panel')
+        expect(docked!.width).toBeGreaterThan(0)
+        expect(main!.left).toBeGreaterThanOrEqual(docked!.right - 1)
+        await expect(page.getByTestId('slide-over-backdrop')).toHaveCount(0)
+      }
       await page.locator('.sidebar-row').filter({ hasText: 'Emma Wilson' }).first().click()
       await expect(page.locator('[data-conversation-column]')).toBeVisible()
 
@@ -131,6 +139,11 @@ for (const phone of PHONES) {
       expect(open!.left).toBeGreaterThanOrEqual(phone.inset + 55)
       expect(open!.right - phone.inset).toBeCloseTo(56 + 13.65 * 16, 0)
       await shot(page, 'slide-open')
+
+      // A control that is not a row (the archive toggle) leaves the list open.
+      await page.getByTestId('sidebar-header').locator('button').first().click()
+      await expect(listColumn).toBeVisible()
+      await page.getByTestId('sidebar-header').locator('button').first().click()
 
       // Focus stays inside the rail and the list.
       for (let i = 0; i < 12; i++) await page.keyboard.press('Tab')
