@@ -62,13 +62,17 @@ mod host {
             *lock.lock().unwrap() = open;
             answered.notify_all();
         }
-        /// Existing protected items require a simulated grant; newly written
-        /// fresh restore storage must remain independent of that authorization.
+        /// Only items present before the journey need a simulated grant.
+        /// The app can read its newly created current bundle after restart.
         fn granted(&self) -> bool {
             self.root.join("keychain-granted").is_file()
         }
         fn read_items(&self) -> BTreeMap<String, String> {
             serde_json::from_slice(&fs::read(self.root.join("fixture-items.json")).unwrap())
+                .unwrap()
+        }
+        fn initial_items(&self) -> BTreeMap<String, String> {
+            serde_json::from_slice(&fs::read(self.root.join("initial-items.json")).unwrap())
                 .unwrap()
         }
         fn audit(&self, operation: &str, account: &str) {
@@ -107,9 +111,9 @@ mod host {
     impl Backend for Files {
         fn read(&self, a: &str) -> Result<Option<String>, StoreError> {
             self.audit("read", a);
-            // Refuse existing protected items until explicitly granted; the
-            // fresh restore item is independent of that authorization.
-            if a != "secrets-fresh-v1" && self.read_items().contains_key(a) {
+            // A new bundle belongs to this app; only the initial protected
+            // items model authorization that the user has not granted yet.
+            if self.initial_items().contains_key(a) {
                 let (lock, answered) = &*self.prompt;
                 drop(answered.wait_while(lock.lock().unwrap(), |open| *open).unwrap());
                 if !self.granted() {
@@ -249,20 +253,13 @@ mod host {
         let retry = fixture.source == "retry";
         let old_names = old_items();
         let fresh = fixture.raw.fresh_accounts().map_err(|e| e.to_string())?;
-        // The retry unlocks the existing key; it never restores into fresh items.
-        let expected_fresh: &[&str] = if retry {
-            &[]
-        } else {
-            &["openpgp_passphrase:you@fluux.chat"]
-        };
-        if fresh != expected_fresh {
-            return Err("wrong fresh account route".into());
+        // Identity-choice restore writes the current bundle; retry unlocks it.
+        // Neither path routes the account through fresh restore storage.
+        if !fresh.is_empty() {
+            return Err("identity recovery unexpectedly routed to fresh storage".into());
         }
         let old = fixture.raw.read_items();
-        let initial: BTreeMap<String, String> = serde_json::from_slice(
-            &fs::read(fixture.root.join("initial-items.json")).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        let initial = fixture.raw.initial_items();
         if old_names
             .iter()
             .any(|item| old.get(item) != initial.get(item))
@@ -301,18 +298,15 @@ mod host {
                 return Err(format!("wrong restart legacy reads: {restarted_old:?}"));
             }
         }
-        // FLM-304: once a restore routes the account to fresh storage, nothing
-        // reads an old item again, including the driver's direct retry request.
+        if operations.lines().any(|line| line.starts_with("mark ")) {
+            return Err("identity recovery attempted fresh-account routing".into());
+        }
+        // The identity-choice handlers restore into the current bundle. A
+        // successful restart must not hide a missing write in the first phase.
         if !retry {
             let restore = operations.split("phase restart\n").next().unwrap();
-            let Some((_, after_route)) = restore.split_once("\nmark ") else {
-                return Err("the restore never routed the account to fresh storage".into());
-            };
-            if after_route.lines().any(|line| {
-                line.strip_prefix("read ")
-                    .is_some_and(|item| old_names.iter().any(|name| name.as_str() == item))
-            }) {
-                return Err("an old item was read after the restore".into());
+            if !restore.lines().any(|line| line == "set secrets-v1") {
+                return Err("identity recovery never saved the current bundle".into());
             }
         }
         // FLM-304: one refused read at startup, then one OS request per click.
