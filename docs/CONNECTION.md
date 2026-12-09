@@ -94,6 +94,27 @@ xmpp.js ──WebSocket──► Rust proxy ──[STARTTLS negotiation]──�
           but local)
 ```
 
+### FAST exchange lifecycle
+
+The private `FastExchange` in `core/fastServerProof.ts` owns one state at a time:
+
+| State | Next step |
+|-------|-----------|
+| `preparing` | The request is written, entering `awaiting-reply`. SASL2 replies sent before it are ignored. |
+| `awaiting-reply` | A success enters `verifying-proof`; a failure enters `failure-received`. |
+| `verifying-proof` | A valid responder proof enters `verified`; missing or invalid proof enters `refused`. |
+| `verified` | SDK callbacks run, xmpp.js applies the success, then queued session traffic is released. |
+| `failure-received` | A declined token permits password fallback; another server failure enters `failed`. |
+| `refused` | The sign-in ends without password fallback and tries to remove the refused token. |
+| `failed` | The sign-in ends without password fallback; a temporary authentication failure keeps the token. |
+| `retired` | The stream ended or the SDK discarded the client. Late callbacks cannot revive the exchange. |
+
+Unexpected traffic before a success refuses the exchange. Traffic behind the success
+stays queued until its proof and inline session setup are applied. A retirement drops
+queued traffic and pending SDK callbacks. Proof completion rechecks the state after
+asynchronous verification and between callbacks, so a callback that retires the
+exchange also stops subsequent callbacks and inline application.
+
 ### Reconnection
 
 With No minimum, when the connection drops, the SDK's reconnection logic:
