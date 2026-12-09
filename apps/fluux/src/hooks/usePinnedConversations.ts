@@ -17,6 +17,13 @@ export function useAppBarShown(): boolean {
   return platform().shell === 'desktop' || (isDesktop && hasHover)
 }
 
+/** Pin the conversation, or unpin it when it is pinned. */
+export function toggleConversationPin(jid: string, kind: 'chat' | 'room'): void {
+  const store = pinnedStore.getState()
+  if (store.pins.some((p) => p.jid === jid)) store.unpin(jid)
+  else store.pin(jid, kind)
+}
+
 export interface PinAction {
   pinned: boolean
   label: string
@@ -31,11 +38,7 @@ export function usePinAction(jid: string, kind: 'chat' | 'room'): PinAction | nu
   const { t } = useTranslation()
   const shown = useAppBarShown()
   const pinned = usePinnedStore((s) => s.pins.some((p) => p.jid === jid))
-  const toggle = useCallback(() => {
-    const store = pinnedStore.getState()
-    if (store.pins.some((p) => p.jid === jid)) store.unpin(jid)
-    else store.pin(jid, kind)
-  }, [jid, kind])
+  const toggle = useCallback(() => toggleConversationPin(jid, kind), [jid, kind])
   if (!shown) return null
   return { pinned, toggle, label: pinned ? t('pins.unpinFromTopBar') : t('pins.pinToTopBar') }
 }

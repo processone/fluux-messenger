@@ -1602,6 +1602,7 @@
         "javascriptConsole": "JavaScript konzol (ha elérhető)",
         "nextUnread": "Következő olvasatlan beszélgetés",
         "openPinned": "Rögzített beszélgetés megnyitása",
+        "togglePin": "Rögzítés a felső sávon / Rögzítés feloldása a felső sávról",
         "messagesView": "Üzenetek",
         "roomsView": "Szobák",
         "connectionsView": "Kapcsolatok",

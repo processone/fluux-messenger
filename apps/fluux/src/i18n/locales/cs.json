@@ -1608,6 +1608,7 @@
         "javascriptConsole": "JavaScript konzole (pokud je dostupná)",
         "nextUnread": "Další nepřečtená konverzace",
         "openPinned": "Otevřít připnutou konverzaci",
+        "togglePin": "Připnout na horní lištu / Odepnout z horní lišty",
         "messagesView": "Zprávy",
         "roomsView": "Místnosti",
         "connectionsView": "Kontakty",

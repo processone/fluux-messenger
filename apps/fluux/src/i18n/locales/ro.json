@@ -1606,6 +1606,7 @@
         "javascriptConsole": "Consolă JavaScript (dacă este activată)",
         "nextUnread": "Următoarea conversație necitită",
         "openPinned": "Deschide conversația fixată",
+        "togglePin": "Fixează în bara de sus / Anulează fixarea din bara de sus",
         "messagesView": "Mesaje",
         "roomsView": "Camere",
         "connectionsView": "Contacte",

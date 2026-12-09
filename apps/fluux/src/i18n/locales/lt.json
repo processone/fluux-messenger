@@ -1606,6 +1606,7 @@
         "javascriptConsole": "JavaScript konsolė (jei įjungta)",
         "nextUnread": "Kitas neskaitytas pokalbis",
         "openPinned": "Atidaryti prisegtą pokalbį",
+        "togglePin": "Prisegti prie viršutinės juostos / Atsegti nuo viršutinės juostos",
         "messagesView": "Žinutės",
         "roomsView": "Kambariai",
         "connectionsView": "Kontaktai",

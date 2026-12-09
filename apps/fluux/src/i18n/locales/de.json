@@ -1604,6 +1604,7 @@
         "javascriptConsole": "JavaScript-Konsole (falls aktiviert)",
         "nextUnread": "Nächste ungelesene Unterhaltung",
         "openPinned": "Angeheftete Unterhaltung öffnen",
+        "togglePin": "An obere Leiste anheften / Von oberer Leiste lösen",
         "messagesView": "Nachrichten",
         "roomsView": "Räume",
         "connectionsView": "Kontakte",

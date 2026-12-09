@@ -30,6 +30,8 @@ interface UseKeyboardShortcutsOptions {
   onOpenPresenceMenu: () => void
   /** Open the pinned conversation at a zero-based position. Given only where the app owns Ctrl/Cmd+digit (the desktop app). */
   onOpenPinned?: (index: number) => void
+  /** Pin or unpin the open chat or room. Given only where the app bar, and so pinning, is available. */
+  onTogglePin?: () => void
   sidebarView: SidebarView
   onSidebarViewChange: (view: SidebarView) => void
   navigateToMessages: (jid?: string) => void
@@ -136,6 +138,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     onOpenCommandPalette,
     onOpenPresenceMenu,
     onOpenPinned,
+    onTogglePin,
     sidebarView,
     onSidebarViewChange,
     navigateToMessages,
@@ -522,6 +525,10 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
           ...(i === 0 ? { displayKey: '1–9' } : { hidden: true }),
         }))
       : []),
+    // Alt+P matches the physical key (see matchesShortcut), as macOS types π for Alt+P.
+    ...(onTogglePin
+      ? [{ key: 'p', modifiers: ['alt'], description: 'shortcuts.togglePin', category: 'actions', action: onTogglePin } satisfies ShortcutDefinition]
+      : []),
     {
       key: 'Escape',
       modifiers: [],
@@ -580,7 +587,8 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
                          (shortcut.modifiers?.includes('meta') || shortcut.modifiers?.includes('ctrl'))
           const isAltNumber = /^[0-9]$/.test(shortcut.key) && shortcut.modifiers?.includes('alt')
           const isPinNumber = /^[1-9]$/.test(shortcut.key) && !shortcut.modifiers?.includes('alt') && shortcut.description === 'shortcuts.openPinned'
-          const allowInInput = shortcut.key === '?' || shortcut.key === 'F12' || shortcut.key === 'Escape' || isAltArrow || isAltNumber || isPinNumber || isCmdK || isCmdU || isCmdF || isCmdG || isCmdShiftL || isCmdQ
+          const isTogglePin = shortcut.description === 'shortcuts.togglePin'
+          const allowInInput = isTogglePin || shortcut.key === '?' || shortcut.key === 'F12' || shortcut.key === 'Escape' || isAltArrow || isAltNumber || isPinNumber || isCmdK || isCmdU || isCmdF || isCmdG || isCmdShiftL || isCmdQ
 
           if (!isInputField || allowInInput) {
             e.preventDefault()

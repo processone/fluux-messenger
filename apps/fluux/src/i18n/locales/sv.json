@@ -1602,6 +1602,7 @@
         "javascriptConsole": "JavaScript-konsol (om aktiverad)",
         "nextUnread": "Nästa olästa konversation",
         "openPinned": "Öppna fäst konversation",
+        "togglePin": "Fäst i det övre fältet / Lossa från det övre fältet",
         "messagesView": "Meddelanden",
         "roomsView": "Rum",
         "connectionsView": "Kontakter",

@@ -1606,6 +1606,7 @@
         "javascriptConsole": "Кансоль JavaScript (калі ўключана)",
         "nextUnread": "Наступная непрачытаная размова",
         "openPinned": "Адкрыць замацаваную размову",
+        "togglePin": "Замацаваць на верхняй панэлі / Адмацаваць з верхняй панэлі",
         "messagesView": "Паведамленні",
         "roomsView": "Пакоі",
         "connectionsView": "Кантакты",

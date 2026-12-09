@@ -1602,6 +1602,7 @@
         "javascriptConsole": "JavaScript 콘솔 (활성화된 경우)",
         "nextUnread": "다음 읽지 않은 대화",
         "openPinned": "고정된 대화 열기",
+        "togglePin": "상단 막대에 고정 / 상단 막대에서 고정 해제",
         "messagesView": "메시지 보기",
         "roomsView": "대화방 보기",
         "connectionsView": "연결 보기",

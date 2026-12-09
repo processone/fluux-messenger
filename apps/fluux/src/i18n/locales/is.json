@@ -1602,6 +1602,7 @@
         "javascriptConsole": "JavaScript ráðstöð (ef virk)",
         "nextUnread": "Næsta ólesna samtal",
         "openPinned": "Opna fast samtal",
+        "togglePin": "Festa á efri stikuna / Losa af efri stiku",
         "messagesView": "Skilaboð",
         "roomsView": "Herbergi",
         "connectionsView": "Tengiliðir",

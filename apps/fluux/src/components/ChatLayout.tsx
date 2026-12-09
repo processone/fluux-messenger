@@ -39,6 +39,7 @@ import { getActiveMessageListController } from './conversation/activeMessageList
 import { useMessageRequestPreviewStore } from '@/stores/messageRequestPreviewStore'
 // React hook wrappers for reactive subscriptions
 import { useCacheMigration, useChatStore, useRoomStore, useRosterStore, useConnectionStore, useConsoleStore, useAdminStore, useSearchStore } from '@fluux/sdk/react'
+import { toggleConversationPin, useAppBarShown } from '@/hooks/usePinnedConversations'
 import { useNotificationBadge } from '@/hooks/useNotificationBadge'
 import { useDesktopNotifications } from '@/hooks/useDesktopNotifications'
 import { useWebPush } from '@/hooks/useWebPush'
@@ -737,6 +738,14 @@ function ChatLayoutContent() {
     if (pin) openPinned(pin.kind === 'room' ? 'rooms' : 'messages', pin.jid)
   }
 
+  // Alt+P pins or unpins what the open sidebar tab shows; nothing in Settings, search or a request preview.
+  const appBarShown = useAppBarShown()
+  const togglePinOfOpenConversation = () => {
+    if (previewJid) return
+    if (sidebarView === 'rooms' && activeRoomJid) toggleConversationPin(activeRoomJid, 'room')
+    else if (sidebarView === 'messages' && activeConversationId) toggleConversationPin(activeConversationId, 'chat')
+  }
+
   // Handle creating quick chat from keyboard shortcut
   const handleCreateQuickChat = () => {
     navigateToRooms()
@@ -833,6 +842,7 @@ function ChatLayoutContent() {
     onToggleShortcutHelp: toggleShortcutHelp,
     // The web app leaves Ctrl+1-9 to the browser's tabs.
     onOpenPinned: platform().shell === 'desktop' ? openPinnedByIndex : undefined,
+    onTogglePin: appBarShown ? togglePinOfOpenConversation : undefined,
     onToggleConsole: toggleConsole,
     onOpenSettings: () => handleSidebarViewChange('settings'),
     onQuitApp: handleQuitApp,

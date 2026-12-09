@@ -1605,6 +1605,7 @@
         "javascriptConsole": "Console JavaScript (si activée)",
         "nextUnread": "Prochaine conversation non lue",
         "openPinned": "Ouvrir la conversation épinglée",
+        "togglePin": "Épingler à la barre du haut / Désépingler de la barre du haut",
         "messagesView": "Messages",
         "roomsView": "Salons",
         "connectionsView": "Contacts",

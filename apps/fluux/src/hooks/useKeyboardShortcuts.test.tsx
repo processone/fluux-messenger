@@ -1179,6 +1179,47 @@ describe('useKeyboardShortcuts', () => {
     })
   })
 
+  // Intent: the captain asked for a keyboard shortcut to pin and unpin the open conversation (Alt+P).
+  describe('pin toggle key', () => {
+    const press = (init: KeyboardEventInit, target: EventTarget = window) =>
+      target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+
+    it('calls the handler on Alt+P, by physical key as macOS types π', () => {
+      const onTogglePin = vi.fn()
+      renderHook(() => useKeyboardShortcuts({ ...createDefaultOptions(), onTogglePin }))
+      press({ key: 'π', code: 'KeyP', altKey: true })
+      expect(onTogglePin).toHaveBeenCalledTimes(1)
+    })
+
+    it('does nothing for P alone', () => {
+      const onTogglePin = vi.fn()
+      renderHook(() => useKeyboardShortcuts({ ...createDefaultOptions(), onTogglePin }))
+      press({ key: 'p', code: 'KeyP' })
+      expect(onTogglePin).not.toHaveBeenCalled()
+    })
+
+    it('works while typing in the composer', () => {
+      const onTogglePin = vi.fn()
+      renderHook(() => useKeyboardShortcuts({ ...createDefaultOptions(), onTogglePin }))
+      const input = document.createElement('textarea')
+      document.body.appendChild(input)
+      input.focus()
+      press({ key: 'π', code: 'KeyP', altKey: true }, input)
+      input.remove()
+      expect(onTogglePin).toHaveBeenCalledTimes(1)
+    })
+
+    it('registers nothing where the app bar is not shown', () => {
+      const { result } = renderHook(() => useKeyboardShortcuts(createDefaultOptions()))
+      expect(result.current.filter(s => s.description === 'shortcuts.togglePin')).toHaveLength(0)
+    })
+
+    it('lists one help row', () => {
+      const { result } = renderHook(() => useKeyboardShortcuts({ ...createDefaultOptions(), onTogglePin: vi.fn() }))
+      expect(result.current.filter(s => s.description === 'shortcuts.togglePin')).toHaveLength(1)
+    })
+  })
+
   // Intent: Ctrl/Cmd+1-9 open pins 1-9 in the desktop app only, and the help lists them once as 1–9.
   describe('pinned conversation keys', () => {
     const press = (init: KeyboardEventInit) =>

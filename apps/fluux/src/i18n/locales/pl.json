@@ -1608,6 +1608,7 @@
         "javascriptConsole": "Konsola JavaScript (jeśli dostępna)",
         "nextUnread": "Następna nieprzeczytana rozmowa",
         "openPinned": "Otwórz przypiętą rozmowę",
+        "togglePin": "Przypnij do górnego paska / Odepnij z górnego paska",
         "messagesView": "Wiadomości",
         "roomsView": "Pokoje",
         "connectionsView": "Kontakty",

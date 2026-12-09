@@ -1607,6 +1607,7 @@
         "javascriptConsole": "Konzola JavaScript (ak je dostupná)",
         "nextUnread": "Ďalšia neprečítaná konverzácia",
         "openPinned": "Otvoriť pripnutú konverzáciu",
+        "togglePin": "Pripnúť na hornú lištu / Odopnúť z hornej lišty",
         "messagesView": "Správy",
         "roomsView": "Miestnosti",
         "connectionsView": "Kontakty",

@@ -1602,6 +1602,7 @@
         "javascriptConsole": "JavaScript-console (indien ingeschakeld)",
         "nextUnread": "Volgend ongelezen gesprek",
         "openPinned": "Vastgezet gesprek openen",
+        "togglePin": "Vastzetten op de bovenbalk / Losmaken van de bovenbalk",
         "messagesView": "Berichten",
         "roomsView": "Kamers",
         "connectionsView": "Contacten",

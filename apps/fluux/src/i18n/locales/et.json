@@ -1604,6 +1604,7 @@
         "javascriptConsole": "JavaScripti konsool (kui lubatud)",
         "nextUnread": "Järgmine lugemata vestlus",
         "openPinned": "Ava kinnitatud vestlus",
+        "togglePin": "Kinnita ülaribale / Eemalda ülaribalt",
         "messagesView": "Sõnumid",
         "roomsView": "Toad",
         "connectionsView": "Kontaktid",

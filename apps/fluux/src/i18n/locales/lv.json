@@ -1605,6 +1605,7 @@
         "javascriptConsole": "JavaScript konsole (ja iespējota)",
         "nextUnread": "Nākamā nelasītā saruna",
         "openPinned": "Atvērt piesprausto sarunu",
+        "togglePin": "Piespraust augšējai joslai / Atspraust no augšējās joslas",
         "messagesView": "Ziņojumi",
         "roomsView": "Istabas",
         "connectionsView": "Kontakti",

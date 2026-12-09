@@ -1606,6 +1606,7 @@
         "javascriptConsole": "Консоль JavaScript (якщо доступна)",
         "nextUnread": "Наступна непрочитана розмова",
         "openPinned": "Відкрити закріплену розмову",
+        "togglePin": "Закріпити на верхній панелі / Відкріпити з верхньої панелі",
         "messagesView": "Повідомлення",
         "roomsView": "Кімнати",
         "connectionsView": "Контакти",

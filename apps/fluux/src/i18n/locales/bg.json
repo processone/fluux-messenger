@@ -1602,6 +1602,7 @@
         "javascriptConsole": "JavaScript конзола (ако е налична)",
         "nextUnread": "Следващ непрочетен разговор",
         "openPinned": "Отваряне на закачен разговор",
+        "togglePin": "Закачане в горната лента / Откачане от горната лента",
         "messagesView": "Съобщения",
         "roomsView": "Стаи",
         "connectionsView": "Контакти",

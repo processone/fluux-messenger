@@ -1602,6 +1602,7 @@
         "javascriptConsole": "JavaScript 控制台（如果已启用）",
         "nextUnread": "下一个未读对话",
         "openPinned": "打开已固定的对话",
+        "togglePin": "固定到顶部栏 / 从顶部栏取消固定",
         "messagesView": "消息视图",
         "roomsView": "房间视图",
         "connectionsView": "联系人视图",

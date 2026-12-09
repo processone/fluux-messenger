@@ -1606,6 +1606,7 @@
         "javascriptConsole": "Consola JavaScript (se ativada)",
         "nextUnread": "Próxima conversa não lida",
         "openPinned": "Abrir conversa fixada",
+        "togglePin": "Fixar na barra superior / Desafixar da barra superior",
         "messagesView": "Mensagens",
         "roomsView": "Salas",
         "connectionsView": "Contactos",

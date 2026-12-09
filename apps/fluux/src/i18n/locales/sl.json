@@ -1608,6 +1608,7 @@
         "javascriptConsole": "JavaScript konzola (če je na voljo)",
         "nextUnread": "Naslednji neprebrani pogovor",
         "openPinned": "Odpri pripeti pogovor",
+        "togglePin": "Pripni v zgornjo vrstico / Odpni iz zgornje vrstice",
         "messagesView": "Sporočila",
         "roomsView": "Sobe",
         "connectionsView": "Stiki",

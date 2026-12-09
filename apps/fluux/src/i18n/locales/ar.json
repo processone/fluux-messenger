@@ -1610,6 +1610,7 @@
         "javascriptConsole": "وحدة تحكم JavaScript (إذا كانت مفعّلة)",
         "nextUnread": "المحادثة غير المقروءة التالية",
         "openPinned": "فتح المحادثة المثبّتة",
+        "togglePin": "التثبيت في الشريط العلوي / إلغاء التثبيت من الشريط العلوي",
         "messagesView": "عرض الرسائل",
         "roomsView": "عرض الغرف",
         "connectionsView": "عرض جهات الاتصال",

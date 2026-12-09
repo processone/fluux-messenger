@@ -1602,6 +1602,7 @@
         "javascriptConsole": "JavaScript-konsoll (hvis aktivert)",
         "nextUnread": "Neste uleste samtale",
         "openPinned": "Åpne festet samtale",
+        "togglePin": "Fest til toppfeltet / Løsne fra toppfeltet",
         "messagesView": "Meldinger",
         "roomsView": "Rom",
         "connectionsView": "Kontakter",

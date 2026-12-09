@@ -1608,6 +1608,7 @@
         "javascriptConsole": "Consól JavaScript (má tá sé ar fáil)",
         "nextUnread": "An chéad chomhrá neamhléite eile",
         "openPinned": "Oscail comhrá greamaithe",
+        "togglePin": "Greamaigh sa bharra uachtair / Díghreamaigh ón mbarra uachtair",
         "messagesView": "Teachtaireachtaí",
         "roomsView": "Seomraí",
         "connectionsView": "Teagmhálacha",

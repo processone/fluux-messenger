@@ -1604,6 +1604,7 @@
         "javascriptConsole": "JavaScript konzola (ako je dostupna)",
         "nextUnread": "Sljedeći nepročitani razgovor",
         "openPinned": "Otvori prikvačeni razgovor",
+        "togglePin": "Prikvači na gornju traku / Otkvači s gornje trake",
         "messagesView": "Poruke",
         "roomsView": "Sobe",
         "connectionsView": "Kontakti",
