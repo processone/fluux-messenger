@@ -32,12 +32,18 @@ pub struct Report {
 }
 
 impl Report {
-    pub fn from_socket(connection: &rustls::ClientConnection, mode: super::ConnectionMode) -> Self {
+    pub fn from_socket(
+        connection: &rustls::ClientConnection,
+        mode: super::ConnectionMode,
+        pinned: bool,
+    ) -> Self {
         let version = connection.protocol_version();
         let group = connection.negotiated_key_exchange_group().map(|g| g.name());
         let suite = connection.negotiated_cipher_suite().map(|s| s.suite());
         let identity = if super::is_insecure_tls() {
             Identity::Bypassed
+        } else if pinned {
+            Identity::Pinned
         } else {
             Identity::Verified
         };
@@ -63,10 +69,10 @@ impl Report {
                 super::ConnectionMode::Tcp => "starttls",
                 super::ConnectionMode::DirectTls => "direct-tls",
             },
-            identity: if identity == Identity::Verified {
-                "verified"
-            } else {
-                "bypassed"
+            identity: match identity {
+                Identity::Verified => "verified",
+                Identity::Pinned => "pinned",
+                _ => "bypassed",
             },
             version: version.map(|v| Algorithm {
                 id: v.into(),
