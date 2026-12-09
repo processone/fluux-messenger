@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Irrevedi ċ-ċertifikat",
-            "intro": "Fluux ma setax jiċċekkja min ħareġ dan iċ-ċertifikat. Afdah biss jekk l-marka tas-swaba' SHA-256 tiegħu taqbel ma' dik li tak l-amministratur tas-server. Il-password tintbagħat biss wara li jaqblu.",
+            "intro": "Fluux ma setax jiċċekkja min ħareġ dan iċ-ċertifikat. Jekk l-amministratur tas-server tak il-marka tas-swaba' SHA-256 tiegħu, tista' tiċċekkjaha hawn taħt. Il-password tintbagħat biss wara li tafda ċ-ċertifikat u l-konnessjoni tkun ġiet iċċekkjata.",
             "account": "Kont",
             "domain": "Server",
             "address": "Indirizz",
             "validity": "Validu minn {{from}} sa {{to}}",
             "fingerprint": "Marka tas-swaba' SHA-256",
-            "paste": "Marka tas-swaba' mingħand l-amministratur tas-server",
+            "paste": "Marka tas-swaba' mingħand l-amministratur tas-server (mhux obbligatorju)",
+            "risk": "Jekk titliha vojta, int tafda ċ-ċertifikat murni mingħajr ma tiċċekkjah. Kull min kapaċi jintercetta din il-konnessjoni jista' jippreżenta ċertifikat differenti.",
             "mismatch": "Il-marka tas-swaba' ma taqbilx.",
             "trust": "Afda u erġa' pprova",
             "cancel": "Ikkanċella",

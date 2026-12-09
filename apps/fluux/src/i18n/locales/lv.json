@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Pārskatīt sertifikātu",
-            "intro": "Fluux nevarēja pārbaudīt, kas izsniedzis šo sertifikātu. Uzticieties tam tikai tad, ja tā SHA-256 pirkstu nospiedums sakrīt ar servera administratora sniegto. Parole tiek nosūtīta tikai pēc sakritības.",
+            "intro": "Fluux nevarēja pārbaudīt, kas izsniedzis šo sertifikātu. Ja servera administrators sniedza Jums tā SHA-256 pirkstu nospiedumu, varat to pārbaudīt zemāk. Parole tiek nosūtīta tikai pēc tam, kad esat uzticējies sertifikātam un savienojums ir pārbaudīts.",
             "account": "Konts",
             "domain": "Serveris",
             "address": "Adrese",
             "validity": "Derīgs no {{from}} līdz {{to}}",
             "fingerprint": "SHA-256 pirkstu nospiedums",
-            "paste": "Pirkstu nospiedums no servera administratora",
+            "paste": "Pirkstu nospiedums no servera administratora (neobligāti)",
+            "risk": "Ja atstāsiet tukšu, uzticēsieties parādītajam sertifikātam, to nepārbaudot. Ikviens, kas spēj pārtvert šo savienojumu, varētu uzrādīt citu sertifikātu.",
             "mismatch": "Pirkstu nospiedums nesakrīt.",
             "trust": "Uzticēties un mēģināt vēlreiz",
             "cancel": "Atcelt",

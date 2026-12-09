@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Rever certificado",
-            "intro": "O Fluux não conseguiu verificar quem emitiu este certificado. Confie nele apenas se a impressão digital SHA-256 corresponder à que o administrador do servidor lhe deu. A sua palavra-passe só é enviada depois de corresponder.",
+            "intro": "O Fluux não conseguiu verificar quem emitiu este certificado. Se o administrador do servidor lhe deu a impressão digital SHA-256, pode verificá-la abaixo. A sua palavra-passe só é enviada depois de confiar no certificado e de a ligação ser verificada.",
             "account": "Conta",
             "domain": "Servidor",
             "address": "Endereço",
             "validity": "Válido de {{from}} a {{to}}",
             "fingerprint": "Impressão digital SHA-256",
-            "paste": "Impressão digital do administrador do servidor",
+            "paste": "Impressão digital do administrador do servidor (opcional)",
+            "risk": "Se deixar este campo vazio, confia no certificado apresentado sem o verificar. Qualquer pessoa capaz de intercetar esta ligação poderia apresentar um certificado diferente.",
             "mismatch": "A impressão digital não corresponde.",
             "trust": "Confiar e tentar novamente",
             "cancel": "Cancelar",

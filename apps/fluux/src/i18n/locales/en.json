@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Review certificate",
-            "intro": "Fluux could not check who issued this certificate. Trust it only if its SHA-256 fingerprint matches the one your server administrator gave you. Your password is sent only after it matches.",
+            "intro": "Fluux could not check who issued this certificate. If your server administrator gave you its SHA-256 fingerprint, you can check it below. Your password is sent only after you trust the certificate and the connection is checked.",
             "account": "Account",
             "domain": "Server",
             "address": "Address",
             "validity": "Valid from {{from}} to {{to}}",
             "fingerprint": "SHA-256 fingerprint",
-            "paste": "Fingerprint from your server administrator",
+            "paste": "Fingerprint from your server administrator (optional)",
+            "risk": "If you leave this empty, you trust the certificate shown without checking it. Anyone able to intercept this connection could present a different certificate.",
             "mismatch": "The fingerprint does not match.",
             "trust": "Trust and retry",
             "cancel": "Cancel",

@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Certificaat bekijken",
-            "intro": "Fluux kon niet controleren wie dit certificaat heeft uitgegeven. Vertrouw het alleen als de SHA-256-vingerafdruk overeenkomt met die van je serverbeheerder. Je wachtwoord wordt pas verstuurd als ze overeenkomen.",
+            "intro": "Fluux kon niet controleren wie dit certificaat heeft uitgegeven. Als je serverbeheerder je de SHA-256-vingerafdruk heeft gegeven, kun je die hieronder controleren. Je wachtwoord wordt pas verstuurd nadat je het certificaat vertrouwt en de verbinding is gecontroleerd.",
             "account": "Account",
             "domain": "Server",
             "address": "Adres",
             "validity": "Geldig van {{from}} tot {{to}}",
             "fingerprint": "SHA-256-vingerafdruk",
-            "paste": "Vingerafdruk van je serverbeheerder",
+            "paste": "Vingerafdruk van je serverbeheerder (optioneel)",
+            "risk": "Als je dit leeg laat, vertrouw je het getoonde certificaat zonder het te controleren. Iedereen die deze verbinding kan onderscheppen, zou een ander certificaat kunnen tonen.",
             "mismatch": "De vingerafdruk komt niet overeen.",
             "trust": "Vertrouwen en opnieuw proberen",
             "cancel": "Annuleren",

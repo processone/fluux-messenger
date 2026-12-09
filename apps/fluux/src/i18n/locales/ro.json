@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Examinează certificatul",
-            "intro": "Fluux nu a putut verifica cine a emis acest certificat. Ai încredere în el doar dacă amprenta SHA-256 se potrivește cu cea primită de la administratorul serverului. Parola este trimisă doar după ce se potrivește.",
+            "intro": "Fluux nu a putut verifica cine a emis acest certificat. Dacă administratorul serverului ți-a dat amprenta SHA-256, o poți verifica mai jos. Parola este trimisă doar după ce ai avut încredere în certificat și conexiunea a fost verificată.",
             "account": "Cont",
             "domain": "Server",
             "address": "Adresă",
             "validity": "Valid de la {{from}} până la {{to}}",
             "fingerprint": "Amprenta SHA-256",
-            "paste": "Amprenta de la administratorul serverului",
+            "paste": "Amprenta de la administratorul serverului (opțional)",
+            "risk": "Dacă lași câmpul gol, ai încredere în certificatul afișat fără să-l verifici. Oricine poate intercepta această conexiune ar putea prezenta un alt certificat.",
             "mismatch": "Amprenta nu se potrivește.",
             "trust": "Acceptă și reîncearcă",
             "cancel": "Anulează",

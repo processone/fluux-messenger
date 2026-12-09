@@ -2,8 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { CertificateReview } from './CertificateReview'
 
-// Source: FLM-1215 fingerprint-check answer: field starts empty, Trust and retry only on an exact
-// match, Cancel is the default, and no certificate is saved by the panel itself.
+// Source: FLM-1215 fingerprint-check answer, then the captain's reply that checking is up to the
+// user: the field starts empty, Trust and retry works on an empty or exactly matching field and
+// not on a differing one, Cancel is the default, and the panel saves nothing itself.
 const FINGERPRINT = 'ab01'.repeat(16)
 const api = vi.hoisted(() => ({
   getCertificateReview: vi.fn(), trustCertificate: vi.fn(), withdrawCertificateReview: vi.fn(),
@@ -26,7 +27,7 @@ beforeEach(() => {
 })
 
 describe('CertificateReview', () => {
-  it('enables Trust and retry only on an exact fingerprint and retries after approval', async () => {
+  it('keeps Trust and retry off for a differing fingerprint and retries after an exact one', async () => {
     api.getCertificateReview.mockResolvedValue(review())
     const onRetry = vi.fn()
     render(<CertificateReview account="me@example.org" rawError="e" onRetry={onRetry} />)
@@ -34,7 +35,6 @@ describe('CertificateReview', () => {
     const field = screen.getByLabelText('login.certificate.paste') as HTMLInputElement
     const trust = screen.getByText('login.certificate.trust') as HTMLButtonElement
     expect(field.value).toBe('')
-    expect(trust.disabled).toBe(true)
     fireEvent.change(field, { target: { value: FINGERPRINT.slice(0, 63) } })
     expect(trust.disabled).toBe(true)
     expect(screen.getByRole('alert')).toBeTruthy()
@@ -43,6 +43,18 @@ describe('CertificateReview', () => {
     fireEvent.click(trust)
     await waitFor(() => expect(onRetry).toHaveBeenCalled())
     expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT.toUpperCase().match(/.{2}/g)!.join(':'))
+  })
+
+  it('trusts the shown certificate when the field is left empty', async () => {
+    api.getCertificateReview.mockResolvedValue(review())
+    const onRetry = vi.fn()
+    render(<CertificateReview account="me@example.org" rawError="e" onRetry={onRetry} />)
+    fireEvent.click(await screen.findByText('login.certificate.review'))
+    expect(screen.getByText('login.certificate.risk')).toBeTruthy()
+    expect((screen.getByText('login.certificate.trust') as HTMLButtonElement).disabled).toBe(false)
+    fireEvent.click(screen.getByText('login.certificate.trust'))
+    await waitFor(() => expect(onRetry).toHaveBeenCalled())
+    expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT)
   })
 
   it('makes Cancel the focused default and trusts nothing', async () => {

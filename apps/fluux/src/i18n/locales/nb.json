@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Se gjennom sertifikatet",
-            "intro": "Fluux kunne ikke kontrollere hvem som har utstedt dette sertifikatet. Stol bare på det hvis SHA-256-fingeravtrykket samsvarer med det serveradministratoren ga deg. Passordet sendes først når det samsvarer.",
+            "intro": "Fluux kunne ikke kontrollere hvem som har utstedt dette sertifikatet. Hvis serveradministratoren ga deg SHA-256-fingeravtrykket, kan du kontrollere det nedenfor. Passordet sendes først etter at du har valgt å stole på sertifikatet og tilkoblingen er kontrollert.",
             "account": "Konto",
             "domain": "Server",
             "address": "Adresse",
             "validity": "Gyldig fra {{from}} til {{to}}",
             "fingerprint": "SHA-256-fingeravtrykk",
-            "paste": "Fingeravtrykk fra serveradministratoren",
+            "paste": "Fingeravtrykk fra serveradministratoren (valgfritt)",
+            "risk": "Hvis du lar feltet stå tomt, stoler du på sertifikatet som vises uten å kontrollere det. Alle som kan avskjære denne tilkoblingen, kan presentere et annet sertifikat.",
             "mismatch": "Fingeravtrykket samsvarer ikke.",
             "trust": "Stol på det og prøv igjen",
             "cancel": "Avbryt",

@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Sprawdź certyfikat",
-            "intro": "Fluux nie mógł sprawdzić, kto wystawił ten certyfikat. Zaufaj mu tylko wtedy, gdy jego odcisk SHA-256 zgadza się z tym, który podał administrator serwera. Hasło zostanie wysłane dopiero po zgodności.",
+            "intro": "Fluux nie mógł sprawdzić, kto wystawił ten certyfikat. Jeśli administrator serwera podał ci jego odcisk SHA-256, możesz go sprawdzić poniżej. Hasło zostanie wysłane dopiero po tym, jak zaufasz certyfikatowi i połączenie zostanie sprawdzone.",
             "account": "Konto",
             "domain": "Serwer",
             "address": "Adres",
             "validity": "Ważny od {{from}} do {{to}}",
             "fingerprint": "Odcisk SHA-256",
-            "paste": "Odcisk od administratora serwera",
+            "paste": "Odcisk od administratora serwera (opcjonalnie)",
+            "risk": "Jeśli zostawisz to pole puste, ufasz wyświetlonemu certyfikatowi bez jego sprawdzenia. Każdy, kto potrafi przechwycić to połączenie, mógłby przedstawić inny certyfikat.",
             "mismatch": "Odcisk się nie zgadza.",
             "trust": "Zaufaj i spróbuj ponownie",
             "cancel": "Anuluj",

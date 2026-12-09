@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Preglej potrdilo",
-            "intro": "Fluux ni mogel preveriti, kdo je izdal to potrdilo. Zaupajte mu samo, če se njegov prstni odtis SHA-256 ujema s tistim, ki vam ga je dal skrbnik strežnika. Geslo se pošlje šele po ujemanju.",
+            "intro": "Fluux ni mogel preveriti, kdo je izdal to potrdilo. Če vam je skrbnik strežnika dal njegov prstni odtis SHA-256, ga lahko preverite spodaj. Geslo se pošlje šele, ko potrdilu zaupate in je povezava preverjena.",
             "account": "Račun",
             "domain": "Strežnik",
             "address": "Naslov",
             "validity": "Veljavno od {{from}} do {{to}}",
             "fingerprint": "Prstni odtis SHA-256",
-            "paste": "Prstni odtis od skrbnika strežnika",
+            "paste": "Prstni odtis od skrbnika strežnika (neobvezno)",
+            "risk": "Če to pustite prazno, zaupate prikazanemu potrdilu, ne da bi ga preverili. Vsakdo, ki lahko prestreže to povezavo, bi lahko predstavil drugo potrdilo.",
             "mismatch": "Prstni odtis se ne ujema.",
             "trust": "Zaupaj in poskusi znova",
             "cancel": "Prekliči",

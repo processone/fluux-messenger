@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Tarkista sertifikaatti",
-            "intro": "Fluux ei voinut tarkistaa, kuka tämän sertifikaatin on myöntänyt. Luota siihen vain, jos sen SHA-256-sormenjälki vastaa palvelimen ylläpitäjältä saamaasi. Salasana lähetetään vasta, kun ne täsmäävät.",
+            "intro": "Fluux ei voinut tarkistaa, kuka tämän sertifikaatin on myöntänyt. Jos palvelimen ylläpitäjä antoi sinulle sen SHA-256-sormenjäljen, voit tarkistaa sen alla. Salasana lähetetään vasta, kun olet luottanut sertifikaattiin ja yhteys on tarkistettu.",
             "account": "Tili",
             "domain": "Palvelin",
             "address": "Osoite",
             "validity": "Voimassa {{from}} – {{to}}",
             "fingerprint": "SHA-256-sormenjälki",
-            "paste": "Sormenjälki palvelimen ylläpitäjältä",
+            "paste": "Sormenjälki palvelimen ylläpitäjältä (valinnainen)",
+            "risk": "Jos jätät kentän tyhjäksi, luotat näytettyyn sertifikaattiin tarkistamatta sitä. Kuka tahansa, joka pystyy siepaamaan tämän yhteyden, voisi esittää toisen sertifikaatin.",
             "mismatch": "Sormenjälki ei täsmää.",
             "trust": "Luota ja yritä uudelleen",
             "cancel": "Peruuta",

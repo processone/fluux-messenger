@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Athbhreithnigh an deimhniú",
-            "intro": "Níorbh fhéidir le Fluux a sheiceáil cé a d'eisigh an deimhniú seo. Ná cuir muinín ann ach amháin má chomhoibríonn a mhéarlorg SHA-256 leis an gceann a thug riarthóir do fhreastalaí duit. Ní sheoltar do phasfhocal ach nuair a mheaitseálann siad.",
+            "intro": "Níorbh fhéidir le Fluux a sheiceáil cé a d'eisigh an deimhniú seo. Má thug riarthóir do fhreastalaí a mhéarlorg SHA-256 duit, is féidir leat é a sheiceáil thíos. Ní sheoltar do phasfhocal ach amháin tar éis duit muinín a chur sa deimhniú agus an nasc a sheiceáil.",
             "account": "Cuntas",
             "domain": "Freastalaí",
             "address": "Seoladh",
             "validity": "Bailí ó {{from}} go {{to}}",
             "fingerprint": "Méarlorg SHA-256",
-            "paste": "Méarlorg ó riarthóir do fhreastalaí",
+            "paste": "Méarlorg ó riarthóir do fhreastalaí (roghnach)",
+            "risk": "Má fhágann tú seo folamh, cuireann tú muinín sa deimhniú a thaispeántar gan é a sheiceáil. D'fhéadfadh aon duine atá in ann an nasc seo a idircheapadh deimhniú difriúil a chur i láthair.",
             "mismatch": "Ní hionann an méarlorg.",
             "trust": "Cuir muinín ann agus bain triail eile as",
             "cancel": "Cealaigh",

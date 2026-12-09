@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Fara yfir skírteini",
-            "intro": "Fluux gat ekki athugað hver gaf út þetta skírteini. Treystu því aðeins ef SHA-256 fingrafar þess passar við það sem kerfisstjóri þjónsins gaf þér. Lykilorðið er aðeins sent eftir að það passar.",
+            "intro": "Fluux gat ekki athugað hver gaf út þetta skírteini. Ef kerfisstjóri þjónsins gaf þér SHA-256 fingrafar þess geturðu athugað það hér að neðan. Lykilorðið er aðeins sent eftir að þú treystir skírteininu og tengingin hefur verið athuguð.",
             "account": "Reikningur",
             "domain": "Þjónn",
             "address": "Heimilisfang",
             "validity": "Gilt frá {{from}} til {{to}}",
             "fingerprint": "SHA-256 fingrafar",
-            "paste": "Fingrafar frá kerfisstjóra þjónsins",
+            "paste": "Fingrafar frá kerfisstjóra þjónsins (valfrjálst)",
+            "risk": "Ef þú skilur þetta eftir autt treystirðu skírteininu sem er sýnt án þess að athuga það. Hver sem getur hlerað þessa tengingu gæti framvísað öðru skírteini.",
             "mismatch": "Fingrafarið passar ekki.",
             "trust": "Treysta og reyna aftur",
             "cancel": "Hætta við",

@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Revisar certificado",
-            "intro": "Fluux no pudo comprobar quién emitió este certificado. Confía en él solo si su huella SHA-256 coincide con la que te dio el administrador del servidor. Tu contraseña se envía solo cuando coincide.",
+            "intro": "Fluux no pudo comprobar quién emitió este certificado. Si el administrador del servidor te dio su huella SHA-256, puedes comprobarla a continuación. Tu contraseña se envía solo después de que confíes en el certificado y se compruebe la conexión.",
             "account": "Cuenta",
             "domain": "Servidor",
             "address": "Dirección",
             "validity": "Válido del {{from}} al {{to}}",
             "fingerprint": "Huella SHA-256",
-            "paste": "Huella del administrador del servidor",
+            "paste": "Huella del administrador del servidor (opcional)",
+            "risk": "Si lo dejas vacío, confías en el certificado mostrado sin comprobarlo. Cualquiera que pueda interceptar esta conexión podría presentar un certificado distinto.",
             "mismatch": "La huella no coincide.",
             "trust": "Confiar y reintentar",
             "cancel": "Cancelar",

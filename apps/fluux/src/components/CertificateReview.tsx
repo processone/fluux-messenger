@@ -17,8 +17,9 @@ interface CertificateReviewProps {
 
 /**
  * Review certificate, Certificate changed and Forget certificate, on the refusal panel.
- * Trust is never saved here: the typed fingerprint approves one native challenge, and only
- * the fresh handshake that follows saves the certificate.
+ * Trust is never saved here: Trust and retry approves one native challenge for the certificate
+ * shown, and only the fresh handshake that follows saves it. The person may check the shown
+ * fingerprint against the administrator's by typing it; an empty field trusts on their own answer.
  */
 export function CertificateReview({ account, rawError, onRetry }: CertificateReviewProps) {
   const { t, i18n } = useTranslation()
@@ -52,8 +53,9 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
 
   const date = (seconds: number) =>
     new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }).format(new Date(seconds * 1000))
+  const empty = typed.trim() === ''
   const matches = normalizeFingerprint(typed) === review.fingerprint
-  const mismatch = typed.trim() !== '' && !matches
+  const mismatch = !empty && !matches
   const fail = (error: unknown) => setMessage(t('login.certificate.failed', { error: String(error) }))
 
   const forget = async () => {
@@ -70,7 +72,8 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
 
   const trust = async () => {
     try {
-      await trustCertificate(account, review.challenge, typed)
+      // An empty field trusts the certificate shown; the native approval binds to that one.
+      await trustCertificate(account, review.challenge, empty ? review.fingerprint : typed)
       onRetry()
     } catch (error) {
       fail(error)
@@ -129,13 +132,14 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
               className="mt-1 w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-2 py-1.5 font-mono text-xs" />
           </label>
           {mismatch && <p role="alert" className="text-xs">{t('login.certificate.mismatch')}</p>}
+          <p className="text-xs">{t('login.certificate.risk')}</p>
           <div className="flex flex-wrap gap-2">
-            {/* Cancel is the default: nothing is trusted unless the fingerprint matched and Trust was pressed. */}
+            {/* Cancel is the default: nothing is trusted unless Trust was pressed with an empty or matching field. */}
             <button type="button" autoFocus onClick={() => { setOpen(false); setTyped('') }}
               className="px-3 py-1.5 rounded-lg bg-fluux-brand text-fluux-text-on-accent text-sm">
               {t('login.certificate.cancel')}
             </button>
-            <button type="button" disabled={!matches} onClick={trust}
+            <button type="button" disabled={mismatch} onClick={trust}
               className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm disabled:opacity-50">
               {t('login.certificate.trust')}
             </button>

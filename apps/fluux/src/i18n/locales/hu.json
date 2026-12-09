@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Tanúsítvány áttekintése",
-            "intro": "A Fluux nem tudta ellenőrizni, ki állította ki ezt a tanúsítványt. Csak akkor bízzon benne, ha az SHA-256 ujjlenyomata egyezik azzal, amelyet a szerver adminisztrátora adott. A jelszó csak az egyezés után kerül elküldésre.",
+            "intro": "A Fluux nem tudta ellenőrizni, ki állította ki ezt a tanúsítványt. Ha a szerver adminisztrátora megadta az SHA-256 ujjlenyomatát, ellenőrizheti lentebb. A jelszó csak azután kerül elküldésre, hogy megbízik a tanúsítványban, és a kapcsolat ellenőrzése megtörtént.",
             "account": "Fiók",
             "domain": "Szerver",
             "address": "Cím",
             "validity": "Érvényes: {{from}} – {{to}}",
             "fingerprint": "SHA-256 ujjlenyomat",
-            "paste": "Ujjlenyomat a szerver adminisztrátorától",
+            "paste": "Ujjlenyomat a szerver adminisztrátorától (nem kötelező)",
+            "risk": "Ha üresen hagyja, ellenőrzés nélkül megbízik a megjelenített tanúsítványban. Bárki, aki képes elfogni ezt a kapcsolatot, más tanúsítványt mutathatna be.",
             "mismatch": "Az ujjlenyomat nem egyezik.",
             "trust": "Megbízás és újrapróbálás",
             "cancel": "Mégse",

@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Zkontrolovat certifikát",
-            "intro": "Fluux nemohl ověřit, kdo tento certifikát vydal. Důvěřujte mu, jen pokud jeho otisk SHA-256 odpovídá otisku od správce serveru. Heslo se odešle až po shodě.",
+            "intro": "Fluux nemohl ověřit, kdo tento certifikát vydal. Pokud vám správce serveru dal jeho otisk SHA-256, můžete ho zkontrolovat níže. Heslo se odešle až poté, co certifikátu zvěříte důvěru a spojení bude ověřeno.",
             "account": "Účet",
             "domain": "Server",
             "address": "Adresa",
             "validity": "Platný od {{from}} do {{to}}",
             "fingerprint": "Otisk SHA-256",
-            "paste": "Otisk od správce serveru",
+            "paste": "Otisk od správce serveru (volitelné)",
+            "risk": "Pokud pole necháte prázdné, důvěřujete zobrazenému certifikátu bez ověření. Kdokoli, kdo toto spojení dokáže zachytit, by mohl předložit jiný certifikát.",
             "mismatch": "Otisk nesouhlasí.",
             "trust": "Důvěřovat a zkusit znovu",
             "cancel": "Zrušit",

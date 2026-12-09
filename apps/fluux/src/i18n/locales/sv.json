@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Granska certifikatet",
-            "intro": "Fluux kunde inte kontrollera vem som har utfärdat certifikatet. Lita bara på det om dess SHA-256-fingeravtryck stämmer med det som serveradministratören gav dig. Ditt lösenord skickas först när de stämmer.",
+            "intro": "Fluux kunde inte kontrollera vem som har utfärdat certifikatet. Om serveradministratören gav dig dess SHA-256-fingeravtryck kan du kontrollera det nedan. Ditt lösenord skickas först när du har valt att lita på certifikatet och anslutningen har kontrollerats.",
             "account": "Konto",
             "domain": "Server",
             "address": "Adress",
             "validity": "Giltigt från {{from}} till {{to}}",
             "fingerprint": "SHA-256-fingeravtryck",
-            "paste": "Fingeravtryck från serveradministratören",
+            "paste": "Fingeravtryck från serveradministratören (valfritt)",
+            "risk": "Om du lämnar fältet tomt litar du på det visade certifikatet utan att kontrollera det. Den som kan avlyssna den här anslutningen skulle kunna visa ett annat certifikat.",
             "mismatch": "Fingeravtrycket stämmer inte.",
             "trust": "Lita på det och försök igen",
             "cancel": "Avbryt",

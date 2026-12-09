@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Revisa el certificat",
-            "intro": "Fluux no ha pogut comprovar qui ha emès aquest certificat. Confieu-hi només si l'empremta SHA-256 coincideix amb la que us ha donat l'administrador del servidor. La contrasenya només s'envia quan coincideixi.",
+            "intro": "Fluux no ha pogut comprovar qui ha emès aquest certificat. Si l'administrador del servidor us ha donat la seva empremta SHA-256, podeu comprovar-la a continuació. La contrasenya només s'envia després que confieu en el certificat i es comprovi la connexió.",
             "account": "Compte",
             "domain": "Servidor",
             "address": "Adreça",
             "validity": "Vàlid del {{from}} al {{to}}",
             "fingerprint": "Empremta SHA-256",
-            "paste": "Empremta de l'administrador del servidor",
+            "paste": "Empremta de l'administrador del servidor (opcional)",
+            "risk": "Si deixeu això buit, confieu en el certificat mostrat sense comprovar-lo. Qualsevol persona capaç d'interceptar aquesta connexió podria presentar un certificat diferent.",
             "mismatch": "L'empremta no coincideix.",
             "trust": "Confia-hi i torna-ho a provar",
             "cancel": "Cancel·la",

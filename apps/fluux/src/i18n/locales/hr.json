@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Pregledaj certifikat",
-            "intro": "Fluux nije mogao provjeriti tko je izdao ovaj certifikat. Vjerujte mu samo ako njegov SHA-256 otisak odgovara onome koji vam je dao administrator poslužitelja. Lozinka se šalje tek nakon podudaranja.",
+            "intro": "Fluux nije mogao provjeriti tko je izdao ovaj certifikat. Ako vam je administrator poslužitelja dao njegov SHA-256 otisak, možete ga provjeriti u nastavku. Lozinka se šalje tek nakon što certifikatu date povjerenje i veza se provjeri.",
             "account": "Račun",
             "domain": "Poslužitelj",
             "address": "Adresa",
             "validity": "Vrijedi od {{from}} do {{to}}",
             "fingerprint": "SHA-256 otisak",
-            "paste": "Otisak od administratora poslužitelja",
+            "paste": "Otisak od administratora poslužitelja (neobavezno)",
+            "risk": "Ako ovo ostavite prazno, vjerujete prikazanom certifikatu bez provjere. Svatko tko može presresti ovu vezu mogao bi predstaviti drukčiji certifikat.",
             "mismatch": "Otisak se ne podudara.",
             "trust": "Vjeruj i pokušaj ponovno",
             "cancel": "Odustani",

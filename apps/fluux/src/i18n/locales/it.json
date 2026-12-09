@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Esamina il certificato",
-            "intro": "Fluux non ha potuto verificare chi ha emesso questo certificato. Considera attendibile solo se la sua impronta SHA-256 corrisponde a quella fornita dall’amministratore del server. La password viene inviata solo dopo la corrispondenza.",
+            "intro": "Fluux non ha potuto verificare chi ha emesso questo certificato. Se l’amministratore del server ti ha dato la sua impronta SHA-256, puoi verificarla qui sotto. La password viene inviata solo dopo che hai considerato attendibile il certificato e la connessione è stata verificata.",
             "account": "Account",
             "domain": "Server",
             "address": "Indirizzo",
             "validity": "Valido dal {{from}} al {{to}}",
             "fingerprint": "Impronta SHA-256",
-            "paste": "Impronta fornita dall’amministratore del server",
+            "paste": "Impronta fornita dall’amministratore del server (facoltativa)",
+            "risk": "Se lasci questo campo vuoto, consideri attendibile il certificato mostrato senza verificarlo. Chiunque sia in grado di intercettare questa connessione potrebbe presentare un certificato diverso.",
             "mismatch": "L’impronta non corrisponde.",
             "trust": "Considera attendibile e riprova",
             "cancel": "Annulla",

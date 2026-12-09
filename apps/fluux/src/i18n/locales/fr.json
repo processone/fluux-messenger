@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Examiner le certificat",
-            "intro": "Fluux n’a pas pu vérifier qui a émis ce certificat. Ne lui faites confiance que si son empreinte SHA-256 correspond à celle que votre administrateur de serveur vous a donnée. Votre mot de passe n’est envoyé qu’après la correspondance.",
+            "intro": "Fluux n’a pas pu vérifier qui a émis ce certificat. Si votre administrateur de serveur vous a donné son empreinte SHA-256, vous pouvez la vérifier ci-dessous. Votre mot de passe n’est envoyé qu’après que vous avez fait confiance au certificat et que la connexion a été vérifiée.",
             "account": "Compte",
             "domain": "Serveur",
             "address": "Adresse",
             "validity": "Valide du {{from}} au {{to}}",
             "fingerprint": "Empreinte SHA-256",
-            "paste": "Empreinte de votre administrateur de serveur",
+            "paste": "Empreinte de votre administrateur de serveur (facultatif)",
+            "risk": "Si vous laissez ce champ vide, vous faites confiance au certificat affiché sans le vérifier. Toute personne capable d’intercepter cette connexion pourrait présenter un autre certificat.",
             "mismatch": "L’empreinte ne correspond pas.",
             "trust": "Faire confiance et réessayer",
             "cancel": "Annuler",

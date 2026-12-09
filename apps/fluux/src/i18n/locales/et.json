@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Vaata sertifikaat üle",
-            "intro": "Fluux ei suutnud kontrollida, kes selle sertifikaadi välja andis. Usalda seda ainult siis, kui selle SHA-256 sõrmejälg langeb kokku serveri administraatori antuga. Parool saadetakse alles pärast kokkulangemist.",
+            "intro": "Fluux ei suutnud kontrollida, kes selle sertifikaadi välja andis. Kui serveri administraator andis sulle selle SHA-256 sõrmejälje, saad seda allpool kontrollida. Parool saadetakse alles pärast seda, kui oled sertifikaati usaldanud ja ühendus on kontrollitud.",
             "account": "Konto",
             "domain": "Server",
             "address": "Aadress",
             "validity": "Kehtib alates {{from}} kuni {{to}}",
             "fingerprint": "SHA-256 sõrmejälg",
-            "paste": "Sõrmejälg serveri administraatorilt",
+            "paste": "Sõrmejälg serveri administraatorilt (valikuline)",
+            "risk": "Kui jätad välja tühjaks, usaldad kuvatud sertifikaati seda kontrollimata. Igaüks, kes suudab selle ühenduse vahele võtta, võiks esitada hoopis teise sertifikaadi.",
             "mismatch": "Sõrmejälg ei ühti.",
             "trust": "Usalda ja proovi uuesti",
             "cancel": "Tühista",

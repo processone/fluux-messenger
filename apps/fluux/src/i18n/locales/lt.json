@@ -25,13 +25,14 @@
     "login": {
         "certificate": {
             "review": "Peržiūrėti sertifikatą",
-            "intro": "Fluux nepavyko patikrinti, kas išdavė šį sertifikatą. Juo pasitikėkite tik jei jo SHA-256 kontrolinis kodas sutampa su gautu iš serverio administratoriaus. Slaptažodis siunčiamas tik jiems sutapus.",
+            "intro": "Fluux nepavyko patikrinti, kas išdavė šį sertifikatą. Jei serverio administratorius davė jums jo SHA-256 kontrolinį kodą, galite jį patikrinti žemiau. Slaptažodis siunčiamas tik jums įsitikinus sertifikatu ir patikrinus ryšį.",
             "account": "Paskyra",
             "domain": "Serveris",
             "address": "Adresas",
             "validity": "Galioja nuo {{from}} iki {{to}}",
             "fingerprint": "SHA-256 kontrolinis kodas",
-            "paste": "Kontrolinis kodas iš serverio administratoriaus",
+            "paste": "Kontrolinis kodas iš serverio administratoriaus (neprivaloma)",
+            "risk": "Jei paliksite tuščią, pasitikėsite rodomu sertifikatu jo netikrindami. Bet kas, galintis perimti šį ryšį, galėtų pateikti kitą sertifikatą.",
             "mismatch": "Kontrolinis kodas nesutampa.",
             "trust": "Pasitikėti ir bandyti dar kartą",
             "cancel": "Atšaukti",

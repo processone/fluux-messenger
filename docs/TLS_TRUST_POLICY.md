@@ -247,15 +247,19 @@ not change and no level accepts such a certificate: a level still ranks only the
 encryption, and a certificate nobody vouched for stays outside the levels.
 
 On macOS, Windows and Linux the sign-in refusal panel instead offers **Review certificate**,
-with Advanced mode on or off, when the only fault is an unknown issuer. The person pastes the
-64-digit SHA-256 fingerprint the server's administrator gave them; case, colons and spaces
-are ignored and **Trust and retry** is enabled only on an exact match. Cancel is the default.
+with Advanced mode on or off, when the only fault is an unknown issuer. The panel shows the
+64-digit SHA-256 fingerprint of the certificate the server presented. The person may check
+it against the one the server's administrator gave them by typing or pasting it (case,
+colons and spaces are ignored): **Trust and retry** is then enabled only on an exact match.
+Leaving the field empty is allowed and trusts the certificate shown, on the person's own
+answer; a filled field that differs keeps Trust off. A sentence above the buttons names that
+risk, and Cancel is the default.
 
 - **Native decision.** The refusal creates a single-use challenge in the native proxy. The
   newest refusal for an account replaces the earlier challenge and withdraws its approval,
   except a refusal from another endpoint of the same retry (a domain whose SRV lists direct
-  TLS and STARTTLS refuses at the first before the approved one is tried). Typing the
-  fingerprint approves the challenge for that window, XMPP domain, address, port and route
+  TLS and STARTTLS refuses at the first before the approved one is tried). Trusting, with a matching or empty
+  field, approves the challenge for that window, XMPP domain, address, port and route
   (direct TLS or STARTTLS); the next matching handshake consumes the approval, and it
   expires after two minutes. Cancel only closes the form, and nothing is trusted until the
   fresh handshake succeeds.
