@@ -257,6 +257,9 @@ fn transport_error_class_from_error(message: &str) -> Option<String> {
 /// Used for pre-bridge failures, where no stream was opened. No RFC 7395 `<close/>`
 /// goes first: xmpp.js emits 'close' for it, and the SDK's handshake 'close' handler
 /// (`Connection.ts`) then fails the attempt before the 'disconnect' that carries the reason.
+///
+/// The client's close is read before returning: dropping TCP first resets the connection,
+/// and WebKit then reports a socket error in place of the reason.
 async fn send_close_with_reason(
     ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
     reason: String,
@@ -268,6 +271,7 @@ async fn send_close_with_reason(
                 reason: reason.into(),
             })))
             .await;
+        while let Some(Ok(_)) = ws.next().await {}
     })
     .await;
 }
@@ -687,6 +691,7 @@ impl XmppProxy {
 }
 
 /// Numbered attempts check listener ownership before setup and measured TLS before bridge startup.
+#[allow(clippy::too_many_arguments)]
 async fn handle_connection(
     ws_stream: tokio::net::TcpStream,
     server_input: &str,

@@ -278,6 +278,39 @@ async fn expired_and_wrong_name_certificates_get_no_review() {
     }
 }
 
+// A refused sign-in must reach the app with its reason, or it cannot offer Review certificate. A proxy
+// that drops TCP before the client answers the close frame resets the connection, and WebKit then
+// reports a socket error in place of the reason.
+#[tokio::test]
+async fn a_refusal_keeps_the_socket_open_until_the_client_answers_the_close() {
+    let _proxy = PROXY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = trusted::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    trusted::reset_for_tests(std::env::temp_dir().join(format!("fluux-close-{}.json", std::process::id())));
+    let received = Arc::new(StdMutex::new(Vec::new()));
+    let port = serve(vec![fx::SELF.cert], &fx::SELF, false, received).await;
+    let url = start(target(port, false), ME).await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("{url}/?fluux-attempt=close"))
+        .await
+        .unwrap();
+    socket
+        .send(Message::Text(
+            format!("<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='{DOMAIN}' version='1.0'/>").into(),
+        ))
+        .await
+        .unwrap();
+    let wait = std::time::Duration::from_secs(15);
+    let message = tokio::time::timeout(wait, socket.next()).await.unwrap();
+    assert!(matches!(message, Some(Ok(Message::Close(Some(_))))), "{message:?}");
+    // The client's answer is queued but not yet sent: nothing but a close from the proxy ends this read.
+    let tokio_tungstenite::MaybeTlsStream::Plain(tcp) = socket.get_ref() else { panic!("not plain TCP") };
+    let early = tokio::time::timeout(std::time::Duration::from_millis(300), tcp.peek(&mut [0u8; 1])).await;
+    assert!(early.is_err(), "the proxy closed TCP before the client answered: {early:?}");
+    // The next read sends the answer, and the proxy then closes without a reset.
+    let end = tokio::time::timeout(wait, socket.next()).await.unwrap();
+    assert!(end.is_none(), "{end:?}");
+    stop_proxy().await.unwrap();
+}
+
 // Sign-in by domain: SRV lists a direct TLS endpoint and a STARTTLS endpoint that both present
 // the certificate. The refusal reviewed comes from the last endpoint, so the retry meets the
 // first endpoint first and is refused there; trust must still complete at the approved one.

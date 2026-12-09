@@ -116,10 +116,11 @@ impl Records {
     }
 }
 
+type Store = Mutex<Option<Result<Arc<Records>, String>>>;
+
 /// Holds the open file, or the reason it could not be opened: an unreadable file must
 /// refuse sign-in rather than read as "no certificate".
-static STORE: LazyLock<Mutex<Option<Result<Arc<Records>, String>>>> =
-    LazyLock::new(|| Mutex::new(None));
+static STORE: LazyLock<Store> = LazyLock::new(|| Mutex::new(None));
 
 /// Opens (or replaces) the record file.
 pub(crate) fn open(path: std::path::PathBuf) {
