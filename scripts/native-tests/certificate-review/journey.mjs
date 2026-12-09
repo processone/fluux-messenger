@@ -124,7 +124,7 @@ export async function run(client, config, evidence, appPid, picture) {
   }
   const stored = who => native('get_trusted_certificate', { account: who })
   const url = (route, port) => `${route}://127.0.0.1:${port}`
-  const expectRefusedWithReview = async (label, result, kind = 'untrusted') => {
+  const expectRefusedWithReview = async (label, result, kind = 'unknown-issuer') => {
     assert.equal(result.signedIn, false, `${label}: the app must not sign in`)
     assert.equal(result.offered, true, `${label}: Review certificate must be offered`)
     assert.equal(result.review, kind)

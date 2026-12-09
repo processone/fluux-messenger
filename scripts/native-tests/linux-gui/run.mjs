@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { access, chmod, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, cp, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -254,6 +254,10 @@ async function main() {
       process.off('SIGTERM', onTerm)
       process.off('SIGINT', onInt)
       try { await log?.close() } finally {
+        // The app's own log lives in the disposable profile; a failed journey is diagnosed from it.
+        for (const identity of await readdir(join(profile, 'data')).catch(() => [])) {
+          await cp(join(profile, 'data', identity, 'logs'), join(options.evidence, 'app-logs', identity), { recursive: true }).catch(error => { if (error.code !== 'ENOENT') throw error })
+        }
         await rm(profile, { recursive: true, force: true })
         await writeFile(join(options.evidence, 'cleanup.json'), JSON.stringify({ profile, removed: true, group: child?.pid, remaining: child?.pid ? await groupMembers(child.pid) : [], inheritedDisplayUntouched: true, interrupted: interrupted ?? null }, null, 2))
       }
