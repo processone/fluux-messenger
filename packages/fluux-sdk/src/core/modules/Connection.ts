@@ -695,7 +695,8 @@ export class Connection extends BaseModule {
 
   /**
    * Set callback for stanza routing.
-   * Called for each incoming stanza to route to modules.
+   * Called once for each incoming stanza, roster pushes included, to publish it on
+   * the raw feed and route it to modules.
    */
   setStanzaHandler(handler: (stanza: Element) => void): void {
     this.onStanza = handler
@@ -2209,8 +2210,9 @@ export class Connection extends BaseModule {
     return xmppClient
   }
 
+  // The stanza handler publishes each stanza on the client's raw feed (onStanza)
+  // before routing it, so emitting it here too would hand every subscriber two copies.
   private deliverStanza(stanza: Element): void {
-    this.emit('stanza', stanza)
     this.onStanza?.(stanza)
   }
 
@@ -2695,15 +2697,10 @@ export class Connection extends BaseModule {
     // Register IQ handlers using iq-callee
     const iqCallee = this.xmpp.iqCallee
     if (iqCallee) {
-      // Roster pushes (type="set") - handled by emitting stanza event
-      iqCallee.set('jabber:iq:roster', 'query', (context: { stanza: Element }) => {
-        this.emit('stanza', context.stanza)
-        // Route to RosterModule via callback
-        if (this.onStanza) {
-          this.onStanza(context.stanza)
-        }
-        return true // Return truthy to indicate we handled it (sends empty result)
-      })
+      // Roster pushes (type="set"): this handler only answers them with an empty result.
+      // xmpp.js also emits each push as a 'stanza', and the stanza listener below
+      // delivers it once, holding it behind an inline resumption like any other stanza.
+      iqCallee.set('jabber:iq:roster', 'query', () => true)
 
       // Disco#info queries (type="get") - XEP-0030/XEP-0115
       iqCallee.get(NS_DISCO_INFO, 'query', (context: { stanza?: Element; element?: Element }) => {
