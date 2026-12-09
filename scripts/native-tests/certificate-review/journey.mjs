@@ -27,8 +27,8 @@ export async function run(client, config, evidence, appPid, picture) {
   async function fill(selector, value) {
     const id = await until(() => client.element(selector), `${selector} did not appear`)
     await until(async () => assert.equal(await client.execute('return document.querySelector(arguments[0]).disabled', [selector]), false), `${selector} stayed disabled`)
-    await client.command('POST', `/session/${client.id}/element/${id}/clear`, {})
-    if (value !== '') await client.command('POST', `/session/${client.id}/element/${id}/value`, { text: value })
+    // Select all and delete with keys: WebDriver's clear can leave a React input's old text, which the typing then appends to.
+    await client.command('POST', `/session/${client.id}/element/${id}/value`, { text: `\uE009a\uE000\uE003${value}` })
     assert.equal(await client.execute('return document.querySelector(arguments[0]).value', [selector]), value)
   }
   const textButton = async label => {
@@ -113,6 +113,7 @@ export async function run(client, config, evidence, appPid, picture) {
     const line = await until(async () => (await text('[data-testid="tls-fact-identity"]')) || assert.fail('no identity line'), 'The identity line did not appear')
     await picture('connection-details')
     await client.command('POST', `/session/${client.id}/actions`, { actions: [{ type: 'key', id: 'k', actions: [{ type: 'keyDown', value: '' }, { type: 'keyUp', value: '' }] }] })
+    await until(async () => assert.equal(await find('[data-testid="tls-fact-identity"]'), false), 'Connection details did not close')
     return line
   }
   const forgetInProfile = async () => {
