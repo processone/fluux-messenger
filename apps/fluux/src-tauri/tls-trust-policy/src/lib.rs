@@ -19,7 +19,7 @@ pub const RC4_SUITES: &[u16] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Identity {
     Verified,
-    /// The person trusted this exact server certificate after checking its fingerprint.
+    /// The person trusted this exact server certificate as shown to them, whether or not they checked its fingerprint.
     /// It ranks like `Verified`; the caller proves the pin match, name, dates and signature.
     Pinned,
     Bypassed,
@@ -241,7 +241,7 @@ mod tests {
         }
     }
 
-    // The approved identity-line answer: a fingerprint-checked certificate ranks exactly like a
+    // The approved identity-line answer: a certificate the person trusted ranks exactly like a
     // verified one, so every level and minimum row matches; only a bypass stays unranked.
     #[test]
     fn a_pinned_identity_ranks_like_a_verified_one() {
