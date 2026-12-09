@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { BadgeDiagnosticJournal, BADGE_DIAGNOSTICS_KEY, BADGE_DIAGNOSTICS_LIMITS, resetBadgeDiagnosticsForTesting, startBadgeDiagnostics, recordBadgeDiagnostic, exportBadgeDiagnostics } from './badgeDiagnostics'
+import { BadgeDiagnosticJournal, BADGE_DIAGNOSTICS_KEY, BADGE_DIAGNOSTICS_LIMITS, BADGE_DIAGNOSTICS_WRITE_DELAY_MS, resetBadgeDiagnosticsForTesting, startBadgeDiagnostics, recordBadgeDiagnostic, exportBadgeDiagnostics } from './badgeDiagnostics'
 
 // Intent: the accepted automatic diagnostic contract, not a general logging API.
 // Real journal reads/writes own privacy and retention; connected tests own badge decisions.
@@ -61,6 +61,7 @@ describe('automatic private badge journal', () => {
   it('sanitizes persisted events again and refuses malformed or oversized storage', () => {
     const journal = new BadgeDiagnosticJournal(() => localStorage)
     journal.record(arrival)
+    journal.sweep()
     const events = JSON.parse(localStorage.getItem(BADGE_DIAGNOSTICS_KEY)!)
     events[0].entity = 'sender@example.test'
     events[0].body = 'Sensitive persisted payload'
@@ -94,7 +95,54 @@ describe('automatic private badge journal', () => {
     expect(JSON.parse(exportBadgeDiagnostics()).events).toHaveLength(1)
     vi.advanceTimersByTime(BADGE_DIAGNOSTICS_LIMITS.ageMs)
     expect(JSON.parse(localStorage.getItem(BADGE_DIAGNOSTICS_KEY)!)).toEqual([])
+    // A journal that emptied by expiry still expires what it records next.
+    recordBadgeDiagnostic(arrival)
+    vi.advanceTimersByTime(BADGE_DIAGNOSTICS_WRITE_DELAY_MS)
+    expect(JSON.parse(localStorage.getItem(BADGE_DIAGNOSTICS_KEY)!)).toHaveLength(1)
+    vi.advanceTimersByTime(BADGE_DIAGNOSTICS_LIMITS.ageMs)
+    expect(JSON.parse(localStorage.getItem(BADGE_DIAGNOSTICS_KEY)!)).toEqual([])
     stop()
+  })
+
+  // Intent: recording must not re-serialize and rewrite the whole journal for each event. With a full
+  // journal that was a write of about 240 KB per event, several per message arrival.
+  it('records into a full journal without writing storage, then saves the whole journal once per write window', () => {
+    vi.useFakeTimers()
+    startBadgeDiagnostics()
+    for (let n = 0; n < BADGE_DIAGNOSTICS_LIMITS.events; n++) recordBadgeDiagnostic({ ...arrival, unreadAfter: n })
+    vi.advanceTimersByTime(BADGE_DIAGNOSTICS_WRITE_DELAY_MS)
+    const full = localStorage.getItem(BADGE_DIAGNOSTICS_KEY)
+    expect(JSON.parse(full!)).toHaveLength(1000)
+    const setItem = vi.spyOn(localStorage, 'setItem')
+    setItem.mockClear()
+    for (let n = 0; n < 50; n++) recordBadgeDiagnostic({ ...arrival, phase: 'storage', status: 'succeeded', unreadAfter: n })
+    expect(setItem).not.toHaveBeenCalledWith(BADGE_DIAGNOSTICS_KEY, expect.anything())
+    expect(localStorage.getItem(BADGE_DIAGNOSTICS_KEY)).toBe(full)
+    vi.advanceTimersByTime(BADGE_DIAGNOSTICS_WRITE_DELAY_MS - 1)
+    expect(setItem).not.toHaveBeenCalledWith(BADGE_DIAGNOSTICS_KEY, expect.anything())
+    vi.advanceTimersByTime(1)
+    expect(setItem.mock.calls.filter(([key]) => key === BADGE_DIAGNOSTICS_KEY)).toHaveLength(1)
+    const saved = JSON.parse(localStorage.getItem(BADGE_DIAGNOSTICS_KEY)!)
+    expect(saved).toHaveLength(1000)
+    expect(saved.slice(-50)).toEqual(Array.from({ length: 50 }, (_, n) => expect.objectContaining({ phase: 'storage', status: 'succeeded', unreadAfter: n })))
+    expect(saved).toEqual(JSON.parse(exportBadgeDiagnostics()).events)
+  })
+
+  // Intent: the journal survives ordinary restarts; a page closed or sent to the background may
+  // never run the pending write's timer.
+  it.each([
+    ['closed', () => window.dispatchEvent(new Event('pagehide'))],
+    ['sent to the background', () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      document.dispatchEvent(new Event('visibilitychange'))
+    }],
+  ])('saves recorded events at once when the page is %s', (_, hide) => {
+    vi.useFakeTimers()
+    startBadgeDiagnostics()
+    recordBadgeDiagnostic(arrival)
+    expect(JSON.parse(localStorage.getItem(BADGE_DIAGNOSTICS_KEY)!)).toEqual([])
+    hide()
+    expect(JSON.parse(localStorage.getItem(BADGE_DIAGNOSTICS_KEY)!)).toEqual([expect.objectContaining({ phase: 'arrival', status: 'accepted', unreadAfter: 1 })])
   })
   it('starts and records on supported WebKit without randomUUID or Object.hasOwn', () => {
     const randomValues = crypto.getRandomValues.bind(crypto)

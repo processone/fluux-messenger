@@ -2,6 +2,11 @@ import { subscribeDiagnostics, chatStore, roomStore, connectionStore, getStorage
 
 export const BADGE_DIAGNOSTICS_KEY = 'fluux:badge-diagnostics:v1'
 export const BADGE_DIAGNOSTICS_LIMITS = { events: 1000, bytes: 1024 * 1024, ageMs: 7 * 24 * 60 * 60 * 1000 } as const
+/**
+ * Longest time a recorded event waits in memory before the whole journal is saved.
+ * Saving rewrites every event, a few hundred kilobytes when full, so a burst of arrivals shares one write.
+ */
+export const BADGE_DIAGNOSTICS_WRITE_DELAY_MS = 1000
 const phases = ['decrypt-start', 'decrypt-complete', 'arrival', 'storage', 'read-state', 'read-decision', 'visibility', 'badge-request', 'badge-result', 'recount'] as const
 const statuses = ['pending', 'succeeded', 'failed', 'discarded', 'unavailable', 'unsupported', 'accepted', 'refused', 'stale', 'changed', 'observed'] as const
 const numbers = ['unreadBefore', 'unreadAfter', 'mentionsBefore', 'mentionsAfter', 'count', 'chats', 'rooms', 'events'] as const
@@ -96,7 +101,8 @@ export class BadgeDiagnosticJournal {
     })
     if (!event) return
     this.events.push(event)
-    this.sweep()
+    // Age and size limits apply when the journal is saved or exported; see sweep().
+    if (this.events.length > BADGE_DIAGNOSTICS_LIMITS.events) this.events.shift()
   }
 
   nextExpiryDelay(): number | undefined {
@@ -109,9 +115,13 @@ export class BadgeDiagnosticJournal {
     this.events = this.events.filter(event => event.time > now - BADGE_DIAGNOSTICS_LIMITS.ageMs && event.time <= now)
       .slice(-BADGE_DIAGNOSTICS_LIMITS.events)
     // Records contain ASCII only; reserve space for the export's fixed metadata.
-    while (JSON.stringify(this.events).length > BADGE_DIAGNOSTICS_LIMITS.bytes - 2048) this.events.shift()
+    let saved = JSON.stringify(this.events)
+    while (saved.length > BADGE_DIAGNOSTICS_LIMITS.bytes - 2048) {
+      this.events.shift()
+      saved = JSON.stringify(this.events)
+    }
     try {
-      this.storage().setItem(BADGE_DIAGNOSTICS_KEY, JSON.stringify(this.events))
+      this.storage().setItem(BADGE_DIAGNOSTICS_KEY, saved)
       this.persistence = 'available'
     } catch { this.persistence = 'unavailable' }
   }
@@ -133,16 +143,44 @@ function current(): BadgeDiagnosticJournal {
 
 export function recordBadgeDiagnostic(input: Input): void {
   // Diagnostics must never prevent an arrival, read transition or native badge call.
-  try { current().record({ ...input, accountScope: input.accountScope ?? getStorageScopeJid() ?? '' }); if (stop) scheduleSweep() } catch { /* Nonessential local diagnostics. */ }
+  try {
+    current().record({ ...input, accountScope: input.accountScope ?? getStorageScopeJid() ?? '' })
+    scheduleWrite()
+    // A newer event never expires before the one the pending timer waits for.
+    if (stop && expiryTimer === undefined) scheduleSweep()
+  } catch { /* Nonessential local diagnostics. */ }
 }
-export function exportBadgeDiagnostics(): string { return current().export() }
+export function exportBadgeDiagnostics(): string {
+  // Export saves the journal itself.
+  cancelWrite()
+  return current().export()
+}
 
 let stop: (() => void) | undefined
 let expiryTimer: ReturnType<typeof setTimeout> | undefined
+let writeTimer: ReturnType<typeof setTimeout> | undefined
 function scheduleSweep(): void {
   clearTimeout(expiryTimer)
+  expiryTimer = undefined
   const delay = current().nextExpiryDelay()
-  if (delay !== undefined) expiryTimer = setTimeout(() => { current().sweep(); scheduleSweep() }, delay)
+  if (delay !== undefined) expiryTimer = setTimeout(() => { expiryTimer = undefined; current().sweep(); scheduleSweep() }, delay)
+}
+// Never through current(): a write left over from a purge must not open a new journal.
+function scheduleWrite(): void {
+  writeTimer ??= setTimeout(() => { writeTimer = undefined; journal?.sweep() }, BADGE_DIAGNOSTICS_WRITE_DELAY_MS)
+}
+function cancelWrite(): void {
+  clearTimeout(writeTimer)
+  writeTimer = undefined
+}
+/** Saves a pending journal write at once, for exits that may run neither the timer nor pagehide. */
+export function flushBadgeDiagnostics(): void {
+  if (writeTimer === undefined) return
+  cancelWrite()
+  journal?.sweep()
+}
+function writeWhenHidden(): void {
+  if (document.visibilityState === 'hidden') flushBadgeDiagnostics()
 }
 /** Start before React renders; no debug switch, server request or account access. */
 export function startBadgeDiagnostics(): () => void {
@@ -151,6 +189,10 @@ export function startBadgeDiagnostics(): () => void {
 
 function installBadgeDiagnostics(): () => void {
   if (stop) return stop
+  // Before any subscription, so a host without a window fails here and leaves nothing installed.
+  // A page being closed or sent to the background may not run the pending timer.
+  window.addEventListener('pagehide', flushBadgeDiagnostics)
+  document.addEventListener('visibilitychange', writeWhenHidden)
   current().sweep()
   let chatScope = getStorageScopeJid()
   let chatEpoch = readStateGeneration('chat', '').store
@@ -193,7 +235,14 @@ function installBadgeDiagnostics(): () => void {
       if (state.windowVisible !== before.windowVisible) recordBadgeDiagnostic({ phase: 'visibility', status: 'changed', visible: state.windowVisible })
     }),
   ]
-  stop = () => { subscriptions.forEach(off => off()); clearTimeout(expiryTimer); stop = undefined }
+  stop = () => {
+    subscriptions.forEach(off => off())
+    window.removeEventListener('pagehide', flushBadgeDiagnostics)
+    document.removeEventListener('visibilitychange', writeWhenHidden)
+    clearTimeout(expiryTimer)
+    expiryTimer = undefined
+    stop = undefined
+  }
   scheduleSweep()
   return stop
 }
@@ -202,9 +251,10 @@ function installBadgeDiagnostics(): () => void {
 export function purgeBadgeDiagnostics(): void {
   clearTimeout(expiryTimer)
   expiryTimer = undefined
+  cancelWrite()
   journal = undefined
   try { localStorage.removeItem(BADGE_DIAGNOSTICS_KEY) } catch { /* Storage may already be unavailable. */ }
 }
 
 /** Test isolation without clearing unrelated app storage. */
-export function resetBadgeDiagnosticsForTesting(): void { stop?.(); journal = undefined }
+export function resetBadgeDiagnosticsForTesting(): void { stop?.(); cancelWrite(); journal = undefined }

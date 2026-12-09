@@ -1149,7 +1149,10 @@ The record can still reveal timing and usage counts; review it before sharing. F
 uploads nothing automatically.
 
 Retention is the most recent **1,000 events**, at most **one MiB**, with events older
-than **seven days** removed on startup, recording, export and scheduled idle expiry.
+than **seven days** removed on startup, each save, export and scheduled idle expiry.
+Recording only adds the event in memory. Saving rewrites the whole journal, so Fluux saves
+it at most once a second after a recording, at once when the page is hidden or closed or the
+desktop app quits, and on export; a crash or forced exit can lose up to the last second of events.
 The local journal survives ordinary restarts when storage is available. An explicit
 full local-data wipe removes its saved and in-memory history too. It cannot reconstruct
 events from before this feature or prove another device's behavior. Decryption algorithms, read-state policy and badge
