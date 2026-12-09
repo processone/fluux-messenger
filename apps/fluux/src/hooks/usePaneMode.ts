@@ -3,8 +3,9 @@ import { platform } from '@/platform'
 
 /**
  * How the conversation list and the conversation share the window. This module is the only owner of
- * that decision; the style sheet reads it from <html data-panes> through the `one-pane:`,
- * `two-pane:` and `multi-pane:` (two or slide-over) Tailwind variants, and code reads it here.
+ * that decision, and code reads it here. The `two-pane:` and `multi-pane:` (two or slide-over)
+ * Tailwind variants follow the 768 px media query themselves, and read what this module sets on
+ * <html> only in compact landscape.
  *
  * - `one`: the list and the conversation take the window one at a time (a back arrow returns).
  * - `two`: the list stands beside the conversation.
@@ -41,6 +42,8 @@ export interface PaneInputs {
   desktopShell: boolean
   /** True while a foldable iPhone is half open and the hinge splits the window. */
   folded: boolean
+  /** Under the width of two panes, as the browser answers it; `width` decides when absent. */
+  narrow?: boolean
 }
 
 /** The landscape rule applies: a short, landscape touch screen outside the desktop shell and the fold layout. */
@@ -49,7 +52,7 @@ export function isCompactLandscape(i: PaneInputs): boolean {
 }
 
 export function resolvePaneMode(i: PaneInputs): PaneMode {
-  if (!isCompactLandscape(i)) return i.width < TWO_PANE_MIN_WIDTH ? 'one' : 'two'
+  if (!isCompactLandscape(i)) return (i.narrow ?? i.width < TWO_PANE_MIN_WIDTH) ? 'one' : 'two'
   const usable = i.width - i.insetLeft - i.insetRight
   const listColumn = RAIL_WIDTH_PX + LIST_WIDTH_REM * i.rem
   return usable >= listColumn + MIN_CHAT_REM * i.rem ? 'two' : 'slide-over'
@@ -77,6 +80,13 @@ function hasQuery(query: string): boolean {
   return typeof window.matchMedia === 'function' && window.matchMedia(query).matches
 }
 
+/** Under the width of two panes, asked as the style sheet asks it so components agree with it. */
+function isNarrow(): boolean {
+  return typeof window.matchMedia === 'function'
+    ? !hasQuery(`(min-width: ${TWO_PANE_MIN_WIDTH}px)`)
+    : window.innerWidth < TWO_PANE_MIN_WIDTH
+}
+
 function read(): PaneInputs {
   const root = document.documentElement
   const el = ensureProbe()
@@ -91,6 +101,7 @@ function read(): PaneInputs {
     touch: hasQuery('(hover: none)'),
     desktopShell: platform().shell === 'desktop',
     folded: root.style.getPropertyValue('--fluux-device-posture').trim() === 'folded',
+    narrow: isNarrow(),
   }
 }
 
@@ -110,7 +121,7 @@ export function isCompactLandscapeNow(): boolean {
  * list and the conversation do not both have room, and under 768 px whatever the mode.
  */
 export function occupantsCoverRoom(): boolean {
-  return typeof window !== 'undefined' && (getPaneMode() !== 'two' || window.innerWidth < TWO_PANE_MIN_WIDTH)
+  return typeof window !== 'undefined' && (getPaneMode() !== 'two' || isNarrow())
 }
 
 /** True when the list and the conversation are not both on screen at rest, so the list is the starting point. */
@@ -162,8 +173,8 @@ export function installPaneMode(): void {
     cleanups.push(() => observer.disconnect())
   }
   if (typeof window.matchMedia === 'function') {
-    // The viewport conditions the layout rule reads, for the components that render by mode:
-    // WebKitGTK can report a window resize before innerWidth has changed.
+    // A change in a condition the rule reads republishes by itself: on Linux WebKit the
+    // script-set <html data-panes> lagged seconds behind a window resize.
     for (const text of ['(hover: none)', `(min-width: ${TWO_PANE_MIN_WIDTH}px)`, `(max-height: ${COMPACT_MAX_HEIGHT - 1}px)`, '(orientation: landscape)']) {
       const query = window.matchMedia(text)
       query.addEventListener('change', notify)

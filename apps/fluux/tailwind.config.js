@@ -161,7 +161,6 @@ export default {
       // on Linux WebKit a script-set attribute lagged seconds behind a window resize.
       // In compact landscape, hooks/usePaneMode decides and sets <html data-panes>.
       const wide = '@media (min-width: 768px) { :root:not([data-compact-landscape]) & }'
-      addVariant('one-pane', '@media (max-width: 767px) { :root:not([data-compact-landscape]) & }')
       addVariant('two-pane', [wide, ':root[data-compact-landscape][data-panes="two"] &'])
       addVariant('multi-pane', [wide, ':root[data-compact-landscape] &'])
     }),

@@ -68,12 +68,13 @@ describe('installPaneMode', () => {
     expect(document.documentElement.dataset.panes).toBe('two')
   })
 
-  // Batch #2224: on Linux WebKit, Playwright's setViewportSize reached the 768 px media query
-  // but not the window's resize event, so the mode stayed 'two' at 320 px.
-  it('follows a width media-query change when no resize event arrives', () => {
+  // Batch #2224: on Linux WebKit the script-set <html data-panes> lagged seconds behind a window
+  // resize. The mode follows the same width media query as the style sheet, and its changes.
+  it('follows the width media query with no resize event, whatever innerWidth still reads', () => {
     const listeners: Array<() => void> = []
+    let wide = true
     vi.stubGlobal('matchMedia', (query: string) => ({
-      matches: false,
+      get matches() { return query === '(min-width: 768px)' && wide },
       media: query,
       addEventListener: (_: string, fn: () => void) => { if (query === '(min-width: 768px)') listeners.push(fn) },
       removeEventListener: () => {},
@@ -85,7 +86,7 @@ describe('installPaneMode', () => {
       expect(document.documentElement.dataset.panes).toBe('two')
 
       expect(listeners.length).toBeGreaterThan(0)
-      window.innerWidth = 320
+      wide = false
       listeners.forEach((fn) => fn())
       expect(document.documentElement.dataset.panes).toBe('one')
     } finally {
