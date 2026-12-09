@@ -658,6 +658,44 @@ describe('unread recount after reconnect MAM', () => {
     expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1'])
   })
 
+  // When a stream resends several messages the client already counted, the
+  // conversation's preview is the newest of them, and each older one still
+  // counts only once.
+  it('counts two 1:1 messages once each when a resumed stream resends both after leaving the conversation', async () => {
+    rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
+    connectionStore.getState().setWindowVisible(false)
+    chatStore.getState().setActiveConversation(CHAT)
+    chat.handle(chatStanza(CHAT_ROWS[1]))
+    await settle()
+    chat.handle(chatStanza(CHAT_ROWS[2]))
+    await settle()
+    await vi.waitFor(() => expect(counts().chat).toBe(2))
+    chatStore.getState().setActiveConversation(null)
+    await duringReplay(chatStanza(CHAT_ROWS[1], EJABBERD_RESEND), chatStanza(CHAT_ROWS[2], EJABBERD_RESEND))
+    await settle(5000)
+    expect(counts().chat).toBe(2)
+    expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1', 'c2'])
+  })
+
+  // The store saves its state at most once a second, so a tab killed just after
+  // a message arrived reopens with the message in the archive but not in the
+  // restored count: the resumed stream's resend is the only count it gets.
+  it.each([
+    ['no preview', undefined],
+    ['an older preview', CHAT_ROWS[0]],
+  ])('counts a resent 1:1 message the archive holds when the restored conversation has %s', async (_state, preview) => {
+    rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
+    const row = CHAT_ROWS[1]
+    await cache.saveMessages('chat', [row])
+    chatStore.setState(state => ({
+      conversationMeta: new Map(state.conversationMeta).set(CHAT, { ...state.conversationMeta.get(CHAT)!, lastMessage: preview }),
+    }))
+    await duringReplay(chatStanza(row, EJABBERD_RESEND))
+    await settle(5000)
+    expect(counts().chat).toBe(1)
+    expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1'])
+  })
+
   // The resumed stream resends what followed a message too, such as its sender's
   // reaction, which must still find the message while that message is checked
   // against the archive.

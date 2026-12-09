@@ -822,16 +822,17 @@ const chatMessageArrivals = new Map<string, Promise<void>>()
 /**
  * Commits an arrival in the conversation's arrival order: at once when no earlier
  * arrival is still pending and there is nothing to check, otherwise once both are
- * done, with `check`'s answer. Dropped when the account or conversation changed.
+ * done, with the archive copies `check` found. Dropped when the account or
+ * conversation changed.
  */
 function commitChatArrivalInOrder(
   conversationId: string,
-  check: (() => Promise<boolean>) | undefined,
-  commit: (heldInArchive: boolean) => void,
+  check: (() => Promise<Message[]>) | undefined,
+  commit: (heldCopies: Message[]) => void,
 ): void {
   const previous = chatMessageArrivals.get(conversationId)
   if (!previous && !check) {
-    commit(false)
+    commit([])
     return
   }
   const isCurrent = captureChatCacheRead(conversationId)
@@ -839,10 +840,10 @@ function commitChatArrivalInOrder(
   const pending = new Promise<void>(resolve => { finish = resolve })
   chatMessageArrivals.set(conversationId, pending)
   void (async () => {
-    let heldInArchive = false
+    let heldCopies: Message[] = []
     try {
       if (previous) await previous
-      if (check && isCurrent()) heldInArchive = await check()
+      if (check && isCurrent()) heldCopies = await check()
     } catch (error) {
       // Counting a copy twice is the smaller harm than dropping a message.
       logWarn(`Chat arrival archive check failed: ${String(error)}`)
@@ -851,8 +852,26 @@ function commitChatArrivalInOrder(
       // Resolving only queues the waiters, so the commit below lands before any of them runs.
       finish()
     }
-    if (isCurrent()) commit(heldInArchive)
+    if (isCurrent()) commit(heldCopies)
   })()
+}
+
+/**
+ * Whether the conversation's state already took in the message these archive
+ * copies hold: its preview is that message or a newer one. The archive alone
+ * cannot say so, because the store saves its state at most once a second: a tab
+ * killed just after a message arrived keeps the message in the archive but
+ * restores a state that never counted it. A preview of the same instant proves
+ * nothing, since delay stamps are often whole seconds.
+ */
+function stateHoldsChatCopy(state: ChatState, conversationId: string, heldCopies: Message[]): boolean {
+  if (heldCopies.length === 0) return false
+  const preview = state.conversationMeta.get(conversationId)?.lastMessage
+    ?? state.conversations.get(conversationId)?.lastMessage
+  if (!preview) return false
+  if (heldCopies.some(copy => sameChatMessage(preview, copy))) return true
+  const previewTime = preview.timestamp?.getTime()
+  return previewTime !== undefined && heldCopies.every(copy => copy.timestamp.getTime() < previewTime)
 }
 
 /** Runs `retry` once the conversation's pending arrivals commit; false when none is pending. */
@@ -2006,14 +2025,16 @@ export const chatStore = createStore<ChatState>()(
         // Every delayed 1:1 copy counts as new. A resumed stream resends what the
         // client never acknowledged, which can be a message it already counted, or
         // read, when its first copy arrived. The resident window cannot show this
-        // once that copy left memory, so only the archive can. Other delayed
-        // messages skip the check: an archive page stores offline messages without
-        // counting them, so the archive holding one says nothing about its count.
+        // once that copy left memory, so the archive finds the earlier copy and the
+        // conversation's state says whether it was counted. Other delayed messages
+        // skip the check: an archive page stores offline messages without counting
+        // them, so the archive holding one says nothing about its count.
         const checkArchive = resentAfterResume && !!incoming.isDelayed && !incoming.isOutgoing
           && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
         commitChatArrivalInOrder(incoming.conversationId, checkArchive
-          ? async () => (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming)).length > 0
-          : undefined, (heldInArchive) => {
+          ? async () => (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming)).map(copy => copy.message)
+          : undefined, (heldCopies) => {
+          const countedBefore = stateHoldsChatCopy(get(), incoming.conversationId, heldCopies)
           onAccepted?.()
           // XEP-0424: a retraction can outrun its target (live retraction against a
           // non-resident message, out-of-order delivery). Tombstone BEFORE the
@@ -2033,7 +2054,7 @@ export const chatStore = createStore<ChatState>()(
               isActive: get().activeConversationId === msg.conversationId,
               windowVisible: connectionStore.getState().windowVisible,
             },
-            { increment: !heldInArchive, diagnosticKey: badgeMessageKey(incoming) },
+            { increment: !countedBefore, diagnosticKey: badgeMessageKey(incoming) },
           )
           let acceptedMessage = false
 
@@ -2104,7 +2125,7 @@ export const chatStore = createStore<ChatState>()(
               const read = chatReadTracker.arrivalCounts(arrivalNote, msg, {
                 isActive,
                 windowVisible: connectionStore.getState().windowVisible,
-              }, { increment: !heldInArchive })
+              }, { increment: !countedBefore })
               if (!read) return state
               const { unreadCount } = read
 
