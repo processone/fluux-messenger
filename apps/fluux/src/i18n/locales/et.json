@@ -1471,6 +1471,7 @@
             "unknown": "Krüptitud · tase teadmata",
             "outside-defined-levels": "Krüptitud · väljaspool määratud tasemeid",
             "plaintext": "Krüptimata",
+            "encrypted": "Krüptitud",
             "identity-unverified": "Serveri identiteet on kontrollimata",
             "checking": "Ühenduse kontrollimine",
             "disconnected": "Ühendus puudub",

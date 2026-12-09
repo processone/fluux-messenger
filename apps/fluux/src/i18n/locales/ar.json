@@ -1477,6 +1477,7 @@
             "unknown": "مشفّر · المستوى غير معروف",
             "outside-defined-levels": "مشفّر · خارج المستويات المحددة",
             "plaintext": "غير مشفّر",
+            "encrypted": "مُشفَّر",
             "identity-unverified": "لم تُتحقق هوية الخادم",
             "checking": "جارٍ فحص الاتصال",
             "disconnected": "غير متصل",

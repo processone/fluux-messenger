@@ -1475,6 +1475,7 @@
             "unknown": "Šifrováno · neznámá úroveň",
             "outside-defined-levels": "Šifrováno · mimo definované úrovně",
             "plaintext": "Nešifrováno",
+            "encrypted": "Šifrováno",
             "identity-unverified": "Identita serveru není ověřena",
             "checking": "Kontrola připojení",
             "disconnected": "Nepřipojeno",

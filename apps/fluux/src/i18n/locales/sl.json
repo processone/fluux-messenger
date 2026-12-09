@@ -1475,6 +1475,7 @@
             "unknown": "Šifrirano · neznana raven",
             "outside-defined-levels": "Šifrirano · zunaj določenih ravni",
             "plaintext": "Ni šifrirano",
+            "encrypted": "Šifrirano",
             "identity-unverified": "Identiteta strežnika ni preverjena",
             "checking": "Preverjanje povezave",
             "disconnected": "Ni povezave",

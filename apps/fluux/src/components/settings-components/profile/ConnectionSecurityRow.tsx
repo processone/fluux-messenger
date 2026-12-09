@@ -14,10 +14,11 @@ export function ConnectionSecurityRow() {
     : status === 'connecting' || status === 'reconnecting' ? 'checking' : 'disconnected'
   const label = t(`profile.tls.${state}`)
   // A browser negotiates TLS itself and never tells Fluux which algorithms it chose, so the web
-  // offers no security level and no details. It still says when a connection is plain or being
-  // checked, because those need no TLS reading.
+  // offers no security level and no details. It still says whether the connection is plain (ws)
+  // or encrypted (wss), and when it is being checked, because those need no TLS reading.
   if (!platform().nativeXmppProxy) {
-    const notice = state === 'plaintext' || state === 'checking' ? label : undefined
+    const notice = state === 'plaintext' || state === 'checking' ? label
+      : state === 'unknown' ? t('profile.tls.encrypted') : undefined
     return connectionMethod || notice ? (
       <SettingsRow label={t('profile.connection')} description={notice}>
         {connectionMethod && <span className="text-sm text-fluux-muted">{t(`profile.connectionMethod_${connectionMethod}`)}</span>}

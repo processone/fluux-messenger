@@ -1469,6 +1469,7 @@
             "unknown": "Salattu · taso tuntematon",
             "outside-defined-levels": "Salattu · määriteltyjen tasojen ulkopuolella",
             "plaintext": "Ei salattu",
+            "encrypted": "Salattu",
             "identity-unverified": "Palvelimen henkilöllisyyttä ei ole varmennettu",
             "checking": "Tarkistetaan yhteyttä",
             "disconnected": "Ei yhteyttä",

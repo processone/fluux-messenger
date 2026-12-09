@@ -1475,6 +1475,7 @@
             "unknown": "Szyfrowanie · poziom nieznany",
             "outside-defined-levels": "Szyfrowanie · poza zdefiniowanymi poziomami",
             "plaintext": "Brak szyfrowania",
+            "encrypted": "Zaszyfrowane",
             "identity-unverified": "Tożsamość serwera niezweryfikowana",
             "checking": "Sprawdzanie połączenia",
             "disconnected": "Brak połączenia",

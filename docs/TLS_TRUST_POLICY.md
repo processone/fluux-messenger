@@ -7,7 +7,7 @@ available. The Authentication row continues to show the sign-in mechanism. On
 short screens, Tab focuses the details body for keyboard scrolling. The web
 version offers no level and no details, because the browser negotiates TLS
 itself and reports no level, version, suite or group to the page. Its Connection
-row shows the transport, and says Not encrypted over plain WebSocket and Checking
+row shows the transport, and says Encrypted over secure WebSocket, Not encrypted over plain WebSocket and Checking
 connection while reconnecting.
 
 Desktop sign-in and Account settings also offer an optional Minimum connection
@@ -59,7 +59,7 @@ assertion that encryption was observed.
 Direct WebSocket uses the browser's TLS stack, including within a native app.
 The SDK reports WSS as encrypted with an unknown level and unavailable algorithm
 fields, and WS as not encrypted. Desktop and mobile show that reading in Account;
-the web shows Not encrypted for WS and only the transport for WSS. Neither a
+the web shows Not encrypted for WS and Encrypted for WSS, with no level. Neither a
 loopback URL, an offer, a provider default nor a separate probe identifies the
 active upstream key exchange.
 

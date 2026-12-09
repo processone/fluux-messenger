@@ -1477,6 +1477,7 @@
             "unknown": "Kriptat · livell mhux magħruf",
             "outside-defined-levels": "Kriptat · barra l-livelli definiti",
             "plaintext": "Mhux kriptat",
+            "encrypted": "Encrypted",
             "identity-unverified": "L-identità tas-server mhix ivverifikata",
             "checking": "Qed tiġi ċċekkjata l-konnessjoni",
             "disconnected": "Mhux konness",

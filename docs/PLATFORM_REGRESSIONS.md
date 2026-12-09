@@ -168,7 +168,7 @@ those facts before waiting for a loopback close. Direct browser WebSocket report
 unknown algorithms rather than an inferred level; plaintext and
 identity-verification bypass remain distinct. Desktop and mobile show these
 readings in Account. The web shows no level and no details: only the transport
-over WSS, Not encrypted over WS, and Checking connection while reconnecting.
+Encrypted over WSS, Not encrypted over WS, and Checking connection while reconnecting.
 
 For direct TLS and STARTTLS, use a disposable endpoint whose address differs from
 the XMPP certificate identity. With verification enabled, a certificate valid for

@@ -1469,6 +1469,7 @@
             "unknown": "Kryptert · ukjent nivå",
             "outside-defined-levels": "Kryptert · utenfor definerte nivåer",
             "plaintext": "Ikke kryptert",
+            "encrypted": "Kryptert",
             "identity-unverified": "Serverens identitet er ikke bekreftet",
             "checking": "Kontrollerer tilkoblingen",
             "disconnected": "Ikke tilkoblet",

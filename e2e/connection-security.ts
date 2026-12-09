@@ -128,6 +128,7 @@ test('the web shows the WebSocket transport without a security level or details'
   await expect(account.getByText('Connection', { exact: true })).toBeVisible()
   await expect(account.getByText('WebSocket', { exact: true })).toBeVisible()
   await expect(account.getByText('SCRAM-SHA-256', { exact: true })).toBeVisible()
+  await expect(account.getByText('Encrypted', { exact: true })).toBeVisible()
   await expect(account.getByText(/level unknown|Not available|Not encrypted/)).toHaveCount(0)
   await expect(account.getByRole('button', { name: /^Connection/ })).toHaveCount(0)
   await expect(account.getByLabel('Minimum connection level')).toHaveCount(0)

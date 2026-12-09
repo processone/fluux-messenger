@@ -121,12 +121,13 @@ describe('connection row by platform', () => {
   const browserWss: ConnectionSecurity = { status: 'unknown', route: 'websocket', identity: 'browser', version: null, group: null, suite: null, obsolete: [] }
   const browserWs: ConnectionSecurity = { status: 'plaintext', route: 'websocket', identity: 'unknown', version: null, group: null, suite: null, obsolete: [] }
 
-  it('shows only the transport on the web over secure WebSocket, with no level and no details to open', () => {
+  it('says Encrypted on the web over secure WebSocket, with no level and no details to open', () => {
     host('web', 'macos')
     Object.assign(state, { connectionMethod: 'websocket', connectionSecurity: browserWss })
     render(view())
     expect(screen.getByText('Connection')).toBeVisible()
     expect(screen.getByText('WebSocket')).toBeVisible()
+    expect(screen.getByText('Encrypted')).toBeVisible()
     expect(screen.queryByText('Encrypted · level unknown')).toBeNull()
     expect(screen.queryByRole('button')).toBeNull()
     fireEvent.click(screen.getByText('Connection'))
