@@ -860,6 +860,9 @@ export class RoomReadMarkers extends BaseModule {
   private queued = new Map<string, { row: RoomMessage; epoch?: number; rechecks: number; consent: number; isCurrent: () => boolean; sessionCurrent: () => boolean; watermarkCurrent: () => boolean }>()
   private consentRevision = 0
   private lifecycle = 0
+  // The lifecycle steps endViewing took. A received marker is the room's data, not this
+  // window's viewing evidence, so its work outlives those steps and ends with the others.
+  private viewingResets = 0
 
   constructor(deps: ModuleDependencies, private focused = () => typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus()) { super(deps) }
   private onStorage = (event: StorageEvent) => {
@@ -935,6 +938,13 @@ export class RoomReadMarkers extends BaseModule {
     const lifecycle = this.lifecycle
     const localDataRevision = storageRevision
     return { isCurrent: () => session.isCurrent() && lifecycle === this.lifecycle && localDataRevision === storageRevision }
+  }
+  /** As capture, except that a viewing reset does not end it. */
+  private captureReceiving() {
+    const session = super.captureQuery()
+    const lifecycle = this.lifecycle - this.viewingResets
+    const localDataRevision = storageRevision
+    return { isCurrent: () => session.isCurrent() && lifecycle === this.lifecycle - this.viewingResets && localDataRevision === storageRevision }
   }
   /** Cancel old asynchronous work on provider teardown or module replacement. */
   cancelPending() {
@@ -1170,12 +1180,16 @@ export class RoomReadMarkers extends BaseModule {
    * Ends the viewing session and carries its room checks into the next one. An interrupted
    * check's late reply is ignored, yet a roster change may have hidden the room's reader
    * lines until it answered; unasked, they stay hidden until the next roster change.
+   * A received marker waiting on such a check survives the reset and asks again through
+   * discover: it joins the check restarted here when the room has reader positions, and
+   * otherwise sends the one replacement check itself.
    * Transport boundaries do not come through here: the connection a carried check needs is
    * gone, and reconnecting owns the room's recovery.
    */
   protected endViewing(invalidate: () => Promise<void>): Promise<void> {
-    const carried = [...this.discovery.entries()], account = this.account()
+    const carried = [...this.discovery.entries()], account = this.account(), lifecycle = this.lifecycle
     const ended = invalidate()
+    this.viewingResets += this.lifecycle - lifecycle
     for (const [key, request] of carried) {
       const [owner, roomJid] = JSON.parse(key) as [string, string]
       if (owner !== account || !this.positions.has(key)) continue
@@ -1597,7 +1611,7 @@ export class RoomReadMarkers extends BaseModule {
     const actors = stanza.getChildren('occupant-id', NS_OCCUPANT_ID)
     if (stanza.attrs.type !== 'groupchat' || getBareJid(stanza.attrs.from ?? '') !== roomJid || !getResource(stanza.attrs.from ?? '')
       || stanza.getChild('body') || displays.length !== 1 || !displays[0].attrs.id || actors.length !== 1 || !actors[0].attrs.id) return
-    const query = this.capture()
+    const query = this.captureReceiving()
     const watermarkCurrent = replayCurrent ?? this.captureReplayBoundary()
     const replayAllowed = () => !archived || this.acceptsArchiveReplay(watermarkCurrent)
     if (!replayAllowed()) return
@@ -1610,12 +1624,14 @@ export class RoomReadMarkers extends BaseModule {
     }
   }
 
-  /** True only when a presence staled the room verdict, so the same marker is due again. */
+  /** True only when a presence or a viewing reset staled the room verdict, so the same marker is due again. */
   private async applyMarker(roomJid: string, id: string, occupantId: string, nick: string, epoch: number,
     additional: readonly RoomMessage[], archived: boolean, query: { isCurrent: () => boolean },
     watermarkCurrent: () => boolean, replayAllowed: () => boolean): Promise<boolean> {
     const key = this.roomKey(roomJid)
-    const stale = () => epoch !== (this.epochs.get(key) ?? 0)
+    // A viewing reset discards the room evidence and ignores the reply of a check under way.
+    const viewing = this.captureViewingBoundary()
+    const stale = () => epoch !== (this.epochs.get(key) ?? 0) || !viewing()
     if (!this.eligible(roomJid) && !await this.discover(roomJid)) return stale()
     if (!query.isCurrent() || !replayAllowed()) return false
     const row = await this.target(roomJid, id, additional)

@@ -996,6 +996,67 @@ describe('RoomReadMarkers', () => {
     expect(markers.eligible(roomJid)).toBe(true)
   })
 
+  // Intent: a read marker received while the window is away is kept and shown when a
+  // focus change interrupts its room check, as it is without the focus change.
+  describe('received marker whose room check a focus change interrupts', () => {
+    let held: ((reply: Element) => void)[]
+    beforeEach(() => {
+      vi.useFakeTimers()
+      held = []
+    })
+    const holdRoomChecks = () => iq.mockImplementation(() => new Promise(resolve => { held.push(resolve) }))
+
+    it.each([
+      ['regains', (m: RoomReadMarkers) => m.suspendViewing(), (m: RoomReadMarkers) => m.refreshForegroundConsent()],
+      ['loses', (m: RoomReadMarkers) => m.refreshForegroundConsent(), (m: RoomReadMarkers) => m.suspendViewing()],
+    ] as const)('shows the position once the window %s focus', async (_change, before, interrupt) => {
+      await before(markers)
+      holdRoomChecks()
+      const received = markers.receive(roomJid, marker('archive-b'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(held).toHaveLength(1)
+      await interrupt(markers)
+      held[0](disco())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(markers.readers(roomJid, rows[1])).toHaveLength(0)
+      expect(held).toHaveLength(2)
+      held[1](disco())
+      await received
+      expect(markers.readers(roomJid, rows[1])).toMatchObject([{ occupantId: 'bob-id', nick: 'Bob' }])
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('advances a shown reader through the one room check the focus change restarts', async () => {
+      await markers.receive(roomJid, marker('archive-a'))
+      await markers.refreshForegroundConsent()
+      const asked = iq.mock.calls.length
+      holdRoomChecks()
+      const received = markers.receive(roomJid, marker('archive-b'))
+      await vi.advanceTimersByTimeAsync(0)
+      await markers.suspendViewing()
+      for (const answer of held.splice(0, 1)) answer(disco())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(held).toHaveLength(1)
+      held[0](disco())
+      await received
+      expect(markers.readers(roomJid, rows[0])).toHaveLength(0)
+      expect(markers.readers(roomJid, rows[1])).toMatchObject([{ occupantId: 'bob-id' }])
+      expect(iq).toHaveBeenCalledTimes(asked + 2)
+    })
+
+    it('drops the position when a reconnect interrupts its room check', async () => {
+      holdRoomChecks()
+      const received = markers.receive(roomJid, marker('archive-b'))
+      await vi.advanceTimersByTimeAsync(0)
+      await markers.invalidateSession()
+      held[0](disco())
+      await vi.advanceTimersByTimeAsync(0)
+      expect(held).toHaveLength(1)
+      await received
+      expect(markers.readers(roomJid, rows[1])).toHaveLength(0)
+    })
+  })
+
   it.each([['steady', 0], ['moved back an hour', -3_600_000], ['moved forward an hour', 3_600_000]] as const)('keeps a failed room check\'s retry delay and step across a focus change with the wall clock %s', async (_clock, jump) => {
     vi.useFakeTimers()
     await markers.receive(roomJid, marker('archive-a'))
