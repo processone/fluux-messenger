@@ -9,6 +9,8 @@ interface StoredPins {
   pins: PinnedConversation[]
   /** Edits made here that the server has not acknowledged. */
   dirty: boolean
+  /** The list last known to be on the server: what unsent edits are measured against. */
+  base?: PinnedConversation[]
 }
 
 /**
@@ -26,6 +28,8 @@ export interface PinnedState {
   pins: PinnedConversation[]
   /** Local edits the server has not taken yet. */
   dirty: boolean
+  /** The list last known to be on the server; unsent edits are the difference from it. */
+  base: PinnedConversation[]
   /** True once a read of the server node was answered in this session. */
   synced: boolean
   /** True when the server refused the node: pins stay on this device. */
@@ -40,6 +44,13 @@ export interface PinnedState {
   hydrate: () => void
   /** Adopt the server's list: not an edit, so not dirty. */
   applyRemote: (pins: PinnedConversation[]) => void
+  /**
+   * Take in a server list while unsent edits may exist: keep both devices'
+   * additions and removals. Dirty only when the result differs from the server's list.
+   */
+  reconcile: (server: PinnedConversation[]) => void
+  /** The server holds no list: this device's pins become what it is seeded with. */
+  seed: () => void
   markPublished: (published: PinnedConversation[]) => void
   /** Mark the list as not yet on the server, so it is published. */
   markDirty: () => void
@@ -48,7 +59,23 @@ export interface PinnedState {
   reset: () => void
 }
 
-const initial = { pins: [] as PinnedConversation[], dirty: false, synced: false, refused: false }
+const initial = { pins: [] as PinnedConversation[], dirty: false, base: [] as PinnedConversation[], synced: false, refused: false }
+
+/**
+ * Merge unsent local edits into a newer server list. `base` is the list the
+ * edits started from: what `local` added over it is kept, what it removed
+ * stays removed, and everything else follows the server. When the server did
+ * not change, `local` is returned whole so a pure reorder survives.
+ */
+export function mergePins(base: PinnedConversation[], local: PinnedConversation[], server: PinnedConversation[]): PinnedConversation[] {
+  if (samePins(base, server)) return local
+  const inBase = new Set(base.map((p) => p.jid))
+  const inLocal = new Set(local.map((p) => p.jid))
+  const removed = new Set([...inBase].filter((jid) => !inLocal.has(jid)))
+  const kept = server.filter((p) => !removed.has(p.jid))
+  const present = new Set(kept.map((p) => p.jid))
+  return [...kept, ...local.filter((p) => !inBase.has(p.jid) && !present.has(p.jid))]
+}
 
 function read(key: string): StoredPins | undefined {
   try {
@@ -62,15 +89,18 @@ function read(key: string): StoredPins | undefined {
       if (ok) seen.add(p.jid)
       return ok
     })
-    return { pins, dirty: parsed.dirty === true }
+    const dirty = parsed.dirty === true
+    // A copy saved before the baseline was kept: a clean one was the server's list; a dirty one has none.
+    const base = Array.isArray(parsed.base) ? parsed.base.filter((p): p is PinnedConversation => !!p && typeof p.jid === 'string' && (p.kind === 'chat' || p.kind === 'room')) : dirty ? [] : pins
+    return { pins, dirty, base }
   } catch {
     return undefined
   }
 }
 
-function write(state: Pick<PinnedState, 'pins' | 'dirty'>): void {
+function write(state: Pick<PinnedState, 'pins' | 'dirty' | 'base'>): void {
   try {
-    localStorage.setItem(buildScopedStorageKey(STORAGE_KEY), JSON.stringify({ pins: state.pins, dirty: state.dirty } satisfies StoredPins))
+    localStorage.setItem(buildScopedStorageKey(STORAGE_KEY), JSON.stringify({ pins: state.pins, dirty: state.dirty, base: state.base } satisfies StoredPins))
   } catch { /* storage unavailable: the list stays in memory */ }
 }
 
@@ -81,9 +111,9 @@ export function samePins(a: PinnedConversation[], b: PinnedConversation[]): bool
 export const pinnedStore = createStore<PinnedState>()((set, get) => {
   const edit = (pins: PinnedConversation[]) => {
     if (samePins(pins, get().pins)) return
-    const next = { pins, dirty: true }
+    const next = { pins, dirty: true, base: get().base }
     write(next)
-    set(next)
+    set({ pins, dirty: true })
   }
   return {
     ...initial,
@@ -108,20 +138,41 @@ export const pinnedStore = createStore<PinnedState>()((set, get) => {
     },
     hydrate: () => {
       const stored = read(buildScopedStorageKey(STORAGE_KEY))
-      set({ ...initial, pins: stored?.pins ?? [], dirty: stored?.dirty ?? false })
+      set({ ...initial, pins: stored?.pins ?? [], dirty: stored?.dirty ?? false, base: stored?.base ?? [] })
     },
     applyRemote: (pins) => {
-      write({ pins, dirty: false })
-      set({ pins, dirty: false })
+      write({ pins, dirty: false, base: pins })
+      set({ pins, dirty: false, base: pins })
+    },
+    reconcile: (server) => {
+      const { pins, dirty, base } = get()
+      if (!dirty) {
+        if (!samePins(pins, server) || !samePins(base, server)) get().applyRemote(server)
+        return
+      }
+      const merged = mergePins(base, pins, server)
+      const next = { pins: merged, dirty: !samePins(merged, server), base: server }
+      write(next)
+      set(next)
+    },
+    seed: () => {
+      const next = { pins: get().pins, dirty: get().pins.length > 0, base: [] as PinnedConversation[] }
+      write(next)
+      set(next)
     },
     // Clean only when nothing changed while the publish was in flight.
     markPublished: (published) => {
-      if (!samePins(published, get().pins)) return
-      write({ pins: published, dirty: false })
-      set({ dirty: false })
+      if (!samePins(published, get().pins)) {
+        // An edit landed during the publish: the server now holds `published`, so measure from it.
+        write({ pins: get().pins, dirty: true, base: published })
+        set({ base: published })
+        return
+      }
+      write({ pins: published, dirty: false, base: published })
+      set({ dirty: false, base: published })
     },
     markDirty: () => {
-      write({ pins: get().pins, dirty: true })
+      write({ pins: get().pins, dirty: true, base: get().base })
       set({ dirty: true })
     },
     setSynced: (synced) => set({ synced }),

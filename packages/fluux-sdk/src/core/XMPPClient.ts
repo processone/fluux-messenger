@@ -44,6 +44,7 @@ import { adminStore } from '../stores/adminStore'
 import { blockingStore } from '../stores/blockingStore'
 import { consoleStore } from '../stores/consoleStore'
 import { ignoreStore } from '../stores/ignoreStore'
+import { pinnedStore } from '../stores/pinnedStore'
 import { detectPlatform } from './platform'
 import { isDeadSocketError } from './modules/connectionUtils'
 import { reportRawStanzasSent } from './modules/smPatches'
@@ -1246,6 +1247,8 @@ export class XMPPClient {
       chatStore.getState().switchAccount(scopedJid)
       roomStore.getState().switchAccount(scopedJid)
       ignoreStore.getState().rehydrate()
+      // Before any edit can run: a pin made while offline must extend the saved list, not replace it.
+      pinnedStore.getState().hydrate()
     }
 
     // Connection does not wait for local search initialization; backfill policy

@@ -10,7 +10,6 @@ import {
   createMockStores,
   createMockElement,
   type MockXmppClient,
-  type MockStoreBindings,
 } from '../test-utils'
 
 let mockXmppClientInstance: MockXmppClient

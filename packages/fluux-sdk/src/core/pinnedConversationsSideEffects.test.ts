@@ -1,7 +1,7 @@
 /**
  * Pinned conversations sync (docs/XEP-PINNED_CONVERSATIONS.md): nothing is
- * published before the first read is answered, the server's list wins unless
- * this device has unsent edits, and a refusing server leaves pins on the device.
+ * published before the first read is answered, unsent local edits merge into the server list;
+ * a refusing server leaves pins on the device.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { localStorageMock, sessionPhase, createMockClient } from './sideEffects.testHelpers'
@@ -86,20 +86,46 @@ describe('setupPinnedConversationsSideEffects', () => {
     expect(pinnedStore.getState().dirty).toBe(false)
   })
 
-  it('seeds an absent node with the pins already on this device', async () => {
+  it('seeds an absent node with the clean pins already on this device', async () => {
     fetch.mockResolvedValue({ status: 'absent' })
-    pinnedStore.getState().pin(alice.jid, 'chat')
+    pinnedStore.getState().applyRemote([alice])
+    pinnedStore.getState().reset()
+    pinnedStore.getState().hydrate()
+    expect(pinnedStore.getState().dirty).toBe(false)
     await freshSession()
     await vi.advanceTimersByTimeAsync(10)
     expect(publish).toHaveBeenCalledWith([alice])
   })
 
-  it('lets unsent local edits win over an older server list, then publishes them', async () => {
+  it('keeps both devices\' edits when unsent local pins meet a newer server list', async () => {
+    pinnedStore.getState().applyRemote([alice])
+    pinnedStore.getState().pin('bob@example.com', 'chat')
+    // The other device removed alice and added the team room while this one was offline.
     fetch.mockResolvedValue({ status: 'ok', pins: [team] })
-    pinnedStore.getState().pin(alice.jid, 'chat')
+    pinnedStore.getState().reset()
+    pinnedStore.getState().hydrate()
     await freshSession()
     await vi.advanceTimersByTimeAsync(10)
-    expect(publish).toHaveBeenCalledWith([alice])
+    expect(publish).toHaveBeenCalledWith([team, { jid: 'bob@example.com', kind: 'chat' }])
+  })
+
+  it('publishes a pin made before the first session phase together with the saved list', async () => {
+    pinnedStore.getState().applyRemote([alice])
+    pinnedStore.getState().reset()
+    pinnedStore.getState().hydrate()
+    pinnedStore.getState().pin(team.jid, 'room')
+    fetch.mockResolvedValue({ status: 'ok', pins: [alice] })
+    await freshSession()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(publish).toHaveBeenCalledWith([alice, team])
+  })
+
+  it('merges a push received while edits are unsent instead of ignoring it', async () => {
+    await freshSession()
+    pinnedStore.getState().pin(alice.jid, 'chat')
+    client._emitSDK('pinned:synced', { pins: [team] })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(publish).toHaveBeenCalledWith([team, alice])
   })
 
   it('applies a list pushed by another device and does not echo it', async () => {

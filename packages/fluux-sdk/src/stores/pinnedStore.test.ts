@@ -4,7 +4,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest'
 import { localStorageMock } from '../core/sideEffects.testHelpers'
-import { pinnedStore, clearPinnedLocalData } from './pinnedStore'
+import { pinnedStore, mergePins, clearPinnedLocalData } from './pinnedStore'
 import { setStorageScopeJid, _resetStorageScopeForTesting } from '../utils/storageScope'
 
 Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock, writable: true })
@@ -98,5 +98,33 @@ describe('pinnedStore', () => {
     expect(pinnedStore.getState().pins).toEqual([])
     pinnedStore.getState().hydrate()
     expect(pinnedStore.getState().pins).toEqual([])
+  })
+})
+
+// Intent: unsent edits made on one device and edits made on another both survive; the server list is not overwritten blindly.
+describe('mergePins', () => {
+  const a = { jid: 'a@x.org', kind: 'chat' as const }
+  const b = { jid: 'b@x.org', kind: 'chat' as const }
+  const c = { jid: 'c@x.org', kind: 'room' as const }
+  const d = { jid: 'd@x.org', kind: 'chat' as const }
+
+  it('keeps this device\'s additions and the server\'s additions', () => {
+    expect(mergePins([a], [a, b], [a, c, d])).toEqual([a, c, d, b])
+  })
+
+  it('keeps a removal made here even though the server still lists the pin', () => {
+    expect(mergePins([a, b], [b], [a, b, c])).toEqual([b, c])
+  })
+
+  it('keeps a removal made on the server when this device only added', () => {
+    expect(mergePins([a, b], [a, b, c], [a])).toEqual([a, c])
+  })
+
+  it('keeps a pure local reorder when the server did not change', () => {
+    expect(mergePins([a, b], [b, a], [a, b])).toEqual([b, a])
+  })
+
+  it('does not duplicate a pin both devices added', () => {
+    expect(mergePins([a], [a, b], [a, b, c])).toEqual([a, b, c])
   })
 })

@@ -12,7 +12,7 @@
 import type { SideEffectHost } from './sideEffectHost'
 import type { SideEffectsOptions } from './chatSideEffects'
 import { connectionStore } from '../stores/connectionStore'
-import { pinnedStore, samePins } from '../stores/pinnedStore'
+import { pinnedStore } from '../stores/pinnedStore'
 import { getBareJid } from './jid'
 import { logInfo, logWarn } from './logger'
 
@@ -85,7 +85,6 @@ export function setupPinnedConversationsSideEffects(
     const jid = getBareJid(connectionStore.getState().jid ?? '')
     if (jid && account && account !== jid) switchAccount()
     if (jid) account = jid
-    if (!state().synced && !state().pins.length) state().hydrate()
     const mine = epoch
     const result = await client.internal.pinnedConversations.fetch()
     if (mine !== epoch) return
@@ -99,18 +98,11 @@ export function setupPinnedConversationsSideEffects(
       return
     }
     state().setRefused(false)
-    // Local edits the server has not seen win over its older list; otherwise the server's list is the truth.
-    if (result.status === 'ok' && !state().dirty) {
-      if (!samePins(state().pins, result.pins)) state().applyRemote(result.pins)
-    } else if (result.status === 'ok' && samePins(state().pins, result.pins)) {
-      state().markPublished(result.pins)
-    }
     // An absent node on a fresh account holds nothing to adopt: pins already on this device seed it.
+    if (result.status === 'absent') state().seed()
+    else state().reconcile(result.pins)
     state().setSynced(true)
-    if (state().dirty || (result.status === 'absent' && state().pins.length > 0)) {
-      if (!state().dirty) state().markDirty()
-      schedule(0)
-    }
+    if (state().dirty) schedule(0)
   }
 
   function switchAccount(): void {
@@ -136,9 +128,8 @@ export function setupPinnedConversationsSideEffects(
 
   const unsubscribeNotify = client.subscribe('pinned:synced', (update) => {
     // A push before the first read is answered is as good as a read: it is the server's list.
-    if (state().dirty && !samePins(state().pins, update.pins)) return // our newer edit publishes and replaces it
-    if (!samePins(state().pins, update.pins)) state().applyRemote(update.pins)
-    else if (state().dirty) state().markPublished(update.pins)
+    state().reconcile(update.pins)
+    if (state().synced && state().dirty) schedule()
   })
 
   const unsubscribeStore = pinnedStore.subscribe((next, previous) => {
