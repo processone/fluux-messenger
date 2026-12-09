@@ -860,8 +860,9 @@ export class RoomReadMarkers extends BaseModule {
   private queued = new Map<string, { row: RoomMessage; epoch?: number; rechecks: number; consent: number; isCurrent: () => boolean; sessionCurrent: () => boolean; watermarkCurrent: () => boolean }>()
   private consentRevision = 0
   private lifecycle = 0
-  // The lifecycle steps endViewing took. A received marker is the room's data, not this
-  // window's viewing evidence, so its work outlives those steps and ends with the others.
+  // The lifecycle steps endViewing took. Received markers and server archive order are the
+  // room's data, not this window's viewing evidence, so work on them outlives those steps
+  // and ends with the others.
   private viewingResets = 0
 
   constructor(deps: ModuleDependencies, private focused = () => typeof document !== 'undefined' && document.visibilityState === 'visible' && document.hasFocus()) { super(deps) }
@@ -1477,11 +1478,12 @@ export class RoomReadMarkers extends BaseModule {
       await pending.task
       return current() && this.order(roomJid).after(candidate, previous)
     }
-    const session = this.capture()
+    const session = this.captureReceiving()
     const unvoided = this.captureVoid(this.roomKey(roomJid))
     const entry = {
       task: this.probeForward(roomJid, previous, candidate, allowPurged, resumeCapped, key, current),
-      // Server archive order does not depend on the roster, so a presence cannot stale a walk.
+      // Server archive order depends on neither the roster nor this window's focus, so neither
+      // a presence nor a viewing reset stales a walk. A caller bound to its view ends through current.
       isCurrent: () => current() && session.isCurrent() && unvoided(),
     }
     this.orderPending.set(key, entry)
@@ -1494,7 +1496,7 @@ export class RoomReadMarkers extends BaseModule {
     // A restart or a nonresident target can leave no common page. Read server
     // order without putting probe messages in the timeline or touching coverage.
     // Bound the read; an unproved relation stops sharing rather than guessing.
-    const session = this.capture()
+    const session = this.captureReceiving()
     const roomKey = this.roomKey(roomJid)
     const epoch = this.epochs.get(roomKey) ?? 0
     const unvoided = this.captureVoid(roomKey)
