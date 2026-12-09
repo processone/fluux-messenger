@@ -81,3 +81,6 @@ export function whenNativeLevelsKnown(jid: string, retired?: AbortSignal): Promi
 export function useNativeLevelsPending(): boolean {
   return useSyncExternalStore(subscribe, () => reported === null)
 }
+
+/** Test-only: tests that share this module start before the native build has answered. */
+export function resetNativeMinimumLevelsForTesting(): void { reported = null }
