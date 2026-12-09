@@ -1,6 +1,6 @@
 //! macOS keychain access lists belong to items, not services. Share one cached
-//! item across desktop consumers. Verified legacy copies are retired silently
-//! after the compatibility release; unavailable or conflicting copies remain.
+//! item across desktop consumers. Startup never imports or retires legacy items;
+//! conditional OpenPGP recovery and explicit erasure remain separate operations.
 #[path = "macos_secrets/cleanup.rs"]
 mod cleanup;
 use crate::credentials::SecretStore;
@@ -136,63 +136,21 @@ pub trait Backend: SecretStore {
 #[derive(Clone, Serialize, Deserialize)]
 struct Bundle {
     version: u32,
-    #[serde(skip)]
-    legacy: bool,
     items: BTreeMap<String, String>,
-    // Keep physical names even when an explicit erase clears a denial result,
-    // so a protecting copy cannot silently become absence on the next read.
-    #[serde(skip)]
-    legacy_accounts: BTreeSet<String>,
-    // First-migration snapshot (including per-item errors), or on-demand
-    // recovery reads after migration. Never serialize failures as missing data.
+    // On-demand OpenPGP recovery reads, never serialized into the live bundle.
     #[serde(skip)]
     legacy_reads: BTreeMap<String, StoreResult<Option<String>>>,
 }
 impl Bundle {
-    fn should_read(&self, source: &str, retry_errors: bool) -> bool {
-        match self.legacy_reads.get(source) {
-            None => true, // an explicit request cleared this source's denial
-            Some(Err(error)) => retry_errors && !error.user_denial(),
-            Some(Ok(_)) => false,
-        }
-    }
-    /// Value reads use only the live item or its migration backup. Recovery
-    /// copies are candidates, but their refusals still enable explicit retry
-    /// for a locked key, even when its readable live value is stale.
-    fn failed_read(
-        &self,
-        account: &str,
-        accepts: impl Fn(&StoreError) -> bool,
-        include_recovery: bool,
-    ) -> Option<(&str, &StoreError)> {
-        if let Some((name, Err(error))) = self.legacy_reads.get_key_value(account) {
-            if accepts(error) {
-                return Some((name, error));
-            }
-        }
-        if !self.legacy {
-            return None;
-        }
-        let live = matches!(self.legacy_reads.get(account), Some(Ok(Some(_))));
-        self.legacy_reads.iter().find_map(|(name, result)| {
-            let error = result.as_ref().err()?;
-            let relevant = if name.starts_with(RECOVERY_PREFIX) {
-                include_recovery
-            } else {
-                !live
-            };
-            (relevant && legacy_owner(name) == Some(account) && accepts(error))
-                .then_some((name.as_str(), error))
-        })
+    fn failed_read(&self, account: &str) -> Option<&StoreError> {
+        self.legacy_reads.get(account)?.as_ref().err()
     }
 }
 impl Default for Bundle {
     fn default() -> Self {
         Self {
             version: 1,
-            legacy: false,
             items: BTreeMap::new(),
-            legacy_accounts: BTreeSet::new(),
             legacy_reads: BTreeMap::new(),
         }
     }
@@ -279,153 +237,16 @@ impl<S: Backend> Secrets<S> {
                     "Unsupported macOS secrets version",
                 ));
             }
-            // Normal consumers never re-read originals once the bundle exists.
-            // Ignore old pending_cleanup fields; maintenance is a separate,
-            // silent process after this snapshot loads successfully.
+            // Ignore obsolete pending_cleanup fields without scheduling erasure.
+            // Loading a usable current bundle must still leave originals alone.
             return Ok(bundle);
         }
-        let mut bundle = Bundle::default();
-        // A restored account and its aliases live in the fresh item. Their old
-        // originals may be refused: never read them again, only erase them.
-        let restored = self.store.fresh_accounts()?;
-        let is_restored_copy = |name: &str| {
-            restored.iter().any(|account| {
-                name == account
-                    || name.strip_prefix(BACKUP_PREFIX) == Some(account)
-                    || name.starts_with(&recovery_prefix(account))
-            })
-        };
-        for account in self.store.accounts()? {
-            if is_bundle(&account) || is_restored_copy(&account) {
-                continue;
-            }
-            bundle.legacy_accounts.insert(account.clone());
-            let result = self.store.read(&account);
-            match &result {
-                Ok(Some(secret)) => {
-                    bundle.items.insert(account.clone(), secret.clone());
-                }
-                Err(error) => {
-                    tracing::error!("macOS secrets legacy item read failed: {error}");
-                    bundle.legacy = true;
-                }
-                Ok(None) => {}
-            }
-            if let Some(owner) = legacy_owner(&account) {
-                // Enumeration did not find a live value yet. A later live
-                // read replaces this absence; otherwise retrying a copy must
-                // not trigger an extra on-demand read of its missing owner.
-                bundle.legacy_reads.entry(owner.into()).or_insert(Ok(None));
-            }
-            bundle.legacy_reads.insert(account, result);
-        }
-        // Live originals win over conflicting recovery copies. Preserve both
-        // copies, including the backup's original account name, without writing
-        // or deleting either legacy item.
-        for (account, secret) in bundle.items.clone() {
-            if let Some(target) = account.strip_prefix(BACKUP_PREFIX) {
-                // A failed live read is not absence: do not substitute an
-                // unvalidated, possibly stale backup for that secret.
-                if !matches!(bundle.legacy_reads.get(target), Some(Err(_))) {
-                    bundle.items.entry(target.into()).or_insert(secret);
-                }
-            }
-        }
-        // A partial snapshot remains usable in memory, never as a durable
-        // bundle: otherwise the next launch would silently abandon the unread
-        // originals. Later calls retry only their needed non-denial failures,
-        // never the full scan or a held refusal.
-        if !bundle.legacy && !bundle.items.is_empty() {
-            let json = Self::encode(&bundle)?;
-            let migrated = self
-                .store
-                .set(ACCOUNT, &json)
-                .map_err(StoreError::from)
-                .and_then(|()| {
-                    self.store
-                        .read(ACCOUNT)?
-                        .and_then(|json| serde_json::from_str::<Bundle>(&json).ok())
-                        .ok_or_else(|| "Could not verify migrated macOS secrets".into())
-                });
-            match migrated {
-                Ok(verified) => {
-                    if verified.version != 1 {
-                        return Err(StoreError::invalid_item(
-                            "Unsupported macOS secrets version",
-                        ));
-                    }
-                    // Read-back also observes the writer revision. Cache that
-                    // exact bundle: another instance may have changed it since
-                    // our write, including removing retained legacy secrets.
-                    bundle = verified;
-                }
-                Err(error) => {
-                    tracing::error!(
-                        "macOS secrets migration failed; using legacy items for this launch: {error}"
-                    );
-                    bundle.legacy = true;
-                }
-            }
-        }
-        // Migration never erases originals. Post-load maintenance verifies its
-        // own snapshot before retiring duplicates, after the compatibility release.
-        Ok(bundle)
-    }
-    fn read_legacy_source(&self, bundle: &mut Bundle, source: &str) -> StoreResult<Option<String>> {
-        let result = self.store.read(source);
-        match &result {
-            Ok(Some(secret)) => {
-                bundle.items.insert(source.into(), secret.clone());
-            }
-            Ok(None) => {
-                bundle.items.remove(source);
-            }
-            Err(_) => {}
-        }
-        bundle.legacy_reads.insert(source.into(), result.clone());
-        result
-    }
-    fn legacy_value(
-        &self,
-        bundle: &mut Bundle,
-        account: &str,
-        retry_errors: bool,
-    ) -> StoreResult<Option<String>> {
-        // A later call retries only a needed non-denial failure. An explicit
-        // erase may also have cleared this account's denial for one new read.
-        if (bundle.legacy_accounts.contains(account) || bundle.legacy_reads.contains_key(account))
-            && bundle.should_read(account, retry_errors)
-        {
-            self.read_legacy_source(bundle, account)?;
-        }
-        if let Some(Err(error)) = bundle.legacy_reads.get(account) {
-            return Err(error.clone());
-        }
-        if !matches!(bundle.legacy_reads.get(account), Some(Ok(Some(_)))) {
-            let backup = format!("{BACKUP_PREFIX}{account}");
-            if (bundle.legacy_accounts.contains(&backup)
-                || bundle.legacy_reads.contains_key(&backup))
-                && bundle.should_read(&backup, retry_errors)
-            {
-                self.read_legacy_source(bundle, &backup)?;
-            }
-            if let Some((_, error)) = bundle.failed_read(account, |_| true, false) {
-                return Err(error.clone());
-            }
-            if let Some(secret) = bundle.items.get(&backup) {
-                return Ok(Some(secret.clone()));
-            }
-        }
-        if !bundle.items.contains_key(account) && !bundle.legacy_reads.contains_key(account) {
-            return self.read_legacy_source(bundle, account);
-        }
-        Ok(bundle.items.get(account).cloned())
+        // Absence is a new store, not permission to decrypt old per-account
+        // items. Retain them for older clients and conditional OpenPGP recovery.
+        Ok(Bundle::default())
     }
     pub fn legacy_candidate(&self, account: &str) -> Result<Option<String>, String> {
-        self.access("legacy recovery", |bundle, retry_errors| {
-            if bundle.legacy {
-                return self.legacy_value(bundle, account, retry_errors);
-            }
+        self.access("legacy recovery", |bundle| {
             if let Some(result) = bundle.legacy_reads.get(account) {
                 return result.clone();
             }
@@ -445,24 +266,8 @@ impl<S: Backend> Secrets<S> {
     }
 
     pub fn recovery_candidates(&self, account: &str) -> Result<Vec<String>, String> {
-        self.access("recovery copies", |bundle, retry_errors| {
+        self.access("recovery copies", |bundle| {
             let prefix = recovery_prefix(account);
-            if bundle.legacy {
-                let pending: BTreeSet<_> = bundle
-                    .legacy_accounts
-                    .iter()
-                    .chain(bundle.legacy_reads.keys())
-                    .filter(|name| {
-                        name.starts_with(&prefix) && bundle.should_read(name, retry_errors)
-                    })
-                    .cloned()
-                    .collect();
-                for source in pending {
-                    if let Err(error) = self.read_legacy_source(bundle, &source) {
-                        tracing::warn!("OpenPGP recovery-copy read failed: {error}");
-                    }
-                }
-            }
             Ok(bundle
                 .items
                 .iter()
@@ -474,17 +279,13 @@ impl<S: Backend> Secrets<S> {
     }
 
     pub fn adopt_legacy(&self, account: &str, secret: &str) -> Result<(), String> {
-        self.access("adopt legacy", |bundle, _| {
+        self.access("adopt legacy", |bundle| {
             if bundle
                 .items
                 .get(account)
                 .is_some_and(|current| current == secret)
             {
                 return Ok(());
-            }
-            if bundle.legacy {
-                // An unverified combined item must not survive either legacy write.
-                self.store.delete(ACCOUNT)?;
             }
             let mut adopted = bundle.clone();
             if let Some(previous) = bundle.items.get(account).cloned().filter(|previous| {
@@ -494,24 +295,11 @@ impl<S: Backend> Secrets<S> {
             }) {
                 let name = format!("{}{}", recovery_prefix(account), uuid::Uuid::new_v4());
                 adopted.items.insert(name.clone(), previous.clone());
-                if bundle.legacy {
-                    // Separate old items require a durable backup before the
-                    // live slot changes. Preserve it in the cache if that fails.
-                    self.store.set(&name, &previous)?;
-                    *bundle = adopted.clone();
-                }
             }
             // In the normal layout both values share one atomic item update.
             // Do not add an intermediate write (and revision bump).
             adopted.items.insert(account.into(), secret.into());
-            if bundle.legacy {
-                self.store.set(account, secret)?;
-                adopted
-                    .legacy_reads
-                    .insert(account.into(), Ok(Some(secret.into())));
-            } else {
-                self.store.set(ACCOUNT, &Self::encode(&adopted)?)?;
-            }
+            self.store.set(ACCOUNT, &Self::encode(&adopted)?)?;
             *bundle = adopted;
             Ok(())
         })
@@ -521,17 +309,16 @@ impl<S: Backend> Secrets<S> {
     fn access<T>(
         &self,
         operation: &str,
-        f: impl FnOnce(&mut Bundle, bool) -> StoreResult<T>,
+        f: impl FnOnce(&mut Bundle) -> StoreResult<T>,
     ) -> StoreResult<T> {
         let mut cache = self.cache.lock().map_err(|_| {
             let error = StoreError::from("macOS secrets lock poisoned");
             tracing::error!("macOS secrets {operation} failed: {error}");
             error
         })?;
-        let retry_errors = cache.is_some();
         self.fill(&mut cache)?;
         let result = match cache.as_mut().expect("initialized above") {
-            Ok(bundle) => f(bundle, retry_errors),
+            Ok(bundle) => f(bundle),
             Err(error) => return Err(error.clone()),
         };
         if let Err(error) = &result {
@@ -546,9 +333,6 @@ impl<S: Backend> Secrets<S> {
         if cache.is_none() {
             match self.load() {
                 Ok(bundle) => {
-                    if !bundle.legacy && !bundle.items.is_empty() {
-                        self.store.schedule_cleanup();
-                    }
                     *cache = Some(Ok(bundle));
                 }
                 Err(error) => {
@@ -616,20 +400,13 @@ impl<S: Backend> SecretStore for Secrets<S> {
         }
         Ok(())
     }
-    fn retry_denied_access(&self, account: &str) -> Result<(), String> {
+    fn retry_denied_access(&self, _account: &str) -> Result<(), String> {
         for cache in [&self.cache, &self.fresh_cache] {
             let mut cache = cache
                 .lock()
                 .map_err(|_| "macOS secrets lock poisoned".to_string())?;
             if matches!(cache.as_ref(), Some(Err(error)) if error.user_denial()) {
                 *cache = None;
-            } else if let Some(Ok(bundle)) = cache.as_mut() {
-                if bundle.legacy {
-                    bundle.legacy_reads.retain(|name, result| {
-                        !(matches!(result, Err(error) if error.user_denial())
-                            && (name == account || legacy_owner(name) == Some(account)))
-                    });
-                }
             }
         }
         Ok(())
@@ -649,9 +426,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
         };
         let held = match cache.as_ref() {
             Some(Err(error)) => error.user_denial(),
-            Some(Ok(bundle)) => bundle
-                .failed_read(account, StoreError::user_denial, true)
-                .is_some(),
+            Some(Ok(bundle)) => bundle.failed_read(account).is_some_and(StoreError::user_denial),
             None => false,
         };
         Ok(if held { RefusalState::Held } else { RefusalState::NotHeld })
@@ -684,23 +459,13 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 }
             }
             Some(Ok(bundle)) => {
-                let Some((source, _)) = bundle.failed_read(account, StoreError::user_denial, true)
+                let Some(_) = bundle.failed_read(account).filter(|error| error.user_denial())
                 else {
                     return Ok(RefusedRetry::NothingRefused);
                 };
-                let source = source.to_string();
+                let source = account.to_string();
                 match self.store.read(&source) {
                     Ok(value) => {
-                        if bundle.legacy {
-                            match &value {
-                                Some(secret) => {
-                                    bundle.items.insert(source.clone(), secret.clone());
-                                }
-                                None => {
-                                    bundle.items.remove(&source);
-                                }
-                            }
-                        }
                         bundle.legacy_reads.insert(source, Ok(value));
                         Ok(RefusedRetry::Read)
                     }
@@ -739,13 +504,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 .fresh_access(|bundle| Ok(bundle.items.get(account).cloned()))
                 .map_err(|error| error.to_string());
         }
-        self.access("read", |bundle, retry_errors| {
-            if bundle.legacy {
-                self.legacy_value(bundle, account, retry_errors)
-            } else {
-                Ok(bundle.items.get(account).cloned())
-            }
-        })
+        self.access("read", |bundle| Ok(bundle.items.get(account).cloned()))
         .map_err(|error| error.to_string())
     }
     fn set(&self, account: &str, secret: &str) -> Result<(), String> {
@@ -754,7 +513,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
                 .fresh_set(account, Some(secret))
                 .map_err(|error| error.to_string());
         }
-        self.access("write", |bundle, _| {
+        self.access("write", |bundle| {
             if bundle
                 .items
                 .get(account)
@@ -764,17 +523,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
             }
             let mut updated = bundle.clone();
             updated.items.insert(account.into(), secret.into());
-            if bundle.legacy {
-                // Only discard an unverified replacement created by this failed
-                // migration, never an original or another process's newer item.
-                self.store.delete(ACCOUNT)?;
-                self.store.set(account, secret)?;
-                updated
-                    .legacy_reads
-                    .insert(account.into(), Ok(Some(secret.into())));
-            } else {
-                self.store.set(ACCOUNT, &Self::encode(&updated)?)?;
-            }
+            self.store.set(ACCOUNT, &Self::encode(&updated)?)?;
             *bundle = updated;
             Ok(())
         })
@@ -817,7 +566,7 @@ impl<S: Backend> SecretStore for Secrets<S> {
 }
 impl<S: Backend> Secrets<S> {
     fn delete_old(&self, account: &str) -> Result<(), String> {
-        self.access("delete", |bundle, _| {
+        self.access("delete", |bundle| {
             let prefix = recovery_prefix(account);
             let backup = format!("{BACKUP_PREFIX}{account}");
             let mut copies = BTreeSet::from([account.to_string(), backup]);
@@ -828,25 +577,13 @@ impl<S: Backend> Secrets<S> {
                     .filter(|key| key.starts_with(&prefix))
                     .cloned(),
             );
-            // Unread copies have no value in items, but their cached errors
-            // still protect this account. Erase their cache outcomes too.
-            copies.extend(
-                bundle
-                    .legacy_accounts
-                    .iter()
-                    .chain(bundle.legacy_reads.keys())
-                    .filter(|name| legacy_owner(name) == Some(account))
-                    .cloned(),
-            );
             let mut updated = bundle.clone();
             let mut changed = false;
             for name in &copies {
                 changed |= updated.items.remove(name).is_some();
                 updated.legacy_reads.insert(name.clone(), Ok(None));
             }
-            if bundle.legacy {
-                self.store.delete(ACCOUNT)?;
-            } else if changed {
+            if changed {
                 self.store.set(ACCOUNT, &Self::encode(&updated)?)?;
             }
             *bundle = updated;
@@ -1195,8 +932,8 @@ mod native {
         }
 
         fn accounts(&self) -> StoreResult<Vec<String>> {
-            // Enumeration is a native keychain operation too; retry/migration
-            // may reach it before startup has qualified (FLM-403 F4 and F31).
+            // Explicit erasure can enumerate before startup has qualified;
+            // account attributes still belong to the observed native boundary.
             let _access = super::AccessScope::begin();
             match self
                 .query(None)
@@ -1696,6 +1433,19 @@ mod native {
             println!("seeded four legacy items");
             return;
         }
+        if action == "seed-bundle" {
+            let mut bundle = Bundle::default();
+            for account in raw.accounts().unwrap() {
+                if !is_bundle(&account) {
+                    bundle.items.insert(account.clone(), raw.get(&account).unwrap().unwrap());
+                }
+            }
+            let json = serde_json::to_string(&bundle).unwrap();
+            raw.set(ACCOUNT, &json).unwrap();
+            std::fs::write(home.join("approved-item.json"), json).unwrap();
+            println!("prepared a current-bundle fixture; originals retained");
+            return;
+        }
         if action == "legacy-read" {
             let login = crate::credentials::load(&raw).unwrap().unwrap();
             assert_eq!(login.password, "test-password");
@@ -1748,9 +1498,6 @@ mod native {
         }
         struct Traced {
             raw: Keychain,
-            fail_new: bool,
-            fail_verification: bool,
-            verification_pending: Mutex<bool>,
             reads: Mutex<Vec<String>>,
             scans: Mutex<usize>,
         }
@@ -1760,14 +1507,7 @@ mod native {
                 self.raw.get(a)
             }
             fn set(&self, a: &str, s: &str) -> Result<(), String> {
-                if a == ACCOUNT && self.fail_new {
-                    return Err("injected new-item write failure".into());
-                }
-                self.raw.set(a, s)?;
-                if a == ACCOUNT && self.fail_verification {
-                    *self.verification_pending.lock().unwrap() = true;
-                }
-                Ok(())
+                self.raw.set(a, s)
             }
             fn delete(&self, a: &str) -> Result<(), String> {
                 self.raw.delete(a)
@@ -1776,9 +1516,6 @@ mod native {
         impl Backend for Traced {
             fn read(&self, a: &str) -> StoreResult<Option<String>> {
                 self.reads.lock().unwrap().push(a.into());
-                if a == ACCOUNT && std::mem::take(&mut *self.verification_pending.lock().unwrap()) {
-                    return Err(StoreError::native(-36, "injected verification read failure"));
-                }
                 self.raw.read(a)
             }
             fn accounts(&self) -> StoreResult<Vec<String>> {
@@ -1788,211 +1525,18 @@ mod native {
         }
         let store = Secrets::new(Traced {
             raw,
-            fail_new: action == "write-failed",
-            fail_verification: action == "cleanup-legacy-mode",
-            verification_pending: Mutex::new(false),
             reads: Mutex::new(Vec::new()),
             scans: Mutex::new(0),
         });
-        // Current-version legacy fallback must not discard the only surviving
-        // combined copy after another instance retires its originals.
-        if action == "cleanup-legacy-mode" {
-            assert_eq!(
-                store.get("mcp-token").unwrap().as_deref(),
-                Some("test-token")
-            );
-            assert!(matches!(store.cache.lock().unwrap().as_ref(), Some(Ok(bundle)) if bundle.legacy));
-            let before = store.store.raw.revision(false).unwrap().2;
-            let child = probe_child("cleanup-worker");
-            assert!(
-                child.status.success(),
-                "{}",
-                String::from_utf8_lossy(&child.stderr)
-            );
-            print!("{}", String::from_utf8_lossy(&child.stdout));
-            assert_eq!(store.store.raw.revision(false).unwrap().2, before + 1);
-            let saved = store.set("mcp-token", "legacy-new-token");
-            let preserved = store.store.raw.read_item(ACCOUNT).unwrap().is_some();
-            println!(
-                "legacy-mode save refused: {}; combined copy retained: {}",
-                saved.is_err(),
-                preserved
-            );
-            assert!(saved.unwrap_err().contains("reopen"));
-            assert!(preserved);
-            let complete = probe_child("cleanup-worker");
-            assert!(
-                complete.status.success(),
-                "{}",
-                String::from_utf8_lossy(&complete.stderr)
-            );
-            assert!(!String::from_utf8_lossy(&complete.stdout).contains("reopen"));
-            assert_eq!(store.store.raw.revision(false).unwrap().2, before + 1);
-            println!("cleanup advanced the revision once; a completed retry leaves it unchanged without retry advice");
-            let recreated = probe_child("cleanup-recreate-originals");
-            assert!(
-                recreated.status.success(),
-                "{}",
-                String::from_utf8_lossy(&recreated.stderr)
-            );
-            assert_eq!(store.store.raw.revision(false).unwrap().2, before + 1);
-            assert!(store
-                .set("mcp-token", "legacy-new-token")
-                .unwrap_err()
-                .contains("reopen"));
-            assert!(store
-                .adopt_legacy(
-                    "openpgp_passphrase:alice@example.com",
-                    "replacement-passphrase"
-                )
-                .unwrap_err()
-                .contains("reopen"));
-            assert!(crate::credentials::delete_macos(&store)
-                .unwrap_err()
-                .contains("reopen"));
-            let verifier = probe_child("cleanup-legacy-verify");
-            assert!(
-                verifier.status.success(),
-                "{}",
-                String::from_utf8_lossy(&verifier.stderr)
-            );
-            println!("legacy-mode save, adoption and logout refused after cleanup; fresh process reads every secret and can explicitly logout and forget, preserving the token");
-            return;
-        }
-        if action == "cleanup-legacy-verify" {
-            assert_eq!(
-                store.store.raw.get("mcp-token").unwrap().as_deref(),
-                Some("older-recreated-token")
-            );
-            assert_eq!(
-                crate::credentials::load(&store).unwrap().unwrap().password,
-                "test-password"
-            );
-            assert_eq!(
-                store.get("mcp-token").unwrap().as_deref(),
-                Some("test-token")
-            );
-            assert_eq!(
-                store
-                    .get("openpgp_passphrase:alice@example.com")
-                    .unwrap()
-                    .as_deref(),
-                Some("dGVzdC1wYXNz")
-            );
-            crate::credentials::delete_macos(&store).unwrap();
+        if action == "legacy-startup" {
             assert!(crate::credentials::load(&store).unwrap().is_none());
-            store
-                .delete("openpgp_passphrase:alice@example.com")
-                .unwrap();
-            assert!(store
-                .get("openpgp_passphrase:alice@example.com")
-                .unwrap()
-                .is_none());
-            assert_eq!(
-                store.get("mcp-token").unwrap().as_deref(),
-                Some("test-token")
-            );
-            assert_eq!(
-                store.store.raw.get("mcp-token").unwrap().as_deref(),
-                Some("older-recreated-token")
-            );
-            return;
-        }
-        if action == "recovery-copy-startup" {
-            let account = "openpgp_passphrase:alice@example.com";
-            assert!(store.get(account).unwrap().is_none());
-            assert_eq!(
-                store.recovery_candidates(account).unwrap(),
-                ["dGVzdC1wYXNz"]
-            );
-            assert!(crate::credentials::load(&store).unwrap().is_some());
-            assert_eq!(
-                store.get("mcp-token").unwrap().as_deref(),
-                Some("test-token")
-            );
-            println!("readable recovery-only source remains a candidate after restart/migration, without becoming an unvalidated live passphrase");
-            return;
-        }
-        if action.starts_with("partial-") {
-            let blocked = match action.as_str() {
-                "partial-login" => "alice@example.com",
-                "partial-pgp" | "partial-recovery-pgp" => "openpgp_passphrase:alice@example.com",
-                "partial-mcp" | "partial-invalid" | "partial-backup-mcp" => "mcp-token",
-                _ => panic!("unknown partial migration fixture"),
-            };
-            let recovery_only = action == "partial-recovery-pgp";
-            let source = if action == "partial-backup-mcp" {
-                format!("{BACKUP_PREFIX}{blocked}")
-            } else if recovery_only {
-                format!("{}fixture", recovery_prefix(blocked))
-            } else {
-                blocked.to_string()
-            };
-            let error = if recovery_only {
-                assert!(store.get(blocked).unwrap().is_none());
-                store.get(&source).unwrap_err()
-            } else {
-                store.get(blocked).unwrap_err()
-            };
-            assert_eq!(store.store.reads.lock().unwrap().len(), 5);
-            for _ in 0..3 {
-                if blocked == "alice@example.com" {
-                    assert_eq!(crate::credentials::load(&store).unwrap_err(), error);
-                } else {
-                    assert_eq!(
-                        crate::credentials::load(&store).unwrap().unwrap().password,
-                        "test-password"
-                    );
-                }
-                for other in ["mcp-token", "openpgp_passphrase:alice@example.com"] {
-                    if other == blocked {
-                        if recovery_only {
-                            assert!(store.get(other).unwrap().is_none());
-                        } else {
-                            assert_eq!(store.get(other).unwrap_err(), error);
-                        }
-                    } else {
-                        assert!(store.get(other).unwrap().is_some());
-                    }
-                }
-                if recovery_only {
-                    assert!(store.get(blocked).unwrap().is_none());
-                } else {
-                    assert_eq!(store.get(blocked).unwrap_err(), error);
-                }
-            }
-            assert_eq!(*store.store.scans.lock().unwrap(), 1);
-            let reads = store.store.reads.lock().unwrap().clone();
-            for name in
-                std::iter::once(ACCOUNT.to_string()).chain(store.store.raw.accounts().unwrap())
-            {
-                let count = reads.iter().filter(|read| **read == name).count();
-                if action == "partial-invalid" && name == source {
-                    assert!(count > 1);
-                } else {
-                    assert_eq!(
-                        count, 1,
-                        "only the failed non-denial source may reread: {name}"
-                    );
-                }
-            }
+            assert!(store.get("openpgp_passphrase:alice@example.com").unwrap().is_none());
+            assert!(store.get("mcp-token").unwrap().is_none());
+            assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT]);
+            assert_eq!(*store.store.scans.lock().unwrap(), 0);
             assert!(store.store.raw.read(ACCOUNT).unwrap().is_none());
             assert_eq!(store.store.raw.accounts().unwrap().len(), 4);
-            if matches!(
-                action.as_str(),
-                "partial-backup-mcp" | "partial-recovery-pgp"
-            ) {
-                assert_eq!(store.refused_access(blocked).unwrap(), RefusalState::Held);
-                assert_eq!(
-                    store.retry_refused_access(blocked).unwrap(),
-                    RefusedRetry::RefusedAgain
-                );
-                assert_eq!(store.store.reads.lock().unwrap().last(), Some(&source));
-                assert_eq!(store.store.reads.lock().unwrap().len(), 6);
-                assert_eq!(store.refused_access(blocked).unwrap(), RefusalState::Held);
-                println!("{action}: logical refusal held; explicit retry read only its physical copy and retained the refusal");
-            }
-            println!("{action}: native error {error}; other consumers succeeded; one scan, {} source reads (only non-denial failures retry); four originals retained; no partial bundle", reads.len());
+            println!("startup ignores all four originals, including inaccessible items; no migration or cleanup");
             return;
         }
         if let Some(bytes) = invalid {
@@ -2046,36 +1590,6 @@ mod native {
             store.get("mcp-token").unwrap().as_deref(),
             Some("test-token")
         );
-        if action == "write-failed" {
-            assert!(store.store.raw.get(ACCOUNT).unwrap().is_none());
-            assert_eq!(store.store.raw.accounts().unwrap().len(), 4);
-            store.set("mcp-token", "legacy-rotated-token").unwrap();
-            let mut raw = store.store;
-            raw.fail_new = false;
-            let store = Secrets::new(raw);
-            assert_eq!(
-                store.get("mcp-token").unwrap().as_deref(),
-                Some("legacy-rotated-token")
-            );
-            assert_eq!(store.store.raw.accounts().unwrap().len(), 5);
-            println!("failed combined write: old layout usable, rotation and next-launch migration succeed; originals retained");
-            return;
-        }
-        if action == "migrate" {
-            assert_eq!(store.store.raw.accounts().unwrap().len(), 5);
-            use std::{fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt};
-            OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(home.join("approved-item.json"))
-                .unwrap()
-                .write_all(store.store.raw.get(ACCOUNT).unwrap().unwrap().as_bytes())
-                .unwrap();
-            println!("combined item verified; all four originals retained, no cleanup");
-            return;
-        }
         assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT]);
         println!("startup: one combined read supplies login, prewarm, OpenPGP and MCP");
         let revision = path.with_extension("revision");
@@ -2179,8 +1693,6 @@ mod tests {
         fresh_read_error: Mutex<Option<(StoreError, usize)>>,
         fail_write: Mutex<bool>,
         fail_delete: Mutex<bool>,
-        corrupt_write: Mutex<bool>,
-        concurrent_migration_bundle: Mutex<Option<Bundle>>,
         fresh: Mutex<Vec<String>>,
         fresh_unreadable: Mutex<bool>,
         // Publish the record, then fail (a directory sync that errors).
@@ -2203,23 +1715,12 @@ mod tests {
             }
             self.items.lock().unwrap().insert(
                 account.into(),
-                if *self.corrupt_write.lock().unwrap() {
-                    "corrupt".into()
-                } else {
-                    secret.into()
-                },
+                secret.into(),
             );
             if is_bundle(account) {
                 let stored = self.items.lock().unwrap().get(account).cloned().unwrap();
                 if let Ok(bundle) = serde_json::from_str::<Bundle>(&stored) {
                     self.snapshots.lock().unwrap().push(bundle.items);
-                }
-                // Another instance writes after migration, before its read-back.
-                if let Some(bundle) = self.concurrent_migration_bundle.lock().unwrap().take() {
-                    self.items
-                        .lock()
-                        .unwrap()
-                        .insert(ACCOUNT.into(), serde_json::to_string(&bundle).unwrap());
                 }
             }
             Ok(())
@@ -2307,749 +1808,107 @@ mod tests {
         raw
     }
     fn combined() -> Secrets<FakeStore> {
-        let store = Secrets::new(legacy());
-        assert!(crate::credentials::load(&store).unwrap().is_some());
-        store.store.reads.lock().unwrap().clear();
-        store.store.writes.lock().unwrap().clear();
-        Secrets::new(store.store)
-    }
-    // FLM-86: a refused/failed old item disables only that secret, and even a
-    // transient failure must not restart the whole migration on each call.
-    #[test]
-    fn partial_migration_isolates_each_error_and_scans_once_until_restart() {
-        for account in [
-            "last_user",
-            "alice@example.com",
-            "openpgp_passphrase:alice@example.com",
-            "mcp-token",
-        ] {
-            for error in [
-                StoreError::denied(),
-                StoreError::native(-128, "canceled"),
-                StoreError::native(-25291, "unavailable"),
-                StoreError::invalid_item("invalid UTF-8"),
-            ] {
-                let raw = legacy();
-                let originals = raw.items.lock().unwrap().clone();
-                raw.item_read_errors
-                    .lock()
-                    .unwrap()
-                    .insert(account.into(), (error.clone(), 1));
-                raw.writes.lock().unwrap().clear();
-                let store = Secrets::new(raw);
-                assert_eq!(store.get(account).unwrap_err(), error.to_string());
-                // Captain's F3 choice: only a non-denial source retries later.
-                for _ in 0..3 {
-                    if error.user_denial() {
-                        assert_eq!(store.get(account).unwrap_err(), error.to_string());
-                        assert_eq!(
-                            store.legacy_candidate(account).unwrap_err(),
-                            error.to_string()
-                        );
-                    } else {
-                        assert_eq!(store.get(account).unwrap().as_ref(), originals.get(account));
-                        assert_eq!(
-                            store.legacy_candidate(account).unwrap().as_ref(),
-                            originals.get(account)
-                        );
-                    }
-                    for (other, value) in &originals {
-                        if other != account {
-                            assert_eq!(store.get(other).unwrap().as_ref(), Some(value));
-                        }
-                    }
-                    let login = crate::credentials::load(&store);
-                    if error.user_denial() && ["last_user", "alice@example.com"].contains(&account)
-                    {
-                        assert_eq!(login.unwrap_err(), error.to_string());
-                    } else {
-                        assert_eq!(login.unwrap().unwrap().password, "test-password");
-                    }
-                }
-                assert_eq!(*store.store.scans.lock().unwrap(), 1);
-                assert_eq!(
-                    store.store.reads.lock().unwrap().len(),
-                    originals.len() + 1 + usize::from(!error.user_denial())
-                );
-                assert_eq!(*store.store.items.lock().unwrap(), originals);
-                assert!(store.store.writes.lock().unwrap().is_empty());
-                let restarted = Secrets::new(store.store);
-                assert_eq!(
-                    restarted.get(account).unwrap().as_ref(),
-                    originals.get(account)
-                );
-                let items = restarted.store.items.lock().unwrap();
-                let bundle: Bundle = serde_json::from_str(items.get(ACCOUNT).unwrap()).unwrap();
-                assert_eq!(bundle.items, originals);
-            }
-        }
-    }
-
-    // FLM-440 F1: a failed protecting copy is not a missing logical secret.
-    // In particular, MCP must receive an error instead of minting a new token.
-    #[test]
-    fn partial_migration_failed_backups_belong_to_their_logical_secret() {
-        for account in [
-            "last_user",
-            "alice@example.com",
-            "openpgp_passphrase:alice@example.com",
-            "mcp-token",
-        ] {
-            let copy = format!("{BACKUP_PREFIX}{account}");
-            for code in [-25293, -128, -25291] {
-                for live_present in [false, true] {
-                    let raw = legacy();
-                    let value = raw.items.lock().unwrap()[account].clone();
-                    raw.set(&copy, &value).unwrap();
-                    if !live_present {
-                        raw.items.lock().unwrap().remove(account);
-                    }
-                    let error = StoreError::native(code, "copy read failed");
-                    raw.item_read_errors
-                        .lock()
-                        .unwrap()
-                        .insert(copy.clone(), (error.clone(), 1));
-                    let original = raw.items.lock().unwrap().clone();
-                    raw.writes.lock().unwrap().clear();
-                    let store = Secrets::new(raw);
-                    let first = store.get(account);
-                    if live_present {
-                        assert_eq!(first.unwrap().as_ref(), Some(&value));
-                    } else {
-                        assert_eq!(first.unwrap_err(), error.to_string());
-                    }
-                    let count = store.store.reads.lock().unwrap().len();
-                    for _ in 0..3 {
-                        if !live_present && error.user_denial() {
-                            assert_eq!(store.get(account).unwrap_err(), error.to_string());
-                            assert_eq!(
-                                store.legacy_candidate(account).unwrap_err(),
-                                error.to_string()
-                            );
-                            assert_eq!(store.refused_access(account).unwrap(), RefusalState::Held);
-                        } else {
-                            assert_eq!(store.get(account).unwrap().as_ref(), Some(&value));
-                            assert_eq!(
-                                store.legacy_candidate(account).unwrap().as_ref(),
-                                Some(&value)
-                            );
-                            assert_eq!(
-                                store.refused_access(account).unwrap(),
-                                RefusalState::NotHeld
-                            );
-                        }
-                        for other in original
-                            .keys()
-                            .filter(|name| name.as_str() != account && **name != copy)
-                        {
-                            assert!(store.get(other).unwrap().is_some());
-                        }
-                    }
-                    assert_eq!(
-                        store.store.reads.lock().unwrap().len(),
-                        count + usize::from(!live_present && !error.user_denial())
-                    );
-                    assert_eq!(*store.store.scans.lock().unwrap(), 1);
-                    assert!(store.store.writes.lock().unwrap().is_empty());
-                    assert_eq!(*store.store.items.lock().unwrap(), original);
-                }
-            }
-        }
-    }
-
-    // FLM-440 F1: one explicit request reads one failed physical source, not
-    // its absent logical name or another account's refused source.
-    #[test]
-    fn partial_migration_copy_retry_uses_the_physical_source() {
-        let account = "openpgp_passphrase:alice@example.com";
         let raw = legacy();
-        let value = raw.items.lock().unwrap().remove(account).unwrap();
-        let copies = [
-            format!("{BACKUP_PREFIX}{account}"),
-            format!("{}fixture", recovery_prefix(account)),
-        ];
-        for copy in &copies {
-            raw.set(copy, &value).unwrap();
-            raw.item_read_errors
-                .lock()
-                .unwrap()
-                .insert(copy.clone(), (StoreError::denied(), 1));
-        }
-        let other = "openpgp_passphrase:bob@example.org";
-        raw.item_read_errors
-            .lock()
-            .unwrap()
-            .insert(other.into(), (StoreError::denied(), 1));
-        let store = Secrets::new(raw);
-        assert!(store.get(account).is_err());
-        store.store.reads.lock().unwrap().clear();
-        for (index, copy) in copies.iter().enumerate() {
-            for error in [
-                StoreError::native(-25291, "transient"),
-                StoreError::denied(),
-            ] {
-                store
-                    .store
-                    .item_read_errors
-                    .lock()
-                    .unwrap()
-                    .insert(copy.clone(), (error.clone(), 1));
-                let result = store.retry_refused_access(account);
-                if error.user_denial() {
-                    assert_eq!(result.unwrap(), RefusedRetry::RefusedAgain);
-                } else {
-                    assert!(result.is_err());
-                }
-                assert_eq!(store.refused_access(account).unwrap(), RefusalState::Held);
-                if index == 0 {
-                    assert!(store.get(account).is_err());
-                } else {
-                    assert_eq!(store.get(account).unwrap().as_deref(), Some(value.as_str()));
-                }
-            }
-            assert_eq!(
-                store.retry_refused_access(account).unwrap(),
-                RefusedRetry::Read
-            );
-        }
-        assert_eq!(store.get(account).unwrap().as_deref(), Some(value.as_str()));
-        assert_eq!(
-            store.refused_access(account).unwrap(),
-            RefusalState::NotHeld
-        );
-        assert_eq!(
-            store.retry_refused_access(account).unwrap(),
-            RefusedRetry::NothingRefused
-        );
-        assert_eq!(store.recovery_candidates(account).unwrap(), [value]);
-        assert_eq!(
-            *store.store.reads.lock().unwrap(),
-            [
-                copies[0].clone(),
-                copies[0].clone(),
-                copies[0].clone(),
-                copies[1].clone(),
-                copies[1].clone(),
-                copies[1].clone()
-            ]
-        );
-        assert!(store.get(other).is_err());
-        assert_eq!(store.refused_access(other).unwrap(), RefusalState::Held);
-        assert_eq!(*store.store.scans.lock().unwrap(), 1);
-        assert!(!store.store.items.lock().unwrap().contains_key(account));
-        assert!(!store.store.items.lock().unwrap().contains_key(ACCOUNT));
-    }
-
-    // FLM-440 F5: successful erase must clear failed recovery-copy outcomes,
-    // not just readable values, so key retirement can save a replacement now.
-    #[test]
-    fn partial_migration_erase_clears_failed_recovery_copy_results() {
-        let account = "openpgp_passphrase:alice@example.com";
-        let other = "openpgp_passphrase:bob@example.org";
-        for code in [-25293, -128, -25291] {
-            for live_present in [false, true] {
-                for clear_denials_first in [false, true] {
-                    let raw = legacy();
-                    let value = raw.items.lock().unwrap()[account].clone();
-                    let copy = format!("{}fixture", recovery_prefix(account));
-                    raw.set(&copy, &value).unwrap();
-                    if !live_present {
-                        raw.items.lock().unwrap().remove(account);
-                    }
-                    raw.item_read_errors.lock().unwrap().insert(
-                        copy.clone(),
-                        (StoreError::native(code, "copy unavailable"), 1),
-                    );
-                    // Keep an unrelated failure: erasing Alice must not hide it.
-                    raw.item_read_errors.lock().unwrap().insert(
-                        other.into(),
-                        (StoreError::native(-25291, "other unavailable"), usize::MAX),
-                    );
-                    let store = Secrets::new(raw);
-                    assert!(store.get(&copy).is_err());
-                    let other_error = store.get(other).unwrap_err();
-                    if clear_denials_first {
-                        store.retry_denied_access(account).unwrap();
-                    }
-                    let reads = store.store.reads.lock().unwrap().clone();
-                    store.delete(account).unwrap();
-                    assert!(store.get(account).unwrap().is_none());
-                    assert!(store.get(&copy).unwrap().is_none());
-                    assert!(store.recovery_candidates(account).unwrap().is_empty());
-                    assert_eq!(
-                        store.refused_access(account).unwrap(),
-                        RefusalState::NotHeld
-                    );
-                    assert_eq!(
-                        store.retry_refused_access(account).unwrap(),
-                        RefusedRetry::NothingRefused
-                    );
-                    assert_eq!(
-                        store.get("mcp-token").unwrap().as_deref(),
-                        Some("test-token")
-                    );
-                    assert_eq!(
-                        *store.store.reads.lock().unwrap(),
-                        reads,
-                        "erase never decrypts the failed copy again"
-                    );
-                    assert_eq!(store.get(other).unwrap_err(), other_error);
-                    assert!(!store.store.items.lock().unwrap().contains_key(account));
-                    assert!(!store.store.items.lock().unwrap().contains_key(&copy));
-                    // Retirement's next key save need not wait for a restart.
-                    store.set(account, "cmVwbGFjZW1lbnQ=").unwrap();
-                    assert_eq!(
-                        store.get(account).unwrap().as_deref(),
-                        Some("cmVwbGFjZW1lbnQ=")
-                    );
-                    let restarted = Secrets::new(store.store);
-                    assert_eq!(
-                        restarted.get(account).unwrap().as_deref(),
-                        Some("cmVwbGFjZW1lbnQ=")
-                    );
-                    assert!(restarted.recovery_candidates(account).unwrap().is_empty());
-                }
-            }
-        }
-    }
-
-    // FLM-440 F1: clearing an alias denial for explicit erase/retry must not
-    // turn its unread value into absence and let MCP replace the configured token.
-    #[test]
-    fn partial_migration_cleared_copy_result_keeps_its_physical_source() {
-        let raw = legacy();
-        let account = "mcp-token";
-        let value = raw.items.lock().unwrap().remove(account).unwrap();
-        let copy = format!("{BACKUP_PREFIX}{account}");
-        raw.set(&copy, &value).unwrap();
-        raw.item_read_errors
-            .lock()
-            .unwrap()
-            .insert(copy.clone(), (StoreError::denied(), 1));
-        let store = Secrets::new(raw);
-        assert!(store.get(account).is_err());
-        store.store.reads.lock().unwrap().clear();
-        store.retry_denied_access(account).unwrap();
-        assert_eq!(store.get(account).unwrap().as_deref(), Some(value.as_str()));
-        assert_eq!(*store.store.reads.lock().unwrap(), [copy]);
-        assert!(!store.store.items.lock().unwrap().contains_key(account));
-    }
-
-    // FLM-440 F1: a granted recovery copy stays a candidate for real key
-    // validation; it must not become an unvalidated live passphrase.
-    #[test]
-    fn partial_migration_retry_recovers_candidates_without_promoting_them() {
-        let account = "openpgp_passphrase:alice@example.com";
-        for absent_after_retry in [false, true] {
-            let raw = legacy();
-            let value = raw.items.lock().unwrap().remove(account).unwrap();
-            let copy = format!("{}fixture", recovery_prefix(account));
-            raw.set(&copy, &value).unwrap();
-            raw.item_read_errors
-                .lock()
-                .unwrap()
-                .insert(copy.clone(), (StoreError::denied(), 1));
-            let store = Secrets::new(raw);
-            assert!(store.get(account).unwrap().is_none());
-            assert_eq!(store.refused_access(account).unwrap(), RefusalState::Held);
-            store.store.reads.lock().unwrap().clear();
-            if absent_after_retry {
-                store.store.items.lock().unwrap().remove(&copy);
-            }
-            assert_eq!(
-                store.retry_refused_access(account).unwrap(),
-                RefusedRetry::Read
-            );
-            assert!(store.get(account).unwrap().is_none());
-            assert_eq!(
-                store.recovery_candidates(account).unwrap(),
-                if absent_after_retry {
-                    vec![]
-                } else {
-                    vec![value]
-                }
-            );
-            assert_eq!(*store.store.reads.lock().unwrap(), [copy]);
-            assert!(!store.store.items.lock().unwrap().contains_key(account));
-            assert_eq!(
-                store.refused_access(account).unwrap(),
-                RefusalState::NotHeld
-            );
-        }
-    }
-
-    // FLM-86: unknown live data must not become a stale backup or genuine absence.
-    #[test]
-    fn partial_migration_does_not_substitute_backup_for_failed_live_item() {
-        let raw = legacy();
-        let account = "openpgp_passphrase:alice@example.com";
-        raw.set(&format!("{BACKUP_PREFIX}{account}"), "stale-backup")
-            .unwrap();
-        raw.item_read_errors
-            .lock()
-            .unwrap()
-            .insert(account.into(), (StoreError::denied(), 1));
-        let store = Secrets::new(raw);
-        assert!(store.get(account).is_err());
-        assert!(store.legacy_candidate(account).is_err());
-        assert_eq!(store.refused_access(account).unwrap(), RefusalState::Held);
-        assert_eq!(
-            store.retry_refused_access(account).unwrap(),
-            RefusedRetry::Read
-        );
-        assert_eq!(store.get(account).unwrap().as_deref(), Some("dGVzdC1wYXNz"));
-        assert_eq!(
-            store
-                .store
-                .reads
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|a| a.as_str() == account)
-                .count(),
-            2
-        );
-        assert_eq!(*store.store.scans.lock().unwrap(), 1);
-    }
-
-    // FLM-86: explicit retries keep their existing one-request semantics, but
-    // no longer ask about unrelated failed migration items.
-    #[test]
-    fn partial_migration_explicit_retry_is_targeted_and_preserves_refusal_on_error() {
-        let raw = legacy();
-        let account = "openpgp_passphrase:alice@example.com";
-        for name in [account, "mcp-token"] {
-            raw.item_read_errors
-                .lock()
-                .unwrap()
-                .insert(name.into(), (StoreError::denied(), 1));
-        }
-        let store = Secrets::new(raw);
-        assert!(store.get(account).is_err());
-        store.store.reads.lock().unwrap().clear();
-        for error in [
-            StoreError::native(-25291, "unavailable"),
-            StoreError::denied(),
-        ] {
-            store
-                .store
-                .item_read_errors
-                .lock()
-                .unwrap()
-                .insert(account.into(), (error.clone(), 1));
-            let retried = store.retry_refused_access(account);
-            if error.user_denial() {
-                assert_eq!(retried.unwrap(), RefusedRetry::RefusedAgain);
-            } else {
-                assert!(retried.is_err());
-            }
-            assert_eq!(store.refused_access(account).unwrap(), RefusalState::Held);
-            assert!(store.get(account).is_err());
-        }
-        assert_eq!(
-            store.retry_refused_access(account).unwrap(),
-            RefusedRetry::Read
-        );
-        assert!(store.get(account).unwrap().is_some());
-        assert!(store.get("mcp-token").is_err());
-        assert_eq!(
-            *store.store.reads.lock().unwrap(),
-            [account, account, account]
-        );
-        assert_eq!(*store.store.scans.lock().unwrap(), 1);
-    }
-
-    // FLM-86: writes, adoption and explicit erase must replace their cached
-    // per-item failure, including when every source initially failed.
-    #[test]
-    fn partial_migration_mutations_clear_only_their_own_error_after_success() {
-        for operation in ["save", "adopt", "erase"] {
-            let raw = legacy();
-            let originals = raw.items.lock().unwrap().clone();
-            for name in originals.keys() {
-                raw.item_read_errors
-                    .lock()
-                    .unwrap()
-                    .insert(name.clone(), (StoreError::denied(), 1));
-            }
-            let store = Secrets::new(raw);
-            let account = "openpgp_passphrase:alice@example.com";
-            assert!(store.get(account).is_err());
-            if operation == "erase" {
-                store.retry_denied_access(account).unwrap();
-                // Captain F2: a key erase clears only this account's refusal.
-                let count = store.store.reads.lock().unwrap().len();
-                assert!(store.get("last_user").is_err());
-                assert_eq!(store.store.reads.lock().unwrap().len(), count);
-                store.delete(account).unwrap();
-                assert!(store.get(account).unwrap().is_none());
-            } else {
-                *store.store.fail_write.lock().unwrap() = true;
-                assert!(if operation == "save" {
-                    store.set(account, "new-pass")
-                } else {
-                    store.adopt_legacy(account, "new-pass")
-                }
-                .is_err());
-                assert!(store.get(account).is_err());
-                *store.store.fail_write.lock().unwrap() = false;
-                if operation == "save" {
-                    store.set(account, "new-pass").unwrap();
-                } else {
-                    store.adopt_legacy(account, "new-pass").unwrap();
-                }
-                assert_eq!(store.get(account).unwrap().as_deref(), Some("new-pass"));
-            }
-            assert!(store.get("mcp-token").is_err());
-            assert!(store.get("last_user").is_err());
-            assert!(!store.store.items.lock().unwrap().contains_key(ACCOUNT));
-            let restarted = Secrets::new(store.store);
-            assert_eq!(
-                restarted.get(account).unwrap().as_deref(),
-                if operation == "erase" {
-                    None
-                } else {
-                    Some("new-pass")
-                }
-            );
-            assert_eq!(
-                restarted.get("mcp-token").unwrap().as_deref(),
-                Some("test-token")
-            );
-        }
-    }
-
-    // Captain's F2=narrow and F3=reread: a wipe retries its pointer/account,
-    // including a transient last_user or its backup, never other refusals.
-    #[test]
-    fn partial_migration_credential_wipe_retries_only_its_needed_sources() {
-        for code in [-25291, -25293, -128] {
-            for backup_pointer in [false, true] {
-                let raw = legacy();
-                let pointer = if backup_pointer {
-                    let value = raw.items.lock().unwrap().remove("last_user").unwrap();
-                    let copy = format!("{BACKUP_PREFIX}last_user");
-                    raw.set(&copy, &value).unwrap();
-                    copy
-                } else {
-                    "last_user".into()
-                };
-                raw.item_read_errors.lock().unwrap().insert(
-                    pointer.clone(),
-                    (StoreError::native(code, "pointer unavailable"), 1),
-                );
-                for name in [
-                    "alice@example.com",
-                    "mcp-token",
-                    "openpgp_passphrase:alice@example.com",
-                ] {
-                    raw.item_read_errors
-                        .lock()
-                        .unwrap()
-                        .insert(name.into(), (StoreError::denied(), 1));
-                }
-                let store = Secrets::new(raw);
-                assert!(crate::credentials::load(&store).is_err());
-                store.store.reads.lock().unwrap().clear();
-                crate::credentials::delete_macos_explicit(&store).unwrap();
-                assert!(crate::credentials::load(&store).unwrap().is_none());
-                assert_eq!(*store.store.reads.lock().unwrap(), [pointer]);
-                for name in ["mcp-token", "openpgp_passphrase:alice@example.com"] {
-                    assert!(store.get(name).is_err());
-                    assert_eq!(store.refused_access(name).unwrap(), RefusalState::Held);
-                    assert!(store.store.items.lock().unwrap().contains_key(name));
-                }
-                assert!(!store
-                    .store
-                    .items
-                    .lock()
-                    .unwrap()
-                    .contains_key("alice@example.com"));
-                assert!(!store.store.items.lock().unwrap().contains_key("last_user"));
-            }
-        }
-    }
-
-    // Captain F3: repeated transient failures retry that item, not successful
-    // siblings or a denial, even when the first migration had no usable item.
-    #[test]
-    fn partial_migration_later_reads_retry_only_the_failed_non_denial_item() {
-        let raw = legacy();
-        let names: Vec<_> = raw.items.lock().unwrap().keys().cloned().collect();
-        let refused = "openpgp_passphrase:alice@example.com";
-        for name in names {
-            let error = if name == refused {
-                StoreError::denied()
-            } else {
-                StoreError::native(-25291, "temporarily unavailable")
-            };
-            raw.item_read_errors
-                .lock()
-                .unwrap()
-                .insert(name, (error, 2));
-        }
-        let store = Secrets::new(raw);
-        assert!(store.get("mcp-token").is_err());
-        store.store.reads.lock().unwrap().clear();
-        assert!(store.get("mcp-token").is_err());
-        assert_eq!(
-            store.get("mcp-token").unwrap().as_deref(),
-            Some("test-token")
-        );
-        assert!(store.get(refused).is_err());
-        assert_eq!(store.refused_access(refused).unwrap(), RefusalState::Held);
-        assert_eq!(
-            *store.store.reads.lock().unwrap(),
-            ["mcp-token", "mcp-token"]
-        );
-        assert_eq!(*store.store.scans.lock().unwrap(), 1);
-        assert!(store
-            .store
-            .writes
-            .lock()
-            .unwrap()
-            .iter()
-            .all(|name| name != ACCOUNT));
-    }
-
-    // Captain F4=candidates: neither a good live value nor a migration backup
-    // is blocked by a failed recovery copy. Refused candidates still enable
-    // explicit retry for a locked key with a readable but stale passphrase.
-    #[test]
-    fn partial_migration_recovery_copies_are_candidates_not_value_failures() {
-        let account = "openpgp_passphrase:alice@example.com";
-        for live_present in [false, true] {
-            for denied in [false, true] {
-                let raw = legacy();
-                let value = raw.items.lock().unwrap()[account].clone();
-                let expected = if live_present {
-                    raw.set(account, "c3RhbGU=").unwrap();
-                    "c3RhbGU=".to_string()
-                } else {
-                    raw.items.lock().unwrap().remove(account);
-                    raw.set(&format!("{BACKUP_PREFIX}{account}"), &value)
-                        .unwrap();
-                    value.clone()
-                };
-                let failed = format!("{}failed", recovery_prefix(account));
-                let readable = format!("{}readable", recovery_prefix(account));
-                raw.set(&failed, &value).unwrap();
-                raw.set(&readable, "b3RoZXI=").unwrap();
-                let error = if denied {
-                    StoreError::denied()
-                } else {
-                    StoreError::native(-25291, "copy unavailable")
-                };
-                raw.item_read_errors
-                    .lock()
-                    .unwrap()
-                    .insert(failed.clone(), (error, 1));
-                let store = Secrets::new(raw);
-                assert_eq!(
-                    store.get(account).unwrap().as_deref(),
-                    Some(expected.as_str())
-                );
-                store.store.reads.lock().unwrap().clear();
-                let candidates = store.recovery_candidates(account).unwrap();
-                assert!(candidates.contains(&"b3RoZXI=".to_string()));
-                if denied {
-                    assert!(!candidates.contains(&value));
-                    assert_eq!(store.refused_access(account).unwrap(), RefusalState::Held);
-                    assert_eq!(
-                        store.retry_refused_access(account).unwrap(),
-                        RefusedRetry::Read
-                    );
-                } else {
-                    assert!(candidates.contains(&value));
-                    assert_eq!(
-                        store.refused_access(account).unwrap(),
-                        RefusalState::NotHeld
-                    );
-                }
-                assert!(store.recovery_candidates(account).unwrap().contains(&value));
-                assert_eq!(
-                    store.get(account).unwrap().as_deref(),
-                    Some(expected.as_str())
-                );
-                assert_eq!(*store.store.reads.lock().unwrap(), [failed]);
-                assert_eq!(*store.store.scans.lock().unwrap(), 1);
-                assert!(!store.store.items.lock().unwrap().contains_key(ACCOUNT));
-                assert_eq!(
-                    store.store.items.lock().unwrap().get(account).cloned(),
-                    if live_present { Some(expected) } else { None }
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn migration_preserves_concurrent_changes_during_read_back() {
-        let raw = legacy();
-        let mut concurrent = Bundle {
+        let bundle = Bundle {
             items: raw.items.lock().unwrap().clone(),
             ..Bundle::default()
         };
-        concurrent.items.insert(
-            "openpgp_passphrase:carol@example.net".into(),
-            "new-passphrase".into(),
-        );
-        concurrent.items.insert(
-            "openpgp_passphrase:alice@example.com".into(),
-            "updated-passphrase".into(),
-        );
-        concurrent
-            .items
-            .remove("openpgp_passphrase:bob@example.org");
-        *raw.concurrent_migration_bundle.lock().unwrap() = Some(concurrent);
-
-        let store = Secrets::new(raw);
-        assert!(crate::credentials::load(&store).unwrap().is_some());
-        store.set("mcp-token", "rotated-token").unwrap();
-
-        let restarted = Secrets::new(store.store);
-        assert_eq!(
-            restarted
-                .get("openpgp_passphrase:carol@example.net")
-                .unwrap()
-                .as_deref(),
-            Some("new-passphrase")
-        );
-        assert_eq!(
-            restarted
-                .get("openpgp_passphrase:alice@example.com")
-                .unwrap()
-                .as_deref(),
-            Some("updated-passphrase")
-        );
-        assert!(restarted
-            .get("openpgp_passphrase:bob@example.org")
-            .unwrap()
-            .is_none());
-        assert_eq!(
-            restarted.get("mcp-token").unwrap().as_deref(),
-            Some("rotated-token")
-        );
+        raw.set(ACCOUNT, &serde_json::to_string(&bundle).unwrap()).unwrap();
+        raw.reads.lock().unwrap().clear();
+        raw.writes.lock().unwrap().clear();
+        Secrets::new(raw)
     }
-
+    // Neither readable nor refused legacy items authorize an automatic import.
+    // Fresh instances model the process-local cache resetting.
     #[test]
-    fn migration_does_not_overwrite_a_concurrent_future_bundle() {
-        let raw = legacy();
-        let future = Bundle {
-            version: 2,
-            ..Bundle::default()
-        };
-        let expected = serde_json::to_string(&future).unwrap();
-        *raw.concurrent_migration_bundle.lock().unwrap() = Some(future);
-        let store = Secrets::new(raw);
-
-        assert!(store.set("mcp-token", "replacement").is_err());
-        assert!(store.delete("mcp-token").is_err());
-        assert_eq!(
-            store.store.read(ACCOUNT).unwrap().as_deref(),
-            Some(expected.as_str())
-        );
-        assert!(store.store.deletes.lock().unwrap().is_empty());
+    fn legacy_startup_never_reads_or_migrates_individual_items() {
+        for refused in [None, Some("last_user"), Some("alice@example.com"),
+            Some("openpgp_passphrase:alice@example.com"), Some("mcp-token")] {
+            let raw = legacy();
+            let originals = raw.items.lock().unwrap().clone();
+            if let Some(account) = refused {
+                raw.item_read_errors.lock().unwrap().insert(
+                    account.into(), (StoreError::denied(), usize::MAX));
+            }
+            raw.writes.lock().unwrap().clear();
+            let mut store = Secrets::new(raw);
+            for _ in 0..2 {
+                assert!(store.get("last_user").unwrap().is_none());
+                assert!(crate::credentials::load(&store).unwrap().is_none());
+                assert!(store.get("openpgp_passphrase:alice@example.com").unwrap().is_none());
+                assert!(store.get("mcp-token").unwrap().is_none());
+                assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT]);
+                assert_eq!(*store.store.scans.lock().unwrap(), 0);
+                assert!(store.store.writes.lock().unwrap().is_empty());
+                assert!(store.store.deletes.lock().unwrap().is_empty());
+                assert_eq!(*store.store.items.lock().unwrap(), originals);
+                store.store.reads.lock().unwrap().clear();
+                store = Secrets::new(store.store);
+            }
+        }
     }
+
+    // Removing migration must not change current-item refusal caching.
+    #[test]
+    fn refused_current_bundle_still_reads_once_per_launch() {
+        let mut store = combined();
+        *store.store.read_error.lock().unwrap() = Some((StoreError::denied(), usize::MAX));
+        for _ in 0..2 {
+            assert!(store.get("last_user").is_err());
+            assert!(crate::credentials::load(&store).is_err());
+            assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT]);
+            assert_eq!(*store.store.scans.lock().unwrap(), 0);
+            store.store.reads.lock().unwrap().clear();
+            store = Secrets::new(store.store);
+        }
+    }
+
+    // Users with only legacy credentials must sign in again; saving the new
+    // sign-in must not change any original or revive other legacy secrets.
+    #[test]
+    fn fresh_sign_in_saves_a_bundle_without_importing_or_changing_originals() {
+        let raw = legacy();
+        let originals = raw.items.lock().unwrap().clone();
+        let store = Secrets::new(raw);
+        assert!(crate::credentials::load(&store).unwrap().is_none());
+        let credentials = crate::credentials::StoredCredentials {
+            jid: "alice@example.com".into(),
+            password: "new-fixture-password".into(),
+            server: Some("xmpp.example.com".into()),
+        };
+        crate::credentials::save(&store, &credentials).unwrap();
+        let restarted = Secrets::new(store.store);
+        assert_eq!(crate::credentials::load(&restarted).unwrap(), Some(credentials));
+        assert!(restarted.get("mcp-token").unwrap().is_none());
+        assert!(restarted.get("openpgp_passphrase:alice@example.com").unwrap().is_none());
+        let items = restarted.store.items.lock().unwrap();
+        for (account, value) in originals {
+            assert_eq!(items.get(&account), Some(&value));
+        }
+        assert!(restarted.store.deletes.lock().unwrap().is_empty());
+    }
+
+    // Conditional OpenPGP recovery remains a separate authorization boundary.
+    #[test]
+    fn legacy_recovery_can_still_request_access_without_a_current_bundle() {
+        let raw = legacy();
+        let account = "openpgp_passphrase:alice@example.com";
+        raw.item_read_errors.lock().unwrap().insert(
+            account.into(), (StoreError::denied(), 1));
+        let store = Secrets::new(raw);
+        assert!(store.get(account).unwrap().is_none());
+        assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT]);
+        assert!(store.legacy_candidate(account).is_err());
+        assert!(store.legacy_candidate(account).is_err());
+        assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT, account]);
+        assert_eq!(store.refused_access(account), Ok(RefusalState::Held));
+        assert_eq!(store.retry_refused_access(account), Ok(RefusedRetry::Read));
+        assert_eq!(store.legacy_candidate(account).unwrap().as_deref(), Some("dGVzdC1wYXNz"));
+        assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT, account, account]);
+        assert!(store.get(account).unwrap().is_none());
+        assert_eq!(*store.store.scans.lock().unwrap(), 0);
+    }
+
     // FLM-66: all startup consumers share exactly one item read.
     #[test]
     fn startup_reads_one_keychain_item_once() {
@@ -3067,13 +1926,12 @@ mod tests {
         });
         assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT]);
     }
-    // FLM-79 F1 / R1: migration retains compatibility copies; explicit logout
+    // Explicit logout still erases matching retained compatibility copies and
     // removes only the matching originals, not unrelated account secrets.
     #[test]
-    fn migration_retains_originals_but_explicit_logout_removes_matching_copies() {
-        let raw = legacy();
-        let original = raw.items.lock().unwrap().clone();
-        let store = Secrets::new(raw);
+    fn explicit_logout_removes_matching_retained_copies() {
+        let store = combined();
+        let original = legacy().items.lock().unwrap().clone();
         assert!(crate::credentials::load(&store).unwrap().is_some());
         store.set("mcp-token", "rotated-token").unwrap();
         crate::credentials::delete_macos(&store).unwrap();
@@ -3094,38 +1952,6 @@ mod tests {
             .get("openpgp_passphrase:bob@example.org")
             .unwrap()
             .is_some());
-    }
-    // FLM-79 F3 state 1: live original wins; preserve the conflicting recovery copy.
-    #[test]
-    fn conflicting_backup_prefers_live_original_without_lockout() {
-        let raw = legacy();
-        raw.set("identity-migration-backup:mcp-token", "previous-token")
-            .unwrap();
-        raw.set(
-            "identity-migration-backup:openpgp_passphrase:carol@example.net",
-            "cmVjb3Zlcnk=",
-        )
-        .unwrap();
-        let originals = raw.items.lock().unwrap().clone();
-        let store = Secrets::new(raw);
-        assert_eq!(
-            store.get("mcp-token").unwrap().as_deref(),
-            Some("test-token")
-        );
-        assert_eq!(
-            store
-                .get("identity-migration-backup:mcp-token")
-                .unwrap()
-                .as_deref(),
-            Some("previous-token")
-        );
-        assert!(store
-            .get("openpgp_passphrase:carol@example.net")
-            .unwrap()
-            .is_some());
-        for (a, s) in originals {
-            assert_eq!(store.store.items.lock().unwrap().get(&a), Some(&s));
-        }
     }
     fn pending() -> FakeStore {
         let raw = legacy();
@@ -3165,40 +1991,6 @@ mod tests {
         assert!(store.store.writes.lock().unwrap().is_empty());
         assert!(store.store.deletes.lock().unwrap().is_empty());
         assert_eq!(*store.store.reads.lock().unwrap(), [ACCOUNT]);
-    }
-    // Captain's migration ruling: failed writes or read-back keep originals usable.
-    #[test]
-    fn failed_migration_falls_back_without_deleting_sources() {
-        for corrupt in [false, true] {
-            let raw = legacy();
-            let originals = raw.items.lock().unwrap().clone();
-            *raw.fail_write.lock().unwrap() = !corrupt;
-            *raw.corrupt_write.lock().unwrap() = corrupt;
-            let store = Secrets::new(raw);
-            assert!(crate::credentials::load(&store).unwrap().is_some());
-            assert!(store
-                .get("openpgp_passphrase:bob@example.org")
-                .unwrap()
-                .is_some());
-            for (a, s) in originals {
-                assert_eq!(store.store.items.lock().unwrap().get(&a), Some(&s));
-            }
-            assert!(store.store.deletes.lock().unwrap().is_empty());
-            *store.store.fail_write.lock().unwrap() = false;
-            *store.store.corrupt_write.lock().unwrap() = false;
-            store.set("mcp-token", "legacy-rotated-token").unwrap();
-            crate::credentials::delete_macos(&store).unwrap();
-            let store = Secrets::new(store.store);
-            assert!(crate::credentials::load(&store).unwrap().is_none());
-            assert_eq!(
-                store.get("mcp-token").unwrap().as_deref(),
-                Some("legacy-rotated-token")
-            );
-            assert!(store
-                .get("openpgp_passphrase:alice@example.com")
-                .unwrap()
-                .is_some());
-        }
     }
     // FLM-79 F4: cache native denial/cancel, not locked/transient errors.
     #[test]
@@ -3485,7 +2277,7 @@ mod tests {
     // FLM-302 R3: startup loading after a restore must not read the restored
     // account's refused originals or their aliases again.
     #[test]
-    fn migration_skips_restored_accounts_and_their_aliases() {
+    fn startup_ignores_legacy_accounts_and_forget_still_erases_aliases() {
         let alice = "openpgp_passphrase:alice@example.com";
         let raw = legacy();
         raw.set(&format!("{BACKUP_PREFIX}{alice}"), "YmFja3Vw").unwrap();
@@ -3493,8 +2285,8 @@ mod tests {
             .unwrap();
         raw.fresh.lock().unwrap().push(alice.into());
         let store = Secrets::new(raw);
-        assert!(crate::credentials::load(&store).unwrap().is_some());
-        assert_eq!(store.get("mcp-token").unwrap().as_deref(), Some("test-token"));
+        assert!(crate::credentials::load(&store).unwrap().is_none());
+        assert!(store.get("mcp-token").unwrap().is_none());
         let reads = store.store.reads.lock().unwrap().clone();
         assert!(
             !reads.iter().any(|name| name.contains("alice@example.com")
@@ -3687,7 +2479,7 @@ mod tests {
         let backup = format!("{BACKUP_PREFIX}{account}");
         raw.set(&backup, "previous-passphrase").unwrap();
         let store = Secrets::new(raw);
-        assert!(store.get(account).unwrap().is_some());
+        assert!(store.get(account).unwrap().is_none());
         store.delete(account).unwrap();
         assert!(store.get(account).unwrap().is_none());
         assert!(store.get(&backup).unwrap().is_none());
@@ -3835,26 +2627,6 @@ mod tests {
         assert_eq!(restarted.get(account).unwrap(), Some(previous));
         assert!(restarted.recovery_candidates(account).unwrap().is_empty());
     }
-    // FLM-84 F4: unlike one combined item, fallback items need ordered writes.
-    #[test]
-    fn legacy_adoption_keeps_backup_before_live_slot_ordering() {
-        let store = Secrets::new(legacy());
-        let account = "openpgp_passphrase:alice@example.com";
-        *store.store.fail_write.lock().unwrap() = true;
-        let previous = store.get(account).unwrap().unwrap();
-        *store.store.fail_write.lock().unwrap() = false;
-        store.store.writes.lock().unwrap().clear();
-        store.adopt_legacy(account, "recovered-passphrase").unwrap();
-        let writes = store.store.writes.lock().unwrap();
-        assert_eq!(writes.len(), 2);
-        assert!(writes[0].starts_with(&recovery_prefix(account)));
-        assert_eq!(writes[1], account);
-        assert_eq!(store.store.get(&writes[0]).unwrap(), Some(previous));
-        assert_eq!(
-            store.store.get(account).unwrap().as_deref(),
-            Some("recovered-passphrase")
-        );
-    }
     // Captain's T2: selecting an account's loaded recovery copies must not
     // decrypt another keychain item or include another account's copies.
     #[test]
@@ -3899,64 +2671,15 @@ mod tests {
         }
     }
 
-    // FLM-93 F3: even without a new recovery copy, clear the failed replacement.
+    // Retaining the originals includes not scheduling the old automatic cleanup.
     #[test]
-    fn legacy_adoption_discards_unverified_bundle_without_a_new_backup() {
-        for has_previous in [false, true] {
-            let raw = legacy();
-            let account = if has_previous {
-                "openpgp_passphrase:alice@example.com"
-            } else {
-                "openpgp_passphrase:new@example.com"
-            };
-            if has_previous {
-                let previous = raw.get(account).unwrap().unwrap();
-                raw.set(&format!("{}existing", recovery_prefix(account)), &previous)
-                    .unwrap();
-            }
-            let store = Secrets::new(raw);
-            *store.store.corrupt_write.lock().unwrap() = true;
-            let _ = store.get(account).unwrap();
-            assert_eq!(
-                store.store.get(ACCOUNT).unwrap().as_deref(),
-                Some("corrupt")
-            );
-            *store.store.corrupt_write.lock().unwrap() = false;
-            store.adopt_legacy(account, "recovered-passphrase").unwrap();
-            assert!(store.store.get(ACCOUNT).unwrap().is_none());
-            let restarted = Secrets::new(store.store);
-            assert_eq!(
-                restarted.get(account).unwrap().as_deref(),
-                Some("recovered-passphrase")
-            );
-        }
-    }
-
-    // Deferred cleanup must be scheduled once only after a verified load, never
-    // after a partial migration or a malformed combined item.
-    #[test]
-    fn cleanup_is_scheduled_only_for_a_usable_combined_snapshot() {
-        let store = Secrets::new(legacy());
+    fn startup_never_schedules_legacy_cleanup() {
+        let store = combined();
         assert!(store.get("mcp-token").unwrap().is_some());
-        assert!(store.get("last_user").unwrap().is_some());
-        assert_eq!(*store.store.scheduled_cleanup.lock().unwrap(), 1);
+        assert_eq!(*store.store.scheduled_cleanup.lock().unwrap(), 0);
         let restarted = Secrets::new(store.store);
         assert!(restarted.get("mcp-token").unwrap().is_some());
-        assert_eq!(*restarted.store.scheduled_cleanup.lock().unwrap(), 2);
-
-        let raw = legacy();
-        raw.item_read_errors
-            .lock()
-            .unwrap()
-            .insert("mcp-token".into(), (StoreError::denied(), 1));
-        let store = Secrets::new(raw);
-        assert!(store.get("last_user").unwrap().is_some());
-        assert_eq!(*store.store.scheduled_cleanup.lock().unwrap(), 0);
-        let raw = legacy();
-        raw.set(ACCOUNT, "invalid bundle").unwrap();
-        let store = Secrets::new(raw);
-        assert!(store.get("mcp-token").is_err());
-        assert_eq!(*store.store.scheduled_cleanup.lock().unwrap(), 0);
+        assert_eq!(*restarted.store.scheduled_cleanup.lock().unwrap(), 0);
     }
 
     #[test]

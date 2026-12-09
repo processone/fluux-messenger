@@ -28,6 +28,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'changed',
       items: [
         'Fluux uses less processor time while many messages arrive, such as when catching up after a reconnect: it now saves its badge diagnostics at most once a second instead of after every badge decision',
+        'macOS: Fluux no longer automatically imports old individual keychain items at launch. Existing combined secrets still work; if your sign-in was saved only in the old items, sign in again. Old items are kept, and OpenPGP recovery may still request access to an old passphrase',
         'While a file uploads, the message box shows a ring that fills with the percentage without spinning',
         'The login screen\'s Advanced mode is now an on/off switch on its own row under Remember me, the same switch as in Settings, with the server field opening right after it',
         'A search result preview now holds up to 300 messages, then says the earlier ones are in the conversation and offers Go to message. A message request preview shows the newest 300; accepting the request still moves every message to the chat',

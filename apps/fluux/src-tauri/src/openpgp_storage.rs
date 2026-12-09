@@ -789,9 +789,8 @@ fn unlock_persisted_key(
     } else {
         anyhow!("passphrase for account '{jid}' is not in the keychain or on disk — key material cannot be decrypted")
     };
-    // Loaded candidates never discard the original failure. During partial
-    // migration macOS may retry a copy's non-denial read error; held refusals
-    // still need the user's explicit request.
+    // Loaded candidates never discard the original failure or require reading
+    // individual legacy copies. The conditional legacy read below is separate.
     match recovery() {
         Ok(candidates) => {
             for passphrase in candidates {

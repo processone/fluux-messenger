@@ -2887,12 +2887,10 @@ mod tests {
         );
     }
 
-    /// FLM-299 / FLM-298: the user refused the old keychain items (legacy
-    /// items only, or the old combined item too), so migration can never
-    /// finish. Both production imports, told to skip migration, must restore
-    /// the same identity through the very store that cached the refusal,
-    /// decrypt the original ciphertext, and keep doing so after a restart
-    /// without reading the refused items again. Other accounts are untouched.
+    /// Backup recovery must preserve identity and other accounts whether the
+    /// current bundle is refused or absent. Individual legacy items are no
+    /// longer imported, so their refusal cannot block an empty current store.
+    /// Restored storage must stay usable after restart without old-item reads.
     #[test]
     fn flm299_backup_import_without_migration_recovers_after_refused_keychain() {
         use crate::{
@@ -2992,21 +2990,31 @@ mod tests {
                         ))
                     }
                 };
-                // One store, whose cache remembers the refusal, for the whole
-                // session: the restore must work through it.
+                // Recovery uses the same cache that observed the current
+                // bundle's refusal or absence, not a fresh cache that bypasses it.
                 let secrets = Arc::new(Secrets::new(raw.clone()));
                 let state = open(secrets.clone());
-                assert!(import(&state, false).is_err());
-                assert!(raw.refused_reads.load(O::SeqCst) > 0, "the refusal happened");
+                if old_combined {
+                    assert!(import(&state, false).is_err());
+                    assert!(raw.refused_reads.load(O::SeqCst) > 0, "the refusal happened");
+                } else {
+                    assert!(secrets.get(bob_account).unwrap().is_none());
+                    assert_eq!(raw.refused_reads.load(O::SeqCst), 0);
+                }
                 let restored = import(&state, true).unwrap();
                 assert_eq!(restored.fingerprint, original.fingerprint);
                 assert_eq!(
                     state.decrypt(jid, &ciphertext, &[]).unwrap().plaintext,
                     "old message"
                 );
-                // Other accounts keep their old route, and its refusal.
+                // Other accounts retain the current route: either a refused
+                // bundle or an empty store, never an import from legacy items.
                 assert_eq!(*raw.fresh.lock().unwrap(), ["openpgp_passphrase:alice@example.com"]);
-                assert!(secrets.get(bob_account).is_err());
+                if old_combined {
+                    assert!(secrets.get(bob_account).is_err());
+                } else {
+                    assert!(secrets.get(bob_account).unwrap().is_none());
+                }
 
                 // Restart: a new cache over the same storage.
                 let refused_before = raw.refused_reads.load(O::SeqCst);
