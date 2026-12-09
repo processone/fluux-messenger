@@ -4,7 +4,7 @@
 import { createHash } from 'node:crypto'
 import { describe, it, expect } from 'vitest'
 import { MemoryStore } from '../store/MemoryStore'
-import { OmemoAccount } from './OmemoAccount'
+import { OmemoAccount, CROSSED_START_WINDOW_MS } from './OmemoAccount'
 import {
   decodeKeyExchange,
   encodeKeyExchange,
@@ -240,6 +240,94 @@ describe('crossed initiation with a delayed losing message', () => {
       expect(dec(await winner.decrypt(winJid, back.sid, back))).toBe('and back')
     }
     expect(seen.size).toBe(2)
+  })
+})
+
+describe('crossed initiation with a delayed losing first message', () => {
+  // Both devices start a session; the winner (higher identity key) has already received a reply
+  // on its session when the loser's own first message finally arrives.
+  async function crossed(seed: number, clock: { t: number }) {
+    const now = () => clock.t
+    const stores = { alice: new MemoryStore(), bob: new MemoryStore() }
+    const alice = await OmemoAccount.create(stores.alice, ratchetFixtureRng(1), { now })
+    const bob = await OmemoAccount.create(stores.bob, ratchetFixtureRng(seed), { now })
+    const aDev = alice.publishableDeviceId()
+    const bDev = bob.publishableDeviceId()
+    await alice.processBundle('bob@x', bDev, await bob.publishableBundleAsync())
+    await bob.processBundle('alice@x', aDev, await alice.publishableBundleAsync())
+    const [aik, bik] = [(await alice.publishableBundleAsync()).ik, (await bob.publishableBundleAsync()).ik]
+    let cmp = 0
+    for (let i = 0; i < 32 && cmp === 0; i++) cmp = aik[i] - bik[i]
+    const winnerIsAlice = cmp > 0
+    const toAlice = [{ jid: 'alice@x', deviceIds: [aDev] }]
+    const toBob = [{ jid: 'bob@x', deviceIds: [bDev] }]
+    const [winner, loser] = winnerIsAlice ? [alice, bob] : [bob, alice]
+    const [toLoser, toWinner] = winnerIsAlice ? [toBob, toAlice] : [toAlice, toBob]
+    const [winJid, loseJid] = winnerIsAlice ? ['bob@x', 'alice@x'] : ['alice@x', 'bob@x']
+    const fromWinner = await winner.encrypt(toLoser, enc('w1'))
+    const fromLoser = await loser.encrypt(toWinner, enc('l1')) // the losing first message, held back
+    // The loser reads the winner's key exchange, adopts that session and answers on it.
+    expect(dec(await loser.decrypt(loseJid, fromWinner.sid, fromWinner))).toBe('w1')
+    const reply = await loser.encrypt(toWinner, enc('reply'))
+    expect(dec(await winner.decrypt(winJid, reply.sid, reply))).toBe('reply')
+    const winnerStore = winnerIsAlice ? stores.alice : stores.bob
+    return { winner, winnerStore, loser, toLoser, toWinner, winJid, loseJid, fromLoser, winnerIsAlice }
+  }
+
+  it('keeps the working session when the losing first message arrives after the reply, for both tie orders', async () => {
+    const seen = new Set<boolean>()
+    for (let seed = 150; seed < 190 && seen.size < 2; seed++) {
+      const clock = { t: 1_000_000 }
+      const c = await crossed(seed, clock)
+      if (seen.has(c.winnerIsAlice)) continue
+      seen.add(c.winnerIsAlice)
+      clock.t += 5 * 60 * 1000
+      expect(dec(await c.winner.decrypt(c.winJid, c.fromLoser.sid, c.fromLoser))).toBe('l1')
+      const next = await c.winner.encrypt(c.toLoser, enc('after'))
+      expect(dec(await c.loser.decrypt(c.loseJid, next.sid, next))).toBe('after')
+      const back = await c.loser.encrypt(c.toWinner, enc('and back'))
+      expect(dec(await c.winner.decrypt(c.winJid, back.sid, back))).toBe('and back')
+    }
+    expect(seen.size).toBe(2)
+  })
+
+  it('replaces the session for a lost-state device whose key exchange is first read inside the window and resent after it', async () => {
+    const clock = { t: 1_000_000 }
+    const c = await crossed(150, clock)
+    // The lower-sorting device lost its session and starts over; its key exchange keeps being resent.
+    await c.loser.processBundle(c.loseJid, c.winner.publishableDeviceId(), await c.winner.publishableBundleAsync(), { replace: true })
+    const first = await c.loser.encrypt(c.toWinner, enc('fresh 1'))
+    const resent = await c.loser.encrypt(c.toWinner, enc('fresh 2'))
+    expect(first.keys[0].kex).toBe(true)
+    expect(dec(await c.winner.decrypt(c.winJid, first.sid, first))).toBe('fresh 1')
+    clock.t += CROSSED_START_WINDOW_MS + 1
+    expect(dec(await c.winner.decrypt(c.winJid, resent.sid, resent))).toBe('fresh 2')
+    const next = await c.winner.encrypt(c.toLoser, enc('welcome back'))
+    expect(dec(await c.loser.decrypt(c.loseJid, next.sid, next))).toBe('welcome back')
+    const back = await c.loser.encrypt(c.toWinner, enc('both ways'))
+    expect(dec(await c.winner.decrypt(c.winJid, back.sid, back))).toBe('both ways')
+  })
+
+  it('does not treat a clock that moved back as an open window', async () => {
+    const clock = { t: 1_000_000 }
+    const c = await crossed(150, clock)
+    clock.t -= 1000
+    expect(dec(await c.winner.decrypt(c.winJid, c.fromLoser.sid, c.fromLoser))).toBe('l1')
+    const next = await c.winner.encrypt(c.toLoser, enc('replaced'))
+    await expect(c.loser.decrypt(c.loseJid, next.sid, next)).rejects.toBeInstanceOf(OmemoError)
+  })
+
+  it('writes nothing for a forged late key exchange', async () => {
+    const clock = { t: 1_000_000 }
+    const c = await crossed(150, clock)
+    const key = c.fromLoser.keys[0]
+    const kex = decodeKeyExchange(key.data)
+    const auth = decodeAuthMessage(kex.message)
+    const forged = { ...c.fromLoser, keys: [{ ...key, data: encodeKeyExchange({ ...kex, message: encodeAuthMessage({ mac: new Uint8Array(auth.mac.length), message: auth.message }) }) }] }
+    const stored = async () => Array.from((await c.winnerStore.loadSession(c.winJid, c.fromLoser.sid))!)
+    const before = await stored()
+    await expect(c.winner.decrypt(c.winJid, forged.sid, forged)).rejects.toBeInstanceOf(OmemoError)
+    expect(await stored()).toEqual(before)
   })
 })
 

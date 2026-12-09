@@ -1,6 +1,6 @@
 export type { Rng } from './primitives/bytes'
 export { concatBytes, bytesEqual, u32be } from './primitives/bytes'
-export { OmemoAccount } from './account/OmemoAccount'
+export { OmemoAccount, CROSSED_START_WINDOW_MS, type OmemoAccountOptions } from './account/OmemoAccount'
 export type { Bundle, OmemoMessage, OmemoKey, DeviceList } from './omemo2/codec'
 export { b64encode, b64decode, assertValidBundle } from './omemo2/codec'
 export type {
