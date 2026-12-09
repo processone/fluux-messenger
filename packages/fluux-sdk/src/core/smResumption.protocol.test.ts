@@ -526,7 +526,7 @@ describe('stream management resumption against a controlled XMPP server', { time
     await disconnected
     await sleep(500) // the rest of what the resumption held would have reached the feed by now
 
-    expect(new Set(reached)).toEqual(new Set(['away-1']))
+    expect(reached).toEqual(['away-1'])
     expect(received.map(message => message.id)).toEqual(['away-1'])
   })
 

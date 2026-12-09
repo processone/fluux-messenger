@@ -880,7 +880,7 @@ export class XMPPClient {
 
     // Set up stanza router - Connection will call this for each incoming stanza
     this.connection.setStanzaHandler((stanza: Element) => {
-      // Connection calls this once per incoming stanza and emits nothing on the bus
+      // Connection calls this once per incoming stanza and emits no stanza on the bus
       // itself, so this is the stanza's one copy on the raw feed (onStanza).
       this.emit('stanza', stanza)
 

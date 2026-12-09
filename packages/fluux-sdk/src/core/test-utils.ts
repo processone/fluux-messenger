@@ -582,13 +582,10 @@ export const createIQHandlerTester = (mockClient: ReturnType<typeof createMockXm
         })
       }
 
-      // Process through iqCallee simulation
-      mockClient.iqCallee._processIQ(testStanza, collectResponse)
-
-      // Also check if our stanza handler would send additional responses
-      // by tracking send() calls
+      // iqCallee's answer reaches collectResponse; an IQ the stanza listeners send()
+      // themselves is another reply to the same request.
       const sendCallsBefore = mockClient.send.mock.calls.length
-      mockClient._emit('stanza', testStanza)
+      mockClient._receive(testStanza, collectResponse)
       const sendCallsAfter = mockClient.send.mock.calls.length
 
       // Add any direct send() calls as responses
