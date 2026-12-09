@@ -657,231 +657,133 @@ test('the keychain retry stays hidden on desktop Windows', async ({ page }) => {
   expect(await retryReads(page)).toBe(0)
 })
 
-// Intent FLM-304: "in case there is no other way to recover the key". A desynced
-// key whose old keychain item macOS refused opens the identity choice instead of
-// Settings' restore entry, so the folded retry sits inside that choice, at
-// startup and in Settings. The fixture refuses the first retried read.
-for (const entry of ['startup', 'Settings']) {
-  test(`a desynced key with a refused keychain item offers the retry inside the identity choice in ${entry}`, async ({ page }) => {
-    await bootDemo(page, '/demo.html?tutorial=false&e2ee=recovery&recoveryFailure=desync-refused&recoveryBackup=absent')
-    expect(await audit(page)).toMatchObject({ build: expectedBuild })
-    const choice = JSON.parse(readFileSync(new URL('../apps/fluux/src/i18n/locales/en.json', import.meta.url), 'utf8')).settings.encryption.identityChoice
-    const dialog = page.locator('[data-modal="true"]')
-    const replace = dialog.getByRole('button', { name: new RegExp(choice.replaceTitle) })
-    await expect(replace).toBeEnabled()
-    await expect(dialog.getByRole('button', { name: new RegExp(choice.restoreFromServerTitle) })).toBeDisabled()
-    if (entry === 'Settings') {
-      // The startup Cancel only closes the choice; Settings opens it again.
-      await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await expect(replace).toBeHidden()
-      await page.evaluate(() => { location.hash = '/settings/encryption/openpgp' })
-      await expect(replace).toBeEnabled()
-    }
-    const advanced = dialog.getByRole('button', { name: keychainRetryTitle, exact: true })
-    await expect(advanced).toHaveAttribute('aria-expanded', 'false')
-    await expect(page.getByRole('button', { name: keychainRetryTitle, exact: true })).toHaveCount(1)
-    if (entry === 'startup') await capture(page, 'after-desync-keychain-retry-folded.png')
-    await advanced.click()
-    const ask = dialog.getByRole('button', { name: keychainRetry.action, exact: true })
-    await expect(ask).toBeVisible()
-    await expect(dialog.getByText(keychainRetry.backupHint.replace('{{action}}', choice.importFromFileTitle), { exact: true })).toBeVisible()
-    expect(await retryReads(page), 'Showing or opening the retry must not read the keychain').toBe(0)
-    if (entry === 'startup') await capture(page, 'after-desync-keychain-retry-open.png')
-    // At startup, the App's follow-up for a new plugin replaces the choice's
-    // plugin and folds the retry again; opening it reads nothing.
-    const reregisterAtStartup = async () => {
-      if (entry !== 'startup') return
-      await reregisterAndReconnect(page)
-      await expect(advanced).toHaveAttribute('aria-expanded', 'false')
-      await advanced.click()
-    }
-    await reregisterAtStartup()
-
-    const held = [
-      replace,
-      dialog.getByRole('button', { name: new RegExp(choice.importFromFileTitle) }),
-      dialog.getByRole('button', { name: 'Cancel', exact: true }),
-    ]
-    await pressWithPromptOpen(page, ask, held, entry === 'startup' ? 'after-desync-keychain-retry-busy.png' : undefined)
-    await expect(ask).toBeEnabled()
-    expect(await retryReads(page)).toBe(1)
-    if (entry === 'startup') await capture(page, 'after-desync-keychain-refused-again.png')
-
-    await reregisterAtStartup()
-    await ask.click()
-    await expect(replace).toBeHidden()
-    await expect(page.getByText(keychainRetry.success, { exact: true })).toBeVisible()
-    expect(await retryReads(page)).toBe(2)
-    expect(await page.evaluate(() => (window as any).__demoClient.e2ee.getPlugin('openpgp').getOwnFingerprint())).toBe(fingerprint)
-    const unlocked = await audit(page)
-    for (const effect of ['openpgp_backup_import_all', 'openpgp_backup_import_selected', 'openpgp_forget_account', 'openpgp_rotate_encryption_subkey']) {
-      expect(unlocked.commands).not.toContain(effect)
-    }
-    expect(unlocked.publications).toContain('urn:xmpp:openpgp:0:public-keys')
-    expect(unlocked.publications).not.toContain('urn:xmpp:openpgp:0:secret-key')
-    if (entry === 'Settings') {
-      // Closing the choice by unlocking leaves encryption on, unlike its Cancel.
-      await expect(page.getByText('Your key is ready and published.', { exact: true })).toBeVisible()
-      await expect(page.getByRole('switch', { name: 'OpenPGP end-to-end encryption', exact: true })).toHaveAttribute('aria-checked', 'true')
-      await capture(page, 'after-desync-keychain-unlocked-settings.png')
-    } else {
-      await page.evaluate(() => { location.hash = '/messages/' + encodeURIComponent('ava@fluux.chat') })
-      await expectWaitingMessageDecrypted(page)
-      await capture(page, 'after-desync-keychain-decrypted-message.png')
-    }
-  })
-}
-
 // Intent FLM-408 R2: macOS allows the second prompt, but the secret it reads
-// still cannot unlock the key. That consumes the refusal, so both placements
-// keep the failure and its details and stop offering another retry.
-for (const placement of ['Settings', 'identity choice']) {
-  test(`a granted read that cannot unlock the key leaves no retry to press in the ${placement}`, async ({ page }) => {
-    const desync = placement === 'identity choice'
-    await bootDemo(page, `/demo.html?tutorial=false&e2ee=recovery&recoveryBackup=absent&recoveryRetry=unlock-fails${desync ? '&recoveryFailure=desync-refused' : ''}`)
-    expect(await audit(page)).toMatchObject({ build: expectedBuild })
-    const scope = desync ? page.locator('[data-modal="true"]') : page.locator('body')
-    if (!desync) {
-      await expect(page.getByRole('heading', { name: 'Restore from backup', exact: true })).toBeVisible()
-      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await page.evaluate(() => { location.hash = '/settings/encryption/openpgp' })
-    }
-    const advanced = scope.getByRole('button', { name: keychainRetryTitle, exact: true })
-    await advanced.click()
-    const ask = scope.getByRole('button', { name: keychainRetry.action, exact: true })
-    await ask.click()
-    await expect(scope.getByRole('alert')).toHaveText(keychainRetry.refusedAgain)
-    await ask.click()
-    await expect(scope.getByRole('alert')).toHaveText(keychainRetry.failed)
-    await scope.getByText(encryptionCopy.recoveryErrorDetails, { exact: true }).click()
-    await expect(scope.getByText(/decrypt persisted TSK/)).toBeVisible()
-    await expect(ask).toBeVisible()
-    await capture(page, `after-${desync ? 'desync-' : ''}keychain-unlock-failed.png`)
-    await expect(ask).toBeDisabled()
-    await expect(advanced).toHaveAttribute('aria-expanded', 'true')
-    expect(await retryReads(page)).toBe(2)
-    expect(await page.evaluate(() => (window as any).__demoClient.e2ee.getPlugin('openpgp').keychainRetryState())).toBe('none')
-    if (desync) await expect(scope.getByRole('button', { name: new RegExp(encryptionCopy.identityChoice.importFromFileTitle) })).toBeEnabled()
-    else await expect(page.getByRole('button', { name: 'Restore from backup', exact: true })).toBeEnabled()
-  })
-}
+// still cannot unlock the key. That consumes the refusal, so Settings
+// keeps the failure and its details and stops offering another retry.
+test(`a granted read that cannot unlock the key leaves no retry to press in the Settings`, async ({ page }) => {
+  await bootDemo(page, `/demo.html?tutorial=false&e2ee=recovery&recoveryBackup=absent&recoveryRetry=unlock-fails`)
+  expect(await audit(page)).toMatchObject({ build: expectedBuild })
+  const scope = page.locator('body')
+  await expect(page.getByRole('heading', { name: 'Restore from backup', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.evaluate(() => { location.hash = '/settings/encryption/openpgp' })
+  const advanced = scope.getByRole('button', { name: keychainRetryTitle, exact: true })
+  await advanced.click()
+  const ask = scope.getByRole('button', { name: keychainRetry.action, exact: true })
+  await ask.click()
+  await expect(scope.getByRole('alert')).toHaveText(keychainRetry.refusedAgain)
+  await ask.click()
+  await expect(scope.getByRole('alert')).toHaveText(keychainRetry.failed)
+  await scope.getByText(encryptionCopy.recoveryErrorDetails, { exact: true }).click()
+  await expect(scope.getByText(/decrypt persisted TSK/)).toBeVisible()
+  await expect(ask).toBeVisible()
+  await capture(page, `after-keychain-unlock-failed.png`)
+  await expect(ask).toBeDisabled()
+  await expect(advanced).toHaveAttribute('aria-expanded', 'true')
+  expect(await retryReads(page)).toBe(2)
+  expect(await page.evaluate(() => (window as any).__demoClient.e2ee.getPlugin('openpgp').keychainRetryState())).toBe('none')
+  await expect(page.getByRole('button', { name: 'Restore from backup', exact: true })).toBeEnabled()
+})
 
 // Intent FLM-408 R4: a press that outlives its time limit while macOS's
-// prompt stays open has not spent the refusal. Both placements keep the
+// prompt stays open has not spent the refusal. Settings keeps the
 // failure and an enabled button; once the user refuses that prompt, the next
 // press asks macOS again.
-for (const placement of ['Settings', 'identity choice']) {
-  test(`a retry that times out on an open prompt stays available in the ${placement}`, async ({ page }) => {
-    const desync = placement === 'identity choice'
-    await bootDemo(page, `/demo.html?tutorial=false&e2ee=recovery&recoveryBackup=absent${desync ? '&recoveryFailure=desync-refused' : ''}`)
-    expect(await audit(page)).toMatchObject({ build: expectedBuild })
-    const scope = desync ? page.locator('[data-modal="true"]') : page.locator('body')
-    if (!desync) {
-      await expect(page.getByRole('heading', { name: 'Restore from backup', exact: true })).toBeVisible()
-      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await page.evaluate(() => { location.hash = '/settings/encryption/openpgp' })
-    }
-    const advanced = scope.getByRole('button', { name: keychainRetryTitle, exact: true })
-    await advanced.click()
-    const ask = scope.getByRole('button', { name: keychainRetry.action, exact: true })
-    // The page's clock decides when the native call's two-minute limit expires.
-    await page.clock.install()
-    await page.evaluate(() => (window as any).__recoveryPrompt.hold())
-    await ask.click()
-    await expect(scope.getByRole('button', { name: keychainRetry.busy, exact: true })).toBeDisabled()
-    await page.clock.fastForward(121_000)
-    await expect(scope.getByRole('alert')).toHaveText(keychainRetry.failed)
-    await scope.getByText(encryptionCopy.recoveryErrorDetails, { exact: true }).click()
-    await expect(scope.getByText(/openpgp_retry_keychain_access timeout after 120000 ms/)).toBeVisible()
-    await expect(ask).toBeVisible()
-    await capture(page, `after-${desync ? 'desync-' : ''}keychain-retry-timed-out.png`)
-    await expect(ask).toBeEnabled()
-    expect(await page.evaluate(() => (window as any).__demoClient.e2ee.getPlugin('openpgp').keychainRetryState())).toBe('unconfirmed')
-    // The user refuses the prompt the timed-out press opened.
-    await page.evaluate(() => (window as any).__recoveryPrompt.answer())
-    await expect.poll(() => page.evaluate(() => (window as any).__demoClient.e2ee.getPlugin('openpgp').keychainRetryState())).toBe('offered')
-    await expect(ask).toBeEnabled()
-    expect(await retryReads(page)).toBe(1)
-    await ask.click()
-    await expect(page.getByText(keychainRetry.success, { exact: true })).toBeVisible()
-    if (desync) await expect(scope).toBeHidden()
-    else await expect(page.getByText('Your key is ready and published.', { exact: true })).toBeVisible()
-    expect(await retryReads(page)).toBe(2)
-    expect(await page.evaluate(() => (window as any).__demoClient.e2ee.getPlugin('openpgp').getOwnFingerprint())).toBe(fingerprint)
-  })
-}
+test(`a retry that times out on an open prompt stays available in the Settings`, async ({ page }) => {
+  await bootDemo(page, `/demo.html?tutorial=false&e2ee=recovery&recoveryBackup=absent`)
+  expect(await audit(page)).toMatchObject({ build: expectedBuild })
+  const scope = page.locator('body')
+  await expect(page.getByRole('heading', { name: 'Restore from backup', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.evaluate(() => { location.hash = '/settings/encryption/openpgp' })
+  const advanced = scope.getByRole('button', { name: keychainRetryTitle, exact: true })
+  await advanced.click()
+  const ask = scope.getByRole('button', { name: keychainRetry.action, exact: true })
+  // The page's clock decides when the native call's two-minute limit expires.
+  await page.clock.install()
+  await page.evaluate(() => (window as any).__recoveryPrompt.hold())
+  await ask.click()
+  await expect(scope.getByRole('button', { name: keychainRetry.busy, exact: true })).toBeDisabled()
+  await page.clock.fastForward(121_000)
+  await expect(scope.getByRole('alert')).toHaveText(keychainRetry.failed)
+  await scope.getByText(encryptionCopy.recoveryErrorDetails, { exact: true }).click()
+  await expect(scope.getByText(/openpgp_retry_keychain_access timeout after 120000 ms/)).toBeVisible()
+  await expect(ask).toBeVisible()
+  await capture(page, `after-keychain-retry-timed-out.png`)
+  await expect(ask).toBeEnabled()
+  expect(await page.evaluate(() => (window as any).__demoClient.e2ee.getPlugin('openpgp').keychainRetryState())).toBe('unconfirmed')
+  // The user refuses the prompt the timed-out press opened.
+  await page.evaluate(() => (window as any).__recoveryPrompt.answer())
+  await expect.poll(() => page.evaluate(() => (window as any).__demoClient.e2ee.getPlugin('openpgp').keychainRetryState())).toBe('offered')
+  await expect(ask).toBeEnabled()
+  expect(await retryReads(page)).toBe(1)
+  await ask.click()
+  await expect(page.getByText(keychainRetry.success, { exact: true })).toBeVisible()
+  await expect(page.getByText('Your key is ready and published.', { exact: true })).toBeVisible()
+  expect(await retryReads(page)).toBe(2)
+  expect(await page.evaluate(() => (window as any).__demoClient.e2ee.getPlugin('openpgp').getOwnFingerprint())).toBe(fingerprint)
+})
 
 // Intent FLM-408 R5: macOS allows a prompt only after its press timed out,
 // so the key is unlocked natively while the App still has it locked.
-// Reopening Settings or the identity choice keeps an action to use that key,
+// Reopening Settings keeps an action to use that key,
 // and pressing it asks macOS nothing.
-for (const placement of ['Settings', 'identity choice']) {
-  test(`a key macOS allowed after a timed-out retry stays ready to use in the ${placement}`, async ({ page }) => {
-    const desync = placement === 'identity choice'
-    await bootDemo(page, `/demo.html?tutorial=false&e2ee=recovery&recoveryBackup=absent${desync ? '&recoveryFailure=desync-refused' : ''}`)
-    expect(await audit(page)).toMatchObject({ build: expectedBuild })
-    const scope = desync ? page.locator('[data-modal="true"]') : page.locator('body')
-    if (!desync) {
-      await expect(page.getByRole('heading', { name: 'Restore from backup', exact: true })).toBeVisible()
-      await page.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await page.evaluate(() => { location.hash = '/settings/encryption/openpgp' })
-    }
-    const advanced = scope.getByRole('button', { name: keychainRetryTitle, exact: true })
-    await advanced.click()
-    const ask = scope.getByRole('button', { name: keychainRetry.action, exact: true })
-    await ask.click()
-    await expect(scope.getByRole('alert')).toHaveText(keychainRetry.refusedAgain)
-    // The next press outlives its two-minute limit on an open prompt.
-    await page.clock.install()
-    await page.evaluate(() => (window as any).__recoveryPrompt.hold())
-    await ask.click()
-    await expect(scope.getByRole('button', { name: keychainRetry.busy, exact: true })).toBeDisabled()
-    await page.clock.fastForward(121_000)
-    await expect(scope.getByRole('alert')).toHaveText(keychainRetry.failed)
-    // The user then allows that prompt; the fixture's native side unlocks the key.
-    await page.evaluate(() => (window as any).__recoveryPrompt.answer())
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('__test_recovery_bundle') !== null)).toBe(true)
-    const plugin = () => page.evaluate(() => {
-      const p = (window as any).__demoClient.e2ee.getPlugin('openpgp')
-      return { locked: p.isKeyRecoveryNeeded() as boolean, fingerprint: p.getOwnFingerprint() as string | null }
-    })
-    expect(await plugin()).toEqual({ locked: true, fingerprint: null })
-    const presses = await retryReads(page)
-    const probes = async () => (await audit(page)).commands.filter((cmd: string) => cmd === 'openpgp_keychain_retry_available').length
-    const probed = await probes()
-    // Leave and reopen the panel's place: Settings, or the identity choice Settings opens.
-    if (desync) {
-      await scope.getByRole('button', { name: 'Cancel', exact: true }).click()
-      await expect(scope).toBeHidden()
-    }
-    await page.evaluate(() => { location.hash = '/messages' })
-    await page.evaluate(() => { location.hash = '/settings/encryption/openpgp' })
-    if (desync) await expect(scope.getByRole('button', { name: new RegExp(encryptionCopy.identityChoice.importFromFileTitle) })).toBeEnabled()
-    else await expect(page.getByRole('button', { name: 'Restore from backup', exact: true })).toBeEnabled()
-    await expect.poll(probes, 'the reopened panel asked again whether a retry applies').toBeGreaterThan(probed)
-    await expect(advanced).toHaveAttribute('aria-expanded', 'false')
-    await capture(page, `after-${desync ? 'desync-' : ''}keychain-retry-ready-reopened.png`)
-    await advanced.click()
-    await expect(scope.getByText(keychainRetry.readyBody, { exact: true })).toBeVisible()
-    const use = scope.getByRole('button', { name: keychainRetry.readyAction, exact: true })
-    await expect(use).toBeEnabled()
-    await expect(ask).toBeHidden()
-    await capture(page, `after-${desync ? 'desync-' : ''}keychain-retry-ready.png`)
-    await use.click()
-    await expect(page.getByText(keychainRetry.success, { exact: true })).toBeVisible()
-    if (desync) await expect(scope).toBeHidden()
-    else await expect(page.getByText('Your key is ready and published.', { exact: true })).toBeVisible()
-    expect(await plugin()).toEqual({ locked: false, fingerprint })
-    // One more request, answered with the key already unlocked: the fixture
-    // asks macOS nothing for it, and nothing restores or replaces a key.
-    expect(await retryReads(page)).toBe(presses + 1)
-    const unlocked = await audit(page)
-    for (const effect of ['openpgp_backup_import_all', 'openpgp_backup_import_selected', 'openpgp_forget_account', 'openpgp_rotate_encryption_subkey']) {
-      expect(unlocked.commands).not.toContain(effect)
-    }
-    expect(unlocked.publications).toContain('urn:xmpp:openpgp:0:public-keys')
+test(`a key macOS allowed after a timed-out retry stays ready to use in the Settings`, async ({ page }) => {
+  await bootDemo(page, `/demo.html?tutorial=false&e2ee=recovery&recoveryBackup=absent`)
+  expect(await audit(page)).toMatchObject({ build: expectedBuild })
+  const scope = page.locator('body')
+  await expect(page.getByRole('heading', { name: 'Restore from backup', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+  await page.evaluate(() => { location.hash = '/settings/encryption/openpgp' })
+  const advanced = scope.getByRole('button', { name: keychainRetryTitle, exact: true })
+  await advanced.click()
+  const ask = scope.getByRole('button', { name: keychainRetry.action, exact: true })
+  await ask.click()
+  await expect(scope.getByRole('alert')).toHaveText(keychainRetry.refusedAgain)
+  // The next press outlives its two-minute limit on an open prompt.
+  await page.clock.install()
+  await page.evaluate(() => (window as any).__recoveryPrompt.hold())
+  await ask.click()
+  await expect(scope.getByRole('button', { name: keychainRetry.busy, exact: true })).toBeDisabled()
+  await page.clock.fastForward(121_000)
+  await expect(scope.getByRole('alert')).toHaveText(keychainRetry.failed)
+  // The user then allows that prompt; the fixture's native side unlocks the key.
+  await page.evaluate(() => (window as any).__recoveryPrompt.answer())
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('__test_recovery_bundle') !== null)).toBe(true)
+  const plugin = () => page.evaluate(() => {
+    const p = (window as any).__demoClient.e2ee.getPlugin('openpgp')
+    return { locked: p.isKeyRecoveryNeeded() as boolean, fingerprint: p.getOwnFingerprint() as string | null }
   })
-}
+  expect(await plugin()).toEqual({ locked: true, fingerprint: null })
+  const presses = await retryReads(page)
+  const probes = async () => (await audit(page)).commands.filter((cmd: string) => cmd === 'openpgp_keychain_retry_available').length
+  const probed = await probes()
+  // Leave and reopen Settings so the panel probes the unlocked native key again.
+  await page.evaluate(() => { location.hash = '/messages' })
+  await page.evaluate(() => { location.hash = '/settings/encryption/openpgp' })
+  await expect(page.getByRole('button', { name: 'Restore from backup', exact: true })).toBeEnabled()
+  await expect.poll(probes, 'the reopened panel asked again whether a retry applies').toBeGreaterThan(probed)
+  await expect(advanced).toHaveAttribute('aria-expanded', 'false')
+  await capture(page, `after-keychain-retry-ready-reopened.png`)
+  await advanced.click()
+  await expect(scope.getByText(keychainRetry.readyBody, { exact: true })).toBeVisible()
+  const use = scope.getByRole('button', { name: keychainRetry.readyAction, exact: true })
+  await expect(use).toBeEnabled()
+  await expect(ask).toBeHidden()
+  await capture(page, `after-keychain-retry-ready.png`)
+  await use.click()
+  await expect(page.getByText(keychainRetry.success, { exact: true })).toBeVisible()
+  await expect(page.getByText('Your key is ready and published.', { exact: true })).toBeVisible()
+  expect(await plugin()).toEqual({ locked: false, fingerprint })
+  // One more request, answered with the key already unlocked: the fixture
+  // asks macOS nothing for it, and nothing restores or replaces a key.
+  expect(await retryReads(page)).toBe(presses + 1)
+  const unlocked = await audit(page)
+  for (const effect of ['openpgp_backup_import_all', 'openpgp_backup_import_selected', 'openpgp_forget_account', 'openpgp_rotate_encryption_subkey']) {
+    expect(unlocked.commands).not.toContain(effect)
+  }
+  expect(unlocked.publications).toContain('urn:xmpp:openpgp:0:public-keys')
+})
 
 for (const backup of ['present', 'unknown']) {
   test(`the keychain retry stays hidden when a ${backup} server backup may recover the key`, async ({ page }) => {

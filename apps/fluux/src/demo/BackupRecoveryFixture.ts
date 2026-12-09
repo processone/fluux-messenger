@@ -20,10 +20,10 @@ import meta from '../../../../packages/openpgp-plugin/src/fixtures/sequoia_meta.
 export function createBackupRecoveryFixture() {
   const params = new URLSearchParams(location.search)
   const failure = params.get('recoveryFailure')
-  const desync = failure === 'desync' || failure === 'desync-refused'
-  // FLM-304: a refusal is held for the launch, of the protected storage or,
-  // with desync-refused, of the old item that may hold this key's passphrase.
-  let refusalHeld = failure !== 'desync'
+  const desync = failure === 'desync'
+  // A stale readable bundle is not an authorization refusal; only a refused
+  // current bundle can offer the Settings keychain retry.
+  let refusalHeld = !desync
   const backupAbsent = params.get('recoveryBackup') === 'absent'
   // FLM-304: the user refuses the first macOS prompt the explicit retry opens.
   let retryReads = 0

@@ -1025,41 +1025,11 @@ describe('macOS keychain retry panel', () => {
     expect(restore).toBeEnabled()
   })
 
-  // A desynced key opens the identity choice over this view, and its Cancel
-  // turns encryption off, so the retry must be reachable inside that choice.
-  it('sits inside the identity choice for a desynced key, and unlocking closes it with encryption on', async () => {
-    mockPlugin!.isKeyStorageUnavailable = () => false
-    render(<OpenPgpSettings />)
-    const replace = await screen.findByRole('button', { name: /settings.encryption.identityChoice.replaceTitle/ })
-    const title = await screen.findByRole('button', { name: panelTitle })
-    expect(replace.closest('[data-modal]')).toContainElement(title)
-    expect(screen.getAllByRole('button', { name: panelTitle })).toHaveLength(1)
-    fireEvent.click(title)
-    expect(retryKeychainAccess).not.toHaveBeenCalled()
-
-    // FLM-408 R1: while macOS is asked, the choice holds its other recoveries.
-    let grant!: () => void
-    retryKeychainAccess.mockImplementationOnce(() => new Promise(resolve => {
-      grant = () => { unlockedFingerprint = FINGERPRINT; resolve({ fingerprint: FINGERPRINT }) }
-    }))
-    fireEvent.click(retryButton())
-    await waitFor(() => expect(replace).toBeDisabled())
-    expect(screen.getByRole('button', { name: 'common.cancel' })).toBeDisabled()
-    await act(async () => { grant() })
-    expect(await screen.findByText('settings.encryption.statusReady')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /settings.encryption.identityChoice.replaceTitle/ })).not.toBeInTheDocument()
-    expect(useEncryptionSettingsStore.getState().openpgpEnabled).toBe(true)
-    expect(useToastStore.getState().toasts.map(t => [t.type, t.message])).toEqual([['success', 'settings.encryption.keychainRetry.success']])
-  })
-
   // Intent FLM-408 R4: a retry that outlived its time limit may still be on
   // macOS's prompt. That is unfinished, not a consumed refusal: the action
-  // stays in either placement, and asks again once the user has refused.
-  it.each([
-    ['under the restore entry', true],
-    ['inside the identity choice', false],
-  ])('keeps the action %s while a timed-out retry is still on its prompt', async (_placement, storageUnavailable) => {
-    mockPlugin!.isKeyStorageUnavailable = () => unlockedFingerprint === null && storageUnavailable
+  // stays under the restore entry, and asks again once the user has refused.
+  it('keeps the action under the restore entry while a timed-out retry is still on its prompt', async () => {
+    mockPlugin!.isKeyStorageUnavailable = () => unlockedFingerprint === null
     retryKeychainAccess.mockImplementationOnce(async () => {
       promptOpen = true
       throw new E2EEPluginError('transient', 'unknown',
@@ -1083,20 +1053,14 @@ describe('macOS keychain retry panel', () => {
   })
 
   // Intent FLM-408 R5: the user allowed a retry's prompt after it timed out,
-  // so the key is unlocked natively but not in use. Reopening either
-  // placement offers to use it; the press reads no keychain item.
-  it.each([
-    ['under the restore entry', true],
-    ['inside the identity choice', false],
-  ])('offers to use a key macOS allowed after a timed-out retry %s', async (_placement, storageUnavailable) => {
-    mockPlugin!.isKeyStorageUnavailable = () => unlockedFingerprint === null && storageUnavailable
+  // so the key is unlocked natively but not in use. Reopening Settings
+  // offers to use it; the press reads no keychain item.
+  it('offers to use a key macOS allowed after a timed-out retry under the restore entry', async () => {
+    mockPlugin!.isKeyStorageUnavailable = () => unlockedFingerprint === null
     nativeUnlocked = true
     render(<OpenPgpSettings />)
     const title = await screen.findByRole('button', { name: panelTitle })
     expect(title).toHaveAttribute('aria-expanded', 'false')
-    if (!storageUnavailable) {
-      expect(screen.getByRole('button', { name: /settings.encryption.identityChoice.replaceTitle/ }).closest('[data-modal]')).toContainElement(title)
-    }
     fireEvent.click(title)
     expect(screen.getByText('settings.encryption.keychainRetry.readyBody')).toBeVisible()
     expect(screen.queryByText('settings.encryption.keychainRetry.backupHint')).not.toBeInTheDocument()

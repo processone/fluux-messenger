@@ -54,33 +54,23 @@ pub trait SecretStore {
     fn retry_denied_access(&self, _account: &str) -> Result<(), String> {
         Ok(())
     }
-    /// Whether this launch holds the user's refusal of the old items that
-    /// `account` reads. It inspects only what this launch already cached and
+    /// Whether this launch holds the user's refusal of the current bundle
+    /// that `account` reads. It inspects only what this launch already cached and
     /// never asks the OS: offering a retry must not cause one.
     #[cfg(any(target_os = "macos", test))]
     fn refused_access(&self, _account: &str) -> Result<RefusalState, String> {
         Ok(RefusalState::NotHeld)
     }
-    /// The user's explicit request to read the old items refused for
+    /// The user's explicit request to read the current bundle refused for
     /// `account` once more: one attempt, and only for a refusal this launch
     /// holds. A restored account never reads its old items again.
     #[cfg(any(target_os = "macos", test))]
     fn retry_refused_access(&self, _account: &str) -> Result<RefusedRetry, String> {
         Ok(RefusedRetry::NothingRefused)
     }
-    /// Optional old-layout read for a caller that validates a recovery candidate.
-    #[cfg(any(target_os = "macos", test))]
-    fn legacy_candidate(&self, _account: &str) -> Result<Option<String>, String> {
-        Ok(None)
-    }
     /// Recovery values already loaded with the combined item; never an OS read.
     #[cfg(any(target_os = "macos", test))]
     fn recovery_candidates(&self, _account: &str) -> Result<Vec<String>, String> { Ok(Vec::new()) }
-    /// Preserve any replaced value before adopting an already-validated candidate.
-    #[cfg(any(target_os = "macos", test))]
-    fn adopt_legacy(&self, _account: &str, _secret: &str) -> Result<(), String> {
-        Err("Legacy adoption is unavailable for this store".into())
-    }
 }
 
 pub fn save(store: &impl SecretStore, credentials: &StoredCredentials) -> Result<(), String> {
