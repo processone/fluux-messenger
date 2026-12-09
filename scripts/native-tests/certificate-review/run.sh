@@ -80,6 +80,7 @@ LUA
   pids+=($!)
 }
 srv=false
+launch=()
 if [[ -n ${SRV_INNER:-} ]]; then
   # Inside the private namespace: loopback up, a resolv.conf naming the loopback resolver bound over the real one, and the resolver itself.
   srv=true
@@ -90,6 +91,8 @@ if [[ -n ${SRV_INNER:-} ]]; then
   mount --bind "$work/resolv.conf" /etc/resolv.conf
   node "$here/fixture.mjs" dns "$domain" 53 $((base + 13)) $((base + 12)) "$work/dns-events.jsonl" & pids+=($!)
   sleep 1
+  # GTK's bwrap sandbox refuses the ambient capabilities unshare kept, so the app runs without them.
+  launch=(setpriv --ambient-caps=-all --inh-caps=-all)
 fi
 prosody_instance self 1 "$cert/self.pem" "$cert/self.key"
 prosody_instance private 2 "$cert/private-chain.pem" "$cert/private.key"
@@ -147,7 +150,7 @@ writeFileSync(file, JSON.stringify({
   webdriver: pathToFileURL(`${repo}/scripts/native-tests/linux-gui/webdriver.mjs`).href,
   scratch: work, ca, deadlineSeconds: 1500, data: JSON.parse(data) }))' "$work/journey.json" "$repo" "$work" "$cert/journey-root.pem" "$data"
   status=0
-  node "$repo/scripts/native-tests/linux-gui/run.mjs" --journey "$work/journey.json" --evidence "$evidence/harness" || status=$?
+  ${launch[@]+"${launch[@]}"} node "$repo/scripts/native-tests/linux-gui/run.mjs" --journey "$work/journey.json" --evidence "$evidence/harness" || status=$?
 else
   node --input-type=module -e '
 import { writeFileSync } from "node:fs"

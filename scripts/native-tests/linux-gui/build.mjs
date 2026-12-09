@@ -1,6 +1,6 @@
 import { spawnSync, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -12,6 +12,9 @@ const config = {
   build: { features: ['production-tls'] },
   bundle: { createUpdaterArtifacts: false },
 }
+// Tauri writes this schema on Linux builds and the repository does not keep it, which would leave the checkout dirty.
+const linuxSchema = join(appRoot, 'src-tauri/gen/schemas/linux-schema.json')
+await rm(linuxSchema, { force: true })
 const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
 const status = execFileSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).trim()
 if (status) throw new Error('Commit the test setup before building its provenance-tracked executable')
@@ -25,6 +28,7 @@ for (const [cwd, args] of [
   if (result.error) throw result.error
   if (result.status !== 0) process.exit(result.status ?? 1)
 }
+await rm(linuxSchema, { force: true })
 const version = JSON.parse(await readFile(join(appRoot, 'src-tauri/tauri.conf.json'))).version
 await writeFile(`${app}.linux-gui-build.json`, JSON.stringify({
   commit, version, identity: 'net.processone.fluux.dev', features: ['production-tls'],
