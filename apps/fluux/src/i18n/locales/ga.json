@@ -1587,6 +1587,15 @@
         "chooseDifferentSource": "Roghnaigh foinse difriúil",
         "takePhoto": "Glac Grianghraf"
     },
+    "pins": {
+        "group": "Comhráite greamaithe",
+        "pinToTopBar": "Greamaigh sa bharra uachtair",
+        "unpinFromTopBar": "Díghreamaigh ón mbarra uachtair",
+        "unpin": "Díghreamaigh",
+        "moveLeft": "Bog ar chlé",
+        "moveRight": "Bog ar dheis",
+        "more": "Tuilleadh comhráite greamaithe"
+    },
     "shortcuts": {
         "title": "Aicearraí Méarchláir",
         "navigation": "Nascleanúint",
@@ -1598,6 +1607,8 @@
         "toggleLightDarkMode": "Scoránaigh mód geal/dorcha",
         "javascriptConsole": "Consól JavaScript (má tá sé ar fáil)",
         "nextUnread": "An chéad chomhrá neamhléite eile",
+        "openPinned": "Oscail comhrá greamaithe",
+        "togglePin": "Greamaigh sa bharra uachtair / Díghreamaigh ón mbarra uachtair",
         "messagesView": "Teachtaireachtaí",
         "roomsView": "Seomraí",
         "connectionsView": "Teagmhálacha",

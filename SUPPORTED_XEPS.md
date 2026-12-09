@@ -87,7 +87,7 @@ This document lists the XMPP Extension Protocols (XEPs) and related RFCs impleme
 |-------------------------------------------------------|-----------------------------------------------|---------------|----------------------------------------------------------------------------------------------------------------------|
 | [XEP-0060](https://xmpp.org/extensions/xep-0060.html) | Publish-Subscribe                             | ✅ Implemented | PubSub event handling for avatars, nicknames, bookmarks, and settings                                                |
 | [XEP-0163](https://xmpp.org/extensions/xep-0163.html) | Personal Eventing Protocol                    | ✅ Implemented | PEP notifications for avatars (XEP-0084), nicknames (XEP-0172), bookmarks (XEP-0402), appearance settings (XEP-0223), read markers (XEP-0490) |
-| [XEP-0223](https://xmpp.org/extensions/xep-0223.html) | Persistent Storage of Private Data via PubSub | ✅ Implemented | Private PEP storage for appearance settings, conversation list sync, and per-room ignored users                      |
+| [XEP-0223](https://xmpp.org/extensions/xep-0223.html) | Persistent Storage of Private Data via PubSub | ✅ Implemented | Private PEP storage for appearance settings, conversation list sync, pinned conversation shortcuts, and per-room ignored users                      |
 
 ## Multi-User Chat (MUC)
 
@@ -163,6 +163,7 @@ Reaction-based polls for MUC rooms, built on top of XEP-0444 (Message Reactions)
 | `urn:xmpp:fluux:appearance:0`        | Theme and appearance settings sync across devices                                                                  |
 | `urn:xmpp:fluux:conversations:0`     | Conversation list sync (active and archived 1:1 conversations) with debounced publishing and merge-on-reconnect    |
 | `urn:xmpp:fluux:ignored-users:0`     | Per-room ignored users list, stored as one PEP item per room                                                       |
+| `urn:xmpp:fluux:pinned-conversations:0` | Pinned conversation shortcuts in the app bar: one private item holding the ordered list, published only after the first read; see [XEP-PINNED_CONVERSATIONS](docs/XEP-PINNED_CONVERSATIONS.md) |
 | `urn:xmpp:fluux:saved-messages:0`     | Saved messages: one private item per message holding a XEP-0297 forwarded copy, synced to every client; sealed to the account's own OpenPGP key while it is on, see [XEP-SAVED_MESSAGES](docs/XEP-SAVED_MESSAGES.md) |
 | `urn:xmpp:fluux:verifications:1`     | Cross-device sync of every verified key of each contact; private PEP node (`accessModel=whitelist`), signed and encrypted to own key |
 | `urn:xmpp:fluux:verifications:0`     | Earlier one-key-per-contact verification node; read once to migrate when the `:1` node is absent, never written    |

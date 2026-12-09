@@ -22,6 +22,7 @@ vi.mock('@/hooks', () => ({
   useAnchoredMenu: () => ({ triggerRef: { current: null }, menuRef: { current: null }, position: { x: 0, y: 0 } }),
 }))
 vi.mock('@fluux/sdk/react', () => ({
+  usePinnedStore: (select: (s: { pins: unknown[] }) => unknown) => select({ pins: [] }),
   useConnectionStore: (selector: (s: unknown) => unknown) =>
     selector({ status: mockStatus, isVerifying: false, reconnectTargetTime: null }),
 }))

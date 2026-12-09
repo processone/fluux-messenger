@@ -1584,6 +1584,15 @@
         "chooseDifferentSource": "Izvēlieties citu avotu",
         "takePhoto": "Uzņemt fotoattēlu"
     },
+    "pins": {
+        "group": "Piespraustās sarunas",
+        "pinToTopBar": "Piespraust augšējai joslai",
+        "unpinFromTopBar": "Atspraust no augšējās joslas",
+        "unpin": "Atspraust",
+        "moveLeft": "Pārvietot pa kreisi",
+        "moveRight": "Pārvietot pa labi",
+        "more": "Vairāk piesprausto sarunu"
+    },
     "shortcuts": {
         "title": "Tastatūras īsceļi",
         "navigation": "Navigācija",
@@ -1595,6 +1604,8 @@
         "toggleLightDarkMode": "Pārslēgt gaišo/tumšo režīmu",
         "javascriptConsole": "JavaScript konsole (ja iespējota)",
         "nextUnread": "Nākamā nelasītā saruna",
+        "openPinned": "Atvērt piesprausto sarunu",
+        "togglePin": "Piespraust augšējai joslai / Atspraust no augšējās joslas",
         "messagesView": "Ziņojumi",
         "roomsView": "Istabas",
         "connectionsView": "Kontakti",

@@ -35,6 +35,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
 }))
 
 vi.mock('@fluux/sdk/react', () => ({
+  usePinnedStore: (select: (s: { pins: unknown[] }) => unknown) => select({ pins: [] }),
   useConnectionStore: (select: (s: unknown) => unknown) => select({ status: 'online' }),
   useRosterStore: (select: (s: unknown) => unknown) => select({
     contactSidebarEntries: () => [`offline ${fixture.contact.jid}`],
