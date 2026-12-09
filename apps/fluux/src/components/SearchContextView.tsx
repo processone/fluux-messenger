@@ -284,7 +284,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
           <button
             type="button"
             onClick={handleBack}
-            className="p-1 -ms-1 rounded hover:bg-fluux-hover md:hidden tap-target"
+            className="p-1 -ms-1 rounded hover:bg-fluux-hover multi-pane:hidden tap-target"
             aria-label={t('common.back', 'Back')}
           >
             <ArrowLeft className="size-5 text-fluux-muted rtl-mirror" />

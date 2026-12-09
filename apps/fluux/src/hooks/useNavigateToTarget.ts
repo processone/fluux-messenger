@@ -13,7 +13,7 @@ import { useRef, useEffect } from 'react'
 import { useNavigate } from 'react-router'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { dismissNotification } from '@/utils/dismissNotification'
-import { isSmallScreen } from './useIsMobileWeb'
+import { getPaneMode } from './usePaneMode'
 
 /**
  * Hook that provides navigation functions for switching to conversations and rooms.
@@ -89,7 +89,7 @@ export function useNavigateToTarget() {
    * so the list is what shows.
    */
   const navigateToRoomInvitations = () => {
-    const openRoom = isSmallScreen() ? null : roomStore.getState().activeRoomJid
+    const openRoom = getPaneMode() === 'one' ? null : roomStore.getState().activeRoomJid
     void activateConversationRef.current(null)
     if (openRoom) {
       void navigateRef.current(`/rooms/${encodeURIComponent(openRoom)}`)

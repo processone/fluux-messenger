@@ -1649,6 +1649,30 @@ html, body {
   }
 }
 
+/* Landscape touch screen (data-compact-landscape): the message box is always the single row, whatever
+   the card's width, and its bottom padding is the home-indicator inset, at least 0.5rem. These
+   repeat the wide-card rules above because they key on the document, not on the card's width. */
+:root[data-compact-landscape] .composer-actions {
+  --composer-drawer-collapsible: 0;
+  grid-template-columns: auto auto 1fr auto auto;
+  grid-template-areas: "add lock input emoji send";
+}
+:root[data-compact-landscape] .composer-card:not(:focus-within) .composer-drawer-item {
+  max-height: none;
+  opacity: 1;
+  overflow: visible;
+  pointer-events: auto;
+  visibility: visible;
+}
+:root[data-compact-landscape] .composer-form.pb-safe,
+:root[data-compact-landscape] .composer-form.pb-safe-2 {
+  padding-bottom: max(0.5rem, var(--composer-safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+}
+:root[data-compact-landscape][data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe,
+:root[data-compact-landscape][data-keyboard-docked="true"] [data-conversation-tail] .composer-form.pb-safe-2 {
+  padding-bottom: 0.5rem;
+}
+
 /* Android's native navigation inset and WebView's safe area describe the same edge. */
 [data-conversation-tail] .composer-form {
   --composer-safe-area-bottom: max(env(safe-area-inset-bottom, 0px), var(--android-navigation-inset-bottom, 0px));
@@ -2088,6 +2112,23 @@ input[type="range"]::-moz-range-thumb {
 .aurora-horizon {
   height: 3.5rem;
   height: round(3.5rem, 1px);
+}
+/* The sidebar's header is the same height, so the two dividers line up when the list stands beside the chat. */
+.pane-header {
+  height: 3.5rem;
+  height: round(3.5rem, 1px);
+}
+/* A touch screen in landscape (hooks/usePaneMode sets data-compact-landscape) has about 390 px of
+   height or less: both headers drop to 2.75rem, which still holds a 44 pt target. */
+:root[data-compact-landscape] .aurora-horizon,
+:root[data-compact-landscape] .pane-header {
+  height: 2.75rem;
+  height: round(2.75rem, 1px);
+}
+/* The list beside the chat is the rail plus 13.65rem, so it widens with the text size instead of
+   following the width saved on a desktop. */
+:root[data-panes="two"][data-compact-landscape] .chrome-sidebar {
+  width: calc(56px + 13.65rem) !important;
 }
 
 /* Aurora horizon: a 1px identity hairline riding ON TOP of the header's

@@ -61,9 +61,10 @@ const {
   return mocks
 })
 
-// Mock isSmallScreen function
-vi.mock('./useIsMobileWeb', () => ({
-  isSmallScreen: () => getMockState().isSmallScreen,
+// A small screen is the one-pane layout, where the list is the starting point
+vi.mock('./usePaneMode', () => ({
+  getPaneMode: () => (getMockState().isSmallScreen ? 'one' : 'two'),
+  isListFirst: () => getMockState().isSmallScreen,
 }))
 
 // Mock SDK hooks and stores

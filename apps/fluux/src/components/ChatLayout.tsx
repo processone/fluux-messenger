@@ -56,7 +56,7 @@ import { useSavedOpener } from '@/hooks/useSavedOpener'
 import { useReactionNotifications } from '@/hooks/useReactionNotifications'
 import { reportStartupShell } from '@/utils/startupRecovery'
 import { useEasterEggNotifications } from '@/hooks/useEasterEggNotifications'
-import { useFocusZones, useViewNavigation, useIsSmallScreen, isMobileWeb, isSmallScreen, useWindowVisibility, useRouteSync, useDayBoundaryWatcher, type FocusZoneRefs } from '@/hooks'
+import { useFocusZones, useViewNavigation, usePaneMode, getPaneMode, occupantsCoverRoom, isMobileWeb, useWindowVisibility, useRouteSync, useDayBoundaryWatcher, type FocusZoneRefs } from '@/hooks'
 import { useKeyboardShortcuts } from '@/hooks/useKeyboardShortcuts'
 import { resolveEncryptionSubPage } from './settings-components/encryptionPages'
 import { useIosPaneNavigation } from '@/hooks/useIosPaneNavigation'
@@ -275,7 +275,13 @@ function ChatLayoutContent() {
   const chatActivationPending = useChatStore((s) => s.activationPending)
   const roomActivationPending = useRoomStore((s) => s.activationPending)
   const searchPreviewResult = useSearchStore((s) => s.previewResult)
-  const isSmallViewport = useIsSmallScreen()
+  const paneMode = usePaneMode()
+  const isSmallViewport = paneMode === 'one'
+  // Slide-over layout: the list slides over the conversation, opened from the rail.
+  const [slideListOpen, setSlideListOpen] = useState(false)
+  useEffect(() => {
+    if (paneMode !== 'slide-over') setSlideListOpen(false)
+  }, [paneMode])
   // Read-only message-request preview (transient; set by the Message-requests banner).
   const previewJid = useMessageRequestPreviewStore((s) => s.previewJid)
   const setPreviewJid = useMessageRequestPreviewStore((s) => s.setPreviewJid)
@@ -571,7 +577,7 @@ function ChatLayoutContent() {
     if (conversationCount === 0) return
 
     // Skip auto-selection on mobile web - let user choose from sidebar
-    if (isMobileWeb()) {
+    if (isMobileWeb() || getPaneMode() === 'slide-over') {
       hasAutoSelectedRef.current = true // Mark as handled to prevent future attempts
       return
     }
@@ -621,7 +627,7 @@ function ChatLayoutContent() {
     if (activeRoomJid) return
     if (roomCount === 0) return
 
-    if (isMobileWeb()) {
+    if (isMobileWeb() || getPaneMode() === 'slide-over') {
       hasAutoSelectedRoomRef.current = true
       return
     }
@@ -933,9 +939,12 @@ function ChatLayoutContent() {
     },
   )
   const previewBack = mainPane.preview
+  // The list shows over the conversation while chosen; with no conversation open it stays docked.
+  const slideListModal = paneMode === 'slide-over' && hasActiveContent && slideListOpen
+  const slideListShown = paneMode === 'slide-over' && (slideListModal || !hasActiveContent)
   // On a small screen the member list covers the room, which stays mounted underneath so the
   // same edge swipe reveals it.
-  const mobileOccupants = !!activeRoomJid && showRoomOccupants && isSmallScreen()
+  const mobileOccupants = !!activeRoomJid && showRoomOccupants && occupantsCoverRoom()
   const occupantsPane = useIosPaneNavigation(
     occupantPaneRef,
     mobileOccupants,
@@ -1196,10 +1205,11 @@ function ChatLayoutContent() {
       <div className={`chrome-frame flex flex-1 min-h-0 ${previewBack ? 'relative overflow-hidden' : ''}`}>
         {/* Left Sidebar - Conversations */}
         {/* Hidden on mobile when conversation or room is active, full width on mobile */}
-        <div className={`${previewBack ? 'absolute inset-0 flex w-full' : adminHasMainContent ? 'flex w-auto' : hasActiveContent ? 'hidden md:flex w-full' : 'flex w-full'} md:w-auto`} inert={previewBack || undefined} aria-hidden={previewBack || undefined} data-testid="sidebar-pane">
+        <div className={`${previewBack ? 'absolute inset-0 flex w-full' : adminHasMainContent ? 'flex w-auto' : hasActiveContent ? 'hidden multi-pane:flex w-full' : 'flex w-full'} multi-pane:w-auto`} inert={previewBack || undefined} aria-hidden={previewBack || undefined} data-testid="sidebar-pane">
           <RegionErrorBoundary region="sidebar" variant="panel" resetKey={sidebarView}>
           <Sidebar
             mobileRailOnly={!!adminHasMainContent}
+            slideOver={{ shown: slideListShown, modal: slideListModal, onChange: setSlideListOpen }}
             onSelectContact={handleSelectContact}
             onStartChat={handleStartConversation}
             onStartChatWithJid={handleStartChatWithJid}
@@ -1215,9 +1225,19 @@ function ChatLayoutContent() {
           </RegionErrorBoundary>
         </div>
 
+        {/* Slide-over layout: the dimmed conversation behind the open list; a tap on it closes the list */}
+        {slideListModal && (
+          <div
+            data-testid="slide-over-backdrop"
+            aria-hidden="true"
+            className="fixed inset-0 z-30 bg-black/40"
+            onClick={() => setSlideListOpen(false)}
+          />
+        )}
+
         {/* Main Content Area */}
         {/* Hidden on mobile when no conversation/room selected */}
-        <main ref={mobileMainRef} className={`${hasActiveContent ? 'flex' : 'hidden md:flex'} ${previewBack ? 'relative z-10 shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : mobileOccupants ? 'relative' : ''} content-panel edge-top flex-1 flex-col bg-fluux-chat min-w-0 min-h-0`}>
+        <main ref={mobileMainRef} inert={slideListModal || undefined} className={`${hasActiveContent ? 'flex' : 'hidden multi-pane:flex'} ${previewBack ? 'relative z-10 shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : mobileOccupants ? 'relative' : ''} content-panel edge-top flex-1 flex-col bg-fluux-chat min-w-0 min-h-0`}>
           <RegionErrorBoundary region="main" resetKey={mainViewKey} onBack={mainViewBack}>
           {sidebarView === 'settings' ? (
             // One stable tree for every settings screen, so crossing the breakpoint or opening a

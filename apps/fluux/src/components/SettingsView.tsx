@@ -110,7 +110,7 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
           <button
             type="button"
             onClick={onBack}
-            className="shrink-0 p-1 -ms-1 me-2 rounded hover:bg-fluux-hover md:hidden tap-target"
+            className="shrink-0 p-1 -ms-1 me-2 rounded hover:bg-fluux-hover multi-pane:hidden tap-target"
             aria-label={t('common.back')}
           >
             <ArrowLeft className="size-5 text-fluux-muted rtl-mirror" />

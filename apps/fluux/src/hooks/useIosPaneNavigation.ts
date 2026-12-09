@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { platform } from '@/platform'
+import { getPaneMode } from './usePaneMode'
 
 const EDGE_WIDTH = 28
 const SWIPE_DISTANCE = 80
@@ -26,7 +27,7 @@ export interface IosPaneNavigation {
 type Slide = { kind: 'enter' | 'settle' | 'exit' | 'gone'; stop: () => void }
 
 function isIosSinglePane(): boolean {
-  return platform().shell === 'mobile' && platform().os === 'ios' && window.innerWidth < 768
+  return platform().shell === 'mobile' && platform().os === 'ios' && getPaneMode() === 'one'
 }
 
 function prefersReducedMotion(): boolean {
@@ -159,7 +160,7 @@ export function useIosPaneNavigation(
       if (slideRef.current) return
       if (dragging) { settle(false); return }
       start = null
-      if (window.innerWidth >= 768 || event.touches.length !== 1 || document.querySelector('[role="dialog"]')) return
+      if (getPaneMode() !== 'one' || event.touches.length !== 1 || document.querySelector('[role="dialog"]')) return
       const touch = event.touches[0]
       const edge = touch.clientX - pane.getBoundingClientRect().left
       if (edge < 0 || edge > EDGE_WIDTH) return

@@ -559,7 +559,7 @@ export function AdminView({ activeCategory, onBack }: AdminViewProps) {
           <button
             type="button"
             onClick={handleHeaderBack}
-            className="p-1 -ms-1 me-2 rounded hover:bg-fluux-hover md:hidden tap-target"
+            className="p-1 -ms-1 me-2 rounded hover:bg-fluux-hover multi-pane:hidden tap-target"
             aria-label={t('common.back')}
           >
             <ArrowLeft className="size-5 text-fluux-muted rtl-mirror" />
@@ -573,7 +573,7 @@ export function AdminView({ activeCategory, onBack }: AdminViewProps) {
             aria-haspopup="dialog"
             aria-expanded={sectionsMenuOpen}
             onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setSectionsMenuOpen(true) }}
-            className="p-1 -me-1 ms-auto rounded hover:bg-fluux-hover md:hidden tap-target"
+            className="p-1 -me-1 ms-auto rounded hover:bg-fluux-hover multi-pane:hidden tap-target"
             aria-label={t('admin.openSections')}
           >
             <Menu className="size-5 text-fluux-muted" />

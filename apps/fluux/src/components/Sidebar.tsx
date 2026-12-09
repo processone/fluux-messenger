@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
 import { useWindowDrag, useRouteSync, useFollowUnarchivedActive } from '@/hooks'
 import { useHingePosture } from '@/hooks/useHingePosture'
+import { usePaneMode, RAIL_WIDTH_PX, LIST_WIDTH_REM } from '@/hooks/usePaneMode'
 import type { SavedOpener } from '@/hooks/useSavedOpener'
 import { useModalStore } from '@/stores/modalStore'
 import { useUpdateAffordance } from '@/stores/appUpdateStore'
@@ -63,6 +64,11 @@ export type { SidebarView }
 
 interface SidebarProps {
   mobileRailOnly?: boolean
+  /**
+   * Slide-over layout only: the list is shown over the conversation (`modal`, dimming it and
+   * holding focus) or docked because no conversation is open. `onSlideChange` opens and closes it.
+   */
+  slideOver?: { shown: boolean; modal: boolean; onChange: (open: boolean) => void }
   onSelectContact?: (contact: Contact) => void
   onStartChat?: (contact: Contact) => void
   onStartChatWithJid?: (jid: string) => void
@@ -81,7 +87,7 @@ interface SidebarProps {
   savedOpener: SavedOpener
 }
 
-export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, onStartChat, onStartChatWithJid, onManageUser, adminCategory, onAdminCategoryChange, sidebarListRef, accountRef, activeContactJid, onViewChange }: SidebarProps) {
+export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSelectContact, onStartChat, onStartChatWithJid, onManageUser, adminCategory, onAdminCategoryChange, sidebarListRef, accountRef, activeContactJid, onViewChange }: SidebarProps) {
   detectRenderLoop('Sidebar')
   const { t } = useTranslation()
   // Get current view from URL
@@ -157,16 +163,12 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
   })
   const [isResizing, setIsResizing] = useState(false)
   const [isResizeHover, setIsResizeHover] = useState(false)
-  const [isDesktop, setIsDesktop] = useState(() => window.innerWidth >= 768)
+  const paneMode = usePaneMode()
+  const isDesktop = paneMode === 'two'
+  const slide = paneMode === 'slide-over'
+  const slideShown = slide && !!slideOver?.shown
+  const slideModal = slide && !!slideOver?.modal
   const sidebarRef = useRef<HTMLElement>(null)
-
-  // Track desktop/mobile breakpoint
-  useEffect(() => {
-    const mediaQuery = window.matchMedia('(min-width: 768px)')
-    const handleChange = (e: MediaQueryListEvent) => setIsDesktop(e.matches)
-    mediaQuery.addEventListener('change', handleChange)
-    return () => mediaQuery.removeEventListener('change', handleChange)
-  }, [])
 
   // A half-open foldable iPhone in landscape splits the window at the hinge: the rail and the
   // list end there, and the width follows the hinge rather than the saved width (.hinge-aside).
@@ -214,6 +216,64 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
     }
   }, [sidebarWidth, isResizing])
 
+  // In the slide-over layout a rail button also opens the list over the conversation, or closes it
+  // when its own list is already open.
+  const railNavigate = (view: SidebarView) => {
+    if (slide) slideOver?.onChange(!(slideModal && view === sidebarView))
+    onViewChange(view)
+  }
+
+  // The open slide-over list holds focus: Tab cycles through the rail and the list, and Escape
+  // closes it. Capture phase, so the layout's own Escape handling never also acts.
+  useEffect(() => {
+    if (!slideModal) return
+    const aside = sidebarRef.current
+    if (!aside) return
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    const list = aside.querySelector<HTMLElement>('.focus-zone')
+    list?.focus({ preventScroll: true })
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        if (document.querySelector('[data-modal="true"], [role="dialog"], [role="menu"]')) return
+        event.preventDefault()
+        event.stopPropagation()
+        slideOver?.onChange(false)
+        return
+      }
+      if (event.key !== 'Tab') return
+      const stops = [...aside.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex="0"]')]
+        .filter((el) => !el.hasAttribute('disabled') && el.checkVisibility?.({ visibilityProperty: true }) !== false)
+      if (stops.length === 0) return
+      const first = stops[0]
+      const last = stops[stops.length - 1]
+      const active = document.activeElement
+      if (!aside.contains(active)) {
+        event.preventDefault()
+        first.focus()
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault()
+        last.focus()
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault()
+        first.focus()
+      }
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+      if (opener?.isConnected && !aside.contains(opener)) opener.focus({ preventScroll: true })
+    }
+  }, [slideModal, slideOver])
+
+  // A tap on a row, or on any control inside the list, chooses something and closes the list.
+  const closeSlideOnChoice = (event: React.MouseEvent) => {
+    if (!slideShown) return
+    const target = event.target as HTMLElement
+    if (target.closest('.sidebar-scroll') && target.closest('button, a[href], [role="button"], [role="option"], .sidebar-row')) {
+      slideOver?.onChange(false)
+    }
+  }
+
   // Double-click to reset to default width
   const handleDoubleClick = () => {
     setSidebarWidth(SIDEBAR_DEFAULT_WIDTH)
@@ -225,8 +285,9 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
   return (
     <aside
       ref={sidebarRef}
-      className={`relative bg-fluux-sidebar chrome-sidebar flex select-none flex-shrink-0${hingeColumns ? ' hinge-aside' : ''}`}
-      style={{ width: hingeColumns ? undefined : isDesktop ? sidebarWidth : mobileRailOnly ? 'auto' : '100%' }}
+      className={`relative bg-fluux-sidebar chrome-sidebar flex select-none flex-shrink-0${hingeColumns ? ' hinge-aside' : ''}${slideModal ? ' z-40' : ''}`}
+      style={{ width: hingeColumns ? undefined : slide ? RAIL_WIDTH_PX : isDesktop ? sidebarWidth : mobileRailOnly ? 'auto' : '100%' }}
+      data-slide-over={slide ? (slideShown ? 'open' : 'closed') : undefined}
     >
       {/* Icon Rail — top clearance is now provided by the desktop AppBar
           (which hosts the macOS traffic lights), so the rail just needs a small
@@ -246,7 +307,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
           label={t('sidebar.messages')}
           view="messages"
           pathPrefix="/messages"
-          onNavigate={onViewChange}
+          onNavigate={railNavigate}
           showBadge={totalUnread > 0}
           tone="strong"
         />
@@ -255,7 +316,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
           label={t('sidebar.rooms')}
           view="rooms"
           pathPrefix="/rooms"
-          onNavigate={onViewChange}
+          onNavigate={railNavigate}
           showBadge={roomTabTone !== 'none'}
           // A room mention/highlight ('accent' from the SDK) is the loud tier, so
           // it shows red — same as DMs and contact requests. Plain unread stays grey.
@@ -267,7 +328,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
           label={t('sidebar.search')}
           view="search"
           pathPrefix="/search"
-          onNavigate={onViewChange}
+          onNavigate={railNavigate}
         />
         {/* Saved messages */}
         <IconRailNavLink
@@ -275,7 +336,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
           label={t('sidebar.saved')}
           view="saved"
           pathPrefix="/saved"
-          onNavigate={onViewChange}
+          onNavigate={railNavigate}
         />
         <div className="flex-1" />
         {/* Update available — user-triggered (web reload / desktop update modal) */}
@@ -294,7 +355,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
           label={t('sidebar.contacts')}
           view="contacts"
           pathPrefix="/contacts"
-          onNavigate={onViewChange}
+          onNavigate={railNavigate}
           showBadge={pendingRequestCount > 0}
           tone="strong"
           badgeLabel={pendingRequestCount > 0 ? `${t('sidebar.contacts')} (${pendingRequestCount})` : undefined}
@@ -306,7 +367,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
             label={t('sidebar.admin')}
             view="admin"
             pathPrefix="/admin"
-            onNavigate={onViewChange}
+            onNavigate={railNavigate}
           />
         )}
         {/* Settings - now a regular view like others */}
@@ -315,14 +376,19 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
           label={t('sidebar.settings')}
           view="settings"
           pathPrefix="/settings"
-          onNavigate={onViewChange}
+          onNavigate={railNavigate}
         />
       </div>
 
       {/* Main Content */}
-      <div className={`${mobileRailOnly ? 'hidden md:flex' : 'flex'} edge-top flex-1 flex-col min-w-0`}>
+      <div
+        data-testid="sidebar-list-column"
+        className={`${slide ? (slideShown ? 'flex absolute inset-y-0 z-40 bg-fluux-sidebar border-e border-fluux-bg shadow-xl' : 'hidden') : mobileRailOnly ? 'hidden multi-pane:flex' : 'flex'} edge-top flex-1 flex-col min-w-0`}
+        style={slide ? { insetInlineStart: RAIL_WIDTH_PX, width: `${LIST_WIDTH_REM}rem` } : undefined}
+        onClick={closeSlideOnChoice}
+      >
         {/* Header - with drag region for window movement */}
-        <div data-testid="sidebar-header" className="h-14 px-4 flex items-center border-b border-fluux-bg shadow-sm" {...dragRegionProps}>
+        <div data-testid="sidebar-header" className="pane-header px-4 flex items-center border-b border-fluux-bg shadow-sm" {...dragRegionProps}>
           <div className="flex-1 min-w-0 type-pane-title text-fluux-text">
             <ConnectionStepSlot narrowOnly>
               <h1 className="truncate">{sidebarView === 'messages' ? (showArchived ? t('messages.archivedTitle') : t('sidebar.messages'))
@@ -372,7 +438,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
         >
           <div className="sidebar-scroll h-full overflow-y-auto rounded-sm py-0.5 px-0.5">
             <SidebarZoneContext.Provider value={sidebarListRef}>
-              <div key={sidebarView} className={sidebarView === 'contacts' ? 'h-full' : 'h-full md:h-auto'} style={{ animation: 'sidebar-view-enter var(--fluux-duration-fast) var(--fluux-ease-standard)' }}>
+              <div key={sidebarView} className={sidebarView === 'contacts' ? 'h-full' : 'h-full multi-pane:h-auto'} style={{ animation: 'sidebar-view-enter var(--fluux-duration-fast) var(--fluux-ease-standard)' }}>
               <RegionErrorBoundary region="sidebar-list">
               {sidebarView === 'messages' ? (
                 showArchived ? <ArchiveList /> : <ConversationList />
@@ -424,7 +490,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, onSelectContact, 
           onMouseEnter={() => setIsResizeHover(true)}
           onMouseLeave={() => setIsResizeHover(false)}
           style={{ cursor: 'ew-resize' }}
-          className={`hidden md:block absolute top-0 end-0 w-1 h-full z-50 transition-colors
+          className={`hidden two-pane:block absolute top-0 end-0 w-1 h-full z-50 transition-colors
                       ${isResizing ? 'bg-fluux-brand/40' : isResizeHover ? 'bg-fluux-brand/20' : ''}`}
         />
       </Tooltip>}
