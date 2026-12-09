@@ -385,16 +385,6 @@ export function OpenPgpSettings() {
     addToast('success', t('settings.encryption.keychainRetry.success'))
   }, [addToast, t])
 
-  // The retry inside the identity choice unlocked the key. Only the choice
-  // that asked closes; a newer one opened meanwhile stays.
-  const handleIdentityChoiceKeychainUnlocked = useCallback((
-    choice: NonNullable<typeof pendingIdentityChoice>,
-    unlockedFingerprint: string,
-  ) => {
-    setPendingIdentityChoice(current => current === choice ? null : current)
-    handleKeychainUnlocked(unlockedFingerprint)
-  }, [handleKeychainUnlocked])
-
   const handleToggle = useCallback(async () => {
     const manager = client.e2ee
     const next = !openpgpEnabled
@@ -1126,9 +1116,7 @@ export function OpenPgpSettings() {
           </button>
         )}
 
-        {/* FLM-304: last-resort retry of a refused keychain read, folded under
-            the restore entry and offered only when no backup can recover it.
-            While the identity choice is open, the retry sits inside it. */}
+        {/* A retry must not compete with a dialog that can replace the key. */}
         {pluginStatus === 'recovery-needed' && !pendingIdentityChoice && (
           <KeychainRetryOffer plugin={client.e2ee?.getPlugin('openpgp')} onUnlocked={handleKeychainUnlocked}
             onBusyChange={setKeychainRetryBusy} />
@@ -1487,14 +1475,6 @@ export function OpenPgpSettings() {
           onImportFromFile={handleIdentityChoiceImportFile}
           onReplaceIdentity={handleIdentityChoiceReplace}
           onCancel={handleIdentityChoiceCancel}
-          advanced={pendingIdentityChoice.reason === 'local-key-unrecoverable' ? ({ onBusyChange }) => (
-            <KeychainRetryOffer
-              plugin={client.e2ee?.getPlugin('openpgp')}
-              hintAction={t('settings.encryption.identityChoice.importFromFileTitle')}
-              onBusyChange={onBusyChange}
-              onUnlocked={(unlockedFingerprint) => handleIdentityChoiceKeychainUnlocked(pendingIdentityChoice, unlockedFingerprint)}
-            />
-          ) : undefined}
         />
       )}
 

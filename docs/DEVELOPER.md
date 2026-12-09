@@ -784,29 +784,27 @@ Deciding whether to show it (`openpgp_keychain_retry_available`) inspects only c
 answers `held`, `not-held`, `pending` while a read is under way, without waiting for that read, or
 `unlocked` once the native store holds the key unlocked.
 Each press of its button (`openpgp_retry_keychain_access`) makes one OS request under the
-`secrets-v1` cache lock: a refused combined load is loaded again, and a refused old item of a
-desynced account is read again for that account only. A new refusal is cached
+`secrets-v1` cache lock: a refused combined load is loaded again, never an old per-account item.
+A new refusal is cached
 like the first; any other failure keeps the earlier refusal, so nothing reads again before the next
 press. A granted read unlocks the existing key in place, and the App then publishes it and decrypts
 waiting messages as after a normal start. The retry never generates, restores or deletes a key, and an
 account restored into fresh storage never reads its old items again. The plugin's key operation
 lasts until the unlocked key is published, so a restore or replacement started meanwhile is refused,
 and a log out or another key during that time rejects the retry's result. While a press waits for
-macOS, the restore entry beside the panel, or the identity choice's options and Cancel around it,
-are disabled, and only the choice that asked closes when the key unlocks. When macOS allows the read
+macOS, the restore entry beside the Settings panel is disabled. When macOS allows the read
 but the key still does not unlock, the refusal is spent: the panel keeps the failure and its details
 and disables its button. A press that outlives its time limit while the prompt stays open has not
 spent it: the store answers `pending`, so the panel keeps the failure and its button. Once the user
 answers that prompt, the next press reads again after a refusal, or uses the key a granted read
 unlocked. Such a late grant leaves the key unlocked natively while the App still has it locked: the
-store answers `unlocked`, and the panel, also when Settings or the identity choice opens again,
-offers **Use the unlocked key**, whose press uses that key without reading the keychain, as the
-next normal start would. A newly registered plugin gets a new, folded panel. The panel stays hidden
-while a server backup exists or its probe fails (unless the key is already unlocked), while a
-restore awaits restart, once the App uses the key, and outside desktop macOS. A desynced key, whose refused item is its own old passphrase item, opens the
-identity choice instead (at startup and in Settings), so the same folded panel sits inside that
-choice, below its three options, rather than under the restore entry it covers. Unlocking closes the
-choice and leaves encryption on; the choice's Cancel keeps its earlier meaning.
+store answers `unlocked`, and the panel, also when Settings opens again, offers **Use the unlocked
+key**, whose press uses that key without reading the keychain, as the next normal start would.
+A newly registered plugin gets a new, folded panel. The panel stays hidden while a server backup
+exists or its probe fails (unless the key is already unlocked), while a restore awaits restart,
+once the App uses the key, and outside desktop macOS. A desynced key with a readable but stale
+current passphrase opens the identity choice without a keychain retry: no authorization refusal
+is held, and old passphrase items are never read.
 
 The controlled fixture uses committed encrypted backups, DemoClient's local protocol primitives,
 and the actual App/plugin/SDK deferred-decrypt path. Browser tests mock native IPC. The opt-in

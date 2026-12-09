@@ -48,8 +48,6 @@ function supportsKeychainRetry(plugin: unknown): plugin is KeychainRetryPlugin {
 interface KeychainRetryPanelProps {
   plugin: KeychainRetryPlugin
   onUnlocked: (fingerprint: string) => void
-  /** The recovery action the backup hint names; Settings' restore entry by default. */
-  hintAction?: string
   /**
    * Told when a retry starts and ends, so the caller holds its other recovery
    * actions until the retry reports which key is in use.
@@ -69,8 +67,7 @@ function panelKey(plugin: KeychainRetryPlugin): number {
 
 /**
  * The retry asks the macOS keychain again, so only desktop macOS offers it.
- * Callers place it where a locked key's recovery is shown: under Settings'
- * restore entry, or inside the identity choice a desynced key opens.
+ * A readable but stale passphrase is not a refusal and must not offer a retry.
  */
 export function KeychainRetryOffer({ plugin, ...props }: Omit<KeychainRetryPanelProps, 'plugin'> & { plugin: unknown }) {
   if (platform().shell !== 'desktop' || platform().os !== 'macos' || !supportsKeychainRetry(plugin)) return null
@@ -86,7 +83,7 @@ export function KeychainRetryOffer({ plugin, ...props }: Omit<KeychainRetryPanel
  * When macOS allowed an earlier request after it timed out, the panel instead
  * offers to use that unlocked key, which reads nothing (FLM-408 R5).
  */
-function KeychainRetryPanel({ plugin, onUnlocked, hintAction, onBusyChange }: KeychainRetryPanelProps) {
+function KeychainRetryPanel({ plugin, onUnlocked, onBusyChange }: KeychainRetryPanelProps) {
   const { t } = useTranslation()
   const [mode, setMode] = useState<PanelMode | null>(null)
   const [busy, setBusy] = useState(false)
@@ -142,7 +139,7 @@ function KeychainRetryPanel({ plugin, onUnlocked, hintAction, onBusyChange }: Ke
         ) : (
           <>
             <p>{t('settings.encryption.keychainRetry.body')}</p>
-            <p>{t('settings.encryption.keychainRetry.backupHint', { action: hintAction ?? t('settings.encryption.recoveryTitle') })}</p>
+            <p>{t('settings.encryption.keychainRetry.backupHint', { action: t('settings.encryption.recoveryTitle') })}</p>
           </>
         )}
       </div>

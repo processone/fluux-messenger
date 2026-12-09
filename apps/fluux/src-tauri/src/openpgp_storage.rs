@@ -2096,6 +2096,52 @@ mod tests {
             .contains("quit and reopen"));
     }
 
+    // The documented current-bundle contract skips copies after a valid unlock
+    // and preserves the primary error when loaded-copy recovery cannot help.
+    #[test]
+    fn current_passphrase_skips_recovery_and_failed_copies_keep_unlock_errors() {
+        let jid = "alice@example.com";
+        let cert = generate_cert(jid);
+        let passphrase = b"current-bundle-passphrase".to_vec();
+        let encrypted = encrypt_cert_secrets(
+            cert.clone(),
+            &Password::from(passphrase.clone()),
+            Some(Argon2Params::CHEAP_FOR_TESTS),
+        )
+        .unwrap();
+        let unlocked = unlock_persisted_key(
+            jid,
+            encrypted.clone(),
+            Some((passphrase, PassphraseBacking::Keychain)),
+            || panic!("a valid current passphrase must not look up recovery copies"),
+        )
+        .unwrap();
+        assert_eq!(unlocked.cert.fingerprint(), cert.fingerprint());
+        assert!(unlocked
+            .cert
+            .keys()
+            .secret()
+            .all(|key| !key.key().secret().is_encrypted()));
+
+        let missing = unlock_persisted_key(jid, encrypted.clone(), None, || {
+            Err(anyhow!("loaded-copy lookup unavailable"))
+        })
+        .unwrap_err();
+        assert!(format!("{missing:#}").contains("passphrase for account"));
+
+        let stale = unlock_persisted_key(
+            jid,
+            encrypted,
+            Some((
+                b"stale-current-passphrase".to_vec(),
+                PassphraseBacking::Keychain,
+            )),
+            || Ok(vec![b"non-matching-loaded-copy".to_vec()]),
+        )
+        .unwrap_err();
+        assert!(format!("{stale:#}").contains("decrypt persisted TSK with stored passphrase"));
+    }
+
     // Already-bundled copies must keep different local key files usable without
     // changing the shared slot, even when individual old items are inaccessible.
     #[cfg(not(target_os = "ios"))]
