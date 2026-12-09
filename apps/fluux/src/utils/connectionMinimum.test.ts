@@ -3,7 +3,6 @@ import {
   acceptSavedMinimum, commitConnectionMinimum, connectionMinimumForSignIn, connectionMinimumRevision,
   readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement,
 } from './connectionMinimum'
-import { ConnectionError } from '@fluux/sdk'
 
 beforeEach(() => localStorage.clear())
 
@@ -65,14 +64,20 @@ describe('local connection minimum preferences', () => {
     let finish!: () => void
     setMinimumRetirement({ begin: () => new Promise<void>((_, reject) => { finish = () => reject(new Error('synthetic-retirement-failure')) }), end: () => {} })
     const refusal = commitConnectionMinimum('ari@xmpp.fixture.test', 2)
-    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).toThrow('being saved')
-    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).not.toThrow(ConnectionError)
+    const thrown = (jid: string): { settled?: unknown, message: string } => {
+      try { connectionMinimumForSignIn(jid) } catch (error) { return error as { settled?: unknown, message: string } }
+      throw new Error('expected a refusal')
+    }
+    // Reconnection retries through a save that is still running, so that refusal is not settled.
+    const saving = thrown('ari@xmpp.fixture.test')
+    expect(saving.message).toContain('being saved')
+    expect(saving.settled).not.toBe(true)
     await Promise.resolve()
     finish()
     await expect(refusal).rejects.toThrow('synthetic-retirement-failure')
     setMinimumRetirement(undefined)
-    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).toThrow(ConnectionError)
+    expect(thrown('ari@xmpp.fixture.test')).toMatchObject({ message: expect.stringContaining('not saved'), settled: true })
     localStorage.setItem('fluux:tls-minimum:noa%40xmpp.fixture.test', 'unknown')
-    expect(() => connectionMinimumForSignIn('noa@xmpp.fixture.test')).toThrow(ConnectionError)
+    expect(thrown('noa@xmpp.fixture.test')).toMatchObject({ message: expect.stringContaining('invalid or unsupported'), settled: true })
   })
 })

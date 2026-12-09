@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ConnectionCancelledError } from '../errors'
-import { ConnectionError } from './transportErrors'
 import { XMPPClient, bindStoresForTesting } from '../XMPPClient'
 import { createMockXmppClient, createMockStores } from '../test-utils'
 import type { ProxyAdapter } from '../types'
@@ -14,6 +13,13 @@ vi.mock('../../utils/websocketDiscovery', () => ({ discoverWebSocket: boundary.d
 
 // The accepted desktop minimum contract owns routing and attempt isolation here;
 // negotiated algorithm classification belongs exclusively to the Rust policy tests.
+/** The app's own bundle builds its refusals; the SDK must recognize them by the flag, not its class. */
+class SettledElsewhere extends Error {
+  readonly settled = true
+  readonly kind = 'connection-policy'
+  constructor(message: string) { super(message); this.name = 'e' }
+}
+
 describe('approved minimum connection routing contract', () => {
   let client: XMPPClient
   let socket: ReturnType<typeof createMockXmppClient> & { connect: ReturnType<typeof vi.fn<(service: string) => Promise<void>>> }
@@ -356,7 +362,7 @@ describe('approved minimum connection routing contract', () => {
   // FLM-1001 separates policy from network failure: an outcome only the person can change ends the
   // automatic retries and returns to sign-in; anything that can pass on its own keeps them.
   it.each([
-    ['a choice that was not saved', () => { refusal = new ConnectionError('Minimum connection level was not saved; choose it again before connecting', 'connection-policy', { settled: true }) }, 'error'],
+    ['a choice that was not saved', () => { refusal = new SettledElsewhere('Minimum connection level was not saved; choose it again before connecting') }, 'error'],
     ['a level this build cannot offer', () => { adapter.supportsMinimumLevel = () => false }, 'error'],
     ['a save still running', () => { refusal = new Error('Minimum connection level is being saved; connect again once it is') }, 'reconnecting'],
     ['a server that cannot meet it for now', () => { vi.mocked(adapter.startProxy).mockRejectedValue(new Error('tls-error minimum-level')) }, 'reconnecting'],
@@ -380,7 +386,7 @@ describe('approved minimum connection routing contract', () => {
     }
   })
 
-  const refused = () => new ConnectionError('Minimum connection level was not saved; choose it again before connecting', 'connection-policy', { settled: true })
+  const refused = () => new SettledElsewhere('Minimum connection level was not saved; choose it again before connecting')
 
   // FLM-1001's explicit recovery must stay reachable when a wake overtakes a held reconnect: the
   // refusal ends at sign-in or the choice made since signs in, never an endless reconnecting view.
