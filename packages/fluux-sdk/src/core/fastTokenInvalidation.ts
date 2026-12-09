@@ -20,6 +20,7 @@ import { getBareJid, getDomain, getLocalPart } from './jid'
 import { logInfo, logWarn } from './logger'
 import { FAST_TOKEN_INVALIDATION_TIMEOUT_MS } from './modules/connectionTimeouts'
 import { buildUserAgentElement } from './userAgent'
+import { gateAuthenticationWrites } from './authenticationWriteGate'
 
 export interface InvalidateFastTokenOptions {
   /** Full or bare JID of the account whose token should be invalidated */
@@ -38,6 +39,8 @@ export interface InvalidateFastTokenOptions {
    * default FAST storage when omitted.
    */
   token?: FastToken | null
+  /** Asked immediately before the token is sent; false abandons the session without sending it. */
+  mayAuthenticate?: () => boolean
 }
 
 export interface InvalidateFastTokenResult {
@@ -153,6 +156,12 @@ export async function invalidateFastTokenOnServer(
             buildUserAgentElement(options.userAgentId),
           )
         },
+      })
+
+      gateAuthenticationWrites(xmppClient, () => {
+        if (options.mayAuthenticate && !options.mayAuthenticate()) {
+          throw new Error('Authentication no longer permitted')
+        }
       })
 
       // eslint-disable-next-line @typescript-eslint/no-explicit-any

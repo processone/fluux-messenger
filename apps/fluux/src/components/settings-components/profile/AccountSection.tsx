@@ -30,7 +30,7 @@ export function AccountSection({ onChangePassword }: AccountSectionProps) {
       <SettingsSection title={t('profile.account')}>
         <SettingsGroup>
           <ConnectionSecurityRow />
-          {platform().shell === 'desktop' && <AccountMinimumConnectionLevel />}
+          <AccountMinimumConnectionLevel />
           {authMechanism && (
             <SettingsRow
               label={t('profile.authentication')}

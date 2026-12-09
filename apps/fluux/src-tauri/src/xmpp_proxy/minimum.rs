@@ -1,20 +1,11 @@
 use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 use std::sync::Arc;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-use tls_trust_policy::HYBRID_GROUPS;
-use tls_trust_policy::{classify, Evidence, Identity, Minimum};
+use tls_trust_policy::{classify, Evidence, Identity, Minimum, HYBRID_GROUPS};
 
-pub(super) fn parse(value: u8) -> Result<Minimum, String> {
-    match value {
-        0 => Ok(Minimum::None),
-        1 => Ok(Minimum::Level1),
-        2 => Ok(Minimum::Level2),
-        3 => Ok(Minimum::Level3),
-        _ => {
-            Err("Minimum connection level is invalid; choose a supported minimum explicitly".into())
-        }
-    }
+pub(crate) fn parse(value: u8) -> Result<Minimum, String> {
+    Minimum::from_level(value).ok_or_else(|| {
+        "Minimum connection level is invalid; choose a supported minimum explicitly".into()
+    })
 }
 
 pub(super) fn matches_request(
@@ -57,10 +48,8 @@ pub(super) fn builder(
     if super::is_insecure_tls() {
         return Err("Minimum connection level requires server identity verification".into());
     }
-    #[cfg(any(target_os = "ios", target_os = "android"))]
-    return Err("Minimum connection level is not yet qualified on this platform".into());
-
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    // Mobile builds use the same policy intersection; ring offers no hybrid group,
+    // so Level 3 fails closed there until a hybrid-capable provider is qualified.
     {
         let mut provider = (**rustls::crypto::CryptoProvider::get_default()
             .ok_or("TLS provider is not initialized")?)
@@ -105,6 +94,27 @@ pub(super) fn builder(
     }
 }
 
+/// Levels this build can actually offer, for the interface selector. The
+/// provider intersection is the capability test, so a provider update cannot
+/// advertise a level the connector then refuses. A mobile build lists nothing
+/// until it opts in after device qualification, and then only the classical
+/// levels: hybrid needs its own proof on that platform's actual build.
+pub(crate) fn available_levels() -> Vec<u8> {
+    levels_for(
+        cfg!(any(target_os = "ios", target_os = "android")),
+        cfg!(feature = "mobile-minimum-qualified"),
+    )
+}
+
+fn levels_for(mobile: bool, qualified: bool) -> Vec<u8> {
+    if mobile && !qualified {
+        return Vec::new();
+    }
+    (1..=if mobile { 2u8 } else { 3 })
+        .filter(|level| parse(*level).and_then(builder).is_ok())
+        .collect()
+}
+
 pub(super) fn handshake_error_class(error: &std::io::Error, minimum: Minimum) -> &'static str {
     let tls_error = error
         .get_ref()
@@ -126,7 +136,7 @@ pub(super) fn handshake_error_class(error: &std::io::Error, minimum: Minimum) ->
     }
 }
 
-pub(super) fn bind_service_identity(
+pub(crate) fn bind_service_identity(
     endpoints: &mut [super::XmppEndpoint],
     domain: Option<&str>,
     explicit_identity: bool,
@@ -173,7 +183,7 @@ pub(super) fn enforce(
     }
 }
 
-#[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -377,5 +387,25 @@ mod tests {
         }
         assert!(parse(4).is_err());
         assert!(parse(u8::MAX).is_err());
+    }
+
+    // The approved plan exposes Level 3 only where the provider can offer a hybrid group:
+    // ring has none, and production AWS-LC has both approved groups.
+    #[test]
+    fn selector_levels_follow_provider_capability() {
+        crate::tls::init_crypto_provider();
+        let desktop: &[u8] = if cfg!(feature = "production-tls") {
+            &[1, 2, 3]
+        } else {
+            &[1, 2]
+        };
+        assert_eq!(levels_for(false, false), desktop);
+        // An unqualified mobile build offers nothing; a qualified one never lists Level 3.
+        assert_eq!(levels_for(true, false), Vec::<u8>::new());
+        assert_eq!(levels_for(true, true), [1, 2]);
+        // The running build's answer follows its own platform.
+        if !cfg!(any(target_os = "ios", target_os = "android")) {
+            assert_eq!(available_levels(), desktop);
+        }
     }
 }

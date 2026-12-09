@@ -69,6 +69,7 @@ import { isConnectionTraceEnabled } from './connectionDiagnostics'
 import { humanizeStreamError } from './streamErrors'
 import { ConnectionError, humanizeTransportError, classifyConnectionError } from './transportErrors'
 import { FastTokenLogoutError, ConnectionCancelledError } from '../errors'
+import { gateAuthenticationWrites } from '../authenticationWriteGate'
 import { AuthenticationTracker } from './authentication'
 import { installXmppClientAdaptations } from './xmppClientAdaptations'
 import { createServerRequest, type ConnectionCredentials, type ConnectionSession, type ResolvedTransport } from './connectionSession'
@@ -315,6 +316,10 @@ export class Connection extends BaseModule {
   // Track previous machine state to detect state-entry side effects
   private previousMachineState: ConnectionStateValue = 'idle'
   private disconnectOperationSeq = 0
+  /** Aborted with each bump of the sequence, so a waiting attempt can release what it subscribed. */
+  private retiredAttempts = new AbortController()
+  // A wake can start another reconnect attempt while an earlier one is still held in setup.
+  private reconnectAttemptSeq = 0
 
   /**
    * Generation of user disconnects. A `connect()` request belongs to the
@@ -720,7 +725,17 @@ export class Connection extends BaseModule {
    * first request is in flight. `requestEpoch` is the {@link disconnectEpoch}
    * read before any work the caller did ahead of this call.
    */
-  async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq): Promise<void> {
+  async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq, minimumRevision = this.deps.getMinimumConnectionRevision?.(jid)): Promise<void> {
+    // One rule for the whole request: after each await, and before each step
+    // that would touch the socket, the proxy or the shared connection state,
+    // a disconnect that happened in the meantime wins.
+    const cancelled = () => this.disconnectOperationSeq !== requestEpoch
+    const throwIfCancelled = () => {
+      if (cancelled()) throw new ConnectionCancelledError()
+    }
+    // First, so a retired request never resolves as if its replacement were its own.
+    throwIfCancelled()
+
     // Guard: if already connecting, connected, or reconnecting, ignore the call.
     // This prevents double-connect races (e.g., rapid button clicks, concurrent
     // auto-connect paths) that would create two XMPP sockets binding the same
@@ -730,15 +745,6 @@ export class Connection extends BaseModule {
       logInfo(`connect() ignored: already in state ${JSON.stringify(currentState)}`)
       return
     }
-
-    // One rule for the whole request: after each await, and before each step
-    // that would touch the socket, the proxy or the shared connection state,
-    // a disconnect that happened in the meantime wins.
-    const cancelled = () => this.disconnectOperationSeq !== requestEpoch
-    const throwIfCancelled = () => {
-      if (cancelled()) throw new ConnectionCancelledError()
-    }
-    throwIfCancelled()
 
     // Signal the machine that a user-initiated connection is starting.
     // CONNECT transitions to `connecting` from idle, disconnected, and terminal states.
@@ -868,7 +874,7 @@ export class Connection extends BaseModule {
       const transport: ResolvedTransport = { server: resolvedServer, connectionMethod }
       this.session = { credentials: requestCredentials, requestedServer, transport }
       this.setConnectionMethod(connectionMethod)
-      this.installXmppClient(requestCredentials, transport)
+      this.installXmppClient(requestCredentials, transport, minimumRevision)
       attemptAuthentication = this.xmpp ? this.authentications.get(this.xmpp) : undefined
       const attemptedSmState = this.hydrateStreamManagement(restoredSmState ?? undefined)
       this.setupHandlers()
@@ -886,6 +892,13 @@ export class Connection extends BaseModule {
 
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(jid) ?? 0
+      await this.proxyManager.awaitMinimumSupport(minimum, jid, this.retiredAttempts.signal)
+      // A disconnect or newer sign-in during the wait owns the shared policy now.
+      throwIfCancelled()
+      // The floor may change while the native answer is pending; only the saved one may start a proxy.
+      if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(jid) ?? 0) !== minimum) {
+        throw new Error('Minimum connection level changed while sign-in was waiting; connect again')
+      }
       this.proxyManager.setMinimumLevel(minimum)
       if (minimum > 0) {
         if (userProvidedWebSocketUrl || !canUseProxy) {
@@ -1048,7 +1061,7 @@ export class Connection extends BaseModule {
    *   rejects when neither local deletion nor server invalidation succeeded.
    */
   async disconnect(options: { invalidateFastToken?: boolean } = {}): Promise<void> {
-    const disconnectOp = ++this.disconnectOperationSeq
+    const disconnectOp = this.retireAttempts()
     const disconnectStart = Date.now()
     const logDisconnect = (message: string) => {
       const elapsed = Date.now() - disconnectStart
@@ -1067,6 +1080,7 @@ export class Connection extends BaseModule {
     // (e.g. clearLocalData) without racing with async steps below.
 
     // Capture references needed for async cleanup before nulling them
+    const minimumRevision = this.credentials && this.deps.getMinimumConnectionRevision?.(this.credentials.jid)
     const clientToStop = this.xmpp
     const jidForSmCleanup = this.credentials?.jid
     const serverForInvalidation = this.session?.transport.server
@@ -1119,7 +1133,17 @@ export class Connection extends BaseModule {
     // local token was already deleted synchronously above; we pass the
     // captured copy so this session can still authenticate to invalidate it.
     let serverFastTokenInvalidated = false
-    if (bareJidForFastToken && serverForInvalidation && capturedFastToken) {
+    // The invalidation session is its own socket on the earlier endpoint, outside the native
+    // TLS gate, so only an account without a minimum level may authenticate on it.
+    const mayAuthenticate = () => {
+      try {
+        return this.deps.getMinimumConnectionRevision?.(bareJidForFastToken!) === minimumRevision
+          && (this.deps.getMinimumConnectionLevel?.(bareJidForFastToken!) ?? 0) === 0
+      } catch {
+        return false
+      }
+    }
+    if (bareJidForFastToken && serverForInvalidation && capturedFastToken && mayAuthenticate()) {
       logDisconnect(`attempting FAST token invalidation for ${bareJidForFastToken}`)
       try {
         const result = await invalidateFastTokenOnServer({
@@ -1127,6 +1151,7 @@ export class Connection extends BaseModule {
           server: serverForInvalidation,
           token: capturedFastToken,
           userAgentId: this.deps.userAgentId,
+          mayAuthenticate,
         })
         if (result.ok) {
           serverFastTokenInvalidated = true
@@ -1215,17 +1240,39 @@ export class Connection extends BaseModule {
     }
   }
 
+  private retireAttempts(): number {
+    this.retiredAttempts.abort()
+    this.retiredAttempts = new AbortController()
+    return ++this.disconnectOperationSeq
+  }
+
   /**
    * Cancel any pending reconnection attempts.
    */
   cancelReconnect(): void {
+    // An attempt between awaits must not resume into a replacement sign-in or its proxy policy.
+    if (this.isInReconnectingState()) {
+      this.retireAttempts()
+      this.cleanupClient()
+    }
     // Signal machine: cancel reconnect → transitions to disconnected
     this.sendMachineEvent({ type: 'CANCEL_RECONNECT' }, 'cancelReconnect:user')
   }
 
   reconnectForPolicyChange(): void {
+    // A sign-in still loading saved state ahead of the machine shows as connecting in the store only.
+    const firstSignIn = this.getMachineState() === 'connecting'
+      || (this.stores.connection.getStatus() === 'connecting' && !this.isInConnectedState() && !this.isInReconnectingState())
     // Retire setup work as well as the live socket when the saved policy changes.
-    this.disconnectOperationSeq += 1
+    this.retireAttempts()
+    if (firstSignIn) {
+      // The retired sign-in reports nothing more, and the machine does not retry a first
+      // connection: return to sign-in, where the next attempt reads the new floor.
+      this.cleanupClient()
+      this.sendMachineEvent({ type: 'DISCONNECT' }, 'connection-policy-change')
+      this.deps.emitSDK('connection:status', { status: 'offline' })
+      return
+    }
     if (this.isInReconnectingState()) {
       this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: 'Minimum connection level changed', errorKind: 'connection-policy' }, 'connection-policy-change')
     }
@@ -2200,13 +2247,13 @@ export class Connection extends BaseModule {
     this.stores.connection.setConnectionMethod(method)
   }
 
-  private installXmppClient(options: ConnectionCredentials, transport: ResolvedTransport): Client {
+  private installXmppClient(options: ConnectionCredentials, transport: ResolvedTransport, minimumRevision: number | undefined): Client {
     const minimum = this.deps.getMinimumConnectionLevel?.(options.jid) ?? 0
     if (minimum !== this.proxyManager.getMinimumLevel() || (minimum > 0 && !this.proxyManager.hasCurrentPolicy())) {
       throw new ConnectionError('Minimum connection level changed during setup; retry with the saved requirement', 'connection-policy')
     }
     if (minimum > 0 && transport.connectionMethod !== 'proxy') {
-      throw new ConnectionError('Minimum connection level requires a native TCP connection', 'connection-policy')
+      throw new ConnectionError('Minimum connection level requires a native TCP connection', 'connection-policy', { settled: true })
     }
     let server = this.connectionSecurity.start(transport.connectionMethod, transport.server)
     if (minimum > 0) {
@@ -2216,6 +2263,14 @@ export class Connection extends BaseModule {
       server = endpoint.toString()
     }
     const nextClient = this.createXmppClient(options, server)
+    // Throws while a new floor is being saved, so a retiring one authenticates nothing, and stays
+    // shut for this attempt once the host has retired it.
+    gateAuthenticationWrites(nextClient as unknown as Parameters<typeof gateAuthenticationWrites>[0], () => {
+      if (this.deps.getMinimumConnectionRevision?.(options.jid) !== minimumRevision
+        || (this.deps.getMinimumConnectionLevel?.(options.jid) ?? 0) !== minimum) {
+        throw new Error('Minimum connection level changed during setup; retry with the saved requirement')
+      }
+    })
     if (minimum > 0) {
       const connect = nextClient.connect.bind(nextClient)
       // xmpp.js follows see-other-host internally, outside the SDK routing funnel.
@@ -3047,15 +3102,7 @@ export class Connection extends BaseModule {
   private async attemptReconnect(): Promise<void> {
     logInfo('attemptReconnect: starting')
 
-    // Same rule as connect(): a disconnect that arrives while this attempt is
-    // between awaits ends it, so it neither reconnects the old account nor
-    // touches a client that a newer request installed in the meantime.
     const requestEpoch = this.disconnectOperationSeq
-    const cancelledByDisconnect = (step: string): boolean => {
-      if (this.disconnectOperationSeq === requestEpoch) return false
-      logInfo(`attemptReconnect: cancelled by disconnect() during ${step}`)
-      return true
-    }
 
     // Single systemic reconnect funnel gate (spec change #5). Every reconnect
     // entry — backoff `after`, the display-active/wake kick, and dead-socket
@@ -3084,6 +3131,23 @@ export class Connection extends BaseModule {
       logInfo('attemptReconnect: guard failed (no credentials or not in reconnecting.attempting)')
       return
     }
+    const minimumRevision = this.deps.getMinimumConnectionRevision?.(session.credentials.jid)
+    const attempt = ++this.reconnectAttemptSeq
+    // Same rule as connect(): a disconnect that arrives while this attempt is between awaits
+    // ends it, and so does a newer attempt, so it never touches what its replacement owns.
+    const superseded = (step: string): boolean => {
+      if (this.disconnectOperationSeq === requestEpoch && attempt === this.reconnectAttemptSeq) return false
+      logInfo(`attemptReconnect: superseded during ${step}`)
+      return true
+    }
+    // Setup, transport fallback and failure also stop once a wake has moved the machine on: the
+    // retry it scheduled owns the connection, even before it starts.
+    const retired = (step: string): boolean => {
+      if (superseded(step)) return true
+      if (this.isReconnectingSubstate(this.getMachineState(), 'attempting')) return false
+      logInfo(`attemptReconnect: retired during ${step}`)
+      return true
+    }
 
     // Preflight: if there is no viable authentication credential (no password
     // and no valid FAST token in client storage), opening a connection would only
@@ -3106,7 +3170,7 @@ export class Connection extends BaseModule {
     // Without this gate, WebSocket connect fails immediately with ECONNERROR,
     // burning through backoff attempts while the network isn't ready.
     const networkReady = await this.waitForNetworkReady()
-    if (cancelledByDisconnect('network wait')) return
+    if (retired('network wait')) return
     if (!networkReady) {
       logInfo('attemptReconnect: network not available, signaling error to retry later')
       this.stores.console.addEvent('Reconnect skipped: network not available', 'connection')
@@ -3123,7 +3187,7 @@ export class Connection extends BaseModule {
     // exchanges hang on the half-ready path, causing repeated 15s timeouts.
     // A short settle delay lets the OS finish re-establishing connectivity.
     await this.awaitPostWakeSettle('attemptReconnect')
-    if (cancelledByDisconnect('post-wake settle')) return
+    if (retired('post-wake settle')) return
 
     // Track which client this attempt creates, so the outer catch block can
     // detect if a WAKE event replaced it with a newer attempt's client.
@@ -3131,6 +3195,11 @@ export class Connection extends BaseModule {
 
     try {
       const minimum = this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0
+      await this.proxyManager.awaitMinimumSupport(minimum, session.credentials.jid, this.retiredAttempts.signal)
+      if (retired('minimum support wait')) return
+      if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0) !== minimum) {
+        throw new Error('Minimum connection level changed while reconnect was waiting; connect again')
+      }
       this.proxyManager.setMinimumLevel(minimum)
       // Capture rooms early so reconnect recovery can still rejoin them even if
       // we short-circuit because the transport is already back online.
@@ -3150,7 +3219,7 @@ export class Connection extends BaseModule {
           }
         } catch { /* storage errors are non-fatal */ }
       }
-      if (cancelledByDisconnect('room list load')) return
+      if (retired('room list load')) return
 
       // Defensive check: verify xmpp.js client is not already online.
       // This shouldn't happen in normal flow, but guards against edge cases.
@@ -3189,7 +3258,7 @@ export class Connection extends BaseModule {
 
       const connectWithTransport = async (transport: ResolvedTransport): Promise<void> => {
         this.deadSocketRecoveryInProgress = false
-        this.installXmppClient(session.credentials, transport)
+        this.installXmppClient(session.credentials, transport, minimumRevision)
         clientCreatedByThisAttempt = this.xmpp
         const attemptedSmState = this.hydrateStreamManagement(smState ?? undefined)
         this.setupHandlers()
@@ -3215,7 +3284,7 @@ export class Connection extends BaseModule {
         const domain = getDomain(session.credentials.jid)
         const target = minimum > 0 ? session.requestedServer.address : this.nativeFallbackTarget(domain)
         const fresh = await this.proxyManager.ensureProxy(target, domain)
-        if (cancelledByDisconnect('minimum connection setup')) return
+        if (retired('minimum connection setup')) return
         transport = fresh
         session.transport = transport
         this.setConnectionMethod(transport.connectionMethod)
@@ -3275,13 +3344,13 @@ export class Connection extends BaseModule {
           logInfo(`attemptReconnect: direct WebSocket failed, falling back to proxy for ${proxyServer}`)
         }
 
-        if (cancelledByDisconnect('transport failure')) return
+        if (retired('transport failure')) return
         this.cleanupClient()
         const proxyStart = Date.now()
         const refreshed = shouldRefreshProxy
           ? await this.proxyManager.restartProxy(proxyServer, reconnectDomain)
           : await this.proxyManager.ensureProxy(proxyServer, reconnectDomain)
-        if (cancelledByDisconnect('proxy setup')) return
+        if (retired('proxy setup')) return
         const proxyMs = Date.now() - proxyStart
         transport = refreshed
         session.transport = transport
@@ -3302,13 +3371,15 @@ export class Connection extends BaseModule {
         // through, which sets lastWakeTimestamp. Re-apply the settle window
         // before the proxy retry so SASL doesn't run on a half-ready network.
         await this.awaitPostWakeSettle('attemptReconnect:proxy-fallback')
-        if (cancelledByDisconnect('proxy fallback settle')) return
+        if (retired('proxy fallback settle')) return
 
         await connectWithTransport(transport)
       }
     } catch (err) {
       const errorMsg = err instanceof Error ? err.message : 'Unknown error'
-      if (cancelledByDisconnect('attempt failure')) return
+      // Terminal states are not a scheduled retry: a stream error that ended the session still
+      // leaves this client to destroy.
+      if (superseded('attempt failure') || (this.isInReconnectingState() && retired('attempt failure'))) return
       // Guard: if a WAKE event already replaced this attempt's client with a
       // newer one, don't destroy the new client or send CONNECTION_ERROR — the
       // new attempt is already in progress.
@@ -3335,6 +3406,11 @@ export class Connection extends BaseModule {
       } else if (err instanceof ScramServerVerificationError) {
         // Ends the retry loop with the proof message, which does not read as a wrong password.
         this.sendMachineEvent({ type: 'AUTH_ERROR', error: errorMsg, errorKind: 'unknown' }, 'attemptReconnect:server-unproven')
+      } else if (err instanceof Error && (err as { settled?: unknown }).settled === true) {
+        // Terminal, as a refused first sign-in is: the sign-in screen names it and waits for the
+        // person, where a plain disconnect would let it sign in with remembered credentials.
+        this.session = null
+        this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg, errorKind: 'connection-policy', permanent: true }, 'attemptReconnect:policy-refused')
       } else {
         // Signal machine: reconnect failed → back to waiting (attempt/delay are
         // saturated by the state machine once the backoff ceiling is reached).

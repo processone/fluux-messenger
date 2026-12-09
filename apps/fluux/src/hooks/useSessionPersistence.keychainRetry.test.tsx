@@ -14,6 +14,7 @@ import { useSessionPersistence } from './useSessionPersistence'
 // so tests can replay the error → connecting → error cycle via rerender().
 // Named `mock*` so vitest allows referencing it inside a hoisted vi.mock factory.
 const mockStatusHolder = { value: 'error' as ConnectionStatus }
+const mockErrorHolder = { value: null as string | null }
 function setStatus(next: ConnectionStatus): void {
   mockStatusHolder.value = next
 }
@@ -44,7 +45,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
     useConnectionActions: () => ({ connect: mockConnect }),
     useXMPPContext: () => ({ client: { profile: { restoreOwnAvatarFromCache: vi.fn() }, subscribe: () => () => {} } }),
     connectionStore: {
-      getState: () => ({ jid: null, setStatus: vi.fn(), setError: vi.fn() }),
+      getState: () => ({ jid: null, error: mockErrorHolder.value, setStatus: vi.fn(), setError: vi.fn() }),
       subscribe: vi.fn(() => vi.fn()),
     },
   }
@@ -84,6 +85,7 @@ describe('useSessionPersistence — keychain retry one-shot (issue #995)', () =>
     sessionStorage.clear()
     mockConnect.mockClear()
     setStatus('error')
+    mockErrorHolder.value = null
     // savedJid is required for the retry effect to arm.
     localStorage.setItem('xmpp-last-jid', JID)
     localStorage.setItem('xmpp-last-server', SERVER)
@@ -100,6 +102,16 @@ describe('useSessionPersistence — keychain retry one-shot (issue #995)', () =>
       server: 'process-one.net',
       fallbackWebSocketUrl: 'wss://chat.process-one.net/xmpp',
     }))
+  })
+
+  // The approved plan requires an explicit choice before lower protection is used: a refusal
+  // about the floor is not a bad password, so it spends no remembered one.
+  it('does not retry after a minimum connection level refusal', async () => {
+    mockErrorHolder.value = 'Minimum connection level is being saved; connect again once it is'
+    renderHook(() => useSessionPersistence())
+    await flush()
+
+    expect(mockConnect).not.toHaveBeenCalled()
   })
 
   // ★ The core regression guard for the infinite loop.

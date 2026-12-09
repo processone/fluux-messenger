@@ -122,6 +122,18 @@ pub enum Minimum {
 }
 
 impl Minimum {
+    /// The numeric form stored per account and sent over IPC; 0 is No minimum.
+    /// Any other value is unsupported and must fail closed, never mean No minimum.
+    pub fn from_level(level: u8) -> Option<Self> {
+        match level {
+            0 => Some(Self::None),
+            1 => Some(Self::Level1),
+            2 => Some(Self::Level2),
+            3 => Some(Self::Level3),
+            _ => None,
+        }
+    }
+
     pub fn accepts(self, status: Status) -> bool {
         match (self, status) {
             (Self::None, _) => true,
@@ -317,6 +329,17 @@ mod tests {
                 obsolete: vec![]
             }
         );
+    }
+
+    // The stored-level contract: 0 to 3 map to the floors and nothing else does.
+    #[test]
+    fn stored_levels_decode_only_the_defined_floors() {
+        assert_eq!(Minimum::from_level(0), Some(Minimum::None));
+        assert_eq!(Minimum::from_level(1), Some(Minimum::Level1));
+        assert_eq!(Minimum::from_level(2), Some(Minimum::Level2));
+        assert_eq!(Minimum::from_level(3), Some(Minimum::Level3));
+        assert_eq!(Minimum::from_level(4), None);
+        assert_eq!(Minimum::from_level(u8::MAX), None);
     }
 
     // The accepted minimum contract forbids provider updates from adding new options under a floor.

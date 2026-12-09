@@ -187,7 +187,7 @@ class PushPlugin: Plugin {
                     // Revoke the capability before retiring history or publishing a new revision.
                     var snapshot = args.snapshot.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
                     let account = snapshot?["account"] as? String
-                    // Revocation shares only the short state lock with worker reads/writes.
+                    // Revocation shares only the short state lock with worker reads and credential writes.
                     // It must complete even while an extension holds fast-token.lock on network I/O.
                     var released: PreviewToken?
                     let session = try PreviewToken.withStateLock(root: root, onUnavailable: {

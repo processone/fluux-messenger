@@ -19,6 +19,9 @@ macos-communication = []
 startup-recovery-lab = []
 # Disposable Windows GUI qualification; never enabled by release configuration.
 windows-gui-test = []
+# Lists Levels 1 and 2 on a mobile build once its classical floors have device
+# proof; the gate itself is always compiled and Level 3 stays unlisted there.
+mobile-minimum-qualified = []
 # Enabled by the production Tauri config; local Dev builds keep ring only.
 production-tls = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 

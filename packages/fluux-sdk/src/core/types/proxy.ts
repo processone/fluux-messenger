@@ -66,6 +66,16 @@ export interface ProxyAdapter {
   supportsMinimumConnectionLevel?: boolean
 
   /**
+   * Settles once the adapter knows which levels it can offer. A numbered attempt waits for it,
+   * so a late capability reply is never mistaken for an unsupported floor. It may also settle
+   * early when `jid`'s floor changes, or when `retired` aborts, which releases the wait.
+   */
+  minimumLevelsKnown?(jid: string, retired: AbortSignal): Promise<void>
+
+  /** When present, narrows the opt-in to the levels the native provider can offer and enforce. */
+  supportsMinimumLevel?(level: number): boolean
+
+  /**
    * Stop the running proxy.
    * Should be graceful — no error if proxy is not running.
    */

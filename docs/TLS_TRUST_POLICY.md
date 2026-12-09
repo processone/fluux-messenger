@@ -9,8 +9,9 @@ Tab focuses the details body for keyboard scrolling.
 Desktop sign-in and Account settings also offer an optional Minimum connection
 level: No minimum, Level 1 or higher, Level 2 or higher, or Level 3 only. The live
 level remains separate from that chosen requirement. Neither describes message
-encryption or server-to-server connections. Browser and mobile remain reporting-only
-for minimum enforcement.
+encryption or server-to-server connections. The browser remains reporting-only for
+minimum enforcement. Mobile builds enforce the same gate but list a level only when
+the build reports it (see Mobile enforcement below).
 
 ## Classification owner
 
@@ -18,9 +19,8 @@ for minimum enforcement.
 the only owner of the explicit TLS identifier lists, warning precedence,
 classification and optional minimum predicates. Native adapters translate
 standard TLS identifiers; TypeScript displays the result without ranking them.
-The app consumes this crate now. The independently built iOS notification
-extension can adopt the same path dependency when minimum enforcement is added;
-its current authentication behavior is unchanged.
+The app and the independently built iOS notification extension both depend on this
+crate by path, so neither keeps its own level list.
 
 - Level 1: verified TLS 1.2 with an allowlisted classical group and ECDHE AEAD suite.
 - Level 2: verified TLS 1.3 with an allowlisted classical group and suite.
@@ -35,9 +35,9 @@ Plaintext and bypassed server identity verification are separate statuses. A
 bypass takes precedence while details retain positive obsolete observations.
 Existing platform certificate and handshake signature verification stays intact.
 No minimum accepts existing negotiation unchanged; numbered minimums accept only
-verified levels at or above the floor. The desktop native adapter uses these same
-predicates to filter its TLS offer and check the measured socket before forwarding
-any buffered XMPP frames.
+verified levels at or above the floor. The native adapters (desktop and mobile app,
+and the iOS extension) use these same predicates to filter their TLS offer and check
+the measured socket before forwarding any buffered XMPP frames or sending a credential.
 
 ## Socket evidence and lifecycle
 
@@ -92,6 +92,118 @@ or clear existing session credentials.
 Retry or edit the endpoint without lowering the floor; only an explicit preference
 change permits a lower level. iOS notification helpers and mobile enforcement remain
 outside this desktop change.
+
+## Mobile enforcement
+
+iOS and Android compile the same gate as desktop and keep their own verifier: Apple
+trust on iOS, bundled Mozilla roots on Android. Both use ring, which offers no hybrid
+group, so Level 3 refuses to build a connector there. A mobile build lists numbered
+levels only with the `mobile-minimum-qualified` feature, which stays off until the
+classical floors have device proof, and then lists Levels 1 and 2 only: Level 3 needs
+its own qualified hybrid build. Before the app reports its levels, the interface
+decides nothing; a saved floor that the build cannot offer fails closed and stays
+visible so it can be changed explicitly.
+
+Two processes act on the floor, each with its own authority. Provisioning and
+invalidation run in the app, which records each account's floor natively with a
+generation. Every credential write (a FAST token, SASL2 or legacy PLAIN, the password
+fallback) is handed to a gate that runs the write only while that generation is
+current, and that holds a change of the floor off until the write has returned; the
+secured stream header is checked first but carries no credential. A floor change takes
+the same lock, so no write admitted under the old floor can start after the change
+has returned, and one in flight finishes first. Waiting for the server's reply is
+not held under the lock: a change during that wait retires the attempt before its next
+write.
+
+Preview fetches run in the extension process, which cannot read the app's memory:
+its authority is the shared snapshot, and each credential write runs inside the state
+lock that the app takes to revoke or publish it. A floor change from sign-in or
+Account settings revokes that snapshot first, then moves the native generation, then
+saves the floor, and finally republishes material prepared under the new generation.
+The native generation is retired even when the revocation fails, and either failure
+refuses the change rather than saving a floor the helpers may not have seen. The report
+of the unchanged floor that follows starts a new generation, so work that began under
+the earlier one still writes nothing.
+
+Queued helper work keeps the authority it started under. Provisioning and invalidation
+name the generation the app reported for them, and the native command refuses one that
+has since been dropped or replaced, so a command that arrives after the change signs in
+nowhere. A refresh that was preparing across the change does not send that command, a
+token issued to it is not stored (storage shares the queue with retirement and purge),
+and its late publication is checked again inside the queue. Its late reply, success or
+refusal, changes no setting either, so a retired refusal never asks for a password over
+the token that replaced it. A floor change, a purge and the end of the preview
+controller also retire its outcome, so a held reply cannot report a failure over what a
+later controller reported. The refresh that follows the change works under the saved
+floor, and a refusal it receives is shown.
+
+The floor is saved, retired and looked up under one canonical spelling of the account,
+and a report that races a floor change is refused until the change is saved or refused.
+That policy key is separate from storage identity: notification keys, the extension's
+token and the snapshot stay under the account's own spelling, so another spelling of an
+address keeps its previews. Helper commands receive both. On the wire the helper signs
+in, binds and reads the archive with the lower-case address the server knows. What comes
+back (the bound address, the archive's sender and participants, and the recipient named
+inside the signed envelope) is compared as an XMPP address: case and Unicode composition
+do not distinguish it, a domain matches in Unicode or ASCII form, and any other account
+is still refused. A floor this device cannot offer is reported before any DNS lookup.
+
+While a floor is being saved the app gives no floor to authenticate with, so every
+sign-in, restore and reconnect that reads it then is refused. Reading it during setup is
+not enough: the SDK reads it again as each SASL element or stream resume request is
+written to the socket, so an attempt already waiting on its proxy, stream features or a
+token calculation sends nothing, including a first sign-in and a transport fallback. A
+policy refusal says nothing about the password, so it never triggers the retry with the
+remembered one.
+
+A change that fails to save leaves the old floor in place, which the person asked to
+leave. The app therefore keeps refusing that account's floor after the failure, so an
+attempt already started cannot resume, a logout sends no invalidation (the local token
+is still deleted) and an automatic restore or reconnect sends no credential. Saving a
+level, or pressing Connect on the sign-in screen, lifts the refusal; it lasts at most as
+long as the app runs. Automatic reconnection stops on an outcome only the person can
+change (a refused change, an unreadable saved choice, or a level this build or endpoint
+cannot offer) and ends in the same error state as a refused first sign-in. The sign-in
+screen names the problem, offers the choice and waits for Connect, without signing in by
+itself with remembered credentials. Each reconnection attempt has one owner for its setup,
+transport fallback and outcome: once a wake has put the connection back to waiting, or a
+newer attempt has started, the overtaken one writes no endpoint, starts no client, closes
+no socket and settles nothing, even when its setup is then refused, and the next one meets
+the choice as it then stands. A save still running, a network failure and a server that
+cannot meet the floor for now keep the usual retries. Lifting a refused change serves
+only work started afterwards: the app counts a revision for each account, moved when a change starts and when one is recovered from,
+and a sign-in, reconnect or logout that began under another revision sends nothing even
+though the same floor is readable again. A live session is left connected. A sign-in from the form also
+waits for a pending save immediately before connecting, and is abandoned if that save
+fails after it was submitted. The preview helpers are retired by a refused change like
+any other and are then published again under the saved floor.
+
+Save and reconnect applies to whoever is signed in when the save finishes, and
+reconnects only the account that asked.
+
+Logout deletes the local FAST token first. Its server invalidation is a separate
+session on the earlier endpoint, outside the native gate, so it authenticates only for
+an account with no minimum, and rechecks that as the token proof is written to the
+socket, after it has been calculated.
+
+A numbered attempt waits for the native build's capability answer, distinct from an
+answer that lists no level. The wait ends without an answer when that account's floor
+is being changed, and the attempt then fails as outdated; another account's save leaves
+it waiting. Disconnect and Cancel reconnection retire it, so a late answer writes
+nothing. A floor saved from Account while a first or remembered sign-in is still
+preparing returns to the sign-in screen, whether it is still reading its saved state or
+already connecting; the retired request ends as cancelled and cannot take over a sign-in
+started after it, or clear the session that one saved. The sign-in controls and Account settings
+stay changeable meanwhile, so No minimum can be chosen and signed in with even if the
+answer never comes.
+
+Helper endpoints under a numbered floor verify the account's own XMPP identity, not a
+routing override, with the roots the helper already bundles; the foreground Apple
+verifier applies to the app's own sign-in. The settings screen tells apart a server
+that cannot meet the floor (including one that omits or rejects STARTTLS), a server
+certificate the verifier rejected, a device whose provider cannot offer the floor, and
+an unreachable server; an attempt dropped locally because the floor changed is not
+shown as a server problem. The generic notification fallback stays in place.
 
 ## Checks
 

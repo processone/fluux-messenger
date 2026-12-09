@@ -1,4 +1,6 @@
 import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
+import { acceptSavedMinimum, holdForMinimumSaves } from '@/utils/connectionMinimum'
+import { useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
 import React, { useState, useEffect, useRef } from 'react'
@@ -6,7 +8,7 @@ import { TextInput } from './ui/TextInput'
 import { useTranslation } from 'react-i18next'
 import { BrandMark } from './brand/BrandMark'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
-import { useConnectionStatus, useConnectionActions, useXMPPContext, deleteFastToken, classifyConnectionError, validateBareJid } from '@fluux/sdk'
+import { useConnectionStatus, useConnectionActions, useXMPPContext, deleteFastToken, classifyConnectionError, validateBareJid, connectionStore } from '@fluux/sdk'
 import { Loader2, KeyRound, Eye, EyeOff, Wrench } from 'lucide-react'
 import { saveSession } from '@/utils/sessionStorage'
 import { onSignInAccepted } from '@/utils/signInAccepted'
@@ -57,6 +59,12 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const { client } = useXMPPContext()
   const { dragRegionProps } = useWindowDrag()
 
+  // A refused hold happens before Connect, so nothing else would show why sign-in stopped.
+  const showMinimumNotSaved = (error: Error): never => {
+    connectionStore.getState().setError(error.message)
+    throw error
+  }
+
   // Workaround: On macOS, the WRY/WKWebView can lose native event delivery
   // after large DOM changes (ChatLayout → LoginScreen). When this happens,
   // the webview renders and runs JS, but mouse/keyboard events don't arrive —
@@ -85,6 +93,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   }, [])
 
   const [jid, setJid] = useState('')
+
   // Whether the JID field has been blurred at least once — only then do we show
   // the malformed-shape hint, so the user isn't nagged mid-typing.
   const [jidTouched, setJidTouched] = useState(false)
@@ -305,6 +314,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
       const serverOptions = getConnectionServerOptions(loginJid, server)
       const actualServer = serverOptions.server
       try {
+        const minimumSaved = holdForMinimumSaves(loginJid)
         // Check if another tab already holds this JID
         if (claimConnection && !(await claimConnection(loginJid))) return
         // Start the Argon2id unlock (~500 ms) now so it overlaps with
@@ -317,6 +327,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // accepts the sign-in: a password changed later then replaces it.
         const stopSaving = onSignInAccepted(client, loginJid, () => saveSession(loginJid, password, actualServer))
         try {
+          await minimumSaved().catch(showMinimumNotSaved)
           await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: true })
         } catch (error) {
           stopSaving()
@@ -333,6 +344,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
   const isConnecting = status === 'connecting'
   const isLoading = isLoadingCredentials || isConnecting
+  // A numbered attempt may be waiting for the native answer; the floor stays changeable meanwhile.
+  const nativeLevelsPending = useNativeLevelsPending()
   const advancedSwitchDisabled = isLoading || advancedModeHidesServerContent
 
   // Local JID shape validation (UX_REVIEW §1.4) — gates Connect and shows
@@ -343,6 +356,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     const loginJid = jid.trim()
+    acceptSavedMinimum(loginJid)
+    const minimumSaved = holdForMinimumSaves(loginJid)
 
     const serverOptions = getConnectionServerOptions(loginJid, server)
     const actualServer = serverOptions.server
@@ -409,6 +424,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         // Re-enable fallback without letting the form start a parallel keychain attempt.
         hasAutoConnected.current = true
         clearStartupReconnectCancellation()
+        await minimumSaved().catch(showMinimumNotSaved)
         await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: rememberMe })
       } catch (error) {
         stopSaving()
@@ -550,7 +566,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             </label>
           </div>
 
-          {platform().shell === 'desktop' && <LoginMinimumConnectionLevel jid={jid} disabled={isLoading} />}
+          <LoginMinimumConnectionLevel jid={jid} disabled={isLoading && !nativeLevelsPending} />
 
           {/* Advanced mode switch on its own row: the server field opens directly after it, so
               reading and Tab order reach the field it reveals. The label spans the row so touch

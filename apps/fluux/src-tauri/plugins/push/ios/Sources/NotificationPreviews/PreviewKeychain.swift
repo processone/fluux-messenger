@@ -134,7 +134,8 @@ struct PreviewToken: Codable, Equatable {
     enum LockFailure: Error { case unavailable }
 
     /// Short state transactions serialize capability publication/revocation with credential
-    /// reads/writes, never network work. The app must not wait on the sign-in lock to revoke.
+    /// reads and with the single write that hands a credential to the server, never with the
+    /// wait for its reply. The app must not wait on the sign-in lock to revoke.
     static func withStateLock<T>(root: URL, onUnavailable: () throws -> Void = {}, _ body: () throws -> T) throws -> T {
         guard let descriptor = lock(root: root, name: "preview-state.lock") else {
             // Revocation may still delete the published capability, but publication and

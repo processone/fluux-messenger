@@ -17,6 +17,10 @@ private enum Server {
     static var deadlines: [Int] = []
     static var refuse = false
     static var hold = false
+    // Retires the snapshot between the worker's checks and the engine's pre-authentication gate.
+    static var retireBeforeAuthentication = false
+    static var gateRefusals = 0
+    static var credentialSent = false
     static let entered = DispatchSemaphore(value: 0)
     static let release = DispatchSemaphore(value: 0)
 
@@ -29,6 +33,15 @@ private enum Server {
         guard result != 0 && errno == EWOULDBLOCK else {
             print("failed: shared token lock must cover load, network sign-in and recording"); exit(1)
         }
+    }
+    static func requireNoFileLock(_ name: String) {
+        let fd = open(root.appendingPathComponent(name).path, O_RDWR)
+        guard fd >= 0 else { print("failed: \(name) is missing"); exit(1) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            print("failed: \(name) must not be held while waiting for the server"); exit(1)
+        }
+        flock(fd, LOCK_UN)
     }
     static func load(_ account: String) -> PreviewToken {
         requireFileLock()
@@ -55,9 +68,21 @@ private enum Server {
 @_cdecl("fluux_nse_new") func fakeNew() -> UnsafeMutableRawPointer { .allocate(byteCount: 1, alignment: 1) }
 @_cdecl("fluux_nse_free") func fakeFree(_ handle: UnsafeMutableRawPointer) { handle.deallocate() }
 @_cdecl("fluux_nse_cancel") func fakeCancel(_ handle: UnsafeMutableRawPointer) {}
-@_cdecl("fluux_nse_preview") func fakePreview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
-                                             _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int) -> Int {
+@_cdecl("fluux_nse_preview_gated") func fakePreview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
+                                             _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int,
+                                             _ gate: @convention(c) (UnsafeMutableRawPointer?, @convention(c) (UnsafeMutableRawPointer?) -> Void, UnsafeMutableRawPointer?) -> Bool,
+                                             _ context: UnsafeMutableRawPointer?) -> Int {
     Server.requireFileLock()
+    // The real engine hands the gate its credential write after a socket's TLS check.
+    if Server.retireBeforeAuthentication { Server.capability = false }
+    // The credential write itself runs inside the state lock, so a revocation cannot interleave with it.
+    guard gate(context, { _ in Server.requireFileLock("preview-state.lock"); Server.credentialSent = true }, nil),
+          Server.credentialSent else {
+        Server.gateRefusals += 1; return 0
+    }
+    Server.credentialSent = false
+    // The wait for the server's reply is not part of the write and must not block the app's revocation.
+    Server.requireNoFileLock("preview-state.lock")
     let values = try! JSONSerialization.jsonObject(with: Data(bytes: input, count: count)) as! [String: Any]
     Server.mutex.lock()
     let token = values["fast_token"] as! String
@@ -131,6 +156,18 @@ private enum Server {
         precondition(finished.wait(timeout: .now() + 5) == .success)
         precondition(Server.loads == 10 && Server.calls == 10)
         print("unavailable lock: no unlocked sign-in")
+        // A snapshot retired after the worker's own check, as a changed minimum level does,
+        // must stop the engine before authentication and leave the credential untouched.
+        Server.retireBeforeAuthentication = true
+        let callsBeforeGate = Server.calls
+        let recordsBeforeGate = Server.records
+        _ = run(expectResult: false)
+        precondition(finished.wait(timeout: .now() + 5) == .success)
+        precondition(Server.gateRefusals == 1 && Server.calls == callsBeforeGate && Server.records == recordsBeforeGate,
+                     "A snapshot retired before authentication must not authenticate or rotate a token")
+        Server.retireBeforeAuthentication = false
+        Server.capability = true
+        print("retired snapshot: engine gate stopped authentication; no token rotated")
         // FLM-294 R6: a monotonic clock stand-in advances while a real worker
         // holds the actual file lock. No sleep or network-timeout guessing is needed.
         for elapsed: TimeInterval in [6.5, 6.9] {

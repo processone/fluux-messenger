@@ -29,3 +29,19 @@ test('a selector-test edit runs through the policy suite exactly once', () => {
   assert.equal(plan.steps.filter(step => step.id === 'test:local:policy').length, 1)
   assert.equal(plan.steps.filter(step => step.command === 'node' && step.args.includes(path)).length, 0)
 })
+
+// FLM-1001's approved plan: the app and the independently built iOS extension must
+// resolve one policy crate, so neither can keep a private level list.
+test('the app and the notification extension depend on the same policy crate', async () => {
+  const { readFileSync } = await import('node:fs')
+  const { resolve, dirname } = await import('node:path')
+  const root = 'apps/fluux/src-tauri'
+  const crate = resolve(root, 'tls-trust-policy')
+  for (const manifest of [`${root}/Cargo.toml`, `${root}/nse-openpgp/Cargo.toml`]) {
+    const line = readFileSync(manifest, 'utf8').split('\n').find(row => row.startsWith('tls-trust-policy ='))
+    assert.ok(line, `${manifest} must depend on tls-trust-policy`)
+    assert.equal(resolve(dirname(manifest), line.match(/path = "([^"]+)"/)[1]), crate)
+    const lock = readFileSync(manifest.replace('Cargo.toml', 'Cargo.lock'), 'utf8')
+    assert.match(lock, /name = "tls-trust-policy"\nversion = "[^"]+"\n(?!source)/)
+  }
+})
