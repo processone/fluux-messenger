@@ -231,3 +231,45 @@ it.each(['Enter', 'button'])('refuses %s after an open dialog loses moderator pe
   else fireEvent.click(screen.getByRole('button', { name: 'Remove message' }))
   expect(props.moderateMessage).not.toHaveBeenCalled()
 })
+
+// FLM-1223: the Remove message dialog closed before its requests were sent and
+// launched removal and ban together, so a failed removal still banned the sender
+// and no failure was ever shown.
+describe('remove and ban from the Remove message dialog', () => {
+  const openBanDialog = (props: ReturnType<typeof listProps>) => {
+    props.room = { ...room, occupants: new Map([...room.occupants, ['Alice', { nick: 'Alice', role: 'participant', affiliation: 'member', occupantId: 'sender', jid: 'alice@example.com/phone' }]]) }
+    render(<RoomMessageList {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete test message' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: en.chat.moderateAndBan }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove message' }))
+  }
+
+  it('sends the ban only after the removal succeeded, then closes the dialog', async () => {
+    const props = listProps()
+    let finishRemoval!: () => void
+    props.moderateMessage = vi.fn(() => new Promise<void>(resolve => { finishRemoval = resolve }))
+    openBanDialog(props)
+    expect(props.setAffiliation).not.toHaveBeenCalled()
+    finishRemoval()
+    await waitFor(() => expect(props.setAffiliation).toHaveBeenCalledExactlyOnceWith(room.jid, 'alice@example.com', 'outcast', undefined))
+    await waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument())
+  })
+
+  it('keeps the dialog open, shows the failure and sends no ban when the removal fails', async () => {
+    const props = listProps()
+    props.moderateMessage = vi.fn().mockRejectedValue(new Error('forbidden'))
+    openBanDialog(props)
+    expect(await screen.findByRole('alert')).toHaveTextContent(en.chat.failedToDeleteMessage)
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
+    expect(props.setAffiliation).not.toHaveBeenCalled()
+  })
+
+  it('shows the ban failure in the dialog after the removal succeeded', async () => {
+    const props = listProps()
+    props.moderateMessage = vi.fn().mockResolvedValue(undefined)
+    props.setAffiliation = vi.fn().mockRejectedValue(new Error('not-allowed'))
+    openBanDialog(props)
+    expect(await screen.findByRole('alert')).toHaveTextContent(en.rooms.banError)
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
+  })
+})

@@ -1294,17 +1294,44 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
   const [moderateReason, setModerateReason] = useState('')
   const [banAfterModerate, setBanAfterModerate] = useState(false)
 
-  const confirmModeration = () => {
-    const stanzaId = getRoomModerationId(message)
-    if (!canModerateMsg || message.roomJid !== roomJid || !stanzaId || message.isRetracted) return
+  const [moderateError, setModerateError] = useState<string | null>(null)
+  const [moderateBusy, setModerateBusy] = useState(false)
+
+  const closeModerateDialog = () => {
     setShowModerateConfirm(false)
-    const reason = moderateReason.trim() || undefined
     setModerateReason('')
-    void moderateMessage(roomJid, stanzaId, reason)
-    if (banAfterModerate && senderBareJidForBan) {
-      void setAffiliation(roomJid, senderBareJidForBan, 'outcast', reason)
-    }
     setBanAfterModerate(false)
+    setModerateError(null)
+  }
+
+  // The ban follows the removal and only if it succeeded: banning for a message
+  // that could not be removed would punish the sender with nothing taken down.
+  // The dialog stays open on failure so the error is read where it was caused.
+  const confirmModeration = async () => {
+    const stanzaId = getRoomModerationId(message)
+    if (moderateBusy || !canModerateMsg || message.roomJid !== roomJid || !stanzaId || message.isRetracted) return
+    const reason = moderateReason.trim() || undefined
+    setModerateBusy(true)
+    setModerateError(null)
+    try {
+      try {
+        await moderateMessage(roomJid, stanzaId, reason)
+      } catch {
+        setModerateError(t('chat.failedToDeleteMessage'))
+        return
+      }
+      if (banAfterModerate && senderBareJidForBan) {
+        try {
+          await setAffiliation(roomJid, senderBareJidForBan, 'outcast', reason)
+        } catch {
+          setModerateError(t('rooms.banError'))
+          return
+        }
+      }
+      closeModerateDialog()
+    } finally {
+      setModerateBusy(false)
+    }
   }
 
   // Delete own message confirmation state
@@ -1567,11 +1594,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
       {/* Moderation confirmation dialog */}
       {showModerateConfirm && (
         <ModalOverlay
-          onClose={() => {
-            setShowModerateConfirm(false)
-            setModerateReason('')
-            setBanAfterModerate(false)
-          }}
+          onClose={closeModerateDialog}
           panelClassName="p-4"
         >
           {({ close }) => (
@@ -1583,9 +1606,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
                 type="button"
                 className="w-full px-3 py-2 mb-3 rounded-lg border border-fluux-brand text-fluux-brand text-sm text-start [overflow-wrap:anywhere] hover:bg-fluux-selection transition-colors"
                 onClick={() => {
-                  setShowModerateConfirm(false)
-                  setModerateReason('')
-                  setBanAfterModerate(false)
+                  closeModerateDialog()
                   onModerateSender(message, moderateReason.trim() || undefined)
                 }}
               >
@@ -1601,7 +1622,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
                   value={moderateReason}
                   onChange={(e) => setModerateReason(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') confirmModeration()
+                    if (e.key === 'Enter') void confirmModeration()
                   }}
                   placeholder={t('chat.moderateReasonPlaceholder')}
                   className="w-full px-3 py-2 text-sm bg-fluux-bg border border-fluux-border rounded-lg text-fluux-text placeholder:text-fluux-muted"
@@ -1620,6 +1641,9 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
                 <span className="text-sm text-fluux-text">{t('chat.moderateAndBan')}</span>
               </label>
             )}
+            {moderateError && (
+              <p role="alert" className="mb-3 text-sm text-fluux-red">{moderateError}</p>
+            )}
             <div className="flex gap-2 justify-end">
               <button
                 type="button"
@@ -1630,8 +1654,8 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
               </button>
               <button
                 type="button"
-                onClick={confirmModeration}
-                disabled={!canModerateMsg || !getRoomModerationId(message) || message.isRetracted}
+                onClick={() => void confirmModeration()}
+                disabled={moderateBusy || !canModerateMsg || !getRoomModerationId(message) || message.isRetracted}
                 className="px-4 py-2 text-sm text-white bg-fluux-red hover:bg-[color-mix(in_srgb,var(--fluux-status-error),black_10%)] rounded-lg transition-colors"
               >
                 {t('chat.moderateMessage')}
