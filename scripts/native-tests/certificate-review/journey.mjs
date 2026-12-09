@@ -27,8 +27,16 @@ export async function run(client, config, evidence, appPid, picture) {
   async function fill(selector, value) {
     const id = await until(() => client.element(selector), `${selector} did not appear`)
     await until(async () => assert.equal(await client.execute('return document.querySelector(arguments[0]).disabled', [selector]), false), `${selector} stayed disabled`)
-    // Select all and delete with keys: WebDriver's clear can leave a React input's old text, which the typing then appends to.
-    await client.command('POST', `/session/${client.id}/element/${id}/value`, { text: `\uE009a\uE000\uE003${value}` })
+    const read = () => client.execute('return document.querySelector(arguments[0]).value', [selector])
+    const type = text => client.command('POST', `/session/${client.id}/element/${id}/value`, { text })
+    await client.command('POST', `/session/${client.id}/element/${id}/clear`, {})
+    if (value !== '') await type(value)
+    // WebView2 can leave a React input's old text after clear, and typing appends to it: select it all and type over it.
+    // This runs only on a wrong value, because WebKitWebDriver loses the text typed after a Control chord.
+    if (await read() !== value) {
+      await type('\uE009a')
+      await type(value === '' ? '\uE003' : value)
+    }
     assert.equal(await client.execute('return document.querySelector(arguments[0]).value', [selector]), value)
   }
   const textButton = async label => {
