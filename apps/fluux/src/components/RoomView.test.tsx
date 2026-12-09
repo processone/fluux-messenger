@@ -631,6 +631,9 @@ vi.mock('lucide-react', () => ({
   Archive: () => <span>Archive</span>,
   AlertTriangle: () => <span>AlertTriangle</span>,
   Award: () => <span>Award</span>,
+  // The header menu's pin entry, which shows at the desktop width the test setup gives with the hover mock above
+  Pin: () => <span>Pin</span>,
+  PinOff: () => <span>PinOff</span>,
 }))
 
 // Create hoisted mock for MessageComposer (React 19: ref is a regular prop)
