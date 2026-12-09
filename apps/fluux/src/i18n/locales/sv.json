@@ -1365,6 +1365,7 @@
             "toolLocations": "Var finns dessa verktyg?",
             "consoleLocation": "Öppna konsolen från kommandopaletten när detta läge har aktiverats.",
             "serverLocation": "Fältet för en egen server visas på inloggningsskärmen.",
+            "minimumLocation": "Den lägsta anslutningsnivån visas på inloggningsskärmen och, efter inloggning, under Anslutning i Profil › Konto.",
             "title": "Avancerat",
             "warning": "Dessa inställningar är för avancerade användare. Att ändra dem kan bryta anslutningen eller försvaga säkerheten.",
             "empty": "Avancerade inställningar visas här.",

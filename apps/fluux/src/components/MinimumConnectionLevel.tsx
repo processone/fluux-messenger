@@ -2,6 +2,7 @@ import { useId, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { connectionStore, useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
 import { platform } from '@/platform'
+import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useAvailableMinimumLevels, useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { canonicalAccount, commitConnectionMinimum, connectionMinimumForDisplay, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 import { minimumRefusal } from '@/utils/minimumRefusal'
@@ -96,12 +97,28 @@ export function AccountMinimumConnectionLevel() {
 }
 
 /**
- * Whether to show the selector for an account: the build lists a level, or the account
- * already has a floor that must stay visible so it can be changed explicitly. The web build
- * never applies a minimum to sign-in, so a value left in its storage must not offer one.
+ * Whether the selector belongs on a screen for an address. The web build never applies a
+ * minimum to sign-in, so it never shows one, whatever its storage holds. Elsewhere Advanced
+ * mode reveals it when the build lists a numbered level, and a saved level (1-3, invalid or
+ * unreadable) keeps it visible so it can be changed explicitly even with Advanced mode off.
+ */
+export function minimumSelectorWanted(input: { web: boolean; advancedMode: boolean; levelsListed: boolean; saved: number }): boolean {
+  if (input.web) return false
+  return (input.advancedMode && input.levelsListed) || input.saved !== 0
+}
+
+/**
+ * The rule above, kept true once met: turning Advanced mode off, or a cleared level, must not pull
+ * the selector from under a person who just used it. It stays until the screen unmounts or the
+ * address changes. Compared by the typed address, ignoring case and outer spaces; an unfinished address cannot be canonicalized.
  */
 export function useMinimumSelectorAvailable(jid: string): boolean {
   const available = useAvailableMinimumLevels()
   const saved = useSavedMinimum(jid)
-  return platform().shell !== 'web' && (available.length > 0 || saved !== 0)
+  const advancedMode = useAdvancedModeStore((s) => s.advancedMode)
+  const wanted = minimumSelectorWanted({ web: platform().shell === 'web', advancedMode, levelsListed: available.length > 0, saved })
+  const key = jid.trim().toLowerCase()
+  const [revealedFor, setRevealedFor] = useState<string | null>(null)
+  if (wanted && revealedFor !== key) setRevealedFor(key)
+  return wanted || revealedFor === key
 }

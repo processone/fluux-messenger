@@ -102,6 +102,7 @@ const SUITES = [
   { name: 'harness-navigate-room', testMatch: 'harness-navigate-room.ts' },
   { name: 'harness-boot-readiness', testMatch: 'harness-boot-readiness.ts' },
   { name: 'settings-reload', testMatch: 'settings-reload.ts' },
+  { name: 'minimum-level-advanced', testMatch: 'minimum-level-advanced.ts' },
 ] as const
 
 /**

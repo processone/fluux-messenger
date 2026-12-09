@@ -1365,6 +1365,7 @@
             "toolLocations": "Hvor findes disse værktøjer?",
             "consoleLocation": "Åbn konsollen fra kommandopaletten, når denne tilstand er aktiveret.",
             "serverLocation": "Feltet til en brugerdefineret server vises på loginskærmen.",
+            "minimumLocation": "Det mindste forbindelsesniveau vises på loginskærmen og, efter login, under Forbindelse i Profil › Konto.",
             "title": "Avanceret",
             "warning": "Disse indstillinger er til avancerede brugere. Ændring af dem kan afbryde forbindelsen eller svække sikkerheden.",
             "empty": "Avancerede indstillinger vises her.",

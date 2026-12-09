@@ -1369,6 +1369,7 @@
             "toolLocations": "Unde găsești aceste instrumente",
             "consoleLocation": "După activarea acestui mod, deschide consola din paleta de comenzi.",
             "serverLocation": "Câmpul pentru serverul personalizat apare pe ecranul de autentificare.",
+            "minimumLocation": "Nivelul minim de conexiune apare pe ecranul de autentificare și, după autentificare, sub Conexiune în Profil › Cont.",
             "title": "Avansat",
             "warning": "Aceste opțiuni sunt pentru utilizatori avansați. Modificarea lor poate afecta conexiunea sau slăbi securitatea.",
             "empty": "Opțiunile avansate vor apărea aici.",

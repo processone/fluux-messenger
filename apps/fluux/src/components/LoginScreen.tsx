@@ -570,8 +570,6 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
             </label>
           </div>
 
-          <LoginMinimumConnectionLevel jid={jid} disabled={isLoading && !nativeLevelsPending} />
-
           {/* Advanced mode switch on its own row: the server field opens directly after it, so
               reading and Tab order reach the field it reveals. The label spans the row so touch
               screens get a 44 px target around the small switch; it activates the switch only
@@ -623,6 +621,9 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               )}
             </div>
           )}
+
+          {/* After the server field in DOM and Tab order, under the Advanced mode switch that reveals it. */}
+          <LoginMinimumConnectionLevel jid={jid} disabled={isLoading && !nativeLevelsPending} />
 
           {/* Keychain indicator */}
           {loadedFromKeychain && (
