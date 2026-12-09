@@ -250,22 +250,17 @@ fn transport_error_class_from_error(message: &str) -> Option<String> {
     }
 }
 
-/// Send the RFC 7395 `<close/>` plus a WebSocket close frame carrying `reason`,
-/// so the client (xmpp.js) gets a deterministic disconnect with the real cause
-/// instead of an abrupt socket drop. Best-effort, bounded by a short timeout.
+/// Send a WebSocket close frame carrying `reason`, so the client (xmpp.js) gets a
+/// deterministic disconnect with the real cause instead of an abrupt socket drop.
+/// Best-effort, bounded by a short timeout.
 ///
-/// Used for pre-bridge upstream failures; the bridge teardown path has its own
-/// equivalent close handshake on the split sink.
+/// Used for pre-bridge failures, where no stream was opened. No RFC 7395 `<close/>`
+/// goes first: xmpp.js ends the attempt on it before it reads the reason.
 async fn send_close_with_reason(
     ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
     reason: String,
 ) {
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        let _ = ws
-            .send(Message::Text(
-                r#"<close xmlns="urn:ietf:params:xml:ns:xmpp-framing"/>"#.into(),
-            ))
-            .await;
         let _ = ws
             .send(Message::Close(Some(CloseFrame {
                 code: CloseCode::Normal,
