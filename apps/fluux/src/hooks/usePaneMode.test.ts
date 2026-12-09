@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installPaneMode, resolvePaneMode, uninstallPaneMode, type PaneInputs, type PaneMode } from './usePaneMode'
 
 // FLM-1179 answer D: two panes when the width between the notch margins holds the rail, the list
@@ -66,5 +66,30 @@ describe('installPaneMode', () => {
     window.innerWidth = 1000
     window.dispatchEvent(new Event('resize'))
     expect(document.documentElement.dataset.panes).toBe('two')
+  })
+
+  // Batch #2224: on Linux WebKit, Playwright's setViewportSize reached the 768 px media query
+  // but not the window's resize event, so the mode stayed 'two' at 320 px.
+  it('follows a width media-query change when no resize event arrives', () => {
+    const listeners: Array<() => void> = []
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: false,
+      media: query,
+      addEventListener: (_: string, fn: () => void) => { if (query !== '(hover: none)') listeners.push(fn) },
+      removeEventListener: () => {},
+    }))
+    try {
+      Object.defineProperty(window, 'innerWidth', { value: 1000, writable: true, configurable: true })
+      Object.defineProperty(window, 'innerHeight', { value: 800, writable: true, configurable: true })
+      installPaneMode()
+      expect(document.documentElement.dataset.panes).toBe('two')
+
+      expect(listeners.length).toBeGreaterThan(0)
+      window.innerWidth = 320
+      listeners.forEach((fn) => fn())
+      expect(document.documentElement.dataset.panes).toBe('one')
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

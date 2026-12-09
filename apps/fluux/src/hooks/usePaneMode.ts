@@ -162,9 +162,18 @@ export function installPaneMode(): void {
     cleanups.push(() => observer.disconnect())
   }
   if (typeof window.matchMedia === 'function') {
-    const query = window.matchMedia('(hover: none)')
-    query.addEventListener('change', notify)
-    cleanups.push(() => query.removeEventListener('change', notify))
+    // The viewport conditions the layout rule reads. Their change events fire from the engine's
+    // own layout, so the mode follows a viewport resize even where the window's resize event or
+    // the observers above do not run (WebKitGTK does not follow Playwright's setViewportSize).
+    for (const text of ['(hover: none)', `(min-width: ${TWO_PANE_MIN_WIDTH}px)`, `(max-height: ${COMPACT_MAX_HEIGHT - 1}px)`, '(orientation: landscape)']) {
+      const query = window.matchMedia(text)
+      query.addEventListener('change', notify)
+      cleanups.push(() => query.removeEventListener('change', notify))
+    }
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', notify)
+    cleanups.push(() => window.visualViewport?.removeEventListener('resize', notify))
   }
   stopWatching = () => {
     for (const cleanup of cleanups) cleanup()
