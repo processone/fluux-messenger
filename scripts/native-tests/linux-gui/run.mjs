@@ -238,7 +238,7 @@ async function main() {
     assert.equal(interrupted, undefined, `Launcher interrupted: ${interrupted}`)
     child = spawn('dbus-run-session', ['--config-file', busConfig, '--', process.execPath, fileURLToPath(import.meta.url), '--worker', JSON.stringify({ profile, evidence: options.evidence, inherited: options['inherited-display'], app: options.app, driver: options.driver, webkit: info.webkit, fail: options['fail-after-session'], journey })], { env, detached: true, stdio: ['ignore', log.fd, log.fd] })
     const exit = once(child, 'exit')
-    const timer = setTimeout(() => onSignal('timeout'), 120000)
+    const timer = setTimeout(() => onSignal('timeout'), (journey?.deadlineSeconds ?? 120) * 1000)
     let code
     try { [code] = await exit } finally { clearTimeout(timer) }
     assert.equal(interrupted, undefined, `Launcher interrupted: ${interrupted}`)

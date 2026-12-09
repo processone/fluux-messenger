@@ -36,7 +36,7 @@ export function TrustedCertificateRow() {
       description={error || t('profile.trustedCertificateDescription', { domain: saved.domain, fingerprint: formatFingerprint(saved.fingerprint) })}
       className="[&_p]:break-all"
     >
-      <button type="button" onClick={forget}
+      <button type="button" data-testid="trusted-certificate-forget" onClick={forget}
         className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm">
         {t('login.certificate.forget')}
       </button>

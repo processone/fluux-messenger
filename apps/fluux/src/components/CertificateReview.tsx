@@ -82,16 +82,16 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
 
   const changed = review.kind === 'changed'
   return (
-    <div className="mt-2 space-y-2 border-t border-fluux-red/30 pt-2 text-fluux-text">
+    <div className="mt-2 space-y-2 border-t border-fluux-red/30 pt-2 text-fluux-text" data-testid="certificate-review" data-kind={review.kind}>
       {changed && (
         <>
           <p className="font-medium">{t('login.certificate.changedTitle')}</p>
           <p>{t('login.certificate.changedBody')}</p>
           <dl className="space-y-1 text-xs">
             <div><dt className="text-fluux-muted">{t('login.certificate.trusted')}</dt>
-              <dd className="font-mono break-all">{formatFingerprint(review.savedFingerprint ?? '')}</dd></div>
+              <dd className="font-mono break-all" data-testid="certificate-saved-fingerprint">{formatFingerprint(review.savedFingerprint ?? '')}</dd></div>
             <div><dt className="text-fluux-muted">{t('login.certificate.sent')}</dt>
-              <dd className="font-mono break-all">{formatFingerprint(review.fingerprint)}</dd></div>
+              <dd className="font-mono break-all" data-testid="certificate-sent-fingerprint">{formatFingerprint(review.fingerprint)}</dd></div>
           </dl>
           {!review.reviewable && <p className="text-xs">{t('login.certificate.notReviewable')}</p>}
         </>
@@ -99,13 +99,13 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
       {!open && (
         <div className="flex flex-wrap gap-2">
           {review.reviewable && (
-            <button type="button" onClick={() => setOpen(true)}
+            <button type="button" data-testid="certificate-open" onClick={() => setOpen(true)}
               className="px-3 py-1.5 rounded-lg bg-fluux-brand text-fluux-text-on-accent text-sm">
               {t('login.certificate.review')}
             </button>
           )}
           {changed && (
-            <button type="button" onClick={forget}
+            <button type="button" data-testid="certificate-forget" onClick={forget}
               className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm">
               {t('login.certificate.forget')}
             </button>
@@ -122,11 +122,11 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
               <dd className="break-all">{review.host}:{review.port} · {t(`profile.tls.route_${review.route}`)}</dd></div>
             <div><dt className="text-fluux-muted">{t('login.certificate.validity', { from: date(review.notBefore), to: date(review.notAfter) })}</dt></div>
             <div><dt className="text-fluux-muted">{t('login.certificate.fingerprint')}</dt>
-              <dd className="font-mono break-all select-all">{formatFingerprint(review.fingerprint)}</dd></div>
+              <dd className="font-mono break-all select-all" data-testid="certificate-fingerprint">{formatFingerprint(review.fingerprint)}</dd></div>
           </dl>
           <label className="block text-xs">
             {t('login.certificate.paste')}
-            <input type="text" value={typed} onChange={event => setTyped(event.target.value)}
+            <input type="text" data-testid="certificate-typed" value={typed} onChange={event => setTyped(event.target.value)}
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
               aria-invalid={mismatch}
               className="mt-1 w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-2 py-1.5 font-mono text-xs" />
@@ -135,11 +135,11 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
           <p className="text-xs">{t('login.certificate.risk')}</p>
           <div className="flex flex-wrap gap-2">
             {/* Cancel is the default: nothing is trusted unless Trust was pressed with an empty or matching field. */}
-            <button type="button" autoFocus onClick={() => { setOpen(false); setTyped('') }}
+            <button type="button" autoFocus data-testid="certificate-cancel" onClick={() => { setOpen(false); setTyped('') }}
               className="px-3 py-1.5 rounded-lg bg-fluux-brand text-fluux-text-on-accent text-sm">
               {t('login.certificate.cancel')}
             </button>
-            <button type="button" disabled={mismatch} onClick={trust}
+            <button type="button" data-testid="certificate-trust" disabled={mismatch} onClick={trust}
               className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm disabled:opacity-50">
               {t('login.certificate.trust')}
             </button>

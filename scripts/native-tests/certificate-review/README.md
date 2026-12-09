@@ -1,0 +1,61 @@
+# Certificate review journey
+
+Opt-in check of the desktop certificate-trust flow in the real app window. It drives the unsigned Dev
+executable through the existing Linux (`tauri-driver` → WebKitWebDriver) or Windows (from WSL, Edge WebDriver)
+harness, against disposable loopback servers. It is not part of the deterministic gate.
+
+What it covers, in one session:
+
+1. Prosody with a self-signed certificate, over direct TLS and STARTTLS: the sign-in is refused, **Review certificate** is
+   offered, **Trust and retry** with the field empty signs in, the connection details say *certificate you trusted*, and
+   **Forget certificate** in Profile returns the account to refusal.
+2. Prosody with a private-authority leaf and its chain: a fingerprint one digit off keeps Trust and retry disabled; the
+   exact fingerprint signs in.
+3. A second account on the same server stays refused, and trusting for it leaves the first account's saved record unchanged.
+4. A different certificate on the trusted account: **Certificate changed** with both fingerprints, no sign-in, no reconnect, and
+   Forget certificate on the panel.
+5. A wrong-name leaf and an expired leaf: refused, and no Review offer.
+6. A trusted certificate meets minimum 2 on TLS 1.3, and fails it on a TLS 1.2-only server.
+7. With `SRV=1` (Linux): sign in by domain only, with a private resolver serving a direct TLS and a STARTTLS SRV record, and
+   one Trust and retry completes.
+
+`verify.mjs` then checks the servers' own logs against the window: every Prosody authentication follows its encrypted stream and
+the counts match the sign-ins the window made; nothing completed a handshake or sent a byte to the wrong-name, expired or TLS 1.2
+servers.
+
+## Needs
+
+Prosody 0.12 or newer (`PROSODY`, `PROSODYCTL` name its binaries), OpenSSL 3.4 or newer, Node, and the setup of the
+[Linux](../linux-gui/README.md) or [Windows](../windows-gui/README.md) GUI harness. Commit the checkout first. The ports are
+`PORT_BASE` (default 24000) plus 12, 13, 22, 23, 32, 33, 41, 42, 43 and, with `SRV=1`, port 53 in a private network namespace.
+The page has a hard-coded English assumption: the Windows display language must be English.
+
+## Run
+
+Linux (build once with `node scripts/native-tests/linux-gui/build.mjs`):
+
+```sh
+scripts/native-tests/certificate-review/run.sh linux /absolute/new/work-dir /absolute/new/evidence-dir
+# live DNS SRV in a private user, mount and network namespace; the distribution's resolv.conf is untouched:
+SRV=1 scripts/native-tests/certificate-review/run.sh linux /absolute/new/work-dir-srv /absolute/new/evidence-dir-srv
+```
+
+Windows, from WSL, with an unlocked interactive desktop (build the workspace as the Windows README says):
+
+```sh
+scripts/native-tests/certificate-review/run.sh windows /absolute/new/work-dir /absolute/new/evidence-dir "$WORK"
+```
+
+`servers` mode starts the servers only, checks what each port serves and stops them:
+
+```sh
+scripts/native-tests/certificate-review/run.sh servers /absolute/new/work-dir /absolute/new/evidence-dir
+```
+
+Evidence: screenshots and `journey.jsonl` under `harness/`, `prosody-*.log`, `fixture-events.jsonl`, `dns-events.jsonl`,
+`fingerprints.json`, `private-leaf.txt` and `verify.json`.
+
+## Limits
+
+The selectors use `data-testid` hooks added to the review panel, Forget row and connection details, and the English UI text for
+the Profile button. The settings navigation reuses the connection-minimum journey's `[data-nav="settings"]` then **Profile**.
