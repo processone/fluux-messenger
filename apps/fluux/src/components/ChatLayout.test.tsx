@@ -8,6 +8,7 @@ import { ModalOverlay } from './ModalOverlay'
 import { ROUTER_USE_TRANSITIONS } from '@/config/routerTransitions'
 import type { Contact, PresenceStatus } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
+import { useMessageRequestPreviewStore } from '@/stores/messageRequestPreviewStore'
 
 // Use vi.hoisted() so mock functions are available when vi.mock factory runs
 // (vi.mock is hoisted above imports, so regular variables aren't defined yet)
@@ -431,6 +432,14 @@ vi.mock('@fluux/sdk/react', async () => {
 })
 
 // Mock app hooks
+// Alt+P wiring: whether the bar shows is set per test, and the toggle is observed instead of run.
+const pinHooks = vi.hoisted(() => ({ barShown: false, toggle: vi.fn() }))
+vi.mock('@/hooks/usePinnedConversations', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/usePinnedConversations')>()),
+  useAppBarShown: () => pinHooks.barShown,
+  toggleConversationPin: pinHooks.toggle,
+}))
+
 vi.mock('@/hooks/useNotificationBadge', () => ({
   useNotificationBadge: () => {},
 }))
@@ -2114,5 +2123,73 @@ describe('ChatLayout - Escape marks the active conversation read (spec §3)', ()
 
     expect(mockMarkChatReadToNewest).not.toHaveBeenCalled()
     expect(mockMarkRoomReadToNewest).not.toHaveBeenCalled()
+  })
+})
+
+// Intent: the captain asked for a keyboard shortcut to pin and unpin the open conversation (Alt+P).
+// These cover ChatLayout's wiring: the handler exists only where the bar shows and acts only on a
+// conversation that is on screen. The key matching itself is in useKeyboardShortcuts.test.tsx.
+describe('ChatLayout - Alt+P pins the conversation on screen', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useMessageRequestPreviewStore.setState({ previewJid: null })
+    setMockState({
+      activeConversationId: null,
+      activeRoomJid: null,
+      chatActivationPending: false,
+      roomActivationPending: false,
+      isArchivedResult: false,
+      conversations: new Map(),
+      rooms: new Map(),
+    })
+  })
+  beforeEach(() => { pinHooks.barShown = true })
+  afterEach(() => {
+    pinHooks.barShown = false
+    useMessageRequestPreviewStore.setState({ previewJid: null })
+  })
+
+  const onTogglePin = () => (lastKeyboardShortcutsOptions.current as { onTogglePin?: () => void } | null)?.onTogglePin
+
+  it('passes no handler where the bar is not shown', async () => {
+    pinHooks.barShown = false
+    setMockState({ activeConversationId: 'alice@example.com' })
+    render(<ChatLayoutWithRouter initialRoute="/messages/alice@example.com" />)
+    expect(await screen.findByTestId('chat-view')).toBeInTheDocument()
+    expect(onTogglePin()).toBeUndefined()
+  })
+
+  it('toggles the displayed chat', async () => {
+    setMockState({ activeConversationId: 'alice@example.com' })
+    render(<ChatLayoutWithRouter initialRoute="/messages/alice@example.com" />)
+    expect(await screen.findByTestId('chat-view')).toBeInTheDocument()
+    onTogglePin()?.()
+    expect(pinHooks.toggle).toHaveBeenCalledExactlyOnceWith('alice@example.com', 'chat')
+  })
+
+  it('toggles the displayed room', async () => {
+    setMockState({ activeRoomJid: 'room@conference.example.com' })
+    render(<ChatLayoutWithRouter initialRoute="/rooms/room@conference.example.com" />)
+    expect(await screen.findByTestId('room-view')).toBeInTheDocument()
+    onTogglePin()?.()
+    expect(pinHooks.toggle).toHaveBeenCalledExactlyOnceWith('room@conference.example.com', 'room')
+  })
+
+  it('does nothing in Settings, where a remembered conversation is not on screen', async () => {
+    setMockState({ activeConversationId: 'alice@example.com' })
+    render(<ChatLayoutWithRouter initialRoute="/settings" />)
+    expect(await screen.findByTestId('settings-view')).toBeInTheDocument()
+    onTogglePin()?.()
+    expect(pinHooks.toggle).not.toHaveBeenCalled()
+  })
+
+  it('does nothing while a message request preview is on screen', async () => {
+    setMockState({ activeConversationId: 'alice@example.com' })
+    render(<ChatLayoutWithRouter initialRoute="/messages/alice@example.com" />)
+    expect(await screen.findByTestId('chat-view')).toBeInTheDocument()
+    // ChatLayout clears a preview when the active view changes, so open it after the first render.
+    await act(async () => useMessageRequestPreviewStore.setState({ previewJid: 'stranger@example.com' }))
+    onTogglePin()?.()
+    expect(pinHooks.toggle).not.toHaveBeenCalled()
   })
 })

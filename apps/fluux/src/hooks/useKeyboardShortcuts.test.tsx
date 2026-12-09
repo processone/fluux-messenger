@@ -1209,7 +1209,7 @@ describe('useKeyboardShortcuts', () => {
       expect(onTogglePin).toHaveBeenCalledTimes(1)
     })
 
-    it('registers nothing where the app bar is not shown', () => {
+    it('registers nothing without a handler', () => {
       const { result } = renderHook(() => useKeyboardShortcuts(createDefaultOptions()))
       expect(result.current.filter(s => s.description === 'shortcuts.togglePin')).toHaveLength(0)
     })

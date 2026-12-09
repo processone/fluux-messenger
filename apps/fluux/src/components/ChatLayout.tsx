@@ -738,14 +738,6 @@ function ChatLayoutContent() {
     if (pin) openPinned(pin.kind === 'room' ? 'rooms' : 'messages', pin.jid)
   }
 
-  // Alt+P pins or unpins what the open sidebar tab shows; nothing in Settings, search or a request preview.
-  const appBarShown = useAppBarShown()
-  const togglePinOfOpenConversation = () => {
-    if (previewJid) return
-    if (sidebarView === 'rooms' && activeRoomJid) toggleConversationPin(activeRoomJid, 'room')
-    else if (sidebarView === 'messages' && activeConversationId) toggleConversationPin(activeConversationId, 'chat')
-  }
-
   // Handle creating quick chat from keyboard shortcut
   const handleCreateQuickChat = () => {
     navigateToRooms()
@@ -823,6 +815,13 @@ function ChatLayoutContent() {
   // backgrounded conversation read while Settings or a stranger-request preview
   // is what's actually displayed.
   const isConversationViewDisplayed = sidebarView !== 'settings' && !previewJid
+  // Alt+P pins or unpins the conversation on screen: the room, else the chat, when a conversation view is displayed.
+  const appBarShown = useAppBarShown()
+  const togglePinOfDisplayedConversation = () => {
+    if (!isConversationViewDisplayed) return
+    if (activeRoomJid) toggleConversationPin(activeRoomJid, 'room')
+    else if (activeConversationId) toggleConversationPin(activeConversationId, 'chat')
+  }
   const onConversationEscape = useCallback((): boolean => {
     if (!isConversationViewDisplayed) return false
     if (activeRoomJid) {
@@ -842,7 +841,7 @@ function ChatLayoutContent() {
     onToggleShortcutHelp: toggleShortcutHelp,
     // The web app leaves Ctrl+1-9 to the browser's tabs.
     onOpenPinned: platform().shell === 'desktop' ? openPinnedByIndex : undefined,
-    onTogglePin: appBarShown ? togglePinOfOpenConversation : undefined,
+    onTogglePin: appBarShown ? togglePinOfDisplayedConversation : undefined,
     onToggleConsole: toggleConsole,
     onOpenSettings: () => handleSidebarViewChange('settings'),
     onQuitApp: handleQuitApp,

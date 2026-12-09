@@ -89,6 +89,13 @@ test('pins and unpins the open conversation with Alt+P', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
   await page.keyboard.press('Alt+KeyP')
   await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
+  // Unpin and pin again with the focus in the message box, where Alt+P must still work.
+  const composer = page.locator('textarea, [contenteditable="true"]').last()
+  await composer.click()
+  await page.keyboard.press('Alt+KeyP')
+  await expect(page.getByTestId('pinned-chips')).toHaveCount(0)
+  await page.keyboard.press('Alt+KeyP')
+  await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
 
   await page.locator('[data-nav="rooms"]').click()
   await page.getByRole('complementary').getByText('Design Review', { exact: true }).click()
@@ -105,6 +112,11 @@ test('shows no bar and no pin entry on a narrow window', async ({ page }) => {
   await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
   await expect(page.getByRole('button', { name: /top bar/ })).toHaveCount(0)
   await expect(page.getByTestId('pinned-chips')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click()
+  await page.keyboard.press('Alt+KeyP')
+  await expect(page.getByTestId('pinned-chips')).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.getItem('fluux:pinned-conversations'))).toBeNull()
 })
 
 // Intent: however narrow the window gets, the chips fold into +N and the bar keeps at least 160 px free to drag.
