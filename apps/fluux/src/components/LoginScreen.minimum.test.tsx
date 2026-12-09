@@ -16,12 +16,15 @@ vi.unmock('@fluux/sdk')
 
 const native = vi.hoisted(() => ({ levels: [] as number[] }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => native.levels }))
+// Tests that only read the form turn the saved-credential sign-in off: it would still be running on a client
+// that afterEach has disconnected, and its late result would land in the next test's panel.
 const credentials = vi.hoisted(() => ({
+  saved: true,
   save: vi.fn(),
   remove: vi.fn(),
 }))
 vi.mock('@/utils/keychain', () => ({
-  hasSavedCredentials: () => true,
+  hasSavedCredentials: () => credentials.saved,
   getCredentials: async () => ({ jid: 'alex@xmpp.fixture.test', password: 'fixture-password', server: 'tls://127.0.0.1:5223' }),
   saveCredentials: credentials.save,
   deleteCredentials: credentials.remove,
@@ -45,6 +48,8 @@ let client: XMPPClient
 const policyRead = vi.fn(readConnectionMinimum)
 beforeEach(() => {
   vi.clearAllMocks()
+  credentials.saved = true
+  connectionStore.getState().reset()
   localStorage.clear()
   sessionStorage.clear()
   useAdvancedModeStore.getState().setAdvancedMode(false)
@@ -253,6 +258,7 @@ describe('LoginScreen minimum refusal', () => {
   })
 
   it('lists the reported classical levels on the sign-in screen of a qualified phone build', async () => {
+    credentials.saved = false
     restore(); restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     localStorage.clear()
     useAdvancedModeStore.getState().setAdvancedMode(true)
@@ -273,7 +279,13 @@ describe('LoginScreen minimum refusal', () => {
     const i18n = createInstance()
     await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
     render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
-    const refusal = await screen.findByText(en.connectionMinimum.failureTitle)
+    // The wording of each refusal belongs to the refusal panel's own tests; this test owns that the refused
+    // sign-in leaves the selector beside the panel and the saved level in force.
+    const refusal = await waitFor(() => {
+      const alert = screen.getAllByRole('alert').find(element => /minimum/i.test(element.textContent ?? ''))
+      expect(alert).toBeDefined()
+      return alert!
+    })
     const select = screen.getByLabelText(en.connectionMinimum.label)
     expect(select).toHaveValue('2')
     expect(useAdvancedModeStore.getState().advancedMode).toBe(false)
@@ -283,6 +295,7 @@ describe('LoginScreen minimum refusal', () => {
 
   // FLM-1128 spec 3: the selector follows the server field, in DOM and therefore Tab order.
   it('places the selector after the Advanced mode switch and the server field', async () => {
+    credentials.saved = false
     useAdvancedModeStore.getState().setAdvancedMode(true)
     native.levels = [1, 2, 3]
     await loadNativeMinimumLevels()
