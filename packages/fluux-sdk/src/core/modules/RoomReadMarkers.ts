@@ -1181,7 +1181,8 @@ export class RoomReadMarkers extends BaseModule {
    * check's late reply is ignored, yet a roster change may have hidden the room's reader
    * lines until it answered; unasked, they stay hidden until the next roster change.
    * A received marker waiting on such a check survives the reset and asks again through
-   * discover, so it joins the check started here rather than sending a second one.
+   * discover: it joins the check restarted here when the room has reader positions, and
+   * otherwise sends the one replacement check itself.
    * Transport boundaries do not come through here: the connection a carried check needs is
    * gone, and reconnecting owns the room's recovery.
    */
