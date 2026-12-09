@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from 'vitest'
-import { ConnectionCancelledError, MinimumLevelActionError } from '../errors'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ConnectionCancelledError } from '../errors'
+import { ConnectionError } from './transportErrors'
 import { XMPPClient, bindStoresForTesting } from '../XMPPClient'
 import { createMockXmppClient, createMockStores } from '../test-utils'
 import type { ProxyAdapter } from '../types'
@@ -355,16 +356,11 @@ describe('approved minimum connection routing contract', () => {
   // FLM-1001 separates policy from network failure: an outcome only the person can change ends the
   // automatic retries and returns to sign-in; anything that can pass on its own keeps them.
   it.each([
-    ['a choice that was not saved', () => { refusal = new MinimumLevelActionError('Minimum connection level was not saved; choose it again before connecting') }, 'error'],
+    ['a choice that was not saved', () => { refusal = new ConnectionError('Minimum connection level was not saved; choose it again before connecting', 'connection-policy', { settled: true }) }, 'error'],
     ['a level this build cannot offer', () => { adapter.supportsMinimumLevel = () => false }, 'error'],
     ['a save still running', () => { refusal = new Error('Minimum connection level is being saved; connect again once it is') }, 'reconnecting'],
     ['a server that cannot meet it for now', () => { vi.mocked(adapter.startProxy).mockRejectedValue(new Error('tls-error minimum-level')) }, 'reconnecting'],
   ] as const)('settles a reconnect as %s requires', async (_case, arrange, outcome) => {
-    // Bug seen on a phone build: its minifier renamed the class, the refusal went unrecognized and
-    // reconnection never ended. Tests run unminified, so rename it here.
-    const className = Object.getOwnPropertyDescriptor(MinimumLevelActionError, 'name')!
-    Object.defineProperty(MinimumLevelActionError, 'name', { ...className, value: 'e' })
-    onTestFinished(() => { Object.defineProperty(MinimumLevelActionError, 'name', className) })
     setup()
     const pending = client.connect(options)
     await vi.advanceTimersByTimeAsync(0)
@@ -378,13 +374,13 @@ describe('approved minimum connection routing contract', () => {
     const attempts = vi.mocked(stores.console.addEvent).mock.calls.filter(([message]) => message.startsWith('Reconnect attempt failed')).length
     if (outcome === 'error') {
       expect(attempts).toBe(1)
-      expect(stores.connection.setError).toHaveBeenLastCalledWith(expect.stringContaining('Minimum connection level'))
+      expect(stores.connection.setError).toHaveBeenLastCalledWith(expect.stringContaining('Minimum connection level'), 'connection-policy')
     } else {
       expect(attempts).toBeGreaterThan(1)
     }
   })
 
-  const refused = () => new MinimumLevelActionError('Minimum connection level was not saved; choose it again before connecting')
+  const refused = () => new ConnectionError('Minimum connection level was not saved; choose it again before connecting', 'connection-policy', { settled: true })
 
   // FLM-1001's explicit recovery must stay reachable when a wake overtakes a held reconnect: the
   // refusal ends at sign-in or the choice made since signs in, never an endless reconnecting view.
@@ -531,7 +527,7 @@ describe('approved minimum connection routing contract', () => {
     await vi.advanceTimersByTimeAsync(60_000)
     expect(started()).toBe(3)
     expect(vi.mocked(stores.connection.setStatus).mock.lastCall).toEqual(['error'])
-    expect(stores.connection.setError).toHaveBeenLastCalledWith(expect.stringContaining('requires a native TCP endpoint'))
+    expect(stores.connection.setError).toHaveBeenLastCalledWith(expect.stringContaining('requires a native TCP endpoint'), 'connection-policy')
   })
 
   it('selects native routing, re-reads the saved floor on reconnect and blocks library redirects', async () => {

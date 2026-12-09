@@ -3,7 +3,7 @@ import {
   acceptSavedMinimum, commitConnectionMinimum, connectionMinimumForSignIn, connectionMinimumRevision,
   readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement,
 } from './connectionMinimum'
-import { MinimumLevelActionError } from '@fluux/sdk'
+import { ConnectionError } from '@fluux/sdk'
 
 beforeEach(() => localStorage.clear())
 
@@ -66,13 +66,13 @@ describe('local connection minimum preferences', () => {
     setMinimumRetirement({ begin: () => new Promise<void>((_, reject) => { finish = () => reject(new Error('synthetic-retirement-failure')) }), end: () => {} })
     const refusal = commitConnectionMinimum('ari@xmpp.fixture.test', 2)
     expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).toThrow('being saved')
-    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).not.toThrow(MinimumLevelActionError)
+    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).not.toThrow(ConnectionError)
     await Promise.resolve()
     finish()
     await expect(refusal).rejects.toThrow('synthetic-retirement-failure')
     setMinimumRetirement(undefined)
-    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).toThrow(MinimumLevelActionError)
+    expect(() => connectionMinimumForSignIn('ari@xmpp.fixture.test')).toThrow(ConnectionError)
     localStorage.setItem('fluux:tls-minimum:noa%40xmpp.fixture.test', 'unknown')
-    expect(() => connectionMinimumForSignIn('noa@xmpp.fixture.test')).toThrow(MinimumLevelActionError)
+    expect(() => connectionMinimumForSignIn('noa@xmpp.fixture.test')).toThrow(ConnectionError)
   })
 })

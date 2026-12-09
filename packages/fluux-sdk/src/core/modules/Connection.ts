@@ -2253,7 +2253,7 @@ export class Connection extends BaseModule {
       throw new ConnectionError('Minimum connection level changed during setup; retry with the saved requirement', 'connection-policy')
     }
     if (minimum > 0 && transport.connectionMethod !== 'proxy') {
-      throw new ConnectionError('Minimum connection level requires a native TCP connection', 'connection-policy')
+      throw new ConnectionError('Minimum connection level requires a native TCP connection', 'connection-policy', { settled: true })
     }
     let server = this.connectionSecurity.start(transport.connectionMethod, transport.server)
     if (minimum > 0) {
@@ -3406,11 +3406,11 @@ export class Connection extends BaseModule {
       } else if (err instanceof ScramServerVerificationError) {
         // Ends the retry loop with the proof message, which does not read as a wrong password.
         this.sendMachineEvent({ type: 'AUTH_ERROR', error: errorMsg, errorKind: 'unknown' }, 'attemptReconnect:server-unproven')
-      } else if (err instanceof ConnectionError && err.kind === 'connection-policy') {
+      } else if (err instanceof Error && (err as { settled?: unknown }).settled === true) {
         // Terminal, as a refused first sign-in is: the sign-in screen names it and waits for the
         // person, where a plain disconnect would let it sign in with remembered credentials.
         this.session = null
-        this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg, errorKind: err.kind, permanent: true }, 'attemptReconnect:policy-refused')
+        this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg, errorKind: 'connection-policy', permanent: true }, 'attemptReconnect:policy-refused')
       } else {
         // Signal machine: reconnect failed → back to waiting (attempt/delay are
         // saturated by the state machine once the backoff ceiling is reached).

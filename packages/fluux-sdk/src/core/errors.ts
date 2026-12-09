@@ -31,20 +31,6 @@ export class ConnectionCancelledError extends Error {
 }
 
 /**
- * A minimum connection level outcome that only the person can change: a choice that was not saved
- * or cannot be read, or a level this build or endpoint cannot offer. Reconnection stops on it
- * rather than repeating it. Recognized by the instance's `name` string, never `instanceof` or the
- * class's own name: each SDK entry point bundles its own class, and a minifier renames it.
- */
-export class MinimumLevelActionError extends Error {
-  constructor(message: string) {
-    super(message)
-    this.name = 'MinimumLevelActionError'
-    Object.setPrototypeOf(this, MinimumLevelActionError.prototype)
-  }
-}
-
-/**
  * Why a room join failed, in terms of what the user has to do about it.
  *
  * The wire condition alone does not answer that: `not-authorized` means "ask

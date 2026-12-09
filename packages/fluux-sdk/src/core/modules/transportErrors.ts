@@ -34,9 +34,16 @@ function isConnectionErrorKind(value: unknown): value is ConnectionErrorKind {
 
 /** Connection failure whose category does not depend on its display message. */
 export class ConnectionError extends Error {
-  constructor(message: string, readonly kind: ConnectionErrorKind, options?: ErrorOptions) {
+  /**
+   * Only the person can change the outcome, so reconnection ends rather than repeating it. Read as a
+   * property, never by class: each SDK entry point bundles its own class and a minifier renames it.
+   */
+  readonly settled: boolean
+
+  constructor(message: string, readonly kind: ConnectionErrorKind, options?: ErrorOptions & { settled?: boolean }) {
     super(message, options)
     this.name = 'ConnectionError'
+    this.settled = options?.settled === true
   }
 }
 

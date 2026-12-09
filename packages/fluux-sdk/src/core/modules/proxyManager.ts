@@ -60,11 +60,11 @@ export class ProxyManager {
 
   setMinimumLevel(value: number): void {
     if (!Number.isInteger(value) || value < 0 || value > 3) {
-      throw new ConnectionError('Minimum connection level is invalid; choose a supported minimum explicitly', 'connection-policy')
+      throw new ConnectionError('Minimum connection level is invalid; choose a supported minimum explicitly', 'connection-policy', { settled: true })
     }
     const adapter = this.deps.proxyAdapter
     if (value > 0 && (!adapter?.supportsMinimumConnectionLevel || adapter.supportsMinimumLevel?.(value) === false)) {
-      throw new ConnectionError('Minimum connection level requires a supported native TCP connection', 'connection-policy')
+      throw new ConnectionError('Minimum connection level requires a supported native TCP connection', 'connection-policy', { settled: true })
     }
     this.minimumLevel = value
   }
@@ -245,7 +245,7 @@ export class ProxyManager {
     const target = server || domain
 
     if (minimumLevel > 0 && /^wss?:\/\//i.test(target)) {
-      throw new ConnectionError('Minimum connection level requires a native TCP endpoint, not WebSocket', 'connection-policy')
+      throw new ConnectionError('Minimum connection level requires a native TCP endpoint, not WebSocket', 'connection-policy', { settled: true })
     }
 
     // Numbered minimums get an attempt-owned listener; no policy snapshot is reused.
