@@ -100,6 +100,7 @@ test('iOS preparation requires initialization rather than silently leaving defau
 // native binding starts. Under Node 26 that exit can tear down V8 while Node's main
 // thread still uses it, so the process dies with SIGSEGV after printing its output.
 // These tests only invoke Tauri commands that end through the binding's callback.
+// Reported upstream as tauri-apps/tauri#16770.
 
 // The build phase of a generated Xcode project (#1516). Outside `tauri ios build` and
 // `tauri ios dev`, Tauri refuses it before compiling Rust.
@@ -111,7 +112,7 @@ test('the npm entrypoint used by Xcode replaces the template before invoking Tau
   cpSync(resolve(repo, 'apps/fluux/src-tauri/tauri.conf.json'), resolve(native, 'tauri.conf.json'))
   assert.throws(() => execFileSync('npm', ['run', '--', 'tauri', ...xcodeBuildPhase], {
     cwd: app, stdio: 'pipe',
-  }), error => /must be running while Xcode builds the app/.test(error.stderr?.toString() ?? ''))
+  }), error => error.status === 1 && /must be running while Xcode builds the app/.test(error.stderr?.toString() ?? ''))
   const icon = readFileSync(resolve(catalog, 'AppIcon-512@2x.png'))
   assert.notEqual(icon.toString(), 'default template icon', 'direct Xcode builds must prepare the icon')
   assert.equal(icon.subarray(1, 4).toString(), 'PNG')
@@ -130,7 +131,7 @@ test('the Xcode entrypoint stops if icon preparation cannot complete', t => {
   const { app } = fixture(t, false)
   assert.throws(() => execFileSync('npm', ['run', '--', 'tauri', ...xcodeBuildPhase], {
     cwd: app, stdio: 'pipe',
-  }), error => error.status !== 0 && /tauri:ios:init/.test(error.stderr?.toString() ?? ''))
+  }), error => error.status === 1 && /tauri:ios:init/.test(error.stderr?.toString() ?? ''))
 })
 
 test('the wrapper preserves Tauri command failures', t => {
