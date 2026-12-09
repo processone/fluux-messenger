@@ -205,27 +205,35 @@ describe('RoomReadMarkers', () => {
     expect(iq).toHaveBeenCalledTimes(capped + 2)
   })
 
+  let probes: number
+  /**
+   * No recorded archive order: relating two rows needs the server's pages. Each walk reads
+   * pages in turn, each a list of archive ids, and the last page ends the archive; a single
+   * page answers every walk.
+   */
+  function unprovenOrder(duringProbe: () => void = () => {}, pages: readonly (readonly string[])[] = [[rows[1].stanzaId!]]) {
+    markers = new RoomReadMarkers(dependencies, () => focused)
+    probes = 0
+    const collectors = new Map<string, (stanza: Element) => void>()
+    dependencies.registerMAMCollector = (id, collector) => { collectors.set(id, collector); return () => { collectors.delete(id) } }
+    iq.mockImplementation(async request => {
+      const query = request.getChild('query', 'urn:xmpp:mam:2')
+      if (!query) return disco()
+      const page = Math.min(probes, pages.length - 1)
+      if (++probes === 1) duringProbe()
+      for (const id of pages[page]) collectors.get(query.attrs.queryid)!(xml('message', { from: roomJid }, xml('result', { xmlns: 'urn:xmpp:mam:2', queryid: query.attrs.queryid, id },
+        xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, xml('message', { type: 'groupchat', from: `${roomJid}/Bob` })))))
+      const last = page === pages.length - 1
+      return xml('iq', { type: 'result', from: roomJid }, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: String(last) },
+        ...last ? [] : [xml('set', { xmlns: 'http://jabber.org/protocol/rsm' }, xml('last', {}, pages[page].at(-1)!))]))
+    })
+  }
+
   // Intent: a presence change in the room never drops a marker being sent or received,
   // and nothing the new checks reject is sent or shown.
   describe('room presence landing during marker checks', () => {
     const presence = () => markers.observe(xml('presence', { from: `${roomJid}/Bob` }))
     const published = () => send.mock.calls.map(([stanza]) => stanza.getChild('displayed', 'urn:xmpp:chat-markers:0')!.attrs.id)
-    let probes: number
-    /** No recorded archive order: relating two rows needs the server's page. */
-    function unprovenOrder(duringProbe: () => void = () => {}) {
-      markers = new RoomReadMarkers(dependencies, () => focused)
-      probes = 0
-      const collectors = new Map<string, (stanza: Element) => void>()
-      dependencies.registerMAMCollector = (id, collector) => { collectors.set(id, collector); return () => { collectors.delete(id) } }
-      iq.mockImplementation(async request => {
-        const query = request.getChild('query', 'urn:xmpp:mam:2')
-        if (!query) return disco()
-        if (++probes === 1) duringProbe()
-        collectors.get(query.attrs.queryid)!(xml('message', { from: roomJid }, xml('result', { xmlns: 'urn:xmpp:mam:2', queryid: query.attrs.queryid, id: rows[1].stanzaId! },
-          xml('forwarded', { xmlns: 'urn:xmpp:forward:0' }, xml('message', { type: 'groupchat', from: `${roomJid}/Bob` })))))
-        return xml('iq', { type: 'result', from: roomJid }, xml('fin', { xmlns: 'urn:xmpp:mam:2', complete: 'true' }))
-      })
-    }
     const duringRoomCheck = (change: () => void = presence, answer = disco()) =>
       iq.mockImplementationOnce(async () => { change(); return answer })
 
@@ -996,6 +1004,12 @@ describe('RoomReadMarkers', () => {
     expect(markers.eligible(roomJid)).toBe(true)
   })
 
+  // The window's state before the work starts, then the focus change that interrupts it.
+  const focusChanges = [
+    ['regains', (m: RoomReadMarkers) => m.suspendViewing(), (m: RoomReadMarkers) => m.refreshForegroundConsent()],
+    ['loses', (m: RoomReadMarkers) => m.refreshForegroundConsent(), (m: RoomReadMarkers) => m.suspendViewing()],
+  ] as const
+
   // Intent: a read marker received while the window is away is kept and shown when a
   // focus change interrupts its room check, as it is without the focus change.
   describe('received marker whose room check a focus change interrupts', () => {
@@ -1006,10 +1020,7 @@ describe('RoomReadMarkers', () => {
     })
     const holdRoomChecks = () => iq.mockImplementation(() => new Promise(resolve => { held.push(resolve) }))
 
-    it.each([
-      ['regains', (m: RoomReadMarkers) => m.suspendViewing(), (m: RoomReadMarkers) => m.refreshForegroundConsent()],
-      ['loses', (m: RoomReadMarkers) => m.refreshForegroundConsent(), (m: RoomReadMarkers) => m.suspendViewing()],
-    ] as const)('shows the position once the window %s focus', async (_change, before, interrupt) => {
+    it.each(focusChanges)('shows the position once the window %s focus', async (_change, before, interrupt) => {
       await before(markers)
       holdRoomChecks()
       const received = markers.receive(roomJid, marker('archive-b'))
@@ -1054,6 +1065,34 @@ describe('RoomReadMarkers', () => {
       expect(held).toHaveLength(1)
       await received
       expect(markers.readers(roomJid, rows[1])).toHaveLength(0)
+    })
+  })
+
+  // Intent: a received marker that would move a reader line already shown is kept when a
+  // focus change lands during the archive order walk it needs, as without the focus change.
+  // A reconnect still ends the walk (docs/ROOM_READ_MARKERS.md: reconnect invalidates
+  // outdated operations).
+  describe('received marker whose order walk a focus change interrupts', () => {
+    it.each(focusChanges)('advances the shown reader with one walk once the window %s focus', async (_change, before, interrupt) => {
+      let interrupted: Promise<void> | undefined
+      unprovenOrder(() => { interrupted = interrupt(markers) })
+      await markers.receive(roomJid, marker('archive-a'))
+      await before(markers)
+      await markers.receive(roomJid, marker('archive-b'))
+      await interrupted
+      expect(markers.readers(roomJid, rows[0])).toHaveLength(0)
+      expect(markers.readers(roomJid, rows[1])).toMatchObject([{ occupantId: 'bob-id', nick: 'Bob' }])
+      expect(probes).toBe(1)
+      expect(send).not.toHaveBeenCalled()
+    })
+
+    it('stops reading archive pages when a reconnect interrupts the walk', async () => {
+      let reconnected: Promise<void> | undefined
+      unprovenOrder(() => { reconnected = markers.invalidateSession() }, [['archive-unloaded'], [rows[1].stanzaId!]])
+      await markers.receive(roomJid, marker('archive-a'))
+      await markers.receive(roomJid, marker('archive-b'))
+      await reconnected
+      expect(probes).toBe(1)
     })
   })
 

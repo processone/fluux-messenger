@@ -380,10 +380,12 @@ nor shown. Leaving or returning to the window likewise keeps a received marker
 whose room check it discarded, while it ends a pending view by expiring its viewing
 evidence. Each view or received marker gets at most 20 such rechecks, counted
 across retry delays; presence or focus changes that never settle beyond that drop
-it, until a later view or marker. Server archive order does not depend on the
-roster, so an order walk continues through presence changes, and an order it
-cannot prove is not retried for a presence. A room configuration change, leaving
-the room or a local data clear still discards the work.
+it, until a later view or marker. Server archive order depends on neither the
+roster nor the window's focus, so an order walk continues through presence and
+focus changes, and an order it cannot prove is not retried for a presence. After
+a walk that a focus change crossed, a received marker checks the room again before
+it is shown. A room configuration change, leaving the room or a local data clear
+still discards the work.
 
 ## Sending and receiving
 
