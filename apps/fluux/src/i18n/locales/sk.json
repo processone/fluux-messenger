@@ -1370,6 +1370,7 @@
             "toolLocations": "Kde nájsť tieto nástroje",
             "consoleLocation": "Po zapnutí tohto režimu otvorte konzolu z palety príkazov.",
             "serverLocation": "Pole vlastného servera sa zobrazí na prihlasovacej obrazovke.",
+            "minimumLocation": "Minimálna úroveň pripojenia sa zobrazuje na prihlasovacej obrazovke a po prihlásení v časti Pripojenie v Profil › Účet.",
             "title": "Pokročilé",
             "warning": "Tieto možnosti sú určené pre pokročilých používateľov. Ich zmena môže narušiť pripojenie alebo oslabiť zabezpečenie.",
             "empty": "Pokročilé možnosti sa zobrazia tu.",

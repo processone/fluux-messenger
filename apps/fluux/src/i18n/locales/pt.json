@@ -1369,6 +1369,7 @@
             "toolLocations": "Onde encontrar estas ferramentas",
             "consoleLocation": "Depois de ativar este modo, abra a consola através da paleta de comandos.",
             "serverLocation": "O campo do servidor personalizado aparece no ecrã de início de sessão.",
+            "minimumLocation": "O nível mínimo de ligação aparece no ecrã de início de sessão e, depois de iniciar sessão, em Conexão, em Perfil › Conta.",
             "title": "Avançado",
             "warning": "Estas opções destinam-se a utilizadores avançados. Alterá-las pode afetar a ligação ou enfraquecer a segurança.",
             "empty": "As opções avançadas aparecerão aqui.",

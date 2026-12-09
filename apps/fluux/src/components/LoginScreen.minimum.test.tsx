@@ -10,17 +10,21 @@ import en from '@/i18n/locales/en.json'
 import { loadNativeMinimumLevels } from '@/utils/nativeMinimumLevels'
 import { commitConnectionMinimum, connectionMinimumForSignIn } from '@/utils/connectionMinimum'
 import { LoginScreen } from './LoginScreen'
+import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 
 vi.unmock('@fluux/sdk')
 
 const native = vi.hoisted(() => ({ levels: [] as number[] }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async () => native.levels }))
+// Tests that only read the form turn the saved-credential sign-in off: it would still be running on a client
+// that afterEach has disconnected, and its late result would land in the next test's panel.
 const credentials = vi.hoisted(() => ({
+  saved: true,
   save: vi.fn(),
   remove: vi.fn(),
 }))
 vi.mock('@/utils/keychain', () => ({
-  hasSavedCredentials: () => true,
+  hasSavedCredentials: () => credentials.saved,
   getCredentials: async () => ({ jid: 'alex@xmpp.fixture.test', password: 'fixture-password', server: 'tls://127.0.0.1:5223' }),
   saveCredentials: credentials.save,
   deleteCredentials: credentials.remove,
@@ -44,8 +48,11 @@ let client: XMPPClient
 const policyRead = vi.fn(readConnectionMinimum)
 beforeEach(() => {
   vi.clearAllMocks()
+  credentials.saved = true
+  connectionStore.getState().reset()
   localStorage.clear()
   sessionStorage.clear()
+  useAdvancedModeStore.getState().setAdvancedMode(false)
   restore = setPlatformForTesting({ shell: 'desktop', os: 'linux' })
   client = new XMPPClient({ getMinimumConnectionLevel: policyRead })
   saveConnectionMinimum('alex@xmpp.fixture.test', 3)
@@ -251,8 +258,10 @@ describe('LoginScreen minimum refusal', () => {
   })
 
   it('lists the reported classical levels on the sign-in screen of a qualified phone build', async () => {
+    credentials.saved = false
     restore(); restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     localStorage.clear()
+    useAdvancedModeStore.getState().setAdvancedMode(true)
     native.levels = [1, 2]
     await loadNativeMinimumLevels()
     const i18n = createInstance()
@@ -260,5 +269,44 @@ describe('LoginScreen minimum refusal', () => {
     render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
     const select = await screen.findByLabelText(en.connectionMinimum.label)
     expect([...select.querySelectorAll('option')].map(option => option.value)).toEqual(['0', '1', '2'])
+  })
+
+  // FLM-1128: a saved level stays enforced with Advanced mode off, and the refused person sees the selector.
+  it('refuses a saved Level 2 with Advanced mode off and shows the selector beside the refusal', async () => {
+    saveConnectionMinimum('alex@xmpp.fixture.test', 2)
+    native.levels = [1, 2, 3]
+    await loadNativeMinimumLevels()
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+    render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
+    // The wording of each refusal belongs to the refusal panel's own tests; this test owns that the refused
+    // sign-in leaves the selector beside the panel and the saved level in force.
+    const refusal = await waitFor(() => {
+      const alert = screen.getAllByRole('alert').find(element => /minimum/i.test(element.textContent ?? ''))
+      expect(alert).toBeDefined()
+      return alert!
+    })
+    const select = screen.getByLabelText(en.connectionMinimum.label)
+    expect(select).toHaveValue('2')
+    expect(useAdvancedModeStore.getState().advancedMode).toBe(false)
+    expect(readConnectionMinimum('alex@xmpp.fixture.test')).toBe(2)
+    expect(refusal).toBeVisible()
+  })
+
+  // FLM-1128 spec 3: the selector follows the server field, in DOM and therefore Tab order.
+  it('places the selector after the Advanced mode switch and the server field', async () => {
+    credentials.saved = false
+    useAdvancedModeStore.getState().setAdvancedMode(true)
+    native.levels = [1, 2, 3]
+    await loadNativeMinimumLevels()
+    const i18n = createInstance()
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+    render(<I18nextProvider i18n={i18n}><XMPPProvider client={client}><LoginScreen /></XMPPProvider></I18nextProvider>)
+    const select = await screen.findByLabelText(en.connectionMinimum.label)
+    const toggle = screen.getByRole('switch', { name: en.login.advancedMode })
+    const server = document.getElementById('server')!
+    const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(follows(toggle, server)).toBe(true)
+    expect(follows(server, select)).toBe(true)
   })
 })

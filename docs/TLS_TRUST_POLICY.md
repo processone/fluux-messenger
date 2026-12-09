@@ -11,7 +11,15 @@ row shows the transport, and says Encrypted over secure WebSocket, Not encrypted
 connection while reconnecting.
 
 Desktop sign-in and Account settings also offer an optional Minimum connection
-level: No minimum, Level 1 or higher, Level 2 or higher, or Level 3 only. The live
+level: No minimum, Level 1 or higher, Level 2 or higher, or Level 3 only. It is an
+advanced option: it appears while Advanced mode is on, and stays visible whenever the
+account has a saved level other than No minimum (Level 1 to 3, invalid or unreadable),
+so that level can still be changed explicitly. Turning Advanced mode off never lowers
+a saved level, and a sign-in refused by it shows the selector beside the refusal. Once
+shown for an address, it stays on that screen until the person leaves it or types
+another address. On sign-in it sits after the server field, under the Advanced mode
+switch. After sign-in it is in Profile > Account, under Connection, and Settings >
+Advanced says where to find it. The web build never shows it. The live
 level remains separate from that chosen requirement. Neither describes message
 encryption or server-to-server connections. The browser remains reporting-only for
 minimum enforcement. Mobile builds enforce the same gate but list a level only when

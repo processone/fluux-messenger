@@ -1365,6 +1365,7 @@
             "toolLocations": "Hvar eru þessi verkfæri?",
             "consoleLocation": "Opnaðu stjórnborðið úr skipanavalmyndinni þegar þessi hamur hefur verið virkjaður.",
             "serverLocation": "Reiturinn fyrir sérsniðinn þjón birtist á innskráningarskjánum.",
+            "minimumLocation": "Lágmarkstengingarstigið birtist á innskráningarskjánum og, eftir innskráningu, undir Tenging í Prófíll › Reikningur.",
             "title": "Ítarlegt",
             "warning": "Þessir valkostir eru fyrir lengra komna notendur. Að breyta þeim getur rofið tenginguna eða veikt öryggi.",
             "empty": "Ítarlegir valkostir birtast hér.",
