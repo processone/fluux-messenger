@@ -6,11 +6,12 @@ harness, against disposable loopback servers. It is not part of the deterministi
 
 What it covers, in one session:
 
-1. Prosody with a self-signed certificate, over direct TLS and STARTTLS: the sign-in is refused, **Review certificate** is
-   offered, **Trust and retry** with the field empty signs in, the connection details say *certificate you trusted*, and
-   **Forget certificate** in Profile returns the account to refusal.
-2. Prosody with a private-authority leaf and its chain: a fingerprint one digit off keeps Trust and retry disabled; the
-   exact fingerprint signs in.
+1. Prosody with a self-signed certificate, over direct TLS and STARTTLS, once with the fingerprint typed and once with the
+   field empty: the sign-in is refused, **Review certificate** is offered, **Trust and retry** signs in, the connection
+   details say *certificate you trusted*, and **Forget certificate** in Profile returns the account to refusal. A typed
+   fingerprint one digit off keeps Trust and retry disabled.
+2. Prosody with a private-authority leaf and its chain, over STARTTLS (as step 1) and direct TLS: the typed fingerprint
+   signs in.
 3. A second account on the same server stays refused, and trusting for it leaves the first account's saved record unchanged.
 4. A different certificate on the trusted account: **Certificate changed** with both fingerprints, no sign-in, no reconnect, and
    Forget certificate on the panel.

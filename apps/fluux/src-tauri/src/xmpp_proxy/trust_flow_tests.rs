@@ -479,6 +479,20 @@ async fn live_prosody() {
         return;
     }
 
+    // Another account's certificate for another domain, which Forget must leave alone.
+    trusted::save(
+        "carol@other.example",
+        &trusted::TrustedCertificate {
+            domain: "other.example".into(),
+            fingerprint: presented.clone(),
+            host: "127.0.0.1".into(),
+            port: 5223,
+            route: trusted::Route::DirectTls,
+            saved_at: 1,
+        },
+    )
+    .unwrap();
+
     for (route, server, minimum) in [("direct TLS", &direct, 0u8), ("STARTTLS", &starttls, 0), ("direct TLS minimum 2", &direct, 2)] {
         // Unknown issuer: refused before any XMPP byte, then reviewed.
         let url = live_start(server, LIVE_ME, minimum).await;
@@ -513,6 +527,7 @@ async fn live_prosody() {
         trusted::forget(LIVE_ME).unwrap();
         let url = live_start(server, LIVE_ME, minimum).await;
         live_refused(&url, "live-6", "certificate-untrusted").await;
+        assert_eq!(trusted::get("carol@other.example").unwrap().map(|c| c.fingerprint), Some(presented.clone()), "Forget removed another account's certificate");
         stop_proxy().await.unwrap();
     }
 }

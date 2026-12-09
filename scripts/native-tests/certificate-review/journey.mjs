@@ -141,14 +141,15 @@ export async function run(client, config, evidence, appPid, picture) {
     await note(label, { alert: result.alert, review: result.review })
   }
 
-  // 1. Self-signed certificate, direct TLS and STARTTLS: refused, reviewed with the field empty, trusted, signed in as a pinned certificate, then forgotten.
-  for (const route of ['tls', 'tcp']) {
-    const port = data.ports.self[route]
-    const label = `self-signed-${route}`
+  // 1. Direct TLS and STARTTLS, typed and empty field: refused, reviewed, trusted, signed in as a pinned certificate, then forgotten.
+  // The private-authority leaf over direct TLS is step 2.
+  for (const [server, route, mode] of [['self', 'tls', 'typed'], ['self', 'tcp', 'typed'], ['self', 'tls', 'empty'], ['self', 'tcp', 'empty'], ['private', 'tcp', 'typed']]) {
+    const port = data.ports[server][route]
+    const label = `${server === 'self' ? 'self-signed' : server}-${route}-${mode}`
     await expectRefusedWithReview(`${label}-first`, await signIn(account, url(route, port)))
-    const result = await trust(data.fingerprints.self, 'empty')
+    const result = await trust(data.fingerprints[server], mode)
     assert.equal(result.signedIn, true, `${label}: trusting must sign in`)
-    signedIn.self = (signedIn.self ?? 0) + 1
+    signedIn[server] = (signedIn[server] ?? 0) + 1
     const line = await identityLine()
     assert.match(line, /certificate you trusted/i)
     assert.ok(await stored(account), 'The certificate was not saved after the fresh handshake')
@@ -162,7 +163,7 @@ export async function run(client, config, evidence, appPid, picture) {
   await expectRefusedWithReview('private-first', await signIn(account, url('tls', data.ports.private.tls)))
   const privateResult = await trust(data.fingerprints.private, 'typed')
   assert.equal(privateResult.signedIn, true, 'The typed fingerprint must sign in')
-  signedIn.private = (signedIn.private ?? 0) + 1
+  signedIn.private += 1
   await note('private-trusted', { identity: await identityLine() })
   const privateRecord = await stored(account)
   assert.ok(privateRecord)
@@ -221,13 +222,8 @@ export async function run(client, config, evidence, appPid, picture) {
 
   // 7. Sign in by domain only: SRV lists a direct TLS and a STARTTLS endpoint presenting the same certificate, and one Trust and retry completes.
   if (data.srv) {
-    await freshLogin()
-    await fill('#jid', account)
-    await fill('#password', data.password)
-    if (await client.execute('return document.querySelector("#remember").checked')) await click('#remember')
-    await click('button[type="submit"]')
-    const viaSrv = await outcome()
-    await expectRefusedWithReview('srv-first', viaSrv)
+    // An empty server field and no minimum: the form still holds the previous step's address and level.
+    await expectRefusedWithReview('srv-first', await signIn(account, ''))
     const trusted = await trust(data.fingerprints.self, 'empty')
     assert.equal(trusted.signedIn, true, 'Trust and retry by domain must complete on the first retry')
     signedIn.self += 1
