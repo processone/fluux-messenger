@@ -297,16 +297,7 @@ describe('XMPPClient Roster', () => {
         },
       ])
 
-      // Call the iqCallee handler directly (simulates xmpp.js iq-callee behavior)
-      const result = mockXmppClientInstance.iqCallee._call(
-        'jabber:iq:roster',
-        'query',
-        { stanza: rosterPush },
-        'set'
-      )
-
-      // Handler should return truthy to indicate it handled the IQ
-      expect(result).toBe(true)
+      mockXmppClientInstance._receive(rosterPush)
 
       expect(emitSDKSpy).toHaveBeenCalledWith('contacts:contact', {
         contact: {
@@ -342,12 +333,7 @@ describe('XMPPClient Roster', () => {
         },
       ])
 
-      mockXmppClientInstance.iqCallee._call(
-        'jabber:iq:roster',
-        'query',
-        { stanza: rosterPush },
-        'set'
-      )
+      mockXmppClientInstance._receive(rosterPush)
 
       expect(emitSDKSpy).toHaveBeenCalledWith('contacts:contact-removed', { jid: 'removed@example.com' })
     })
@@ -374,12 +360,7 @@ describe('XMPPClient Roster', () => {
         },
       ])
 
-      mockXmppClientInstance.iqCallee._call(
-        'jabber:iq:roster',
-        'query',
-        { stanza: rosterPush },
-        'set'
-      )
+      mockXmppClientInstance._receive(rosterPush)
 
       expect(emitSDKSpy).toHaveBeenCalledWith('contacts:contact', {
         contact: {
