@@ -271,6 +271,7 @@ export class Chat extends BaseModule {
         const forwardedDelay = forwarded?.getChild('delay', NS_DELAY)
           ?? stanza.getChild('delay', NS_DELAY)
           ?? delayEl
+        if (this.replayedStanzas.has(stanza)) this.replayedStanzas.add(forwardedMessage)
         return this.handleMessageInternal(forwardedMessage, {
           isCarbonCopy: true,
           isSentCarbon: !!carbonSent,
@@ -2513,8 +2514,14 @@ export class Chat extends BaseModule {
       this.deps.emitSDK('chat:conversation', { conversation })
     }
 
+    // A resumed stream's resend can repeat a copy the client already stored,
+    // so the chat store checks such a resend against the local archive.
+    const resentAfterResume = !!message.isDelayed && !isOutgoing
+      && this.replayedStanzas.has(stanza)
+      && isDelayStampedByOwnServer(stanza, this.deps.getCurrentJid(), delayEl)
+
     // SDK event only - binding calls store.addMessage
-    this.deps.emitSDK('chat:message', { message, isLiveArrival: true })
+    this.deps.emitSDK('chat:message', { message, isLiveArrival: true, ...(resentAfterResume && { resentAfterResume: true }) })
     return message
   }
 

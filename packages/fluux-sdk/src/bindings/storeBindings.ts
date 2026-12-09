@@ -234,10 +234,13 @@ export function createStoreBindings(
   // Chat Events (1:1 Messaging)
   // ============================================================================
 
-  on('chat:message', ({ message, isLiveArrival }) => {
+  on('chat:message', ({ message, isLiveArrival, resentAfterResume }) => {
     const stores = getStores()
-    recordMessageIngress('chat', message.conversationId)
-    stores.chat.addMessage(message, { isLiveArrival })
+    stores.chat.addMessage(message, {
+      onAccepted: () => recordMessageIngress('chat', message.conversationId),
+      isLiveArrival,
+      resentAfterResume,
+    })
   })
 
   on('chat:conversation', ({ conversation }) => {
