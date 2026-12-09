@@ -115,6 +115,19 @@ for (const theme of ['light', 'dark'] as const) {
       expect(await page.evaluate(() => document.querySelector('.login-surface')!.getBoundingClientRect().top)).toBe(INSET)
     })
 
+    test('room with the member list open: its back button and title clear the inset', async ({ page }) => {
+      await boot(page, '#/rooms/team%40conference.fluux.chat')
+      await page.getByRole('button', { name: 'Show members' }).click()
+      const members = page.locator('div.edge-top.absolute.inset-0')
+      await expect(members).toBeVisible()
+      await shot(page, 'room-members')
+      expect(await members.evaluate(el => el.getBoundingClientRect().top)).toBe(0)
+      expect(await colourAt(page, 220, 2)).toBe(await colourAt(page, 220, INSET + 4))
+      const tops = await controlTops(page)
+      expect(tops.length).toBeGreaterThan(0)
+      for (const c of tops) expect.soft(c.top, c.name).toBeGreaterThanOrEqual(INSET)
+    })
+
     for (const [name, hash] of [
       ['conversation-list', '#/messages'],
       ['conversation', '#/messages/emma%40fluux.chat'],

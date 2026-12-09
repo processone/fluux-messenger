@@ -98,7 +98,6 @@ const SUITES = [
   { name: 'connection-step', testMatch: 'connection-step.ts' },
   { name: 'connection-security', testMatch: 'connection-security.ts' },
   { name: 'hinge-layout', testMatch: 'hinge-layout.ts' },
-  { name: 'ios-top-edge', testMatch: 'ios-top-edge.ts' },
   { name: 'harness-activate-chat', testMatch: 'harness-activate-chat.ts' },
   { name: 'harness-navigate-room', testMatch: 'harness-navigate-room.ts' },
   { name: 'harness-boot-readiness', testMatch: 'harness-boot-readiness.ts' },
@@ -218,6 +217,13 @@ export default defineConfig({
     {
       name: 'anomaly-chromium',
       testMatch: 'anomaly-smoke.ts',
+      use: { ...devices['Desktop Chrome'] },
+    },
+    // Chromium only: Emulation.setSafeAreaInsetsOverride is a CDP command, which
+    // Playwright exposes only in Chromium; WebKit cannot emulate UIKit insets.
+    {
+      name: 'ios-top-edge-chromium',
+      testMatch: 'ios-top-edge.ts',
       use: { ...devices['Desktop Chrome'] },
     },
     // WebKit only: it checks the harness's fast failure when macOS WebKit terminates a page

@@ -1249,7 +1249,7 @@ function ChatLayoutContent() {
               covered={mobileOccupants && !previewOccupantsBack}
               onCloseMobileOccupants={() => occupantsPane.back(() => setShowRoomOccupants(false))}
               renderMobileOccupants={mobileOccupants ? (panel) => (
-                <div ref={occupantPaneRef} className={`absolute inset-0 z-10 flex flex-col bg-fluux-chat ${previewOccupantsBack ? 'shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : ''}`}>
+                <div ref={occupantPaneRef} className={`edge-top absolute inset-0 z-10 flex flex-col bg-fluux-chat ${previewOccupantsBack ? 'shadow-[-8px_0_24px_rgba(0,0,0,0.18)]' : ''}`}>
                   {panel}
                 </div>
               ) : undefined}

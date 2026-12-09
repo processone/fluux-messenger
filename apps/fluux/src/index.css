@@ -1271,7 +1271,9 @@ html, body {
     padding-top: 0;
   }
   :root[data-edge-top] .edge-top {
-    padding-top: env(safe-area-inset-top);
+    /* --edge-top-min keeps a surface's own top padding where the inset is 0
+       (landscape) instead of replacing it. */
+    padding-top: max(var(--edge-top-min, 0px), env(safe-area-inset-top));
   }
   /* The rail and the list header already pad their top, so they add the inset. */
   :root[data-edge-top] .icon-rail.edge-top {
