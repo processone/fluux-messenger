@@ -526,8 +526,25 @@ describe('stream management resumption against a controlled XMPP server', { time
     await disconnected
     await sleep(500) // the rest of what the resumption held would have reached the feed by now
 
-    expect(new Set(reached)).toEqual(new Set(['away-1']))
+    expect(reached).toEqual(['away-1'])
     expect(received.map(message => message.id)).toEqual(['away-1'])
+  })
+
+  // A roster push the server resends behind the resumption is held with the messages around it:
+  // xmpp.js's IQ handler answers it on arrival, but subscribers receive it once, in its place.
+  it('delivers a roster push resent behind an inline resumption once, in its place among the held messages', async () => {
+    await signInWatchingRoom(true)
+    server.held.splice(1, 0, '<iq xmlns="jabber:client" type="set" to="alice@example.com/web" id="push-held"><query xmlns="jabber:iq:roster"><item jid="carol@example.com" subscription="both"/></query></iq>')
+    const order: string[] = []
+    client.subscribe('connection:status', ({ status }) => { if (status === 'online') order.push('online') })
+    client.onStanza(stanza => {
+      const id = String(stanza.attrs.id)
+      if (id.startsWith('away-') || id === 'push-held') order.push(id)
+    })
+    server.drop()
+    await until(() => inlineResumes() === 1 && order.includes('away-5'))
+
+    expect(order).toEqual(['online', 'away-1', 'push-held', 'away-2', 'away-3', 'away-4', 'away-5'])
   })
 
   it('after a real server restart starts a new session, catches up from the archive and rejoins the room once', async () => {
