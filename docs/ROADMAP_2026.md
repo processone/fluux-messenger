@@ -27,10 +27,15 @@ so that no GPL or AGPL code we don't own enters the client. OMEMO 2 (`urn:xmpp:o
 first, followed by the legacy `eu.siacs.conversations.axolotl` envelope, which most clients
 still use. OMEMO is not scheduled for a release.
 
-Known limit to fix before the app uses OMEMO: when two devices start a conversation at the same
-moment, a late first message of the losing handshake that arrives after a reply can replace the
-working session until the other device starts a new one. The fix is bounded prior-session
-recovery; it is required before any wiring work starts.
+Crossed session starts: when two devices start a conversation at the same moment, the exchange
+whose initiator identity key sorts higher wins on both ends. The winner keeps its session when the
+loser's first message arrives late, including after the winner already received a reply, for up to
+one hour after that reply (`CROSSED_START_WINDOW_MS`). The late message is still read, from a
+session that is never stored, and nothing is written until it authenticates. No older session is
+kept: a key exchange from a device that really lost its state keeps being resent, and the first
+copy after the window replaces the session as before. Known limit: a lost-state device with a
+lower-sorting identity that restarts within that hour of a confirmed session waits for the window
+to end before its new session takes over.
 
 ### MLS (future)
 
