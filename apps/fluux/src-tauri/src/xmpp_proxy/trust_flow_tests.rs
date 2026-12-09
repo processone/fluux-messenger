@@ -315,3 +315,168 @@ async fn trusting_by_domain_completes_when_the_first_srv_endpoint_refuses_first(
     dns::TEST_SRV.lock().unwrap().clear();
     stop_proxy().await.unwrap();
 }
+
+// ── Live proof against a disposable Prosody ────────────────────────────────────────────────
+// Not part of the normal gate: it needs a server on 127.0.0.1 (direct TLS 5223, STARTTLS 5222,
+// virtual host "localhost", user alice) and runs only when FLUUX_LIVE_CERT names the PEM the
+// server presents. FLUUX_LIVE_MODE=trust walks the whole trust flow over both routes;
+// FLUUX_LIVE_MODE=changed expects a trusted account to be refused with a different certificate.
+
+const LIVE_DOMAIN: &str = "localhost";
+const LIVE_ME: &str = "alice@localhost";
+
+/// Signs in over the proxy like the app does: open, then SASL PLAIN once TLS is up.
+/// Returns whether the server answered success, after the proxy reported its identity.
+async fn live_sign_in(url: &str, token: &str) -> Result<(String, bool), String> {
+    use futures_util::SinkExt;
+    let (mut socket, _) = tokio_tungstenite::connect_async(if url.contains('?') {
+        format!("{url}&fluux-attempt={token}")
+    } else {
+        format!("{url}/?fluux-attempt={token}")
+    })
+        .await
+        .map_err(|e| e.to_string())?;
+    socket
+        .send(Message::Text(
+            format!("<open xmlns='urn:ietf:params:xml:ns:xmpp-framing' to='{LIVE_DOMAIN}' version='1.0'/>").into(),
+        ))
+        .await
+        .map_err(|e| e.to_string())?;
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    let mut identity = None;
+    let mut authenticated = false;
+    let mut sent_auth = false;
+    while tokio::time::Instant::now() < deadline {
+        if identity.is_none() {
+            if let Some(snapshot) = trust::snapshot(token) {
+                let value = serde_json::to_value(&snapshot).unwrap();
+                if value["phase"] == "connected" {
+                    identity = value["report"]["identity"].as_str().map(str::to_owned);
+                }
+            }
+        }
+        match tokio::time::timeout(std::time::Duration::from_millis(100), socket.next()).await {
+            Ok(Some(Ok(Message::Close(frame)))) => {
+                return Err(frame.map(|f| f.reason.to_string()).unwrap_or_default());
+            }
+            Ok(Some(Ok(Message::Text(text)))) => {
+                if text.contains("<success") {
+                    authenticated = true;
+                    break;
+                }
+                if text.contains("<mechanisms") && !sent_auth {
+                    sent_auth = true;
+                    // "\0alice\0secret-pass"
+                    socket
+                        .send(Message::Text(
+                            "<auth xmlns='urn:ietf:params:xml:ns:xmpp-sasl' mechanism='PLAIN'>AGFsaWNlAHNlY3JldC1wYXNz</auth>".into(),
+                        ))
+                        .await
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(None) => return Err("closed".into()),
+            _ => {}
+        }
+    }
+    let _ = socket.close(None).await;
+    Ok((identity.unwrap_or_default(), authenticated))
+}
+
+async fn live_refused(url: &str, token: &str, class: &str) {
+    match live_sign_in(url, token).await {
+        Err(reason) => assert!(reason.contains(class), "{token}: {reason}"),
+        Ok((identity, _)) => panic!("{token}: signed in as {identity}, wanted {class}"),
+    }
+}
+
+async fn live_start(server: &str, account: &str, minimum: u8) -> String {
+    page_started();
+    start_proxy(
+        server.to_owned(),
+        None,
+        Minimum::from_level(minimum).unwrap_or(Minimum::None),
+        Some(account.to_owned()),
+        WINDOW.to_owned(),
+    )
+    .await
+    .map(|started| if minimum > 0 { format!("{}&fluux-minimum={minimum}", started.url) } else { started.url })
+    .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "needs a disposable Prosody; see the comment above"]
+async fn live_prosody() {
+    let Ok(cert_path) = std::env::var("FLUUX_LIVE_CERT") else { return };
+    let _proxy = PROXY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = trusted::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let leaf = CertificateDer::from_pem_slice(&std::fs::read(&cert_path).unwrap()).unwrap();
+    let presented = pinned::fingerprint(&leaf);
+    let direct = format!("tls://127.0.0.1:5223?domain={LIVE_DOMAIN}");
+    let starttls = format!("tcp://127.0.0.1:5222?domain={LIVE_DOMAIN}");
+    let store = std::env::temp_dir().join(format!("fluux-live-{}.json", std::process::id()));
+    trusted::reset_for_tests(store);
+    let mode = std::env::var("FLUUX_LIVE_MODE").unwrap_or_else(|_| "trust".into());
+
+    if mode == "changed" {
+        let old = std::env::var("FLUUX_LIVE_OLD_FP").expect("FLUUX_LIVE_OLD_FP");
+        trusted::save(
+            LIVE_ME,
+            &trusted::TrustedCertificate {
+                domain: LIVE_DOMAIN.into(),
+                fingerprint: old.clone(),
+                host: "127.0.0.1".into(),
+                port: 5223,
+                route: trusted::Route::DirectTls,
+                saved_at: 1,
+            },
+        )
+        .unwrap();
+        let url = live_start(&direct, LIVE_ME, 0).await;
+        live_refused(&url, "live-changed", "certificate-changed").await;
+        let review = trusted::refusal_for(LIVE_ME, WINDOW).expect("a review");
+        assert_eq!(review.kind, trusted::ReviewKind::Changed);
+        assert_eq!(review.saved_fingerprint.as_deref(), Some(old.as_str()));
+        assert_eq!(review.fingerprint, presented);
+        println!("LIVE changed: refused, saved={old} presented={presented}");
+        stop_proxy().await.unwrap();
+        return;
+    }
+
+    for (route, server, minimum) in [("direct TLS", &direct, 0u8), ("STARTTLS", &starttls, 0), ("direct TLS minimum 2", &direct, 2)] {
+        // Unknown issuer: refused before any XMPP byte, then reviewed.
+        let url = live_start(server, LIVE_ME, minimum).await;
+        live_refused(&url, "live-1", "certificate-untrusted").await;
+        let review = trusted::refusal_for(LIVE_ME, WINDOW).expect("a reviewable refusal");
+        assert_eq!(review.fingerprint, presented);
+        // A fingerprint one digit off approves nothing.
+        let mut wrong = presented.clone();
+        wrong.replace_range(0..1, if presented.starts_with('0') { "1" } else { "0" });
+        assert!(trusted::approve(LIVE_ME, WINDOW, &review.challenge, &wrong).is_err());
+        // Another account on the same server is not trusted by this review.
+        let other = live_start(server, "bob@localhost", minimum).await;
+        live_refused(&other, "live-other", "certificate-untrusted").await;
+        let review = trusted::refusal_for(LIVE_ME, WINDOW).expect("still reviewable");
+        assert!(trusted::get("bob@localhost").unwrap().is_none());
+        // Trust with the shown fingerprint (what an empty field sends), then the fresh handshake.
+        let url = live_start(server, LIVE_ME, minimum).await;
+        live_refused(&url, "live-2", "certificate-untrusted").await;
+        let review = trusted::refusal_for(LIVE_ME, WINDOW).unwrap_or(review);
+        trusted::approve(LIVE_ME, WINDOW, &review.challenge, &presented).unwrap();
+        let (identity, authenticated) = live_sign_in(&url, "live-3").await.expect("signs in");
+        println!("LIVE {route}: identity={identity} authenticated={authenticated}");
+        assert_eq!(identity, "pinned");
+        assert!(authenticated, "SASL PLAIN did not succeed");
+        assert_eq!(trusted::get(LIVE_ME).unwrap().unwrap().fingerprint, presented);
+        // A restart keeps it; the other account stays untrusted; Forget returns to normal checks.
+        stop_proxy().await.unwrap();
+        let url = live_start(server, LIVE_ME, minimum).await;
+        assert_eq!(live_sign_in(&url, "live-4").await.expect("restart").0, "pinned");
+        let other = live_start(server, "bob@localhost", minimum).await;
+        live_refused(&other, "live-5", "certificate-untrusted").await;
+        trusted::forget(LIVE_ME).unwrap();
+        let url = live_start(server, LIVE_ME, minimum).await;
+        live_refused(&url, "live-6", "certificate-untrusted").await;
+        stop_proxy().await.unwrap();
+    }
+}
