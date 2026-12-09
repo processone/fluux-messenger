@@ -117,7 +117,7 @@ export function SettingsView({ onBack, onSubPageBack, showOverview = false }: Se
           </button>
         )}
         {CategoryIcon && <CategoryIcon className="size-5 shrink-0 text-fluux-muted me-2" />}
-        <div className="min-w-0 py-2 md:py-0">
+        <div className="pane-header-text min-w-0 py-2 md:py-0">
           <h2 className="type-view-title text-fluux-text truncate !leading-tight">{headerLabel}</h2>
           {categoryDescription && (
             <p className="text-xs text-fluux-muted break-words md:truncate">{categoryDescription}</p>

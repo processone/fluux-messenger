@@ -175,5 +175,18 @@ for (const phone of PHONES) {
       await expect(listColumn).toBeVisible()
       await expect(backdrop).toBeVisible()
     })
+
+    test('the Settings header lines up with the list header', async ({ page, browserName }) => {
+      await boot(page, browserName)
+      await page.locator('[data-nav="settings"]').click()
+      await expect(page.locator('main .pane-header-min')).toBeVisible()
+      const dividers = () => page.evaluate(() => {
+        const bottom = (selector: string) => document.querySelector(selector)!.getBoundingClientRect().bottom
+        return bottom('main .pane-header-min') - bottom('[data-testid="sidebar-header"]')
+      })
+      // The content panel's own 1 px frame sits the main pane one pixel lower beside the list, as for the chat header.
+      await expect.poll(async () => Math.abs(await dividers())).toBeLessThanOrEqual(1)
+      expect((await box(page, '[data-testid="sidebar-header"]'))!.height).toBeCloseTo(44, 0)
+    })
   })
 }

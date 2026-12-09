@@ -2125,6 +2125,7 @@ input[type="range"]::-moz-range-thumb {
 @media (min-width: 768px) {
   .pane-header-min {
     height: 3.5rem;
+    height: round(3.5rem, 1px);
   }
 }
 /* A touch screen in landscape (hooks/usePaneMode sets data-compact-landscape) has about 390 px of
@@ -2135,12 +2136,18 @@ input[type="range"]::-moz-range-thumb {
   height: round(2.75rem, 1px);
 }
 :root[data-compact-landscape] .pane-header-min {
-  min-height: 2.75rem;
+  min-height: 0;
+  height: 2.75rem;
+  height: round(2.75rem, 1px);
 }
-@media (min-width: 768px) {
-  :root[data-compact-landscape] .pane-header-min {
-    height: 2.75rem;
-  }
+/* In compact landscape the description is one truncated line, so the header holds the fixed height at any width. */
+:root[data-compact-landscape] .pane-header-min .pane-header-text {
+  padding-block: 0;
+}
+:root[data-compact-landscape] .pane-header-min .pane-header-text > p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* The list beside the chat is the rail plus 13.65rem, so it widens with the text size instead of
    following the width saved on a desktop. */
