@@ -51,14 +51,14 @@ async function script(name: string) {
   return {
     c,
     say: (to: string, body: string) => c.send(xml('message', { to: `${to}@localhost`, type: 'chat', id: randomUUID() }, xml('body', {}, body))),
-    /** The jids the node's single item lists, in order; empty when the node does not exist yet. */
-    async pins(): Promise<string[]> {
+    /** The jids the node's single item lists, in order; undefined when the node does not exist, [] when it holds an empty list. */
+    async pins(): Promise<string[] | undefined> {
       const reply = await c.iqCaller.request(xml('iq', { type: 'get' }, xml('pubsub', { xmlns: PUBSUB }, xml('items', { node: NODE })))).catch((error: { element?: { getChild(n: string): unknown } }) => {
         if (error.element?.getChild('item-not-found')) return undefined
         throw error
       })
       const item = reply?.getChild('pubsub', PUBSUB)?.getChild('items')?.getChildren('item')[0]
-      return item ? item.getChild('pinned')?.getChildren('pin').map((p: { attrs: { jid: string } }) => p.attrs.jid) ?? [] : []
+      return item ? item.getChild('pinned')?.getChildren('pin').map((p: { attrs: { jid: string } }) => p.attrs.jid) ?? [] : undefined
     },
     /** Start from a server that has never seen the node, so a rerun on the same lab proves the same thing. */
     async dropNode() {
@@ -85,11 +85,11 @@ test('two clients of one account converge on merged pins, and removals unpin', a
   const A = await connect(browser)
   const B = await connect(browser)
   try {
-    expect(await reader.pins()).toEqual([])
+    expect(await reader.pins()).toBeUndefined()
     for (const n of PEERS) await peers[n].say('alice', `hello from ${n}`)
     for (const c of [A, B]) for (const n of PEERS) await expect(c.page.getByRole('complementary').getByText(n, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
-    // Nothing is published before a pin exists, even though both sessions have read the node.
-    expect(await reader.pins()).toEqual([])
+    // The node is still absent: neither session published after reading it, and no pin exists yet.
+    expect(await reader.pins()).toBeUndefined()
 
     // A pins bob from the row menu: B shows the chip from the server's push, and the node holds it.
     await pinFromRow(A.page, 'bob')
@@ -116,7 +116,7 @@ test('two clients of one account converge on merged pins, and removals unpin', a
     await expect.poll(() => reader.pins(), { timeout: 15_000 }).toEqual([])
     await expect.poll(() => chipJids(B.page), { timeout: 15_000 }).toEqual([])
 
-    // Pins are on the device before the server answers: reload shows them without waiting for the connection.
+    // After a reload the pin shows again once the app has signed in and read the node (the node also holds it).
     await pinFromRow(A.page, 'dave')
     await expect.poll(() => reader.pins(), { timeout: 15_000 }).toEqual(['dave@localhost'])
     await A.page.reload()

@@ -60,6 +60,27 @@ test('pins a chat and a room, reorders them, opens one and saves the order', asy
   await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
 })
 
+// Intent: the conversation header's ⋯ menu pins and unpins the open chat or room, like the sidebar row menu.
+test('pins and unpins from the conversation header menu', async ({ page }) => {
+  await boot(page, 1280)
+  await page.locator('[data-nav="messages"]').click()
+  await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click()
+  await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Pin to top bar' }).click()
+  await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
+
+  await page.locator('[data-nav="rooms"]').click()
+  await page.getByRole('complementary').getByText('Design Review', { exact: true }).click()
+  await page.getByRole('button', { name: 'Room actions' }).click()
+  await page.getByRole('menuitem', { name: 'Pin to top bar' }).click()
+  await expect.poll(() => names(page)).toEqual(['Emma Wilson', 'Design Review'])
+
+  await page.getByRole('button', { name: 'Room actions' }).click()
+  await page.getByRole('menuitem', { name: 'Unpin from top bar' }).click()
+  await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
+})
+
 test('shows no bar and no pin entry on a narrow window', async ({ page }) => {
   await boot(page, 390)
   await page.locator('[data-nav="messages"]').click()
@@ -81,10 +102,9 @@ test('keeps 160 px of the bar free while pins fold into +N', async ({ page }) =>
   }
   await expect.poll(async () => (await chips(page).count())).toBeGreaterThan(0)
   const freeWidth = () => page.evaluate(() => {
-    const bar = document.querySelector('.window-drag-region') as HTMLElement
     const row = document.querySelector('[data-testid="pinned-chips"]') as HTMLElement
-    const pill = bar.getBoundingClientRect()
-    return Math.round(pill.right - row.getBoundingClientRect().right)
+    const pill = document.querySelector('.window-drag-region [aria-label="Open command palette"]') as HTMLElement
+    return Math.round(pill.getBoundingClientRect().left - row.getBoundingClientRect().right)
   })
   let previousVisible = Infinity
   for (const width of [1280, 1000, 800]) {
