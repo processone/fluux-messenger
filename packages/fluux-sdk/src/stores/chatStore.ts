@@ -598,9 +598,10 @@ interface ChatState {
   deleteConversation: (id: string) => void
   /**
    * A delayed incoming message a resumed stream resent commits once the local
-   * archive was checked for it, and counts as unread only if the archive did not
-   * hold it already. Later arrivals and message updates for its conversation wait
-   * behind that check.
+   * archive was checked for it. It counts as unread unless the archive holds a
+   * copy and the conversation's preview is that message or a newer one, which
+   * shows the conversation's state already counted it. Later arrivals and message
+   * updates for its conversation wait behind that check.
    */
   addMessage: (msg: Message, options?: { isLiveArrival?: boolean; resentAfterResume?: boolean; onAccepted?: () => void }) => void
   markAsRead: (conversationId: string) => void

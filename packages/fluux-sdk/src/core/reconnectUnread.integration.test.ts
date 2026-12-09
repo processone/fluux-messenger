@@ -629,7 +629,8 @@ describe('unread recount after reconnect MAM', () => {
   // killed without its unload handlers saves an acknowledgement count older than
   // what it stored, so the resumed stream resends a message the client already
   // holds, the live copy or an earlier resend. Leaving the conversation released
-  // its copy from memory, which leaves only the archive to recognise it.
+  // its copy from memory, which leaves the archive to recognise it and the
+  // conversation's preview to show it was counted.
   // A message sent to another of the account's devices reaches this one as a
   // carbon, whose resend carries the server's delay outside the forwarded copy.
   it.each(['live', 'resent', 'carbon'] as const)('counts a 1:1 message once when it is resent after leaving the conversation released its %s copy', async (first) => {
