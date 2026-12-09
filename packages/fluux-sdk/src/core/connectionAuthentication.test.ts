@@ -155,8 +155,8 @@ async function negotiate({ token, acceptToken, password, sasl2 = true, typedJid 
   bindStoresForTesting(sdk, stores)
   // Drive the real credentials callback and xmpp.js negotiation without opening a socket.
   const entity = (sdk as any).connection.createXmppClient({
-    jid: typedJid, password, server: 'wss://example.invalid/xmpp', rememberSession: true,
-  })
+    jid: typedJid, password, rememberSession: true,
+  }, 'wss://example.invalid/xmpp')
   entity.isSecure = () => true // Model the established WSS transport without opening a socket.
   // Ended by the SDK or the client; neither waits for the socket to close. What the
   // client writes itself, such as its stream close, is never reported written, so
@@ -679,8 +679,8 @@ async function negotiateScram({ sasl2, signature, beforeProof = [], final = 'suc
   const stores = createMockStores()
   bindStoresForTesting(sdk, stores)
   const entity = (sdk as any).connection.createXmppClient({
-    jid: JID, password, server: 'wss://example.invalid/xmpp', rememberSession: true,
-  })
+    jid: JID, password, rememberSession: true,
+  }, 'wss://example.invalid/xmpp')
   entity.isSecure = () => true
   const server = scramSha1Server(password, { iterations: 256 })
   const ns = sasl2 ? 'urn:xmpp:sasl:2' : 'urn:ietf:params:xml:ns:xmpp-sasl'

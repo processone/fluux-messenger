@@ -34,8 +34,9 @@ try {
       const owner = new sdk.XMPPClient();
       try {
         const xmpp = owner.connection.createXmppClient({
-          jid: 'alice@example.test', password: 'secret', server: 'wss://example.test/ws',
-        });
+          jid: 'alice@example.test', password: 'secret',
+        }, 'wss://example.test/ws');
+        assert.equal(xmpp.options.service, 'wss://example.test/ws');
         for (const password of ['ascii', 'ô', 'Ł', 'o\\u0302', '🔑']) {
           const response = xmpp.saslFactory.create(['PLAIN']).response({ username: 'élise', password });
           assert.deepEqual(Buffer.from(btoa(response), 'base64'), Buffer.from('\\0élise\\0' + password, 'utf8'));
@@ -44,8 +45,9 @@ try {
         // as parsed server input is. The server-final rides in the success with inline results.
         const signIn = async (serverFinal) => {
           const client = owner.connection.createXmppClient({
-            jid: 'alice@example.test', password: 'secret', server: 'wss://example.test/ws',
-          });
+            jid: 'alice@example.test', password: 'secret',
+          }, 'wss://example.test/ws');
+          assert.equal(client.options.service, 'wss://example.test/ws');
           const errors = [];
           let online = false;
           client.on('error', (error) => errors.push(error));

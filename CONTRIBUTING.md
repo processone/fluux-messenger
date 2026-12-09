@@ -99,6 +99,15 @@ npx vitest run src/core/scramServerSignature.test.ts src/core/connectionAuthenti
 
 The packed-SDK check above also feeds a SCRAM sign-in through the packed client in each consumer.
 
+The internal `packages/fluux-sdk/src/core/modules/xmppClientAdaptations.ts` installer
+owns the order of the xmpp.js adaptations. Entry-point wrappers execute in reverse
+installation order: FAST guards SCRAM, which guards address repair and Stream
+Management. Keep that order when adding or upgrading an adaptation. Connection
+supplies the token-storage and session callbacks; the installer does not own
+account state. The authentication tests above exercise this composition with
+traffic sent before the server proves itself, including unparsable addresses.
+
+
 ## Project Structure
 
 ```

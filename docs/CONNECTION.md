@@ -98,14 +98,14 @@ xmpp.js ──WebSocket──► Rust proxy ──[STARTTLS negotiation]──�
 
 With No minimum, when the connection drops, the SDK's reconnection logic:
 
-1. Retries the endpoint the session last used. When that is a local proxy URL, the running proxy is used without asking the native side for a new one.
+1. Retries the endpoint the session last used. When that transport uses the native proxy, the running proxy is used without asking the native side for a new one.
 2. If that cached proxy endpoint fails with a non-terminal error, restarts the proxy for the same target and retries once.
 3. If a direct WebSocket fails in a native app with a non-terminal error, falls back to the proxy and keeps using it for the rest of the session. The proxy target is the server the user signed in with, or the JID domain when that server was an explicit WebSocket URL.
 4. Attempts Stream Management session resumption (XEP-0198) if state is available.
 
 Terminal errors, such as refused authentication or a resource conflict, end the attempt without a fallback. A numbered minimum instead starts a fresh native listener for every reconnect and never falls back (see [Connection Resolution](#connection-resolution)).
 
-The server the user signed in with is kept with the installed credentials, separately from their resolved server (a WebSocket or localhost proxy URL), so every proxy start goes through the full resolution path. A proxy listener stays bound to the target it was started for. A No minimum sign-in or reconnect reuses a running listener only when it was also started under No minimum for the same target. Any other listener, for another target such as the previous account's server or for a numbered minimum, is stopped and replaced. Neither the sign-in fallback nor the reconnect fallback goes through a listener set up for a previous endpoint.
+The session keeps the requested server and authentication parameters separately from the resolved transport: its WebSocket URL and whether it uses the native proxy. An explicitly supplied loopback WebSocket URL remains a direct WebSocket transport. Every proxy start uses the requested server, or the JID domain for an explicit WebSocket request, and goes through the full resolution path. A proxy listener stays bound to the target it was started for. A No minimum sign-in or reconnect reuses a running listener only when it was also started under No minimum for the same target. Any other listener, for another target such as the previous account's server or for a numbered minimum, is stopped and replaced. Neither the sign-in fallback nor the reconnect fallback goes through a listener set up for a previous endpoint.
 
 ### Resending after a resumption
 
