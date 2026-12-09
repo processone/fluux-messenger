@@ -9,7 +9,7 @@ import {
   setSessionRetryDelayForTesting,
   whenReady,
 } from './install'
-import { CTX, METRIC, resetValuesForTesting } from './values'
+import { CTX, METRIC, resetValuesForTesting, settleTokenWarmsForTesting } from './values'
 import { hasAnomalySignalHandler, signalAnomaly } from '../utils/anomalySignal'
 import type { ElementLike } from './detectors/stanzaFacts'
 import { convToken } from './identity'
@@ -988,16 +988,6 @@ describe('entity tokens are warmed before a one-shot record', () => {
     return { client, inbound }
   }
 
-  /**
-   * Let the tokenizer's HMAC settle.
-   *
-   * A real WebCrypto sign, so draining microtasks is not enough — it needs a turn
-   * of the event loop.
-   */
-  async function settleWarm(): Promise<void> {
-    for (let i = 0; i < 3; i++) await new Promise((resolve) => setTimeout(resolve, 0))
-  }
-
   it('names the queried entity instead of c:unresolved', async () => {
     const { client, inbound } = stubClient()
     const { diagnostics, sendOut } = stubDiagnostics()
@@ -1008,7 +998,7 @@ describe('entity tokens are warmed before a one-shot record', () => {
     // which is the one-shot the entity must be nameable in.
     sendOut(iqTo('service.example.com', 'q1'))
     inbound[0](reply('q1'))
-    await settleWarm()
+    await settleTokenWarmsForTesting()
     sendOut(iqTo('service.example.com', 'q2'))
 
     const record = records().find((r) => r.id === 'xmpp-traffic/redundant-query')
@@ -1031,6 +1021,8 @@ describe('entity tokens are warmed before a one-shot record', () => {
       // the rule rather than inferred from two records, which the recorder's
       // per-id cooldown would coalesce anyway.
       sendOut(iqTo('alice@example.com/laptop', 'a1'))
+      // Fake timers do not advance the real WebCrypto sign behind the warm.
+      await settleTokenWarmsForTesting()
       await vi.advanceTimersByTimeAsync(35_000)
 
       const record = records().find((r) => r.id === 'xmpp-traffic/iq-unanswered')
