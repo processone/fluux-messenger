@@ -115,6 +115,24 @@ for (const theme of ['light', 'dark'] as const) {
       expect(await page.evaluate(() => document.querySelector('.login-surface')!.getBoundingClientRect().top)).toBe(INSET)
     })
 
+    test('crash screen keeps its 2rem top padding where the inset is 0 and takes the inset in portrait', async ({ page }) => {
+      await boot(page, '#/messages')
+      // The demo cannot reach the render-loop screen, so mount an element carrying its classes.
+      await page.evaluate(() => {
+        const el = document.createElement('div')
+        el.id = 'crash-probe'
+        el.className = 'edge-top [--edge-top-min:2rem] fixed inset-0 z-[9999] flex items-center justify-center bg-fluux-bg p-8'
+        document.body.append(el)
+      })
+      const padding = () => page.evaluate(() => getComputedStyle(document.getElementById('crash-probe')!).paddingTop)
+      expect(await padding()).toBe(`${INSET}px`)
+      const cdp = await page.context().newCDPSession(page)
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', {
+        insets: { top: 0, topMax: 0, bottom: 0, bottomMax: 0, left: 0, leftMax: 0, right: 0, rightMax: 0 },
+      })
+      await expect.poll(padding).toBe('32px')
+    })
+
     test('room with the member list open: its back button and title clear the inset', async ({ page }) => {
       await boot(page, '#/rooms/team%40conference.fluux.chat')
       await page.getByRole('button', { name: 'Show members' }).click()
