@@ -5,7 +5,8 @@
  * listener each attempt so pending setup cannot reuse a stale policy.
  * DNS/SRV resolution remains per upstream socket in Rust.
  *
- * Only No minimum permits WebSocket fallback; numbered floors fail closed.
+ * Only No minimum permits WebSocket fallback, and not for an account with a trusted
+ * certificate; numbered floors fail closed.
  */
 
 import { ConnectionError } from './transportErrors'
@@ -233,8 +234,9 @@ export class ProxyManager {
   /**
    * Ensure the proxy is running for the given server.
    *
-   * Only No minimum reuses a same-target listener without an IPC round-trip.
-   * Only No minimum permits WebSocket discovery if proxy startup fails.
+   * Only No minimum reuses a same-target, same-account listener without an IPC round-trip.
+   * Only No minimum permits WebSocket discovery if proxy startup fails, and an account with a
+   * trusted certificate never does.
    *
    * @param server - Original server string (domain, tls://host:port, etc.)
    * @param domain - XMPP domain from the JID
@@ -327,7 +329,7 @@ export class ProxyManager {
         this.lifecycleState = 'stopped'
         throw new ConnectionError(`A trusted certificate requires native TLS, which could not start: ${err instanceof Error ? err.message : String(err)}`, 'connection-policy', { cause: err })
       }
-      // Only No minimum retains the existing WebSocket recovery path.
+      // Only No minimum, for an account without a trusted certificate, retains the WebSocket recovery path.
       const errorMsg = err instanceof Error ? err.message : String(err)
       this.deps.console.addEvent(`Failed to start proxy: ${errorMsg}, falling back to WebSocket`, 'error')
       this.listener = null

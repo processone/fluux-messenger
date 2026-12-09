@@ -185,7 +185,17 @@ pub fn parse_server_input(server: &str) -> ParsedServer {
 /// Within each SRV type, records are sorted by priority ascending (lower = preferred)
 /// then weight descending (higher = preferred) per RFC 2782. The caller should try
 /// endpoints in order, falling through to the next on connection failure.
+/// SRV answers a test serves for a domain, so a sign-in by domain can be proved over several
+/// endpoints without a DNS server.
+#[cfg(test)]
+pub(crate) static TEST_SRV: std::sync::Mutex<Vec<(String, Vec<XmppEndpoint>)>> =
+    std::sync::Mutex::new(Vec::new());
+
 pub async fn resolve_xmpp_server(domain: &str) -> Result<Vec<XmppEndpoint>, String> {
+    #[cfg(test)]
+    if let Some((_, endpoints)) = TEST_SRV.lock().unwrap().iter().find(|(name, _)| name == domain) {
+        return Ok(endpoints.clone());
+    }
     let resolve_started = std::time::Instant::now();
     let resolver_init_started = std::time::Instant::now();
     // On Android, Hickory reads the active network's DNS servers through the

@@ -211,6 +211,7 @@ async fn trust_flow(chain: Vec<&'static str>, key: &'static Fixture, leaf: &Fixt
 // Each case shares the global proxy and record store, so they run one after another.
 #[tokio::test]
 async fn direct_tls_self_signed_and_private_authority_leaf_and_starttls() {
+    let _proxy = PROXY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _lock = trusted::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for starttls in [false, true] {
         trusted::reset_for_tests(std::env::temp_dir().join(format!(
@@ -226,6 +227,7 @@ async fn direct_tls_self_signed_and_private_authority_leaf_and_starttls() {
 // well-formed one, stops with Certificate changed and offers both fingerprints.
 #[tokio::test]
 async fn a_changed_certificate_stops_sign_in_and_keeps_both_fingerprints() {
+    let _proxy = PROXY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _lock = trusted::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     trusted::reset_for_tests(std::env::temp_dir().join(format!("fluux-changed-{}.json", std::process::id())));
     trusted::save(
@@ -257,6 +259,7 @@ async fn a_changed_certificate_stops_sign_in_and_keeps_both_fingerprints() {
 // An expired or wrong-name certificate is not reviewable: no refusal is recorded at all.
 #[tokio::test]
 async fn expired_and_wrong_name_certificates_get_no_review() {
+    let _proxy = PROXY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _lock = trusted::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if !have_system_roots() {
         return;
@@ -270,4 +273,45 @@ async fn expired_and_wrong_name_certificates_get_no_review() {
         assert!(trusted::refusal_for(ME, WINDOW).is_none());
         stop_proxy().await.unwrap();
     }
+}
+
+// Sign-in by domain: SRV lists a direct TLS endpoint and a STARTTLS endpoint that both present
+// the certificate. The refusal reviewed comes from the last endpoint, so the retry meets the
+// first endpoint first and is refused there; trust must still complete at the approved one.
+#[tokio::test]
+async fn trusting_by_domain_completes_when_the_first_srv_endpoint_refuses_first() {
+    let _proxy = PROXY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let _lock = trusted::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if !have_system_roots() {
+        return;
+    }
+    trusted::reset_for_tests(std::env::temp_dir().join(format!("fluux-srv-{}.json", std::process::id())));
+    let received = Arc::new(StdMutex::new(Vec::new()));
+    let direct = serve(vec![fx::SELF.cert], &fx::SELF, false, received.clone()).await;
+    let starttls = serve(vec![fx::SELF.cert], &fx::SELF, true, received.clone()).await;
+    let endpoint = |port, mode| dns::XmppEndpoint {
+        host: "127.0.0.1".into(),
+        port,
+        mode,
+        domain: Some(DOMAIN.into()),
+    };
+    dns::TEST_SRV.lock().unwrap().push((
+        DOMAIN.into(),
+        vec![endpoint(direct, dns::ConnectionMode::DirectTls), endpoint(starttls, dns::ConnectionMode::Tcp)],
+    ));
+    let url = start(DOMAIN.to_owned(), ME).await;
+
+    refused_with(attempt(&url, "srv-1").await, "certificate-untrusted");
+    let review = trusted::refusal_for(ME, WINDOW).expect("a reviewable refusal");
+    assert_eq!(review.route, trusted::Route::Starttls, "the review comes from the last endpoint");
+    trusted::approve(ME, WINDOW, &review.challenge, &pin(&fx::SELF)).unwrap();
+
+    match attempt(&url, "srv-2").await {
+        Outcome::Connected { identity } => assert_eq!(identity, "pinned"),
+        Outcome::Refused(reason) => panic!("refused: {reason}"),
+    }
+    let saved = trusted::get(ME).unwrap().expect("saved by the approved endpoint");
+    assert_eq!((saved.port, saved.route), (starttls, trusted::Route::Starttls));
+    dns::TEST_SRV.lock().unwrap().clear();
+    stop_proxy().await.unwrap();
 }

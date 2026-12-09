@@ -5,6 +5,9 @@ pub(crate) mod minimum;
 use tls_trust_policy::Minimum;
 mod happy_eyeballs;
 pub(crate) mod trust;
+/// Tests that start, retire or stop the process-wide proxy take this lock first.
+#[cfg(test)]
+pub(crate) static PROXY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod pinned;
 mod trust_plan;
@@ -726,7 +729,6 @@ async fn handle_connection(
     .await
     .map_err(|e| format!("WebSocket handshake failed: {}", e))?;
 
-    let socket_report_attempt = attempt.clone();
     let mut socket_report =
         attempt.map(|attempt| trust::SocketReport::new(attempt, conn_id, app_handle.clone()));
     info!(conn_id, "WebSocket connection established");
@@ -770,7 +772,7 @@ async fn handle_connection(
     let mut pending_ws_texts = vec![initial_ws_text];
 
     let upstream_connect_started = Instant::now();
-    let trust_ctx = Trust::new(account, window, socket_report_attempt);
+    let trust_ctx = Trust::new(account, window);
     let connect_future =
         connect_upstream_tls(server_input, client_domain.as_deref(), minimum, &trust_ctx);
     tokio::pin!(connect_future);
@@ -2022,6 +2024,7 @@ mod tests {
     // FLM-403 F29: the fallback blocks old-page reconnects until a new document exists.
     #[tokio::test]
     async fn page_retirement_blocks_old_page_proxy_starts_until_document_start() {
+        let _lock = PROXY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         retire_for_page_reload().await.unwrap();
         assert!(start_proxy("tcp://127.0.0.1:9".into(), None, Minimum::None, None, String::new())
             .await

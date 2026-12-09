@@ -16,7 +16,6 @@ mod mobile {
         pub(in crate::xmpp_proxy) fn new(
             _account: Option<String>,
             _window: String,
-            _attempt: Option<String>,
         ) -> Self {
             Trust
         }
@@ -66,7 +65,6 @@ mod desktop {
     pub(in crate::xmpp_proxy) struct Trust {
         pub account: Option<String>,
         pub window: String,
-        pub attempt: Option<String>,
     }
 
     impl Trust {
@@ -74,20 +72,14 @@ mod desktop {
             Trust {
                 account: None,
                 window: String::new(),
-                attempt: None,
             }
         }
 
         pub(in crate::xmpp_proxy) fn new(
             account: Option<String>,
             window: String,
-            attempt: Option<String>,
         ) -> Self {
-            Trust {
-                account,
-                window,
-                attempt,
-            }
+            Trust { account, window }
         }
     }
 
@@ -212,7 +204,6 @@ mod desktop {
                     challenge: String::new(),
                     kind,
                     window: self.trust.window.clone(),
-                    attempt: self.trust.attempt.clone(),
                     domain: self.domain.clone(),
                     host: self.host.clone(),
                     port: self.port,

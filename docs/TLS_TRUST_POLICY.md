@@ -251,10 +251,14 @@ with Advanced mode on or off, when the only fault is an unknown issuer. The pers
 64-digit SHA-256 fingerprint the server's administrator gave them; case, colons and spaces
 are ignored and **Trust and retry** is enabled only on an exact match. Cancel is the default.
 
-- **Native decision.** The refusal creates a single-use challenge in the native proxy, bound
-  to that attempt, window, account, XMPP domain, address, port, route (direct TLS or
-  STARTTLS) and the presented fingerprint. Cancel, an edit to the address or a new attempt
-  withdraws it. The next matching handshake consumes it.
+- **Native decision.** The refusal creates a single-use challenge in the native proxy. The
+  newest refusal for an account replaces the earlier challenge and withdraws its approval,
+  except a refusal from another endpoint of the same retry (a domain whose SRV lists direct
+  TLS and STARTTLS refuses at the first before the approved one is tried). Typing the
+  fingerprint approves the challenge for that window, XMPP domain, address, port and route
+  (direct TLS or STARTTLS); the next matching handshake consumes the approval, and it
+  expires after two minutes. Cancel only closes the form, and nothing is trusted until the
+  fresh handshake succeeds.
 - **Check before secrets.** The handshake that consumes the challenge compares the leaf's
   SHA-256 exactly, checks the name and dates, and verifies the handshake signature against
   the leaf's key. Only then is the certificate saved, after the minimum-level gate. No

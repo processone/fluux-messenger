@@ -193,7 +193,6 @@ pub(crate) struct Refusal {
     pub challenge: String,
     pub kind: ReviewKind,
     pub window: String,
-    pub attempt: Option<String>,
     pub domain: String,
     pub host: String,
     pub port: u16,
@@ -209,7 +208,6 @@ pub(crate) struct Refusal {
 #[derive(Clone, Debug)]
 pub(crate) struct Approval {
     window: String,
-    attempt: Option<String>,
     domain: String,
     host: String,
     port: u16,
@@ -226,12 +224,24 @@ struct State {
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
 
-/// The newest refusal for an account replaces any earlier one and withdraws its approval.
+/// The newest refusal for an account replaces any earlier one. It withdraws the approval
+/// unless it comes from another endpoint of the same sign-in: a domain whose SRV lists
+/// direct TLS and STARTTLS refuses at the first endpoint before the approved one is tried.
 pub(crate) fn record_refusal(account: &str, mut refusal: Refusal) -> Refusal {
     refusal.challenge = uuid::Uuid::new_v4().to_string();
     let mut state = STATE.lock().unwrap();
     let key = account_key(account);
-    state.approvals.remove(&key);
+    let other_endpoint = state.approvals.get(&key).is_some_and(|approval| {
+        approval.created.elapsed() <= APPROVAL_TTL
+            && approval.window == refusal.window
+            && same_domain(&approval.domain, &refusal.domain)
+            && !(approval.host.eq_ignore_ascii_case(&refusal.host)
+                && approval.port == refusal.port
+                && approval.route == refusal.route)
+    });
+    if !other_endpoint {
+        state.approvals.remove(&key);
+    }
     state.refusals.insert(key, refusal.clone());
     refusal
 }
@@ -296,7 +306,6 @@ pub(crate) fn approve(
         key,
         Approval {
             window: refusal.window,
-            attempt: refusal.attempt,
             domain: refusal.domain,
             host: refusal.host,
             port: refusal.port,
@@ -337,12 +346,6 @@ pub(crate) fn consume_approval(
     }
 }
 
-impl Approval {
-    pub(crate) fn attempt(&self) -> Option<&str> {
-        self.attempt.as_deref()
-    }
-}
-
 #[cfg(test)]
 pub(crate) fn reset_for_tests(path: std::path::PathBuf) {
     *STATE.lock().unwrap() = State::default();
@@ -361,7 +364,6 @@ mod tests {
             challenge: String::new(),
             kind: ReviewKind::UnknownIssuer,
             window: window.to_owned(),
-            attempt: Some("attempt-1".to_owned()),
             domain: "chat.example.test".to_owned(),
             host: "xmpp.example.test".to_owned(),
             port: 5223,
@@ -380,7 +382,7 @@ mod tests {
 
     // The approved challenge: single use, bound to the window, the typed fingerprint and the endpoint.
     #[test]
-    fn approval_is_single_use_and_bound_to_the_refused_attempt() {
+    fn approval_is_single_use_and_bound_to_window_endpoint_and_fingerprint() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         reset_for_tests(scratch("approval"));
         let fingerprint = "ab".repeat(32);
@@ -414,8 +416,40 @@ mod tests {
         assert!(take("main", "xmpp.example.test", 5223, Route::Starttls).is_none());
         let used = take("main", "xmpp.example.test", 5223, Route::DirectTls).unwrap();
         assert_eq!(used.fingerprint, fingerprint);
-        assert_eq!(used.attempt(), Some("attempt-1"));
         assert!(take("main", "xmpp.example.test", 5223, Route::DirectTls).is_none());
+    }
+
+    // A domain whose SRV lists direct TLS and STARTTLS refuses at the first endpoint before the
+    // approved one is tried: that refusal must not take the approval away.
+    #[test]
+    fn a_refusal_from_another_endpoint_of_the_retry_keeps_the_approval() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_for_tests(scratch("two-endpoints"));
+        let fingerprint = "34".repeat(32);
+        let account = "me@chat.example.test";
+        let mut starttls = refusal("main", &fingerprint);
+        starttls.port = 5222;
+        starttls.route = Route::Starttls;
+        let review = record_refusal(account, starttls);
+        approve(account, "main", &review.challenge, &fingerprint).unwrap();
+        // The retry meets the direct TLS endpoint first, and is refused there.
+        record_refusal(account, refusal("main", &fingerprint));
+        let take = |host, port, route| consume_approval(account, "main", "chat.example.test", host, port, route);
+        assert!(take("xmpp.example.test", 5223, Route::DirectTls).is_none());
+        assert!(take("xmpp.example.test", 5222, Route::Starttls).is_some());
+    }
+
+    // A refusal from the approved endpoint itself is a new attempt and withdraws the approval.
+    #[test]
+    fn a_refusal_from_the_approved_endpoint_withdraws_the_approval() {
+        let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_for_tests(scratch("same-endpoint"));
+        let fingerprint = "56".repeat(32);
+        let account = "me@chat.example.test";
+        let review = record_refusal(account, refusal("main", &fingerprint));
+        approve(account, "main", &review.challenge, &fingerprint).unwrap();
+        record_refusal(account, refusal("main", &fingerprint));
+        assert!(consume_approval(account, "main", "chat.example.test", "xmpp.example.test", 5223, Route::DirectTls).is_none());
     }
 
     // A new refusal, a withdrawal and Cancel all take the approval away.

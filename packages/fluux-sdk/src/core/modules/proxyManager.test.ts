@@ -196,7 +196,7 @@ describe('ProxyManager', () => {
       expect(pm.getProxyUrl()).toBeNull()
     })
 
-    it('starts exactly as before for an account without a trusted certificate', async () => {
+    it('starts with the account and keeps WebSocket recovery when no certificate is trusted', async () => {
       vi.mocked(proxyAdapter.startProxy).mockResolvedValue(PROXY_RESULT)
       const pm = withTrust(false)
       expect(await pm.refreshTrustedCertificate('me@example.com')).toBe(false)
