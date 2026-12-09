@@ -114,6 +114,7 @@ export {
   useBlockingStore,
   useIgnoreStore,
   useSavedStore,
+  usePinnedStore,
   useSearchStore,
 } from './storeHooks'
 

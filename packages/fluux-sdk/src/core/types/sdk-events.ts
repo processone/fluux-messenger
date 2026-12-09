@@ -230,6 +230,14 @@ export interface ChatEvents {
     removedIds: string[]
   }
 
+  /**
+   * Fluux private PEP: another device of the same account published its
+   * pinned conversations. Carries the whole ordered list.
+   */
+  'pinned:synced': {
+    pins: Array<{ jid: string; kind: 'chat' | 'room' }>
+  }
+
   /** Message delivery error received from server */
   'chat:message-error': {
     conversationId: string
