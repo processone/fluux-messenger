@@ -137,6 +137,15 @@ describe('minimum connection level controls', () => {
     } finally { setMinimumRetirement(undefined) }
   })
 
+  it('asks to correct an account address that cannot hold a level', async () => {
+    const address = 'alex@xmpp.fixture.test:5222'
+    render(view(<LoginMinimumConnectionLevel jid={address} disabled={false} />))
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '2' } })
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(en.connectionMinimum.accountAddress)
+    expect(alert).not.toHaveTextContent(en.connectionMinimum.notSaved)
+  })
+
   // Save and reconnect applies to the account that asked, judged by who is signed in when the save
   // finishes, even after the settings that asked have been closed.
   it.each([

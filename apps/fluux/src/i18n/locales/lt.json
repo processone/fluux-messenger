@@ -2099,6 +2099,7 @@
         "description": "Taikoma šiai paskyrai šiame įrenginyje.",
         "invalid": "Įrašytas minimumas netinkamas arba nepalaikomas",
         "notSaved": "Pasirinktas lygis neišsaugotas, todėl vis dar taikomas ankstesnis. Bandykite dar kartą.",
+        "accountAddress": "Šiam paskyros adresui negalima išsaugoti lygio. Įveskite jį kaip name@example.com, be prievado ar kelio.",
         "refusal": {
             "server": {
                 "title": "Serveris neatitinka jūsų mažiausio lygio",
@@ -2127,6 +2128,10 @@
             "setup": {
                 "title": "Nepavyko paruošti ryšio",
                 "body": "Programai nepavyko paruošti ryšio su jūsų mažiausiu lygiu, todėl prisijungimo duomenys neišsiųsti. Prisijunkite dar kartą. Jei vis tiek nepavyksta, paleiskite programą iš naujo."
+            },
+            "account": {
+                "title": "Patikrinkite paskyros adresą",
+                "body": "Su šiuo paskyros adresu prisijungti negalima, todėl prisijungimo duomenys neišsiųsti. Įveskite jį kaip name@example.com, be prievado ar kelio, ir prisijunkite."
             }
         }
     }

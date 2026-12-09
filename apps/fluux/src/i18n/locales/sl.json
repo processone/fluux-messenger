@@ -2101,6 +2101,7 @@
         "description": "Velja za ta račun na tej napravi.",
         "invalid": "Shranjeni minimum ni veljaven ali ni podprt",
         "notSaved": "Izbrana raven ni bila shranjena, zato še vedno velja prejšnja. Poskusite znova.",
+        "accountAddress": "Za ta naslov računa ni mogoče shraniti ravni. Vnesite ga v obliki name@example.com, brez vrat ali poti.",
         "refusal": {
             "server": {
                 "title": "Strežnik ne dosega vaše najnižje ravni",
@@ -2129,6 +2130,10 @@
             "setup": {
                 "title": "Povezave ni bilo mogoče pripraviti",
                 "body": "Aplikacija ni mogla pripraviti povezave na vaši najnižji ravni, zato podatki za prijavo niso bili poslani. Znova se povežite. Če težava ostaja, znova zaženite aplikacijo."
+            },
+            "account": {
+                "title": "Preverite naslov računa",
+                "body": "Tega naslova računa ni mogoče uporabiti za prijavo, zato podatki za prijavo niso bili poslani. Vnesite ga v obliki name@example.com, brez vrat ali poti, in se nato povežite."
             }
         }
     }

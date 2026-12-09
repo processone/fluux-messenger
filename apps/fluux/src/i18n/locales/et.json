@@ -2093,6 +2093,7 @@
         "description": "Kehtib selle konto kohta selles seadmes.",
         "invalid": "Salvestatud miinimum on vigane või toetamata",
         "notSaved": "Valitud taset ei salvestatud, seega kehtib endiselt eelmine. Proovi uuesti.",
+        "accountAddress": "Selle konto aadressi jaoks ei saa taset salvestada. Sisesta see kujul name@example.com, ilma pordi ja teeta.",
         "refusal": {
             "server": {
                 "title": "Server ei vasta sinu miinimumtasemele",
@@ -2121,6 +2122,10 @@
             "setup": {
                 "title": "Ühendust ei õnnestunud ette valmistada",
                 "body": "Rakendus ei suutnud sinu miinimumtasemega ühendust ette valmistada, seega sisselogimisandmeid ei saadetud. Ühenda uuesti. Kui see ikka ei õnnestu, taaskäivita rakendus."
+            },
+            "account": {
+                "title": "Kontrolli konto aadressi",
+                "body": "Selle konto aadressiga ei saa sisse logida, seega sisselogimisandmeid ei saadetud. Sisesta see kujul name@example.com, ilma pordi ja teeta, ning seejärel ühenda."
             }
         }
     }

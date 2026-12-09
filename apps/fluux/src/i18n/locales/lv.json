@@ -2096,6 +2096,7 @@
         "description": "Attiecas uz šo kontu šajā ierīcē.",
         "invalid": "Saglabātais minimums ir nederīgs vai netiek atbalstīts",
         "notSaved": "Izvēlētais līmenis netika saglabāts, tāpēc joprojām ir spēkā iepriekšējais. Mēģiniet vēlreiz.",
+        "accountAddress": "Šai konta adresei nevar saglabāt līmeni. Ievadiet to formā name@example.com bez porta vai ceļa.",
         "refusal": {
             "server": {
                 "title": "Serveris neatbilst jūsu minimālajam līmenim",
@@ -2124,6 +2125,10 @@
             "setup": {
                 "title": "Neizdevās sagatavot savienojumu",
                 "body": "Lietotne nevarēja sagatavot savienojumu ar jūsu minimālo līmeni, tāpēc pieteikšanās dati netika nosūtīti. Savienojieties vēlreiz. Ja kļūda atkārtojas, restartējiet lietotni."
+            },
+            "account": {
+                "title": "Pārbaudiet sava konta adresi",
+                "body": "Ar šo konta adresi nevar pieteikties, tāpēc pieteikšanās dati netika nosūtīti. Ievadiet to formā name@example.com bez porta vai ceļa un pēc tam savienojieties."
             }
         }
     }

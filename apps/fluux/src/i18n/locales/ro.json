@@ -2097,6 +2097,7 @@
         "description": "Se aplică acestui cont pe acest dispozitiv.",
         "invalid": "Minimul salvat este invalid sau neacceptat",
         "notSaved": "Nivelul ales nu a fost salvat, așa că se aplică în continuare cel anterior. Încearcă din nou.",
+        "accountAddress": "Nu se poate salva un nivel pentru această adresă de cont. Introdu-o sub forma name@example.com, fără port sau cale.",
         "refusal": {
             "server": {
                 "title": "Serverul nu îndeplinește nivelul tău minim",
@@ -2125,6 +2126,10 @@
             "setup": {
                 "title": "Conexiunea nu a putut fi pregătită",
                 "body": "Aplicația nu a putut pregăti o conexiune la nivelul tău minim, așa că nu au fost trimise date de autentificare. Conectează-te din nou. Dacă problema persistă, repornește aplicația."
+            },
+            "account": {
+                "title": "Verifică adresa contului",
+                "body": "Această adresă de cont nu poate fi folosită pentru autentificare, așa că nu au fost trimise date de autentificare. Introdu-o sub forma name@example.com, fără port sau cale, apoi conectează-te."
             }
         }
     }

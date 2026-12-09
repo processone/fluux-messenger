@@ -93,8 +93,10 @@ cause and keeps the cause under Technical details. A server below the floor can 
 retried or its address edited while the floor stays, or used by choosing a lower level.
 A level this device cannot offer, an unreadable saved choice or a change that was not
 saved asks for a level to be chosen; a WebSocket address asks for a direct address or
-No minimum; a change made while the attempt waited asks for Connect. A refused save also
-says beside the selector that the earlier level still applies. Only an explicit
+No minimum; a change made while the attempt waited asks for Connect. An account address
+the floor cannot be keyed on, such as one with a port or path, refuses every sign-in on
+the device, so its panel and the selector ask for the address to be corrected. Any other
+refused save says beside the selector that the earlier level still applies. Only an explicit
 preference change permits a lower level. iOS notification helpers and mobile
 enforcement remain outside this desktop change.
 

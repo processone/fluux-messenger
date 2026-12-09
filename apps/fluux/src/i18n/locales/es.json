@@ -2095,6 +2095,7 @@
         "description": "Se aplica a esta cuenta en este dispositivo.",
         "invalid": "El mínimo guardado no es válido o no es compatible",
         "notSaved": "El nivel que elegiste no se guardó, así que sigue aplicándose el anterior. Inténtalo de nuevo.",
+        "accountAddress": "No se puede guardar un nivel para esta dirección de cuenta. Escríbela como name@example.com, sin puerto ni ruta.",
         "refusal": {
             "server": {
                 "title": "El servidor no cumple tu nivel mínimo",
@@ -2123,6 +2124,10 @@
             "setup": {
                 "title": "No se pudo preparar la conexión",
                 "body": "La aplicación no pudo preparar una conexión con tu nivel mínimo, así que no se enviaron datos de inicio de sesión. Vuelve a conectar. Si sigue fallando, reinicia la aplicación."
+            },
+            "account": {
+                "title": "Revisa la dirección de tu cuenta",
+                "body": "Esta dirección de cuenta no se puede usar para iniciar sesión, así que no se enviaron datos de inicio de sesión. Escríbela como name@example.com, sin puerto ni ruta, y luego conecta."
             }
         }
     }

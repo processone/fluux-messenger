@@ -2091,6 +2091,7 @@
         "description": "Gäller det här kontot på den här enheten.",
         "invalid": "Sparat minimum är ogiltigt eller stöds inte",
         "notSaved": "Den valda nivån sparades inte, så den tidigare gäller fortfarande. Försök igen.",
+        "accountAddress": "Det går inte att spara en nivå för den här kontoadressen. Ange den som name@example.com utan port eller sökväg.",
         "refusal": {
             "server": {
                 "title": "Servern uppfyller inte din lägsta nivå",
@@ -2119,6 +2120,10 @@
             "setup": {
                 "title": "Det gick inte att förbereda anslutningen",
                 "body": "Appen kunde inte förbereda en anslutning på din lägsta nivå, så inga inloggningsuppgifter skickades. Anslut igen. Starta om appen om det fortsätter att misslyckas."
+            },
+            "account": {
+                "title": "Kontrollera din kontoadress",
+                "body": "Den här kontoadressen kan inte användas för inloggning, så inga inloggningsuppgifter skickades. Ange den som name@example.com utan port eller sökväg och anslut sedan."
             }
         }
     }

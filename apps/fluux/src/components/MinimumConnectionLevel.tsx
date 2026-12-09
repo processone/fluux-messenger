@@ -4,6 +4,7 @@ import { connectionStore, useConnection, useXMPPContext, validateBareJid } from 
 import { platform } from '@/platform'
 import { useAvailableMinimumLevels, useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { canonicalAccount, commitConnectionMinimum, connectionMinimumForDisplay, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
+import { minimumRefusal } from '@/utils/minimumRefusal'
 
 function useSavedMinimum(jid: string): number {
   return useSyncExternalStore(subscribeConnectionMinimum, () => connectionMinimumForDisplay(jid))
@@ -30,11 +31,14 @@ export function MinimumLevelSelect({ value, onChange, disabled = false }: {
   )
 }
 
-/** A refused save leaves the earlier level in force; the cause stays available for support. */
+/**
+ * A refused save leaves the earlier level in force, unless the account address itself cannot hold
+ * a level; the cause stays available for support.
+ */
 function MinimumNotSaved({ cause }: { cause: string }) {
   const { t } = useTranslation()
   return <div role="alert" className="text-sm text-fluux-error">
-    <p>{t('connectionMinimum.notSaved')}</p>
+    <p>{t(minimumRefusal(cause) === 'account' ? 'connectionMinimum.accountAddress' : 'connectionMinimum.notSaved')}</p>
     <details className="break-words">
       <summary>{t('errorBoundary.technicalDetails')}</summary>
       <p>{cause}</p>

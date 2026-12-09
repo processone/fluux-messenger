@@ -63,6 +63,14 @@ describe('minimum refusal reasons', () => {
     expect(refusalOf(() => connectionMinimumForSignIn(account))).toBe('notSaved')
   })
 
+  // The form accepts an address with a port, but the floor cannot be keyed on it, with or without one saved.
+  it.each(['sam@xmpp.fixture.test:5222', 'not an address'])(
+    'asks to correct the account address %s', async address => {
+      expect(refusalOf(() => connectionMinimumForSignIn(address))).toBe('account')
+      const refused = await commitConnectionMinimum(address, 1).then(() => 'saved', (error: Error) => minimumRefusal(error.message))
+      expect(refused).toBe('account')
+    })
+
   it('asks for a direct connection when the server address is a WebSocket', async () => {
     const startProxy = vi.fn<ProxyAdapter['startProxy']>()
     expect(await signInRefusal(1, 'wss://127.0.0.1:1/ws', nativeProxy(startProxy))).toBe('endpoint')

@@ -2091,6 +2091,7 @@
         "description": "Erre a fiókra vonatkozik ezen az eszközön.",
         "invalid": "A mentett minimum érvénytelen vagy nem támogatott",
         "notSaved": "A választott szint nem lett mentve, ezért továbbra is az előző érvényes. Próbálja újra.",
+        "accountAddress": "Ehhez a fiókcímhez nem menthető szint. Adja meg name@example.com formában, port és elérési út nélkül.",
         "refusal": {
             "server": {
                 "title": "A szerver nem éri el a minimális szintet",
@@ -2119,6 +2120,10 @@
             "setup": {
                 "title": "Nem sikerült előkészíteni a kapcsolatot",
                 "body": "Az alkalmazás nem tudott kapcsolatot előkészíteni a minimális szinten, ezért nem küldtünk bejelentkezési adatokat. Csatlakozzon újra. Ha továbbra sem sikerül, indítsa újra az alkalmazást."
+            },
+            "account": {
+                "title": "Ellenőrizze a fiók címét",
+                "body": "Ezzel a fiókcímmel nem lehet bejelentkezni, ezért nem küldtünk bejelentkezési adatokat. Adja meg name@example.com formában, port és elérési út nélkül, majd csatlakozzon."
             }
         }
     }

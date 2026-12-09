@@ -2105,6 +2105,7 @@
         "description": "Japplika għal dan il-kont fuq dan l-apparat.",
         "invalid": "Il-minimu ssejvjat huwa invalidu jew mhux appoġġjat",
         "notSaved": "Il-livell li għażilt ma ġiex issejvjat, għalhekk il-livell ta’ qabel għadu japplika. Erġa’ pprova.",
+        "accountAddress": "Ma jistax jiġi ssejvjat livell għal dan l-indirizz tal-kont. Daħħlu bħala name@example.com, mingħajr port jew path.",
         "refusal": {
             "server": {
                 "title": "Is-server ma laħaqx il-livell minimu tiegħek",
@@ -2133,6 +2134,10 @@
             "setup": {
                 "title": "Il-konnessjoni ma setgħetx titħejja",
                 "body": "L-app ma setgħetx tħejji konnessjoni fil-livell minimu tiegħek, għalhekk ma ntbagħtet ebda data tad-dħul. Erġa’ kkonnettja. Jekk tibqa’ tfalli, erġa’ ibda l-app."
+            },
+            "account": {
+                "title": "Iċċekkja l-indirizz tal-kont tiegħek",
+                "body": "Dan l-indirizz tal-kont ma jistax jintuża biex tidħol, għalhekk ma ntbagħtet ebda data tad-dħul. Daħħlu bħala name@example.com, mingħajr port jew path, imbagħad ikkonnettja."
             }
         }
     }

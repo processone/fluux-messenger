@@ -102,6 +102,7 @@ describe('LoginErrorPanel', () => {
     ['Bridge closed: tls-error minimum-level', 'server'],
     ['Minimum connection level changed while sign-in was waiting; connect again', 'changed'],
     ['Minimum connection level was not saved; choose it again before connecting', 'notSaved'],
+    ['Minimum connection level requires a valid account domain', 'account'],
   ])('gives the minimum refusal "%s" the %s title and advice, keeping its cause', (reason, refusal) => {
     render(<LoginErrorPanel kind="connection-policy" rawError={reason} />)
     expect(screen.getByRole('alert')).toBeInTheDocument()

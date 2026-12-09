@@ -2091,6 +2091,7 @@
         "description": "Gælder for denne konto på denne enhed.",
         "invalid": "Det gemte minimum er ugyldigt eller understøttes ikke",
         "notSaved": "Det valgte niveau blev ikke gemt, så det tidligere gælder stadig. Prøv igen.",
+        "accountAddress": "Der kan ikke gemmes et niveau for denne kontoadresse. Angiv den som name@example.com uden port eller sti.",
         "refusal": {
             "server": {
                 "title": "Serveren opfylder ikke dit minimumsniveau",
@@ -2119,6 +2120,10 @@
             "setup": {
                 "title": "Forbindelsen kunne ikke forberedes",
                 "body": "Appen kunne ikke forberede en forbindelse på dit minimumsniveau, så der blev ikke sendt loginoplysninger. Opret forbindelse igen. Hvis det bliver ved med at mislykkes, skal du genstarte appen."
+            },
+            "account": {
+                "title": "Kontrollér din kontoadresse",
+                "body": "Denne kontoadresse kan ikke bruges til login, så der blev ikke sendt loginoplysninger. Angiv den som name@example.com uden port eller sti, og opret derefter forbindelse."
             }
         }
     }

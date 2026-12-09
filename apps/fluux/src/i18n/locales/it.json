@@ -2095,6 +2095,7 @@
         "description": "Si applica a questo account su questo dispositivo.",
         "invalid": "Il minimo salvato non è valido o non è supportato",
         "notSaved": "Il livello scelto non è stato salvato, quindi resta valido quello precedente. Riprova.",
+        "accountAddress": "Impossibile salvare un livello per questo indirizzo dell'account. Inseriscilo come name@example.com, senza porta né percorso.",
         "refusal": {
             "server": {
                 "title": "Il server non raggiunge il tuo livello minimo",
@@ -2123,6 +2124,10 @@
             "setup": {
                 "title": "Impossibile preparare la connessione",
                 "body": "L'app non è riuscita a preparare una connessione al tuo livello minimo, quindi nessun dato di accesso è stato inviato. Riconnettiti. Se continua a non funzionare, riavvia l'app."
+            },
+            "account": {
+                "title": "Controlla l'indirizzo dell'account",
+                "body": "Questo indirizzo dell'account non può essere usato per accedere, quindi nessun dato di accesso è stato inviato. Inseriscilo come name@example.com, senza porta né percorso, poi connettiti."
             }
         }
     }

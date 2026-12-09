@@ -2091,6 +2091,7 @@
         "description": "Geldt voor dit account op dit apparaat.",
         "invalid": "Opgeslagen minimum is ongeldig of niet ondersteund",
         "notSaved": "Het gekozen niveau is niet opgeslagen, dus het vorige blijft gelden. Probeer het opnieuw.",
+        "accountAddress": "Voor dit accountadres kan geen niveau worden opgeslagen. Voer het in als name@example.com, zonder poort of pad.",
         "refusal": {
             "server": {
                 "title": "Server voldoet niet aan uw minimumniveau",
@@ -2119,6 +2120,10 @@
             "setup": {
                 "title": "Verbinding kon niet worden voorbereid",
                 "body": "De app kon geen verbinding op uw minimumniveau voorbereiden, dus er zijn geen aanmeldgegevens verzonden. Maak opnieuw verbinding. Als het blijft mislukken, start de app dan opnieuw."
+            },
+            "account": {
+                "title": "Controleer uw accountadres",
+                "body": "Met dit accountadres kunt u zich niet aanmelden, dus er zijn geen aanmeldgegevens verzonden. Voer het in als name@example.com, zonder poort of pad, en maak daarna verbinding."
             }
         }
     }

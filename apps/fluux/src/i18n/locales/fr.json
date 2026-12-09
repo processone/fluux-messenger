@@ -2094,6 +2094,7 @@
         "description": "S’applique à ce compte sur cet appareil.",
         "invalid": "Le minimum enregistré est invalide ou non pris en charge",
         "notSaved": "Le niveau choisi n’a pas été enregistré ; le précédent reste appliqué. Réessayez.",
+        "accountAddress": "Impossible d’enregistrer un niveau pour cette adresse de compte. Saisissez-la sous la forme name@example.com, sans port ni chemin.",
         "refusal": {
             "server": {
                 "title": "Le serveur n’atteint pas votre niveau minimal",
@@ -2122,6 +2123,10 @@
             "setup": {
                 "title": "Impossible de préparer la connexion",
                 "body": "L’application n’a pas pu préparer une connexion à votre niveau minimal ; aucune donnée de connexion n’a donc été envoyée. Reconnectez-vous. Si le problème persiste, redémarrez l’application."
+            },
+            "account": {
+                "title": "Vérifiez l’adresse de votre compte",
+                "body": "Cette adresse de compte ne peut pas servir à la connexion ; aucune donnée de connexion n’a donc été envoyée. Saisissez-la sous la forme name@example.com, sans port ni chemin, puis connectez-vous."
             }
         }
     }

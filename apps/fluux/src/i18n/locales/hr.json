@@ -2095,6 +2095,7 @@
         "description": "Vrijedi za ovaj račun na ovom uređaju.",
         "invalid": "Spremljeni minimum nije valjan ili nije podržan",
         "notSaved": "Odabrana razina nije spremljena, pa i dalje vrijedi prethodna. Pokušajte ponovno.",
+        "accountAddress": "Za ovu adresu računa nije moguće spremiti razinu. Unesite je u obliku name@example.com, bez porta ili putanje.",
         "refusal": {
             "server": {
                 "title": "Poslužitelj ne zadovoljava vašu minimalnu razinu",
@@ -2123,6 +2124,10 @@
             "setup": {
                 "title": "Nije moguće pripremiti vezu",
                 "body": "Aplikacija nije mogla pripremiti vezu na vašoj minimalnoj razini, pa podaci za prijavu nisu poslani. Ponovno se povežite. Ako i dalje ne uspijeva, ponovno pokrenite aplikaciju."
+            },
+            "account": {
+                "title": "Provjerite adresu računa",
+                "body": "Ova adresa računa ne može se koristiti za prijavu, pa podaci za prijavu nisu poslani. Unesite je u obliku name@example.com, bez porta ili putanje, a zatim se povežite."
             }
         }
     }

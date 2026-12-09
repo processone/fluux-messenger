@@ -2101,6 +2101,7 @@
         "description": "Platí pro tento účet na tomto zařízení.",
         "invalid": "Uložené minimum je neplatné nebo nepodporované",
         "notSaved": "Zvolená úroveň nebyla uložena, takže nadále platí předchozí. Zkuste to znovu.",
+        "accountAddress": "Pro tuto adresu účtu nelze uložit úroveň. Zadejte ji ve tvaru name@example.com bez portu a cesty.",
         "refusal": {
             "server": {
                 "title": "Server nesplňuje vaši minimální úroveň",
@@ -2129,6 +2130,10 @@
             "setup": {
                 "title": "Připojení nelze připravit",
                 "body": "Aplikace nemohla připravit připojení s vaší minimální úrovní, takže nebyly odeslány žádné přihlašovací údaje. Připojte se znovu. Pokud se to stále nedaří, restartujte aplikaci."
+            },
+            "account": {
+                "title": "Zkontrolujte adresu účtu",
+                "body": "Tuto adresu účtu nelze použít k přihlášení, takže nebyly odeslány žádné přihlašovací údaje. Zadejte ji ve tvaru name@example.com bez portu a cesty a pak se připojte."
             }
         }
     }

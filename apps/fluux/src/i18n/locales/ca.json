@@ -2095,6 +2095,7 @@
         "description": "S’aplica a aquest compte en aquest dispositiu.",
         "invalid": "El mínim desat no és vàlid o no és compatible",
         "notSaved": "El nivell que has triat no s’ha desat, així que continua aplicant-se l’anterior. Torna-ho a provar.",
+        "accountAddress": "No es pot desar un nivell per a aquesta adreça de compte. Escriu-la com a name@example.com, sense port ni camí.",
         "refusal": {
             "server": {
                 "title": "El servidor no compleix el teu nivell mínim",
@@ -2123,6 +2124,10 @@
             "setup": {
                 "title": "No s’ha pogut preparar la connexió",
                 "body": "L’aplicació no ha pogut preparar una connexió amb el teu nivell mínim, així que no s’han enviat dades d’inici de sessió. Torna a connectar. Si continua fallant, reinicia l’aplicació."
+            },
+            "account": {
+                "title": "Comprova l’adreça del teu compte",
+                "body": "Aquesta adreça de compte no es pot fer servir per iniciar sessió, així que no s’han enviat dades d’inici de sessió. Escriu-la com a name@example.com, sense port ni camí, i després connecta."
             }
         }
     }

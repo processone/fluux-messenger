@@ -2091,6 +2091,7 @@
         "description": "Gildir fyrir þennan reikning á þessu tæki.",
         "invalid": "Vistað lágmark er ógilt eða ekki stutt",
         "notSaved": "Stigið sem þú valdir var ekki vistað, svo fyrra stigið gildir áfram. Reyndu aftur.",
+        "accountAddress": "Ekki er hægt að vista stig fyrir þetta vistfang aðgangs. Sláðu það inn sem name@example.com, án gáttar eða slóðar.",
         "refusal": {
             "server": {
                 "title": "Þjónninn uppfyllir ekki lágmarksstigið þitt",
@@ -2119,6 +2120,10 @@
             "setup": {
                 "title": "Ekki tókst að undirbúa tenginguna",
                 "body": "Forritið gat ekki undirbúið tengingu á lágmarksstiginu þínu, svo engin innskráningargögn voru send. Tengstu aftur. Ef þetta heldur áfram að mistakast skaltu endurræsa forritið."
+            },
+            "account": {
+                "title": "Athugaðu vistfang aðgangsins",
+                "body": "Ekki er hægt að skrá sig inn með þessu vistfangi aðgangs, svo engin innskráningargögn voru send. Sláðu það inn sem name@example.com, án gáttar eða slóðar, og tengstu síðan."
             }
         }
     }

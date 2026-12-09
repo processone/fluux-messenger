@@ -2095,6 +2095,7 @@
         "description": "Aplica-se a esta conta neste dispositivo.",
         "invalid": "O mínimo guardado é inválido ou não é suportado",
         "notSaved": "O nível escolhido não foi guardado, por isso continua a aplicar-se o anterior. Tente novamente.",
+        "accountAddress": "Não é possível guardar um nível para este endereço de conta. Introduza-o como name@example.com, sem porta nem caminho.",
         "refusal": {
             "server": {
                 "title": "O servidor não cumpre o seu nível mínimo",
@@ -2123,6 +2124,10 @@
             "setup": {
                 "title": "Não foi possível preparar a ligação",
                 "body": "A aplicação não conseguiu preparar uma ligação com o seu nível mínimo, por isso não foram enviados dados de início de sessão. Ligue novamente. Se continuar a falhar, reinicie a aplicação."
+            },
+            "account": {
+                "title": "Verifique o endereço da sua conta",
+                "body": "Este endereço de conta não pode ser usado para iniciar sessão, por isso não foram enviados dados de início de sessão. Introduza-o como name@example.com, sem porta nem caminho, e depois ligue."
             }
         }
     }

@@ -2091,6 +2091,7 @@
         "description": "Applies to this account on this device.",
         "invalid": "Stored minimum is invalid or unsupported",
         "notSaved": "The level you chose wasn't saved, so the earlier one still applies. Try again.",
+        "accountAddress": "A level can't be saved for this account address. Enter it as name@example.com, without a port or path.",
         "refusal": {
             "server": {
                 "title": "Server didn't meet your minimum level",
@@ -2119,6 +2120,10 @@
             "setup": {
                 "title": "Couldn't prepare the connection",
                 "body": "The app couldn't prepare a connection at your minimum level, so no sign-in data was sent. Connect again. If it keeps failing, restart the app."
+            },
+            "account": {
+                "title": "Check your account address",
+                "body": "This account address can't be used to sign in, so no sign-in data was sent. Enter it as name@example.com, without a port or path, then connect."
             }
         }
     }

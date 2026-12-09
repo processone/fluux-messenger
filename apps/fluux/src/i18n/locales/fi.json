@@ -2091,6 +2091,7 @@
         "description": "Koskee tätä tiliä tällä laitteella.",
         "invalid": "Tallennettu vähimmäistaso on virheellinen tai sitä ei tueta",
         "notSaved": "Valitsemaasi tasoa ei tallennettu, joten aiempi taso on yhä voimassa. Yritä uudelleen.",
+        "accountAddress": "Tälle tilin osoitteelle ei voi tallentaa tasoa. Kirjoita se muodossa name@example.com ilman porttia tai polkua.",
         "refusal": {
             "server": {
                 "title": "Palvelin ei täytä vähimmäistasoasi",
@@ -2119,6 +2120,10 @@
             "setup": {
                 "title": "Yhteyttä ei voitu valmistella",
                 "body": "Sovellus ei voinut valmistella yhteyttä vähimmäistasollasi, joten kirjautumistietoja ei lähetetty. Yhdistä uudelleen. Jos ongelma jatkuu, käynnistä sovellus uudelleen."
+            },
+            "account": {
+                "title": "Tarkista tilisi osoite",
+                "body": "Tällä tilin osoitteella ei voi kirjautua, joten kirjautumistietoja ei lähetetty. Kirjoita se muodossa name@example.com ilman porttia tai polkua ja yhdistä sitten."
             }
         }
     }

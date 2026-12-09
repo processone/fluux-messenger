@@ -2093,6 +2093,7 @@
         "description": "Gilt für dieses Konto auf diesem Gerät.",
         "invalid": "Gespeichertes Minimum ist ungültig oder wird nicht unterstützt",
         "notSaved": "Die gewählte Stufe wurde nicht gespeichert, daher gilt weiterhin die vorherige. Versuchen Sie es erneut.",
+        "accountAddress": "Für diese Kontoadresse kann keine Stufe gespeichert werden. Geben Sie sie als name@example.com ohne Port oder Pfad ein.",
         "refusal": {
             "server": {
                 "title": "Server erfüllt Ihre Mindeststufe nicht",
@@ -2121,6 +2122,10 @@
             "setup": {
                 "title": "Verbindung konnte nicht vorbereitet werden",
                 "body": "Die App konnte keine Verbindung mit Ihrer Mindeststufe vorbereiten, daher wurden keine Anmeldedaten gesendet. Verbinden Sie sich erneut. Wenn es weiterhin fehlschlägt, starten Sie die App neu."
+            },
+            "account": {
+                "title": "Prüfen Sie Ihre Kontoadresse",
+                "body": "Mit dieser Kontoadresse ist keine Anmeldung möglich, daher wurden keine Anmeldedaten gesendet. Geben Sie sie als name@example.com ohne Port oder Pfad ein und verbinden Sie sich dann."
             }
         }
     }

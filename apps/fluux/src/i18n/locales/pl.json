@@ -2101,6 +2101,7 @@
         "description": "Dotyczy tego konta na tym urządzeniu.",
         "invalid": "Zapisane minimum jest nieprawidłowe lub nieobsługiwane",
         "notSaved": "Wybrany poziom nie został zapisany, więc nadal obowiązuje poprzedni. Spróbuj ponownie.",
+        "accountAddress": "Dla tego adresu konta nie można zapisać poziomu. Wpisz go jako name@example.com, bez portu i ścieżki.",
         "refusal": {
             "server": {
                 "title": "Serwer nie spełnia Twojego minimalnego poziomu",
@@ -2129,6 +2130,10 @@
             "setup": {
                 "title": "Nie można przygotować połączenia",
                 "body": "Aplikacja nie mogła przygotować połączenia na Twoim minimalnym poziomie, więc nie wysłano danych logowania. Połącz się ponownie. Jeśli problem się powtarza, uruchom aplikację ponownie."
+            },
+            "account": {
+                "title": "Sprawdź adres konta",
+                "body": "Tego adresu konta nie można użyć do logowania, więc nie wysłano danych logowania. Wpisz go jako name@example.com, bez portu i ścieżki, a następnie połącz się."
             }
         }
     }

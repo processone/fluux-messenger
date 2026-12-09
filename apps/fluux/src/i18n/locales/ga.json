@@ -2099,6 +2099,7 @@
         "description": "Baineann sé leis an gcuntas seo ar an ngléas seo.",
         "invalid": "Tá an t-íosleibhéal sábháilte neamhbhailí nó gan tacaíocht",
         "notSaved": "Níor sábháladh an leibhéal a roghnaigh tú, mar sin tá an ceann roimhe i bhfeidhm fós. Bain triail eile as.",
+        "accountAddress": "Ní féidir leibhéal a shábháil don seoladh cuntais seo. Cuir isteach é mar name@example.com, gan port ná cosán.",
         "refusal": {
             "server": {
                 "title": "Níor shásaigh an freastalaí d'íosleibhéal",
@@ -2127,6 +2128,10 @@
             "setup": {
                 "title": "Níorbh fhéidir an nasc a ullmhú",
                 "body": "Níorbh fhéidir leis an aip nasc a ullmhú ag d'íosleibhéal, mar sin níor seoladh sonraí sínithe isteach. Ceangail arís. Má leanann sé ag teip, atosaigh an aip."
+            },
+            "account": {
+                "title": "Seiceáil seoladh do chuntais",
+                "body": "Ní féidir an seoladh cuntais seo a úsáid chun síniú isteach, mar sin níor seoladh sonraí sínithe isteach. Cuir isteach é mar name@example.com, gan port ná cosán, ansin ceangail."
             }
         }
     }

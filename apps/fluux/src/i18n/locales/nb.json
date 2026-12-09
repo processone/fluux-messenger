@@ -2091,6 +2091,7 @@
         "description": "Gjelder denne kontoen på denne enheten.",
         "invalid": "Lagret minimum er ugyldig eller støttes ikke",
         "notSaved": "Nivået du valgte ble ikke lagret, så det forrige gjelder fortsatt. Prøv igjen.",
+        "accountAddress": "Det kan ikke lagres et nivå for denne kontoadressen. Skriv den inn som name@example.com uten port eller sti.",
         "refusal": {
             "server": {
                 "title": "Serveren oppfyller ikke minstenivået ditt",
@@ -2119,6 +2120,10 @@
             "setup": {
                 "title": "Kunne ikke klargjøre tilkoblingen",
                 "body": "Appen kunne ikke klargjøre en tilkobling på minstenivået ditt, så ingen innloggingsdata ble sendt. Koble til på nytt. Start appen på nytt hvis det fortsatt mislykkes."
+            },
+            "account": {
+                "title": "Kontroller kontoadressen din",
+                "body": "Denne kontoadressen kan ikke brukes til innlogging, så ingen innloggingsdata ble sendt. Skriv den inn som name@example.com uten port eller sti, og koble deretter til."
             }
         }
     }
