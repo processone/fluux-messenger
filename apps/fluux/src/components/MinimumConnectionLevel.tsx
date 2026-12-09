@@ -104,5 +104,5 @@ export function useMinimumSelectorAvailable(jid: string): boolean {
   const key = jid.trim().toLowerCase()
   const [revealedFor, setRevealedFor] = useState<string | null>(null)
   if (wanted && revealedFor !== key) setRevealedFor(key)
-  return wanted || (revealedFor === key && platform().shell !== 'web')
+  return wanted || revealedFor === key
 }
