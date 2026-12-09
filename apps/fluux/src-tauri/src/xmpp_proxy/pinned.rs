@@ -1,4 +1,4 @@
-//! One server certificate an account trusts after a fingerprint check.
+//! One server certificate an account trusts, by the exact fingerprint of the certificate shown to the person.
 //!
 //! The pinned verifier compares the exact SHA-256 of the server's own certificate,
 //! then checks its name, its dates and the handshake signature. It builds no chain

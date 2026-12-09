@@ -142,7 +142,7 @@ pub(crate) fn get_certificate_review(
     })
 }
 
-/// Approves the refused certificate once, only when the typed fingerprint matches. Nothing
+/// Approves the refused certificate once, only when the fingerprint, shown or typed, matches. Nothing
 /// is saved here: the next handshake must prove the certificate first.
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]

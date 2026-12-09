@@ -282,7 +282,8 @@ risk, and Cancel is the default.
 
 Identity reporting adds a `pinned` identity, shown as *Server identity: certificate you
 trusted*. It ranks like `verified`: the level stays the measured encryption, so a
-fingerprint-checked certificate meets the numbered minimums its encryption reaches. The
+trusted certificate meets the numbered minimums its encryption reaches, whether or not the
+person checked its fingerprint against the administrator's. The
 developer flag `--dangerous-insecure-tls` remains a bypass that meets no minimum.
 
 The web cannot do this, because the browser owns TLS; wss:// in the built-in browser,

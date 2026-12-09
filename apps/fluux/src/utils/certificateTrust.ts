@@ -1,6 +1,6 @@
 /**
- * Desktop certificate trust: one server certificate an account trusts after a fingerprint check.
- * The native proxy owns every decision; these calls only carry what the person types and read
+ * Desktop certificate trust: one server certificate an account trusts, by the fingerprint of the
+ * certificate shown to them. The native proxy owns every decision; these calls only carry what the person confirms and read
  * what the refused attempt presented. Phones and the web have no such commands.
  */
 

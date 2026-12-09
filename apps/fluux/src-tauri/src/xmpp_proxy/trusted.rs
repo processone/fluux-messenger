@@ -2,7 +2,7 @@
 //! challenge that turns a refused attempt into that record.
 //!
 //! The challenge exists only in native memory: a refused handshake creates it, the
-//! `trust_certificate` command (which needs the typed fingerprint) turns it into an
+//! `trust_certificate` command (which carries the fingerprint shown or typed) turns it into an
 //! approval, and the next handshake for that account consumes the approval. The record
 //! is written only after that fresh handshake succeeded.
 
@@ -277,7 +277,7 @@ pub(crate) fn withdraw_all(account: &str) {
 }
 
 /// Turns the account's refusal into an approval, once. The challenge, the window and the
-/// typed fingerprint must all match what the refused attempt presented.
+/// fingerprint (shown or typed) must all match what the refused attempt presented.
 pub(crate) fn approve(
     account: &str,
     window: &str,
@@ -380,7 +380,7 @@ mod tests {
         std::env::temp_dir().join(format!("fluux-trusted-{name}-{}.json", std::process::id()))
     }
 
-    // The approved challenge: single use, bound to the window, the typed fingerprint and the endpoint.
+    // The approved challenge: single use, bound to the window, the fingerprint and the endpoint.
     #[test]
     fn approval_is_single_use_and_bound_to_window_endpoint_and_fingerprint() {
         let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
