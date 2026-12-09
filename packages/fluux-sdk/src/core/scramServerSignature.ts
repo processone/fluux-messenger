@@ -1,3 +1,4 @@
+import { ConnectionError } from './modules/transportErrors'
 import type { Client, Element } from '@xmpp/client'
 
 const NS_SASL = 'urn:ietf:params:xml:ns:xmpp-sasl'
@@ -18,12 +19,12 @@ export type ScramServerFailure = 'missing' | 'mismatch' | 'server-error'
  * The server accepted a SCRAM sign-in without proving it knows the password
  * (RFC 5802 §5: the client MUST verify the server signature).
  */
-export class ScramServerVerificationError extends Error {
+export class ScramServerVerificationError extends ConnectionError {
   constructor(readonly failure: ScramServerFailure, mechanism: string, serverError?: string) {
     const detail = failure === 'missing' ? `${mechanism} server signature missing`
       : failure === 'mismatch' ? `${mechanism} server signature did not match`
         : `${mechanism} server error: ${serverError && SERVER_ERRORS.has(serverError) ? serverError : 'unrecognized'}`
-    super(`The server did not prove it knows the account password (${detail})`)
+    super(`The server did not prove it knows the account password (${detail})`, 'unknown')
     this.name = 'ScramServerVerificationError'
   }
 }

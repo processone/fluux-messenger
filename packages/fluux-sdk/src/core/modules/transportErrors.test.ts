@@ -1,8 +1,11 @@
+import { FastServerProofError, FastTokenFailureError } from '../fastServerProof'
+import { ScramServerVerificationError } from '../scramServerSignature'
 import { describe, it, expect } from 'vitest'
 import {
   extractTransportErrorClass,
   humanizeTransportError,
   classifyConnectionError,
+  ConnectionError,
 } from './transportErrors'
 
 describe('extractTransportErrorClass', () => {
@@ -67,4 +70,34 @@ describe('classifyConnectionError', () => {
     expect(classifyConnectionError('Bridge closed: stream-error host-unknown')).toBe('unknown')
     expect(classifyConnectionError('')).toBe('unknown')
   })
+})
+
+describe('structured connection errors', () => {
+  it('uses the explicit category even when the message suggests another one', () => {
+    const error = new ConnectionError('Authentication failed', 'connection-policy')
+    expect(classifyConnectionError(error)).toBe('connection-policy')
+    error.message = 'Connexion refusée'
+    expect(classifyConnectionError(error)).toBe('connection-policy')
+    expect(classifyConnectionError(new ConnectionError('Authentication failed', 'unknown'))).toBe('unknown')
+  })
+  it('accepts legacy Errors and non-error rejections', () => {
+    expect(classifyConnectionError(new Error('SASL: not-authorized'))).toBe('auth')
+    expect(classifyConnectionError(null)).toBe('unknown')
+  })
+})
+
+it.each([
+  new FastServerProofError('missing'),
+  new FastTokenFailureError('aborted'),
+  new ScramServerVerificationError('missing', 'SCRAM-SHA-256'),
+])('does not classify a server proof or FAST failure as a wrong password: %s', error => {
+  error.message = 'Authentication failed'
+  expect(classifyConnectionError(error)).toBe('unknown')
+})
+
+it('preserves a category from another SDK entry point or JavaScript realm', () => {
+  const foreignError = Object.assign(new Error('Connexion refusée'), { kind: 'connection-policy' })
+  expect(classifyConnectionError(foreignError)).toBe('connection-policy')
+  expect(classifyConnectionError({ message: 'Connexion refusée', kind: 'timeout' })).toBe('timeout')
+  expect(classifyConnectionError(Object.assign(new Error('not-authorized'), { kind: 'invalid' }))).toBe('auth')
 })

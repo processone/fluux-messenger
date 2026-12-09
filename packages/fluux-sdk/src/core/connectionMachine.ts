@@ -65,6 +65,7 @@
  *
  * @module Core/ConnectionMachine
  */
+import { classifyConnectionError, type ConnectionErrorKind } from './modules/transportErrors'
 import { setup, assign, type ActorRefFrom } from 'xstate'
 import type { ConnectionStatus } from './types'
 
@@ -98,7 +99,7 @@ export type ConnectionMachineEvent =
   | { type: 'CONNECT' }
   | { type: 'DISCONNECT' }
   | { type: 'CONNECTION_SUCCESS' }
-  | { type: 'CONNECTION_ERROR'; error: string }
+  | { type: 'CONNECTION_ERROR'; error: string; errorKind?: ConnectionErrorKind }
   | { type: 'SOCKET_DIED' }
   | { type: 'SLEEP' }
   | { type: 'WAKE'; sleepDurationMs?: number }
@@ -107,7 +108,7 @@ export type ConnectionMachineEvent =
   | { type: 'VERIFY_FAILED' }
   | { type: 'CONFLICT' }
   /** `error` replaces the generic message, for a refusal that is not a wrong password. */
-  | { type: 'AUTH_ERROR'; error?: string }
+  | { type: 'AUTH_ERROR'; error?: string; errorKind?: ConnectionErrorKind }
   | { type: 'CANCEL_RECONNECT' }
   | { type: 'TRIGGER_RECONNECT' }
   | { type: 'SET_RETRY_INITIAL'; retry: boolean }
@@ -129,6 +130,7 @@ export interface ConnectionMachineContext {
   reconnectTargetTime: number | null
   /** Last error message, null when no error */
   lastError: string | null
+  lastErrorKind: ConnectionErrorKind | null
   /** Whether SM session resumption is viable for the next reconnect attempt.
    *  Set to false when a long sleep (> SM timeout) is detected, so attemptReconnect
    *  starts a fresh session instead of attempting a doomed SM resume. */
@@ -209,6 +211,7 @@ export const connectionMachine = setup({
       nextRetryDelayMs: 0,
       reconnectTargetTime: null,
       lastError: null,
+      lastErrorKind: null,
       smResumeViable: true,
       sleepStartTime: null,
       retryInitialFailure: false,
@@ -241,7 +244,7 @@ export const connectionMachine = setup({
     // Store error message from event
     setError: assign(({ event }) => {
       if (event.type === 'CONNECTION_ERROR') {
-        return { lastError: event.error }
+        return { lastError: event.error, lastErrorKind: event.errorKind ?? classifyConnectionError(event.error) }
       }
       return {}
     }),
@@ -249,10 +252,12 @@ export const connectionMachine = setup({
     // Set a static error message (for terminal states)
     setConflictError: assign({
       lastError: 'Session replaced by another client',
+      lastErrorKind: 'unknown',
     }),
 
     setAuthError: assign(({ event }) => ({
       lastError: event.type === 'AUTH_ERROR' && event.error ? event.error : 'Authentication failed',
+      lastErrorKind: event.type === 'AUTH_ERROR' ? event.errorKind ?? (event.error ? classifyConnectionError(event.error) : 'auth') : 'auth',
     })),
 
     // Clear target time (entering attempting state)
@@ -270,6 +275,7 @@ export const connectionMachine = setup({
     // Clear error
     clearError: assign({
       lastError: null,
+      lastErrorKind: null,
     }),
 
     // Record when the system goes to sleep (entering connected.sleeping)
@@ -352,6 +358,7 @@ export const connectionMachine = setup({
     nextRetryDelayMs: 0,
     reconnectTargetTime: null,
     lastError: null,
+    lastErrorKind: null,
     smResumeViable: true,
     sleepStartTime: null,
     retryInitialFailure: false,

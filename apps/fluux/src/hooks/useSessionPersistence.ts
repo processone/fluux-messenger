@@ -232,7 +232,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
       const message = err instanceof Error ? err.message : String(err)
       console.log('[Auth] Reconnection failed:', message)
       // A refused transport does not invalidate the saved account credentials.
-      if (classifyConnectionError(message) !== 'connection-policy') clearSession()
+      if (classifyConnectionError(err) !== 'connection-policy') clearSession()
       isResumptionRef.current = false
     }
   }, [claimConnection, i18n.language, restoreOwnAvatarFromCache, setContacts, setHttpUploadService, setOwnNickname, setServerInfo, startupConnect, updateOwnResource])

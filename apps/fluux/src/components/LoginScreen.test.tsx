@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import type { DiscoveryFailure } from '@fluux/sdk'
+import type { ConnectionErrorKind, DiscoveryFailure } from '@fluux/sdk'
 import { LoginScreen } from './LoginScreen'
 import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
@@ -12,6 +12,7 @@ const mockConnect = vi.fn()
 const mockUseConnection = vi.fn<() => {
     status: string
     error: string | null
+    errorKind?: ConnectionErrorKind | null
     connect: typeof mockConnect
     discoveryFailure?: DiscoveryFailure | null
 }>(() => ({
@@ -41,8 +42,8 @@ const { signInListeners, announceSignIn } = vi.hoisted(() => {
 vi.mock('@fluux/sdk', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@fluux/sdk')>()),
     useConnectionStatus: () => {
-        const { status, error, discoveryFailure } = mockUseConnection()
-        return { status, error, discoveryFailure }
+        const { status, error, errorKind, discoveryFailure } = mockUseConnection()
+        return { status, error, errorKind, discoveryFailure }
     },
     useConnectionActions: () => ({
         connect: async (options: { jid: string }) => {
@@ -442,6 +443,16 @@ describe('LoginScreen', () => {
     })
 
     describe('LoginErrorPanel integration', () => {
+        it('uses the SDK category independently of misleading message text', () => {
+            mockUseConnection.mockReturnValue({
+                status: 'error', error: 'Authentication failed', errorKind: 'connection-policy', connect: mockConnect,
+            })
+            localStorage.setItem('xmpp-last-jid', 'alice@example.com')
+            render(<LoginScreen />)
+            expect(screen.getByText('connectionMinimum.failureTitle')).toBeInTheDocument()
+            expect(mockDeleteFastToken).not.toHaveBeenCalled()
+        })
+
         it('passes discovery failure context to the error panel', () => {
             mockUseConnection.mockReturnValue({
                 status: 'error', error: 'Connection refused', connect: mockConnect,

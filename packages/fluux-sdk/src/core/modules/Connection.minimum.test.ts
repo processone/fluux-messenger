@@ -70,6 +70,26 @@ describe('approved minimum connection routing contract', () => {
     await rejected
   })
 
+  it.each([
+    ['minimum-level', 'connection-policy'],
+    ['certificate-expired', 'tls-certificate'],
+    ['timeout', 'timeout'],
+    ['refused', 'connection-refused'],
+  ])('carries the native %s category through the rejected error, event and store', async (transportClass, kind) => {
+    setup()
+    const onStatus = vi.fn()
+    client.subscribe('connection:status', onStatus)
+    const pending = client.connect(options)
+    const rejected = expect(pending).rejects.toMatchObject({ kind })
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('disconnect', {
+      clean: true, reason: { code: 1000, reason: `Bridge closed: tls-error ${transportClass}`, wasClean: true },
+    })
+    await rejected
+    expect(onStatus).toHaveBeenCalledWith(expect.objectContaining({ status: 'error', errorKind: kind }))
+    expect(stores.connection.setError).toHaveBeenCalledWith(expect.any(String), kind)
+  })
+
   it('refuses disabled or unsupported native enforcement before client creation', async () => {
     setup({ startProxy: adapter.startProxy, stopProxy: adapter.stopProxy })
     await expect(client.connect(options)).rejects.toThrow('supported native TCP')

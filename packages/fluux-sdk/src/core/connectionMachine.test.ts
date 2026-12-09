@@ -1459,6 +1459,7 @@ describe('connectionMachine', () => {
           nextRetryDelayMs: 4000,
           reconnectTargetTime: targetTime,
           lastError: 'some error',
+          lastErrorKind: null,
           smResumeViable: true,
           sleepStartTime: null,
           retryInitialFailure: false,
@@ -1477,6 +1478,7 @@ describe('connectionMachine', () => {
           nextRetryDelayMs: 0,
           reconnectTargetTime: null,
           lastError: null,
+          lastErrorKind: null,
           smResumeViable: true,
           sleepStartTime: null,
           retryInitialFailure: false,
@@ -1968,5 +1970,19 @@ describe('connectionMachine', () => {
       expect(actor.getSnapshot().value).toEqual({ terminal: 'authFailed' })
       actor.stop()
     })
+  })
+})
+
+describe('connection machine error category', () => {
+  it('preserves an explicit category through failure and clears it on a fresh connect', () => {
+    const actor = createActor(connectionMachine).start()
+    actor.send({ type: 'CONNECT' })
+    actor.send({ type: 'CONNECTION_ERROR', error: 'Connexion refusée', errorKind: 'connection-policy' })
+    expect(actor.getSnapshot().context).toMatchObject({ lastError: 'Connexion refusée', lastErrorKind: 'connection-policy' })
+    actor.send({ type: 'CONNECT' })
+    expect(actor.getSnapshot().context.lastErrorKind).toBeNull()
+    actor.send({ type: 'AUTH_ERROR', error: 'Server proof rejected', errorKind: 'unknown' })
+    expect(actor.getSnapshot().context.lastErrorKind).toBe('unknown')
+    actor.stop()
   })
 })

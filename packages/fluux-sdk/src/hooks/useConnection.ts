@@ -96,6 +96,7 @@ import { useConnectionActions } from './useConnectionActions'
 export function useConnection() {
   const status = useConnectionStore((s) => s.status)
   const jid = useConnectionStore((s) => s.jid)
+  const errorKind = useConnectionStore((s) => s.errorKind)
   const error = useConnectionStore((s) => s.error)
   const reconnectAttempt = useConnectionStore((s) => s.reconnectAttempt)
   const reconnectTargetTime = useConnectionStore((s) => s.reconnectTargetTime)
@@ -134,6 +135,7 @@ export function useConnection() {
       status,
       jid,
       error,
+      errorKind,
       reconnectAttempt,
       reconnectTargetTime,
       serverInfo,
@@ -167,6 +169,7 @@ export function useConnection() {
       status,
       jid,
       error,
+      errorKind,
       reconnectAttempt,
       reconnectTargetTime,
       serverInfo,

@@ -1,3 +1,4 @@
+import { classifyConnectionError, type ConnectionErrorKind } from '../core/modules/transportErrors'
 import type { UpdateScope } from '../core/types/storeBindings'
 import type { ConnectionSecurity } from '../core/types/proxy'
 import type { DiscoveryFailure } from '../core/types/connection'
@@ -74,6 +75,7 @@ interface ConnectionState {
   catchUpEpoch: number
   jid: string | null
   error: string | null
+  errorKind: ConnectionErrorKind | null
   discoveryFailure: DiscoveryFailure | null
   reconnectAttempt: number
   reconnectTargetTime: number | null
@@ -110,7 +112,7 @@ interface ConnectionState {
   resetCatchUp: () => void
   setJid: (jid: string | null) => void
   setDiscoveryFailure: (failure: DiscoveryFailure | null) => void
-  setError: (error: string | null) => void
+  setError: (error: string | null, kind?: ConnectionErrorKind) => void
   setReconnectState: (attempt: number, reconnectTargetTime: number | null) => void
   setServerInfo: (info: ServerInfo | null) => void
   setConnectionMethod: (method: ConnectionMethod | null) => void
@@ -150,6 +152,7 @@ const initialState = {
   catchUpEpoch: 0,
   jid: null,
   error: null,
+  errorKind: null as ConnectionErrorKind | null,
   discoveryFailure: null as DiscoveryFailure | null,
   reconnectAttempt: 0,
   reconnectTargetTime: null,
@@ -277,7 +280,7 @@ export const connectionStore = createStore<ConnectionState>()(
   },
   setJid: (jid) => set({ jid }),
   setDiscoveryFailure: (discoveryFailure) => set({ discoveryFailure }),
-  setError: (error) => set({ error }),
+  setError: (error, kind) => set({ error, errorKind: error === null ? null : kind ?? classifyConnectionError(error) }),
   setReconnectState: (attempt, reconnectTargetTime) => set({ reconnectAttempt: attempt, reconnectTargetTime }),
   setServerInfo: (info) => set({ serverInfo: info }),
   setConnectionMethod: (method) => set({ connectionMethod: method }),

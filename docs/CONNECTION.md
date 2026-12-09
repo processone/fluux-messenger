@@ -233,3 +233,14 @@ A numbered minimum fails closed when this flag disables its required native rout
 The native `minimum_level` argument is optional (`minimumLevel` in frontend IPC).
 Omitting it or passing zero retains No minimum; values 1–3 require the corresponding
 shared TLS policy. Unsupported values are rejected, not treated as No minimum.
+
+### Connection error categories
+
+Connection errors expose a stable `errorKind` alongside the existing `error` message
+in the connection store, `useConnection()`, `useConnectionStatus()`, and
+`connection:status` error events. Clearing an error clears its category as well.
+`ConnectionError` carries its category in `kind`, including for rejected connection
+promises. Use `classifyConnectionError(error)` on the original caught value to
+prefer this category; text parsing remains available for unstructured legacy errors
+and native bridge close reasons. Display wording is independent of routing and
+credential-retention decisions.

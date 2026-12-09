@@ -36,6 +36,16 @@ describe('useConnection render stability', () => {
     connectionStore.getState().reset()
   })
 
+  it.each([useConnection, useConnectionStatus])('reflects category changes even when the message is unchanged', useHook => {
+    const { result } = renderHook(() => useHook(), { wrapper })
+    act(() => { connectionStore.getState().setError('Same message', 'timeout') })
+    expect(result.current.errorKind).toBe('timeout')
+    act(() => { connectionStore.getState().setError('Same message', 'connection-policy') })
+    expect(result.current.errorKind).toBe('connection-policy')
+    act(() => { connectionStore.getState().setError(null) })
+    expect(result.current.errorKind).toBeNull()
+  })
+
   it('useConnection re-renders on unrelated connection fields (documents the broad subscription)', () => {
     const { result } = renderHook(
       () => {
