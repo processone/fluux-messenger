@@ -14,6 +14,7 @@
     check()
   })
   const button = text => [...document.querySelectorAll('button')].find(b => b.textContent.trim() === text && !b.disabled)
+  const choiceButton = text => [...document.querySelectorAll('[data-modal] button')].find(b => !b.disabled && [...b.querySelectorAll('span')].some(span => span.textContent.trim() === text))
   const start = async () => {
     const meta = window.__FLUUX_RECOVERY_META__
     const fp = meta.aliceFingerprint
@@ -130,13 +131,16 @@
       if (await retryOffered()) throw new Error('the keychain retry is still offered after the key unlocked')
       location.hash = '/messages/' + encodeURIComponent('ava@fluux.chat')
     } else if (!window.__FLUUX_RECOVERY_RESTART__) {
-      ;(await wait(() => button(window.__FLUUX_RECOVERY_SOURCE__ === 'file' ? 'Import from a file' : 'Restore from server backup'), 'backup source chooser')).click()
-      const input = await wait(() => document.querySelector('input[name="backup-code"], input[name="passphrase"]'), 'backup code field')
+      await wait(() => heading('An OpenPGP identity already exists for this account'), 'old-only key identity choice')
+      if (await retryOffered()) throw new Error('an old-only passphrase offers a keychain retry')
+      const fromFile = window.__FLUUX_RECOVERY_SOURCE__ === 'file'
+      ;(await wait(() => choiceButton(fromFile ? 'Import from a file' : 'Restore from server backup'), 'identity recovery source')).click()
+      const input = await wait(() => document.querySelector('input[name="backup-code"], input[name="passphrase"], [data-modal] input[type="password"]'), 'backup passphrase field')
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, meta.backupPassphrase)
       input.dispatchEvent(new Event('input', { bubbles: true }))
-      ;(await wait(() => button('Preview backup'), 'enabled preview action')).click()
-      await wait(() => [...document.querySelectorAll('span')].some(el => el.textContent === fp), 'fingerprint preview')
-      ;(await wait(() => button('Use this key'), 'enabled key confirmation')).click()
+      // This fixture contains one matching identity, so its existing restore/import
+      // action installs that key without the guided recovery's preview step.
+      ;(await wait(() => button(fromFile ? 'Import from file' : 'Restore'), 'enabled identity recovery action')).click()
     }
     await wait(() => window.__demoClient?.e2ee?.getPlugin('openpgp')?.getOwnFingerprint() === fp && !document.querySelector('[data-modal]'), 'restored identity and closed dialog')
     await wait(() => window.__chatStore?.getState().messages.get('ava@fluux.chat')?.some(m => m.id === 'recovery-waiting' && m.body === meta.plaintext && !m.encryptedPayload) && document.body.textContent.includes(meta.plaintext), 'decrypted waiting message')
