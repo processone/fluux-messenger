@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "Choose different source",
         "takePhoto": "Take Photo"
     },
+    "pins": {
+        "group": "Pinned conversations",
+        "pinToTopBar": "Pin to top bar",
+        "unpinFromTopBar": "Unpin from top bar",
+        "unpin": "Unpin",
+        "moveLeft": "Move left",
+        "moveRight": "Move right",
+        "more": "More pinned conversations"
+    },
     "shortcuts": {
         "title": "Keyboard Shortcuts",
         "navigation": "Navigation",
@@ -1592,6 +1601,8 @@
         "toggleLightDarkMode": "Toggle light/dark mode",
         "javascriptConsole": "JavaScript Console (if enabled)",
         "nextUnread": "Next unread conversation",
+        "openPinned": "Open pinned conversation",
+        "togglePin": "Pin to top bar / Unpin from top bar",
         "messagesView": "Messages view",
         "roomsView": "Rooms view",
         "connectionsView": "Connections view",

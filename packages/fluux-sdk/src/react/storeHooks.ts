@@ -19,6 +19,7 @@ import { adminStore } from '../stores/adminStore'
 import { blockingStore } from '../stores/blockingStore'
 import { ignoreStore } from '../stores/ignoreStore'
 import { savedStore, type SavedState } from '../stores/savedStore'
+import { pinnedStore, type PinnedState } from '../stores/pinnedStore'
 import { searchStore } from '../stores/searchStore'
 import type { ConnectionState } from '../stores/connectionStore'
 import type { ChatState } from '../stores/chatStore'
@@ -127,6 +128,17 @@ export function useSavedStore<T = SavedState>(
   selector: (state: SavedState) => T = (state) => state as unknown as T
 ): T {
   return useStore(savedStore, selector)
+}
+
+/**
+ * React hook for the pinned conversations store.
+ *
+ * @category Hooks
+ */
+export function usePinnedStore<T = PinnedState>(
+  selector: (state: PinnedState) => T = (state) => state as unknown as T
+): T {
+  return useStore(pinnedStore, selector)
 }
 
 /**

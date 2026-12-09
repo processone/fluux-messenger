@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "다른 소스 선택",
         "takePhoto": "사진 찍기"
     },
+    "pins": {
+        "group": "고정된 대화",
+        "pinToTopBar": "상단 막대에 고정",
+        "unpinFromTopBar": "상단 막대에서 고정 해제",
+        "unpin": "고정 해제",
+        "moveLeft": "왼쪽으로 이동",
+        "moveRight": "오른쪽으로 이동",
+        "more": "고정된 대화 더 보기"
+    },
     "shortcuts": {
         "title": "키보드 단축키",
         "navigation": "탐색",
@@ -1592,6 +1601,8 @@
         "toggleLightDarkMode": "라이트/다크 모드 토글",
         "javascriptConsole": "JavaScript 콘솔 (활성화된 경우)",
         "nextUnread": "다음 읽지 않은 대화",
+        "openPinned": "고정된 대화 열기",
+        "togglePin": "상단 막대에 고정 / 상단 막대에서 고정 해제",
         "messagesView": "메시지 보기",
         "roomsView": "대화방 보기",
         "connectionsView": "연결 보기",

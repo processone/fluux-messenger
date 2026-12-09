@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "Valitse eri lähde",
         "takePhoto": "Ota kuva"
     },
+    "pins": {
+        "group": "Kiinnitetyt keskustelut",
+        "pinToTopBar": "Kiinnitä yläpalkkiin",
+        "unpinFromTopBar": "Poista kiinnitys yläpalkista",
+        "unpin": "Poista kiinnitys",
+        "moveLeft": "Siirrä vasemmalle",
+        "moveRight": "Siirrä oikealle",
+        "more": "Lisää kiinnitettyjä keskusteluja"
+    },
     "shortcuts": {
         "title": "Pikanäppäimet",
         "navigation": "Navigointi",
@@ -1592,6 +1601,8 @@
         "toggleLightDarkMode": "Vaihda vaalea/tumma tila",
         "javascriptConsole": "JavaScript-konsoli (jos käytössä)",
         "nextUnread": "Seuraava lukematon keskustelu",
+        "openPinned": "Avaa kiinnitetty keskustelu",
+        "togglePin": "Kiinnitä yläpalkkiin / Poista kiinnitys yläpalkista",
         "messagesView": "Viestit",
         "roomsView": "Huoneet",
         "connectionsView": "Yhteystiedot",

@@ -1587,6 +1587,15 @@
         "chooseDifferentSource": "Wybierz inne źródło",
         "takePhoto": "Zrób zdjęcie"
     },
+    "pins": {
+        "group": "Przypięte rozmowy",
+        "pinToTopBar": "Przypnij do górnego paska",
+        "unpinFromTopBar": "Odepnij z górnego paska",
+        "unpin": "Odepnij",
+        "moveLeft": "Przesuń w lewo",
+        "moveRight": "Przesuń w prawo",
+        "more": "Więcej przypiętych rozmów"
+    },
     "shortcuts": {
         "title": "Skróty klawiszowe",
         "navigation": "Nawigacja",
@@ -1598,6 +1607,8 @@
         "toggleLightDarkMode": "Przełącz tryb jasny/ciemny",
         "javascriptConsole": "Konsola JavaScript (jeśli dostępna)",
         "nextUnread": "Następna nieprzeczytana rozmowa",
+        "openPinned": "Otwórz przypiętą rozmowę",
+        "togglePin": "Przypnij do górnego paska / Odepnij z górnego paska",
         "messagesView": "Wiadomości",
         "roomsView": "Pokoje",
         "connectionsView": "Kontakty",

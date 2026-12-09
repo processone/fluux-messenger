@@ -23,13 +23,14 @@ const StrangerRequestPreviewView = lazy(() => import('./StrangerRequestPreviewVi
 import { ShortcutHelp } from './ShortcutHelp'
 import { CommandPalette } from './CommandPalette'
 import { AppBar } from './AppBar'
+import { platform } from '@/platform'
 import { ToastContainer } from './ToastContainer'
 import { CreateRoomModal } from './CreateRoomModal'
 import { BrowseRoomsModal } from './BrowseRoomsModal'
 import { BrandMark } from './brand/BrandMark'
 import {
   // Vanilla stores for imperative .getState() access
-  chatStore, roomStore, consoleStore, adminStore, rosterStore, searchStore,
+  chatStore, roomStore, pinnedStore, consoleStore, adminStore, rosterStore, searchStore,
   useRosterActions, useEvents, useBlocking, getBareJid, getLocalPart, getDomain,
   useChatActions, useRoomActions, useXMPPContext, getStorageScopeJid,
   type Contact, type Conversation, type AdminCategory
@@ -38,6 +39,7 @@ import { getActiveMessageListController } from './conversation/activeMessageList
 import { useMessageRequestPreviewStore } from '@/stores/messageRequestPreviewStore'
 // React hook wrappers for reactive subscriptions
 import { useCacheMigration, useChatStore, useRoomStore, useRosterStore, useConnectionStore, useConsoleStore, useAdminStore, useSearchStore } from '@fluux/sdk/react'
+import { toggleConversationPin, useAppBarShown } from '@/hooks/usePinnedConversations'
 import { useNotificationBadge } from '@/hooks/useNotificationBadge'
 import { useDesktopNotifications } from '@/hooks/useDesktopNotifications'
 import { useWebPush } from '@/hooks/useWebPush'
@@ -726,6 +728,16 @@ function ChatLayoutContent() {
     }
   }
 
+  // A pinned conversation opens the way a command-palette result does.
+  // Stable identity: AppBar is memoized and must not re-render with every layout render.
+  const latestSidebarViewChange = useRef(handleSidebarViewChange)
+  useLayoutEffect(() => { latestSidebarViewChange.current = handleSidebarViewChange })
+  const openPinned = useCallback((view: 'messages' | 'rooms', jid: string) => latestSidebarViewChange.current(view, jid), [])
+  const openPinnedByIndex = (index: number) => {
+    const pin = pinnedStore.getState().pins[index]
+    if (pin) openPinned(pin.kind === 'room' ? 'rooms' : 'messages', pin.jid)
+  }
+
   // Handle creating quick chat from keyboard shortcut
   const handleCreateQuickChat = () => {
     navigateToRooms()
@@ -803,6 +815,13 @@ function ChatLayoutContent() {
   // backgrounded conversation read while Settings or a stranger-request preview
   // is what's actually displayed.
   const isConversationViewDisplayed = sidebarView !== 'settings' && !previewJid
+  // Alt+P pins or unpins the conversation on screen: the room, else the chat, when a conversation view is displayed.
+  const appBarShown = useAppBarShown()
+  const togglePinOfDisplayedConversation = () => {
+    if (!isConversationViewDisplayed) return
+    if (activeRoomJid) toggleConversationPin(activeRoomJid, 'room')
+    else if (activeConversationId) toggleConversationPin(activeConversationId, 'chat')
+  }
   const onConversationEscape = useCallback((): boolean => {
     if (!isConversationViewDisplayed) return false
     if (activeRoomJid) {
@@ -820,6 +839,9 @@ function ChatLayoutContent() {
 
   const shortcuts = useKeyboardShortcuts({
     onToggleShortcutHelp: toggleShortcutHelp,
+    // The web app leaves Ctrl+1-9 to the browser's tabs.
+    onOpenPinned: platform().shell === 'desktop' ? openPinnedByIndex : undefined,
+    onTogglePin: appBarShown ? togglePinOfDisplayedConversation : undefined,
     onToggleConsole: toggleConsole,
     onOpenSettings: () => handleSidebarViewChange('settings'),
     onQuitApp: handleQuitApp,
@@ -1168,7 +1190,7 @@ function ChatLayoutContent() {
       {/* Desktop window app bar — hosts macOS traffic lights + nav/search/settings.
           On the desktop app it always renders (even in a narrow window); on the
           web it renders null on mobile, where the single-pane layout owns nav. */}
-      <AppBar />
+      <AppBar onOpenPinned={openPinned} />
 
       {/* Main content area */}
       <div className={`chrome-frame flex flex-1 min-h-0 ${previewBack ? 'relative overflow-hidden' : ''}`}>

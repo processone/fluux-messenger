@@ -46,6 +46,7 @@ vi.mock('@/stores/settingsStore', () => ({
 }))
 
 vi.mock('@fluux/sdk/react', () => ({
+  usePinnedStore: (select: (s: { pins: unknown[] }) => unknown) => select({ pins: [] }),
   useConnectionStore: (selector: (s: { status: string }) => unknown) =>
     selector({ status: 'online' }),
   useChatStore: (selector: (s: {

@@ -15,6 +15,7 @@ import { Tooltip } from './Tooltip'
 import { ConnectionStepSlot } from './ConnectionStep'
 import { UpdateStatus } from './UpdateStatus'
 import { useWindowDrag } from '@/hooks'
+import { usePinAction } from '@/hooks/usePinnedConversations'
 import { renderTextWithLinks } from '@/utils/messageStyles'
 import { AvatarCropModal } from './AvatarCropModal'
 import { InviteToRoomModal } from './InviteToRoomModal'
@@ -38,6 +39,8 @@ import {
   Search,
   Bookmark,
   CalendarDays,
+  Pin,
+  PinOff,
 } from 'lucide-react'
 
 export interface RoomHeaderProps {
@@ -88,6 +91,7 @@ export function RoomHeader({
   const [avatarError, setAvatarError] = useState<string | null>(null)
   const { dragRegionProps } = useWindowDrag()
   const savedCount = useSavedCountInConversation(room.jid)
+  const pin = usePinAction(room.jid, 'room')
   const showSaved = !!onShowSavedInConversation && savedCount > 0
   const configModalOpen = useRoomUiStore((s) => s.configModalOpen)
   const inviteModalOpen = useRoomUiStore((s) => s.inviteModalOpen)
@@ -218,6 +222,9 @@ export function RoomHeader({
                 : []),
               ...(onJumpToDate
                 ? [{ kind: 'action', key: 'jumpToDate', label: t('chat.jumpToDate.title'), icon: CalendarDays, onSelect: onJumpToDate } as OverflowEntry]
+                : []),
+              ...(pin
+                ? [{ kind: 'action', key: 'pin', label: pin.label, icon: pin.pinned ? PinOff : Pin, onSelect: pin.toggle } as OverflowEntry]
                 : []),
               { kind: 'action', key: 'invite', label: t('rooms.inviteMember'), icon: UserPlus, onSelect: openInvite },
               { kind: 'submenu', key: 'notify', label: t('rooms.notificationSettings'), icon: NotifyIcon, group: notifyGroup, kebabClassName: notifyChanged ? kebabClass('search') : undefined },

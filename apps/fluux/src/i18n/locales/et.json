@@ -1583,6 +1583,15 @@
         "chooseDifferentSource": "Vali teine allikas",
         "takePhoto": "Tee foto"
     },
+    "pins": {
+        "group": "Kinnitatud vestlused",
+        "pinToTopBar": "Kinnita ülaribale",
+        "unpinFromTopBar": "Eemalda ülaribalt",
+        "unpin": "Eemalda kinnitus",
+        "moveLeft": "Liiguta vasakule",
+        "moveRight": "Liiguta paremale",
+        "more": "Veel kinnitatud vestlusi"
+    },
     "shortcuts": {
         "title": "Klaviatuuri otseteed",
         "navigation": "Navigeerimine",
@@ -1594,6 +1603,8 @@
         "toggleLightDarkMode": "Lülita hele/tume režiim",
         "javascriptConsole": "JavaScripti konsool (kui lubatud)",
         "nextUnread": "Järgmine lugemata vestlus",
+        "openPinned": "Ava kinnitatud vestlus",
+        "togglePin": "Kinnita ülaribale / Eemalda ülaribalt",
         "messagesView": "Sõnumid",
         "roomsView": "Toad",
         "connectionsView": "Kontaktid",

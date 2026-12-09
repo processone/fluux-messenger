@@ -1584,6 +1584,15 @@
         "chooseDifferentSource": "Choisir une autre source",
         "takePhoto": "Prendre une photo"
     },
+    "pins": {
+        "group": "Conversations épinglées",
+        "pinToTopBar": "Épingler à la barre du haut",
+        "unpinFromTopBar": "Désépingler de la barre du haut",
+        "unpin": "Désépingler",
+        "moveLeft": "Déplacer à gauche",
+        "moveRight": "Déplacer à droite",
+        "more": "Autres conversations épinglées"
+    },
     "shortcuts": {
         "title": "Raccourcis clavier",
         "navigation": "Navigation",
@@ -1595,6 +1604,8 @@
         "toggleLightDarkMode": "Basculer le mode clair/sombre",
         "javascriptConsole": "Console JavaScript (si activée)",
         "nextUnread": "Prochaine conversation non lue",
+        "openPinned": "Ouvrir la conversation épinglée",
+        "togglePin": "Épingler à la barre du haut / Désépingler de la barre du haut",
         "messagesView": "Messages",
         "roomsView": "Salons",
         "connectionsView": "Contacts",

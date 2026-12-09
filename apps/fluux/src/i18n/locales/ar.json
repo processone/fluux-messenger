@@ -1589,6 +1589,15 @@
         "chooseDifferentSource": "اختيار مصدر مختلف",
         "takePhoto": "التقاط صورة"
     },
+    "pins": {
+        "group": "المحادثات المثبّتة",
+        "pinToTopBar": "التثبيت في الشريط العلوي",
+        "unpinFromTopBar": "إلغاء التثبيت من الشريط العلوي",
+        "unpin": "إلغاء التثبيت",
+        "moveLeft": "نقل لليسار",
+        "moveRight": "نقل لليمين",
+        "more": "المزيد من المحادثات المثبّتة"
+    },
     "shortcuts": {
         "title": "اختصارات لوحة المفاتيح",
         "navigation": "التنقل",
@@ -1600,6 +1609,8 @@
         "toggleLightDarkMode": "تبديل الوضع الفاتح/الداكن",
         "javascriptConsole": "وحدة تحكم JavaScript (إذا كانت مفعّلة)",
         "nextUnread": "المحادثة غير المقروءة التالية",
+        "openPinned": "فتح المحادثة المثبّتة",
+        "togglePin": "التثبيت في الشريط العلوي / إلغاء التثبيت من الشريط العلوي",
         "messagesView": "عرض الرسائل",
         "roomsView": "عرض الغرف",
         "connectionsView": "عرض جهات الاتصال",
