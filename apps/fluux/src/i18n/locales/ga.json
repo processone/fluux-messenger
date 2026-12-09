@@ -1371,6 +1371,7 @@
             "toolLocations": "Cá bhfuil na huirlisí seo?",
             "consoleLocation": "Nuair atá an mód seo cumasaithe, oscail an consól ón bpailéad orduithe.",
             "serverLocation": "Tá an réimse don fhreastalaí saincheaptha ar an scáileán sínithe isteach.",
+            "minimumLocation": "Taispeántar an leibhéal nasctha íosta ar an scáileán síniú isteach agus, tar éis síniú isteach, faoi Ceangal i bPróifíl › Cuntas.",
             "title": "Ardleibhéal",
             "warning": "Tá na roghanna seo dírithe ar úsáideoirí ardleibhéil. Féadann a n-athrú an nasc a bhriseadh nó an tslándáil a lagú.",
             "empty": "Taispeánfar na roghanna ardleibhéil anseo.",

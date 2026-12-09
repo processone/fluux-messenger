@@ -4,7 +4,8 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import en from '@/i18n/locales/en.json'
 import { readConnectionMinimum, saveConnectionMinimum, setMinimumRetirement } from '@/utils/connectionMinimum'
-import { AccountMinimumConnectionLevel, LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
+import { AccountMinimumConnectionLevel, LoginMinimumConnectionLevel, minimumSelectorWanted } from './MinimumConnectionLevel'
+import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { LoginErrorPanel } from './LoginErrorPanel'
 import { classifyConnectionError, connectionStore } from '@fluux/sdk'
 import { setPlatformForTesting } from '@/platform'
@@ -26,7 +27,7 @@ let restorePlatform: (() => void) | undefined
 beforeEach(async () => {
   native.levels = [1, 2, 3]
   await loadNativeMinimumLevels()
-  restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'linux' }); localStorage.clear(); session.reconnect.mockReset(); session.jid = 'alex@xmpp.fixture.test/native-check'; session.isConnected = true; session.isConnecting = false; connectionStore.getState().setJid(session.jid) })
+  restorePlatform = setPlatformForTesting({ shell: 'desktop', os: 'linux' }); localStorage.clear(); useAdvancedModeStore.getState().setAdvancedMode(true); session.reconnect.mockReset(); session.jid = 'alex@xmpp.fixture.test/native-check'; session.isConnected = true; session.isConnecting = false; connectionStore.getState().setJid(session.jid) })
 
 afterEach(() => restorePlatform?.())
 
@@ -176,7 +177,7 @@ describe('minimum connection level controls', () => {
 
   it('shows an invalid stored requirement without silently selecting No minimum', async () => {
     saveConnectionMinimum(session.jid, 3)
-    localStorage.setItem(localStorage.key(0)!, '4')
+    localStorage.setItem(Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i)!).find(key => key.includes('tls-minimum'))!, '4')
     render(view(<AccountMinimumConnectionLevel />))
     expect(screen.getByRole('combobox')).toHaveValue('-1')
     expect(screen.getByRole('button', { name: 'Save and reconnect' })).toBeDisabled()
@@ -225,6 +226,55 @@ describe('minimum connection level controls', () => {
     await act(async () => loadNativeMinimumLevels())
     saveConnectionMinimum(session.jid, 2)
     render(view(entry))
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
+
+  // FLM-1128's approved rule: Advanced mode reveals the selector where the build lists a level, a saved
+  // level (1-3, invalid or unreadable) keeps it, and the web never shows it.
+  it.each([
+    ['web, even with everything else true', { web: true, advancedMode: true, levelsListed: true, saved: 2 }, false],
+    ['Advanced mode on and a level listed', { web: false, advancedMode: true, levelsListed: true, saved: 0 }, true],
+    ['Advanced mode on and no level listed', { web: false, advancedMode: true, levelsListed: false, saved: 0 }, false],
+    ['Advanced mode off and No minimum', { web: false, advancedMode: false, levelsListed: true, saved: 0 }, false],
+    ['Advanced mode off and Level 2 saved', { web: false, advancedMode: false, levelsListed: true, saved: 2 }, true],
+    ['Advanced mode off and an invalid or unreadable value', { web: false, advancedMode: false, levelsListed: false, saved: -1 }, true],
+  ])('decides the selector for %s', (_case, input, wanted) => {
+    expect(minimumSelectorWanted(input)).toBe(wanted)
+  })
+
+  it.each([
+    ['sign-in', <LoginMinimumConnectionLevel jid="alex@xmpp.fixture.test" disabled={false} />],
+    ['Account', <AccountMinimumConnectionLevel />],
+  ])('%s hides the selector with Advanced mode off and No minimum, and shows it for a saved level', (_entry, entry) => {
+    useAdvancedModeStore.getState().setAdvancedMode(false)
+    const { unmount } = render(view(entry))
+    expect(screen.queryByRole('combobox')).toBeNull()
+    unmount()
+    saveConnectionMinimum(session.jid, 2)
+    render(view(entry))
+    expect(screen.getByRole('combobox')).toHaveValue('2')
+  })
+
+  it.each([
+    ['sign-in', (jid: string) => <LoginMinimumConnectionLevel jid={jid} disabled={false} />],
+    ['Account', () => <AccountMinimumConnectionLevel />],
+  ])('%s keeps a revealed selector when Advanced mode is turned off, until the screen is left', (_entry, entry) => {
+    const { unmount } = render(view(entry(session.jid)))
+    expect(screen.getByRole('combobox')).toBeVisible()
+    act(() => useAdvancedModeStore.getState().setAdvancedMode(false))
+    expect(screen.getByRole('combobox')).toBeVisible()
+    unmount()
+    render(view(entry(session.jid)))
+    expect(screen.queryByRole('combobox')).toBeNull()
+  })
+
+  it('drops a revealed sign-in selector when another address is typed', () => {
+    const { rerender } = render(view(<LoginMinimumConnectionLevel jid="alex@xmpp.fixture.test" disabled={false} />))
+    expect(screen.getByRole('combobox')).toBeVisible()
+    act(() => useAdvancedModeStore.getState().setAdvancedMode(false))
+    rerender(view(<LoginMinimumConnectionLevel jid="alex@xmpp.fixture.test " disabled={false} />))
+    expect(screen.getByRole('combobox')).toBeVisible()
+    rerender(view(<LoginMinimumConnectionLevel jid="other@xmpp.fixture.test" disabled={false} />))
     expect(screen.queryByRole('combobox')).toBeNull()
   })
 
