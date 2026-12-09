@@ -585,100 +585,38 @@ platform keys the app's directories by identifier, including the webview's Index
 The keychain service name stays `com.processone.fluux`. On macOS, `macos_secrets.rs` packs
 remembered credentials, `last_user`, OpenPGP passphrases (including inactive accounts), and the MCP token
 into one versioned `secrets-v1` item. Startup, credential commands, OpenPGP and MCP share its
-mutex-protected cache. Normal migrated startup consumers decrypt one item, so a changed identity needs
-at most one keychain access approval. Separate maintenance reads only with interaction disabled. A user denial/cancel (`-25293`, `-128`), carried as a numeric
-typed backend error, is cached as a failure for the launch. Deterministic combined-item failures
-(invalid UTF-8, malformed JSON/schema or an unsupported version) are also cached, without overwriting
-the item or repeating its access approval. Transient **combined-item** errors retry on the next call.
-First-migration failures stay in a per-item snapshot; later calls retry only the needed non-denial
-source, not the full migration. Held denials require an explicit request.
+mutex-protected cache. Normal consumers decrypt one item. A changed identity may still require
+keychain approval for that current item. A user denial/cancel (`-25293`, `-128`) is cached for the
+launch; a new process tries the current item again. Malformed or unsupported current bundles stay
+cached as failures without overwriting them; transient current-item errors retry on the next call.
+
+An absent `secrets-v1` now means an empty store. Startup never enumerates, reads, imports or rewrites
+individual legacy items and never schedules automatic duplicate cleanup. Readable and inaccessible
+originals alike remain untouched by launch and ordinary saves. Users whose remembered credentials
+exist only in legacy items need to sign in again. Their next save writes only a new current bundle;
+it does not import unrelated old tokens or passphrases. Existing `secrets-v1` and restored
+`secrets-fresh-v1` data keep their existing storage and routing. A token held only in an individual
+legacy item is not imported: the next MCP start generates a new token, and existing MCP clients
+must be configured again with that token.
+
+Legacy-only OpenPGP passphrases and separately stored backup/recovery copies are never loaded,
+including during prewarm, normal unlock or keychain retry. An existing key protected only by one
+of those items stays locked at every launch without an old-item prompt. The user must restore
+from a backup or replace the key; fresh sign-in does not recover encrypted history. Already-loaded
+`keychain-recovery:` copies inside the current bundle remain usable. This does not eliminate
+prompts for a refused current bundle.
+
 Normal reads and keep-data logout do not clear denials. Explicit full wipe (`force: true`, including
-`--clear-storage`) first permits `last_user` and its copies, then only the referenced JID and its copies.
-OpenPGP forget permits only that account's passphrase and copies. Other old-item refusals remain held.
-An erase can retry the shared `secrets-v1`/`secrets-fresh-v1` item it needs, allowing one new authorization
-for that physical item; it never clears unrelated per-item denials.
-A second denial remains cached and is returned rather than retried in a loop.
-This explicit retry does not clear a deterministic decode/version failure; restart after repairing
-the item or opening it with a compatible version. The Settings keychain retry described under backup
-recovery below is the only other path that asks again after a denial, one request per press.
+`--clear-storage`) can retry a refused combined item once; OpenPGP Settings retry can reread its
+held current-bundle refusal once per press. A second denial remains cached.
+Deterministic decode/version failures are never cleared by that retry.
 
-The first launch reads every legacy service entry and recovery copy once. If one read fails, only
-that item returns its error: other secrets remain available from the in-memory legacy snapshot.
-This includes Deny, Cancel, transient errors and invalid legacy UTF-8. Denials remain cached, while
-later calls retry only their needed failed non-denial source, including an unread migration backup
-or recovery candidate. Repeated failure stays an error and does not restart the scan. A failed live
-read is not absence and cannot be replaced by an unvalidated migration backup. When no readable live
-value exists, a failed `identity-migration-backup:*` read belongs to its logical secret: it returns
-that source's error, never token-generating absence. A readable live value wins over that backup.
-`keychain-recovery:*` items are candidates only: their errors do not block a readable live value or
-migration backup, and one failed copy does not hide other loaded candidates. A refused recovery copy
-still enables explicit retry for a locked key even when the live value is readable but stale.
-The logical refusal/retry uses the failed physical source, one per explicit request. A granted
-migration backup supplies its logical value; a granted recovery copy remains a candidate for real
-key validation, never an unvalidated live replacement. Physical source names survive clearing a cached refusal, so a later allowed
-read cannot silently drop its protecting copy. An error enumerating the service
-or reading the shared combined item still affects the whole old-layout store.
-
-A partial snapshot is never written as a combined item: restart retries all originals, including
-previously unreadable ones, instead of permanently abandoning them. Normal saves/adoption/erase use
-the legacy layout during that launch and update only the affected item's cached result after success.
-Explicit wipe/forget clears only the needed account/copy denial outcomes; later reads retry those
-sources, without repeating migration enumeration or unblocking unrelated refusals. Settings' explicit OpenPGP retry reads only that account's refused item and
-keeps its previous refusal if a transient error prevents an answer. Non-denial old-item failures,
-including invalid old bytes after repair, retry on a later call for that source only. When every source is readable, migration writes the combined item,
-then reads it back to verify it. Migration itself does not delete or rewrite originals. The
-compatibility release retained them so the older layout remained usable. After a usable combined
-snapshot loads, the app now schedules one best-effort cleanup helper per launch. The startup cache
-continues to use the combined item, and still ignores an earlier development build's
-`pending_cleanup` field. A partial migration never schedules cleanup.
-
-The helper runs before its own directory migration, plugins or webview start. It disables keychain
-interaction only in that separate process, leaving the app's explicit authorization requests alone.
-It tries the exclusive revision lock without waiting, reads and verifies the current combined item,
-then removes only recognized legacy entries whose exact bytes remain represented under the same
-name in that item. This includes separately stored migration backups and recovery copies; the
-copies inside the combined item remain available. It never rewrites either combined item. Missing,
-differing, unrecognized, refused or invalid copies remain, as do accounts routed to fresh restored
-storage and their aliases. An unreadable fresh-start record stops cleanup. A refused combined read,
-invalid bundle or unavailable revision lock stops cleanup without erasing anything.
-
-Deletion matches the exact native reference returned with the secret snapshot, never just its account
-name. The helper has no in-process writers that could refresh that reference. In the native probe,
-a separate old-layout writer changed the item, the stale deletion was refused, and a fresh reader
-confirmed the persisted replacement survived. The stale process also could not find the changed item
-by name, so this check does not distinguish reference-based rejection from a stale keychain view.
-Password-data predicates are ignored by the file-based keychain, and date
-predicates fail to match even unchanged items; neither is used as a safeguard. Each deletion stands
-on its own verified copy; interrupted or failed cleanup is safe to repeat on a later launch, without
-a completion marker. Logs retain native failure
-statuses and, only when copies remain, explain reopening the current app or using explicit logout/forget,
-without logging account names or secret contents. Cleanup never adds authorization dialogs.
-
-During migration, when an original differs from an `identity-migration-backup:*` copy, the live
-original wins; both copies initially remain in the old layout and are preserved in the combined item. A recovery copy supplies a
-missing original. A failed combined write or verification serves the already-read legacy snapshot for
-that launch and retries migration on the next launch; explicit changes then use the legacy layout.
-An unverified replacement is discarded before such a legacy mutation, with stale-writer checks.
-Before its first native deletion attempt, cleanup durably advances the shared revision once under
-its exclusive lock. This invalidates a running instance's legacy fallback even if an older writer
-recreates the retired item names with different values. The helper reports its old and new revisions;
-the scheduling app updates only matching observations, since cleanup never changes its bundled data.
-The worker holds the observation mutex until it installs that report, so a queued app write cannot
-see the new file revision before its own observations are synchronized. The child's file-lock attempt
-is nonblocking, including when an app operation already holds that lock. Other running instances
-retain their stale-writer rejection and must quit and reopen before changing secrets. A completed
-cleanup with no deletion attempt does not advance the revision.
-Failure never authorizes deleting an original. Load/write errors are logged centrally; OpenPGP returns
-the full backend error, including restart instructions, rather than hiding it behind a generic error.
-
-Retained originals are a compatibility snapshot, not a synchronization mechanism. Once `secrets-v1`
-exists, ordinary startup does not import later changes made by 0.18.0; the validated OpenPGP recovery
-path below is an explicit exception. New-version saves and token resets update the combined item only.
-Explicit logout removes the
-matching JID and `last_user` from the combined item, the old layout, and their migration backups;
-OpenPGP forget does the same for its passphrase. Erasure also clears cached outcomes for matching
-backup/recovery names whose reads failed, so a successful erase cannot leave the account blocked
-by a deleted copy's error when saving its next key. Forget runs its locks, disk work and keychain
+Retained originals are a compatibility snapshot, not a synchronization mechanism. Ordinary startup
+never imports later changes made by 0.18.0. New-version saves and token resets update the combined
+item only. Explicit logout removes the matching JID and `last_user` from the combined item, the old
+layout, and their migration backups; OpenPGP forget does the same for its passphrase, including
+account-scoped recovery copies already inside the bundle.
+Forget runs its locks, disk work and keychain
 authorization on the blocking pool, so the command does not freeze the window. Each account's unlock,
 backup import, subkey rotation and forget take turns, in request order: an unlock requested after a
 forget's deadline passes waits until forget ends, so a replacement key is never saved under the
@@ -686,14 +624,13 @@ passphrase forget is deleting. Unrelated accounts remain intact. Current bundled
 leave the current password/passphrase in the bundle. Cleanup errors reach the caller and Rust log,
 and the matching old item plus its backups are all attempted. macOS continues to clear `last_user`
 when credential erasure succeeded but old-copy cleanup failed, then reports the cleanup error; iOS
-retains its existing stop-on-failure ordering. Silent duplicate cleanup does not change these
-explicit erase semantics.
+retains its existing stop-on-failure ordering. Startup does not schedule duplicate cleanup.
 
 A light scratch-keychain probe showed prompt-free deletion for the owner and an already-trusted Dev
 identity. An untrusted Dev identity was refused with `-25244` while dialogs were disabled. Therefore,
 explicit cross-identity erasure is not unconditionally prompt-free: it may need authorization, and
-refused old copies can remain. Explicit logout/forget permit prompts to erase every matching copy;
-automatic duplicate cleanup instead retains copies that need authorization. On untrusted identities, logout may ask once
+refused old copies can remain. Explicit logout/forget permit prompts to erase every matching copy.
+On untrusted identities, logout may ask once
 per old item, including backups. Only explicit macOS keep-data logout allows two minutes for
 credential authorization, without a competing shorter deadline. Login with Remember me unchecked,
 full wipes, `--clear-storage`, and other platforms retain their previous 2.5-second bounded wait.
@@ -711,37 +648,22 @@ recovery atomically writes the previous key back and attempts to remove the sibl
 `restore_recovery_*` and `interrupted_second_restore_recovers_on_restart` storage tests cover this
 contract.
 
-When a key file exists but the combined passphrase is missing or fails real decryption, OpenPGP
-requests the same-named old item on demand. A completed read or denial is cached per account for the
-launch; transient failures may retry. Only a candidate that decrypts that key is adopted into the
-bundle. Adoption preserves a different replaced value under a unique, account-scoped
-`keychain-recovery:` name, without overwriting an older recovery copy. The normal layout writes this
-copy and the new slot together in one atomic combined-item update and one revision bump. Legacy
-fallback still persists the separate recovery item before replacing the live slot. Explicit forget
-also removes these matching copies. Unlock tries these already-loaded, account-scoped recovery copies
-before reading an old item or reporting key-unrecoverable. A matching loaded copy is validated by
-decrypting the key and used in memory, without adopting it back into the shared slot. Release and Dev
-can therefore unlock different local key files without flipping that slot, bumping the revision or
-invalidating the other running cache. Recovery from a validated old item still adopts safely and
-preserves the replaced value. Readable loaded copies need no extra keychain read or prompt. During partial migration, a later
-candidate lookup can retry only its earlier non-denial read failure; held denials never ask on their own. Invalid copies are
-skipped, and failed lookup preserves the original unlock error. A valid current passphrase never
-reads recovery copies or the old item. If recovery fails (including a denied read or
-invalid legacy base64), it is logged, but the original missing/decrypt failure is returned so the UI
-still recognizes `key-unrecoverable`. If persisting the adoption fails, the
-valid recovered key remains usable using its old protected backing, and the write failure is logged.
-This exceptional recovery may request access to that older item once. Stale passwords and MCP tokens
-are not guessed from differing strings: detecting which value is valid requires authentication
-outside this storage layer. The encrypted key files and browser/IndexedDB data are untouched; the native app has no OMEMO keychain backend, and
+When a key file exists but the current passphrase is missing or fails real decryption, unlock
+tries only account-scoped `keychain-recovery:` copies already loaded from `secrets-v1`. A copy that
+decrypts the key is used in memory, without replacing the active slot, bumping the revision or
+invalidating another running cache. Release and Dev can therefore unlock different local key
+files without flipping their shared slot. Invalid copies are skipped; failed lookup preserves the
+original missing/decrypt error so the UI still recognizes `key-unrecoverable`. A valid current
+passphrase never looks up recovery copies. Explicit forget removes the matching bundled copies.
+No path reads or adopts an individual old passphrase, even after an explicit keychain retry.
+Keys protected only by old items stay locked until backup recovery or replacement; creating a
+new key does not decrypt history protected by the previous key. The encrypted key files and
+browser/IndexedDB data are untouched; the native app has no OMEMO keychain backend, and
 unrecognized entries under the service are preserved too.
 
-Already-trusted legacy items need no migration approvals. Otherwise, expect one per old item:
-normally three, four with MCP, plus inactive-account secrets or recovery copies. Use Always Allow;
-Allow permits only that operation. A launch interrupted before the combined write can ask again for
-old items; once the combined item exists, ordinary startup consumers never re-read them unless key
-recovery is needed. The separate cleanup helper may read legacy copies only with interaction disabled. A trusted migrated identity
-needs no approval; an untrusted changed identity needs at most one. The previous `.keychain-reowned`
-marker is unused. Windows, Linux and iOS retain their layouts.
+Startup no longer requests migration approvals for individual old items. A trusted current bundle
+needs no approval; an untrusted changed identity may still require current-item approval. The previous
+`.keychain-reowned` marker is unused. Windows, Linux and iOS retain their layouts.
 
 Release and Dev still share the service and combined item; neither re-creates the other's entries.
 A separate file lock and a single, atomically replaced revision value refuse stale writes from another
@@ -764,19 +686,13 @@ FLUUX_KEYCHAIN_RESULTS=/absolute/path/outside/project bash scripts/native-tests/
 ```
 
 The launcher builds the Rust test host, copies it into old-release and Dev ad-hoc identities, and uses
-explicit keychains under a scratch `HOME` with `FM3000_LOCAL_CODESIGN_DIR`. It tests initial migration
-without in-place cleanup, one denial, simulated Always Allow (equivalent items trusting both identities), Dev
-consolidation followed by the old identity reading its unchanged originals, a pending-cleanup bundle
-with a changed original, silent helper cleanup and restart, preservation of untrusted/restored/foreign
-copies, conditional deletion after an uncoordinated older write, failed-write fallback/retry, no-op writes, atomic revisions, unavailable
-revision tracking, token rotation and logout. FLM-86 fixtures refuse just a credential, OpenPGP
-passphrase or MCP token using real disposable ACLs, and corrupt one old item's UTF-8. The other
-consumers still work; repeated calls produce one migration enumeration and no partial combined write.
-Denials read once; invalid old UTF-8 retries only that failed item, never successful siblings.
-Copy-only MCP backups hold the logical value's failure, while OpenPGP recovery-only items stay
-candidates with a held refusal. Explicit retry reads that source without replacing the token or
-promoting an unvalidated passphrase.
-A new owner process then migrates all readable originals. A second process reads while another reader holds the
+explicit keychains under a scratch `HOME` with `FM3000_LOCAL_CODESIGN_DIR`. It tests two-process
+startup without migration for readable, refused and invalid legacy sources. Current-bundle fixtures
+are prepared explicitly, never by asking production startup to migrate them. It retains one-denial
+and shared-identity coverage, an obsolete pending-cleanup field with a changed original,
+no-op writes, atomic revisions, unavailable revision tracking, token rotation and logout.
+Every native keychain operation targets the launcher's explicit disposable keychain.
+A second process reads while another reader holds the
 shared revision lock; exclusive writes still exclude readers and writers. A test barrier pauses a production
 read after revision capture and before native lookup for each combined item. The other identity completes
 credential saving, logout, MCP reset and encrypted OpenPGP save/reload before that reader resumes;
@@ -785,8 +701,8 @@ not the signed application's dialog. Native invalid UTF-8,
 malformed JSON and future-version fixtures each produce one old combined-item read across startup
 consumers and explicit retry, with no item replacement; explicit erase also checks the independent
 fresh store once. It runs the focused secrets, credentials, OpenPGP storage
-and asynchronous forget Rust tests under the same scratch HOME, including the reviewed migration
-states, transient retries, denial/decode caching, explicit erase retry, memory-only recovery across
+and asynchronous forget Rust tests under the same scratch HOME, including empty legacy startup,
+transient current-item retries, denial/decode caching, explicit erase retry, memory-only recovery across
 Release/Dev relaunches, and error propagation/logging. Dialogs
 are disabled; the transcript shows native access results, not real signed-app dialogs. No default/search-list change or secret
 output is involved. Real signed-app dialogs remain unqualified.
@@ -868,29 +784,27 @@ Deciding whether to show it (`openpgp_keychain_retry_available`) inspects only c
 answers `held`, `not-held`, `pending` while a read is under way, without waiting for that read, or
 `unlocked` once the native store holds the key unlocked.
 Each press of its button (`openpgp_retry_keychain_access`) makes one OS request under the
-`secrets-v1` cache lock: a refused combined load is loaded again, and a refused old item of a
-desynced account is read again for that account only. A new refusal is cached
+`secrets-v1` cache lock: a refused combined load is loaded again, never an old per-account item.
+A new refusal is cached
 like the first; any other failure keeps the earlier refusal, so nothing reads again before the next
 press. A granted read unlocks the existing key in place, and the App then publishes it and decrypts
 waiting messages as after a normal start. The retry never generates, restores or deletes a key, and an
 account restored into fresh storage never reads its old items again. The plugin's key operation
 lasts until the unlocked key is published, so a restore or replacement started meanwhile is refused,
 and a log out or another key during that time rejects the retry's result. While a press waits for
-macOS, the restore entry beside the panel, or the identity choice's options and Cancel around it,
-are disabled, and only the choice that asked closes when the key unlocks. When macOS allows the read
+macOS, the restore entry beside the Settings panel is disabled. When macOS allows the read
 but the key still does not unlock, the refusal is spent: the panel keeps the failure and its details
 and disables its button. A press that outlives its time limit while the prompt stays open has not
 spent it: the store answers `pending`, so the panel keeps the failure and its button. Once the user
 answers that prompt, the next press reads again after a refusal, or uses the key a granted read
 unlocked. Such a late grant leaves the key unlocked natively while the App still has it locked: the
-store answers `unlocked`, and the panel, also when Settings or the identity choice opens again,
-offers **Use the unlocked key**, whose press uses that key without reading the keychain, as the
-next normal start would. A newly registered plugin gets a new, folded panel. The panel stays hidden
-while a server backup exists or its probe fails (unless the key is already unlocked), while a
-restore awaits restart, once the App uses the key, and outside desktop macOS. A desynced key, whose refused item is its own old passphrase item, opens the
-identity choice instead (at startup and in Settings), so the same folded panel sits inside that
-choice, below its three options, rather than under the restore entry it covers. Unlocking closes the
-choice and leaves encryption on; the choice's Cancel keeps its earlier meaning.
+store answers `unlocked`, and the panel, also when Settings opens again, offers **Use the unlocked
+key**, whose press uses that key without reading the keychain, as the next normal start would.
+A newly registered plugin gets a new, folded panel. The panel stays hidden while a server backup
+exists or its probe fails (unless the key is already unlocked), while a restore awaits restart,
+once the App uses the key, and outside desktop macOS. A desynced key with a readable but stale
+current passphrase opens the identity choice without a keychain retry: no authorization refusal
+is held, and old passphrase items are never read.
 
 The controlled fixture uses committed encrypted backups, DemoClient's local protocol primitives,
 and the actual App/plugin/SDK deferred-decrypt path. Browser tests mock native IPC. The opt-in
@@ -908,28 +822,21 @@ FLUUX_E2E_PORT=5197 npm run test:e2e -- --project=backup-recovery-chromium --pro
 bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-recovery-server server
 bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-recovery-file file
 bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-recovery-retry retry
-bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-recovery-retry-desync retry-desync
-bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-recovery-retry-copy retry-copy
-bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-migration-login migration-login
-bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-migration-mcp migration-mcp
-bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-migration-transient migration-transient
-bash scripts/native-tests/backup-recovery/run.sh /tmp/fluux-migration-backup migration-backup
+
 ```
 
-The FLM-86 `migration-*` journeys inject one old credential/token read failure while the actual
-Tauri App unlocks its existing key and decrypts the waiting message. Native credential/token reads
-share that same cache; cached successes/refusals read nothing further. `migration-transient` makes
-the failed MCP source available in the same process and proves one targeted later read recovers it. The next process grants every item and
-completes migration without changing originals. `migration-backup` keeps the configured MCP token
-only in a refused migration backup: native token reads must fail, not create a new token, until
-restart makes the backup readable and migrates the same value. In `retry`, the first launch now reads all old items
-once, explicit presses read only its OpenPGP item, and restart finishes the previously partial scan.
+The former `migration-*` and `retry-copy` journeys required automatic enumeration of individual
+legacy items and have been retired. The storage regression suite now checks that startup leaves
+those items unread, including refused originals and separately stored backup/recovery copies.
+The former `retry-desync` journey depended on old-item passphrase recovery and is also retired.
+The `retry` journey now exercises a refused current bundle; server/file fixtures keep the valid
+passphrase only in an old item, which must remain unread before and after backup recovery.
 
 Each native invocation runs restore and process restart with the same scratch storage, bounds its
 owned processes and refuses to replay an existing lab. It substitutes `security` and `codesign`
 commands and rejects any attempted use. The host runs only with `--run-recovery-host` and a scratch
 HOME marker; normal `cargo test` compiles it but does not open a window. The `retry` journey keeps
-the key's real passphrase in its old fixture item, declines the startup restore, opens the Settings
+the key's real passphrase in its refused current bundle, declines the startup restore, opens the Settings
 panel, refuses the first press and allows the last. Between them, a press waits on a held prompt
 until its time limit (shortened for that press) expires: the store must answer `pending`, the panel
 must keep the failure and its button, and once the prompt is refused the store must answer `held`
@@ -939,15 +846,9 @@ offer **Use the unlocked key**, whose press reads nothing. Before the first and 
 calls the login prewarm and the normal unlock,
 unregisters the plugin and lets the App's registration hook register a new one (declining the restore the App offers again), reconnects, and reopens Settings. The driver
 marks each of these steps in the operation log, which must show no read in any of them or after the
-refused held prompt, one read per old item at startup and one request for this key's item per press,
-none when the unlocked key is used, the key file unchanged while the key is locked, no fresh-account
-route, and one complete migration on restart after all old items become readable. The `retry-desync`
-journey gives the combined item a stale passphrase, so nothing migrates and the key is desynced; it
-runs the same presses and steps from the panel inside the startup identity choice, and its log must show only
-that account's old item, once at startup and once per press, then only the combined item after
-restart. `retry-copy` keeps a readable stale live passphrase and refuses only a separate recovery
-copy: the identity-choice retry asks only for that candidate, unlocks by real decryption without
-adopting it into the live slot, and restart migrates the unchanged copies and unlocks again. After each restore,
+refused held prompt, one current-bundle read at startup and one request for that item per press,
+none when the unlocked key is used, the key file unchanged while locked, no fresh-account route,
+and only the current bundle read on restart. No journey may read an individual old item. After each restore,
 the `server` and `file` journeys check that the restored account is not offered the retry, that a
 direct retry request answers with the restored key, and that nothing reads an old item. These fixtures prove the
 application and injected native storage chain, not a real login keychain, signing identity, remote

@@ -54,7 +54,9 @@ PYPROBE
 {
   "$LAB/fixture" create "$FLUUX_PROBE_KEYCHAIN" "$HOME/password"
   probe owner seed
-  probe owner migrate
+  probe owner legacy-startup
+  probe owner legacy-startup
+  probe owner seed-bundle
   probe reader denied
   export FLUUX_PROBE_KEYCHAIN="$HOME/approved.keychain-db"
   "$LAB/fixture" approved "$FLUUX_PROBE_KEYCHAIN" "$HOME/password" "$LAB/owner" "$LAB/reader"
@@ -106,22 +108,17 @@ PY
   # The Dev identity must not break the installed release's old layout.
   export FLUUX_PROBE_KEYCHAIN="$HOME/release-dev.keychain-db"
   "$LAB/fixture" legacy-approved "$FLUUX_PROBE_KEYCHAIN" "$HOME/password" "$LAB/owner" "$LAB/reader"
-  probe reader migrate
+  probe reader seed-bundle
   probe owner legacy-read
   probe reader startup
   probe reader forget
   probe owner legacy-erased
-  # FLM-86: one real legacy ACL/UTF-8 failure never disables other secrets.
+  # Startup must ignore every old layout, including refused/invalid sources.
   for partial in partial-login partial-pgp partial-mcp partial-invalid partial-backup-mcp partial-recovery-pgp; do
     export FLUUX_PROBE_KEYCHAIN="$HOME/$partial.keychain-db"
     "$LAB/fixture" "$partial" "$FLUUX_PROBE_KEYCHAIN" "$HOME/password" "$LAB/owner" "$LAB/reader"
-    probe reader "$partial"
-    if [[ "$partial" == partial-recovery-pgp ]]; then
-      probe owner recovery-copy-startup
-    elif [[ "$partial" != partial-invalid ]]; then
-      # The owner can read the refused item: a new process finishes migration.
-      probe owner migrate
-    fi
+    probe reader legacy-startup
+    probe reader legacy-startup
   done
   # An earlier development build's pending cleanup is harmless and ignored.
   export FLUUX_PROBE_KEYCHAIN="$HOME/interrupted.keychain-db"
@@ -129,44 +126,14 @@ PY
   probe owner seed
   probe owner interrupt
   probe owner startup
-  export FLUUX_PROBE_KEYCHAIN="$HOME/write-failed.keychain-db"
-  "$LAB/fixture" create "$FLUUX_PROBE_KEYCHAIN" "$HOME/password"
-  probe owner seed
-  probe owner write-failed
   # FLM-104 I3: deterministic failures must not decrypt repeatedly or overwrite.
   for invalid in invalid-utf8 invalid-json invalid-version; do
     export FLUUX_PROBE_KEYCHAIN="$HOME/$invalid.keychain-db"
     "$LAB/fixture" create "$FLUUX_PROBE_KEYCHAIN" "$HOME/password"
     probe owner "$invalid"
   done
-  # A fresh fixture must not inherit the later restored-account marker.
-  # A current-version cache can be left in legacy mode by a failed read-back.
-  export FLUUX_PROBE_KEYCHAIN="$HOME/cleanup-legacy-mode.keychain-db"
-  "$LAB/fixture" create "$FLUUX_PROBE_KEYCHAIN" "$HOME/password"
-  probe owner seed
-  probe owner cleanup-legacy-mode
-  # Deferred cleanup runs in a separate process with its own no-dialog policy.
-  export FLUUX_PROBE_KEYCHAIN="$HOME/cleanup-trusted.keychain-db"
-  "$LAB/fixture" legacy-approved "$FLUUX_PROBE_KEYCHAIN" "$HOME/password" "$LAB/owner" "$LAB/reader"
-  probe owner cleanup-prepare
-  probe owner cleanup-busy
-  probe owner cleanup-trusted
-  # The untrusted identity can read the shared combined item, but cannot
-  # authorize reads or deletes of the owner's retained old items.
-  export FLUUX_PROBE_KEYCHAIN="$HOME/cleanup-untrusted.keychain-db"
-  "$LAB/fixture" approved "$FLUUX_PROBE_KEYCHAIN" "$HOME/password" "$LAB/owner" "$LAB/reader"
-  probe owner seed
-  probe reader cleanup-untrusted
-  probe owner legacy-read
-  # A writer from the old layout ignores revision coordination. Attempt deletion
-  # by the stale item reference, then verify its replacement survives.
-  export FLUUX_PROBE_KEYCHAIN="$HOME/cleanup-race.keychain-db"
-  "$LAB/fixture" create "$FLUUX_PROBE_KEYCHAIN" "$HOME/password"
-  probe owner seed
-  probe owner cleanup-race
   # Pure failure/recovery tests also execute under the scratch HOME.
   "$LAB/owner" macos_secrets::tests:: --nocapture
-  "$LAB/owner" macos_secrets::cleanup:: --nocapture
   "$LAB/owner" credentials::tests:: --nocapture
   "$LAB/owner" openpgp_storage::tests:: --nocapture
   "$LAB/owner" openpgp::tests::forget --nocapture
