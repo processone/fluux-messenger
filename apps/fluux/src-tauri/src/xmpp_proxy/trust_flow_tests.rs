@@ -124,8 +124,8 @@ async fn attempt(url: &str, attempt: &str) -> Outcome {
         match tokio::time::timeout(wait.min(std::time::Duration::from_millis(100)), socket.next()).await {
             Ok(Some(Ok(Message::Close(Some(frame))))) => return Outcome::Refused(frame.reason.to_string()),
             Ok(Some(Ok(Message::Close(None)))) | Ok(None) => return Outcome::Refused(String::new()),
-            // Bug: a refusal that sends RFC 7395 <close/> first makes xmpp.js end the attempt before it
-            // reads the close reason, so the app never offers Review certificate.
+            // Bug: after RFC 7395 <close/>, the SDK's handshake 'close' handler (Connection.ts) fails
+            // the attempt before the close reason is read, so the app never offers Review certificate.
             Ok(Some(Ok(Message::Text(text)))) => assert!(!text.contains("<close"), "{text} arrived before the close reason"),
             _ => {}
         }

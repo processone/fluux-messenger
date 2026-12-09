@@ -255,7 +255,8 @@ fn transport_error_class_from_error(message: &str) -> Option<String> {
 /// Best-effort, bounded by a short timeout.
 ///
 /// Used for pre-bridge failures, where no stream was opened. No RFC 7395 `<close/>`
-/// goes first: xmpp.js ends the attempt on it before it reads the reason.
+/// goes first: xmpp.js emits 'close' for it, and the SDK's handshake 'close' handler
+/// (`Connection.ts`) then fails the attempt before the 'disconnect' that carries the reason.
 async fn send_close_with_reason(
     ws: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
     reason: String,
