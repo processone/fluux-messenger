@@ -686,7 +686,8 @@ for (const selection of ['pointer', 'keyboard'] as const) {
     const field = page.getByRole('combobox', { name: 'Message #Team Chat', exact: true })
     await expect(field).toHaveText('/')
     await field.focus()
-    await field.press('End')
+    // End scrolls on macOS instead of moving the caret past the restored slash.
+    await field.press('ArrowRight')
     const command = page.locator('.fluux-popover button').filter({ has: page.locator('span.font-medium') }).first()
     await expect(command).toBeVisible()
     const chosenName = await command.locator('span.font-medium').innerText()
