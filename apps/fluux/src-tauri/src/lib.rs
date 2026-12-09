@@ -131,6 +131,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             xmpp_proxy::commands::start_xmpp_proxy,
             xmpp_proxy::commands::get_xmpp_tls_status,
+            xmpp_proxy::commands::get_xmpp_minimum_levels,
             xmpp_proxy::commands::stop_xmpp_proxy,
             credentials::commands::save_credentials,
             credentials::commands::get_credentials,
@@ -144,6 +145,7 @@ pub fn run() {
             openpgp::openpgp_prewarm,
             openpgp::openpgp_encrypt,
             openpgp::openpgp_decrypt,
+            ios_notification_previews::ios_notification_preview_policy,
             ios_notification_previews::ios_notification_preview_material,
             ios_notification_previews::ios_notification_preview_provision,
             ios_notification_previews::ios_notification_preview_invalidate,
@@ -167,6 +169,7 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         xmpp_proxy::commands::start_xmpp_proxy,
         xmpp_proxy::commands::get_xmpp_tls_status,
+        xmpp_proxy::commands::get_xmpp_minimum_levels,
         xmpp_proxy::commands::stop_xmpp_proxy
     ]);
     builder

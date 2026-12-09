@@ -162,6 +162,7 @@ test('notification extension serializes FAST sign-ins without a keychain', { ski
     const binary = compileNotificationTests(scratch, 'NotificationPreviewEngineTests.swift', false, true)
     const output = execFileSync(binary, { encoding: 'utf8', timeout: 30000 })
     assert.match(output, /passed/)
+    assert.match(output, /retired snapshot: engine gate stopped authentication/)
     console.log(output.trim())
     compileNotificationTests(scratch, 'NotificationPreviewEngineTests.swift', true, true)
   } finally { rmSync(scratch, { recursive: true, force: true }) }

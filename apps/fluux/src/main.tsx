@@ -1,4 +1,4 @@
-import { readConnectionMinimum } from './utils/connectionMinimum'
+import { connectionMinimumForSignIn, connectionMinimumRevision } from './utils/connectionMinimum'
 import { startBadgeDiagnostics } from './utils/badgeDiagnostics'
 import React from 'react'
 import ReactDOM from 'react-dom/client'
@@ -16,6 +16,8 @@ import './index.css'
 // Initialize global Tauri file drop listener immediately (before React renders)
 import './utils/tauriFileDrop'
 import { tauriProxyAdapter } from './utils/tauriProxyAdapter'
+import { loadNativeMinimumLevels, waitForNativeLevels } from './utils/nativeMinimumLevels'
+import { installIOSPolicyRetirement } from './platform/ios/notificationPreviews'
 import { installBeforeInputGuard } from './utils/tauriInputFix'
 import { logStartupCapabilities } from './utils/startupDiagnostics'
 import { startStallSentinel } from './utils/stallSentinel'
@@ -57,6 +59,11 @@ startBadgeDiagnostics()
 const disableTcpProxy = localStorage.getItem('fluux:disable-tcp-proxy') === 'true'
 const proxyAdapter =
   platform().nativeXmppProxy && !disableTcpProxy ? tauriProxyAdapter : undefined
+// A numbered saved floor fails closed until the native build reports its levels, so the first
+// render waits for that answer, but only briefly: the shell and No minimum recovery never depend on it.
+const nativeLevelsKnown = proxyAdapter ? waitForNativeLevels(loadNativeMinimumLevels()) : Promise.resolve()
+// A saved-floor change from sign-in must retire the iOS notification helpers before ChatLayout mounts.
+installIOSPolicyRetirement()
 
 // Register service worker only in browser (not Tauri).
 // Tauri uses a custom protocol that doesn't support service workers.
@@ -178,7 +185,8 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
       <XMPPProvider
         debug={import.meta.env.DEV}
         proxyAdapter={proxyAdapter}
-        getMinimumConnectionLevel={platform().shell === 'desktop' ? readConnectionMinimum : undefined}
+        getMinimumConnectionLevel={platform().shell !== 'web' ? connectionMinimumForSignIn : undefined}
+        getMinimumConnectionRevision={platform().shell !== 'web' ? connectionMinimumRevision : undefined}
         streamManagementMaxSeconds={streamManagementMaxSeconds(platform())}
         shouldAutoReconnect={() => getReconnectIntent() === 'active'}
         e2eePlugins={E2EE_PLUGIN_IDS}
@@ -199,4 +207,4 @@ const renderApp = () => ReactDOM.createRoot(document.getElementById('root')!).re
 
 void installKeychainFastTokens()
   .catch((error) => console.error('[Fluux] Keychain: FAST tokens unavailable:', error))
-  .finally(renderApp)
+  .finally(() => void nativeLevelsKnown.then(renderApp))

@@ -57,3 +57,9 @@ pub(crate) async fn stop_xmpp_proxy() -> Result<(), String> {
 pub(crate) fn get_xmpp_tls_status(attempt: String) -> Option<xmpp_proxy::trust::Snapshot> {
     xmpp_proxy::trust::snapshot(&attempt)
 }
+
+/// Numbered minimums this build can offer; the selector shows only these.
+#[tauri::command]
+pub(crate) fn get_xmpp_minimum_levels() -> Vec<u8> {
+    super::minimum::available_levels()
+}

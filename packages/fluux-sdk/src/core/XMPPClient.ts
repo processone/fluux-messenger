@@ -274,6 +274,7 @@ export class XMPPClient {
   private readonly e2eeStorageByPlugin = new Map<string, StorageBackend>()
   private proxyAdapter?: ProxyAdapter
   private getMinimumConnectionLevel?: (jid: string) => number
+  private getMinimumConnectionRevision?: (jid: string) => number
   private streamManagementMaxSeconds?: number
   private privacyOptions?: PrivacyOptions
   private readonly e2eePlugins?: readonly string[]
@@ -543,6 +544,7 @@ export class XMPPClient {
     this.shouldAutoReconnect = config.shouldAutoReconnect
     this.proxyAdapter = config.proxyAdapter
     this.getMinimumConnectionLevel = config.getMinimumConnectionLevel
+    this.getMinimumConnectionRevision = config.getMinimumConnectionRevision
     this.streamManagementMaxSeconds = config.streamManagementMaxSeconds
     resolveSmRequestSeconds(this.streamManagementMaxSeconds) // reject invalid values before connecting
     // Store privacy options for avatar fetching behavior
@@ -773,6 +775,7 @@ export class XMPPClient {
       userAgentId: this.userAgentId,
       proxyAdapter: this.proxyAdapter,
       getMinimumConnectionLevel: this.getMinimumConnectionLevel,
+      getMinimumConnectionRevision: this.getMinimumConnectionRevision,
       streamManagementMaxSeconds: this.streamManagementMaxSeconds,
       registerMAMCollector: (queryId: string, collector: (stanza: Element) => void) => this.registerMAMCollector(queryId, collector),
       privacyOptions: this.privacyOptions,
@@ -1230,6 +1233,7 @@ export class XMPPClient {
     // snapshot hydration below cancels it, not only the part after them.
     const requestEpoch = this.connection.disconnectEpoch
     options = { ...options, jid: options.jid.trim() }
+    const minimumRevision = this.getMinimumConnectionRevision?.(options.jid)
     const scopedJid = getBareJid(options.jid)
     rosterStore.getState().switchAccount(scopedJid)
     const previousScope = getStorageScopeJid()
@@ -1267,7 +1271,7 @@ export class XMPPClient {
       await this.stateSnapshot.hydrate(scopedJid)
     }
 
-    return this.connection.connect(options, requestEpoch)
+    return this.connection.connect(options, requestEpoch, minimumRevision)
   }
 
   /**

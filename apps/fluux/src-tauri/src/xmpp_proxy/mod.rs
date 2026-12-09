@@ -1,7 +1,7 @@
 pub(crate) mod commands;
 pub(crate) mod dns;
 mod framing;
-mod minimum;
+pub(crate) mod minimum;
 use tls_trust_policy::Minimum;
 mod happy_eyeballs;
 pub(crate) mod trust;

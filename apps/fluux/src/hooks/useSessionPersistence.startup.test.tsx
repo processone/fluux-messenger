@@ -484,6 +484,19 @@ describe('useSessionPersistence — startup owner', () => {
       expect(getSession()).toBeNull()
     })
 
+    // The link names another account, so a reload must not sign the abandoned one back in.
+    it('a login link arriving while a reload is signing in drops that tab session', async () => {
+      saveSession(JID, 'pw', 'example.com')
+      pendingConnect()
+      renderHook(() => useSessionPersistence())
+      await waitFor(() => expect(mockConnect).toHaveBeenCalledTimes(1))
+
+      await act(async () => { liveListener()([LOGIN_LINK]) })
+
+      expect(mockDisconnect).toHaveBeenCalledTimes(1)
+      expect(getSession()).toBeNull()
+    })
+
     it('a login link arriving during the keychain lookup stops the startup before it connects', async () => {
       seedKeychain()
       let releaseCredentials: () => void = () => {}

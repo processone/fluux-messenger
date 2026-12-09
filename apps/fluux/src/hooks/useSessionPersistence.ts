@@ -1,7 +1,7 @@
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { connectionStore, useXMPPContext, useConnectionActions, getBareJid, getDomain, deleteFastToken, classifyConnectionError } from '@fluux/sdk'
+import { ConnectionCancelledError, connectionStore, useXMPPContext, useConnectionActions, getBareJid, getDomain, deleteFastToken, classifyConnectionError } from '@fluux/sdk'
 import { useRosterStore, useConnectionStore } from '@fluux/sdk/react'
 import type { ConnectOptions, LoginPrefill } from '@fluux/sdk'
 import { getResource } from '@/utils/xmppResource'
@@ -150,7 +150,11 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     startupEpochRef.current += 1
     clearQueuedDeepLinks()
     useLoginPrefillStore.getState().setPrefill(prefill)
-    if (connectionStore.getState().status !== 'disconnected') void clientRef.current.disconnect()
+    if (connectionStore.getState().status !== 'disconnected') {
+      // The link replaces the saved account, so the session being signed in with goes now.
+      if (getSession()) clearSession()
+      void clientRef.current.disconnect()
+    }
     endStartup()
   }, [endStartup])
 
@@ -229,6 +233,8 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
       }
       await connecting
     } catch (err) {
+      // A retired request may finish after its replacement signed in, whose session this is now.
+      if (err instanceof ConnectionCancelledError) return
       const message = err instanceof Error ? err.message : String(err)
       console.log('[Auth] Reconnection failed:', message)
       // A refused transport does not invalidate the saved account credentials.
@@ -432,7 +438,10 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
     }
     const savedJid = localStorage.getItem('xmpp-last-jid')
     const savedServer = localStorage.getItem('xmpp-last-server')
-    if (!platform().nativeKeychain || !hasSavedCredentials() || keychainRetryAttempted.current || !savedJid) {
+    // A policy refusal says nothing about the password, and retrying would sign in
+    // under the floor the person was replacing.
+    const refusedByPolicy = classifyConnectionError(connectionStore.getState().error ?? '') === 'connection-policy'
+    if (refusedByPolicy || !platform().nativeKeychain || !hasSavedCredentials() || keychainRetryAttempted.current || !savedJid) {
       endStartup()
       return
     }

@@ -699,12 +699,15 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "chrono",
+ "icu_normalizer",
+ "idna",
  "quick-xml",
  "ring",
  "rustls",
  "sequoia-openpgp",
  "serde",
  "serde_json",
+ "tls-trust-policy",
  "webpki-roots",
 ]
 
@@ -2181,6 +2184,10 @@ dependencies = [
  "displaydoc",
  "zerovec",
 ]
+
+[[package]]
+name = "tls-trust-policy"
+version = "0.1.0"
 
 [[package]]
 name = "twofish"

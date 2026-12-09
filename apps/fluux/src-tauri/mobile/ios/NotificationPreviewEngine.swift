@@ -3,8 +3,32 @@ import Foundation
 @_silgen_name("fluux_nse_new") private func newHandle() -> UnsafeMutableRawPointer
 @_silgen_name("fluux_nse_cancel") private func cancelHandle(_ handle: UnsafeMutableRawPointer)
 @_silgen_name("fluux_nse_free") private func freeHandle(_ handle: UnsafeMutableRawPointer)
-@_silgen_name("fluux_nse_preview") private func preview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
-                                                     _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int) -> Int
+// The engine hands this each credential write after the socket's TLS check. The callback runs the
+// write inside the shared state lock while the snapshot is still current, so a snapshot revoked or
+// replaced mid-attempt (the app revokes it first, under the same lock, when the minimum level
+// changes) can neither authenticate after the revocation returns nor be revoked halfway through a write.
+@_silgen_name("fluux_nse_preview_gated") private func preview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
+                                                     _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int,
+                                                     _ gate: @convention(c) (UnsafeMutableRawPointer?, @convention(c) (UnsafeMutableRawPointer?) -> Void, UnsafeMutableRawPointer?) -> Bool,
+                                                     _ context: UnsafeMutableRawPointer?) -> Int
+
+private final class PolicyGate {
+    let root: URL
+    let isCurrent: () -> Bool
+    init(root: URL, _ isCurrent: @escaping () -> Bool) { self.root = root; self.isCurrent = isCurrent }
+    // A lock that cannot be taken refuses the write: nothing may authenticate unverified.
+    func admit(_ write: () -> Void) -> Bool {
+        (try? PreviewToken.withStateLock(root: root) { () -> Bool in
+            guard isCurrent() else { return false }
+            write()
+            return true
+        }) ?? false
+    }
+}
+private let policyGate: @convention(c) (UnsafeMutableRawPointer?, @convention(c) (UnsafeMutableRawPointer?) -> Void, UnsafeMutableRawPointer?) -> Bool = { context, run, write in
+    guard let context else { return false }
+    return Unmanaged<PolicyGate>.fromOpaque(context).takeUnretainedValue().admit { run(write) }
+}
 
 private final class RustPreviewInvocation {
     let handle = newHandle()
@@ -52,11 +76,14 @@ enum NotificationPreviewEngine {
                 values["fast_token"] = credential.token
                 guard let bytes = try? JSONSerialization.data(withJSONObject: values) else { return nil }
                 var output = [UInt8](repeating: 0, count: 64 * 1024)
+                let gate = PolicyGate(root: root, isCurrent)
                 let count = bytes.withUnsafeBytes { input in
                     output.withUnsafeMutableBufferPointer { output in
-                        preview(invocation.handle, input.bindMemory(to: UInt8.self).baseAddress!, input.count, output.baseAddress!, output.count)
+                        preview(invocation.handle, input.bindMemory(to: UInt8.self).baseAddress!, input.count, output.baseAddress!, output.count,
+                                policyGate, Unmanaged.passUnretained(gate).toOpaque())
                     }
                 }
+                withExtendedLifetime(gate) {}
                 guard count > 0, count <= output.count,
                       let result = try? JSONDecoder().decode(PreviewResult.self, from: Data(output.prefix(count))),
                       result.events.count <= 100 else { return nil }
