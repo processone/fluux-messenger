@@ -45,6 +45,7 @@ import App from './App'
 import i18n from './i18n'
 import './index.css'
 import { installNotificationSettingsFixture } from './demo/notificationSettingsFixture'
+import { setPlatformForTesting } from './platform'
 import { ShellSettledProbe } from './demo/shellSettledProbe'
 import { installMobileViewport } from './utils/mobileViewport'
 import { installEdgeTop } from './utils/edgeTop'
@@ -228,6 +229,7 @@ setSessionPassphrase('demo')
 ;(window as any).__settingsStore = useSettingsStore
 ;(window as any).__i18n = i18n
 ;(window as any).__installNotificationSettingsFixture = installNotificationSettingsFixture
+;(window as any).__setPlatformForTesting = setPlatformForTesting
 
 // Seed admin store so the Admin panel is accessible in demo
 adminStore.getState().setIsAdmin(true)

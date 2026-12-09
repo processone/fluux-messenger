@@ -1473,6 +1473,7 @@
             "unknown": "Šifruojama · lygis nežinomas",
             "outside-defined-levels": "Šifruojama · už apibrėžtų lygių ribų",
             "plaintext": "Nešifruojama",
+            "encrypted": "Šifruota",
             "identity-unverified": "Serverio tapatybė nepatvirtinta",
             "checking": "Tikrinamas ryšys",
             "disconnected": "Neprisijungta",

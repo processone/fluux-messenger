@@ -1469,6 +1469,7 @@
             "unknown": "已加密 · 级别未知",
             "outside-defined-levels": "已加密 · 不属于已定义的级别",
             "plaintext": "未加密",
+            "encrypted": "已加密",
             "identity-unverified": "未验证服务器身份",
             "checking": "正在检查连接",
             "disconnected": "未连接",

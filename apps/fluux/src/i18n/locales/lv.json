@@ -1472,6 +1472,7 @@
             "unknown": "Šifrēts · līmenis nav zināms",
             "outside-defined-levels": "Šifrēts · ārpus noteiktajiem līmeņiem",
             "plaintext": "Nav šifrēts",
+            "encrypted": "Šifrēts",
             "identity-unverified": "Servera identitāte nav pārbaudīta",
             "checking": "Savienojuma pārbaude",
             "disconnected": "Nav savienojuma",

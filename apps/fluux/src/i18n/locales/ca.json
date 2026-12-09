@@ -1473,6 +1473,7 @@
             "unknown": "Xifrat · nivell desconegut",
             "outside-defined-levels": "Xifrat · fora dels nivells definits",
             "plaintext": "Sense xifrar",
+            "encrypted": "Xifrat",
             "identity-unverified": "Identitat del servidor no verificada",
             "checking": "S’està comprovant la connexió",
             "disconnected": "Sense connexió",

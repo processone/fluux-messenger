@@ -1469,6 +1469,7 @@
             "unknown": "Titkosított · ismeretlen szint",
             "outside-defined-levels": "Titkosított · a meghatározott szinteken kívül",
             "plaintext": "Nem titkosított",
+            "encrypted": "Titkosítva",
             "identity-unverified": "A kiszolgáló azonossága nincs ellenőrizve",
             "checking": "Kapcsolat ellenőrzése",
             "disconnected": "Nincs kapcsolat",

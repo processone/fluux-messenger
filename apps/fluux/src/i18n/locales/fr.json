@@ -1472,6 +1472,7 @@
             "unknown": "Chiffré · niveau inconnu",
             "outside-defined-levels": "Chiffré · hors des niveaux définis",
             "plaintext": "Non chiffré",
+            "encrypted": "Chiffré",
             "identity-unverified": "Identité du serveur non vérifiée",
             "checking": "Vérification de la connexion",
             "disconnected": "Non connecté",

@@ -1471,6 +1471,7 @@
             "unknown": "Verschlüsselt · Stufe unbekannt",
             "outside-defined-levels": "Verschlüsselt · außerhalb definierter Stufen",
             "plaintext": "Nicht verschlüsselt",
+            "encrypted": "Verschlüsselt",
             "identity-unverified": "Serveridentität nicht überprüft",
             "checking": "Verbindung wird überprüft",
             "disconnected": "Nicht verbunden",

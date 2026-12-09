@@ -166,7 +166,9 @@ check the displayed level and measured version, group, suite and identity status
 for direct TLS and STARTTLS. A drop, retired attempt or account switch must clear
 those facts before waiting for a loopback close. Direct browser WebSocket reports
 unknown algorithms rather than an inferred level; plaintext and
-identity-verification bypass remain distinct.
+identity-verification bypass remain distinct. Desktop and mobile show these
+readings in Account. The web shows no level and no details: only the transport
+Encrypted over WSS, Not encrypted over WS, and Checking connection while reconnecting.
 
 For direct TLS and STARTTLS, use a disposable endpoint whose address differs from
 the XMPP certificate identity. With verification enabled, a certificate valid for
@@ -188,8 +190,9 @@ browser rejection of wrong-name and untrusted certificates. Keep browser
 certificate checking enabled for these controls; a mocked WebSocket error or an
 insecure-certificate browser override does not prove rejection. Use disposable
 trust stores, accounts and profiles, never a person's existing trust or keys.
-Check the new details at narrow and short landscape sizes, including scrolling
-to the final note while the heading and close control remain reachable.
+In the desktop and mobile apps, check the details at narrow and short landscape
+sizes, including scrolling to the final note while the heading and close control
+remain reachable.
 
 For desktop minimum enforcement, repeat direct TLS and STARTTLS with each selected
 floor against TLS 1.2 classical, TLS 1.3 classical and both approved hybrid groups.
@@ -304,3 +307,5 @@ negotiate; they are not live obsolete-handshake evidence. See
 [TLS trust policy](TLS_TRUST_POLICY.md) for the reporting-only boundary and
 provider limits. The browser `connection-security` journey covers real rendered
 layout and keyboard interaction with injected readings, not native negotiation.
+It presents the demo as the desktop or Android app for the details, and checks
+the web row on its own.

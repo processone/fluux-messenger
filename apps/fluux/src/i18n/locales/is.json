@@ -1469,6 +1469,7 @@
             "unknown": "Dulkóðað · óþekkt stig",
             "outside-defined-levels": "Dulkóðað · utan skilgreindra stiga",
             "plaintext": "Ekki dulkóðað",
+            "encrypted": "Dulkóðað",
             "identity-unverified": "Auðkenni þjóns ekki staðfest",
             "checking": "Athuga tengingu",
             "disconnected": "Ekki tengt",

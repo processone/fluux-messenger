@@ -1469,6 +1469,7 @@
             "unknown": "Versleuteld · niveau onbekend",
             "outside-defined-levels": "Versleuteld · buiten gedefinieerde niveaus",
             "plaintext": "Niet versleuteld",
+            "encrypted": "Versleuteld",
             "identity-unverified": "Serveridentiteit niet geverifieerd",
             "checking": "Verbinding controleren",
             "disconnected": "Niet verbonden",

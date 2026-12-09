@@ -1,10 +1,14 @@
 # Live XMPP connection security
 
-Settings → Profile → Account shows the active connection's security beside its
-transport. Open Connection to see its measured TLS version, cipher suite, named
-key exchange group and server identity verification, where available. The
-Authentication row continues to show the sign-in mechanism. On short screens,
-Tab focuses the details body for keyboard scrolling.
+On desktop and mobile, Settings → Profile → Account shows the active connection's
+security beside its transport. Open Connection to see its measured TLS version,
+cipher suite, named key exchange group and server identity verification, where
+available. The Authentication row continues to show the sign-in mechanism. On
+short screens, Tab focuses the details body for keyboard scrolling. The web
+version offers no level and no details, because the browser negotiates TLS
+itself and reports no level, version, suite or group to the page. Its Connection
+row shows the transport, and says Encrypted over secure WebSocket, Not encrypted over plain WebSocket and Checking
+connection while reconnecting.
 
 Desktop sign-in and Account settings also offer an optional Minimum connection
 level: No minimum, Level 1 or higher, Level 2 or higher, or Level 3 only. The live
@@ -53,9 +57,11 @@ WebSocket is still closing. Unavailable reporting shows Not available, not an
 assertion that encryption was observed.
 
 Direct WebSocket uses the browser's TLS stack, including within a native app.
-WSS reports encryption with an unknown level and unavailable algorithm fields;
-WS reports not encrypted. Neither a loopback URL, an offer, a provider default nor
-a separate probe identifies the active upstream key exchange.
+The SDK reports WSS as encrypted with an unknown level and unavailable algorithm
+fields, and WS as not encrypted. Desktop and mobile show that reading in Account;
+the web shows Not encrypted for WS and Encrypted for WSS, with no level. Neither a
+loopback URL, an offer, a provider default nor a separate probe identifies the
+active upstream key exchange.
 
 The production AWS-LC default offer includes X25519MLKEM768 but not
 SecP256r1MLKEM768, although the provider supports both. No minimum preserves that

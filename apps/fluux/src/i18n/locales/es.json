@@ -1473,6 +1473,7 @@
             "unknown": "Cifrado · nivel desconocido",
             "outside-defined-levels": "Cifrado · fuera de los niveles definidos",
             "plaintext": "Sin cifrar",
+            "encrypted": "Cifrado",
             "identity-unverified": "Identidad del servidor no verificada",
             "checking": "Comprobando la conexión",
             "disconnected": "Sin conexión",
