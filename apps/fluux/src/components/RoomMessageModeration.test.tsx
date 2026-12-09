@@ -1,8 +1,9 @@
 import 'fake-indexeddb/auto'
 import { clearAllMessages, saveMessage, getMessage } from '@fluux/sdk/cache'
+import { useToastStore } from '@/stores/toastStore'
 import { roomStore } from '@fluux/sdk/stores'
 import type { ComponentProps } from 'react'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import i18n from 'i18next'
 import en from '@/i18n/locales/en.json'
@@ -230,4 +231,71 @@ it.each(['Enter', 'button'])('refuses %s after an open dialog loses moderator pe
   if (trigger === 'Enter') fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
   else fireEvent.click(screen.getByRole('button', { name: 'Remove message' }))
   expect(props.moderateMessage).not.toHaveBeenCalled()
+})
+
+describe('remove and ban from the Remove message dialog', () => {
+  const openBanDialog = (props: ReturnType<typeof listProps>) => {
+    props.room = { ...room, occupants: new Map([...room.occupants, ['Alice', { nick: 'Alice', role: 'participant', affiliation: 'member', occupantId: 'sender', jid: 'alice@example.com/phone' }]]) }
+    render(<RoomMessageList {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete test message' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: en.chat.moderateAndBan }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove message' }))
+  }
+
+  it('sends the ban only after the removal succeeded, then closes the dialog', async () => {
+    const props = listProps()
+    let finishRemoval!: () => void
+    props.moderateMessage = vi.fn(() => new Promise<void>(resolve => { finishRemoval = resolve }))
+    openBanDialog(props)
+    expect(props.setAffiliation).not.toHaveBeenCalled()
+    finishRemoval()
+    await waitFor(() => expect(props.setAffiliation).toHaveBeenCalledExactlyOnceWith(room.jid, 'alice@example.com', 'outcast', undefined))
+    await waitFor(() => expect(screen.queryByRole('textbox')).not.toBeInTheDocument())
+  })
+
+  it('keeps the dialog open, shows the failure and sends no ban when the removal fails', async () => {
+    const props = listProps()
+    props.moderateMessage = vi.fn().mockRejectedValue(new Error('forbidden'))
+    openBanDialog(props)
+    expect(await screen.findByRole('alert')).toHaveTextContent(en.chat.failedToDeleteMessage)
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
+    expect(props.setAffiliation).not.toHaveBeenCalled()
+  })
+
+  it('shows the ban failure in the dialog after the removal succeeded', async () => {
+    const props = listProps()
+    props.moderateMessage = vi.fn().mockResolvedValue(undefined)
+    props.setAffiliation = vi.fn().mockRejectedValue(new Error('not-allowed'))
+    openBanDialog(props)
+    expect(await screen.findByRole('alert')).toHaveTextContent(en.rooms.banError)
+    expect(screen.getByRole('textbox')).toBeInTheDocument()
+  })
+  it('reports a ban failure with a toast when the removal already hid the row', async () => {
+    const props = listProps()
+    let failBan!: (error: Error) => void
+    props.moderateMessage = vi.fn().mockResolvedValue(undefined)
+    props.setAffiliation = vi.fn(() => new Promise<void>((_, reject) => { failBan = reject }))
+    const toasts = vi.spyOn(useToastStore.getState(), 'addToast')
+    openBanDialog(props)
+    await waitFor(() => expect(props.setAffiliation).toHaveBeenCalled())
+    // A Spam removal marks the message moderated and the list stops rendering it.
+    cleanup()
+    failBan(new Error('not-allowed'))
+    await waitFor(() => expect(toasts).toHaveBeenCalledWith('error', en.rooms.banError))
+  })
+
+  it('cannot be dismissed while its requests are in flight', async () => {
+    const props = listProps()
+    props.moderateMessage = vi.fn(() => new Promise<void>(() => {}))
+    // Without this the dialog's exit animation keeps the textbox mounted after a close.
+    document.documentElement.dataset.motion = 'reduced'
+    try {
+      openBanDialog(props)
+      expect(screen.getByRole('button', { name: en.common.cancel })).toBeDisabled()
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
+      expect(screen.getByRole('textbox')).toBeInTheDocument()
+    } finally {
+      delete document.documentElement.dataset.motion
+    }
+  })
 })
