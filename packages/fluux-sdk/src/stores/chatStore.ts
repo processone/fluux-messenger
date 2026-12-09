@@ -596,6 +596,11 @@ interface ChatState {
   addConversation: (conv: Conversation) => void
   updateConversationName: (id: string, name: string) => void
   deleteConversation: (id: string) => void
+  /**
+   * A delayed incoming message commits once the local archive was checked for it,
+   * and counts as unread only if the archive did not hold it already. Later
+   * arrivals and message updates for its conversation wait behind that check.
+   */
   addMessage: (msg: Message, options?: { isLiveArrival?: boolean }) => void
   markAsRead: (conversationId: string) => void
   /** Esc / mark-all-read: use the resident tail (lastMessage if empty) as a
@@ -809,6 +814,54 @@ interface ChatState {
 
 // Serializes this store's archive-page writes; see shared/archiveSaveChain.ts.
 const conversationArchiveSaves = createArchiveSaveChain()
+// Per conversation, the arrival still checking the local archive. Later arrivals
+// and message updates wait behind it so they keep their order and find its message.
+const chatMessageArrivals = new Map<string, Promise<void>>()
+
+/**
+ * Commits an arrival in the conversation's arrival order: at once when no earlier
+ * arrival is still pending and there is nothing to check, otherwise once both are
+ * done, with `check`'s answer. Dropped when the account or conversation changed.
+ */
+function commitChatArrivalInOrder(
+  conversationId: string,
+  check: (() => Promise<boolean>) | undefined,
+  commit: (heldInArchive: boolean) => void,
+): void {
+  const previous = chatMessageArrivals.get(conversationId)
+  if (!previous && !check) {
+    commit(false)
+    return
+  }
+  const isCurrent = captureChatCacheRead(conversationId)
+  let finish!: () => void
+  const pending = new Promise<void>(resolve => { finish = resolve })
+  chatMessageArrivals.set(conversationId, pending)
+  void (async () => {
+    let heldInArchive = false
+    try {
+      if (previous) await previous
+      if (check && isCurrent()) heldInArchive = await check()
+    } catch (error) {
+      // Counting a copy twice is the smaller harm than dropping a message.
+      logWarn(`Chat arrival archive check failed: ${String(error)}`)
+    } finally {
+      if (chatMessageArrivals.get(conversationId) === pending) chatMessageArrivals.delete(conversationId)
+      // Resolving only queues the waiters, so the commit below lands before any of them runs.
+      finish()
+    }
+    if (isCurrent()) commit(heldInArchive)
+  })()
+}
+
+/** Runs `retry` once the conversation's pending arrivals commit; false when none is pending. */
+function deferBehindChatArrivals(conversationId: string, retry: () => void): boolean {
+  const pending = chatMessageArrivals.get(conversationId)
+  if (!pending) return false
+  const isCurrent = captureChatCacheRead(conversationId)
+  void pending.then(() => { if (isCurrent()) retry() })
+  return true
+}
 
 const chatEntityEpoch = new Map<string, number>()
 function chatReadView(state: ChatState, conversationId: string): ReadStateView | undefined {
@@ -966,9 +1019,15 @@ export function chatReadStateGeneration(conversationId: string): ReadStateGenera
 
 let chatCacheEpoch = 0
 
+/** Test-only: settles once the conversation's arrivals pending now are committed or dropped. */
+export function _chatArrivalsSettledForTesting(conversationId: string): Promise<void> {
+  return chatMessageArrivals.get(conversationId) ?? Promise.resolve()
+}
+
 /** Test-only: drop all per-conversation archive-save chain entries. */
 export function _resetChatArchiveSavesForTesting(): void {
   conversationArchiveSaves.clear()
+  chatMessageArrivals.clear()
   chatCacheEpoch++
 }
 
@@ -1035,6 +1094,7 @@ const unmigratedLegacyReadState = new Map<string, Map<string, LegacyReadState>>(
 function invalidateChatEntity(conversationId: string): void {
   chatEntityEpoch.set(conversationId, currentChatEntityEpoch(conversationId) + 1)
   conversationArchiveSaves.cancel(conversationId)
+  chatMessageArrivals.delete(conversationId)
   chatReadTracker.forgetEntity(conversationId)
 }
 
@@ -1947,146 +2007,157 @@ export const chatStore = createStore<ChatState>()(
       },
 
       addMessage: (incoming, { isLiveArrival = true } = {}) => {
-        // XEP-0424: a retraction can outrun its target (live retraction against a
-        // non-resident message, out-of-order delivery). Tombstone BEFORE the
-        // append so the cache write below persists the tombstone — patching
-        // afterwards would race saveMessage.
-        const arrival = resolvePendingRetractions(get(), incoming.conversationId, [incoming], { persist: false })
-        const msg = arrival.messages[0]
-        if (arrival.pendingRetractions) set({ pendingRetractions: arrival.pendingRetractions })
+        // Every delayed 1:1 copy counts as new, so a copy of a message the archive
+        // already holds would count twice: that message was counted, or read, when
+        // it first arrived. The resident window cannot show this once that copy left
+        // memory, as when a resumed stream resends what it delivered before the client
+        // acknowledged it, so only the archive can.
+        const checkArchive = !!incoming.isDelayed && !incoming.isOutgoing && !isNoLocalStore(incoming)
+          && messageCache.isMessageCacheAvailable()
+        commitChatArrivalInOrder(incoming.conversationId, checkArchive
+          ? async () => (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming)).length > 0
+          : undefined, (heldInArchive) => {
+          // XEP-0424: a retraction can outrun its target (live retraction against a
+          // non-resident message, out-of-order delivery). Tombstone BEFORE the
+          // append so the cache write below persists the tombstone — patching
+          // afterwards would race saveMessage.
+          const arrival = resolvePendingRetractions(get(), incoming.conversationId, [incoming], { persist: false })
+          const msg = arrival.messages[0]
+          if (arrival.pendingRetractions) set({ pendingRetractions: arrival.pendingRetractions })
 
-        // The read tracker records an arrival the reader has not seen in its transient overlay:
-        // until the cache write commits — and for a message never stored locally, for good — the
-        // overlay is the only place it is counted.
-        const arrivalNote = chatReadTracker.beginArrival(
-          msg.conversationId,
-          msg,
-          {
-            isActive: get().activeConversationId === msg.conversationId,
-            windowVisible: connectionStore.getState().windowVisible,
-          },
-          { diagnosticKey: badgeMessageKey(incoming) },
-        )
-        let acceptedMessage = false
-
-        set((state) => {
-          const convMessages = state.messages.get(msg.conversationId) || []
-
-          // Shared timeline machine: dedupe (XEP-0359 keys), archive-id
-          // backfill on duplicate echoes, live-edge gating (ABSENT or true =
-          // at the live edge; a slid window gates the append so a fresh
-          // message never splices after an OLD one), and window trim.
-          const atLiveEdge = state.windowAtLiveEdge.get(msg.conversationId) !== false
-          const appendObservation: timeline.AppendLiveObservation = {}
-          const append = timeline.appendLive(
-            convMessages,
+          // The read tracker records an arrival the reader has not seen in its transient overlay:
+          // until the cache write commits — and for a message never stored locally, for good — the
+          // overlay is the only place it is counted.
+          const arrivalNote = chatReadTracker.beginArrival(
+            msg.conversationId,
             msg,
-            atLiveEdge,
-            chatTimelineConfig(),
-            appendObservation
-          )
-
-          if (append.kind === 'duplicate-unchanged') return state
-          if (append.kind === 'duplicate-backfilled') {
-            // Persist the backfilled archive ids so pagination cursors survive a reload.
-            for (const p of append.patched) {
-              void messageCache.updateMessage(
-                'chat', p.conversationId,
-                p.id,
-                { stanzaId: p.stanzaId!, ...(p.originId ? { originId: p.originId } : {}) },
-                p.from,
-                undefined,
-                p
-              )
-            }
-            const existingPreview = state.conversationMeta.get(msg.conversationId)?.lastMessage
-            const preview = backfillChatPreviewIdentity(existingPreview, append.messages)
-            const draft = draftConversationMaps(state)
-            if (preview !== existingPreview) draft.patchMeta(msg.conversationId, { lastMessage: preview })
-            return { ...withChatMessageWindow(state, msg.conversationId, { messages: append.messages }), ...draft.commit() }
-          }
-          acceptedMessage = true
-
-          const window = withChatMessageWindow(state, msg.conversationId, {
-            messages: append.kind === 'appended' ? append.messages : convMessages,
-          })
-          const interiorPlacementPatch = appendObservation.placement === 'interior'
-            ? {
-                interiorPlacementVersions: new Map(state.interiorPlacementVersions).set(
-                  msg.conversationId,
-                  (state.interiorPlacementVersions.get(msg.conversationId) ?? 0) + 1
-                ),
-              }
-            : {}
-
-          // Record the arrival. Both surviving append kinds are genuine
-          // deliveries — 'appended' spliced into the resident window, 'gated'
-          // held out of a window slid back into history — and the duplicate
-          // kinds already returned above. This is the signal notification
-          // consumers diff; see the field's declaration for why the sidebar
-          // preview cannot be used instead.
-          const newArrived = isLiveArrival
-            ? new Map(state.lastArrivedMessage).set(msg.conversationId, msg)
-            : state.lastArrivedMessage
-
-          const conv = state.conversations.get(msg.conversationId)
-          const meta = state.conversationMeta.get(msg.conversationId)
-          if (conv && meta) {
-            const isActive = state.activeConversationId === msg.conversationId
-            const read = chatReadTracker.arrivalCounts(arrivalNote, msg, {
-              isActive,
+            {
+              isActive: get().activeConversationId === msg.conversationId,
               windowVisible: connectionStore.getState().windowVisible,
+            },
+            { increment: !heldInArchive, diagnosticKey: badgeMessageKey(incoming) },
+          )
+          let acceptedMessage = false
+
+          set((state) => {
+            const convMessages = state.messages.get(msg.conversationId) || []
+
+            // Shared timeline machine: dedupe (XEP-0359 keys), archive-id
+            // backfill on duplicate echoes, live-edge gating (ABSENT or true =
+            // at the live edge; a slid window gates the append so a fresh
+            // message never splices after an OLD one), and window trim.
+            const atLiveEdge = state.windowAtLiveEdge.get(msg.conversationId) !== false
+            const appendObservation: timeline.AppendLiveObservation = {}
+            const append = timeline.appendLive(
+              convMessages,
+              msg,
+              atLiveEdge,
+              chatTimelineConfig(),
+              appendObservation
+            )
+
+            if (append.kind === 'duplicate-unchanged') return state
+            if (append.kind === 'duplicate-backfilled') {
+              // Persist the backfilled archive ids so pagination cursors survive a reload.
+              for (const p of append.patched) {
+                void messageCache.updateMessage(
+                  'chat', p.conversationId,
+                  p.id,
+                  { stanzaId: p.stanzaId!, ...(p.originId ? { originId: p.originId } : {}) },
+                  p.from,
+                  undefined,
+                  p
+                )
+              }
+              const existingPreview = state.conversationMeta.get(msg.conversationId)?.lastMessage
+              const preview = backfillChatPreviewIdentity(existingPreview, append.messages)
+              const draft = draftConversationMaps(state)
+              if (preview !== existingPreview) draft.patchMeta(msg.conversationId, { lastMessage: preview })
+              return { ...withChatMessageWindow(state, msg.conversationId, { messages: append.messages }), ...draft.commit() }
+            }
+            acceptedMessage = true
+
+            const window = withChatMessageWindow(state, msg.conversationId, {
+              messages: append.kind === 'appended' ? append.messages : convMessages,
             })
-            if (!read) return state
-            const { unreadCount } = read
+            const interiorPlacementPatch = appendObservation.placement === 'interior'
+              ? {
+                  interiorPlacementVersions: new Map(state.interiorPlacementVersions).set(
+                    msg.conversationId,
+                    (state.interiorPlacementVersions.get(msg.conversationId) ?? 0) + 1
+                  ),
+                }
+              : {}
 
-            // Sidebar preview policy, shared with every bulk-merge path so the
-            // four call sites can't drift again. Falls back to the existing
-            // lastMessage when the arrival must not become the preview:
-            // - a bodiless signal placeholder (e.g. an undecrypted encrypted
-            //   reaction) has nothing to show, and
-            // - a DELAYED arrival (offline replay, s2s catch-up, gateway
-            //   history) can be older than what we already know. This compares
-            //   `msg` directly against `meta.lastMessage` rather than reading
-            //   array position, so it holds regardless of where appendLive
-            //   places the message (appendLive sorts its result into archive
-            //   order rather than always appending at the end) — and for a
-            //   backgrounded conversation the resident array is empty anyway,
-            //   so dedupe has nothing to compare against either way. Without
-            //   this guard a delayed arrival drags the sidebar back to an
-            //   older message and that regression persists to localStorage.
-            // 'replace' on ties: arrival order breaks equal timestamps, which
-            // second-precision <delay/> stamps make common in a replay burst.
-            const previewMessage =
-              isPreviewableMessage(msg) && shouldReplaceLastMessage(meta.lastMessage, msg, 'replace')
-                ? msg
-                : meta.lastMessage
+            // Record the arrival. Both surviving append kinds are genuine
+            // deliveries — 'appended' spliced into the resident window, 'gated'
+            // held out of a window slid back into history — and the duplicate
+            // kinds already returned above. This is the signal notification
+            // consumers diff; see the field's declaration for why the sidebar
+            // preview cannot be used instead.
+            const newArrived = isLiveArrival
+              ? new Map(state.lastArrivedMessage).set(msg.conversationId, msg)
+              : state.lastArrivedMessage
 
-            const draft = draftConversationMaps(state)
-            draft.patchMeta(msg.conversationId, {
-              unreadCount,
-              lastMessage: previewMessage,
-              readPointer: read.readPointer,
-            })
+            const conv = state.conversations.get(msg.conversationId)
+            const meta = state.conversationMeta.get(msg.conversationId)
+            if (conv && meta) {
+              const isActive = state.activeConversationId === msg.conversationId
+              const read = chatReadTracker.arrivalCounts(arrivalNote, msg, {
+                isActive,
+                windowVisible: connectionStore.getState().windowVisible,
+              }, { increment: !heldInArchive })
+              if (!read) return state
+              const { unreadCount } = read
 
-            // Session-only divider: onMessageReceived only sets it for the active,
-            // window-hidden case; otherwise it is preserved. Mirror that into the map.
-            const newMarkers = withDivider(state.firstNewMessageMarkers, msg.conversationId, read.divider)
+              // Sidebar preview policy, shared with every bulk-merge path so the
+              // four call sites can't drift again. Falls back to the existing
+              // lastMessage when the arrival must not become the preview:
+              // - a bodiless signal placeholder (e.g. an undecrypted encrypted
+              //   reaction) has nothing to show, and
+              // - a DELAYED arrival (offline replay, s2s catch-up, gateway
+              //   history) can be older than what we already know. This compares
+              //   `msg` directly against `meta.lastMessage` rather than reading
+              //   array position, so it holds regardless of where appendLive
+              //   places the message (appendLive sorts its result into archive
+              //   order rather than always appending at the end) — and for a
+              //   backgrounded conversation the resident array is empty anyway,
+              //   so dedupe has nothing to compare against either way. Without
+              //   this guard a delayed arrival drags the sidebar back to an
+              //   older message and that regression persists to localStorage.
+              // 'replace' on ties: arrival order breaks equal timestamps, which
+              // second-precision <delay/> stamps make common in a replay burst.
+              const previewMessage =
+                isPreviewableMessage(msg) && shouldReplaceLastMessage(meta.lastMessage, msg, 'replace')
+                  ? msg
+                  : meta.lastMessage
 
-            return { ...window, ...draft.commit(), firstNewMessageMarkers: newMarkers, lastArrivedMessage: newArrived, ...interiorPlacementPatch }
+              const draft = draftConversationMaps(state)
+              draft.patchMeta(msg.conversationId, {
+                unreadCount,
+                lastMessage: previewMessage,
+                readPointer: read.readPointer,
+              })
+
+              // Session-only divider: onMessageReceived only sets it for the active,
+              // window-hidden case; otherwise it is preserved. Mirror that into the map.
+              const newMarkers = withDivider(state.firstNewMessageMarkers, msg.conversationId, read.divider)
+
+              return { ...window, ...draft.commit(), firstNewMessageMarkers: newMarkers, lastArrivedMessage: newArrived, ...interiorPlacementPatch }
+            }
+
+            return { ...window, lastArrivedMessage: newArrived, ...interiorPlacementPatch }
+          })
+          reviveArchivedConversation(msg.conversationId, [msg])
+
+          const durableWrite = acceptedMessage && !isNoLocalStore(msg)
+            ? messageCache.saveMessageWithResult('chat', msg)
+            : undefined
+          chatReadTracker.endArrival(arrivalNote, { accepted: acceptedMessage, durableWrite })
+          if (durableWrite) {
+            searchIndex.indexMessage(msg).catch((e) => console.warn('[searchIndex] indexMessage failed:', e))
           }
-
-          return { ...window, lastArrivedMessage: newArrived, ...interiorPlacementPatch }
         })
-        reviveArchivedConversation(msg.conversationId, [msg])
-
-        const durableWrite = acceptedMessage && !isNoLocalStore(msg)
-          ? messageCache.saveMessageWithResult('chat', msg)
-          : undefined
-        chatReadTracker.endArrival(arrivalNote, { accepted: acceptedMessage, durableWrite })
-        if (durableWrite) {
-          searchIndex.indexMessage(msg).catch((e) => console.warn('[searchIndex] indexMessage failed:', e))
-        }
       },
 
       markAsRead: (conversationId) => {
@@ -2258,6 +2329,7 @@ export const chatStore = createStore<ChatState>()(
       },
 
       updateReactions: (conversationId, target, reactorJid, emojis, timestamp = Date.now()) => {
+        if (deferBehindChatArrivals(conversationId, () => get().updateReactions(conversationId, target, reactorJid, emojis, timestamp))) return
         const messageId = typeof target === 'string' ? target : canonicalReference(target)
         const isCurrent = captureChatCacheRead(conversationId)
         const residentTarget = get().getMessage(conversationId, target)
@@ -2325,6 +2397,9 @@ export const chatStore = createStore<ChatState>()(
       },
 
       updateMessage: (conversationId, selectedTarget, updates, retractionReference, correctionActor, onCorrectionMissing, onCorrectionResolved) => {
+        if (deferBehindChatArrivals(conversationId, () => get().updateMessage(
+          conversationId, selectedTarget, updates, retractionReference, correctionActor, onCorrectionMissing, onCorrectionResolved,
+        ))) return
         const applyResidentUpdate = (target: StoredMessage, patch: Partial<StoredMessage>, accountScope: string | null) =>
           set(state => withResidentMessageUpdate(state, conversationId, target, patch, accountScope))
         if (!correctionActor && Object.keys(updates).length === 1 && 'linkPreview' in updates) {
@@ -3099,6 +3174,7 @@ export const chatStore = createStore<ChatState>()(
         // In-flight archive-save gates belong to the previous account; their
         // deferred commits must not land in the new account's maps.
         conversationArchiveSaves.clear()
+        chatMessageArrivals.clear()
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForAccountSwitch()
@@ -3109,6 +3185,7 @@ export const chatStore = createStore<ChatState>()(
         clearMessageIngressVersions('chat')
         clearAllTypingTimeouts()
         conversationArchiveSaves.clear()
+        chatMessageArrivals.clear()
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForLogout()

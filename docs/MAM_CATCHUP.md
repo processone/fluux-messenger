@@ -421,7 +421,12 @@ stamped by its own domain (ejabberd) or the account's bare JID (Prosody); a room
 message that arrives during that replay with every delay stamped that way counts
 as unread like the live message it was, once: a copy the local archive already
 holds does not count again. History the room stamps with its own JID does not
-count, and neither does the same stamp outside a resumed stream's replay.
+count, and neither does the same stamp outside a resumed stream's replay. A
+delayed 1:1 message always counts as unread, so the chat store checks each
+incoming one against the local archive before counting it: a copy the archive
+already holds, such as one resent because the client never acknowledged it,
+does not count again. Later arrivals and message updates for that conversation
+wait behind the check, so they keep their order and find the message.
 
 The seed is evaluated per room rather than once, because `handleSmResumption`
 re-fetches bookmarks after a long disconnect and joins any room that is not

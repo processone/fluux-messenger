@@ -587,6 +587,75 @@ describe('unread recount after reconnect MAM', () => {
     await vi.waitFor(() => expect(counts().room).toBe(7))
   })
 
+  // alice's 1:1 message as the server sends it: live, or resent by a resumed stream
+  // with the delay ejabberd (its domain and the text Resent) or Prosody (the
+  // account's bare address) adds, carrying the archive id the account's own
+  // archive gave it.
+  function chatStanza(row: Message & { stanzaId: string }, delay?: { from: string; text?: string }): Element {
+    return xml('message', { from: `${row.from}/phone`, to: `${OWN}/lab`, type: 'chat', id: row.id },
+      xml('body', {}, row.body),
+      xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: OWN, id: row.stanzaId }),
+      ...(delay ? [xml('delay', { xmlns: 'urn:xmpp:delay', from: delay.from, stamp: row.timestamp.toISOString() }, ...(delay.text ? [delay.text] : []))] : []))
+  }
+  const EJABBERD_RESEND = { from: 'example.test', text: 'Resent' }
+
+  // A resumed stream also delivers 1:1 messages for the first time: those sent
+  // while the connection was down. Each still counts once.
+  it.each([
+    ['ejabberd', EJABBERD_RESEND],
+    ['Prosody', { from: OWN }],
+  ])('counts five 1:1 messages %s resends after one resumed stream', async (_server, delay) => {
+    rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
+    const missed = [1, 2, 3, 4, 5].map(i => chatRow(`c${i}`, i * 1000))
+    await duringReplay(...missed.map(row => chatStanza(row, delay)))
+    await vi.waitFor(() => expect(counts().chat).toBe(5))
+    expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1', 'c2', 'c3', 'c4', 'c5'])
+  })
+
+  // A stream can drop before the client acknowledges a message, and a page
+  // killed without its unload handlers saves an acknowledgement count older than
+  // what it stored, so the resumed stream resends a message the client already
+  // holds, the live copy or an earlier resend. Leaving the conversation released
+  // its copy from memory, which leaves only the archive to recognise it.
+  it.each(['live', 'resent'] as const)('counts a 1:1 message once when it is resent after leaving the conversation released its %s copy', async (first) => {
+    rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
+    connectionStore.getState().setWindowVisible(false)
+    chatStore.getState().setActiveConversation(CHAT)
+    const row = CHAT_ROWS[1]
+    if (first === 'resent') await duringReplay(chatStanza(row, EJABBERD_RESEND))
+    else {
+      chat.handle(chatStanza(row))
+      await settle()
+    }
+    await vi.waitFor(() => expect(counts().chat).toBe(1))
+    chatStore.getState().setActiveConversation(null)
+    expect(chatStore.getState().messages.get(CHAT) ?? []).toHaveLength(0)
+    await settle()
+    expect(counts().chat).toBe(1)
+    await duringReplay(chatStanza(row, EJABBERD_RESEND))
+    await settle(5000)
+    expect(counts().chat).toBe(1)
+    expect((await cache.getMessages('chat', CHAT)).map(message => message.id)).toEqual(['c0', 'c1'])
+  })
+
+  // The resumed stream resends what followed a message too, such as its sender's
+  // reaction, which must still find the message while that message is checked
+  // against the archive.
+  it('applies a reaction resent right behind its 1:1 message', async () => {
+    rosterStore.getState().setContacts([{ jid: CHAT, name: 'alice', subscription: 'both', groups: [], presence: 'offline' }])
+    const row = chatRow('c3', 3000)
+    const reaction = xml('message', { from: `${CHAT}/phone`, to: `${OWN}/lab`, type: 'chat', id: 'c3-reaction' },
+      xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: row.id }, xml('reaction', {}, '👍')),
+      xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: OWN, id: 's-c3-reaction' }),
+      xml('delay', { xmlns: 'urn:xmpp:delay', from: 'example.test', stamp: new Date(row.timestamp.getTime() + 500).toISOString() }, 'Resent'))
+    await duringReplay(chatStanza(row, EJABBERD_RESEND), reaction)
+    await settle()
+    const stored = await cache.getMessages('chat', CHAT)
+    expect(stored.map(message => message.id)).toEqual(['c0', 'c3'])
+    expect(chatStore.getState().getMessage(CHAT, row.id)?.reactions).toEqual({ '👍': [CHAT] })
+    expect(stored[1].reactions).toEqual({ '👍': [CHAT] })
+  })
+
   it('counts from a read pointer advanced while the archive write was pending', async () => {
     const releaseWrites = holdArchiveWrites()
     await reconnect()
