@@ -402,20 +402,28 @@ export class OmemoAccount {
     // must keep the SAME one, so the exchange whose initiator identity key sorts higher wins
     // on both ends. When ours loses, the incoming message is still read, from a throwaway
     // responder session that is never stored.
-    const crossedAndLost =
+    const lostPendingCrossing =
+      existing !== undefined && !continuesExisting && kex !== undefined && existing.meta.kexPending && compareBytes(kex.ik, this.id.edPub) < 0
+    // A later message of a handshake this session already won against: our reply may have
+    // cleared kexPending, but the losing exchange stays rejected.
+    const listedRejected =
       existing !== undefined &&
       !continuesExisting &&
       kex !== undefined &&
-      ((existing.meta.kexPending && compareBytes(kex.ik, this.id.edPub) < 0) ||
-        // A later message of a handshake this session already won against: our reply may have
-        // cleared kexPending, but the losing exchange stays rejected.
-        (existing.meta.rejectedEks ?? []).some((ek) => bytesEqual(Uint8Array.from(ek), kex.ek)) ||
-        // The losing side's FIRST message can arrive after the reply, when nothing is pending
-        // and its ephemeral key was never seen. Within a bounded window after that reply, a
-        // lower-sorting initiator is the loser of the crossing, not a replacement.
-        (existing.meta.confirmedAt !== undefined &&
-          compareBytes(kex.ik, this.id.edPub) < 0 &&
-          this.now() - existing.meta.confirmedAt <= CROSSED_START_WINDOW_MS))
+      (existing.meta.rejectedEks ?? []).some((ek) => bytesEqual(Uint8Array.from(ek), kex.ek))
+    // The losing side's FIRST message can arrive after the reply, when nothing is pending and
+    // its ephemeral key was never seen. Within a bounded window after that reply, a
+    // lower-sorting initiator is the loser of the crossing, not a replacement. Never recorded in
+    // rejectedEks: a copy of the same key exchange after the window must replace the session.
+    const elapsed = existing?.meta.confirmedAt === undefined ? NaN : this.now() - existing.meta.confirmedAt
+    const withinWindow =
+      existing !== undefined &&
+      !continuesExisting &&
+      kex !== undefined &&
+      elapsed >= 0 &&
+      elapsed <= CROSSED_START_WINDOW_MS &&
+      compareBytes(kex.ik, this.id.edPub) < 0
+    const crossedAndLost = lostPendingCrossing || listedRejected || withinWindow
     const persist = !opts?.archive && !crossedAndLost
 
     let state: RatchetState
@@ -488,11 +496,13 @@ export class OmemoAccount {
       }
     }
 
-    if (crossedAndLost && !opts?.archive && existing && kex) {
+    if (lostPendingCrossing && !opts?.archive && existing && kex) {
       // Authenticated: remember the rejected handshake next to the session that won.
-      const rejected = [...(existing.meta.rejectedEks ?? []), [...kex.ek]].slice(-8)
-      const kept: SessionMeta = { ...existing.meta, rejectedEks: rejected }
-      await this.store.saveSession(senderJid, sid, packSession(kept, existing.ratchet))
+      {
+        const rejected = [...(existing.meta.rejectedEks ?? []), [...kex.ek]].slice(-8)
+        const kept: SessionMeta = { ...existing.meta, rejectedEks: rejected }
+        await this.store.saveSession(senderJid, sid, packSession(kept, existing.ratchet))
+      }
     }
     if (persist) {
       // Receiving any message clears our kex-pending flag (peer now has our session).
