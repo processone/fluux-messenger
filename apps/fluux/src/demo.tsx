@@ -50,6 +50,8 @@ import { ShellSettledProbe } from './demo/shellSettledProbe'
 import { installMobileViewport } from './utils/mobileViewport'
 import { installScrollbarReveal } from './utils/scrollbarReveal'
 import { installFocusRings } from './utils/focusRings'
+import { useAdvancedModeStore } from './stores/advancedModeStore'
+import { loadNativeMinimumLevels } from './utils/nativeMinimumLevels'
 
 installMobileViewport()
 installScrollbarReveal()
@@ -228,6 +230,8 @@ setSessionPassphrase('demo')
 ;(window as any).__i18n = i18n
 ;(window as any).__installNotificationSettingsFixture = installNotificationSettingsFixture
 ;(window as any).__setPlatformForTesting = setPlatformForTesting
+;(window as any).__advancedModeStore = useAdvancedModeStore
+;(window as any).__loadNativeMinimumLevels = loadNativeMinimumLevels
 
 // Seed admin store so the Admin panel is accessible in demo
 adminStore.getState().setIsAdmin(true)
