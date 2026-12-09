@@ -37,6 +37,7 @@ vi.mock('@/hooks/useHasHover', () => ({
 const mockRosterContacts = new Map<string, Contact>()
 
 vi.mock('@fluux/sdk/react', () => ({
+  usePinnedStore: (select: (s: { pins: unknown[] }) => unknown) => select({ pins: [] }),
   useRosterStore: (selector: (state: { contacts: Map<string, Contact> }) => unknown) => {
     return selector({ contacts: mockRosterContacts })
   },

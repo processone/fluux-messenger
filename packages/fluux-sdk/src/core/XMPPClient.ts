@@ -44,6 +44,7 @@ import { adminStore } from '../stores/adminStore'
 import { blockingStore } from '../stores/blockingStore'
 import { consoleStore } from '../stores/consoleStore'
 import { ignoreStore } from '../stores/ignoreStore'
+import { pinnedStore } from '../stores/pinnedStore'
 import { detectPlatform } from './platform'
 import { isDeadSocketError } from './modules/connectionUtils'
 import { reportRawStanzasSent } from './modules/smPatches'
@@ -125,6 +126,7 @@ import { Blocking } from './modules/Blocking'
 import { Ignore } from './modules/Ignore'
 import { ConversationSync } from './modules/ConversationSync'
 import { SavedMessages } from './modules/SavedMessages'
+import { PinnedConversations } from './modules/PinnedConversations'
 import { Mds } from './modules/Mds'
 import { Push } from './modules/Push'
 import { EntityTime } from './modules/EntityTime'
@@ -163,6 +165,7 @@ interface InternalSurface {
   mds: Mds
   conversationSync: ConversationSync
   savedMessages: SavedMessages
+  pinnedConversations: PinnedConversations
   /** Fetches and merges the conversation list outside a fresh session's setup. */
   refreshConversationList(): Promise<void>
   /**
@@ -807,10 +810,11 @@ export class XMPPClient {
     const conversationSync = new ConversationSync(moduleDeps)
     const mds = new Mds(moduleDeps)
     const savedMessages = new SavedMessages(moduleDeps)
+    const pinnedConversations = new PinnedConversations(moduleDeps)
     this.push = new Push(moduleDeps)
     this.#internal = {
       on: (event, handler) => this.subscribeToBus(event, handler as ClientEvents[typeof event]),
-      mam, mds, conversationSync, savedMessages, entityTime, lastActivity, pubsub,
+      mam, mds, conversationSync, savedMessages, pinnedConversations, entityTime, lastActivity, pubsub,
       refreshConversationList: () => this.sessionLifecycle.refreshConversationList(),
       waitForReplayIngested: (timeoutMs) => this.waitForReplayIngested(timeoutMs),
     }
@@ -1243,6 +1247,8 @@ export class XMPPClient {
       chatStore.getState().switchAccount(scopedJid)
       roomStore.getState().switchAccount(scopedJid)
       ignoreStore.getState().rehydrate()
+      // Before any edit can run: a pin made while offline must extend the saved list, not replace it.
+      pinnedStore.getState().hydrate()
     }
 
     // Connection does not wait for local search initialization; backfill policy

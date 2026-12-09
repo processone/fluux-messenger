@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "Másik forrás választása",
         "takePhoto": "Fénykép készítése"
     },
+    "pins": {
+        "group": "Rögzített beszélgetések",
+        "pinToTopBar": "Rögzítés a felső sávon",
+        "unpinFromTopBar": "Rögzítés feloldása a felső sávról",
+        "unpin": "Rögzítés feloldása",
+        "moveLeft": "Mozgatás balra",
+        "moveRight": "Mozgatás jobbra",
+        "more": "További rögzített beszélgetések"
+    },
     "shortcuts": {
         "title": "Billentyűparancsok",
         "navigation": "Navigáció",
@@ -1592,6 +1601,8 @@
         "toggleLightDarkMode": "Világos/sötét mód váltása",
         "javascriptConsole": "JavaScript konzol (ha elérhető)",
         "nextUnread": "Következő olvasatlan beszélgetés",
+        "openPinned": "Rögzített beszélgetés megnyitása",
+        "togglePin": "Rögzítés a felső sávon / Rögzítés feloldása a felső sávról",
         "messagesView": "Üzenetek",
         "roomsView": "Szobák",
         "connectionsView": "Kapcsolatok",

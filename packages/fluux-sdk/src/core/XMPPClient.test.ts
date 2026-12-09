@@ -31,6 +31,8 @@ import {
 } from './localMdsPublishes'
 import { makeReadPointer } from '../stores/shared/readPointer'
 import { rosterStore } from '../stores/rosterStore'
+import { pinnedStore } from '../stores/pinnedStore'
+import { buildScopedStorageKey } from '../utils/storageScope'
 
 let mockXmppClientInstance: MockXmppClient
 
@@ -115,6 +117,20 @@ describe('XMPPClient', () => {
       expect(connect).toHaveBeenCalledTimes(1)
       expect(rosterStore.getState().contacts.size).toBe(0)
       expect(rosterStore.getState()).toMatchObject({ accountJid: 'new@example.com', isLoaded: false })
+    })
+
+    // Intent: a pin made before the first session phase, such as while starting offline, extends the saved list.
+    it('loads the saved pins of the account at connect, before any edit can run', async () => {
+      pinnedStore.getState().reset()
+      localStorage.setItem(buildScopedStorageKey('fluux:pinned-conversations', 'pins@example.com'),
+        JSON.stringify({ pins: [{ jid: 'alice@example.com', kind: 'chat' }], dirty: false, base: [{ jid: 'alice@example.com', kind: 'chat' }] }))
+      vi.spyOn(xmppClient.connection, 'connect').mockResolvedValue(undefined)
+      await xmppClient.connect({ jid: 'pins@example.com/device', password: 'fixture', server: 'example.com' })
+      expect(pinnedStore.getState().pins).toEqual([{ jid: 'alice@example.com', kind: 'chat' }])
+      pinnedStore.getState().pin('team@conference.example.com', 'room')
+      expect(pinnedStore.getState().pins.map(p => p.jid)).toEqual(['alice@example.com', 'team@conference.example.com'])
+      pinnedStore.getState().reset()
+      localStorage.clear()
     })
 
     it('discards an old account roster fetch completing after an account switch', async () => {

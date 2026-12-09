@@ -12,6 +12,10 @@ export interface ShortcutDefinition {
   action: () => void
   /** If true, shortcut is shown in help but not intercepted (handled by system) */
   displayOnly?: boolean
+  /** Handled like any other shortcut but left out of the help list: one entry there stands for a group. */
+  hidden?: boolean
+  /** What the help shows for the key when one entry stands for several, such as 1–9. */
+  displayKey?: string
 }
 
 type SidebarView = 'messages' | 'rooms' | 'contacts' | 'admin' | 'settings' | 'search' | 'saved'
@@ -24,6 +28,10 @@ interface UseKeyboardShortcutsOptions {
   onCreateQuickChat: () => void
   onOpenCommandPalette: () => void
   onOpenPresenceMenu: () => void
+  /** Open the pinned conversation at a zero-based position. Given only where the app owns Ctrl/Cmd+digit (the desktop app). */
+  onOpenPinned?: (index: number) => void
+  /** Pin or unpin the open chat or room. Given only where the app bar, and so pinning, is available. */
+  onTogglePin?: () => void
   sidebarView: SidebarView
   onSidebarViewChange: (view: SidebarView) => void
   navigateToMessages: (jid?: string) => void
@@ -94,6 +102,11 @@ function matchesShortcut(e: KeyboardEvent, shortcut: ShortcutDefinition): boolea
     return e.code === `Key${shortcutKey.toUpperCase()}`
   }
 
+  // Pin digits match by physical key too: AZERTY types '&' for 1, and Ctrl keeps that.
+  if (shortcut.description === 'shortcuts.openPinned') {
+    return e.code === `Digit${shortcutKey}` || e.code === `Numpad${shortcutKey}` || e.key === shortcutKey
+  }
+
   // For shifted keys (like ?), allow shift even if not explicitly required
   const isShiftedKey = SHIFTED_KEYS.has(shortcutKey)
   if (!isShiftedKey && needsShift !== e.shiftKey) return false
@@ -124,6 +137,8 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     onCreateQuickChat,
     onOpenCommandPalette,
     onOpenPresenceMenu,
+    onOpenPinned,
+    onTogglePin,
     sidebarView,
     onSidebarViewChange,
     navigateToMessages,
@@ -499,6 +514,21 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
       action: onOpenCommandPalette,
     },
     ...(quitShortcut ? [quitShortcut] : []),
+    // Ctrl/Cmd+1-9 open pins 1-9. The help lists the first as 1–9; the rest are matched but not listed.
+    ...(onOpenPinned
+      ? Array.from({ length: 9 }, (_, i): ShortcutDefinition => ({
+          key: String(i + 1),
+          modifiers: ['meta'],
+          description: 'shortcuts.openPinned',
+          category: 'navigation',
+          action: () => onOpenPinned(i),
+          ...(i === 0 ? { displayKey: '1–9' } : { hidden: true }),
+        }))
+      : []),
+    // Alt+P matches the physical key (see matchesShortcut), as macOS types π for Alt+P.
+    ...(onTogglePin
+      ? [{ key: 'p', modifiers: ['alt'], description: 'shortcuts.togglePin', category: 'actions', action: onTogglePin } satisfies ShortcutDefinition]
+      : []),
     {
       key: 'Escape',
       modifiers: [],
@@ -556,7 +586,9 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
           const isCmdQ = shortcut.key.toLowerCase() === 'q' &&
                          (shortcut.modifiers?.includes('meta') || shortcut.modifiers?.includes('ctrl'))
           const isAltNumber = /^[0-9]$/.test(shortcut.key) && shortcut.modifiers?.includes('alt')
-          const allowInInput = shortcut.key === '?' || shortcut.key === 'F12' || shortcut.key === 'Escape' || isAltArrow || isAltNumber || isCmdK || isCmdU || isCmdF || isCmdG || isCmdShiftL || isCmdQ
+          const isPinNumber = /^[1-9]$/.test(shortcut.key) && !shortcut.modifiers?.includes('alt') && shortcut.description === 'shortcuts.openPinned'
+          const isTogglePin = shortcut.description === 'shortcuts.togglePin'
+          const allowInInput = isTogglePin || shortcut.key === '?' || shortcut.key === 'F12' || shortcut.key === 'Escape' || isAltArrow || isAltNumber || isPinNumber || isCmdK || isCmdU || isCmdF || isCmdG || isCmdShiftL || isCmdQ
 
           if (!isInputField || allowInInput) {
             e.preventDefault()
@@ -589,7 +621,7 @@ function getPlatform(): 'mac' | 'windows' | 'linux' {
  * Mac: ⌘ ⇧ ? (with spaces between symbols)
  * Windows/Linux: Ctrl+Shift+?
  */
-export function formatShortcutKey(shortcut: Pick<ShortcutDefinition, 'key' | 'modifiers'>): string {
+export function formatShortcutKey(shortcut: Pick<ShortcutDefinition, 'key' | 'modifiers' | 'displayKey'>): string {
   const platform = getPlatform()
   const isMac = platform === 'mac'
   const parts: string[] = []
@@ -608,7 +640,7 @@ export function formatShortcutKey(shortcut: Pick<ShortcutDefinition, 'key' | 'mo
   }
 
   // Format special keys
-  let keyDisplay = shortcut.key
+  let keyDisplay = shortcut.displayKey ?? shortcut.key
   const keyLower = shortcut.key.toLowerCase()
 
   switch (keyLower) {

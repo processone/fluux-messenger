@@ -20,6 +20,7 @@ vi.mock('@fluux/sdk', () => ({
 }))
 
 vi.mock('@fluux/sdk/react', () => ({
+  usePinnedStore: (select: (s: { pins: unknown[] }) => unknown) => select({ pins: [] }),
   useRoomStore: (selector: (state: {
     getRoom: () => Record<string, unknown> | null
     drafts: Map<string, string>

@@ -71,6 +71,7 @@ const SUITES = [
   { name: 'mobile-members', testMatch: 'mobile-members.ts' },
   { name: 'members-header', testMatch: 'members-header.ts' },
   { name: 'command-palette', testMatch: 'command-palette.ts' },
+  { name: 'pinned-top-bar', testMatch: 'pinned-top-bar.ts' },
   { name: 'long-pickers', testMatch: 'long-pickers.ts' },
   { name: 'modal-glass', testMatch: 'modal-glass.ts' },
   { name: 'scroll-reading-width', testMatch: 'scroll-reading-width.ts' },

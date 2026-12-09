@@ -1581,6 +1581,15 @@
         "chooseDifferentSource": "Välj annan källa",
         "takePhoto": "Ta foto"
     },
+    "pins": {
+        "group": "Fästa konversationer",
+        "pinToTopBar": "Fäst i det övre fältet",
+        "unpinFromTopBar": "Lossa från det övre fältet",
+        "unpin": "Lossa",
+        "moveLeft": "Flytta åt vänster",
+        "moveRight": "Flytta åt höger",
+        "more": "Fler fästa konversationer"
+    },
     "shortcuts": {
         "title": "Kortkommandon",
         "navigation": "Navigering",
@@ -1592,6 +1601,8 @@
         "toggleLightDarkMode": "Växla ljust/mörkt läge",
         "javascriptConsole": "JavaScript-konsol (om aktiverad)",
         "nextUnread": "Nästa olästa konversation",
+        "openPinned": "Öppna fäst konversation",
+        "togglePin": "Fäst i det övre fältet / Lossa från det övre fältet",
         "messagesView": "Meddelanden",
         "roomsView": "Rum",
         "connectionsView": "Kontakter",

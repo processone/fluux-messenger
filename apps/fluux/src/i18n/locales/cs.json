@@ -1587,6 +1587,15 @@
         "chooseDifferentSource": "Zvolit jiný zdroj",
         "takePhoto": "Vyfotit"
     },
+    "pins": {
+        "group": "Připnuté konverzace",
+        "pinToTopBar": "Připnout na horní lištu",
+        "unpinFromTopBar": "Odepnout z horní lišty",
+        "unpin": "Odepnout",
+        "moveLeft": "Posunout doleva",
+        "moveRight": "Posunout doprava",
+        "more": "Další připnuté konverzace"
+    },
     "shortcuts": {
         "title": "Klávesové zkratky",
         "navigation": "Navigace",
@@ -1598,6 +1607,8 @@
         "toggleLightDarkMode": "Přepnout světlý/tmavý režim",
         "javascriptConsole": "JavaScript konzole (pokud je dostupná)",
         "nextUnread": "Další nepřečtená konverzace",
+        "openPinned": "Otevřít připnutou konverzaci",
+        "togglePin": "Připnout na horní lištu / Odepnout z horní lišty",
         "messagesView": "Zprávy",
         "roomsView": "Místnosti",
         "connectionsView": "Kontakty",

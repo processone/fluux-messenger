@@ -43,6 +43,7 @@ let roomState: { rooms: Map<string, { name: string }>; activeRoomJid: string | n
   activeRoomJid: null,
 }
 vi.mock('@fluux/sdk/react', () => ({
+  usePinnedStore: (select: (s: { pins: unknown[] }) => unknown) => select({ pins: [] }),
   useChatStore: (selector: (state: unknown) => unknown) =>
     selector({ conversations: new Map(), activeConversationId: null }),
   useRoomStore: (selector: (state: typeof roomState) => unknown) => selector(roomState),
