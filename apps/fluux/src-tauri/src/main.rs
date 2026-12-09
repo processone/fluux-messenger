@@ -1636,6 +1636,7 @@ fn main() {
     };
     let app = app
         .manage(window_behavior::WindowBehavior::default())
+        .manage(window_behavior::NormalPosition::default())
         .manage(LogDirectory(log_dir.clone()))
         // On macOS, decorum's on_window_ready hook repositions the traffic
         // lights at a fixed inset (dot centre ~20px from top) and keeps them
@@ -2056,15 +2057,25 @@ fn main() {
                 // 40px, see components/AppBar.tsx) is chosen so that fixed dot
                 // centre lands in the middle of the bar.
 
+                // A window restored maximized is still at its normal place
+                // here: the zoom the window-state plugin asked for is queued on
+                // the main thread and runs after setup returns.
+                app.state::<window_behavior::NormalPosition>().note(&main_window);
+
                 let window = main_window.clone();
                 let app_handle = app.handle().clone();
-                main_window.on_window_event(move |event| {
-                    if let WindowEvent::CloseRequested { api, .. } = event {
+                main_window.on_window_event(move |event| match event {
+                    WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         // Save window state before hiding (since we're preventing actual close)
                         let _ = app_handle.save_window_state(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED | StateFlags::FULLSCREEN);
+                        window_behavior::keep_normal_position(&app_handle);
                         let _ = window.hide();
                     }
+                    WindowEvent::Moved(_) => {
+                        app_handle.state::<window_behavior::NormalPosition>().note(&window);
+                    }
+                    _ => {}
                 });
                 macos::setup_activation_observer(main_window.clone(), app.handle().clone());
                 macos::setup_sleep_observer(app.handle().clone());
@@ -2490,6 +2501,11 @@ fn main() {
                 let _ = window.set_focus();
             }
         }
+        // The window-state plugin saves again on exit, before this callback.
+        #[cfg(target_os = "macos")]
+        if let RunEvent::Exit = &_event {
+            window_behavior::keep_normal_position(_app_handle);
+        }
         // Handle app termination: request graceful shutdown (all platforms)
         if let RunEvent::ExitRequested { api, .. } = &_event {
             // First exit request: trigger graceful shutdown and delay exit.
@@ -2509,6 +2525,8 @@ fn main() {
                         | StateFlags::MAXIMIZED
                         | StateFlags::FULLSCREEN,
                 );
+                #[cfg(target_os = "macos")]
+                window_behavior::keep_normal_position(_app_handle);
             }
             // Emit event to frontend for graceful disconnect
             let _ = _app_handle.emit("graceful-shutdown", ());
