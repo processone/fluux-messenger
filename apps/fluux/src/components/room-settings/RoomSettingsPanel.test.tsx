@@ -3,7 +3,9 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import type { DataForm, Room } from '@fluux/sdk'
 import { RoomSettingsPanel } from './RoomSettingsPanel'
 
-// jsdom's matchMedia (test-setup) never matches, so the panel renders its mobile list-then-section layout.
+// A phone-wide window, so the panel renders its mobile list-then-section layout.
+Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
+
 const room = { jid: 'team@conference.example.com', name: 'Team', subject: 'Plans', occupants: new Map() } as unknown as Room
 
 const form: DataForm = {

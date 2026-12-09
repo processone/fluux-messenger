@@ -27,7 +27,7 @@ export function ContactSecurityDetail({
       width="max-w-md"
       panelClassName="flex flex-col overflow-hidden md:max-h-[calc(100vh-2rem)] max-md:mx-0 max-md:max-w-none max-md:h-[100dvh] max-md:rounded-none"
     >
-      <div className="h-14 px-4 flex items-center gap-2 border-b border-fluux-bg flex-shrink-0">
+      <div className="pane-header px-4 flex items-center gap-2 border-b border-fluux-bg flex-shrink-0">
         <button
           type="button"
           onClick={onClose}

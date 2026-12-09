@@ -36,6 +36,7 @@ import { streamManagementMaxSeconds } from './platform/capabilities'
 import { detectWindowChrome } from './platform/windowChrome'
 import { installMobileViewport } from './utils/mobileViewport'
 import { installEdgeTop } from './utils/edgeTop'
+import { installPaneMode } from './hooks/usePaneMode'
 import { installScrollbarReveal } from './utils/scrollbarReveal'
 import { installFocusRings } from './utils/focusRings'
 import { installKeychainFastTokens } from './utils/keychainFastTokenStorage'
@@ -51,6 +52,7 @@ import { installKeychainFastTokens } from './utils/keychainFastTokenStorage'
 // purely correct; the web PWA keeps them.
 if (platform().shell === 'desktop') document.documentElement.dataset.tauri = 'true'
 installEdgeTop()
+installPaneMode()
 void detectWindowChrome()
 installMobileViewport()
 installScrollbarReveal()

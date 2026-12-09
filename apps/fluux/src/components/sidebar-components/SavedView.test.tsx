@@ -39,7 +39,10 @@ const entry = (id: string, extra: Partial<SavedMessage> = {}): SavedMessage => (
 })
 
 /** The width the layout reads to tell a wide window from a small screen. */
-const setViewport = (width: number) => { Object.defineProperty(window, 'innerWidth', { value: width, configurable: true }) }
+const setViewport = (width: number) => {
+  Object.defineProperty(window, 'innerWidth', { value: width, configurable: true })
+  act(() => { window.dispatchEvent(new Event('resize')) })
+}
 
 describe('SavedView', () => {
   beforeEach(() => {

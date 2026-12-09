@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
-import { useIsMobileWeb, isMobileWeb, isSmallScreen } from './useIsMobileWeb'
+import { useIsMobileWeb, isMobileWeb } from './useIsMobileWeb'
 
 import { setPlatformForTesting } from '@/platform'
 
@@ -206,40 +206,6 @@ describe('isMobileWeb (non-reactive)', () => {
     usePlatform('desktop')
     Object.defineProperty(global.window, 'innerWidth', { value: 500, writable: true })
     expect(isMobileWeb()).toBe(false)
-     
-    usePlatform('web')
-  })
-})
-
-describe('isSmallScreen (platform-agnostic)', () => {
-  it('returns true when viewport < 768px (not Tauri)', () => {
-     
-    usePlatform('web')
-    Object.defineProperty(global.window, 'innerWidth', { value: 500, writable: true })
-    expect(isSmallScreen()).toBe(true)
-  })
-
-  it('returns false when viewport >= 768px (not Tauri)', () => {
-     
-    usePlatform('web')
-    Object.defineProperty(global.window, 'innerWidth', { value: 1024, writable: true })
-    expect(isSmallScreen()).toBe(false)
-  })
-
-  it('returns true in Tauri when viewport < 768px', () => {
-     
-    usePlatform('desktop')
-    Object.defineProperty(global.window, 'innerWidth', { value: 500, writable: true })
-    expect(isSmallScreen()).toBe(true)
-     
-    usePlatform('web')
-  })
-
-  it('returns false in Tauri when viewport >= 768px', () => {
-     
-    usePlatform('desktop')
-    Object.defineProperty(global.window, 'innerWidth', { value: 1024, writable: true })
-    expect(isSmallScreen()).toBe(false)
      
     usePlatform('web')
   })

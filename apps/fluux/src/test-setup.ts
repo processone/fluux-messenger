@@ -258,11 +258,15 @@ if (typeof window === 'undefined') {
   }
 
   // Mock matchMedia for jsdom (not available by default)
-  // Returns desktop (non-mobile) by default - tests can override in specific files
+  // Returns desktop (non-mobile) by default - tests can override in specific files.
+  // A min-width query follows innerWidth, as a browser's does: the pane layout reads one.
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
     value: vi.fn().mockImplementation((query: string) => ({
-      matches: false, // Default to desktop/non-mobile
+      get matches() {
+        const minWidth = /^\(min-width: (\d+)px\)$/.exec(query)
+        return minWidth !== null && window.innerWidth >= Number(minWidth[1])
+      },
       media: query,
       onchange: null,
       addListener: vi.fn(), // Deprecated

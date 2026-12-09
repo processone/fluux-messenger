@@ -77,7 +77,7 @@ export function StrangerRequestPreviewView({
     <div className="flex flex-col h-full bg-fluux-surface/50">
       {/* Header */}
       <header
-        className="h-14 px-4 flex items-center border-b border-fluux-bg shadow-sm gap-3"
+        className="pane-header px-4 flex items-center border-b border-fluux-bg shadow-sm gap-3"
         {...dragRegionProps}
       >
         {/* Back button — mobile */}
@@ -85,7 +85,7 @@ export function StrangerRequestPreviewView({
           <button
             type="button"
             onClick={onBack}
-            className="p-1 -ms-1 rounded hover:bg-fluux-hover md:hidden tap-target"
+            className="p-1 -ms-1 rounded hover:bg-fluux-hover multi-pane:hidden tap-target"
             aria-label={t('common.back', 'Back')}
           >
             <ArrowLeft className="size-5 text-fluux-muted rtl-mirror" />
