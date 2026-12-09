@@ -287,9 +287,15 @@ describe('remove and ban from the Remove message dialog', () => {
   it('cannot be dismissed while its requests are in flight', async () => {
     const props = listProps()
     props.moderateMessage = vi.fn(() => new Promise<void>(() => {}))
-    openBanDialog(props)
-    expect(screen.getByRole('button', { name: en.common.cancel })).toBeDisabled()
-    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
-    expect(screen.getByRole('textbox')).toBeInTheDocument()
+    // Without this the dialog's exit animation keeps the textbox mounted after a close.
+    document.documentElement.dataset.motion = 'reduced'
+    try {
+      openBanDialog(props)
+      expect(screen.getByRole('button', { name: en.common.cancel })).toBeDisabled()
+      fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape' })
+      expect(screen.getByRole('textbox')).toBeInTheDocument()
+    } finally {
+      delete document.documentElement.dataset.motion
+    }
   })
 })

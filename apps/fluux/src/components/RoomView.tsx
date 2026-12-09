@@ -1297,16 +1297,16 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
   const [moderateError, setModerateError] = useState<string | null>(null)
   const [moderateBusy, setModerateBusy] = useState(false)
   // A removal can hide this row (Spam removals are filtered from the list) before the
-  // ban answers; its failure then has no dialog left to show in and goes to a toast.
+  // ban answers; a failure then has no dialog left to show in and goes to a toast.
   // Re-armed in the effect body so StrictMode's cleanup/re-run keeps it true.
   const mountedRef = useRef(true)
   useEffect(() => {
     mountedRef.current = true
     return () => { mountedRef.current = false }
   }, [])
-  const reportModerateError = (message: string, toastKey?: string) => {
+  const reportModerateError = (message: string) => {
     if (mountedRef.current) setModerateError(message)
-    else if (toastKey) addToast('error', message)
+    else addToast('error', message)
   }
 
   const closeModerateDialog = () => {
@@ -1336,7 +1336,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         try {
           await setAffiliation(roomJid, senderBareJidForBan, 'outcast', reason)
         } catch {
-          reportModerateError(t('rooms.banError'), 'toast')
+          reportModerateError(t('rooms.banError'))
           return
         }
       }
