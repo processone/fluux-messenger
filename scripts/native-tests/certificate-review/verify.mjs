@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync, statSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { checkProsodyLog } from './prosody-log.mjs'
 
 const evidence = process.argv[2]
 const find = (dir, name) => {
@@ -18,20 +19,7 @@ assert.equal(result.result, 'pass')
 
 const report = {}
 for (const name of ['self', 'private', 'changed']) {
-  const lines = readFileSync(join(evidence, `prosody-${name}.log`), 'utf8').split('\n')
-  const encrypted = new Set()
-  let authenticated = 0
-  for (const line of lines) {
-    const [, , connection, , message] = line.split('\t')
-    if (message?.startsWith('Stream encrypted')) encrypted.add(connection)
-    if (message?.startsWith('Authenticated as')) {
-      // c2s_require_encryption makes this implied; the check shows the log order instead of assuming it.
-      assert.ok(encrypted.has(connection), `${name}: an authentication came before the stream was encrypted`)
-      authenticated += 1
-    }
-  }
-  assert.equal(authenticated, result.signedIn[name] ?? 0, `${name}: Prosody saw ${authenticated} authentications, the window ${result.signedIn[name] ?? 0} sign-ins`)
-  report[name] = { authenticated, streamsEncrypted: encrypted.size }
+  report[name] = checkProsodyLog(readFileSync(join(evidence, `prosody-${name}.log`), 'utf8'), result.signedIn[name] ?? 0, name)
 }
 
 const events = readFileSync(join(evidence, 'fixture-events.jsonl'), 'utf8').split('\n').filter(Boolean).map(line => JSON.parse(line))

@@ -2,11 +2,11 @@
 set -euo pipefail
 # Opt-in certificate-review journey against disposable loopback servers: three Prosody instances (self-signed, private-authority leaf,
 # a second self-signed certificate), a TLS-only fixture (wrong name, expired, TLS 1.2 only) and, on Linux, a private DNS resolver for SRV.
-usage='usage: run.sh linux|windows|servers WORK_DIR NEW_EVIDENCE_DIR [WINDOWS_WORKSPACE]   (env: PROSODY, PROSODYCTL, PORT_BASE, SRV=1)'
+usage='usage: run.sh linux|windows|servers|hold WORK_DIR NEW_EVIDENCE_DIR [WINDOWS_WORKSPACE]   (env: PROSODY, PROSODYCTL, PORT_BASE, SRV=1)'
 [[ $# -ge 3 ]] || { echo "$usage" >&2; exit 2; }
 abs() { case $1 in /*) printf %s "$1" ;; *) printf %s "$PWD/$1" ;; esac; }
 mode=$1; work=$(abs "$2"); evidence=$(abs "$3"); workspace=${4:-}
-[[ $mode == linux || $mode == servers || ( $mode == windows && -n $workspace ) ]] || { echo "$usage" >&2; exit 2; }
+[[ $mode == linux || $mode == servers || $mode == hold || ( $mode == windows && -n $workspace ) ]] || { echo "$usage" >&2; exit 2; }
 here=$(cd -- "$(dirname -- "$0")" && pwd)
 repo=$(cd -- "$here/../../.." && pwd)
 prosody=${PROSODY:-prosody}; prosodyctl=${PROSODYCTL:-prosodyctl}
@@ -17,7 +17,7 @@ if [[ ${SRV:-} == 1 && $mode == linux && -z ${SRV_INNER:-} ]]; then
   # The private resolver needs port 53 and a bind-mounted resolv.conf, so everything runs in a private user, mount and network namespace.
   exec unshare --map-user="$(id -u)" --map-group="$(id -g)" --keep-caps --mount --net env SRV_INNER=1 bash "$0" "$@"
 fi
-[[ $mode == servers || -z $(git -C "$repo" status --porcelain) ]] || { echo 'Commit the checkout first' >&2; exit 2; }
+[[ $mode == servers || $mode == hold || -z $(git -C "$repo" status --porcelain) ]] || { echo 'Commit the checkout first' >&2; exit 2; }
 [[ ! -e $work && ! -e $evidence ]] || { echo 'Choose a new WORK_DIR and a new evidence directory' >&2; exit 2; }
 openssl version | grep -Eq 'OpenSSL (3\.([4-9]|[1-9][0-9])|[4-9])' || { echo 'OpenSSL 3.4 or newer is needed to backdate the expired certificate' >&2; exit 2; }
 mkdir -p "$work" "$evidence"; umask 077
@@ -44,6 +44,8 @@ leaf private "$domain" -days 3
 leaf wrongName other.fixture.test -days 3
 leaf expired "$domain" -not_before 20200101000000Z -not_after 20200102000000Z
 cat "$cert/private.pem" "$cert/ca.pem" >"$cert/private-chain.pem"
+# The harnesses make the journey CA the app's only trusted roots, so it must not be the private authority: a root that signs nothing.
+key "$cert/journey-root.key" -x509 -days 3 -subj '/CN=Fluux certificate-review unrelated root' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -out "$cert/journey-root.pem"
 fp() { openssl x509 -in "$cert/$1.pem" -noout -fingerprint -sha256 | sed 's/.*=//; s/://g' | tr 'A-F' 'a-f'; }
 openssl verify -CAfile "$cert/ca.pem" -verify_hostname "$domain" "$cert/private.pem" >/dev/null
 if openssl verify -CAfile "$cert/ca.pem" -verify_hostname "$domain" "$cert/expired.pem" >/dev/null 2>&1; then echo 'The expired control certificate verifies' >&2; exit 1; fi
@@ -116,7 +118,12 @@ const b = Number(base)
 console.log(JSON.stringify({ domain, user: "alice", other: "bob", password, srv: srv === "true",
   ports: { self: { tcp: b + 12, tls: b + 13 }, private: { tcp: b + 22, tls: b + 23 }, changed: { tcp: b + 32, tls: b + 33 }, wrongName: b + 41, expired: b + 42, tls12: b + 43 },
   fingerprints: { self, private: priv, changed } }))' "$domain" "$password" "$base" "$(fp self)" "$(fp private)" "$(fp changed)" "$srv")
-if [[ $mode == servers ]]; then
+if [[ $mode == hold ]]; then
+  # For a driver outside this script (the macOS window run): keep the servers up until WORK_DIR/stop exists.
+  echo "$data" >"$evidence/data.json"
+  until [[ -e $work/stop ]]; do sleep 1; done
+  status=0
+elif [[ $mode == servers ]]; then
   # Self-check of the disposable servers: what each port serves, without the app.
   echo "$data" >"$evidence/data.json"
   status=0
@@ -138,7 +145,7 @@ const [file, repo, work, ca, data] = process.argv.slice(1)
 writeFileSync(file, JSON.stringify({
   module: pathToFileURL(`${repo}/scripts/native-tests/certificate-review/journey.mjs`).href,
   webdriver: pathToFileURL(`${repo}/scripts/native-tests/linux-gui/webdriver.mjs`).href,
-  scratch: work, ca, deadlineSeconds: 1500, data: JSON.parse(data) }))' "$work/journey.json" "$repo" "$work" "$cert/ca.pem" "$data"
+  scratch: work, ca, deadlineSeconds: 1500, data: JSON.parse(data) }))' "$work/journey.json" "$repo" "$work" "$cert/journey-root.pem" "$data"
   status=0
   node "$repo/scripts/native-tests/linux-gui/run.mjs" --journey "$work/journey.json" --evidence "$evidence/harness" || status=$?
 else
@@ -146,7 +153,7 @@ else
 import { writeFileSync } from "node:fs"
 const [file, ca, data] = process.argv.slice(1)
 writeFileSync(file, JSON.stringify({
-  module: "scripts/native-tests/certificate-review/journey.mjs", ca, deadlineSeconds: 1500, paths: {}, data: JSON.parse(data) }))' "$work/journey.json" "$cert/ca.pem" "$data"
+  module: "scripts/native-tests/certificate-review/journey.mjs", ca, deadlineSeconds: 1500, paths: {}, data: JSON.parse(data) }))' "$work/journey.json" "$cert/journey-root.pem" "$data"
   status=0
   node "$repo/scripts/native-tests/windows-gui/wsl.mjs" run --workspace "$workspace" --evidence "$evidence/harness" --journey "$work/journey.json" || status=$?
 fi
@@ -156,5 +163,5 @@ cp "$work/fixture-events.jsonl" "$evidence/fixture-events.jsonl"
 [[ -f $work/dns-events.jsonl ]] && cp "$work/dns-events.jsonl" "$evidence/dns-events.jsonl"
 openssl x509 -in "$cert/private.pem" -noout -subject -issuer -ext basicConstraints,subjectAltName >"$evidence/private-leaf.txt"
 echo "{\"self\":\"$(fp self)\",\"private\":\"$(fp private)\",\"changed\":\"$(fp changed)\"}" >"$evidence/fingerprints.json"
-[[ $mode == servers ]] || node "$here/verify.mjs" "$evidence" || status=$?
+[[ $mode == servers || $mode == hold ]] || node "$here/verify.mjs" "$evidence" || status=$?
 exit "$status"

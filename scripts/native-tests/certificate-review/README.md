@@ -46,7 +46,7 @@ Windows, from WSL, with an unlocked interactive desktop (build the workspace as 
 scripts/native-tests/certificate-review/run.sh windows /absolute/new/work-dir /absolute/new/evidence-dir "$WORK"
 ```
 
-`servers` mode starts the servers only, checks what each port serves and stops them:
+`hold` mode keeps the servers up until `WORK_DIR/stop` exists (for a driver outside this script). `servers` mode starts the servers only, checks what each port serves and stops them:
 
 ```sh
 scripts/native-tests/certificate-review/run.sh servers /absolute/new/work-dir /absolute/new/evidence-dir

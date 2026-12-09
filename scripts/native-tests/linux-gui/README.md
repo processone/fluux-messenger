@@ -76,7 +76,7 @@ message, keyring operation or remote service is part of this journey.
 `identity.json`, `session.jsonl`, `native.log`, `login.png` and `cleanup.json`
 identify the executable and runtime, record assertions and preserve the result.
 Missing prerequisites, startup failures and assertion failures are errors, never
-skipped passes. The native session has a two-minute deadline, followed by bounded
+skipped passes. The native session has a two-minute deadline (a journey's `deadlineSeconds` replaces it), followed by bounded
 shutdown (SIGKILL escalation after three seconds). Individual protocol requests
 and readiness waits are bounded to 30 seconds.
 
