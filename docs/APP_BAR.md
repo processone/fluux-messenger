@@ -29,6 +29,19 @@ for navigation and the command palette.
   message-request previews, and panes without a named conversation use the bare
   app name. Leaving the authenticated layout resets the OS title to that name.
 
+- **Pinned conversation chips** right after back/forward: avatar, name and the
+  sidebar's unread signals, with the open conversation highlighted. A click
+  opens the conversation as the command palette does. Pins are added from the
+  chat/room row menus and header menus ("Pin to top bar"), and live in a
+  synced private PEP node (`docs/XEP-PINNED_CONVERSATIONS.md`) with a local
+  copy. Right-click or Shift+F10 on a chip offers Unpin, Move left and Move
+  right; pointer-event drag also reorders (HTML drag and drop is blocked by
+  the Tauri window on Windows). Chips that do not fit fold into a `+N` menu so
+  at least 160 px of bar stays free to drag the window (`utils/pinnedBar.ts`
+  estimates widths, so the fold is deterministic). On Windows the title takes
+  the room the pins leave. Ctrl/Cmd+1 to 9 open pins 1 to 9 in the desktop app
+  only. The bar, and so pins, are absent on touch and narrow web windows.
+
 Settings is intentionally **not** in the bar, it already lives in the sidebar
 rail, so duplicating it would be redundant. The account/identity panel likewise
 stays at the **bottom of the sidebar** (`Sidebar.tsx`) on all platforms; moving

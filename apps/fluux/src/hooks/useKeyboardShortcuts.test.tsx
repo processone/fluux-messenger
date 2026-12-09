@@ -1178,4 +1178,43 @@ describe('useKeyboardShortcuts', () => {
       expect(options.onToggleConsole).toHaveBeenCalledOnce()
     })
   })
+
+  // Intent: Ctrl/Cmd+1-9 open pins 1-9 in the desktop app only, and the help lists them once as 1–9.
+  describe('pinned conversation keys', () => {
+    const press = (init: KeyboardEventInit) =>
+      window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+
+    it('opens the pin at the zero-based position of the digit pressed', () => {
+      const onOpenPinned = vi.fn()
+      renderHook(() => useKeyboardShortcuts({ ...createDefaultOptions(), onOpenPinned }))
+      press({ key: '3', code: 'Digit3', ctrlKey: true })
+      expect(onOpenPinned).toHaveBeenCalledExactlyOnceWith(2)
+    })
+
+    it('matches the physical digit key, as AZERTY types & for 1', () => {
+      const onOpenPinned = vi.fn()
+      renderHook(() => useKeyboardShortcuts({ ...createDefaultOptions(), onOpenPinned }))
+      press({ key: '&', code: 'Digit1', ctrlKey: true })
+      expect(onOpenPinned).toHaveBeenCalledExactlyOnceWith(0)
+    })
+
+    it('does nothing without the modifier', () => {
+      const onOpenPinned = vi.fn()
+      renderHook(() => useKeyboardShortcuts({ ...createDefaultOptions(), onOpenPinned }))
+      press({ key: '1', code: 'Digit1' })
+      expect(onOpenPinned).not.toHaveBeenCalled()
+    })
+
+    it('registers no pin shortcut where the app gives no handler (web)', () => {
+      const { result } = renderHook(() => useKeyboardShortcuts(createDefaultOptions()))
+      expect(result.current.filter(s => s.description === 'shortcuts.openPinned')).toHaveLength(0)
+    })
+
+    it('lists a single help row displayed as 1–9', () => {
+      const { result } = renderHook(() =>
+        useKeyboardShortcuts({ ...createDefaultOptions(), onOpenPinned: vi.fn() }))
+      const rows = result.current.filter(s => s.description === 'shortcuts.openPinned' && !s.hidden)
+      expect(rows.map(r => r.displayKey)).toEqual(['1–9'])
+    })
+  })
 })

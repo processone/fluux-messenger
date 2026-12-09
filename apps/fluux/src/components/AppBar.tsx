@@ -2,8 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as 
 import { useNavigate, useLocation, useNavigationType } from 'react-router'
 import { useTranslation } from 'react-i18next'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import { useIsDesktop } from '@/hooks/useIsDesktop'
-import { useHasHover } from '@/hooks/useHasHover'
+import { useAppBarShown } from '@/hooks/usePinnedConversations'
 import { useFullscreen } from '@/hooks/useFullscreen'
 import { useModalStore } from '@/stores/modalStore'
 import { platform } from '@/platform'
@@ -42,6 +41,11 @@ function WindowTitle() {
   )
 }
 
+export interface AppBarProps {
+  /** Opens a pinned conversation the way the command palette opens a result. */
+  onOpenPinned?: (view: 'messages' | 'rooms', jid: string) => void
+}
+
 /**
  * Desktop window app bar. Contents and platform behaviour are documented in
  * docs/APP_BAR.md.
@@ -52,14 +56,8 @@ function WindowTitle() {
  * the native caption takes the mouse first, so those handlers only run if the
  * webview ignores the drag region.
  */
-export interface AppBarProps {
-  /** Opens a pinned conversation the way the command palette opens a result. */
-  onOpenPinned?: (view: 'messages' | 'rooms', jid: string) => void
-}
-
 export const AppBar = memo(function AppBar({ onOpenPinned }: AppBarProps = {}) {
-  const isDesktop = useIsDesktop()
-  const hasHover = useHasHover()
+  const shown = useAppBarShown()
   const isFullscreen = useFullscreen()
   const navigate = useNavigate()
   const { t } = useTranslation()
@@ -123,7 +121,7 @@ export const AppBar = memo(function AppBar({ onOpenPinned }: AppBarProps = {}) {
   // hidden on touch devices even when they're wide — e.g. a phone in landscape
   // (>768px) or a tablet — where its mouse-sized controls would be hard to tap and
   // the single-pane touch affordances own navigation.
-  if (!isDesktopShell && (!isDesktop || !hasHover)) return null
+  if (!shown) return null
 
   const needsTrafficLightInset = overlaysNativeWindowControls && !isFullscreen
   // Mirrors useWindowControlsVisible: the buttons are not drawn in fullscreen.

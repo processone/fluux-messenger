@@ -316,6 +316,7 @@ vi.mock('@fluux/sdk/react', async () => {
   // re-render, like the real Zustand subscriptions do.
   const useMockStoreSubscription = () => useSyncExternalStore(subscribeMockState, getMockStateVersion)
   return {
+  usePinnedStore: (select: (s: { pins: unknown[] }) => unknown) => select({ pins: [] }),
   useCacheMigration: () => {
     useMockStoreSubscription()
     return getMockState().cacheMigrationProgress

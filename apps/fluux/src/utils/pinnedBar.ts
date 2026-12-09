@@ -28,7 +28,7 @@ function nameWidth(name: string): number {
   return Math.min(Math.ceil(width), CHIP_NAME_MAX)
 }
 
-/** Estimated width of one chip. The name is truncated in CSS at the same cap, so a wrong guess clips rather than overlaps. */
+/** Estimated width of one chip. The name is truncated in CSS at the same cap, but a name wider than guessed (up to the cap) is not clipped, so the chip row measures itself after layout and folds one more chip when the estimate ran short. */
 export function estimateChipWidth(name: string, showName = true): number {
   return showName ? CHIP_CHROME + nameWidth(name) : AVATAR_ONLY_CHIP
 }

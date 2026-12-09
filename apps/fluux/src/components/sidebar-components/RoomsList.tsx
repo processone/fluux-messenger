@@ -7,6 +7,7 @@ import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetecto
 import {
   useRoomActions,
   roomStore,
+  pinnedStore,
   roomActivityTone,
 } from '@fluux/sdk'
 import { useChatStore, useRoomStore, useIgnoreStore } from '@fluux/sdk/react'
@@ -156,10 +157,14 @@ export function RoomsList() {
     // The menu closes on click, so a failed bookmark write is reported in a toast;
     // the room keeps showing its unchanged bookmark state.
     onRemoveBookmark: (roomJid: string) => {
-      latestRef.current.removeBookmark(roomJid).catch(() => {
-        const L = latestRef.current
-        L.addToast('error', L.t('rooms.failedToRemoveBookmark'))
-      })
+      latestRef.current.removeBookmark(roomJid).then(
+        // A pin leaves with the bookmark; a refused removal keeps both.
+        () => pinnedStore.getState().unpin(roomJid),
+        () => {
+          const L = latestRef.current
+          L.addToast('error', L.t('rooms.failedToRemoveBookmark'))
+        },
+      )
     },
     onToggleAutojoin: (roomJid: string) => {
       const room = roomStore.getState().getRoom(roomJid)

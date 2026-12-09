@@ -1,4 +1,4 @@
-import { memo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRight, PinOff } from 'lucide-react'
 import { getLocalPart, pinnedStore, roomActivityTone, type PinnedConversation } from '@fluux/sdk'
@@ -14,6 +14,8 @@ import { formatUnreadCount } from '@/utils/formatUnreadCount'
 
 /** Pixels the pointer must travel before a press on a chip becomes a drag. */
 const DRAG_THRESHOLD_PX = 4
+/** How far below or above the chip row a drag may be released and still count as dropped on the bar. */
+const DROP_SLACK_PX = 8
 
 type PinView = 'messages' | 'rooms'
 
@@ -109,7 +111,16 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
   const moreMenu = useContextMenu()
   const moreWasOpen = useRef(false)
 
-  const visibleCount = visiblePinCount(displays.map((p) => estimateChipWidth(p.name)), availableWidth)
+  // The estimate can run short of what the browser lays out; each measured overflow folds one more chip.
+  const [extraFold, setExtraFold] = useState(0)
+  const estimatedCount = visiblePinCount(displays.map((p) => estimateChipWidth(p.name)), availableWidth)
+  const visibleCount = Math.max(0, estimatedCount - extraFold)
+  const layoutKey = `${availableWidth}|${displays.map((p) => p.name).join('\u0000')}`
+  useLayoutEffect(() => { setExtraFold(0) }, [layoutKey])
+  useLayoutEffect(() => {
+    const width = rowRef.current?.getBoundingClientRect().width ?? 0
+    if (Number.isFinite(availableWidth) && width > availableWidth + 0.5 && visibleCount > 0) setExtraFold((n) => n + 1)
+  })
   const visible = displays.slice(0, visibleCount)
   const hidden = displays.slice(visibleCount)
   if (displays.length === 0) return null
@@ -126,6 +137,10 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
     if (!state.moved) return
     suppressClick.current = true
     if (!commit) return
+    // Released away from the bar, over the conversation: the drag is abandoned.
+    const bounds = rowRef.current?.getBoundingClientRect()
+    if (bounds && (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top - DROP_SLACK_PX || event.clientY > bounds.bottom + DROP_SLACK_PX)) return
     // The target is the slot under the pointer: the number of other chips lying before it, in reading order.
     const rtl = isRtl()
     const others = visible.filter((p) => p.jid !== state.jid)
@@ -140,6 +155,8 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>, jid: string) => {
     if (event.button !== 0) return
+    // A cancelled drag never sees its click; do not let it swallow this one.
+    suppressClick.current = false
     dragRef.current = { jid, startX: event.clientX, pointerId: event.pointerId, moved: false }
     event.currentTarget.setPointerCapture?.(event.pointerId)
   }
@@ -221,7 +238,9 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
           onMouseDown={() => { moreWasOpen.current = moreMenu.isOpen }}
           onContextMenu={moreMenu.handleContextMenu}
           onClick={(event) => {
-            if (moreWasOpen.current) return
+            const wasOpen = moreWasOpen.current
+            moreWasOpen.current = false
+            if (wasOpen) return
             const rect = event.currentTarget.getBoundingClientRect()
             event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom + 4 }))
           }}

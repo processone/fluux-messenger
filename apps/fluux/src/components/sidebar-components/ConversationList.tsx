@@ -8,6 +8,7 @@ import {
   subscribeDecryptionActivity,
   isMessageDecrypting,
   roomStore,
+  pinnedStore,
   isPreviewableMessage,
   type Conversation,
 } from '@fluux/sdk'
@@ -455,6 +456,8 @@ function ConversationContextMenu({
     if (deleteTargetId) {
       setShowDeleteConfirm(false)
       onDelete(deleteTargetId)
+      // A deleted chat leaves no chip that reopens it.
+      pinnedStore.getState().unpin(deleteTargetId)
       setDeleteTargetId(null)
     }
   }

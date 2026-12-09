@@ -1,0 +1,69 @@
+import { expect, test, type Page } from '@playwright/test'
+import type { DemoClient } from '@fluux/sdk/demo'
+import { bootDemo } from './harness/demoBoot'
+
+// Intent: a person pins a chat and a room from their sidebar rows, sees them as chips in
+// the top bar, reorders them, opens one, and unpins from the keyboard; on a narrow
+// window there is no bar and no pin entry.
+
+const chips = (page: Page) => page.getByTestId('pinned-chips').locator('[data-pin-jid]')
+const names = (page: Page) => chips(page).evaluateAll((els) => els.map((e) => e.getAttribute('title')))
+
+async function boot(page: Page, width: number) {
+  await page.setViewportSize({ width, height: 844 })
+  await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
+  await bootDemo(page, '/demo.html?tutorial=false')
+  await page.evaluate(() => (window as unknown as { __demoClient: DemoClient }).__demoClient.stopAnimation())
+}
+
+test('pins a chat and a room, reorders them, opens one and saves the order', async ({ page }) => {
+  await boot(page, 1280)
+  await expect(page.getByTestId('pinned-chips')).toHaveCount(0)
+
+  await page.locator('[data-nav="messages"]').click()
+  await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
+  await page.getByRole('button', { name: 'Pin to top bar' }).click()
+  await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
+
+  await page.locator('[data-nav="rooms"]').click()
+  await page.getByRole('complementary').getByText('Design Review', { exact: true }).click({ button: 'right' })
+  await page.getByRole('button', { name: 'Pin to top bar' }).click()
+  await expect.poll(() => names(page)).toEqual(['Emma Wilson', 'Design Review'])
+
+  // The row menu now offers the opposite action; pinning twice adds nothing.
+  await page.getByRole('complementary').getByText('Design Review', { exact: true }).click({ button: 'right' })
+  await expect(page.getByRole('button', { name: 'Unpin from top bar' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect.poll(() => names(page)).toEqual(['Emma Wilson', 'Design Review'])
+
+  // Move right / left from the chip menu; the ends are disabled.
+  await chips(page).first().click({ button: 'right' })
+  await expect(page.getByRole('button', { name: 'Move left' })).toBeDisabled()
+  await page.getByRole('button', { name: 'Move right' }).click()
+  await expect.poll(() => names(page)).toEqual(['Design Review', 'Emma Wilson'])
+  await page.screenshot({ path: test.info().outputPath('pinned-bar.png'), clip: { x: 0, y: 0, width: 1280, height: 60 } })
+
+  // Clicking a chip opens its conversation and highlights it.
+  await chips(page).filter({ hasText: 'Emma Wilson' }).click()
+  await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+  await expect(chips(page).filter({ hasText: 'Emma Wilson' })).toHaveAttribute('aria-current', 'true')
+
+  // The saved list, which a reload hydrates from, holds the same order. The demo wipes
+  // storage on load, so the reload itself is covered by the store's unit tests.
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('fluux:pinned-conversations') ?? '{}').pins.map((p: { jid: string }) => p.jid))
+  expect(saved).toEqual(['design@conference.fluux.chat', 'emma@fluux.chat'])
+
+  // Unpin from the keyboard.
+  await chips(page).first().focus()
+  await page.keyboard.press('Shift+F10')
+  await page.getByRole('button', { name: 'Unpin', exact: true }).click()
+  await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
+})
+
+test('shows no bar and no pin entry on a narrow window', async ({ page }) => {
+  await boot(page, 390)
+  await page.locator('[data-nav="messages"]').click()
+  await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
+  await expect(page.getByRole('button', { name: /top bar/ })).toHaveCount(0)
+  await expect(page.getByTestId('pinned-chips')).toHaveCount(0)
+})

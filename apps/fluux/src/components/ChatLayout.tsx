@@ -728,7 +728,10 @@ function ChatLayoutContent() {
   }
 
   // A pinned conversation opens the way a command-palette result does.
-  const openPinned = (view: 'messages' | 'rooms', jid: string) => handleSidebarViewChange(view, jid)
+  // Stable identity: AppBar is memoized and must not re-render with every layout render.
+  const latestSidebarViewChange = useRef(handleSidebarViewChange)
+  useLayoutEffect(() => { latestSidebarViewChange.current = handleSidebarViewChange })
+  const openPinned = useCallback((view: 'messages' | 'rooms', jid: string) => latestSidebarViewChange.current(view, jid), [])
   const openPinnedByIndex = (index: number) => {
     const pin = pinnedStore.getState().pins[index]
     if (pin) openPinned(pin.kind === 'room' ? 'rooms' : 'messages', pin.jid)

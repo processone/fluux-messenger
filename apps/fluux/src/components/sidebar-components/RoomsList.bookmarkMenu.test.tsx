@@ -5,7 +5,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import type { Room } from '@fluux/sdk'
+import { pinnedStore, type Room } from '@fluux/sdk'
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -129,6 +129,7 @@ describe('RoomsList sidebar bookmark menu', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useToastStore.setState({ toasts: [] })
+    pinnedStore.getState().reset()
     h.room = makeRoom()
     unhandled.length = 0
     process.on('unhandledRejection', onUnhandled)
@@ -160,6 +161,28 @@ describe('RoomsList sidebar bookmark menu', () => {
     await waitFor(() => expect(errorToasts()).toEqual(['rooms.failedToRemoveBookmark']))
     await afterRejectionsReported()
     expect(unhandled).toEqual([])
+  })
+
+  // Intent: a pin is removed with the room's bookmark, and stays when the removal is refused.
+  it('unpins the room once its bookmark is removed', async () => {
+    h.removeBookmark.mockResolvedValue(undefined)
+    pinnedStore.getState().pin(ROOM_JID, 'room')
+
+    render(<RoomsList />)
+    fireEvent.click(screen.getByText('rooms.removeBookmark'))
+
+    await waitFor(() => expect(pinnedStore.getState().pins).toEqual([]))
+  })
+
+  it('keeps the pin when removing the bookmark fails', async () => {
+    h.removeBookmark.mockRejectedValue(serverRefusal('item-not-found'))
+    pinnedStore.getState().pin(ROOM_JID, 'room')
+
+    render(<RoomsList />)
+    fireEvent.click(screen.getByText('rooms.removeBookmark'))
+    await waitFor(() => expect(errorToasts()).toEqual(['rooms.failedToRemoveBookmark']))
+
+    expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([ROOM_JID])
   })
 
   it('shows no error when the Auto-join save succeeds', async () => {

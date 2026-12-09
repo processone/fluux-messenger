@@ -1,0 +1,354 @@
+/**
+ * Pinned chips in the app bar (docs/APP_BAR.md): what each chip shows, what a click and the
+ * menus do, how pins fold into +N, and how the order changes. Intent: the approved plan for
+ * pinned conversation shortcuts in the top bar.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { useStore } from 'zustand'
+import { render, screen, fireEvent, within, act } from '@testing-library/react'
+import { chatStore, roomStore, rosterStore, pinnedStore } from '@fluux/sdk'
+
+// The shared setup stubs the SDK; this suite needs its real stores.
+vi.mock('@fluux/sdk', async (importOriginal) => await importOriginal<typeof import('@fluux/sdk')>())
+vi.mock('@fluux/sdk/react', async () => {
+  const sdk = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
+  return {
+    usePinnedStore: (sel: (s: never) => unknown) => useStore(sdk.pinnedStore, sel as never),
+    useChatStore: (sel: (s: never) => unknown) => useStore(sdk.chatStore, sel as never),
+    useRoomStore: (sel: (s: never) => unknown) => useStore(sdk.roomStore, sel as never),
+    useRosterStore: (sel: (s: never) => unknown) => useStore(sdk.rosterStore, sel as never),
+  }
+})
+vi.mock('react-i18next', () => ({
+  useTranslation: () => ({ t: (k: string, o?: { displayCount?: string }) => (o?.displayCount ? `${k}:${o.displayCount}` : k), i18n: { language: 'en' } }),
+}))
+vi.mock('../Avatar', () => ({ Avatar: ({ name }: { name?: string }) => <span data-testid="avatar">{name}</span> }))
+vi.mock('../RoomAvatar', () => ({ RoomAvatar: ({ name }: { name?: string }) => <span data-testid="room-avatar">{name}</span> }))
+
+import { PinnedChips } from './PinnedChips'
+import { estimateChipWidth, MORE_BUTTON_WIDTH } from '@/utils/pinnedBar'
+
+const alice = { jid: 'alice@example.com', kind: 'chat' as const }
+const team = { jid: 'team@conference.example.com', kind: 'room' as const }
+const bob = { jid: 'bob@example.com', kind: 'chat' as const }
+const cara = { jid: 'cara@example.com', kind: 'chat' as const }
+
+function conversation(jid: string, unreadCount = 0) {
+  return { id: jid, name: jid.split('@')[0], type: 'chat', unreadCount }
+}
+function room(jid: string, extra: Record<string, unknown> = {}) {
+  return { jid, name: 'Team Chat', joined: true, unreadCount: 0, mentionsCount: 0, ...extra }
+}
+function contact(jid: string, name: string) {
+  return { jid, name, presence: 'online' }
+}
+
+const open = vi.fn()
+const WIDE = 5000
+
+function setPins(...pins: Array<typeof alice | typeof team>) {
+  pinnedStore.setState({ pins })
+}
+function chips() {
+  return screen.getAllByRole('button').filter((b) => b.hasAttribute('data-pin-jid')).map((b) => b.getAttribute('data-pin-jid'))
+}
+
+beforeEach(() => {
+  open.mockClear()
+  localStorage.clear()
+  pinnedStore.getState().reset()
+  chatStore.setState({ conversations: new Map(), activeConversationId: null })
+  roomStore.setState({ rooms: new Map(), activeRoomJid: null })
+  rosterStore.setState({ contacts: new Map() })
+})
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('PinnedChips', () => {
+  it('shows each pin in the person\'s order with the roster name for a chat and the room name for a room', () => {
+    chatStore.setState({ conversations: new Map([[alice.jid, conversation(alice.jid)]]) as never })
+    rosterStore.setState({ contacts: new Map([[alice.jid, contact(alice.jid, 'Alice Liddell')]]) as never })
+    roomStore.setState({ rooms: new Map([[team.jid, room(team.jid)]]) as never })
+    setPins(team, alice)
+    render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+    expect(chips()).toEqual([team.jid, alice.jid])
+    expect(screen.getByRole('button', { name: /Team Chat/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Alice Liddell/ })).toBeInTheDocument()
+  })
+
+  it('opens a chat in the Messages view and a room in the Rooms view', () => {
+    setPins(alice, team)
+    render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+    fireEvent.click(document.querySelector(`[data-pin-jid="${team.jid}"]`)!)
+    expect(open).toHaveBeenLastCalledWith('rooms', team.jid)
+    fireEvent.click(document.querySelector(`[data-pin-jid="${alice.jid}"]`)!)
+    expect(open).toHaveBeenLastCalledWith('messages', alice.jid)
+  })
+
+  it('still shows a pin whose chat is not in the lists, and keeps it pinned', () => {
+    setPins(alice)
+    render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+    expect(screen.getByRole('button', { name: /alice/ })).toBeInTheDocument()
+    expect(pinnedStore.getState().pins).toEqual([alice])
+  })
+
+  it('highlights only the open conversation\'s chip', () => {
+    setPins(alice, team)
+    chatStore.setState({ activeConversationId: alice.jid })
+    render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+    expect(document.querySelector(`[data-pin-jid="${alice.jid}"]`)).toHaveAttribute('aria-current', 'true')
+    expect(document.querySelector(`[data-pin-jid="${team.jid}"]`)).not.toHaveAttribute('aria-current')
+    act(() => { chatStore.setState({ activeConversationId: null }); roomStore.setState({ activeRoomJid: team.jid }) })
+    expect(document.querySelector(`[data-pin-jid="${team.jid}"]`)).toHaveAttribute('aria-current', 'true')
+  })
+
+  describe('unread signals', () => {
+    it('shows a red count on a chat with unread messages, and clears it on reading', () => {
+      chatStore.setState({ conversations: new Map([[alice.jid, conversation(alice.jid, 3)]]) as never })
+      setPins(alice)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      expect(screen.getByRole('img', { name: 'rooms.unreadMessages:3' })).toHaveTextContent('3')
+      act(() => { chatStore.setState({ conversations: new Map([[alice.jid, conversation(alice.jid, 0)]]) as never }) })
+      expect(screen.queryByRole('img', { name: /unreadMessages/ })).toBeNull()
+    })
+
+    it('shows a red count for a room that needs attention and a grey dot for other room activity', () => {
+      roomStore.setState({ rooms: new Map([
+        [team.jid, room(team.jid, { unreadCount: 4, mentionsCount: 1 })],
+        ['quiet@conference.example.com', room('quiet@conference.example.com', { unreadCount: 2 })],
+      ]) as never })
+      setPins(team, { jid: 'quiet@conference.example.com', kind: 'room' })
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      const teamChip = document.querySelector(`[data-pin-jid="${team.jid}"]`) as HTMLElement
+      const quietChip = document.querySelector('[data-pin-jid="quiet@conference.example.com"]') as HTMLElement
+      expect(within(teamChip).getByRole('img')).toHaveTextContent('4')
+      expect(within(quietChip).queryByRole('img')).toBeNull()
+      expect(quietChip.querySelector('[data-pin-activity]')).not.toBeNull()
+    })
+
+    it('shows no signal for a muted room', () => {
+      roomStore.setState({ rooms: new Map([[team.jid, room(team.jid, { unreadCount: 4, mentionsCount: 2, muted: true })]]) as never })
+      setPins(team)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      const chip = document.querySelector(`[data-pin-jid="${team.jid}"]`) as HTMLElement
+      expect(within(chip).queryByRole('img')).toBeNull()
+      expect(chip.querySelector('[data-pin-activity]')).toBeNull()
+    })
+  })
+
+  describe('folding into +N', () => {
+    const three = () => {
+      chatStore.setState({ conversations: new Map([
+        [alice.jid, conversation(alice.jid)], [bob.jid, conversation(bob.jid, 2)], [cara.jid, conversation(cara.jid)],
+      ]) as never })
+      setPins(alice, bob, cara)
+    }
+    // Room for two chips and the +N button, not three chips.
+    const widthForTwo = () => 2 * estimateChipWidth('alice') + 4 + 4 + MORE_BUTTON_WIDTH + 2
+
+    it('shows every chip and no +N while they fit', () => {
+      three()
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      expect(chips()).toEqual([alice.jid, bob.jid, cara.jid])
+      expect(document.querySelector('[data-pin-more]')).toBeNull()
+    })
+
+    it('folds the trailing pins into a +N button and lists them in its menu', () => {
+      three()
+      render(<PinnedChips availableWidth={widthForTwo()} onOpen={open} />)
+      expect(chips().slice(0, 2)).toEqual([alice.jid, bob.jid])
+      const more = document.querySelector('[data-pin-more]') as HTMLElement
+      expect(more).toHaveTextContent('+1')
+      fireEvent.click(more)
+      const item = document.body.querySelector(`[role="presentation"] [data-pin-jid="${cara.jid}"], .fluux-popover [data-pin-jid="${cara.jid}"]`) as HTMLElement
+      fireEvent.click(item)
+      expect(open).toHaveBeenCalledWith('messages', cara.jid)
+    })
+
+    // Intent: the +N button works from the keyboard after a mouse click closed its menu (Enter sends a click without a mousedown).
+    it('opens again from the keyboard after a click closed the menu', () => {
+      three()
+      render(<PinnedChips availableWidth={widthForTwo()} onOpen={open} />)
+      const more = document.querySelector('[data-pin-more]') as HTMLElement
+      const isOpen = () => more.getAttribute('aria-expanded') === 'true'
+      fireEvent.mouseDown(more); fireEvent.click(more)
+      expect(isOpen()).toBe(true)
+      fireEvent.mouseDown(more); fireEvent.click(more)
+      expect(isOpen()).toBe(false)
+      fireEvent.click(more)
+      expect(isOpen()).toBe(true)
+    })
+
+    it('puts a red dot on +N only when a hidden pin has a red count', () => {
+      three()
+      const { rerender } = render(<PinnedChips availableWidth={widthForTwo()} onOpen={open} />)
+      expect(document.querySelector('[data-pin-more-dot]')).toBeNull()
+      setPins(alice, cara, bob)
+      rerender(<PinnedChips availableWidth={widthForTwo()} onOpen={open} />)
+      expect(document.querySelector('[data-pin-more-dot]')).not.toBeNull()
+    })
+
+    it('highlights +N when the open conversation is hidden', () => {
+      three()
+      chatStore.setState({ activeConversationId: cara.jid })
+      render(<PinnedChips availableWidth={widthForTwo()} onOpen={open} />)
+      expect(document.querySelector('[data-pin-more]')?.className).toContain('bg-fluux-hover')
+    })
+
+    it('folds everything into +N when no chip fits', () => {
+      three()
+      render(<PinnedChips availableWidth={MORE_BUTTON_WIDTH + 1} onOpen={open} />)
+      expect(chips()).toEqual([])
+      expect(document.querySelector('[data-pin-more]')).toHaveTextContent('+3')
+    })
+  })
+
+  describe('chip menu', () => {
+    const rightClick = (jid: string) => fireEvent.contextMenu(document.querySelector(`[data-pin-jid="${jid}"]`)!, { clientX: 20, clientY: 30 })
+
+    it('offers Unpin, Move left and Move right, with the move that has nowhere to go disabled', () => {
+      setPins(alice, bob)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      rightClick(alice.jid)
+      expect(screen.getByRole('button', { name: 'pins.unpin' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'pins.moveLeft' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'pins.moveRight' })).toBeEnabled()
+    })
+
+    it('moves a pin right and left', () => {
+      setPins(alice, bob, cara)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      rightClick(alice.jid)
+      fireEvent.click(screen.getByRole('button', { name: 'pins.moveRight' }))
+      expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([bob.jid, alice.jid, cara.jid])
+      rightClick(cara.jid)
+      fireEvent.click(screen.getByRole('button', { name: 'pins.moveLeft' }))
+      expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([bob.jid, cara.jid, alice.jid])
+    })
+
+    it('unpins only the chip it was opened on', () => {
+      setPins(alice, bob)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      rightClick(bob.jid)
+      fireEvent.click(screen.getByRole('button', { name: 'pins.unpin' }))
+      expect(pinnedStore.getState().pins).toEqual([alice])
+    })
+
+    it('opens from the keyboard with Shift+F10', () => {
+      setPins(alice, bob)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      const chip = document.querySelector(`[data-pin-jid="${bob.jid}"]`) as HTMLElement
+      chip.focus()
+      fireEvent.keyDown(chip, { key: 'F10', shiftKey: true })
+      expect(screen.getByRole('button', { name: 'pins.moveLeft' })).toBeEnabled()
+    })
+
+    it('does not open on F10 alone', () => {
+      setPins(alice)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      fireEvent.keyDown(document.querySelector(`[data-pin-jid="${alice.jid}"]`)!, { key: 'F10' })
+      expect(screen.queryByRole('button', { name: 'pins.unpin' })).toBeNull()
+    })
+  })
+
+  describe('dragging', () => {
+    // Three chips 100 px wide laid side by side, at 0-100, 100-200 and 200-300.
+    const layout = () => vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const index = ['alice@example.com', 'bob@example.com', 'cara@example.com'].indexOf(this.getAttribute('data-pin-jid') ?? '')
+      if (this.getAttribute('role') === 'group') return { left: 0, right: 300, top: 0, bottom: 28, width: 300, height: 28, x: 0, y: 0, toJSON: () => ({}) }
+      const left = index < 0 ? 0 : index * 100
+      return { left, right: left + 100, top: 0, bottom: 28, width: 100, height: 28, x: left, y: 0, toJSON: () => ({}) }
+    })
+    const drag = (jid: string, from: number, to: number) => {
+      const chip = document.querySelector(`[data-pin-jid="${jid}"]`)!
+      fireEvent.pointerDown(chip, { button: 0, clientX: from, pointerId: 1 })
+      fireEvent.pointerMove(chip, { clientX: to, pointerId: 1 })
+      fireEvent.pointerUp(chip, { clientX: to, pointerId: 1 })
+      return chip
+    }
+
+    it('drops a chip into the slot under the pointer and does not open it', () => {
+      layout()
+      setPins(alice, bob, cara)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      const chip = drag(alice.jid, 50, 260)
+      expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([bob.jid, cara.jid, alice.jid])
+      fireEvent.click(chip)
+      expect(open).not.toHaveBeenCalled()
+    })
+
+    it('moves a chip toward the start', () => {
+      layout()
+      setPins(alice, bob, cara)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      drag(cara.jid, 250, 20)
+      expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([cara.jid, alice.jid, bob.jid])
+    })
+
+    it('treats a press that barely moves as a click', () => {
+      layout()
+      setPins(alice, bob)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      const chip = drag(alice.jid, 50, 52)
+      fireEvent.click(chip)
+      expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([alice.jid, bob.jid])
+      expect(open).toHaveBeenCalledWith('messages', alice.jid)
+    })
+
+    // Intent: a drag released over the conversation, away from the bar, is abandoned.
+    it('changes nothing when the chip is released below the bar', () => {
+      layout()
+      setPins(alice, bob, cara)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      const chip = document.querySelector(`[data-pin-jid="${alice.jid}"]`)!
+      fireEvent.pointerDown(chip, { button: 0, clientX: 50, clientY: 10, pointerId: 1 })
+      fireEvent.pointerMove(chip, { clientX: 260, clientY: 200, pointerId: 1 })
+      fireEvent.pointerUp(chip, { clientX: 260, clientY: 200, pointerId: 1 })
+      expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([alice.jid, bob.jid, cara.jid])
+    })
+
+    it('changes nothing when the chip is released beyond the end of the chip row', () => {
+      layout()
+      setPins(alice, bob, cara)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      const chip = document.querySelector(`[data-pin-jid="${alice.jid}"]`)!
+      fireEvent.pointerDown(chip, { button: 0, clientX: 50, clientY: 10, pointerId: 1 })
+      fireEvent.pointerMove(chip, { clientX: 900, clientY: 10, pointerId: 1 })
+      fireEvent.pointerUp(chip, { clientX: 900, clientY: 10, pointerId: 1 })
+      expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([alice.jid, bob.jid, cara.jid])
+    })
+
+    // Intent: a cancelled drag does not swallow the next click.
+    it('opens a chip on the click after a cancelled drag', () => {
+      layout()
+      setPins(alice, bob)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      const chip = document.querySelector(`[data-pin-jid="${alice.jid}"]`)!
+      fireEvent.pointerDown(chip, { button: 0, clientX: 50, pointerId: 1 })
+      fireEvent.pointerMove(chip, { clientX: 180, pointerId: 1 })
+      fireEvent.pointerCancel(chip, { pointerId: 1 })
+      fireEvent.pointerDown(chip, { button: 0, clientX: 50, pointerId: 2 })
+      fireEvent.pointerUp(chip, { clientX: 50, pointerId: 2 })
+      fireEvent.click(chip)
+      expect(open).toHaveBeenCalledWith('messages', alice.jid)
+    })
+
+    it('changes nothing when the drag is cancelled', () => {
+      layout()
+      setPins(alice, bob)
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+      const chip = document.querySelector(`[data-pin-jid="${alice.jid}"]`)!
+      fireEvent.pointerDown(chip, { button: 0, clientX: 50, pointerId: 1 })
+      fireEvent.pointerMove(chip, { clientX: 180, pointerId: 1 })
+      fireEvent.pointerCancel(chip, { pointerId: 1 })
+      expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([alice.jid, bob.jid])
+    })
+  })
+
+  it('renders nothing without pins', () => {
+    const { container } = render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+    expect(container).toBeEmptyDOMElement()
+  })
+})
