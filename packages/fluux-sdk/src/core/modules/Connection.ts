@@ -3131,7 +3131,7 @@ export class Connection extends BaseModule {
       logInfo('attemptReconnect: guard failed (no credentials or not in reconnecting.attempting)')
       return
     }
-    const minimumRevision = this.deps.getMinimumConnectionRevision?.(this.credentials.jid)
+    const minimumRevision = this.deps.getMinimumConnectionRevision?.(session.credentials.jid)
     const attempt = ++this.reconnectAttemptSeq
     // Same rule as connect(): a disconnect that arrives while this attempt is between awaits
     // ends it, and so does a newer attempt, so it never touches what its replacement owns.
@@ -3197,7 +3197,7 @@ export class Connection extends BaseModule {
       const minimum = this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0
       await this.proxyManager.awaitMinimumSupport(minimum, session.credentials.jid, this.retiredAttempts.signal)
       if (retired('minimum support wait')) return
-      if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(this.credentials.jid) ?? 0) !== minimum) {
+      if (minimum > 0 && (this.deps.getMinimumConnectionLevel?.(session.credentials.jid) ?? 0) !== minimum) {
         throw new Error('Minimum connection level changed while reconnect was waiting; connect again')
       }
       this.proxyManager.setMinimumLevel(minimum)
@@ -3409,7 +3409,7 @@ export class Connection extends BaseModule {
       } else if (err instanceof ConnectionError && err.kind === 'connection-policy') {
         // Terminal, as a refused first sign-in is: the sign-in screen names it and waits for the
         // person, where a plain disconnect would let it sign in with remembered credentials.
-        this.credentials = null
+        this.session = null
         this.sendMachineEvent({ type: 'CONNECTION_ERROR', error: errorMsg, errorKind: err.kind, permanent: true }, 'attemptReconnect:policy-refused')
       } else {
         // Signal machine: reconnect failed → back to waiting (attempt/delay are
