@@ -38,6 +38,21 @@ interface SessionMeta {
   ek?: number[] // ephemeral pub, initiator side, while kexPending
   peerEk?: number[] // ephemeral pub of the key exchange that created this session, responder side
   rejectedEks?: number[][] // ephemeral pubs of crossed initiations this session won against
+  confirmedAt?: number // ms clock reading when the peer's first reply cleared kexPending, initiator side only
+}
+
+/**
+ * How long after the peer's first reply a key exchange from a lower-sorting identity is still
+ * read as the delayed first message of a crossed initiation we won, never as a replacement.
+ * Offline delivery can hold such a message back for a while; a device that really lost its
+ * state keeps resending the same key exchange, and the first copy after this window replaces
+ * the session as usual.
+ */
+export const CROSSED_START_WINDOW_MS = 60 * 60 * 1000
+
+export interface OmemoAccountOptions {
+  /** Millisecond clock; defaults to `Date.now`. */
+  now?: () => number
 }
 
 /** Session record = [u32 metaLen][meta JSON][ratchet blob]. */
@@ -79,6 +94,7 @@ export class OmemoAccount {
     private store: OmemoStore,
     private rng: Rng,
     private id: { edSeed: Uint8Array; edPub: Uint8Array; deviceId: number },
+    private now: () => number = Date.now,
   ) {}
 
   /** Runs `fn` after every earlier queued operation has settled. */
@@ -88,10 +104,10 @@ export class OmemoAccount {
     return run
   }
 
-  static async create(store: OmemoStore, rng: Rng): Promise<OmemoAccount> {
+  static async create(store: OmemoStore, rng: Rng, opts?: OmemoAccountOptions): Promise<OmemoAccount> {
     const existing = await store.loadIdentity()
     if (existing) {
-      const account = new OmemoAccount(store, rng, existing)
+      const account = new OmemoAccount(store, rng, existing, opts?.now)
       await account.completeKeyMaterial()
       return account
     }
@@ -103,13 +119,13 @@ export class OmemoAccount {
     await store.saveSignedPreKey(SPK_ID, generateSignedPreKey(rng, 0, identity.edSeed, SPK_ID))
     for (const pk of generatePreKeys(rng, PREKEY_START, PREKEY_COUNT)) await store.savePreKey(pk.id, pk)
     await store.saveIdentity(identity)
-    return new OmemoAccount(store, rng, identity)
+    return new OmemoAccount(store, rng, identity, opts?.now)
   }
 
-  static async load(store: OmemoStore, rng: Rng): Promise<OmemoAccount> {
+  static async load(store: OmemoStore, rng: Rng, opts?: OmemoAccountOptions): Promise<OmemoAccount> {
     const identity = await store.loadIdentity()
     if (!identity) throw new Error('no identity in store; call create() first')
-    return new OmemoAccount(store, rng, identity)
+    return new OmemoAccount(store, rng, identity, opts?.now)
   }
 
   /** Restores a missing signed prekey and tops the prekey pool up (recovers an interrupted initialization). */
@@ -386,14 +402,28 @@ export class OmemoAccount {
     // must keep the SAME one, so the exchange whose initiator identity key sorts higher wins
     // on both ends. When ours loses, the incoming message is still read, from a throwaway
     // responder session that is never stored.
-    const crossedAndLost =
+    const lostPendingCrossing =
+      existing !== undefined && !continuesExisting && kex !== undefined && existing.meta.kexPending && compareBytes(kex.ik, this.id.edPub) < 0
+    // A later message of a handshake this session already won against: our reply may have
+    // cleared kexPending, but the losing exchange stays rejected.
+    const listedRejected =
       existing !== undefined &&
       !continuesExisting &&
       kex !== undefined &&
-      ((existing.meta.kexPending && compareBytes(kex.ik, this.id.edPub) < 0) ||
-        // A later message of a handshake this session already won against: our reply may have
-        // cleared kexPending, but the losing exchange stays rejected.
-        (existing.meta.rejectedEks ?? []).some((ek) => bytesEqual(Uint8Array.from(ek), kex.ek)))
+      (existing.meta.rejectedEks ?? []).some((ek) => bytesEqual(Uint8Array.from(ek), kex.ek))
+    // The losing side's FIRST message can arrive after the reply, when nothing is pending and
+    // its ephemeral key was never seen. Within a bounded window after that reply, a
+    // lower-sorting initiator is the loser of the crossing, not a replacement. Never recorded in
+    // rejectedEks: a copy of the same key exchange after the window must replace the session.
+    const elapsed = existing?.meta.confirmedAt === undefined ? NaN : this.now() - existing.meta.confirmedAt
+    const withinWindow =
+      existing !== undefined &&
+      !continuesExisting &&
+      kex !== undefined &&
+      elapsed >= 0 &&
+      elapsed <= CROSSED_START_WINDOW_MS &&
+      compareBytes(kex.ik, this.id.edPub) < 0
+    const crossedAndLost = lostPendingCrossing || listedRejected || withinWindow
     const persist = !opts?.archive && !crossedAndLost
 
     let state: RatchetState
@@ -466,14 +496,17 @@ export class OmemoAccount {
       }
     }
 
-    if (crossedAndLost && !opts?.archive && existing && kex) {
+    if (lostPendingCrossing && !opts?.archive && existing && kex) {
       // Authenticated: remember the rejected handshake next to the session that won.
-      const rejected = [...(existing.meta.rejectedEks ?? []), [...kex.ek]].slice(-8)
-      const kept: SessionMeta = { ...existing.meta, rejectedEks: rejected }
-      await this.store.saveSession(senderJid, sid, packSession(kept, existing.ratchet))
+      {
+        const rejected = [...(existing.meta.rejectedEks ?? []), [...kex.ek]].slice(-8)
+        const kept: SessionMeta = { ...existing.meta, rejectedEks: rejected }
+        await this.store.saveSession(senderJid, sid, packSession(kept, existing.ratchet))
+      }
     }
     if (persist) {
       // Receiving any message clears our kex-pending flag (peer now has our session).
+      if (meta.kexPending) meta.confirmedAt = this.now()
       meta.kexPending = false
       if (newSession) {
         // Authenticated: consume the one-time prekey once and replace it in the published bundle.
