@@ -207,6 +207,9 @@ test('clicked checkbox and slider do not retain keyboard rings', async ({ page }
   const checkbox = page.locator('input[type="checkbox"]').first()
   // A cold dev server can take longer than the default 5s to serve the login page's modules.
   await expect(checkbox).toBeVisible({ timeout: test.info().timeout })
+  // The login form disables the checkbox while stored credentials load; focus() on a disabled
+  // control is a no-op, so the keyboard ring would be measured before the control accepts focus.
+  await expect(checkbox).toBeEnabled()
   await page.keyboard.press('Tab')
   await checkbox.focus()
   await expect(checkbox).toHaveCSS('outline-width', '2px')
