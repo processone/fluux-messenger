@@ -1418,7 +1418,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
     (originalMsg, fallbackId) => {
       if (originalMsg) return originalMsg.nick
       // For rooms, fallbackId is the full JID like room@server/nick - extract nick
-      return fallbackId ? fallbackId.split('/').pop() || 'Unknown' : 'Unknown'
+      return fallbackId?.split('/').pop() || t('contacts.unknown')
     },
     (originalMsg, fallbackId, dark) => {
       // Own messages: use the dedicated AA-safe self color
