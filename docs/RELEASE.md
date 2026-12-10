@@ -603,7 +603,51 @@ Do not combine it with `desktop_update_candidates`. Both the workflow source and
 checkout must match `expected_commit` on a temporary diagnostic branch. All other
 jobs are skipped; no candidate rebuild, full journey or Intel diagnostic starts.
 The arm64 check builds only the tiny owned XCTest driver and compares its
-bootstrap with an unresolved application-identifier proxy. The Windows check
+bootstrap with an unresolved application-identifier proxy. File-open failures
+retain only bounded error codes, fixed domain and metadata/ownership flags, and
+agreement with the stage path the host actually created. The test still opens
+the original configuration-derived path; the extra injection never redirects an
+open. Agreement compares path values, not file identity, permissions or effective
+entitlements. A non-reproduction with the new throwing open describes the
+instrumented run, not the cause of the earlier failure.
+
+Access evidence requires exactly one complete record from the expected failed
+bootstrap XCTest case, with a matching failure token and operation. Every token
+bound to that case must agree, regardless of order; the legacy first-token
+classification does not authorize an access observation. Missing, clipped,
+contradictory or duplicate markers (even malformed duplicates) retain no access
+fact and never change the existing failure classification.
+
+The controller keeps the supervisor's overflow flag and phase progress facts.
+It suppresses access events on overflow, timeout, missing/zero/signalled exit,
+explicit before-case runner signals, unreadable or invalid stages,
+authenticated-connection contradictions, or progress beyond the claimed failed
+operation. Suppression keeps the existing runner signal and legacy classification. A stage-open failure requires no recorded progress;
+a configuration-read failure requires only the preceding test-entry stage.
+Suppression does not erase the retained case/token/stage facts or make the
+phase successful. The selected
+journal boundary requires every access field; unknown numeric codes are explicit
+`unknown` values, never zero or an inferred success. Raw paths, account identifiers,
+error descriptions and configuration contents stay private.
+
+Process-clearance failures retain fixed reason codes. Pending or failed phase
+clearance is latched before journal writes can reject, independently of whether
+the phase reaches its summary. A later zero process count cannot permit staging
+deletion after unverified clearance. Direct-child exit and owned-process-sweep
+requirements remain unchanged; the launcher's receipt separately accounts for
+outer cleanup. Missing details remain unknown, never successful access or cleanup.
+
+The shared Swift file-access implementation also has a separately invoked,
+non-root Apple Silicon regression fixture. It uses disposable missing, denied,
+successful and mismatched paths, without AppKit, XCTest, an app launch, saved
+signing material or a Keychain command. Its controller compiles once, runs ten
+fresh file-fixture rounds without retries, and checks safe journal projections.
+Those projections use protocol scaffolding; they do not prove that XCTest ran.
+Unavailable Swift/native prerequisites or a denied open that cannot be reproduced
+leave the check incomplete. This local fixture is not a hosted diagnostic,
+product qualification or authorization to execute it.
+
+The Windows check
 hashes the pinned retained archive, verifies its twelve packages, observes inspect
 through actual child exit, and adds/removes only its own disposable CurrentUser
 Root authority. It does not claim, install, reset or uninstall anything, map hosts,

@@ -8,6 +8,18 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      validation_scope:
+        description: 'Normal CI or desktop update workspace validation'
+        type: choice
+        options:
+          - full
+          - desktop-update-workspaces
+        default: full
+      expected_commit:
+        description: 'Exact source commit required by desktop-update-workspaces'
+        type: string
+        default: ''
   schedule:
     - cron: "17 3 * * 1"
 
@@ -35,6 +47,8 @@ jobs:
   # be added to main later) stay satisfiable.
   changes:
     name: Detect changed scopes
+    # Every normal execution job needs this parent; narrow or unknown modes must not allocate those families.
+    if: github.event_name != 'workflow_dispatch' || inputs.validation_scope == 'full' || inputs.validation_scope == ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -48,6 +62,20 @@ jobs:
       inspector: ${{ steps.classify.outputs.inspector }}
 
     steps:
+      # Expression routing folds case; reject aliases before checkout or downstream scope outputs.
+      - name: Validate canonical normal dispatch mode
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          VALIDATION_SCOPE: ${{ inputs.validation_scope }}
+        run: |
+          set -euo pipefail
+          shopt -u nocasematch
+          case "$VALIDATION_SCOPE" in
+            full|'') ;;
+            *) printf '%s\n' 'dispatch-mode-invalid' >&2; exit 1 ;;
+          esac
+
       - name: Checkout
         uses: actions/checkout@v7
 
@@ -87,6 +115,85 @@ jobs:
           sed 's/^/  /' changed-files.txt
 
           scripts/ci-changed-scopes.sh < changed-files.txt | tee -a "$GITHUB_OUTPUT"
+
+  desktop-update-workspaces:
+    name: Desktop update workspaces and related selection
+    if: github.event_name == 'workflow_dispatch' && inputs.validation_scope == 'desktop-update-workspaces'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+
+    steps:
+      - name: Validate workflow and dispatch source
+        shell: bash
+        env:
+          VALIDATION_SCOPE: ${{ inputs.validation_scope }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          EVENT_SHA: ${{ github.sha }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          set -euo pipefail
+          shopt -u nocasematch
+          if [[ "$VALIDATION_SCOPE" != 'desktop-update-workspaces' ]]; then
+            printf '%s\n' 'dispatch-mode-invalid' >&2
+            exit 1
+          fi
+          if [[ ! "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] ||
+             [[ "$EVENT_SHA" != "$EXPECTED_COMMIT" ]] ||
+             [[ "$WORKFLOW_SHA" != "$EXPECTED_COMMIT" ]] ||
+             [[ "$WORKFLOW_REF" != "${GITHUB_REPOSITORY}/.github/workflows/ci.yml@${GITHUB_REF}" ]]; then
+            printf '%s\n' 'workflow-source-binding-invalid' >&2
+            exit 1
+          fi
+
+      - name: Checkout pinned source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.expected_commit }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+
+      - name: Validate checkout before dependency installation
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          if [[ "$(git rev-parse --verify HEAD)" != "$EXPECTED_COMMIT" ]]; then
+            printf '%s\n' 'checkout-source-binding-invalid' >&2
+            exit 1
+          fi
+          git diff --exit-code --no-ext-diff --no-textconv HEAD -- .github/workflows/ci.yml
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build SDK
+        run: npm run build:sdk
+
+      - name: Build OMEMO library
+        run: npm run build --workspace=@fluux/omemo
+
+      - name: Test real related selection
+        run: node --test --test-concurrency=1 scripts/test-local-related.test.mjs
+
+      - name: Test OMEMO library
+        run: npm run test:run --workspace=@fluux/omemo
+
+      - name: Test OMEMO plugin
+        run: npm run test:run --workspace=@fluux/omemo-plugin
+
+      - name: Test OpenPGP plugin
+        run: npm run test:run --workspace=@fluux/openpgp-plugin
 
   inspector-proof:
     name: Restricted inspector (disposable WebKit and sockets)

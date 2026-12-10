@@ -45,6 +45,10 @@ const STEP_OUTCOMES=['begin','ok','failed','timed-out']
 const POINTS=['begin','spawned','connected','finish-accepted','exited','launch-failed','termination-unconfirmed']
 const SIGNALS=['SIGTERM','SIGKILL','SIGINT','SIGABRT','SIGSEGV','SIGBUS','SIGTRAP','SIGHUP','other']
 const CASE_RESULTS=['none','passed','failed']
+const ACCESS_OPERATIONS=['stage-open','config-read']
+const ACCESS_DOMAINS=['posix','cocoa','other']
+const ACCESS_FLAGS=['yes','no','unknown']
+const CLEANUP_REASONS=['verified','process-read-failed','process-read-unverified','owned-stop-failed','owned-processes-remain','direct-child-unconfirmed','prior-clearance-failed','private-removal-failed','cleanup-unclassified']
 
 export const LIMITATIONS=Object.freeze([
   'Bootstrap only: no Fluux build, installation, launch or update, so it proves no updater behavior.',
@@ -67,12 +71,13 @@ function testTargets(run) {
   return targets
 }
 
-// The original's injection: FLUUX_PROOF_CONFIG merged into the single UI test target's EnvironmentVariables.
-// It returns a copy because one built run description serves every phase.
-export function injectConfiguration(run,configuration) {
+// Preserve the original configuration injection; the second private path is only a consistency
+// observation, never an alternate file to open. Copy because one built run serves every phase.
+export function injectConfiguration(run,configuration,createdStagePath) {
+  if(typeof createdStagePath!=='string'||!createdStagePath)throw new Error('Created stage path required')
   const copy=structuredClone(run)
   const [target]=testTargets(copy)
-  target.EnvironmentVariables={...target.EnvironmentVariables,FLUUX_PROOF_CONFIG:configuration}
+  target.EnvironmentVariables={...target.EnvironmentVariables,FLUUX_PROOF_CONFIG:configuration,FLUUX_PROOF_STAGE_FILE:createdStagePath}
   return copy
 }
 
@@ -110,6 +115,37 @@ export function parseStages(text,startedAt) {
 
 const CASE_LINE=/^\s*Test [Cc]ase '-\[[A-Za-z0-9_]+\.Arm64BootstrapUITests testBootstrap\]' (started|passed|failed)/gm
 const TOKEN_TEXT=/bootstrap-failure=([a-z-]+)/g
+const ACCESS_FAILURE_LINE=/^[^\r\n]*:\d+(?::\d+)?: error: -\[ProofUITests\.Arm64BootstrapUITests testBootstrap\] : failed - bootstrap-failure=(stage-file-unavailable|config-unreadable) bootstrap-access=(stage-open|config-read),(posix|cocoa|other),(unknown|-?\d{1,5}),(posix|cocoa|other|none),(unknown|-?\d{1,5}),(readable|unavailable),(yes|no|unknown),(yes|no|unknown),(yes|no|unknown),(yes|no|unknown)\r?$/
+const ACCESS_CASE_LINE=/^\s*Test [Cc]ase '-\[ProofUITests\.Arm64BootstrapUITests testBootstrap\]' (started|passed|failed)(?:[ .(])/gm
+const ACCESS_CASE_FAILURE=/^[^\r\n]*:\d+(?::\d+)?: error: -\[ProofUITests\.Arm64BootstrapUITests testBootstrap\] : failed - ([^\r\n]*)/gm
+const ACCESS_TOKEN={'stage-open':'stage-file-unavailable','config-read':'config-unreadable'}
+
+// A fragment, second marker (even malformed), other case or conflicting token proves no access fact.
+function parseAccessFailure(text,{caseStarted,caseResult}) {
+  const marker='bootstrap-access',first=text.indexOf(marker)
+  if(first<0||text.indexOf(marker,first+marker.length)>=0||!caseStarted||caseResult!=='failed')return undefined
+  const states=[...text.matchAll(ACCESS_CASE_LINE)].map(match=>match[1])
+  if(states.filter(state=>state==='failed').length!==1||states.includes('passed')||states.filter(state=>state==='started').length>1)return undefined
+  const end=text.indexOf('\n',first),line=text.slice(text.lastIndexOf('\n',first)+1,end<0?text.length:end)
+  const match=line.length<=2048?ACCESS_FAILURE_LINE.exec(line):null
+  if(!match)return undefined
+  const [,failureToken,operation,domain,code,underlyingDomain,underlyingCode,metadata,ownerMatches,privateMode,regularFile,pathMatches]=match
+  if(ACCESS_TOKEN[operation]!==failureToken)return undefined
+  // Legacy classification keeps its first token; access evidence must agree with every case-bound token.
+  for(const [,message] of text.matchAll(ACCESS_CASE_FAILURE)) {
+    let at=message.indexOf('bootstrap-failure')
+    if(at>=0&&message.length>2048)return undefined
+    while(at>=0) {
+      const seen=/^bootstrap-failure=([a-z-]+)(?=\s|$)/.exec(message.slice(at))
+      if(!seen||seen[1]!==failureToken)return undefined
+      at=message.indexOf('bootstrap-failure',at+seen[0].length)
+    }
+  }
+  if(underlyingDomain==='none'&&underlyingCode!=='unknown')return undefined
+  if(metadata==='unavailable'&&[ownerMatches,privateMode,regularFile].some(flag=>flag!=='unknown'))return undefined
+  return {testCase:'bootstrap',caseResult:'failed',failureToken,operation,domain,metadata,ownerMatches,privateMode,regularFile,pathMatches,underlyingDomain,
+    code:code==='unknown'?'unknown':Number(code),underlyingCode:underlyingCode==='unknown'?'unknown':Number(underlyingCode)}
+}
 
 // Parallel-testing output has no "started" line, so a passed or failed line also proves the case started.
 export function parseTestOutput(text) {
@@ -120,7 +156,8 @@ export function parseTestOutput(text) {
   }
   for(const [,code] of text.matchAll(TOKEN_TEXT))if(TOKENS.includes(code)){token=code;break}
   const runnerSignal=RUNNER_SIGNALS.find(signal=>signal.pattern.test(text))?.code??'none'
-  return {caseStarted,caseResult,token,runnerSignal}
+  const access=parseAccessFailure(text,{caseStarted,caseResult})
+  return {caseStarted,caseResult,token,runnerSignal,...(access?{access}:{})}
 }
 
 // Locates the failing step from the stage file first, the bridge's authenticated connection second
@@ -174,18 +211,24 @@ const RECORDS={
   'arm64-bootstrap-step':{step:STEPS,outcome:STEP_OUTCOMES,offsetMs:'integer',exitCode:'integer'},
   'arm64-bootstrap-point':{phase:PHASES.map(item=>item.phase),point:POINTS,offsetMs:'integer',exitCode:'integer',signal:SIGNALS,timedOut:'boolean'},
   'arm64-bootstrap-stage':{phase:PHASES.map(item=>item.phase),stage:STAGES,offsetMs:'integer',detail:'integer'},
-  'arm64-bootstrap-phase':{phase:PHASES.map(item=>item.phase),category:CATEGORIES,setup:['ok','failed','timed-out'],setupExitCode:'integer',exitCode:'integer',signal:SIGNALS,timedOut:'boolean',connected:'boolean',finishAccepted:'boolean',caseStarted:'boolean',caseResult:CASE_RESULTS,token:[...TOKENS,'none'],runnerSignal:[...RUNNER_SIGNALS.map(signal=>signal.code),'none'],resolvable:'boolean',stagesRead:'boolean',stageCount:'integer',invalidStageLines:'integer',processesCleared:'boolean',ownedProcesses:'integer'},
+  'arm64-bootstrap-access':{phase:PHASES.map(item=>item.phase),testCase:['bootstrap'],caseResult:['failed'],failureToken:['stage-file-unavailable','config-unreadable'],operation:ACCESS_OPERATIONS,domain:ACCESS_DOMAINS,code:'error-code',underlyingDomain:[...ACCESS_DOMAINS,'none'],underlyingCode:'error-code',metadata:['readable','unavailable'],ownerMatches:ACCESS_FLAGS,privateMode:ACCESS_FLAGS,regularFile:ACCESS_FLAGS,pathMatches:ACCESS_FLAGS},
+  'arm64-bootstrap-cleanup':{phase:[...PHASES.map(item=>item.phase),'final'],reason:CLEANUP_REASONS},
+  'arm64-bootstrap-phase':{phase:PHASES.map(item=>item.phase),category:CATEGORIES,setup:['ok','failed','timed-out'],setupExitCode:'integer',exitCode:'integer',signal:SIGNALS,timedOut:'boolean',overflow:'boolean',connected:'boolean',finishAccepted:'boolean',caseStarted:'boolean',caseResult:CASE_RESULTS,token:[...TOKENS,'none'],runnerSignal:[...RUNNER_SIGNALS.map(signal=>signal.code),'none'],resolvable:'boolean',stagesRead:'boolean',stageCount:'integer',invalidStageLines:'integer',processesCleared:'boolean',ownedProcesses:'integer'},
   'arm64-bootstrap-result':{interpretation:INTERPRETATIONS,cleanup:['complete','failed'],ownedProcesses:'integer'},
 }
 
-// Every record passes through here, so no path, token or process output can reach the journal.
+// The journal's privacy boundary excludes raw paths, authentication tokens and native output.
 export function safeRecord(event,fields={}) {
   if(!Object.hasOwn(RECORDS,event))throw new Error('Unknown arm64 bootstrap record')
   const rules=RECORDS[event],value={event}
+  if(event==='arm64-bootstrap-access') {
+    if(Object.keys(rules).some(name=>!Object.hasOwn(fields,name)||fields[name]===undefined||fields[name]===null))throw new Error('Incomplete arm64 access record')
+    if(ACCESS_TOKEN[fields.operation]!==fields.failureToken||fields.underlyingDomain==='none'&&fields.underlyingCode!=='unknown'||fields.metadata==='unavailable'&&[fields.ownerMatches,fields.privateMode,fields.regularFile].some(flag=>flag!=='unknown'))throw new Error('Inconsistent arm64 access record')
+  }
   for(const [name,field] of Object.entries(fields)) {
     if(field===undefined||field===null)continue
     const rule=Object.hasOwn(rules,name)?rules[name]:undefined
-    const valid=Array.isArray(rule)?rule.includes(field):rule==='boolean'?typeof field==='boolean':rule==='integer'&&Number.isSafeInteger(field)
+    const valid=Array.isArray(rule)?rule.includes(field):rule==='boolean'?typeof field==='boolean':rule==='error-code'?field==='unknown'||Number.isSafeInteger(field)&&Math.abs(field)<=99_999:rule==='integer'&&Number.isSafeInteger(field)
     if(!valid)throw new Error('Unsafe arm64 bootstrap record field')
     value[name]=field
   }
@@ -206,6 +249,11 @@ export function ownedPids(listing,folder,self=process.pid) {
 
 const exitCodeOf=result=>Number.isSafeInteger(result?.exitCode)?result.exitCode:null
 const signalOf=result=>typeof result?.signal==='string'?(SIGNALS.includes(result.signal)?result.signal:'other'):null
+
+class CleanupFailure extends Error {
+  constructor(reason) {super('Owned process clearance was not verified');this.reason=reason}
+}
+const cleanupReason=error=>error instanceof CleanupFailure?error.reason:'cleanup-unclassified'
 
 class StepFailure extends Error {
   constructor(outcome,exitCode) {super('arm64 bootstrap preparation failed');this.outcome=outcome;this.exitCode=exitCode}
@@ -235,7 +283,7 @@ export async function runArm64Bootstrap(ctx) {
   const created=[]
   const summary={probe:'arm64-bootstrap',prepare:{outcome:'ok'},phases:[],interpretation:'prepare-failed',cleanup:'failed',privateCleanup:'held-live-child',ownedProcesses:0,limitations:[...LIMITATIONS]}
 
-  let unconfirmedChild=false
+  let unconfirmedChild=false,phaseClearancePending=false,clearanceFailed=false
   const reportedExit=(result,started)=>Number.isSafeInteger(result?.exitCode)||typeof result?.signal==='string'||(result?.launchFailed===true&&!started)
   const invoke=async(program,args,options)=>{
     let started=false,result
@@ -246,17 +294,20 @@ export async function runArm64Bootstrap(ctx) {
     return result
   }
   const sweep=async()=>{
-    const listing=await invoke('/bin/ps',['-axo','pid=,comm='],{timeoutMs:TIMEOUTS.processes,capture:true,restoration:true})
-    const pids=ownedPids(String(listing.stdout??''),derived)
+    let listing,pids
+    try {listing=await invoke('/bin/ps',['-axo','pid=,comm='],{timeoutMs:TIMEOUTS.processes,capture:true,restoration:true})}
+    catch {throw new CleanupFailure('process-read-failed')}
+    try {pids=ownedPids(String(listing.stdout??''),derived)}
+    catch {throw new CleanupFailure('process-read-unverified')}
     // Listed moments earlier from our private folder; macOS does not reuse a process number that quickly.
-    for(const pid of pids)try{process.kill(pid,'SIGKILL')}catch(error){if(error.code!=='ESRCH')throw error}
+    for(const pid of pids)try{process.kill(pid,'SIGKILL')}catch(error){if(error.code!=='ESRCH')throw new CleanupFailure('owned-stop-failed')}
     return pids.length
   }
   // Returns how many owned runner processes outlived their xcodebuild; throws if any survive the wait.
   const clearOwnedProcesses=async()=>{
     const found=await sweep(),deadline=performance.now()+TIMEOUTS.processes
     while(await sweep()!==0) {
-      if(performance.now()>=deadline)throw new Error('Owned runner processes remain')
+      if(performance.now()>=deadline)throw new CleanupFailure('owned-processes-remain')
       await delay(100)
     }
     return found
@@ -267,7 +318,7 @@ export async function runArm64Bootstrap(ctx) {
     ['copy',async()=>{
       await mkdir(source);created.push(source)
       await copyFile(join(original,'mac-ui','ProofDriver.swift'),join(source,'ProofDriver.swift'),constants.COPYFILE_EXCL)
-      for(const name of ['arm64-bootstrap-ui-tests.swift','arm64-bootstrap-project.yml'])await copyFile(new URL(name,import.meta.url),join(source,name),constants.COPYFILE_EXCL)
+      for(const name of ['arm64-bootstrap-ui-tests.swift','arm64-file-access.swift','arm64-bootstrap-project.yml'])await copyFile(new URL(name,import.meta.url),join(source,name),constants.COPYFILE_EXCL)
     }],
     ['generate',()=>invoke('xcodegen',['generate','--spec',join(source,'arm64-bootstrap-project.yml')],{cwd:source,timeoutMs:TIMEOUTS.generate})],
     ['build',async()=>{
@@ -289,10 +340,12 @@ export async function runArm64Bootstrap(ctx) {
   ]
 
   const runPhase=async({phase,identifier,kind})=>{
+    // Journal failure can bypass the phase summary; only a verified sweep may clear this latch.
+    phaseClearancePending=true
     const point=(name,fields={})=>emit('arm64-bootstrap-point',{phase,point:name,...fields})
     const configuration=join(root,`arm64-bootstrap-${phase}-config.json`),stageFile=`${configuration}.stages`
     const resultBundle=join(root,`arm64-bootstrap-${phase}.xcresult`),xctestrun=join(products,`arm64-bootstrap-${phase}.xctestrun`)
-    const observation={launchFailed:false,exitCode:null,signal:null,timedOut:false,connected:false,finishAccepted:false}
+    const observation={launchFailed:false,exitCode:null,signal:null,timedOut:false,overflow:false,connected:false,finishAccepted:false}
     const setup={outcome:'ok',exitCode:null},times={},observed=[]
     let recordFailure,childStarted=false
     // Milestones are recorded as they happen, so a phase cut short by the parent's deadline still shows how far it got.
@@ -310,7 +363,7 @@ export async function runArm64Bootstrap(ctx) {
         bridge=await createDriverBridge(token,{commandTimeout:30_000})
         await writeFile(configuration,JSON.stringify({endpoint:bridge.endpoint,token,identifier}),{flag:'wx',mode:0o600});created.push(configuration)
         await writeFile(stageFile,'',{flag:'wx',mode:0o600});created.push(stageFile)
-        await writeFile(xctestrun,JSON.stringify(injectConfiguration(baseRun,configuration)),{flag:'wx',mode:0o600})
+        await writeFile(xctestrun,JSON.stringify(injectConfiguration(baseRun,configuration,stageFile)),{flag:'wx',mode:0o600})
         await invoke('/usr/bin/plutil',['-convert','xml1',xctestrun],{timeoutMs:TIMEOUTS.plist})
       } catch(error) {Object.assign(setup,failureOf(error))}
       if(setup.outcome!=='ok')observation.launchFailed=true
@@ -328,7 +381,7 @@ export async function runArm64Bootstrap(ctx) {
         if(outcome.error){unconfirmedChild=true;observation.launchFailed=!childStarted;observe('termination-unconfirmed')}
         else {
           if(!reportedExit(outcome.result,childStarted))unconfirmedChild=true
-          Object.assign(observation,{launchFailed:outcome.result.launchFailed===true,exitCode:exitCodeOf(outcome.result),signal:signalOf(outcome.result),timedOut:outcome.result.timedOut===true})
+          Object.assign(observation,{launchFailed:outcome.result.launchFailed===true,exitCode:exitCodeOf(outcome.result),signal:signalOf(outcome.result),timedOut:outcome.result.timedOut===true,overflow:outcome.result.overflow===true})
           const exited=Number.isSafeInteger(observation.exitCode)||typeof observation.signal==='string'
           const point=exited?'exited':observation.launchFailed&&!childStarted?'launch-failed':'termination-unconfirmed'
           observe(point,{exitCode:observation.exitCode,signal:observation.signal,timedOut:observation.timedOut})
@@ -345,20 +398,31 @@ export async function runArm64Bootstrap(ctx) {
     if(recordFailure)throw recordFailure
     let stages=[],invalid=0,stagesRead=false
     if(!observation.launchFailed)try {({stages,invalid}=parseStages(await readBounded(stageFile),startedAt));stagesRead=true}catch{}
-    let lingering=null,processesCleared=false
+    let lingering=null,processesCleared=false,clearance='direct-child-unconfirmed'
     // A clear derived-directory sweep cannot report how the direct xcodebuild child ended.
-    try {lingering=await clearOwnedProcesses();processesCleared=!unconfirmedChild}catch{}
+    try {lingering=await clearOwnedProcesses();processesCleared=!unconfirmedChild;if(processesCleared)clearance='verified'}
+    catch(error){clearance=cleanupReason(error)}
+    if(processesCleared)phaseClearancePending=false
+    else clearanceFailed=true
+    await emit('arm64-bootstrap-cleanup',{phase,reason:clearance})
     const resolution=stages.find(item=>item.stage==='resolution')
+    const {access,...caseFacts}=output
+    // A complete-looking prefix is not a complete capture; progress/connection facts can refute the claim.
+    // A before-case runner signal also refutes attribution, without rewriting the legacy classification.
+    const accessSupported=access&&!RUNNER_SIGNALS.some(signal=>signal.beforeCase&&signal.code===caseFacts.runnerSignal)&&!observation.overflow&&!observation.timedOut&&!observation.launchFailed&&observation.signal===null&&Number.isSafeInteger(observation.exitCode)&&observation.exitCode!==0&&
+      !observation.connected&&!observation.finishAccepted&&stagesRead&&invalid===0&&
+      (access.operation==='stage-open'?stages.length===0:stages.length===1&&stages[0].stage==='test-entry')
     const result={
-      phase,kind,category:classifyPhase({...observation,...output,stages,stagesRead}),setup:setup.outcome,setupExitCode:setup.exitCode,
-      ...observation,...output,resolvable:resolution?resolution.detail===1:null,
+      phase,kind,category:classifyPhase({...observation,...caseFacts,stages,stagesRead}),setup:setup.outcome,setupExitCode:setup.exitCode,
+      ...observation,...caseFacts,...(accessSupported?{access}:{}),resolvable:resolution?resolution.detail===1:null,
       stagesRead,stages,invalidStageLines:invalid,processesCleared,ownedProcesses:lingering,
       offsetsMs:{spawned:times.spawned??null,connected:times.connected??null,finishAccepted:times['finish-accepted']??null,exited:times.exited??null},
     }
+    if(result.access)await emit('arm64-bootstrap-access',{phase,...result.access})
     for(const item of stages)await emit('arm64-bootstrap-stage',{phase,...item})
     await emit('arm64-bootstrap-phase',{
       phase,category:result.category,setup:result.setup,setupExitCode:result.setupExitCode,exitCode:result.exitCode,signal:result.signal,
-      timedOut:result.timedOut,connected:result.connected,finishAccepted:result.finishAccepted,caseStarted:result.caseStarted,
+      timedOut:result.timedOut,overflow:result.overflow,connected:result.connected,finishAccepted:result.finishAccepted,caseStarted:result.caseStarted,
       caseResult:result.caseResult,token:result.token,runnerSignal:result.runnerSignal,resolvable:result.resolvable,stagesRead,
       stageCount:stages.length,invalidStageLines:invalid,processesCleared,ownedProcesses:lingering,
     })
@@ -392,12 +456,15 @@ export async function runArm64Bootstrap(ctx) {
     }
   } finally {
     // A phase whose runner was never confirmed gone keeps cleanup failed, whatever the last sweep finds.
-    let clean=!unconfirmedChild&&summary.phases.every(phase=>phase.processesCleared)
-    try {summary.ownedProcesses=await clearOwnedProcesses();clean&&=!unconfirmedChild}catch{clean=false}
+    let clean=!unconfirmedChild&&!phaseClearancePending&&!clearanceFailed&&summary.phases.every(phase=>phase.processesCleared)
+    let clearance=clean?'verified':'prior-clearance-failed'
+    try {summary.ownedProcesses=await clearOwnedProcesses();clean&&=!unconfirmedChild;if(unconfirmedChild)clearance='direct-child-unconfirmed'}
+    catch(error){clean=false;clearance=cleanupReason(error)}
     summary.privateCleanup=clean?'complete':'held-live-child'
     // An unverifiable runner sweep must not erase configuration or products a runner may still use.
-    if(clean)for(const path of created.reverse())try{await rm(path,{recursive:true,force:true})}catch{clean=false;summary.privateCleanup='incomplete'}
+    if(clean)for(const path of created.reverse())try{await rm(path,{recursive:true,force:true})}catch{clean=false;summary.privateCleanup='incomplete';clearance='private-removal-failed'}
     summary.cleanup=clean?'complete':'failed'
+    await emit('arm64-bootstrap-cleanup',{phase:'final',reason:clearance})
     await emit('arm64-bootstrap-result',{interpretation:summary.interpretation,cleanup:summary.cleanup,ownedProcesses:summary.ownedProcesses})
   }
   return summary

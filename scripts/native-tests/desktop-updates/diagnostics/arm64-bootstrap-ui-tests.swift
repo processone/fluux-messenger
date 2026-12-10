@@ -5,7 +5,7 @@ import AppKit
 // bundle-identifier proxy construction and the first authenticated exchange, then the host's finish.
 // At each step boundary it appends a fixed stage code and epoch milliseconds to a host-created file
 // beside the configuration, so a crash or XCTest exception inside a step still shows which step it
-// entered. arm64-bootstrap.mjs accepts only these stage codes and failure tokens.
+// entered. arm64-bootstrap.mjs retains only fixed fields from stages and failure messages.
 @MainActor
 final class Arm64BootstrapUITests: XCTestCase {
     private enum ExchangeError: Error { case route, status(Int), body }
@@ -32,7 +32,7 @@ final class Arm64BootstrapUITests: XCTestCase {
         XCTFail("bootstrap-failure=\(code)")
     }
 
-    // Only numeric codes leave the runner: URL loading error codes or the HTTP status.
+    // Exchange errors retain numeric codes only; URLs and error descriptions stay private.
     private func detail(_ error: Error) -> Int {
         if let error = error as? URLError { return error.code.rawValue }
         if let error = error as? ExchangeError, case .status(let status) = error { return status }
@@ -42,17 +42,33 @@ final class Arm64BootstrapUITests: XCTestCase {
     func testBootstrap() async throws {
         // As in the original test, the first failure ends the test.
         continueAfterFailure = false
-        // The stage file path derives from the same FLUUX_PROOF_CONFIG variable the original injected,
-        // so the xctestrun environment stays exactly as in the failed runs.
+        // Keep the original configuration path as the source of the open; the additional
+        // environment value only compares it with the host's independently supplied stage path.
         guard let configPath = ProcessInfo.processInfo.environment["FLUUX_PROOF_CONFIG"] else { return fail("config-env-missing") }
-        guard let handle = FileHandle(forWritingAtPath: configPath + ".stages") else { return fail("stage-file-unavailable") }
+        let createdStagePath = ProcessInfo.processInfo.environment["FLUUX_PROOF_STAGE_FILE"]
+        let handle: FileHandle
+        do {
+            handle = try BootstrapFileAccess.stageHandle(configurationPath: configPath, createdStagePath: createdStagePath)
+        } catch let failure as BootstrapFileAccess.Failure {
+            return XCTFail(failure.message)
+        } catch {
+            return fail("stage-file-unavailable")
+        }
         stages = handle
         defer { try? handle.close() }
         guard stage("test-entry") else { return fail("stage-write-failed") }
 
+        let data: Data
+        do {
+            data = try BootstrapFileAccess.configurationBytes(configurationPath: configPath, createdStagePath: createdStagePath)
+        } catch let failure as BootstrapFileAccess.Failure {
+            return XCTFail(failure.message)
+        } catch {
+            return fail("config-unreadable")
+        }
         let config: [String: String]
         do {
-            guard let value = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: configPath))) as? [String: String] else { return fail("config-invalid") }
+            guard let value = try JSONSerialization.jsonObject(with: data) as? [String: String] else { return fail("config-invalid") }
             config = value
         } catch {
             return fail("config-unreadable")

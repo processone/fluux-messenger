@@ -1,5 +1,5 @@
 # Same project, targets, bundle identifiers and build settings as the original mac-ui/project.yml.
-# Only the UI test source differs, so the build, runner bundle and test target match the failed runs.
+# Only bootstrap test/observation sources differ; runner identity and build settings stay unchanged.
 name: DesktopUpdateProof
 options:
   deploymentTarget:
@@ -27,6 +27,7 @@ targets:
     platform: macOS
     sources:
       - arm64-bootstrap-ui-tests.swift
+      - arm64-file-access.swift
     dependencies:
       - target: ProofDriver
     settings:
