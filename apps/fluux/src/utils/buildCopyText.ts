@@ -2,11 +2,8 @@
  * buildCopyText — formats a multi-message clipboard selection as date-grouped text.
  *
  * Pure (no DOM) so it can serve BOTH copy paths identically:
- *  - the mounted-DOM path (`useMessageCopyFormatter`), which reads metadata from
- *    `data-message-*` attributes, and
- *  - the store-backed path, which reconstructs the metadata from the in-memory
- *    message array for the virtualized list (whose windowed DOM lacks the date
- *    separators the DOM path reads).
+ *  - the mounted-DOM path, which reads copy metadata from each message bubble, and
+ *  - the store-backed path, which reconstructs it from the in-memory message array.
  *
  * Each group starts with a full date in the reader's locale (rather than a
  * relative label like Today, which would lose meaning after pasting). Each
@@ -25,7 +22,7 @@ export interface CopyMessageMeta {
   from: string
   time: string
   body: string
-  /** Date-separator key ('yyyy-MM-dd'), or '' when unknown (uses the fallback). */
+  /** Local day key ('yyyy-MM-dd'), or '' when unknown (uses the fallback). */
   date: string
 }
 
