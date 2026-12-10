@@ -451,6 +451,9 @@ import UniformTypeIdentifiers
                 relaunch()
                 // The extension still sees the old owner and keeps receiving that account's pushes.
                 deliver(to: old, loadNames: current)
+                // The withdrawn confirmation closes the journal to the extension too, cleared or not.
+                let held = try journalHolds()
+                if held != 0 { failures.append("\(kind): the extension still records under the old confirmation: \(held) entries") }
             case .stuck:
                 deliver(to: old, loadNames: current)
                 try setImmutable(true, [confirmation])
