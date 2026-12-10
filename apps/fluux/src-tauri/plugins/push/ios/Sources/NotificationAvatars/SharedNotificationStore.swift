@@ -61,6 +61,9 @@ struct SharedNames: Codable {
     var conversations: [ShortcutConversation] = []
     var account: String?
     var preserveIfEmpty = false
+    /// A random id that changes with the account and is never derived from it. A diagnostic
+    /// journal session belongs to the one it was opened under.
+    var publication: UUID?
 
     init(contacts: [String: String] = [:], rooms: [String: String] = [:],
          avatars: [String: String] = [:], account: String? = nil) {
@@ -70,7 +73,7 @@ struct SharedNames: Codable {
         self.account = account
     }
 
-    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, conversations, account, preserveIfEmpty }
+    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, conversations, account, preserveIfEmpty, publication }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -81,6 +84,7 @@ struct SharedNames: Codable {
         roomParticipants = try values.decodeIfPresent([String: SharedRoomParticipants].self, forKey: .roomParticipants) ?? [:]
         account = try values.decodeIfPresent(String.self, forKey: .account)
         preserveIfEmpty = try values.decodeIfPresent(Bool.self, forKey: .preserveIfEmpty) ?? false
+        publication = try values.decodeIfPresent(UUID.self, forKey: .publication)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -91,6 +95,7 @@ struct SharedNames: Codable {
         try values.encode(avatars, forKey: .avatars)
         try values.encode(roomParticipants, forKey: .roomParticipants)
         try values.encodeIfPresent(account, forKey: .account)
+        try values.encodeIfPresent(publication, forKey: .publication)
     }
 
     @available(macOS 14.0, *)
@@ -152,8 +157,11 @@ enum NotificationMirror {
             names.roomParticipants = previous.merging(input.roomParticipants) { _, current in current }
                 .filter { input.rooms[$0.key] != nil }
         }
+        names.publication = names.account != nil && old.account == names.account ? old.publication : UUID()
         if old.account != names.account || names.account == nil {
-            try JSONEncoder().encode(SharedNames()).write(to: root.appendingPathComponent("NotificationNames.json"),
+            var cleared = SharedNames()
+            cleared.publication = names.publication
+            try JSONEncoder().encode(cleared).write(to: root.appendingPathComponent("NotificationNames.json"),
                                                         options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             if files.fileExists(atPath: directory.path) { try files.removeItem(at: directory) }
         }

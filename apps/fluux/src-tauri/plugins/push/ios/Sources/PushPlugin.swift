@@ -104,12 +104,15 @@ class PushPlugin: Plugin {
                     guard let root = NotificationMirror.root else { throw PushError.sharedContainerUnavailable }
                     let accountChanged = SharedNames.load(root: root).account != names.account || names.account == nil
                     if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }
-                    if accountChanged { DispatchQueue.main.async { NotificationDiagnosticShare.clear() } }
-                    NotificationDiagnostic.publishingNames(root: root, accountChanged: accountChanged,
-                                                          signedIn: names.account != nil) {
-                        ShareSuggestions.update(names, root: root) { error in
-                            if let error { invoke.reject(error.localizedDescription) } else { invoke.resolve() }
-                        }
+                    ShareSuggestions.update(names, root: root) { error in
+                        if let error { invoke.reject(error.localizedDescription) } else { invoke.resolve() }
+                    }
+                    // After publishing: a journal session belongs to the names it was opened under.
+                    if let diagnostic = try? NotificationDiagnostic(root: root) {
+                        if accountChanged {
+                            try? diagnostic.reset(active: names.account != nil)
+                            DispatchQueue.main.async { NotificationDiagnosticShare.clear() }
+                        } else { try? diagnostic.activate() }
                     }
                 } catch { invoke.reject(error.localizedDescription) }
             }

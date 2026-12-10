@@ -350,20 +350,26 @@ import UniformTypeIdentifiers
     }
 
     /// Intent (the same plan): account isolation holds. The app switches accounts while the extension,
-    /// another process, handles a push of the old account, or while the journal is locked; nothing about
-    /// the old account may reach the new account's export.
+    /// another process, handles a push of the old account, or while its journal writes fail; nothing
+    /// about the old account may reach the share export afterwards.
     static func accountSwitchJournal() throws {
         let old = "juliet@capulet.example"
         let new = "nurse@capulet.example"
         var failures: [String] = []
-        enum Switch { case pushBefore, pushDuring, lockedThroughout, lockedAfterPublishing }
-        for kind in [Switch.pushBefore, .pushDuring, .lockedThroughout, .lockedAfterPublishing] {
+        enum Switch { case pushBefore, pushDuring, locked, lockedFromEarlierBuild, lockedSignOut }
+        for kind in [Switch.pushBefore, .pushDuring, .locked, .lockedFromEarlierBuild, .lockedSignOut] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
-            try NotificationMirror.writeNames(SharedNames(account: old), root: root)
+            if kind == .lockedFromEarlierBuild {
+                // Names an earlier build published carry no publication id.
+                try JSONSerialization.data(withJSONObject: ["account": old])
+                    .write(to: root.appendingPathComponent("NotificationNames.json"))
+            } else {
+                try NotificationMirror.writeNames(SharedNames(account: old), root: root)
+            }
             try NotificationDiagnostic(root: root).activate()
-            func deliver(to account: String, loadNames: @escaping () -> SharedNames = { SharedNames.load() }) {
+            func deliver(to account: String, loadNames: @escaping () -> SharedNames) {
                 let content = UNMutableNotificationContent()
                 content.body = "[OpenPGP-encrypted message]"
                 content.userInfo = ["from": "romeo@montague.example/balcony-phone", "to": account]
@@ -374,17 +380,12 @@ import UniformTypeIdentifiers
                 service.didReceive(UNNotificationRequest(identifier: "switch", content: content, trigger: nil)) { _ in }
             }
             let current = { SharedNames.load(root: root) }
-            // Another process holding the journal past its busy timeout makes the app's writes fail.
-            var locker: OpaquePointer?
-            func lock() {
-                precondition(sqlite3_open(root.appendingPathComponent("NotificationDiagnostic.sqlite").path, &locker) == SQLITE_OK)
-                precondition(sqlite3_exec(locker, "BEGIN EXCLUSIVE", nil, nil, nil) == SQLITE_OK)
-            }
+            let next = kind == .lockedSignOut ? nil : new
+            /// The app's own steps: publish the names, then rotate the journal, best effort.
             func switchAccount(beforePublishing: () -> Void = {}) {
-                NotificationDiagnostic.publishingNames(root: root, accountChanged: true, signedIn: true) {
-                    beforePublishing()
-                    try! NotificationMirror.writeNames(SharedNames(account: new), root: root)
-                }
+                beforePublishing()
+                try! NotificationMirror.writeNames(SharedNames(account: next), root: root)
+                try? NotificationDiagnostic(root: root).reset(active: next != nil)
             }
             switch kind {
             case .pushBefore:
@@ -396,31 +397,33 @@ import UniformTypeIdentifiers
                 }
             case .pushDuring:
                 switchAccount { deliver(to: old, loadNames: current) }
-            case .lockedThroughout:
+            case .locked, .lockedFromEarlierBuild, .lockedSignOut:
                 deliver(to: old, loadNames: current)
-                lock()
+                // Another connection holds the journal past its busy timeout: the app cannot clear it.
+                var locker: OpaquePointer?
+                precondition(sqlite3_open(root.appendingPathComponent("NotificationDiagnostic.sqlite").path, &locker) == SQLITE_OK)
+                precondition(sqlite3_exec(locker, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
                 switchAccount()
-            case .lockedAfterPublishing:
-                deliver(to: old, loadNames: current)
-                switchAccount {
-                    deliver(to: old, loadNames: current)
-                    lock()
-                }
+                sqlite3_close(locker)
             }
-            sqlite3_close(locker)
-            func recorded() throws -> [String] {
-                try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: NotificationDiagnostic(root: root).export())
-                    .filter { !$0.decision.rawValue.hasPrefix("widget") }
+            /// What the share sheet would hand out, without the group of current observations it adds.
+            func shared() throws -> [String] {
+                let data = try WidgetDiagnostic.export(root: root, publisher: nil, badgeWrites: .init())
+                return try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: data)
+                    .filter { !$0.decision.rawValue.hasPrefix("widgetSnapshot") }
                     .map { "\($0.decision.rawValue):\($0.transport?.rawValue ?? "-")" }
             }
-            let leaked = try recorded()
-            print("\(kind): the new account's export holds \(leaked)")
-            if !leaked.isEmpty { failures.append("\(kind): the new account's export holds \(leaked)") }
-            // A journal left closed by the failure is reopened by the app's periodic cleanup.
-            if kind == .lockedAfterPublishing { try NotificationDiagnostic(root: root).activate() }
-            deliver(to: new, loadNames: current)
-            let next = try recorded()
-            if next != ["received:-", "previewsOff:legacyPlaceholder"] { failures.append("\(kind): the new account recorded \(next)") }
+            let atOnce = try shared()
+            // The app's periodic cleanup, which opens a session again for a signed-in account.
+            if next != nil { try NotificationDiagnostic(root: root).activate() }
+            let afterCleanup = try shared()
+            print("\(kind): the share export holds \(atOnce), after cleanup \(afterCleanup)")
+            if !atOnce.isEmpty || !afterCleanup.isEmpty { failures.append("\(kind): the share export holds \(atOnce + afterCleanup)") }
+            if let next {
+                deliver(to: next, loadNames: current)
+                let recorded = try shared().filter { !$0.hasPrefix("widget") }
+                if recorded != ["received:-", "previewsOff:legacyPlaceholder"] { failures.append("\(kind): the new account recorded \(recorded)") }
+            }
         }
         for failure in failures { print(failure) }
         fflush(stdout)
