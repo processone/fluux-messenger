@@ -686,10 +686,12 @@
         "scrollToBottom": "Vieritä alas",
         "edited": "(muokattu)",
         "originalMessage": "Alkuperäinen: {{body}}",
+        "originalMessageNotFound": "Alkuperäistä viestiä ei löytynyt",
         "messageWasEdited": "Viestiä muokattiin",
         "audioFile": "Äänitiedosto",
         "audio": "Ääni",
         "file": "Tiedosto",
+        "fileTypeText": "Tekstitiedosto",
         "loadingPreview": "Ladataan esikatselua...",
         "previewUnavailable": "Esikatselu ei saatavilla",
         "truncated": "lyhennetty",
@@ -2171,7 +2173,7 @@
         "spreadsheet": "Laskentataulukko",
         "presentation": "Esitys",
         "document": "Asiakirja",
-        "archive": "Pakattu tiedosto",
+        "archive": "Arkistotiedosto",
         "file": "Tiedosto"
     }
 }

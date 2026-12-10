@@ -82,7 +82,7 @@ export function TextFilePreview({ attachment, isOwnMessage }: TextFilePreviewPro
             {attachment.name || t('chat.file')}
           </p>
           <p className="text-xs text-fluux-muted">
-            {getFileTypeLabel(attachment.mediaType)}
+            {getFileTypeLabel(attachment.mediaType, t)}
             {attachment.size && ` • ${formatBytes(attachment.size)}`}
             {isTruncated && ` • ${t('chat.truncated')}`}
           </p>

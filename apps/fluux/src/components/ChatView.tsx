@@ -744,7 +744,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
       if (originalMsg) {
         return contactsByJid.get(getBareJid(originalMsg.from))?.name || getLocalPart(originalMsg.from)
       }
-      return fallbackId ? getLocalPart(fallbackId) : 'Unknown'
+      return fallbackId ? getLocalPart(fallbackId) : t('contacts.unknown')
     },
     (originalMsg, fallbackId, dark) => {
       // Own messages: use the dedicated AA-safe self color
