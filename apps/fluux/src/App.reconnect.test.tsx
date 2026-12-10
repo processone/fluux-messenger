@@ -89,10 +89,6 @@ vi.mock('./hooks/useTauriFocusRestore', () => ({
   useTauriFocusRestore: vi.fn(),
 }))
 
-vi.mock('./hooks/useIgnoreSync', () => ({
-  useIgnoreSync: vi.fn(),
-}))
-
 vi.mock('./hooks/useExternalLinkHandler', () => ({
   useExternalLinkHandler: vi.fn(),
 }))

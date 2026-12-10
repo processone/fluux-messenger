@@ -32,7 +32,6 @@ import { useTauriCloseHandler } from './hooks/useTauriCloseHandler'
 import { useTauriFocusRestore } from './hooks/useTauriFocusRestore'
 import { useAutoUpdate } from './hooks'
 import { SETTINGS_ROUTE_PATH } from './hooks/useRouteSync'
-import { useIgnoreSync } from './hooks/useIgnoreSync'
 import { useExternalLinkHandler } from './hooks/useExternalLinkHandler'
 import { usePlatformState } from './hooks/usePlatformState'
 import { useFinishSendsInBackground } from './hooks/useFinishSendsInBackground'
@@ -103,7 +102,6 @@ function App() {
   })
   useTauriCloseHandler()
   useTauriFocusRestore()
-  useIgnoreSync()
   useExternalLinkHandler()
   useNativeContextMenuSuppression()
   useWindowBehaviorSync()

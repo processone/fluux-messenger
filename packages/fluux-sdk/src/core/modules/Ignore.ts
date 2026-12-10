@@ -1,7 +1,7 @@
 import { xml } from '@xmpp/client'
 import { NS_IGNORED_USERS } from '../namespaces'
 import type { ModuleDependencies } from './BaseModule'
-import { PepNode, type PepCodec, type PublishOptions } from './PepNode'
+import { PepNode, type PepCodec, type PepFetch, type PublishOptions } from './PepNode'
 import type { IgnoredUser } from '../../stores/ignoreStore'
 
 /** XEP-0223 private storage: owner-only, retained across sessions. */
@@ -60,8 +60,18 @@ export class Ignore {
    * node, the item, or the session is missing.
    */
   async fetchIgnoredUsersForRoom(roomJid: string): Promise<IgnoredUser[]> {
-    const lists = await this.node.getOr([], { itemId: roomJid })
-    return lists[0] ?? []
+    const result = await this.readIgnoredUsersForRoom(roomJid)
+    return result.status === 'ok' ? result.items[0] ?? [] : []
+  }
+
+  /**
+   * The server's answer for a room's list, so that a failed read is not taken
+   * for an empty list.
+   *
+   * @internal
+   */
+  readIgnoredUsersForRoom(roomJid: string): Promise<PepFetch<IgnoredUser[]>> {
+    return this.node.get({ itemId: roomJid })
   }
 
   /**
