@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { renderHook, act } from '@testing-library/react'
+import { renderHook } from '@testing-library/react'
 import { useMessageCopyFormatter } from './useMessageCopyFormatter'
 
 describe('useMessageCopyFormatter', () => {
@@ -26,17 +26,11 @@ describe('useMessageCopyFormatter', () => {
     div.setAttribute('data-message-from', from)
     div.setAttribute('data-message-time', time)
     div.setAttribute('data-message-body', body)
+    div.setAttribute('data-message-date', '2024-01-15')
     // Add text content inside for partial selection
     const textSpan = document.createElement('span')
     textSpan.textContent = body
     div.appendChild(textSpan)
-    return div
-  }
-
-  // Helper to create a date separator element
-  function createDateSeparator(date: string) {
-    const div = document.createElement('div')
-    div.setAttribute('data-date-separator', date)
     return div
   }
 
@@ -98,13 +92,8 @@ describe('useMessageCopyFormatter', () => {
     return { preventDefault, setData }
   }
 
-  it('should use default browser copy for selection within a single message', async () => {
+  it('should use default browser copy for selection within a single message', () => {
     renderHook(() => useMessageCopyFormatter({ containerRef }))
-
-    // Wait for effect to run
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 10))
-    })
 
     const msg1 = createMessageElement('1', 'Alice', '14:30', 'Hello world, this is a longer message')
     container.appendChild(msg1)
@@ -116,20 +105,13 @@ describe('useMessageCopyFormatter', () => {
     expect(setData).not.toHaveBeenCalled()
   })
 
-  it('should format output when selecting across multiple messages', async () => {
+  it('should format output when selecting across multiple messages', () => {
     renderHook(() => useMessageCopyFormatter({ containerRef }))
 
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 10))
-    })
-
-    // Create a group with date separator and messages
     const group = document.createElement('div')
-    const dateSep = createDateSeparator('2024-01-15')
     const msg1 = createMessageElement('1', 'Alice', '14:30', 'Hello')
     const msg2 = createMessageElement('2', 'Bob', '14:31', 'Hi there')
 
-    group.appendChild(dateSep)
     group.appendChild(msg1)
     group.appendChild(msg2)
     container.appendChild(group)
@@ -148,12 +130,8 @@ describe('useMessageCopyFormatter', () => {
     expect(output).toContain('Hi there')
   })
 
-  it('should not intercept when selection is collapsed (no selection)', async () => {
+  it('should not intercept when selection is collapsed (no selection)', () => {
     renderHook(() => useMessageCopyFormatter({ containerRef }))
-
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 10))
-    })
 
     const msg1 = createMessageElement('1', 'Alice', '14:30', 'Hello')
     container.appendChild(msg1)
@@ -171,12 +149,8 @@ describe('useMessageCopyFormatter', () => {
     expect(setData).not.toHaveBeenCalled()
   })
 
-  it('should not intercept when selection is outside container', async () => {
+  it('should not intercept when selection is outside container', () => {
     renderHook(() => useMessageCopyFormatter({ containerRef }))
-
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 10))
-    })
 
     // Create messages outside the container
     const outsideContainer = document.createElement('div')
@@ -202,19 +176,13 @@ describe('useMessageCopyFormatter', () => {
     document.body.removeChild(outsideContainer)
   })
 
-  it('should include date header in formatted output', async () => {
+  it('should include date header in formatted output', () => {
     renderHook(() => useMessageCopyFormatter({ containerRef }))
 
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 10))
-    })
-
     const group = document.createElement('div')
-    const dateSep = createDateSeparator('2024-01-15')
     const msg1 = createMessageElement('1', 'Alice', '14:30', 'First message')
     const msg2 = createMessageElement('2', 'Alice', '14:31', 'Second message')
 
-    group.appendChild(dateSep)
     group.appendChild(msg1)
     group.appendChild(msg2)
     container.appendChild(group)
@@ -226,33 +194,22 @@ describe('useMessageCopyFormatter', () => {
     expect(output).toMatch(/January 15, 2024/)
   })
 
-  // Virtualization: the windowed DOM is incomplete (it lacks date separators and any
-  // rows outside the window), so a multi-message copy must source its content from the
-  // in-memory array, not the DOM. Proven here by mounting only the endpoints and leaving
-  // the middle rows out of the DOM: a DOM-only path would drop them; the array path keeps
-  // them. (A real selection is always within the contiguous mounted window — the browser
-  // collapses a selection that would span an unmounted row — but the array-vs-DOM sourcing
-  // is exactly what this asserts.)
-  it('sources a multi-message copy from the in-memory array, not the incomplete virtualized DOM', async () => {
-    type Meta = { id: string; from: string; time: string; body: string; date: string }
-    const messages: Meta[] = Array.from({ length: 5 }, (_, i) => ({
-      id: `m${i + 1}`, from: `U${i + 1}`, time: `14:0${i}`, body: `Body ${i + 1}`, date: '2024-01-15',
-    }))
-    const formatForCopy = (m: Meta) => ({ id: m.id, from: m.from, time: m.time, body: m.body, date: m.date })
+  it('sources a multi-message copy from the in-memory array, not the incomplete virtualized DOM', () => {
+    const messages = [
+      { id: 'm1', from: 'Alice', time: '14:00', body: 'I shared the agenda.', date: '2024-01-15' },
+      { id: 'm2', from: 'Bob', time: '14:02', body: 'I added the draft budget.', date: '2024-01-15' },
+      { id: 'm3', from: 'Alice', time: '14:04', body: 'See you at the review.', date: '2024-01-15' },
+    ]
+    const formatForCopy = (message: (typeof messages)[number]) => message
 
     renderHook(() => useMessageCopyFormatter({ containerRef, messages, formatForCopy }))
-    await act(async () => { await new Promise((r) => setTimeout(r, 10)) })
-
-    // Only the first and last rows are mounted (the virtualized window); m2-m4 unmounted.
     const group = document.createElement('div')
-    group.appendChild(createDateSeparator('2024-01-15'))
-    const first = createMessageElement('m1', 'U1', '14:00', 'Body 1')
-    const last = createMessageElement('m5', 'U5', '14:04', 'Body 5')
+    const first = createMessageElement('m1', 'Alice', '14:00', 'I shared the agenda.')
+    const last = createMessageElement('m3', 'Alice', '14:04', 'See you at the review.')
     group.appendChild(first)
     group.appendChild(last)
     container.appendChild(group)
 
-    // Select from inside m1's text to inside m5's text (both endpoints mounted).
     const selection = window.getSelection()!
     selection.removeAllRanges()
     const range = document.createRange()
@@ -266,20 +223,18 @@ describe('useMessageCopyFormatter', () => {
 
     expect(preventDefault).toHaveBeenCalled()
     const output: string = setData.mock.calls[0][1]
-    // Every message in the span is present, including the unmounted middle.
-    for (const body of ['Body 1', 'Body 2', 'Body 3', 'Body 4', 'Body 5']) {
-      expect(output).toContain(body)
-    }
+    expect(output.split('\n')).toEqual([
+      '— Monday, January 15, 2024 —',
+      'Alice 14:00', 'I shared the agenda.',
+      'Bob 14:02', 'I added the draft budget.',
+      'Alice 14:04', 'See you at the review.',
+    ])
   })
 
-  it('should clean up event listener on unmount', async () => {
+  it('should clean up event listener on unmount', () => {
     const removeEventListenerSpy = vi.spyOn(container, 'removeEventListener')
 
     const { unmount } = renderHook(() => useMessageCopyFormatter({ containerRef }))
-
-    await act(async () => {
-      await new Promise(resolve => setTimeout(resolve, 10))
-    })
 
     unmount()
 

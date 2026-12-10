@@ -54,6 +54,7 @@ export const changelog: ChangelogEntry[] = [
         'Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect',
         'Signing in with a password over SCRAM now checks the server\'s proof that it knows your password. If the proof is wrong or missing, Fluux stops and says so instead of connecting',
         'Previews of closed polls and of attachments without a file name, and a contact\'s idle time, now appear in your language instead of partly in English',
+        'When you copy several messages, the date headings use the language and date format you use in Fluux',
       ],
     }],
   },
