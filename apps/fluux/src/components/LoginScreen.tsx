@@ -4,7 +4,7 @@ import { acceptSavedMinimum, holdForMinimumSaves } from '@/utils/connectionMinim
 import { useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { TextInput } from './ui/TextInput'
 import { useTranslation } from 'react-i18next'
 import { BrandMark } from './brand/BrandMark'
@@ -104,11 +104,16 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const [server, setServer] = useState('')
   const [reviewAttempt, setReviewAttempt] = useState(0)
   const approvalInFlight = useRef<{ account: string; challenge: string } | null>(null)
-  const withdrawInFlight = async () => {
+  const withdrawInFlight = useCallback(async () => {
     const active = approvalInFlight.current
     approvalInFlight.current = null
     if (active) await withdrawCertificateReview(active.account, active.challenge)
-  }
+  }, [])
+  const retireCertificateReview = useCallback(() => {
+    if (platform().shell !== 'mobile') return
+    setReviewAttempt(value => value + 1)
+    void withdrawInFlight().catch(() => undefined)
+  }, [withdrawInFlight])
   const [rememberMe, setRememberMe] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [showServerField, setShowServerField] = useState(false)
@@ -231,6 +236,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   useEffect(() => {
     if (!prefill) return
     linkPrefillAppliedRef.current = true
+    if (prefill.jid || prefill.server || prefill.resource) retireCertificateReview()
     if (prefill.jid) setJid(prefill.jid.trim())
     if (prefill.server) {
       setServer(prefill.server)
@@ -244,7 +250,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     // saved-credentials auto-connect must not race with the prefilled JID.
     hasAutoConnected.current = true
     clearPrefill()
-  }, [prefill, clearPrefill, i18n])
+  }, [prefill, clearPrefill, i18n, retireCertificateReview])
 
   // Handle authentication errors + auto-reveal server field on non-auth errors
   useEffect(() => {
@@ -365,7 +371,13 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
   const submitLogin = async (certificateApproval?: string) => {
     const loginJid = jid.trim()
-    const reviewStillCurrent = () => !certificateApproval || approvalInFlight.current?.challenge === certificateApproval
+    const reviewStillCurrent = () => {
+      if (!certificateApproval) return true
+      const pendingLink = useLoginPrefillStore.getState().prefill
+      return approvalInFlight.current?.challenge === certificateApproval
+        && !pendingLink?.jid && !pendingLink?.server && !pendingLink?.resource
+    }
+    if (!reviewStillCurrent()) return
     acceptSavedMinimum(loginJid)
     const minimumSaved = holdForMinimumSaves(loginJid)
 
@@ -405,6 +417,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
     try {
       // Check if another tab already holds this JID
       if (claimConnection && !(await claimConnection(loginJid))) return
+      if (!reviewStillCurrent()) return
       // Kick off the Argon2id unlock before the socket connects so the
       // KDF (~500 ms) overlaps with the TCP/TLS/XMPP handshake.
       void prewarmOpenpgpUnlock(loginJid)
@@ -493,7 +506,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               spellCheck={false}
               value={jid}
               onChange={(e) => {
-                void withdrawInFlight().catch(() => undefined)
+                retireCertificateReview()
                 setJid(e.target.value)
                 setCredentialsModified(true)
                 // Drop the link-supplied resource when the user edits the JID:
@@ -536,10 +549,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
                 spellCheck={false}
                 value={password}
                 onChange={(e) => {
-                  if (platform().shell === 'mobile') {
-                    setReviewAttempt(value => value + 1)
-                    void withdrawInFlight().catch(() => undefined)
-                  }
+                  retireCertificateReview()
                   setPassword(e.target.value)
                   setCredentialsModified(true)
                 }}
@@ -625,7 +635,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
                 type="text"
                 value={server}
                 onChange={(e) => {
-                  void withdrawInFlight().catch(() => undefined)
+                  retireCertificateReview()
                   setServer(e.target.value)
                   setCredentialsModified(true)
                 }}
@@ -660,18 +670,23 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           {/* Error Message */}
           {error && (
             <LoginErrorPanel key={platform().shell === 'mobile' ? JSON.stringify([server, reviewAttempt]) : undefined} kind={errorKind ?? classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure}
-              account={jidValidation.valid ? jid.trim() : undefined} onRetry={approval => {
+              account={jidValidation.valid ? jid.trim() : undefined} onCancelApproval={challenge => {
+                if (approvalInFlight.current?.challenge === challenge) approvalInFlight.current = null
+              }} onRetry={approval => {
                 if (!approval) loginFormRef.current?.requestSubmit()
                 else {
                   const attempt = { account: jid.trim(), challenge: approval }
-                  void withdrawInFlight().then(async () => {
-                    approvalInFlight.current = attempt
-                    try { await submitLogin(approval) }
-                    finally {
+                  const retired = withdrawInFlight()
+                  approvalInFlight.current = attempt
+                  void (async () => {
+                    try {
+                      await retired
+                      if (approvalInFlight.current === attempt) await submitLogin(approval)
+                    } finally {
                       if (approvalInFlight.current === attempt) approvalInFlight.current = null
                       await withdrawCertificateReview(attempt.account, approval)
                     }
-                  }).catch(() => undefined)
+                  })().catch(() => undefined)
                 }
               }} />
           )}

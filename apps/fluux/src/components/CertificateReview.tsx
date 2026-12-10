@@ -14,15 +14,16 @@ interface CertificateReviewProps {
   rawError: string
   /** Signs in again; the native side runs a fresh handshake. */
   onRetry: (certificateApproval?: string) => void
+  onCancelApproval?: (challenge: string) => void
 }
 
 /**
  * Review certificate, Certificate changed and Forget certificate, on the refusal panel.
  * Trust is never saved here: Trust and retry approves one native challenge for the certificate
- * shown, and only the fresh handshake that follows saves it. The person may check the shown
- * fingerprint against the administrator's by typing it; an empty field trusts on their own answer.
+ * shown, and only the fresh handshake that follows saves it. Phones require the administrator's
+ * fingerprint. Only desktop permits an empty field to trust the presented certificate.
  */
-export function CertificateReview({ account, rawError, onRetry }: CertificateReviewProps) {
+export function CertificateReview({ account, rawError, onRetry, onCancelApproval }: CertificateReviewProps) {
   const { t, i18n } = useTranslation()
   const [review, setReview] = useState<Review | null>(null)
   const [open, setOpen] = useState(false)
@@ -83,6 +84,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
     if (!fingerprintRequired || submitted.current !== review.challenge) return
     activeChallenge.current = null
     setReview(null)
+    onCancelApproval?.(review.challenge)
     void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
   }
 

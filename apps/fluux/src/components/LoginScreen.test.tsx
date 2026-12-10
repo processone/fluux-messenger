@@ -185,8 +185,15 @@ describe('LoginScreen', () => {
         useAdvancedModeStore.setState({ advancedMode: false })
     })
 
-    // FLM-1215: an edit withdraws a phone review before the retry can send the previous password.
-    it.each(['approval IPC', 'sign-in preflight'])('does not retry after editing the password during %s', async (stage) => {
+    // FLM-1215: edits and Cancel retire the phone retry before the pending sign-in can start.
+    it.each([
+        ['a password edit', 'approval IPC'],
+        ['a password edit', 'sign-in preflight'],
+        ['Cancel', 'sign-in preflight'],
+        ['a fingerprint edit', 'sign-in preflight'],
+        ['a sign-in link for another account', 'sign-in preflight'],
+        ['a sign-in link for another route', 'sign-in preflight'],
+    ])('does not retry after %s during %s', async (interruption, stage) => {
         usePlatform('mobile', 'ios')
         mockUseConnection.mockReturnValue({ status: 'error', error: 'tls-error: certificate-untrusted', connect: mockConnect })
         const fingerprint = 'ab01'.repeat(16)
@@ -209,7 +216,24 @@ describe('LoginScreen', () => {
         fireEvent.click(screen.getByText('login.certificate.trust'))
         if (stage === 'sign-in preflight') await waitFor(() => expect(claimConnection).toHaveBeenCalled())
         else expect(reviewNative.trustCertificate).toHaveBeenCalled()
-        fireEvent.change(password, { target: { value: 'fixture-new-password' } })
+        switch (interruption) {
+            case 'Cancel':
+                fireEvent.click(screen.getByText('login.certificate.cancel'))
+                break
+            case 'a fingerprint edit':
+                fireEvent.change(screen.getByLabelText('login.certificate.administratorFingerprint'), { target: { value: fingerprint.slice(1) } })
+                break
+            case 'a sign-in link for another account':
+                act(() => useLoginPrefillStore.getState().setPrefill({ jid: 'mira@xmpp.fixture.test' }))
+                expect(screen.getByLabelText('login.jidLabel')).toHaveValue('mira@xmpp.fixture.test')
+                break
+            case 'a sign-in link for another route':
+                act(() => useLoginPrefillStore.getState().setPrefill({ server: 'tls://route.fixture.test:5223' }))
+                expect(screen.getByPlaceholderText('login.serverPlaceholderDesktop')).toHaveValue('tls://route.fixture.test:5223')
+                break
+            default:
+                fireEvent.change(password, { target: { value: 'fixture-new-password' } })
+        }
         await act(async () => { release(); await held })
         expect(reviewNative.withdrawCertificateReview).toHaveBeenCalledWith('alex@xmpp.fixture.test', 'fixture-review')
         expect(mockConnect).not.toHaveBeenCalled()

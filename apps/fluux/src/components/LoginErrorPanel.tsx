@@ -12,6 +12,7 @@ interface LoginErrorPanelProps {
   /** Bare address of the refused sign-in, with a way to retry it; both enable certificate review. */
   account?: string
   onRetry?: (certificateApproval?: string) => void
+  onCancelApproval?: (challenge: string) => void
 }
 
 /** Map a cert sub-class (from `extractTransportErrorClass`) to its body i18n key. */
@@ -33,7 +34,7 @@ function certBodyKey(sub: string | null): string {
 const plainBoxClass =
   'p-3 bg-fluux-red/20 border border-fluux-red/50 rounded-lg text-fluux-error text-sm'
 
-export function LoginErrorPanel({ kind, rawError, discoveryFailure, account, onRetry }: LoginErrorPanelProps) {
+export function LoginErrorPanel({ kind, rawError, discoveryFailure, account, onRetry, onCancelApproval }: LoginErrorPanelProps) {
   const { t } = useTranslation()
 
   const discoveryHint = discoveryFailure ? (
@@ -85,7 +86,7 @@ export function LoginErrorPanel({ kind, rawError, discoveryFailure, account, onR
         {discoveryHint}
         {kind === 'tls-certificate' && account && onRetry && ['certificate-untrusted', 'certificate-changed']
           .includes(extractTransportErrorClass(rawError) ?? '') && (
-          <CertificateReview account={account} rawError={rawError} onRetry={onRetry} />
+          <CertificateReview account={account} rawError={rawError} onRetry={onRetry} onCancelApproval={onCancelApproval} />
         )}
       </div>
     </div>
