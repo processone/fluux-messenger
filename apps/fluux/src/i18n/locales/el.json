@@ -687,10 +687,12 @@
         "scrollToBottom": "Μετάβαση στο τέλος",
         "edited": "(επεξεργασμένο)",
         "originalMessage": "Αρχικό: {{body}}",
+        "originalMessageNotFound": "Το αρχικό μήνυμα δεν βρέθηκε",
         "messageWasEdited": "Το μήνυμα επεξεργάστηκε",
         "audioFile": "Αρχείο ήχου",
         "audio": "Ήχος",
         "file": "Αρχείο",
+        "fileTypeText": "Αρχείο κειμένου",
         "loadingPreview": "Φόρτωση προεπισκόπησης...",
         "previewUnavailable": "Η προεπισκόπηση δεν είναι διαθέσιμη",
         "truncated": "περικομμένο",
@@ -2172,7 +2174,7 @@
         "spreadsheet": "Υπολογιστικό φύλλο",
         "presentation": "Παρουσίαση",
         "document": "Έγγραφο",
-        "archive": "Συμπιεσμένο αρχείο",
+        "archive": "Αρχείο αρχειοθέτησης",
         "file": "Αρχείο"
     }
 }

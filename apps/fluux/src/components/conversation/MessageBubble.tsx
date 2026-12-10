@@ -1212,7 +1212,7 @@ export function buildReplyContext<T extends BaseMessage>(
   // The same wording as list previews (attachments, styling, etc.), keeping a leading quote of a non-reply
   const body = (originalMessage?.isRetracted && message.replyTo.fallbackBody)
     || (originalMessage ? wordMessagePreview(originalMessage, t) : message.replyTo.fallbackBody)
-    || 'Original message not found'
+    || t('chat.originalMessageNotFound')
   const { avatarUrl, avatarIdentifier } = getAvatarInfo(originalMessage, fallbackId)
 
   const messageId = (originalMessage?.type === 'groupchat' ? messageRowRef(originalMessage) : originalMessage?.id)

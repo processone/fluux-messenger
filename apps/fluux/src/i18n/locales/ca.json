@@ -690,10 +690,12 @@
         "scrollToBottom": "Desplaça't a baix",
         "edited": "(editat)",
         "originalMessage": "Original: {{body}}",
+        "originalMessageNotFound": "No s’ha trobat el missatge original",
         "messageWasEdited": "El missatge ha estat editat",
         "audioFile": "Fitxer d'àudio",
         "audio": "Àudio",
         "file": "Fitxer",
+        "fileTypeText": "Fitxer de text",
         "loadingPreview": "Carregant previsualització...",
         "previewUnavailable": "Previsualització no disponible",
         "truncated": "truncat",
@@ -2175,7 +2177,7 @@
         "spreadsheet": "Full de càlcul",
         "presentation": "Presentació",
         "document": "Document",
-        "archive": "Arxiu comprimit",
+        "archive": "Arxiu",
         "file": "Fitxer"
     }
 }

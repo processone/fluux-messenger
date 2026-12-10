@@ -1,4 +1,7 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { createInstance } from 'i18next'
+import de from '@/i18n/locales/de.json'
+import en from '@/i18n/locales/en.json'
 import {
   isImageFile,
   isVideoFile,
@@ -17,7 +20,7 @@ import {
   isPdfMimeType,
   isDocumentMimeType,
   isArchiveMimeType,
-  getFileTypeLabel,
+  getFileTypeLabel as localizeFileTypeLabel,
   isTextMimeType,
   isTextFileByExtension,
   canPreviewAsText,
@@ -904,6 +907,16 @@ describe('isArchiveMimeType', () => {
 })
 
 describe('getFileTypeLabel', () => {
+  const i18n = createInstance()
+
+  beforeAll(async () => {
+    await i18n.init({ lng: 'en', resources: { en: { translation: en }, de: { translation: de } } })
+  })
+
+  function getFileTypeLabel(mimeType: string | undefined) {
+    return localizeFileTypeLabel(mimeType, i18n.t)
+  }
+
   it('should return "PDF" for PDF files', () => {
     expect(getFileTypeLabel('application/pdf')).toBe('PDF')
   })
@@ -966,6 +979,13 @@ describe('getFileTypeLabel', () => {
 
   it('should return "File" for unknown types', () => {
     expect(getFileTypeLabel('application/octet-stream')).toBe('File')
+  })
+
+  it.each([
+    ['application/gzip', 'Archiv'],
+    ['application/octet-stream', 'Datei'],
+  ])('uses the reader’s language for %s', (mimeType, label) => {
+    expect(localizeFileTypeLabel(mimeType, i18n.getFixedT('de'))).toBe(label)
   })
 
   it('should return "File" for undefined', () => {

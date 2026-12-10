@@ -605,7 +605,7 @@ export function FileAttachmentCard({ attachment }: AttachmentProps) {
         {attachment.name || t('chat.file')}
       </p>
       <p className="text-xs text-fluux-muted">
-        {getFileTypeLabel(attachment.mediaType)}
+        {getFileTypeLabel(attachment.mediaType, t)}
         {attachment.size && ` • ${formatBytes(attachment.size)}`}
       </p>
     </div>

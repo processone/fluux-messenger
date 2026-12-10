@@ -690,10 +690,12 @@
         "scrollToBottom": "Ir al final",
         "edited": "(editado)",
         "originalMessage": "Original: {{body}}",
+        "originalMessageNotFound": "No se encontró el mensaje original",
         "messageWasEdited": "El mensaje fue editado",
         "audioFile": "Archivo de audio",
         "audio": "Audio",
         "file": "Archivo",
+        "fileTypeText": "Archivo de texto",
         "loadingPreview": "Cargando vista previa...",
         "previewUnavailable": "Vista previa no disponible",
         "truncated": "truncado",
@@ -2175,7 +2177,7 @@
         "spreadsheet": "Hoja de cálculo",
         "presentation": "Presentación",
         "document": "Documento",
-        "archive": "Archivo comprimido",
+        "archive": "Archivo empaquetado",
         "file": "Archivo"
     }
 }
