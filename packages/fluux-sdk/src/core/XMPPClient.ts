@@ -710,6 +710,7 @@ export class XMPPClient {
     const getE2EE = () => this.e2ee
     const getRooms = () => this.rooms
     const getServer = () => this.server
+    const getIgnore = () => this.ignore
     const getInternal = () => this.#internal
     return {
       subscribe: this.subscribe.bind(this) as SideEffectHost['subscribe'],
@@ -718,6 +719,7 @@ export class XMPPClient {
       get e2ee() { return getE2EE() },
       get rooms() { return getRooms() },
       get server() { return getServer() },
+      get ignore() { return getIgnore() },
       get internal() { return getInternal() },
     }
   }
