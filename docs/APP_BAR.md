@@ -30,12 +30,14 @@ for navigation and the command palette.
   app name. Leaving the authenticated layout resets the OS title to that name.
 
 - **Pinned conversation chips** right after back/forward: avatar, name and the
-  sidebar's unread signals, with the open conversation highlighted. A click
-  opens the conversation as the command palette does. Pins are added from the
-  chat/room row menus and header menus ("Pin to top bar"), and live in a
-  synced private PEP node (`docs/XEP-PINNED_CONVERSATIONS.md`) with a local
-  copy. Right-click or Shift+F10 on a chip offers Unpin, Move left and Move
-  right; pointer-event drag also reorders (HTML drag and drop is blocked by
+  sidebar's unread signals, with the open conversation highlighted. Contact pins
+  also show the sidebar's live presence pill, including in the `+N` menu. Room
+  pins do not show presence. A click opens the conversation as the command
+  palette does. Pins are added from the chat/room row menus and header menus
+  ("Pin to top bar"), and live in a synced private PEP node
+  (`docs/XEP-PINNED_CONVERSATIONS.md`) with a local copy. Right-click or
+  Shift+F10 on a chip offers Unpin, Move left and Move right; pointer-event drag
+  also reorders (HTML drag and drop is blocked by
   the Tauri window on Windows). Chips that do not fit fold into a `+N` menu so
   at least 160 px of bar stay free to drag the window, except in the narrowest
   macOS window (360 px), where the `+N` button alone leaves 102 px

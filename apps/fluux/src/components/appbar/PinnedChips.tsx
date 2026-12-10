@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRight, PinOff } from 'lucide-react'
-import { getLocalPart, pinnedStore, roomActivityTone, type PinnedConversation } from '@fluux/sdk'
-import { useChatStore, usePinnedStore, useRoomStore, useRosterStore } from '@fluux/sdk/react'
+import { getLocalPart, pinnedStore, roomActivityTone, type PinnedConversation, type PresenceStatus } from '@fluux/sdk'
+import { useChatStore, useConnectionStore, usePinnedStore, useRoomStore, useRosterStore } from '@fluux/sdk/react'
 import { Avatar } from '../Avatar'
 import { RoomAvatar } from '../RoomAvatar'
 import { AvatarUnreadBadge } from '../sidebar-components/AvatarUnreadBadge'
@@ -22,6 +22,8 @@ type PinView = 'messages' | 'rooms'
 interface PinDisplay extends PinnedConversation {
   name: string
   avatar?: string
+  presence?: PresenceStatus
+  forceOffline?: boolean
   unread: number
   /** Red count: chat messages, and room mentions or the room's own attention tier. */
   attention: boolean
@@ -30,13 +32,14 @@ interface PinDisplay extends PinnedConversation {
   open: boolean
 }
 
-/** Name, avatar and the sidebar's own unread signals for each pin, read from the stores the sidebar reads. */
+/** Keep pin signals in sync with the sidebar even when their rows are not mounted. */
 function usePinDisplays(pins: PinnedConversation[]): PinDisplay[] {
   const conversations = useChatStore((s) => s.conversations)
   const activeConversationId = useChatStore((s) => s.activeConversationId)
   const rooms = useRoomStore((s) => s.rooms)
   const activeRoomJid = useRoomStore((s) => s.activeRoomJid)
   const contacts = useRosterStore((s) => s.contacts)
+  const forceOffline = useConnectionStore((s) => s.status !== 'online')
   return pins.map((pin) => {
     if (pin.kind === 'chat') {
       const conversation = conversations.get(pin.jid)
@@ -46,6 +49,8 @@ function usePinDisplays(pins: PinnedConversation[]): PinDisplay[] {
         ...pin,
         name: contact?.name || conversation?.name || getLocalPart(pin.jid),
         avatar: contact?.avatar,
+        presence: contact?.presence,
+        forceOffline,
         unread,
         attention: unread > 0,
         quiet: false,
@@ -66,14 +71,22 @@ function usePinDisplays(pins: PinnedConversation[]): PinDisplay[] {
   })
 }
 
-function PinFace({ pin, showName }: { pin: PinDisplay; showName: boolean }) {
+function PinFace({ pin, showName, presenceBorderColor }: { pin: PinDisplay; showName: boolean; presenceBorderColor?: string }) {
   const { t } = useTranslation()
   return (
     <>
       <span className="relative flex-shrink-0">
         {pin.kind === 'room'
           ? <RoomAvatar identifier={pin.jid} name={pin.name} avatarUrl={pin.avatar} size="xs" />
-          : <Avatar identifier={pin.jid} name={pin.name} avatarUrl={pin.avatar} size="xs" />}
+          : <Avatar
+              identifier={pin.jid}
+              name={pin.name}
+              avatarUrl={pin.avatar}
+              size="xs"
+              presence={pin.presence}
+              presenceBorderColor={presenceBorderColor}
+              forceOffline={pin.forceOffline}
+            />}
         {pin.attention && (
           <AvatarUnreadBadge
             count={pin.unread}
@@ -279,7 +292,7 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
               onClick={() => { moreMenu.close(); onOpen(view(pin), pin.jid) }}
               className={`focus-ring-inset w-full px-3 py-2 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors ${pin.open ? 'bg-fluux-hover' : ''}`}
             >
-              <PinFace pin={pin} showName />
+              <PinFace pin={pin} showName presenceBorderColor="border-fluux-float" />
             </button>
           ))}
         </SidebarMenuPortal>
