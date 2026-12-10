@@ -65,19 +65,26 @@ it('H1 the last message keeps its bottom in view when its reactions grow it unde
   expect(bench.distanceFromEnd()).toBeLessThan(2)
 })
 
+const quickReactionRow = (target: string, stripHeight = 0) => (message: BaseMessage) => (
+  <div data-message-body="">
+    {message.body}
+    <span data-message-toolbar=""><button type="button" data-message-quick-reaction="👍">React with 👍</button></span>
+    {message.id === target && stripHeight > 0 && <div data-msg-reactions="" style={{ height: stripHeight }}><span data-reaction-emoji="👍">👍1</span></div>}
+  </div>
+)
+
+function clickQuickReaction(target: string) {
+  const action = bench.element().querySelector<HTMLButtonElement>(`[data-message-row-id="${target}"] button`)!
+  fireEvent.mouseDown(action, { button: 0, buttons: 1 })
+  fireEvent.click(action, { detail: 1 })
+}
+
 // FLM-1313 and its review: a quick reaction should use the existing hold, not an extra scroll range.
 it.each([0, 20])('H1a a penultimate quick reaction stays at the real bottom with %i px of spare room', spareRoom => {
   const messages = makeMessages(7)
   const target = messages.at(-2)!.id
   const growth = 26
-  const render = (reacted: boolean) => (message: BaseMessage) => (
-    <div data-message-body="">
-      {message.body}
-      <span data-message-toolbar=""><button type="button" data-message-quick-reaction="👍">React with 👍</button></span>
-      {message.id === target && reacted && <div data-msg-reactions="" style={{ height: growth }}><span data-reaction-emoji="👍">👍1</span></div>}
-    </div>
-  )
-  bench = mountBench({ messages, renderMessage: render(false) })
+  bench = mountBench({ messages, renderMessage: quickReactionRow(target) })
   const s = bench.scroller
   s.settle()
   if (spareRoom) s.setViewportHeight(s.scrollHeight + spareRoom)
@@ -85,12 +92,9 @@ it.each([0, 20])('H1a a penultimate quick reaction stays at the real bottom with
   expect(bench.distanceFromEnd()).toBe(0)
   const start = s.scrollTop
   const height = s.rowHeight(target)
-  const row = bench.element().querySelector<HTMLElement>(`[data-message-row-id="${target}"]`)!
-  const action = row.querySelector<HTMLButtonElement>('button')!
-  fireEvent.mouseDown(action, { button: 0, buttons: 1 })
-  fireEvent.click(action, { detail: 1 })
+  clickQuickReaction(target)
   s.setRowHeight(target, height + growth)
-  bench.update({ renderMessage: render(true) })
+  bench.update({ renderMessage: quickReactionRow(target, growth) })
   s.frames(1)
   expect(bench.element()).toHaveAttribute('data-message-interaction', target)
   expect(bench.distanceFromEnd()).toBeLessThanOrEqual(1)
@@ -101,6 +105,34 @@ it.each([0, 20])('H1a a penultimate quick reaction stays at the real bottom with
   s.frames(3)
   expect(bench.element()).toHaveAttribute('data-message-interaction', target)
   expect(s.scrollTop - start, 'a newer arrival must not spend any unused reaction growth').toBe(growth - spareRoom)
+})
+
+// FLM-1313 review: padding that preserves a historical hold is not a live edge.
+it('H1b a quick reaction at the padded limit leaves the reading anchor fixed', () => {
+  const messages = makeMessages(7)
+  const target = messages.at(-2)!.id
+  const growth = 26
+  bench = mountBench({ messages, renderMessage: quickReactionRow(target) })
+  const s = bench.scroller
+  s.settle()
+  s.wheel(-20)
+  s.frames(3)
+  expect(bench.distanceFromEnd()).toBe(20)
+  press(target)
+  const start = s.scrollTop
+  const before = bench.viewportTop(target)
+  s.setViewportHeight(s.clientHeight + 40)
+  s.frames(3)
+  expect(bench.distanceFromEnd()).toBe(0)
+  expect(parseFloat(bench.element().style.paddingBottom)).toBe(20)
+  expect(s.scrollTop).toBe(start)
+
+  clickQuickReaction(target)
+  s.setRowHeight(target, s.rowHeight(target) + growth)
+  bench.update({ renderMessage: quickReactionRow(target, growth) })
+  s.frames(1)
+  expect(bench.element()).toHaveAttribute('data-message-interaction', target)
+  expect(bench.viewportTop(target), 'reserved scroll room must not admit live-edge compensation').toBe(before)
 })
 
 it('H2 an ongoing text selection keeps its row while crossing jump-to-latest (fd9af96b)', () => {

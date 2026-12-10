@@ -100,7 +100,10 @@ export class ScriptedScroller {
   /** The viewport changes size (composer grows, keyboard opens); observers hear of it on the next layout. */
   setViewportHeight(height: number): void { this.viewportHeight = height }
 
-  get scrollHeight(): number { return Math.max(this.viewportHeight, this.spacerHeight()) }
+  get scrollHeight(): number {
+    const padding = parseFloat(this.scroller?.style.paddingBottom ?? '') || 0
+    return Math.max(this.viewportHeight, this.spacerHeight() + padding)
+  }
 
   get maxScrollTop(): number { return Math.max(0, this.scrollHeight - this.viewportHeight) }
 

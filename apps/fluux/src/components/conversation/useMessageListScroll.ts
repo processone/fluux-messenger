@@ -1246,6 +1246,9 @@ export function useMessageListScroll({
     createAnchorPreservationExecutor,
   })
 
+  const findInteractionTail = (scroller: HTMLElement) => lastMessageRowKey ? findMessageRowByKey(scroller, lastMessageRowKey) :
+    lastMessageId ? findMessageRowElement(scroller, lastMessageId) : null
+
   const beginInteractionHold = (rowId: string, control?: HTMLElement): boolean => {
     const scroller = scrollerRef.current
     const row = scroller && findMessageRowElement(scroller, rowId)
@@ -1269,8 +1272,7 @@ export function useMessageListScroll({
     }
     observeViewportGeometry(conversationId, undefined, true)
     if (!flow.interactionSpace) flow.interactionSpace = { conversationId, scroller, padding: scroller.style.paddingBottom }
-    const tail = lastMessageRowKey ? findMessageRowByKey(scroller, lastMessageRowKey) :
-      lastMessageId ? findMessageRowElement(scroller, lastMessageId) : null
+    const tail = findInteractionTail(scroller)
     const tailRect = tail?.getBoundingClientRect()
     const wasAtLatest = windowAtLiveEdge !== false && getDistanceFromBottom(scroller) <= 1
     const bandHeight = typingBandRef?.current?.getBoundingClientRect().height ?? 0
@@ -1318,7 +1320,7 @@ export function useMessageListScroll({
     const scroller = scrollerRef.current
     if (!scroller || windowAtLiveEdge === false || Math.abs(distanceBelowMessages(scroller)) > 1) return
     const row = findMessageRowElement(scroller, rowId)
-    if (!row || row.querySelector('[data-msg-reactions]')) return
+    if (!row || row === findInteractionTail(scroller) || row.querySelector('[data-msg-reactions]')) return
     const bottom = row.getBoundingClientRect().bottom
     const viewport = scroller.getBoundingClientRect()
     if (bottom <= viewport.top || bottom > viewport.bottom) return
