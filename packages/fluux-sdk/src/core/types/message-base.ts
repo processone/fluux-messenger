@@ -270,7 +270,7 @@ export interface ForwardedCopy {
   /** Original timestamp (ms since epoch) when the copy named one. */
   timestamp?: number
   /**
-   * Outgoing only: the copy's source was read from an encrypted chat. A retry or an edit of
+   * Outgoing only: the copy's source arrived encrypted, in a chat or a room. A retry or an edit of
    * this message is refused unless it is encrypted again; never set on a received copy.
    */
   fromEncrypted?: true

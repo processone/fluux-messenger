@@ -412,8 +412,9 @@ Protocol references follow the same split. `getMessageReferenceId`
 (`packages/fluux-sdk/src/core/modules/Chat.ts`) returns the `stanzaId` for a groupchat
 message when one is known, and the message id otherwise — per XEP-0461, only groupchat references
 use a stanza-id. `sendRetraction`, `sendReaction` and replies in `sendMessage` use this wire rule.
-An explicitly selected room reply can supply `ReplyTarget.stanzaId`; see its API comment in
-`core/types/chat.ts` for the precedence over lookup by client ID.
+A reply to a selected room row passes that row as `ReplyTarget.message`, and its `stanzaId` is
+used; a bare reference can supply `ReplyTarget.stanzaId`. See the API comments in
+`core/types/outgoing.ts` for the precedence over lookup by client ID.
 MUC whispers are the exception: they are `<no-store>`, so the reference is the `originId`
 (see `resolveWhisperRouting`).
 

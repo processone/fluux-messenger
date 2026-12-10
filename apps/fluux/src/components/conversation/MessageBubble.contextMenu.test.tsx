@@ -22,11 +22,11 @@ vi.mock('@/stores/settingsStore', () => ({
   useSettingsStore: (selector: (s: { densityMode: string }) => unknown) => selector({ densityMode: 'comfortable' }),
 }))
 
-function message(overrides: Partial<BaseMessage> = {}): BaseMessage {
+function message(overrides: Partial<BaseMessage> = {}): MessageBubbleProps['message'] {
   return {
     stanzaId: undefined, originId: undefined, type: 'chat', id: 'msg-1', from: 'alice@example.com',
     body: 'Hello, world!', timestamp: new Date('2024-01-15T14:30:00Z'), isOutgoing: false, ...overrides,
-  }
+  } as MessageBubbleProps['message']
 }
 
 function props(overrides: Partial<MessageBubbleProps> = {}): MessageBubbleProps {

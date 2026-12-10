@@ -9,7 +9,7 @@ import { useRoomStore } from '../react/storeHooks'
 import { useXMPPContext } from '../provider'
 import { logWarn } from '../core/logger'
 import { connectionStore } from '../stores/connectionStore'
-import type { Room, RoomMessage, ChatStateNotification, FileAttachment, HistoryQueryState, RoomFeatures, SendMessageOptions, ReplyTarget } from '../core/types'
+import type { Room, RoomMessage, ChatStateNotification, FileAttachment, HistoryQueryState, RoomFeatures, SendMessageOptions, ReplyTarget, QuotedMessage } from '../core/types'
 import { createFetchOlderHistory, createContinueCatchUp, pickOldestArchiveId } from './shared'
 import { getGapList } from '../stores/shared/mamGap'
 import { usePolls } from './usePolls'
@@ -24,7 +24,7 @@ const EMPTY_TYPING_ARRAY: string[] = []
 
 /** {@link SendMessageOptions} with the room reply rule applied. */
 type RoomSendMessageOptions = Omit<SendMessageOptions, 'replyTo'> & {
-  replyTo?: ReplyTarget & { to: string }
+  replyTo?: ReplyTarget & ({ message: QuotedMessage } | { to: string })
 }
 
 /**

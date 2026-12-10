@@ -9,7 +9,7 @@ import { useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect, use
 import { useTranslation } from 'react-i18next'
 import { format } from 'date-fns'
 import { Bookmark, CornerUpRight, AlertCircle, RefreshCw, Shield, ShieldCheck, ShieldX, ShieldAlert, Ear, UserX } from 'lucide-react'
-import { formatXMPPError, forwardedFileName, getBareJid, type BaseMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
+import { formatXMPPError, forwardFallbackRange, forwardQuoteText, forwardedCopyQuoteRange, isReadableSource, withoutForwardFallback, getBareJid, type BaseMessage, type Message, type RoomMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
 import { useKeyDecisions } from '@/e2ee/openpgpTrustView'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { Avatar } from '../Avatar'
@@ -19,7 +19,6 @@ import { MessageToolbar } from './MessageToolbar'
 import { useForwardMessage } from './forwardMessageContext'
 import { ForwardedCopyCard } from './ForwardedCopyCard'
 import { RoomMessageLinkPreview } from './RoomMessageLinkPreview'
-import { forwardFallbackRange, forwardSourceIds, forwardableText, forwardedCopyFallbackRange, withoutForwardFallback } from '@/utils/forwardMessage'
 import { MessageBody } from './MessageBody'
 import { renderQuotePreview } from '@/utils/messageStyles'
 import { deriveCopyBody } from '@/utils/copyMessageBody'
@@ -67,8 +66,8 @@ function replyQuoteCardStyle(senderColor: string): ReplyQuoteCardStyle {
 }
 
 export interface MessageBubbleProps {
-  // Core message data (using BaseMessage interface)
-  message: BaseMessage
+  // Core message data, a chat or a room row
+  message: Message | RoomMessage
 
   // Display state
   showAvatar: boolean
@@ -228,6 +227,8 @@ function arePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): bool
   if (prev.message.isRetracted !== next.message.isRetracted) return false
   if (prev.message.isOutgoing !== next.message.isOutgoing) return false
   if (prev.message.deliveryError !== next.message.deliveryError) return false
+  // Forward captures the row, so a change in whether it can be read must replace the action.
+  if (isReadableSource(prev.message) !== isReadableSource(next.message)) return false
 
   // Reactions - compare stringified since object reference will differ
   const prevReactions = JSON.stringify(prev.message.reactions ?? {})
@@ -448,7 +449,7 @@ export const MessageBubble = memo(function MessageBubble({
   // A copy that is shown replaces the quote it came with; a copy that is missing, retracted or
   // still encrypted leaves the quote visible.
   const copyShown = !!message.forwarded && !message.isRetracted && !message.encryptedPayload && !message.unsupportedEncryption
-  const hideCopyQuote = copyShown && !!forwardedCopyFallbackRange(message)
+  const hideCopyQuote = copyShown && !!forwardedCopyQuoteRange(message)
   const shown = hideForwardFallback || hideCopyQuote ? withoutForwardFallback(message, mentions, hideCopyQuote) : { body: message.body, mentions }
   const [reactorEmoji, setReactorEmoji] = useState<string | null>(null)
   const [actionAnchor, setActionAnchor] = useState<HTMLElement | null>(null)
@@ -592,36 +593,15 @@ export const MessageBubble = memo(function MessageBubble({
   }, [])
   const onCopyMessageLink = messageLink ? () => { void copyToClipboard(messageLink) } : undefined
   // A source that cannot be read, such as an undecryptable one, is forwarded as a link only.
-  const readable = !message.isRetracted && !message.encryptedPayload && !message.unsupportedEncryption
-  // A message holding a copy forwards its displayed comment and the copied text as one readable quote.
+  const readable = isReadableSource(message)
   const forwardAttachment = readable && !message.deliveryError ? message.attachment : undefined
-  // A file without a caption is quoted by its name, so the forward still names its sender.
-  const fileName = forwardAttachment ? forwardedFileName(forwardAttachment) : ''
-  const sourceText = readable ? (copyShown ? forwardableText(shown.body, message.forwarded) : message.body) : ''
-  const forwardText = sourceText.trim() ? sourceText : fileName
-  const quotable = !!forwardText.trim()
-  // A room message forwards with its link; a one-to-one message has none, so it forwards its readable
-  // content. A message read from an encrypted chat is marked so it can only go into an encrypted chat.
-  const directForward = message.type === 'chat' && quotable && !message.deliveryError
+  // A room message forwards with its link; a one-to-one message has none, so it needs something to quote.
+  const directForward = message.type === 'chat' && !message.deliveryError && !!forwardQuoteText(message, forwardAttachment).trim()
   // A photo or file goes along as the file itself, whether the source is a room or a one-to-one chat.
   const onForward = forwardMessage && (messageLink || directForward) ? () => forwardMessage({
+    source: message.type === 'groupchat' ? { ...message, isPrivate: message.isPrivate === true } : message,
     ...(messageLink && { link: messageLink }),
     ...(forwardAttachment && { attachment: forwardAttachment }),
-    ...(quotable && { quote: {
-      // The displayed name can be the private contact-list name (a one-to-one sender, or a room
-      // sender who has left), which must not leave this device. Quote others by what they published:
-      // the occupant nick in a room, the address in a one-to-one chat. Your own name is already public.
-      author: message.isOutgoing ? senderName
-        : message.type === 'groupchat' ? (message.from.split('/').slice(1).join('/') || getBareJid(message.from))
-        : getBareJid(message.from),
-      text: forwardText,
-      ...(message.type === 'groupchat' && { from: message.from }),
-      ...(directForward && { from: getBareJid(message.from) }),
-      type: message.type,
-      timestamp: message.timestamp.getTime(),
-      ...forwardSourceIds(message, message.type === 'groupchat' ? getBareJid(message.from) : undefined),
-      ...(directForward && message.securityContext && { fromEncrypted: true }),
-    } }),
   }) : undefined
   const canCopyBody = !!message.body && !message.isRetracted && !message.encryptedPayload && !message.unsupportedEncryption
   const saveableAttachment = !message.isRetracted && !message.encryptedPayload ? message.attachment : undefined

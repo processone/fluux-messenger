@@ -11,6 +11,9 @@ import { generateUUID, generateStableMessageId } from '../../utils/uuid'
 import { toCodePointOffset } from '../../utils/xep0426'
 import { roomMessageLinkReferences } from '../../utils/roomMessageLink'
 import { forwardedCopyQuoteRange } from '../../utils/forwardedCopyQuote'
+import { composeForward, composeForwardWithCopy, forwardQuote, forwardRequiresEncryption, isReadableSource } from '../../utils/forwardMessage'
+import { quoteAuthor } from '../../utils/quoteAuthor'
+import { isEncryptedSource } from '../../utils/encryptedSource'
 import {
   NS_CHATSTATES,
   NS_CARBONS,
@@ -63,6 +66,8 @@ import type {
   ForwardedCopy,
   FileAttachment,
   SendMessageOptions,
+  ForwardMessageOptions,
+  QuotedMessage,
   ChatStateNotification,
   HistoryQueryOptions,
   HistoryResult,
@@ -108,11 +113,7 @@ import type { StanzaClaim } from '../stanzaRouting'
  * @example Sending a reply
  * ```typescript
  * await client.messages.sendMessage('user@example.com', 'I agree!', {
- *   replyTo: {
- *     id: 'original-message-id',
- *     to: 'user@example.com',
- *     fallback: { author: 'User', body: 'What do you think?' }
- *   }
+ *   replyTo: { message: original }
  * })
  * ```
  *
@@ -956,6 +957,8 @@ export class Chat extends BaseModule {
    * @param body - Message text content
    * @param options - Reply, mentions and attachment. See {@link SendMessageOptions}.
    * @returns The message ID
+   * @throws When the replied-to room message is a whisper, which only the private room route may
+   * answer, or does not say whether it is one
    *
    * @example Simple message
    * ```typescript
@@ -976,6 +979,13 @@ export class Chat extends BaseModule {
    */
   async sendMessage(to: string, body: string, options?: SendMessageOptions): Promise<string> {
     const { replyTo, attachment } = options ?? {}
+    const quoted = replyTo?.message
+    if (quoted?.type === 'groupchat' && quoted.isPrivate !== false) {
+      // A public quote and reply reference would show the room what was said to one occupant, so
+      // a room row that does not say it is public is not taken for one.
+      throw new Error('Only a room message marked as public can be quoted in a public message')
+    }
+    const reply = replyTo?.message ? { id: replyTo.message.id, to: replyTo.message.from, stanzaId: replyTo.message.stanzaId } : replyTo
     const references = [...(options?.references ?? [])]
     if (options?.forwarded && this.conversationKind(to) !== 'chat') {
       // A room's support says nothing about every present and future reader: rooms get the quoted copy.
@@ -996,9 +1006,9 @@ export class Chat extends BaseModule {
 
     let fullBody = body
     let fallbackEnd = 0
-    if (replyTo?.fallback) {
-      const quotedLines = replyTo.fallback.body.split('\n').map(line => `> ${line}`).join('\n')
-      const fallbackText = `> ${replyTo.fallback.author} wrote:\n${quotedLines}\n`
+    if (quoted) {
+      const quotedLines = quoted.body.split('\n').map(line => `> ${line}`).join('\n')
+      const fallbackText = `> ${quoteAuthor(quoted, this.deps.stores?.connection.getOwnNickname())} wrote:\n${quotedLines}\n`
       fallbackEnd = fallbackText.length
       fullBody = fallbackText + body
     }
@@ -1026,15 +1036,15 @@ export class Chat extends BaseModule {
       xml('active', { xmlns: NS_CHATSTATES })
     ]
 
-    if (replyTo) {
+    if (reply) {
       // For MUC, prefer stanzaId (server-assigned, stable) for the reply reference
-      const replyReferenceId = type === 'groupchat' && replyTo.stanzaId
-        ? replyTo.stanzaId : this.getMessageReferenceId(to, replyTo.id, type)
+      const replyReferenceId = type === 'groupchat' && reply.stanzaId
+        ? reply.stanzaId : this.getMessageReferenceId(to, reply.id, type)
       const replyAttrs: Record<string, string> = { xmlns: NS_REPLY, id: replyReferenceId }
-      if (replyTo.to) replyAttrs.to = replyTo.to
+      if (reply.to) replyAttrs.to = reply.to
       children.push(xml('reply', replyAttrs))
 
-      if (replyTo.fallback) {
+      if (quoted) {
         children.push(
           xml('fallback', { xmlns: NS_FALLBACK, for: NS_REPLY },
             xml('body', { start: '0', end: String(toCodePointOffset(fullBody, fallbackEnd)) })
@@ -1093,9 +1103,9 @@ export class Chat extends BaseModule {
         : undefined
 
     // Never let a quote decrypted from an encrypted message ride in a
-    // cleartext body. Only relevant for 1:1 chat (MUC has no E2EE) and only
-    // when the send actually went out unencrypted (no security context).
-    if (type === 'chat' && !outgoingSecurityContext && replyTo?.fallback?.fromEncrypted) {
+    // cleartext body, whether it goes to a chat or a room. The source's own
+    // protection decides, not its kind: a room row can be encrypted too.
+    if (!outgoingSecurityContext && quoted && isEncryptedSource(quoted)) {
       this.stripEncryptedReplyQuoteFromCleartext(children, {
         fullBody,
         fallbackEnd,
@@ -1105,7 +1115,7 @@ export class Chat extends BaseModule {
       })
     }
 
-    // Guard: a forward whose source came from an encrypted chat carries that plaintext in its
+    // Guard: a forward whose source arrived encrypted carries that plaintext in its
     // body and copy; it never leaves unencrypted, whatever made the encryption step skip.
     if (options?.forwarded?.fromEncrypted && !outgoingSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
@@ -1138,7 +1148,7 @@ export class Chat extends BaseModule {
         isOutgoing: true,
         ...(references.length && { references }),
         ...(forwarded && { forwarded }),
-        ...(replyTo && { replyTo: { id: replyTo.id, to: replyTo.to } }),
+        ...(reply && { replyTo: { id: reply.id, to: reply.to } }),
         ...(attachment && { attachment }),
         ...(outgoingSecurityContext && { securityContext: outgoingSecurityContext }),
       }
@@ -1148,6 +1158,45 @@ export class Chat extends BaseModule {
     return id
   }
 
+
+  /**
+   * Forward a message to a one-to-one chat or a room.
+   *
+   * The sent body is the comment, a quote of the source under the name its author published, and
+   * the room link when given; the quote and link are marked as XEP-0428 fallback. A one-to-one
+   * chat also gets a structured copy (XEP-0297) the quote stands in for; a room gets the quote
+   * alone. A source that cannot be read, or has nothing to quote, goes out as the link only, and
+   * an unreadable source's file is not sent.
+   *
+   * @param to - Recipient JID (user for chat, room for groupchat)
+   * @param source - The message being forwarded
+   * @param options - Comment, room link and file. See {@link ForwardMessageOptions}.
+   * @returns The message ID
+   * @throws For a whisper, a room message that does not say it is public or a failed message, when there is neither a quote nor a link, and when
+   * the quote or file of content that arrived encrypted would go to a room or leave unencrypted
+   *
+   * @example
+   * ```typescript
+   * await client.messages.forwardMessage('user@example.com', original, { comment: 'See this' })
+   * ```
+   */
+  async forwardMessage(to: string, source: QuotedMessage, { comment = '', link, attachment }: ForwardMessageOptions = {}): Promise<string> {
+    if (source.deliveryError || (source.type === 'groupchat' && source.isPrivate !== false)) {
+      throw new Error('A whisper, a room message not marked as public or a failed message cannot be forwarded')
+    }
+    const file = isReadableSource(source) ? attachment : undefined
+    const quote = forwardQuote(source, file, this.deps.stores?.connection.getOwnNickname())
+    if (!quote && !link) throw new Error('There is nothing to forward')
+    // A chat gets one stanza for every reader, quote and copy together; no device is asked.
+    const copied = this.conversationKind(to) === 'chat' ? composeForwardWithCopy(comment, link, quote) : null
+    // Only a marked copy makes sendMessage refuse an unencrypted send; a room takes none.
+    // A link alone repeats nothing of the source, so it may go anywhere.
+    if (forwardRequiresEncryption(source) && !copied && (quote || file)) {
+      throw new Error('An encrypted message can only be forwarded into an encrypted chat')
+    }
+    const { body, references, forwarded } = copied ?? { ...composeForward(comment, link, quote), forwarded: undefined }
+    return this.sendMessage(to, body, { references, ...(forwarded && { forwarded }), ...(file && { attachment: file }) })
+  }
 
   /**
    * Resend a previously failed message.
@@ -1270,7 +1319,7 @@ export class Chat extends BaseModule {
       children,
       Chat.E2EE_PROTECTED_CHILD_KEYS,
     )
-    // A forward read from an encrypted chat is never retried unencrypted, even if encryption was turned off since.
+    // A forward of an encrypted source is never retried unencrypted, even if encryption was turned off since.
     if (storedForwarded?.fromEncrypted && !resendSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }

@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { BaseMessage } from '@fluux/sdk'
+import { forwardQuoteText, forwardRequiresEncryption, type BaseMessage, type FileAttachment } from '@fluux/sdk'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
-import { composeForward } from '@/utils/forwardMessage'
+import { composeForward } from '../../../../../packages/fluux-sdk/src/utils/forwardMessage'
 import { ForwardMessageProvider } from './forwardMessageContext'
 
 vi.mock('react-i18next', () => ({
@@ -23,9 +23,13 @@ vi.mock('./RoomMessageLinkPreview', () => ({
 }))
 
 // The picker itself is covered by ForwardMessageModal.test; here it only reports what the row asked to forward.
-const modal = vi.hoisted(() => ({ props: undefined as undefined | { link?: string; quote?: Record<string, unknown>; attachment?: unknown } }))
+const modal = vi.hoisted(() => ({ props: undefined as undefined | { link?: string; source: BaseMessage; attachment?: FileAttachment } }))
+// What the SDK would quote of the row handed to the dialog, and whether it may leave encryption. The
+// name it is quoted under is written at send time (Chat.quote.test.ts).
+const quotedText = () => modal.props && forwardQuoteText(modal.props.source, modal.props.attachment)
+const isProtected = () => modal.props && forwardRequiresEncryption(modal.props.source)
 vi.mock('../ForwardMessageModal', () => ({
-  ForwardMessageModal: (props: { link?: string; quote?: Record<string, unknown>; attachment?: unknown }) => { modal.props = props; return null },
+  ForwardMessageModal: (props: NonNullable<typeof modal.props>) => { modal.props = props; return null },
 }))
 
 vi.mock('@/hooks/useNavigateToTarget', () => ({ useNavigateToTarget: () => ({ navigateToConversation: vi.fn() }) }))
@@ -37,7 +41,7 @@ const forward = composeForward('Please review', link, { author: 'Bob', text: 'Sh
 function bubble(message: Partial<BaseMessage> = {}): MessageBubbleProps {
   return {
     message: { stanzaId: undefined, originId: undefined, type: 'chat', id: 'fwd', from: 'alice@example.com',
-      body: forward.body, references: forward.references, timestamp: new Date('2026-05-01T10:00:00Z'), isOutgoing: false, ...message },
+      body: forward.body, references: forward.references, timestamp: new Date('2026-05-01T10:00:00Z'), isOutgoing: false, ...message } as MessageBubbleProps['message'],
     showAvatar: true, isLastOutgoing: false, senderName: 'Alice', senderColor: 'rgb(1,1,1)',
     avatarIdentifier: 'alice@example.com', myReactions: [], onReaction: vi.fn(), getReactorName: vi.fn(id => id),
     onReply: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn().mockResolvedValue(undefined), formatTime: () => '14:30', timeFormat: '24h',
@@ -125,31 +129,32 @@ describe('forward on a one-to-one message', () => {
   }
 
   // FLM-336 finding 5: the quote names the sender by address, never by the private contact-list name.
-  it('offers Forward and passes the content, the bare author address and no link', () => {
+  it('offers Forward and passes the message and no link', () => {
     renderDirect({ from: 'alice@example.com/phone' })
     fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
     expect(modal.props?.link).toBeUndefined()
-    expect(modal.props?.quote).toEqual({ author: 'alice@example.com', text: 'Ship it', from: 'alice@example.com', type: 'chat', id: 'fwd', timestamp: Date.parse('2026-05-01T10:00:00Z') })
+    expect(modal.props?.source).toMatchObject({ type: 'chat', id: 'fwd', from: 'alice@example.com/phone', timestamp: new Date('2026-05-01T10:00:00Z') })
+    expect(quotedText()).toBe('Ship it')
   })
 
-  it('keeps your own published name on a message you sent', () => {
+  it('passes a message you sent as your own', () => {
     renderDirect({ from: 'me@example.com/laptop', isOutgoing: true })
     fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-    expect(modal.props?.quote?.author).toBe('Alice')
+    expect(modal.props?.source).toMatchObject({ from: 'me@example.com/laptop', isOutgoing: true })
   })
 
-  it('quotes a room message by its occupant nick, never by the displayed contact-list name', () => {
+  it('passes a room message under its occupant address, never the displayed contact-list name', () => {
     modal.props = undefined as typeof modal.props
     render(<ForwardMessageProvider conversationId="room@conference.example.com">
       <MessageBubble {...bubble({ type: 'groupchat', from: 'room@conference.example.com/Alicia', body: 'Ship it', references: undefined, stanzaId: '1731490000123456', roomJid: 'room@conference.example.com' } as Partial<BaseMessage>)} supportsMAM /></ForwardMessageProvider>)
     fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-    expect(modal.props?.quote?.author).toBe('Alicia')
+    expect(modal.props?.source).toMatchObject({ type: 'groupchat', from: 'room@conference.example.com/Alicia' })
   })
 
   it('marks a message from an encrypted chat so it can only go into an encrypted chat', () => {
     renderDirect({ securityContext: { protocolId: 'openpgp', trust: 'verified' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-    expect(modal.props?.quote?.fromEncrypted).toBe(true)
+    expect(isProtected()).toBe(true)
   })
 
   // The captain's ruling: a message holding a copy forwards its comment and the copied text as one quote, with no nested copy.
@@ -158,20 +163,19 @@ describe('forward on a one-to-one message', () => {
     it('forwards the displayed comment and the attributed copied text, without the hidden quote', () => {
       renderDirect({ body: 'Look\n> Carol wrote:\n> Ship it', forwarded })
       fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-      expect(modal.props?.quote).toMatchObject({ author: 'alice@example.com', text: 'Look\nCarol wrote:\nShip it\nTonight', from: 'alice@example.com' })
-      expect(modal.props?.quote).not.toHaveProperty('forwarded')
+      expect(quotedText()).toBe('Look\nCarol wrote:\nShip it\nTonight')
     })
 
     it('offers Forward on a copy-only message and forwards the attributed copied text', () => {
       renderDirect({ body: '', forwarded: { author: 'Carol', text: 'Ship it' } })
       fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-      expect(modal.props?.quote).toMatchObject({ author: 'alice@example.com', text: 'Carol wrote:\nShip it' })
+      expect(quotedText()).toBe('Carol wrote:\nShip it')
     })
 
     it('keeps the protection flag of an encrypted copy-only message', () => {
       renderDirect({ body: '', forwarded: { author: 'Carol', text: 'Ship it' }, securityContext: { protocolId: 'openpgp', trust: 'verified' } })
       fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-      expect(modal.props?.quote?.fromEncrypted).toBe(true)
+      expect(isProtected()).toBe(true)
     })
   })
 
@@ -184,36 +188,66 @@ describe('forward on a one-to-one message', () => {
       renderDirect({ body: '', attachment })
       open()
       expect(modal.props?.attachment).toEqual(attachment)
-      expect(modal.props?.quote).toMatchObject({ author: 'alice@example.com', text: 'p.png', from: 'alice@example.com' })
+      expect(quotedText()).toBe('p.png')
     })
 
     it('passes the caption as the quote beside the file', () => {
       renderDirect({ body: 'Look at this', attachment })
       open()
       expect(modal.props?.attachment).toEqual(attachment)
-      expect(modal.props?.quote).toMatchObject({ text: 'Look at this' })
+      expect(quotedText()).toBe('Look at this')
     })
 
     it('quotes the last part of the address when the file has no name', () => {
       renderDirect({ body: '', attachment: { url: 'https://upload.example/a/b.pdf?x=1' } })
       open()
-      expect(modal.props?.quote).toMatchObject({ text: 'b.pdf' })
+      expect(quotedText()).toBe('b.pdf')
     })
 
     it('marks an encrypted file even without a caption', () => {
       renderDirect({ body: '', attachment, securityContext: { protocolId: 'openpgp', trust: 'verified' } })
       open()
-      expect(modal.props?.quote?.fromEncrypted).toBe(true)
+      expect(isProtected()).toBe(true)
     })
 
     it.each([
       ['retracted', { isRetracted: true }],
       ['undecryptable', { encryptedPayload: '<encrypted/>' }],
       ['failed to send', { deliveryError: 'x' }],
+      ['past decrypting', { contentAvailability: { state: 'failed', reason: 'unreadable' } }],
     ])('offers no Forward on a %s file', (_name, message) => {
       renderDirect({ body: '', attachment, ...message } as Partial<BaseMessage>)
       expect(screen.queryAllByRole('button', { name: 'chat.forwardMessageLink' })).toHaveLength(0)
     })
+  })
+
+  // docs/URL_SCHEMES.md: a room message that cannot be read is forwarded as its link only.
+  it('hands the picker no file of a room message whose decryption failed for good', () => {
+    modal.props = undefined as typeof modal.props
+    const attachment = { url: 'https://upload.example/p.png', name: 'p.png', mediaType: 'image/png' }
+    render(<ForwardMessageProvider conversationId="room@conference.example.com">
+      <MessageBubble {...bubble({ type: 'groupchat', from: 'room@conference.example.com/Alicia', body: '', references: undefined, attachment, contentAvailability: { state: 'failed', reason: 'unreadable' }, stanzaId: '1731490000123456', roomJid: 'room@conference.example.com' } as Partial<BaseMessage>)} supportsMAM /></ForwardMessageProvider>)
+    fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
+    expect(modal.props?.link).toContain(';msg=1731490000123456')
+    expect(modal.props?.attachment).toBeUndefined()
+  })
+
+  // A decryption can fail or succeed while the row is on screen.
+  const attachment = { url: 'https://upload.example/p.png', name: 'p.png', mediaType: 'image/png' }
+  const failed = { state: 'failed' as const, reason: 'unreadable' as const }
+  it.each([
+    ['takes the file back once a mounted room row turns unreadable', undefined, failed, undefined],
+    ['hands over the file once a mounted room row becomes readable', failed, undefined, attachment],
+  ])('%s', (_, before, after, expected) => {
+    modal.props = undefined as typeof modal.props
+    const props = bubble({ type: 'groupchat', from: 'room@conference.example.com/Alicia', body: '', references: undefined, attachment, contentAvailability: before, stanzaId: '1731490000123456', roomJid: 'room@conference.example.com' } as Partial<BaseMessage>)
+    const row = (message: MessageBubbleProps['message']) => <ForwardMessageProvider conversationId="room@conference.example.com">
+      <MessageBubble {...props} message={message} supportsMAM /></ForwardMessageProvider>
+    const view = render(row(props.message))
+    view.rerender(row({ ...props.message, contentAvailability: after }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
+    expect(modal.props?.link).toContain(';msg=1731490000123456')
+    expect(modal.props?.attachment).toEqual(expected)
   })
 
   it.each([

@@ -66,7 +66,7 @@ describe('shared room message references', () => {
 
   it('retains valid ranges after an encrypted reply quote is stripped from a plaintext send', async () => {
     const h = harness()
-    await h.chat.sendMessage('bob@example.org', link, { replyTo: { id: 'release-note', fallback: { author: 'Bob', body: 'Private release discussion', fromEncrypted: true } } })
+    await h.chat.sendMessage('bob@example.org', link, { replyTo: { message: { type: 'chat', id: 'release-note', stanzaId: undefined, originId: undefined, conversationId: 'bob@example.org', timestamp: new Date(0), from: 'bob@example.org', body: 'Private release discussion', isOutgoing: false, securityContext: { protocolId: 'openpgp', trust: 'verified' } } } })
     const stanza = vi.mocked(h.deps.sendStanza).mock.calls[0][0]
     expect(stanza.getChildText('body')).toBe(link)
     expect(stanza.getChild('reference', NS)?.attrs).toMatchObject({ begin: '0', end: String(link.length), uri: link })
@@ -163,7 +163,7 @@ describe('shared room message references', () => {
     it('rebases the link and marker when a reply quote is removed on receipt', async () => {
       const h = harness()
       await h.chat.sendMessage('bob@example.org', body, { references: [forwardRef],
-        replyTo: { id: 'earlier', fallback: { author: 'Carol', body: 'Question?' } } })
+        replyTo: { message: { type: 'chat', id: 'earlier', stanzaId: undefined, originId: undefined, conversationId: 'carol@example.org', timestamp: new Date(0), from: 'carol@example.org', body: 'Question?', isOutgoing: false } } })
       const stanza = vi.mocked(h.deps.sendStanza).mock.calls[0][0]
       const wire = stanza.getChildText('body')!
       const parsed = parseMessageContent({ messageEl: stanza, body: wire })
@@ -176,7 +176,7 @@ describe('shared room message references', () => {
     it('shifts the marker with the references when an encrypted reply quote is stripped from a plaintext send', async () => {
       const h = harness()
       await h.chat.sendMessage('bob@example.org', body, { references: [forwardRef],
-        replyTo: { id: 'earlier', fallback: { author: 'Carol', body: 'Private', fromEncrypted: true } } })
+        replyTo: { message: { type: 'chat', id: 'earlier', stanzaId: undefined, originId: undefined, conversationId: 'carol@example.org', timestamp: new Date(0), from: 'carol@example.org', body: 'Private', isOutgoing: false, securityContext: { protocolId: 'openpgp', trust: 'verified' } } } })
       const stanza = vi.mocked(h.deps.sendStanza).mock.calls[0][0]
       const parsed = parseMessageContent({ messageEl: stanza, body: stanza.getChildText('body')! })
       const ref = parsed.references![0] as { forwardFallback: { begin: number; end: number } }
@@ -510,7 +510,7 @@ describe('shared room message references', () => {
         const h = harness()
         await h.chat.sendMessage('bob@example.org', quotedBody, {
           references: quotedRefs, forwarded: { ...copy, fallback: mark },
-          replyTo: { id: 'r1', to: 'bob@example.org', fallback: { author: 'Bob', body: 'earlier' } },
+          replyTo: { message: { type: 'chat', id: 'r1', stanzaId: undefined, originId: undefined, conversationId: 'bob@example.org', timestamp: new Date(0), from: 'bob@example.org', body: 'earlier', isOutgoing: false } },
         })
         const stanza = vi.mocked(h.deps.sendStanza).mock.calls[0][0]
         const wireBody = stanza.getChildText('body')!
