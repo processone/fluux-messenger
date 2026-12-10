@@ -1,5 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
-import type { roomStore } from '@fluux/sdk/stores'
+import { statSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import type { DemoClient } from '@fluux/sdk/demo'
+import type { chatStore, roomStore } from '@fluux/sdk/stores'
+import type { useSettingsStore } from '../apps/fluux/src/stores/settingsStore'
+import { keepJson, waitForActions } from './harness/messageInteraction'
 import { TYPING_TIMEOUT_MS } from '../packages/fluux-sdk/src/stores/typingTimeout'
 import { armPinBurst, finishPinBurst } from './harness/pinBurst'
 import { withPinWindow, type PinGrowthStep } from './harness/pinWindow'
@@ -1977,6 +1982,120 @@ test.describe('Send-stick diagnostic (1:1)', () => {
 
     expect(after.lastVisible, 'the reconciled last message must be fully visible at the bottom').toBe(true)
     expect(after.distFromBottom ?? 999, 'the view must be pinned to the bottom after reconcile').toBeLessThan(AT_BOTTOM_OK_PX)
+  })
+})
+
+test.describe('Reaction toolbar at the live edge', () => {
+  test.use({ viewport: { width: 1100, height: 640 }, deviceScaleFactor: 1 })
+
+  // FLM-1313: keep the chat pinned in every frame when a toolbar reaction grows the image above the latest text.
+  test('reacting to an image above the latest message keeps the bottom pinned', async ({ page, browser, baseURL }, testInfo) => {
+    const jid = 'emma@fluux.chat'
+    const id = 'reaction-portrait'
+    const tailId = 'reaction-following-text'
+    const name = 'portrait-600x800.jpg'
+    const portrait = fileURLToPath(new URL(`./fixtures/media/${name}`, import.meta.url))
+    const origin = new URL(baseURL!).origin
+    const src = `${origin}/demo/${name}`
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url())
+      if (url.href === src) return route.fulfill({ contentType: 'image/jpeg', path: portrait })
+      return url.origin === origin ? route.continue() : route.abort()
+    })
+    await loadDemo(page)
+    await page.evaluate(() => (window as unknown as { __demoClient: DemoClient }).__demoClient.stopAnimation())
+    await activateChat(page, jid)
+    await page.evaluate(({ jid, id, src, name, size }) => {
+      const demo = window as unknown as { __demoClient: DemoClient; __settingsStore: typeof useSettingsStore }
+      demo.__settingsStore.getState().setMediaAutoDownload('always')
+      demo.__demoClient.emitSDK('chat:message', { message: { id, from: jid, body: '',
+        type: 'chat', conversationId: jid, isOutgoing: false, timestamp: new Date(),
+        attachment: { url: src, name, size, width: 600, height: 800, mediaType: 'image/jpeg' },
+      }, isLiveArrival: true })
+    }, { jid, id, src, name, size: statSync(portrait).size })
+    const list = page.locator('[data-message-list]')
+    const row = list.locator(`.message-row[data-message-id="${id}"]`)
+    const chip = row.locator('[data-reaction-emoji="👍"]')
+    await expect.poll(() => row.locator('img').evaluateAll(imgs =>
+      imgs.some(img => (img as HTMLImageElement).naturalWidth === 600))).toBe(true)
+    await page.evaluate(({ jid, tailId }) => {
+      const demo = window as unknown as { __demoClient: DemoClient; __chatStore: typeof chatStore }
+      const text = demo.__chatStore.getState().messages.get(jid)?.find(message => message.id === 'demo-emma-9')
+      if (!text?.body) throw new Error('Missing plain text from the demo conversation')
+      demo.__demoClient.emitSDK('chat:message', { message: { id: tailId, type: 'chat', conversationId: jid,
+        from: text.from, body: text.body, isOutgoing: false, timestamp: new Date() }, isLiveArrival: true })
+    }, { jid, tailId })
+    const tail = list.locator('.message-row').last()
+    await expect(tail).toHaveAttribute('data-message-id', tailId)
+    await enableScrollTrace(page)
+    await list.evaluate(el => el.closest<HTMLElement>('[tabindex="0"]')!.focus())
+    const pinDone = page.waitForEvent('console', { predicate: async message =>
+      message.text().startsWith('[Scroll] PIN completed') && (await message.args()[1]?.jsonValue())?.trigger === 'fab' })
+    await page.keyboard.press('End')
+    expect((await (await pinDone).args()[1].jsonValue()).outcome).toBe('settled')
+    await expect(row).toBeInViewport()
+    await expect(row.locator('[data-reaction-emoji]')).toHaveCount(0)
+
+    // Locator hover can scroll a partially visible portrait into view before the click.
+    const body = (await row.locator('[data-message-body]').boundingBox())!
+    const viewport = (await list.boundingBox())!
+    await page.mouse.move(body.x + 140, Math.max(body.y + Math.min(body.height / 2, 45), viewport.y + 4))
+    await waitForActions(page, id)
+    const label = 'React with 👍'
+    const button = row.getByRole('button', { name: label, exact: true })
+    const bounds = (await button.boundingBox())!
+    const point = { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }
+    await page.mouse.move(point.x, point.y)
+    const hit = await page.evaluate(({ x, y }) => {
+      const target = document.elementFromPoint(x, y)
+      return { label: target?.closest('button')?.getAttribute('aria-label'), row: target?.closest('.message-row')?.getAttribute('data-message-id') }
+    }, point)
+    expect(hit).toEqual({ label, row: id })
+    await page.screenshot({ path: testInfo.outputPath('before-reaction.png') })
+
+    const trace: string[] = []
+    page.on('console', message => { if (message.text().startsWith('[Scroll]')) trace.push(message.text()) })
+    const recorder = await list.evaluateHandle((el, { id, tailId }) => {
+      const read = () => ({ top: el.scrollTop, total: el.scrollHeight, client: el.clientHeight,
+        distance: el.scrollHeight - el.clientHeight - el.scrollTop,
+        rowHeight: el.querySelector(`.message-row[data-message-id="${CSS.escape(id)}"]`)?.getBoundingClientRect().height ?? 0,
+        tailBottom: el.querySelector(`.message-row[data-message-id="${CSS.escape(tailId)}"]`)?.getBoundingClientRect().bottom ?? null,
+        viewportBottom: el.getBoundingClientRect().bottom,
+        hold: el.getAttribute('data-message-interaction'),
+        reacted: !!el.querySelector(`.message-row[data-message-id="${CSS.escape(id)}"] [data-reaction-emoji="👍"]`),
+      })
+      const before = read()
+      const frames: (ReturnType<typeof read> & { at: number })[] = []
+      let click: { trusted: boolean; label: string | null | undefined; row: string | null | undefined } | null = null
+      const finish = new Promise<void>((resolve, reject) => {
+        el.addEventListener('click', event => {
+          const target = event.target as Element
+          click = { trusted: event.isTrusted, label: target.closest('button')?.getAttribute('aria-label'),
+            row: target.closest('.message-row')?.getAttribute('data-message-id') }
+        }, { capture: true, once: true })
+        const sample = (at: number) => {
+          if (click) frames.push({ at, ...read() })
+          if (frames.filter(frame => frame.reacted).length >= 20) resolve()
+          else if (frames.length >= 240) reject(new Error('Reaction did not render within the frame window'))
+          else requestAnimationFrame(sample)
+        }
+        requestAnimationFrame(sample)
+      })
+      return { before, result: async () => { await finish; return { frames, click } } }
+    }, { id, tailId })
+    const before = await recorder.evaluate(rec => rec.before)
+    expect(before.total).toBeGreaterThan(before.client)
+    expect(before.distance, 'the click must start at the actual bottom').toBeLessThanOrEqual(1)
+    await page.mouse.click(point.x, point.y)
+    const { frames, click } = await recorder.evaluate(rec => rec.result())
+    await recorder.dispose()
+    await expect(chip).toHaveText('👍1')
+    await page.screenshot({ path: testInfo.outputPath('after-reaction.png') })
+    const maxDistance = Math.max(...frames.map(frame => frame.distance))
+    await keepJson('toolbar-reaction-frames', { browser: browser.version(), before, click, frames, maxDistance, trace })
+    expect(click).toEqual({ trusted: true, label, row: id })
+    expect(frames.at(-1)!.rowHeight, 'the first reaction must grow the clicked row').toBeGreaterThan(before.rowHeight)
+    expect(maxDistance, 'no sampled frame may open a gap below the newest message').toBeLessThanOrEqual(1)
   })
 })
 

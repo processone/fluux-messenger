@@ -1273,18 +1273,17 @@ export function useMessageListScroll({
     const tailRect = tail?.getBoundingClientRect()
     const wasAtLatest = windowAtLiveEdge !== false && getDistanceFromBottom(scroller) <= 1
     const bandHeight = typingBandRef?.current?.getBoundingClientRect().height ?? 0
-    // Acquisition clears the bottom ref, so transfers must read the unchanged live geometry.
-    // Include the same one-pixel endpoint as the interaction FAB: fractional WebKit layout can
-    // leave a pinned view there. A long row may extend above the scrollport while its bottom fits.
-    const keepTailVisible = windowAtLiveEdge !== false && getDistanceFromBottom(scroller) <= 1 &&
-      row === tail && rowRect.bottom > viewportRect.top && rowRect.bottom <= viewportRect.bottom
+    // Acquisition clears the bottom ref, so transfers use live geometry. Growth of any held
+    // row whose bottom is visible at the live edge can push the newest content below the fold.
+    const compensateHeldRowGrowth = wasAtLatest &&
+      rowRect.bottom > viewportRect.top && rowRect.bottom <= viewportRect.bottom
     const request = controller.beginInteractionHold({
       conversationId,
       desired: {
         kind: 'anchor', messageId: rowId,
         placement: {
           kind: 'top-offset', offsetPx: pixelOffset(bubble.getBoundingClientRect().top - viewportRect.top),
-          ...(keepTailVisible ? { rowHeightPx: pixelOffset(rowRect.height) } : {}),
+          ...(compensateHeldRowGrowth ? { rowHeightPx: pixelOffset(rowRect.height) } : {}),
           typingClearance: {
             bandHeightPx: bandHeight, currentBandHeightPx: bandHeight,
             controlTopPx: controlRect.top - viewportRect.top,

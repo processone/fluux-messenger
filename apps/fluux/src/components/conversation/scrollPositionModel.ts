@@ -66,7 +66,7 @@ export type TopOffsetAnchorPosition = {
      */
     kind: 'top-offset'
     offsetPx: PixelOffset
-    /** A bottom-visible tail hold compensates its own growth from this captured row height. */
+    /** A hold acquired at the live edge can compensate the held row’s growth, not later arrivals. */
     rowHeightPx?: PixelOffset
     /** Acquisition geometry, not the newest row: arrivals must not move an active action. */
     typingClearance?: {
