@@ -11,8 +11,9 @@ The `startup-recovery-lab` Cargo feature (and `FLUUX_STARTUP_LAB=1` for the
 Objective-C adapter):
 
 - refuses to start unless the bundle identifier is
-  `net.processone.fluux.startup-lab` and `HOME` equals
-  `FLUUX_STARTUP_LAB_HOME`, so it only ever runs on a disposable profile;
+  `net.processone.fluux.startup-lab` and both `HOME` and `CFFIXED_USER_HOME`
+  equal `FLUUX_STARTUP_LAB_HOME`. This keeps the app profile and WebKit's
+  IndexedDB, LocalStorage and caches together in the disposable home;
 - keeps secrets in memory (`macos_secrets/lab.rs`), optionally delaying each
   access by `FLUUX_STARTUP_LAB_CREDENTIAL_DELAY_MS` (at most 10000) to show the
   paused startup clock and its "Waiting for credential access…" status;
@@ -39,9 +40,13 @@ scripts/lab/startup-recovery/build.sh
 Builds the frontend, compiles the lab binary with `lab.conf.json` merged over the
 Tauri config, and assembles
 `apps/fluux/src-tauri/target/startup-lab/Fluux Startup Lab.app`. The bundle's
-executable is `launcher.sh`, which derives the disposable `HOME` and the fault
-switches from its arguments and then starts the real binary with the same
-arguments, so a Restart Fluux relaunch keeps them. A native build is
+executable is `launcher.sh`. It sets both home variables from `--lab-home`
+(or the bundled lab's default `home`) and forwards the fault switches. It
+carries over the macOS language list and locale before redirecting the home;
+explicit `-AppleLanguages` and `-AppleLocale` arguments take precedence.
+Restart Fluux keeps the selected home, fault switches and language settings.
+Use a fresh disposable directory for each independent run. The launcher does
+not copy or delete any old profile data under the real home. A native build is
 heavy: run one at a time. `SKIP_FRONTEND=1` reuses an existing `apps/fluux/dist`.
 
 ## Run
