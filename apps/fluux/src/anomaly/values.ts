@@ -654,6 +654,18 @@ export function localRefOverflowCount(): number {
   return overflow
 }
 
+/**
+ * Test-only: resolve once every token warm already in flight has settled.
+ *
+ * Starts no warm, unlike awaiting `warmToken`: a test waiting here still reads the
+ * unresolved sentinel when the code under test never began the warm. The sign is a
+ * real WebCrypto call, so a fixed number of event-loop turns races it on a loaded
+ * machine. Loops because a warm can start while an earlier one is awaited.
+ */
+export async function settleTokenWarmsForTesting(): Promise<void> {
+  while (tokenWarms.size > 0) await Promise.allSettled([...tokenWarms.values()])
+}
+
 /** Test-only: drop all derived state so a suite starts from a known baseline. */
 export function resetValuesForTesting(): void {
   tokens.clear()
