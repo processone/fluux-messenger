@@ -106,6 +106,7 @@
         "yesterday": "אתמול",
         "daysAgo": "לפני {{count}} ימים",
         "weeksAgo": "לפני {{count}} שבועות",
+        "weeksAgo_one": "לפני שבוע",
         "changeStatus": "שינוי סטטוס",
         "localTime": "השעה המקומית של איש הקשר",
         "monthsAgo": "לפני {{count}} חודשים",

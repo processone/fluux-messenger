@@ -46,6 +46,7 @@ export const changelog: ChangelogEntry[] = [
         'Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one',
         'Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them',
         'The first message no longer shows over the conversation header\'s shadow and coloured line when you scroll it under the header',
+        'Last-seen statuses use the correct singular for one week in Arabic, German, Hebrew, Italian and Portuguese',
         'Desktop: after you switch accounts or servers, a sign-in or reconnect that falls back from WebSocket to a direct connection now goes to the new account\'s own server, instead of through a connection set up for the previous one',
         'Signing in with a remembered session now stops when the server cannot prove it knows this device\'s sign-in token, or answers that token with an unexpected error; Fluux then forgets that token so the next sign-in uses your password, or says in the error that it could not. After a temporary server failure, Fluux keeps the token for the next sign-in',
         'Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive',

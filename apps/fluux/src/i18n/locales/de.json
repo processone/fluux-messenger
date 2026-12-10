@@ -106,6 +106,7 @@
         "yesterday": "gestern",
         "daysAgo": "vor {{count}} Tagen",
         "weeksAgo": "vor {{count}} Wochen",
+        "weeksAgo_one": "vor {{count}} Woche",
         "changeStatus": "Status ändern",
         "localTime": "Ortszeit des Kontakts",
         "monthsAgo": "vor {{count}} Monaten",
