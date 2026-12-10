@@ -2149,5 +2149,22 @@
                 "body": "Tego adresu konta nie można użyć do logowania, więc nie wysłano danych logowania. Wpisz go jako name@example.com, bez portu i ścieżki, a następnie połącz się."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "O poziomach TLS",
+        "minimumTitle": "O poziomach minimalnych",
+        "rule": "Jeśli ustawisz minimum, Fluux blokuje logowanie, gdy połączenie go nie spełnia.",
+        "scope": "Te poziomy opisują TLS między Fluux a Twoim serwerem, nie szyfrowanie wiadomości od końca do końca ani połączenia między serwerami.",
+        "requirements": "Poziomy 1–3 wymagają zweryfikowanej tożsamości serwera, zatwierdzonego zestawu szyfrów i zatwierdzonej metody wymiany kluczy.",
+        "level": "Poziom {{level}}",
+        "level1": "TLS 1.2 z klasyczną wymianą kluczy.",
+        "level2": "TLS 1.3 z klasyczną wymianą kluczy.",
+        "level3": "TLS 1.3 z hybrydową postkwantową wymianą kluczy (klasyczną i ML-KEM).",
+        "level0": "Poziom 0 ostrzega o przestarzałym algorytmie; nie można go wybrać jako minimum.",
+        "none": "Zachowuje normalne negocjowanie bez dodatkowego wymagania poziomu TLS.",
+        "accept1": "Akceptuje poziomy 1, 2 i 3.",
+        "accept2": "Akceptuje poziomy 2 i 3.",
+        "accept3": "Akceptuje tylko poziom 3.",
+        "availability": "Nowe opcje zależą od tego, co ta wersja aplikacji może wymusić, a nie od poziomu bieżącego połączenia."
     }
 }

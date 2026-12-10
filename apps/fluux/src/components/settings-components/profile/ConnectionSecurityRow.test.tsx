@@ -90,7 +90,7 @@ describe('live connection row', () => {
   it('does not claim encryption when native reporting is unavailable', () => {
     state.connectionSecurity = null
     render(view())
-    const row = screen.getByRole('button')
+    const row = screen.getByRole('button', { name: /^Connection/ })
     expect(row).toHaveTextContent('Not available')
     expect(row).not.toHaveTextContent('Encrypted')
   })

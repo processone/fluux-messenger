@@ -2139,5 +2139,22 @@
                 "body": "Ezzel a fiókcímmel nem lehet bejelentkezni, ezért nem küldtünk bejelentkezési adatokat. Adja meg name@example.com formában, port és elérési út nélkül, majd csatlakozzon."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "A TLS-szintekről",
+        "minimumTitle": "A minimumszintekről",
+        "rule": "Ha minimumot állít be, a Fluux blokkolja a bejelentkezést, ha a kapcsolat nem teljesíti azt.",
+        "scope": "Ezek a szintek a Fluux és a kiszolgáló közötti TLS-t írják le, nem az üzenetek végpontok közötti titkosítását vagy a kiszolgálók közötti kapcsolatokat.",
+        "requirements": "Az 1–3. szint ellenőrzött kiszolgálóazonosságot, jóváhagyott titkosítási csomagot és jóváhagyott kulcscseremódszert igényel.",
+        "level": "{{level}}. szint",
+        "level1": "TLS 1.2 klasszikus kulcscserével.",
+        "level2": "TLS 1.3 klasszikus kulcscserével.",
+        "level3": "TLS 1.3 hibrid posztkvantum-kulcscserével (klasszikus és ML-KEM).",
+        "level0": "A 0. szint elavult algoritmusra figyelmeztet; nem választható minimumként.",
+        "none": "Megtartja a szokásos egyeztetést TLS-szintkövetelmény hozzáadása nélkül.",
+        "accept1": "Elfogadja az 1., 2. és 3. szintet.",
+        "accept2": "Elfogadja a 2. és 3. szintet.",
+        "accept3": "Csak a 3. szintet fogadja el.",
+        "availability": "Az új lehetőségek attól függnek, hogy az alkalmazás ezen verziója mit tud kikényszeríteni, nem az aktuális kapcsolat szintjétől."
     }
 }

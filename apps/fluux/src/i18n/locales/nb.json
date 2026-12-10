@@ -2139,5 +2139,22 @@
                 "body": "Denne kontoadressen kan ikke brukes til innlogging, så ingen innloggingsdata ble sendt. Skriv den inn som name@example.com uten port eller sti, og koble deretter til."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "Om TLS-nivåer",
+        "minimumTitle": "Om minimumsnivåer",
+        "rule": "Hvis du angir et minimum, blokkerer Fluux innlogging når forbindelsen ikke oppfyller det.",
+        "scope": "Disse nivåene beskriver TLS mellom Fluux og serveren din, ikke ende-til-ende-kryptering av meldinger eller forbindelser mellom servere.",
+        "requirements": "Nivå 1–3 krever en bekreftet serveridentitet, en godkjent chifferpakke og en godkjent metode for nøkkelutveksling.",
+        "level": "Nivå {{level}}",
+        "level1": "TLS 1.2 med klassisk nøkkelutveksling.",
+        "level2": "TLS 1.3 med klassisk nøkkelutveksling.",
+        "level3": "TLS 1.3 med hybrid postkvante-nøkkelutveksling (klassisk og ML-KEM).",
+        "level0": "Nivå 0 varsler om en foreldet algoritme; det kan ikke velges som minimum.",
+        "none": "Beholder vanlig forhandling uten å legge til et krav om TLS-nivå.",
+        "accept1": "Godtar nivå 1, 2 og 3.",
+        "accept2": "Godtar nivå 2 og 3.",
+        "accept3": "Godtar bare nivå 3.",
+        "availability": "Nye valg avhenger av hva denne appversjonen kan håndheve, ikke av det nåværende forbindelsesnivået."
     }
 }
