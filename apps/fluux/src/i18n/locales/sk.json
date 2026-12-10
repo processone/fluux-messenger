@@ -98,7 +98,9 @@
         "statusPlaceholder": "Čo sa deje?",
         "active": "Aktívny",
         "activeNow": "Práve aktívny",
-        "idle": "Nečinný",
+        "idleMinutes": "Nečinný {{count}}m",
+        "idleHours": "Nečinný {{count}}h",
+        "idleDays": "Nečinný {{count}}d",
         "lastSeen": "Naposledy videný {{time}}",
         "justNow": "práve teraz",
         "minutesAgo": "pred {{count}}m",
@@ -2165,5 +2167,20 @@
         "accept2": "Prijíma úrovne 2 a 3.",
         "accept3": "Prijíma iba úroveň 3.",
         "availability": "Nové možnosti závisia od toho, čo táto verzia aplikácie dokáže vynútiť, nie od úrovne aktuálneho spojenia."
+    },
+    "preview": {
+        "pollClosed": "Anketa uzavretá: {{title}}",
+        "photo": "Fotka",
+        "video": "Video",
+        "audio": "Zvuk",
+        "code": "Kód",
+        "text": "Text",
+        "pdf": "PDF",
+        "book": "Kniha",
+        "spreadsheet": "Tabuľka",
+        "presentation": "Prezentácia",
+        "document": "Dokument",
+        "archive": "Archív",
+        "file": "Súbor"
     }
 }

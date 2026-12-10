@@ -98,7 +98,9 @@
         "statusPlaceholder": "Ce se întâmplă?",
         "active": "Activ",
         "activeNow": "Activ acum",
-        "idle": "Inactiv",
+        "idleMinutes": "Inactiv {{count}}m",
+        "idleHours": "Inactiv {{count}}h",
+        "idleDays": "Inactiv {{count}}z",
         "lastSeen": "Văzut ultima dată {{time}}",
         "justNow": "chiar acum",
         "minutesAgo": "acum {{count}}m",
@@ -2162,5 +2164,20 @@
         "accept2": "Acceptă nivelurile 2 și 3.",
         "accept3": "Acceptă doar nivelul 3.",
         "availability": "Noile opțiuni depind de ce poate impune această versiune a aplicației, nu de nivelul conexiunii actuale."
+    },
+    "preview": {
+        "pollClosed": "Sondaj închis: {{title}}",
+        "photo": "Fotografie",
+        "video": "Video",
+        "audio": "Audio",
+        "code": "Cod",
+        "text": "Text",
+        "pdf": "PDF",
+        "book": "Carte",
+        "spreadsheet": "Foaie de calcul",
+        "presentation": "Prezentare",
+        "document": "Document",
+        "archive": "Arhivă",
+        "file": "Fișier"
     }
 }

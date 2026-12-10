@@ -52,6 +52,7 @@ export const changelog: ChangelogEntry[] = [
         'Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive',
         'Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect',
         'Signing in with a password over SCRAM now checks the server\'s proof that it knows your password. If the proof is wrong or missing, Fluux stops and says so instead of connecting',
+        'Previews of closed polls and of attachments without a file name, and a contact\'s idle time, now appear in your language instead of partly in English',
       ],
     }],
   },

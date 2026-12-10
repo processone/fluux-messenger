@@ -553,7 +553,7 @@ export type {
 // =============================================================================
 
 // Utility functions
-export { getLastSeenInfo, getPresenceLabel, getStatusText } from './utils/lastSeen'
+export { getLastSeenInfo } from './utils/lastSeen'
 export type { LastSeenInfo } from './utils/lastSeen'
 
 // Presence utilities
@@ -659,9 +659,9 @@ export {
 export type { ConsistentColorOptions } from './core/consistentColor'
 
 // Message preview utilities
-export { getAttachmentEmoji, formatMessagePreview, stripReplyQuote } from './utils/messagePreview'
+export { getAttachmentEmoji, getMessagePreview, stripReplyQuote } from './utils/messagePreview'
 export { stripQuotedLines } from './utils/previewQuotes'
-export type { AttachmentDisplay } from './utils/messagePreview'
+export type { AttachmentDisplay, AttachmentKind, MessagePreview } from './utils/messagePreview'
 export { forwardedCopyQuoteRange } from './utils/forwardedCopyQuote'
 export { isPreviewableMessage } from './stores/shared/lastMessageUtils'
 

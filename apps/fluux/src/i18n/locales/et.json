@@ -98,7 +98,9 @@
         "statusPlaceholder": "Mis toimub?",
         "active": "Aktiivne",
         "activeNow": "Praegu aktiivne",
-        "idle": "Jõude",
+        "idleMinutes": "Jõude {{count}} min",
+        "idleHours": "Jõude {{count}}h",
+        "idleDays": "Jõude {{count}}p",
         "lastSeen": "Viimati nähtud {{time}}",
         "justNow": "just praegu",
         "minutesAgo": "{{count}} min tagasi",
@@ -2158,5 +2160,20 @@
         "accept2": "Lubab tasemeid 2 ja 3.",
         "accept3": "Lubab ainult taset 3.",
         "availability": "Uued valikud sõltuvad sellest, mida see rakenduse versioon suudab jõustada, mitte praeguse ühenduse tasemest."
+    },
+    "preview": {
+        "pollClosed": "Küsitlus suletud: {{title}}",
+        "photo": "Foto",
+        "video": "Video",
+        "audio": "Heli",
+        "code": "Kood",
+        "text": "Tekst",
+        "pdf": "PDF",
+        "book": "Raamat",
+        "spreadsheet": "Arvutustabel",
+        "presentation": "Esitlus",
+        "document": "Dokument",
+        "archive": "Arhiiv",
+        "file": "Fail"
     }
 }

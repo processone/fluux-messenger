@@ -98,7 +98,9 @@
         "statusPlaceholder": "מה קורה?",
         "active": "פעיל",
         "activeNow": "פעיל עכשיו",
-        "idle": "לא פעיל",
+        "idleMinutes": "לא פעיל {{count}} דקות",
+        "idleHours": "לא פעיל {{count}} שעות",
+        "idleDays": "לא פעיל {{count}} ימים",
         "lastSeen": "נראה לאחרונה {{time}}",
         "justNow": "הרגע",
         "minutesAgo": "לפני {{count}} דקות",
@@ -2160,5 +2162,20 @@
         "accept2": "מאפשר רמות 2 ו־3.",
         "accept3": "מאפשר רק רמה 3.",
         "availability": "האפשרויות החדשות תלויות במה שגרסת האפליקציה הזו יכולה לאכוף, לא ברמת החיבור הנוכחי."
+    },
+    "preview": {
+        "pollClosed": "הסקר נסגר: {{title}}",
+        "photo": "תמונה",
+        "video": "וידאו",
+        "audio": "שמע",
+        "code": "קוד",
+        "text": "טקסט",
+        "pdf": "PDF",
+        "book": "ספר",
+        "spreadsheet": "גיליון אלקטרוני",
+        "presentation": "מצגת",
+        "document": "מסמך",
+        "archive": "ארכיון",
+        "file": "קובץ"
     }
 }

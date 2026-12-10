@@ -98,7 +98,9 @@
         "statusPlaceholder": "Què fas ara?",
         "active": "Actiu",
         "activeNow": "Actiu ara",
-        "idle": "Inactiu",
+        "idleMinutes": "Inactiu {{count}}m",
+        "idleHours": "Inactiu {{count}}h",
+        "idleDays": "Inactiu {{count}}d",
         "lastSeen": "Vist per última vegada {{time}}",
         "justNow": "ara mateix",
         "minutesAgo": "fa {{count}}m",
@@ -2160,5 +2162,20 @@
         "accept2": "Accepta els nivells 2 i 3.",
         "accept3": "Accepta només el nivell 3.",
         "availability": "Les noves opcions depenen del que aquesta versió de l’aplicació pot exigir, no del nivell de la connexió actual."
+    },
+    "preview": {
+        "pollClosed": "Enquesta tancada: {{title}}",
+        "photo": "Foto",
+        "video": "Vídeo",
+        "audio": "Àudio",
+        "code": "Codi",
+        "text": "Text",
+        "pdf": "PDF",
+        "book": "Llibre",
+        "spreadsheet": "Full de càlcul",
+        "presentation": "Presentació",
+        "document": "Document",
+        "archive": "Arxiu comprimit",
+        "file": "Fitxer"
     }
 }

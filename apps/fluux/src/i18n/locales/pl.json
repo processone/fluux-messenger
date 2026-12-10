@@ -98,7 +98,9 @@
         "statusPlaceholder": "Co robisz?",
         "active": "Aktywny",
         "activeNow": "Aktywny teraz",
-        "idle": "Bezczynny",
+        "idleMinutes": "Bezczynny {{count}} min",
+        "idleHours": "Bezczynny {{count}} godz.",
+        "idleDays": "Bezczynny {{count}} dni",
         "lastSeen": "Widziany ostatnio {{time}}",
         "justNow": "przed chwilą",
         "minutesAgo": "{{count}} min temu",
@@ -2166,5 +2168,20 @@
         "accept2": "Akceptuje poziomy 2 i 3.",
         "accept3": "Akceptuje tylko poziom 3.",
         "availability": "Nowe opcje zależą od tego, co ta wersja aplikacji może wymusić, a nie od poziomu bieżącego połączenia."
+    },
+    "preview": {
+        "pollClosed": "Ankieta zamknięta: {{title}}",
+        "photo": "Zdjęcie",
+        "video": "Film",
+        "audio": "Dźwięk",
+        "code": "Kod",
+        "text": "Tekst",
+        "pdf": "PDF",
+        "book": "Książka",
+        "spreadsheet": "Arkusz kalkulacyjny",
+        "presentation": "Prezentacja",
+        "document": "Dokument",
+        "archive": "Archiwum",
+        "file": "Plik"
     }
 }

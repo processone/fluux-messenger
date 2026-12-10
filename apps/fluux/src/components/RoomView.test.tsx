@@ -323,7 +323,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   getAvailableAffiliations: () => [],
   getAvailableRoles: () => [],
   // Pure functions used by child components (MessageBubble, PollBanner, PollCard)
-  formatMessagePreview: (msg: { body?: string }) => msg?.body || '',
+  getMessagePreview: (msg: { body?: string }) => ({ type: 'text', text: msg?.body || '' }),
   formatXMPPError: () => 'Error',
   hasVotedOnPoll: () => false,
   isPollExpired: () => false,

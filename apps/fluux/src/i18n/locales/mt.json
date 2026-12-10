@@ -98,7 +98,9 @@
         "statusPlaceholder": "X'qed jiġri?",
         "active": "Attiv",
         "activeNow": "Attiv issa",
-        "idle": "Mitluf",
+        "idleMinutes": "Mitluf {{count}}m",
+        "idleHours": "Mitluf {{count}}s",
+        "idleDays": "Mitluf {{count}}j",
         "lastSeen": "L-aħħar deher {{time}}",
         "justNow": "bħalissa",
         "minutesAgo": "{{count}}m ilu",
@@ -2170,5 +2172,20 @@
         "accept2": "Jaċċetta l-livelli 2 u 3.",
         "accept3": "Jaċċetta biss il-livell 3.",
         "availability": "L-għażliet il-ġodda jiddependu fuq dak li din il-verżjoni tal-app tista’ tinforza, mhux fuq il-livell tal-konnessjoni attwali."
+    },
+    "preview": {
+        "pollClosed": "L-istħarriġ magħluq: {{title}}",
+        "photo": "Ritratt",
+        "video": "Vidjow",
+        "audio": "Awdjo",
+        "code": "Kodiċi",
+        "text": "Test",
+        "pdf": "PDF",
+        "book": "Ktieb",
+        "spreadsheet": "Spreadsheet",
+        "presentation": "Preżentazzjoni",
+        "document": "Dokument",
+        "archive": "Arkivju",
+        "file": "Fajl"
     }
 }

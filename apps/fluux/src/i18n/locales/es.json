@@ -98,7 +98,9 @@
         "statusPlaceholder": "Que estas haciendo?",
         "active": "Activo",
         "activeNow": "Activo ahora",
-        "idle": "Inactivo",
+        "idleMinutes": "Inactivo {{count}}m",
+        "idleHours": "Inactivo {{count}}h",
+        "idleDays": "Inactivo {{count}}d",
         "lastSeen": "Visto {{time}}",
         "justNow": "ahora mismo",
         "minutesAgo": "hace {{count}}m",
@@ -2160,5 +2162,20 @@
         "accept2": "Acepta los niveles 2 y 3.",
         "accept3": "Acepta solo el nivel 3.",
         "availability": "Las nuevas opciones dependen de lo que esta versión de la aplicación pueda exigir, no del nivel de la conexión actual."
+    },
+    "preview": {
+        "pollClosed": "Encuesta cerrada: {{title}}",
+        "photo": "Foto",
+        "video": "Vídeo",
+        "audio": "Audio",
+        "code": "Código",
+        "text": "Texto",
+        "pdf": "PDF",
+        "book": "Libro",
+        "spreadsheet": "Hoja de cálculo",
+        "presentation": "Presentación",
+        "document": "Documento",
+        "archive": "Archivo comprimido",
+        "file": "Archivo"
     }
 }

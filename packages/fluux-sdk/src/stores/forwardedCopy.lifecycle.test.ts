@@ -12,7 +12,7 @@ import * as messageCache from '../utils/messageCache'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/storageScope'
 import { _resetForTesting } from './shared/throttledStorage'
 import { _clearAllTransientForTesting } from './shared/transientUnread'
-import { formatMessagePreview } from '../utils/messagePreview'
+import { getMessagePreview } from '../utils/messagePreview'
 import { forwardedCopyQuoteRange } from '../utils/forwardedCopyQuote'
 import { applyCorrection, correctionMarks, parseMessageContent } from '../core/modules/messagingUtils'
 
@@ -76,7 +76,7 @@ describe('forwarded copy receive lifecycle', () => {
     expect(resident()).toHaveLength(1)
     expect(resident()[0]).toMatchObject({ id: 'fwd-1', forwarded: { author: 'Bob', text: 'Ship it' } })
     // A conversation preview of a copy-only message shows the copied text, never an empty row.
-    expect(formatMessagePreview(resident()[0])).toBe('Ship it')
+    expect(getMessagePreview(resident()[0])).toEqual({ type: 'text', text: 'Ship it' })
   })
 
   it.each(['live', 'replayed'])('removes the copy from the open conversation and after a reload on a %s retraction', async mode => {
@@ -126,7 +126,7 @@ describe('marked forward receive lifecycle', () => {
     chatStore.setState({ messages: new Map() })
     await chatStore.getState().loadMessagesFromCache(peer, { limit: 50 })
     expect(hidden(resident()[0])).toEqual({ begin: 5, end: body.length })
-    expect(formatMessagePreview(resident()[0])).toBe('Look')
+    expect(getMessagePreview(resident()[0])).toEqual({ type: 'text', text: 'Look' })
   })
 
   it.each(['longer', 'shorter'])('keeps the copy and shows the whole new body after a %s edit, live and after a reload', async kind => {
@@ -143,7 +143,7 @@ describe('marked forward receive lifecycle', () => {
     expect(row.body).toBe(edited)
     expect(row.forwarded?.text).toBe('Ship it')
     expect(hidden(row)).toBeUndefined()
-    expect(formatMessagePreview(row)).toBe(edited)
+    expect(getMessagePreview(row)).toEqual({ type: 'text', text: edited })
 
     await messageCache.saveMessages('chat', resident())
     chatStore.setState({ messages: new Map() })

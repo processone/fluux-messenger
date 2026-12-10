@@ -98,7 +98,9 @@
         "statusPlaceholder": "무슨 일이 있나요?",
         "active": "활동 중",
         "activeNow": "지금 활동 중",
-        "idle": "유휴",
+        "idleMinutes": "유휴 {{count}}분",
+        "idleHours": "유휴 {{count}}시간",
+        "idleDays": "유휴 {{count}}일",
         "lastSeen": "마지막 접속 {{time}}",
         "justNow": "방금",
         "minutesAgo": "{{count}}분 전",
@@ -2156,5 +2158,20 @@
         "accept2": "수준 2, 3을 허용합니다.",
         "accept3": "수준 3만 허용합니다.",
         "availability": "새 선택 항목은 현재 연결 수준이 아니라 이 앱 빌드가 강제할 수 있는 수준에 따라 달라집니다."
+    },
+    "preview": {
+        "pollClosed": "투표 종료됨: {{title}}",
+        "photo": "사진",
+        "video": "동영상",
+        "audio": "오디오",
+        "code": "코드",
+        "text": "텍스트",
+        "pdf": "PDF",
+        "book": "도서",
+        "spreadsheet": "스프레드시트",
+        "presentation": "프레젠테이션",
+        "document": "문서",
+        "archive": "압축 파일",
+        "file": "파일"
     }
 }

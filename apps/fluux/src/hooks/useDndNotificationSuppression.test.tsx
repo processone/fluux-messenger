@@ -93,7 +93,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
       }),
       subscribe: vi.fn(() => vi.fn()),
     },
-    formatMessagePreview: vi.fn(() => 'test message'),
+    getMessagePreview: vi.fn(() => ({ type: 'text', text: 'test message' })),
   }
 })
 

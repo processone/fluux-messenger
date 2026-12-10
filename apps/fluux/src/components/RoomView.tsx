@@ -1437,6 +1437,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
     // Reply-target avatar resolved to primitives in the list layer (resolveReplyAvatar)
     // and passed in — so this callback reads no `room` and the row memo stays bail-able.
     () => ({ avatarUrl: replyAvatarUrl, avatarIdentifier: replyAvatarIdentifier ?? 'unknown' }),
+    t,
     isDarkMode
   )
 

@@ -98,7 +98,9 @@
         "statusPlaceholder": "Mitä kuuluu?",
         "active": "Aktiivinen",
         "activeNow": "Aktiivinen nyt",
-        "idle": "Toimeton",
+        "idleMinutes": "Toimeton {{count}} min",
+        "idleHours": "Toimeton {{count}}t",
+        "idleDays": "Toimeton {{count}} pv",
         "lastSeen": "Nähty viimeksi {{time}}",
         "justNow": "juuri nyt",
         "minutesAgo": "{{count}} min sitten",
@@ -2156,5 +2158,20 @@
         "accept2": "Hyväksyy tasot 2 ja 3.",
         "accept3": "Hyväksyy vain tason 3.",
         "availability": "Uudet valinnat riippuvat siitä, mitä tämä sovellusversio voi vaatia, eivät nykyisen yhteyden tasosta."
+    },
+    "preview": {
+        "pollClosed": "Äänestys suljettu: {{title}}",
+        "photo": "Kuva",
+        "video": "Video",
+        "audio": "Ääni",
+        "code": "Koodi",
+        "text": "Teksti",
+        "pdf": "PDF",
+        "book": "Kirja",
+        "spreadsheet": "Laskentataulukko",
+        "presentation": "Esitys",
+        "document": "Asiakirja",
+        "archive": "Pakattu tiedosto",
+        "file": "Tiedosto"
     }
 }

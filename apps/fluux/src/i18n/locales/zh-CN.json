@@ -98,7 +98,9 @@
         "statusPlaceholder": "发生什么事了？",
         "active": "活跃",
         "activeNow": "当前活跃",
-        "idle": "空闲",
+        "idleMinutes": "空闲 {{count}} 分钟",
+        "idleHours": "空闲 {{count}} 小时",
+        "idleDays": "空闲 {{count}} 天",
         "lastSeen": "最后上线：{{time}}",
         "justNow": "刚刚",
         "minutesAgo": "{{count}} 分钟前",
@@ -2156,5 +2158,20 @@
         "accept2": "接受级别 2 和 3。",
         "accept3": "仅接受级别 3。",
         "availability": "新的选项取决于此应用版本能够强制执行的级别，而不是当前连接的级别。"
+    },
+    "preview": {
+        "pollClosed": "投票已关闭：{{title}}",
+        "photo": "照片",
+        "video": "视频",
+        "audio": "音频",
+        "code": "代码",
+        "text": "文本",
+        "pdf": "PDF",
+        "book": "电子书",
+        "spreadsheet": "电子表格",
+        "presentation": "演示文稿",
+        "document": "文档",
+        "archive": "压缩包",
+        "file": "文件"
     }
 }

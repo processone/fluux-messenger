@@ -98,7 +98,9 @@
         "statusPlaceholder": "Hvað er að gerast?",
         "active": "Virkur",
         "activeNow": "Virkur núna",
-        "idle": "Óvirkur",
+        "idleMinutes": "Óvirkur {{count}} mín",
+        "idleHours": "Óvirkur {{count}} klst",
+        "idleDays": "Óvirkur {{count}} d",
         "lastSeen": "Síðast séð {{time}}",
         "justNow": "rétt í þessu",
         "minutesAgo": "{{count}} mín síðan",
@@ -2156,5 +2158,20 @@
         "accept2": "Samþykkir stig 2 og 3.",
         "accept3": "Samþykkir aðeins stig 3.",
         "availability": "Nýir valkostir ráðast af því sem þessi útgáfa forritsins getur framfylgt, ekki af núverandi tengingarstigi."
+    },
+    "preview": {
+        "pollClosed": "Könnun lokað: {{title}}",
+        "photo": "Mynd",
+        "video": "Myndskeið",
+        "audio": "Hljóð",
+        "code": "Kóði",
+        "text": "Texti",
+        "pdf": "PDF",
+        "book": "Bók",
+        "spreadsheet": "Töflureiknir",
+        "presentation": "Kynning",
+        "document": "Skjal",
+        "archive": "Safnskrá",
+        "file": "Skrá"
     }
 }
