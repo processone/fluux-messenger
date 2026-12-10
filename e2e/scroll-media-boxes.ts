@@ -134,11 +134,13 @@ async function installRecorder(page: Page) {
   })
 }
 
-async function wheelPass(page: Page, phase: string, dy: number, steps: number) {
+async function wheelPass(page: Page, phase: string, direction: -1 | 1) {
   await page.evaluate(p => { const r = (window as any).__mediaScroll; r.phase = p; r.on = true }, phase)
-  for (let i = 0; i < steps; i++) {
-    await page.mouse.wheel(0, dy)
-    await page.waitForTimeout(16)
+  // Keep 6,000px of wheel input per pass without paying for 150 browser round trips.
+  // Pace the larger steps so images can finish loading while the reader is still moving.
+  for (let i = 0; i < 60; i++) {
+    await page.mouse.wheel(0, direction * 100)
+    await page.waitForTimeout(32)
   }
   await page.waitForTimeout(400)
   await page.evaluate(() => { (window as any).__mediaScroll.on = false })
@@ -216,10 +218,10 @@ for (const mode of ['images-with-size', 'images-without-size', 'text-only'] as M
     await installRecorder(page)
     await page.locator('[data-message-list]').first().hover()
     // 1: first pass up — images fetched from the server while the reader scrolls.
-    await wheelPass(page, 'up-cold', -40, 150)
+    await wheelPass(page, 'up-cold', -1)
     // 2: back down, then 3: up again over images already fetched (remount from the cache).
-    await wheelPass(page, 'down-warm', 40, 150)
-    await wheelPass(page, 'up-warm', -40, 150)
+    await wheelPass(page, 'down-warm', 1)
+    await wheelPass(page, 'up-warm', -1)
     const data = await page.evaluate(() => { const r = (window as any).__mediaScroll; return { frames: r.frames, writes: r.writes, wheel: r.wheel } })
     const { summary, jumps } = analyse(data.frames)
     const wheelPx = Object.fromEntries(['up-cold', 'down-warm', 'up-warm'].map(p =>
