@@ -2147,5 +2147,22 @@
                 "body": "Su šiuo paskyros adresu prisijungti negalima, todėl prisijungimo duomenys neišsiųsti. Įveskite jį kaip name@example.com, be prievado ar kelio, ir prisijunkite."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "Apie TLS lygius",
+        "minimumTitle": "Apie mažiausius lygius",
+        "rule": "Jei nustatote minimumą, „Fluux“ neleidžia prisijungti, kai ryšys jo neatitinka.",
+        "scope": "Šie lygiai apibūdina TLS tarp „Fluux“ ir jūsų serverio, o ne ištisinį pranešimų šifravimą ar ryšius tarp serverių.",
+        "requirements": "1–3 lygiams reikia patvirtintos serverio tapatybės, patvirtinto šifrų rinkinio ir patvirtinto raktų mainų metodo.",
+        "level": "{{level}} lygis",
+        "level1": "TLS 1.2 su klasikiniais raktų mainais.",
+        "level2": "TLS 1.3 su klasikiniais raktų mainais.",
+        "level3": "TLS 1.3 su hibridiniais pokvantiniais raktų mainais (klasikiniais ir ML-KEM).",
+        "level0": "0 lygis įspėja apie pasenusį algoritmą; jo negalima pasirinkti kaip minimumo.",
+        "none": "Išlaiko įprastą derinimą be papildomo TLS lygio reikalavimo.",
+        "accept1": "Priima 1, 2 ir 3 lygius.",
+        "accept2": "Priima 2 ir 3 lygius.",
+        "accept3": "Priima tik 3 lygį.",
+        "availability": "Nauji pasirinkimai priklauso nuo to, ką ši programos versija gali užtikrinti, o ne nuo dabartinio ryšio lygio."
     }
 }

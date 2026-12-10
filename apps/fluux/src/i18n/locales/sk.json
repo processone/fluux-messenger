@@ -2148,5 +2148,22 @@
                 "body": "Túto adresu účtu nemožno použiť na prihlásenie, takže neboli odoslané žiadne prihlasovacie údaje. Zadajte ju v tvare name@example.com bez portu a cesty a potom sa pripojte."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "O úrovniach TLS",
+        "minimumTitle": "O minimálnych úrovniach",
+        "rule": "Ak nastavíte minimum, Fluux zablokuje prihlásenie, keď ho spojenie nespĺňa.",
+        "scope": "Tieto úrovne opisujú TLS medzi Fluux a vaším serverom, nie koncové šifrovanie správ ani spojenia medzi servermi.",
+        "requirements": "Úrovne 1–3 vyžadujú overenú identitu servera, schválenú šifrovaciu sadu a schválenú metódu výmeny kľúčov.",
+        "level": "Úroveň {{level}}",
+        "level1": "TLS 1.2 s klasickou výmenou kľúčov.",
+        "level2": "TLS 1.3 s klasickou výmenou kľúčov.",
+        "level3": "TLS 1.3 s hybridnou postkvantovou výmenou kľúčov (klasickou a ML-KEM).",
+        "level0": "Úroveň 0 varuje pred zastaraným algoritmom; nemožno ju zvoliť ako minimum.",
+        "none": "Zachováva bežné vyjednávanie bez pridania požiadavky na úroveň TLS.",
+        "accept1": "Prijíma úrovne 1, 2 a 3.",
+        "accept2": "Prijíma úrovne 2 a 3.",
+        "accept3": "Prijíma iba úroveň 3.",
+        "availability": "Nové možnosti závisia od toho, čo táto verzia aplikácie dokáže vynútiť, nie od úrovne aktuálneho spojenia."
     }
 }

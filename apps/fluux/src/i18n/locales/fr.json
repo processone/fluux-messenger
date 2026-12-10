@@ -2142,5 +2142,22 @@
                 "body": "Cette adresse de compte ne peut pas servir à la connexion ; aucune donnée de connexion n’a donc été envoyée. Saisissez-la sous la forme name@example.com, sans port ni chemin, puis connectez-vous."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "À propos des niveaux TLS",
+        "minimumTitle": "À propos des niveaux minimaux",
+        "rule": "Si vous fixez un niveau minimal, Fluux refuse la connexion si le niveau requis n’est pas atteint.",
+        "scope": "Ces niveaux décrivent la liaison TLS entre Fluux et votre serveur, pas le chiffrement de bout en bout des messages ni les connexions entre serveurs.",
+        "requirements": "Les niveaux 1 à 3 exigent une identité de serveur vérifiée ainsi qu’une suite cryptographique et une méthode d’échange de clés autorisées.",
+        "level": "Niveau {{level}}",
+        "level1": "TLS 1.2 avec échange de clés classique.",
+        "level2": "TLS 1.3 avec échange de clés classique.",
+        "level3": "TLS 1.3 avec échange de clés hybride post-quantique (classique et ML-KEM).",
+        "level0": "Le niveau 0 signale un algorithme obsolète ; il ne peut pas être choisi comme minimum.",
+        "none": "Conserve la négociation habituelle sans imposer de niveau TLS.",
+        "accept1": "Accepte les niveaux 1, 2 et 3.",
+        "accept2": "Accepte les niveaux 2 et 3.",
+        "accept3": "Accepte uniquement le niveau 3.",
+        "availability": "Les nouveaux choix dépendent des niveaux que cette version de Fluux peut imposer, pas du niveau de la connexion en cours."
     }
 }

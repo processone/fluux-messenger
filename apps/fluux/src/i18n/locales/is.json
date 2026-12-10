@@ -2139,5 +2139,22 @@
                 "body": "Ekki er hægt að skrá sig inn með þessu vistfangi aðgangs, svo engin innskráningargögn voru send. Sláðu það inn sem name@example.com, án gáttar eða slóðar, og tengstu síðan."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "Um TLS-stig",
+        "minimumTitle": "Um lágmarksstig",
+        "rule": "Ef þú velur lágmark hindrar Fluux innskráningu þegar tengingin uppfyllir það ekki.",
+        "scope": "Þessi stig lýsa TLS milli Fluux og netþjónsins þíns, ekki enda-í-enda dulritun skilaboða eða tengingum milli netþjóna.",
+        "requirements": "Stig 1–3 krefjast staðfests auðkennis netþjóns, samþykktrar dulmálssvítu og samþykktrar aðferðar við lyklaskipti.",
+        "level": "Stig {{level}}",
+        "level1": "TLS 1.2 með hefðbundnum lyklaskiptum.",
+        "level2": "TLS 1.3 með hefðbundnum lyklaskiptum.",
+        "level3": "TLS 1.3 með blönduðum lyklaskiptum sem standast skammtatölvur (hefðbundin og ML-KEM).",
+        "level0": "Stig 0 varar við úreltu reikniriti; ekki er hægt að velja það sem lágmark.",
+        "none": "Heldur venjulegu samkomulagsferli án þess að bæta við kröfu um TLS-stig.",
+        "accept1": "Samþykkir stig 1, 2 og 3.",
+        "accept2": "Samþykkir stig 2 og 3.",
+        "accept3": "Samþykkir aðeins stig 3.",
+        "availability": "Nýir valkostir ráðast af því sem þessi útgáfa forritsins getur framfylgt, ekki af núverandi tengingarstigi."
     }
 }
