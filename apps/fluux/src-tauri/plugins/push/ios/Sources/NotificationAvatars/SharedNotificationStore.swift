@@ -60,6 +60,8 @@ struct SharedNames: Codable {
     var roomParticipants: [String: SharedRoomParticipants] = [:]
     var conversations: [ShortcutConversation] = []
     var account: String?
+    /// Set by the names writer: changes with the account and is never derived from it.
+    var publication: String?
     var preserveIfEmpty = false
 
     init(contacts: [String: String] = [:], rooms: [String: String] = [:],
@@ -70,7 +72,7 @@ struct SharedNames: Codable {
         self.account = account
     }
 
-    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, conversations, account, preserveIfEmpty }
+    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, conversations, account, publication, preserveIfEmpty }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -80,6 +82,7 @@ struct SharedNames: Codable {
         avatars = try values.decodeIfPresent([String: String].self, forKey: .avatars) ?? [:]
         roomParticipants = try values.decodeIfPresent([String: SharedRoomParticipants].self, forKey: .roomParticipants) ?? [:]
         account = try values.decodeIfPresent(String.self, forKey: .account)
+        publication = try values.decodeIfPresent(String.self, forKey: .publication)
         preserveIfEmpty = try values.decodeIfPresent(Bool.self, forKey: .preserveIfEmpty) ?? false
     }
 
@@ -91,6 +94,7 @@ struct SharedNames: Codable {
         try values.encode(avatars, forKey: .avatars)
         try values.encode(roomParticipants, forKey: .roomParticipants)
         try values.encodeIfPresent(account, forKey: .account)
+        try values.encodeIfPresent(publication, forKey: .publication)
     }
 
     @available(macOS 14.0, *)
@@ -136,16 +140,16 @@ enum NotificationMirror {
         let files = FileManager.default
         let directory = root.appendingPathComponent("Avatars", isDirectory: true)
         let old = SharedNames.load(root: root)
-        // The diagnostic journal records and shares only while this file confirms the published owner.
+        // The diagnostic journal records and shares only while this file names the published publication.
         // It is withdrawn before an account change, so a publication that fails leaves the journal closed.
-        // Its id changes with the account and is never derived from it.
+        // Empty for names an earlier build published, which keeps the journal it recorded for them.
+        let publication = old.account == input.account ? old.publication ?? "" : UUID().uuidString
         let owner = root.appendingPathComponent("NotificationOwner")
         if old.account != input.account { try? files.removeItem(at: owner) }
         func confirm() {
-            guard old.account != input.account || !files.fileExists(atPath: owner.path) else { return }
-            // An empty id keeps the journal an earlier build recorded for this same account.
-            try? Data((old.account == input.account ? "" : UUID().uuidString).utf8)
-                .write(to: owner, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            let data = Data(publication.utf8)
+            guard (try? Data(contentsOf: owner)) != data else { return }
+            try? data.write(to: owner, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
         if input.preserveIfEmpty, input.account != nil, old.account == input.account,
            input.contacts.isEmpty, input.rooms.isEmpty, input.avatars.isEmpty { return confirm() }
@@ -163,6 +167,7 @@ enum NotificationMirror {
             names.roomParticipants = previous.merging(input.roomParticipants) { _, current in current }
                 .filter { input.rooms[$0.key] != nil }
         }
+        names.publication = publication
         if old.account != names.account || names.account == nil {
             try JSONEncoder().encode(SharedNames()).write(to: root.appendingPathComponent("NotificationNames.json"),
                                                         options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

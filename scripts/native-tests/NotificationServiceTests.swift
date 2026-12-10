@@ -350,20 +350,23 @@ import UniformTypeIdentifiers
     }
 
     /// Intent (the same plan): account isolation holds. The app switches accounts while the extension,
-    /// another process, handles a push of the old account, while its journal writes fail, or when the
-    /// new names cannot be written; nothing about the old account may reach the share export afterwards.
+    /// another process, handles a push of the old account, while its journal writes fail, when the new
+    /// names or their confirmation cannot be written, or when the app stops between the two; nothing
+    /// about the old account may reach the share export afterwards.
     static func accountSwitchJournal() throws {
         let old = "juliet@capulet.example"
         let new = "nurse@capulet.example"
         var failures: [String] = []
-        enum Switch { case pushBefore, pushDuring, locked, lockedFromEarlierBuild, lockedSignOut, unpublished, unpublishedSignOut, unpublishedLocked }
+        enum Switch { case pushBefore, pushDuring, locked, lockedFromEarlierBuild, lockedSignOut, unpublished, unpublishedSignOut, unpublishedLocked, stuck, stuckUnpublished, interrupted }
         for kind in [Switch.pushBefore, .pushDuring, .locked, .lockedFromEarlierBuild, .lockedSignOut,
-                     .unpublished, .unpublishedSignOut, .unpublishedLocked] {
+                     .unpublished, .unpublishedSignOut, .unpublishedLocked, .stuck, .stuckUnpublished, .interrupted] {
+            // Each case starts in a fresh app process.
+            NotificationDiagnostic.publicationFailed = false
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
             let namesFile = root.appendingPathComponent("NotificationNames.json")
-            if kind == .lockedFromEarlierBuild {
+            if kind == .lockedFromEarlierBuild || kind == .interrupted {
                 // An earlier build left a journal and names, and no confirmation of their owner.
                 let journal = try NotificationDiagnostic(root: root)
                 try journal.activate()
@@ -394,11 +397,15 @@ import UniformTypeIdentifiers
             }
             let current = { SharedNames.load(root: root) }
             let next = kind == .lockedSignOut || kind == .unpublishedSignOut ? nil : new
-            /// The app's own steps: publish the names, then rotate the journal, best effort.
+            /// The app's own steps: publish the names, then follow the publication in the journal.
+            func publish(_ names: SharedNames) {
+                let changed = current().account != names.account || names.account == nil
+                try? NotificationMirror.writeNames(names, root: root)
+                NotificationDiagnostic.published(root: root, account: names.account, changed: changed)
+            }
             func switchAccount(beforePublishing: () -> Void = {}) {
                 beforePublishing()
-                try? NotificationMirror.writeNames(SharedNames(account: next), root: root)
-                try? NotificationDiagnostic(root: root).reset(active: next != nil)
+                publish(SharedNames(account: next))
             }
             // Another connection holds the journal past its busy timeout: the app cannot clear it.
             func switchWhileLocked() {
@@ -408,9 +415,11 @@ import UniformTypeIdentifiers
                 switchAccount()
                 sqlite3_close(locker)
             }
-            /// The filesystem refuses to replace the names, so the old ones stay published.
-            func setImmutable(_ value: Bool) throws {
-                try FileManager.default.setAttributes([.immutable: value], ofItemAtPath: namesFile.path)
+            let confirmation = root.appendingPathComponent("NotificationOwner")
+            /// The filesystem refuses to replace or remove the file: names keep the old account,
+            /// a confirmation stays as it was.
+            func setImmutable(_ value: Bool, _ files: [URL]) throws {
+                for file in files { try FileManager.default.setAttributes([.immutable: value], ofItemAtPath: file.path) }
             }
             switch kind {
             case .pushBefore:
@@ -427,11 +436,26 @@ import UniformTypeIdentifiers
                 switchWhileLocked()
             case .unpublished, .unpublishedSignOut, .unpublishedLocked:
                 deliver(to: old, loadNames: current)
-                try setImmutable(true)
+                try setImmutable(true, [namesFile])
                 if kind == .unpublishedLocked { switchWhileLocked() } else { switchAccount() }
                 precondition(current().account == old, "The old names must still be published")
+                // The app restarts: only what the failed publication left on disk can close the journal.
+                NotificationDiagnostic.publicationFailed = false
                 // The extension still sees the old owner and keeps receiving that account's pushes.
                 deliver(to: old, loadNames: current)
+            case .stuck, .stuckUnpublished:
+                deliver(to: old, loadNames: current)
+                try setImmutable(true, kind == .stuck ? [confirmation] : [confirmation, namesFile])
+                switchAccount()
+                precondition(current().account == (kind == .stuck ? new : old), "Unexpected published names")
+                deliver(to: old, loadNames: current)
+            case .interrupted:
+                // The app stops once the new names are written, before it confirms them or resets the journal.
+                try NotificationMirror.writeNames(SharedNames(account: new), root: root)
+                try FileManager.default.removeItem(at: confirmation)
+                var relaunch = SharedNames(account: new)
+                relaunch.preserveIfEmpty = true
+                publish(relaunch)
             }
             /// What the share sheet would hand out, without the group of current observations it adds.
             func shared() throws -> [String] {
@@ -443,15 +467,19 @@ import UniformTypeIdentifiers
             let atOnce = try shared()
             // The app's periodic cleanup, which opens a session again for a signed-in account.
             if next != nil { try NotificationDiagnostic(root: root).activate() }
-            if [.unpublished, .unpublishedSignOut, .unpublishedLocked].contains(kind) { deliver(to: old, loadNames: current) }
+            if [.unpublished, .unpublishedSignOut, .unpublishedLocked, .stuckUnpublished].contains(kind) {
+                deliver(to: old, loadNames: current)
+            }
             let afterCleanup = try shared()
-            if kind == .unpublishedSignOut { try setImmutable(false) }
+            if kind == .unpublishedSignOut { try setImmutable(false, [namesFile]) }
             print("\(kind): the share export holds \(atOnce), after cleanup \(afterCleanup)")
             if !atOnce.isEmpty || !afterCleanup.isEmpty { failures.append("\(kind): the share export holds \(atOnce + afterCleanup)") }
             if let next {
-                if kind == .unpublished || kind == .unpublishedLocked {
-                    try setImmutable(false)
-                    switchAccount()
+                if [.unpublished, .unpublishedLocked, .stuck, .stuckUnpublished].contains(kind) {
+                    // Storage recovers, and the app publishes the account again.
+                    if kind != .stuck { try setImmutable(false, [namesFile]) }
+                    if kind == .stuck || kind == .stuckUnpublished { try setImmutable(false, [confirmation]) }
+                    publish(SharedNames(account: next))
                 }
                 deliver(to: next, loadNames: current)
                 let recorded = try shared().filter { !$0.hasPrefix("widget") }

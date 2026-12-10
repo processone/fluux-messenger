@@ -69,11 +69,36 @@ final class NotificationDiagnostic {
         do { let result = try work(); try sql("COMMIT"); return result }
         catch { try? sql("ROLLBACK"); throw error }
     }
-    /// The names writer's confirmation of the published owner. Names without one, after a failed
-    /// publication, close the journal; before any names there is no owner to confuse.
+    /// Set while this app process's latest publication failed: the previous owner's files remain,
+    /// possibly with a confirmation that could not be withdrawn.
+    static var publicationFailed = false
+    private struct Published: Decodable {
+        let account: String?
+        let publication: String?
+        static var file: String { "NotificationNames.json" }
+        init?(root: URL) {
+            guard let data = try? Data(contentsOf: root.appendingPathComponent(Self.file)),
+                  let names = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+            self = names
+        }
+    }
+    /// The app's journal step after publishing the names of `account`.
+    static func published(root: URL, account: String?, changed: Bool) {
+        publicationFailed = Published(root: root)?.account != account
+        guard let journal = try? NotificationDiagnostic(root: root) else { return }
+        if changed { try? journal.reset(active: account != nil) } else { try? journal.activate() }
+    }
+    /// The published names' publication, once the writer confirmed it. Anything else closes the journal;
+    /// before any names there is no owner to confuse.
     private func owner() -> String? {
-        if let data = try? Data(contentsOf: root.appendingPathComponent("NotificationOwner")) { return String(decoding: data, as: UTF8.self) }
-        return FileManager.default.fileExists(atPath: root.appendingPathComponent("NotificationNames.json").path) ? nil : ""
+        guard !Self.publicationFailed else { return nil }
+        guard let names = Published(root: root) else {
+            return FileManager.default.fileExists(atPath: root.appendingPathComponent(Published.file).path) ? nil : ""
+        }
+        let publication = names.publication ?? ""
+        guard let confirmed = try? Data(contentsOf: root.appendingPathComponent("NotificationOwner")),
+              confirmed == Data(publication.utf8) else { return nil }
+        return publication
     }
     /// A session opened under earlier names is no session: nothing records into it or exports it,
     /// even when the account change could not clear it.

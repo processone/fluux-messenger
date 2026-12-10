@@ -108,12 +108,8 @@ class PushPlugin: Plugin {
                         if let error { invoke.reject(error.localizedDescription) } else { invoke.resolve() }
                     }
                     // After publishing: a journal session belongs to the names it was opened under.
-                    if let diagnostic = try? NotificationDiagnostic(root: root) {
-                        if accountChanged {
-                            try? diagnostic.reset(active: names.account != nil)
-                            DispatchQueue.main.async { NotificationDiagnosticShare.clear() }
-                        } else { try? diagnostic.activate() }
-                    }
+                    NotificationDiagnostic.published(root: root, account: names.account, changed: accountChanged)
+                    if accountChanged { DispatchQueue.main.async { NotificationDiagnosticShare.clear() } }
                 } catch { invoke.reject(error.localizedDescription) }
             }
         } catch { invoke.reject(error.localizedDescription) }
