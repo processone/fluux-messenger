@@ -159,7 +159,8 @@ function run(argv) {
       const field = waitFor('server field', () => server(), 10)
       if (field.value !== address) type(field, address)
       sleep(1)
-      return fields()[0].value === who && server().value === address
+      // The form can be re-rendering when it is read, which leaves a field missing for a moment: that is "not yet".
+      return fields()[0]?.value === who && server()?.value === address
     }, 20)
     chooseMinimum(minimum || 0)
     instance.errors = logged(REFUSAL)
