@@ -37,6 +37,7 @@ import {
 } from '../stores/ignoreStore'
 import { findLastNonIgnoredMessage } from '../stores/shared/lastMessageUtils'
 import { recordMessageIngress } from '../stores/shared/messageIngress'
+import { hasInboundRecovery } from '../core/modules/inboundRecovery'
 import { isMarkerDebugEnabled, markerDebugLog } from '../utils/markerDebug'
 import { getBareJid, getLocalPart } from '../core/jid'
 
@@ -272,17 +273,22 @@ export function createStoreBindings(
     const stores = getStores()
     if (correctionActor && (onCorrectionMissing || onCorrectionResolved)) stores.chat.updateMessage(conversationId, target ?? messageId, updates, undefined, correctionActor, onCorrectionMissing, onCorrectionResolved)
     else if (correctionActor) stores.chat.updateMessage(conversationId, target ?? messageId, updates, undefined, correctionActor)
+    else if (updates.isRetracted && target) stores.chat.updateMessage(conversationId, target, updates, messageId)
     else stores.chat.updateMessage(conversationId, target ?? messageId, updates)
   })
 
-  on('chat:retraction-pending', ({ conversationId, targetId, actorJid }) => {
+  on('chat:retraction-pending', event => {
+    const { conversationId, targetId, actorJid } = event
     const stores = getStores()
-    stores.chat.recordPendingRetraction(conversationId, targetId, actorJid)
+    if (hasInboundRecovery(event)) stores.chat.recordPendingRetraction(conversationId, targetId, actorJid, event)
+    else stores.chat.recordPendingRetraction(conversationId, targetId, actorJid)
   })
 
-  on('room:retraction-pending', ({ roomJid, targetId, actorJid, actorOccupantId }) => {
+  on('room:retraction-pending', event => {
+    const { roomJid, targetId, actorJid, actorOccupantId } = event
     const stores = getStores()
-    stores.room.recordPendingRetraction(roomJid, targetId, actorJid, actorOccupantId)
+    if (hasInboundRecovery(event)) stores.room.recordPendingRetraction(roomJid, targetId, actorJid, actorOccupantId, undefined, event)
+    else stores.room.recordPendingRetraction(roomJid, targetId, actorJid, actorOccupantId)
   })
 
   on('message:security-updated', ({ conversationId, messageId, securityContext, body }) => {

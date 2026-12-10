@@ -20,6 +20,9 @@ import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { rosterStore } from '../stores/rosterStore'
 import * as messageCache from '../utils/messageCache'
+import { openDB } from 'idb'
+import * as chatPersistence from '../stores/shared/throttledStorage'
+import { NS_RETRACT } from './namespaces'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { createInMemoryFastTokenStorage, saveFastToken } from './fastTokenStorage'
@@ -36,6 +39,19 @@ function deferred() {
   const promise = new Promise<void>(done => { resolve = done })
   return { promise, resolve }
 }
+async function holdStoreWrites(database: string, store: string, key: string) {
+  const db = await openDB(database)
+  const transaction = db.transaction(store, 'readwrite')
+  let held = true
+  // Keep the transaction active so the real writers queue behind it.
+  const keepAlive = (async () => { while (held) await transaction.store.get(key) })()
+  return async () => {
+    held = false
+    await keepAlive
+    await transaction.done
+    db.close()
+  }
+}
 async function until(cond: () => boolean, ms = 15000) {
   const end = Date.now() + ms
   while (!cond()) {
@@ -46,8 +62,8 @@ async function until(cond: () => boolean, ms = 15000) {
 
 interface Seen { name: string; attrs: Record<string, unknown>; ns?: string }
 
-const chatStanza = (id: string, body: string) =>
-  `<message xmlns="jabber:client" from="bob@example.com/phone" to="alice@example.com/web" type="chat" id="${id}"><body>${body}</body></message>`
+const chatStanza = (id: string, body: string, from = 'bob@example.com/phone') =>
+  `<message xmlns="jabber:client" from="${from}" to="alice@example.com/web" type="chat" id="${id}"><body>${body}</body></message>`
 
 class ControlledServer {
   wss!: WebSocketServer
@@ -214,9 +230,10 @@ class ControlledServer {
     })
   }
   get port() { return (this.wss.address() as AddressInfo).port }
-  sendChat(id: string, body: string) {
+  sendChat(id: string, body: string) { this.sendStanza(chatStanza(id, body)) }
+  sendStanza(stanza: string) {
     for (const socket of this.sockets) {
-      socket.send(chatStanza(id, body))
+      socket.send(stanza)
       this.sent++
     }
   }
@@ -501,9 +518,9 @@ describe('stream management resumption against a controlled XMPP server', { time
     const heldWrite = deferred()
     const secondSaved = deferred()
     const save = messageCache.saveMessageWithResult
-    const cacheWrite = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (kind, message) => {
+    const cacheWrite = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (_kind, message) => {
       if (message.id === first) await heldWrite.promise
-      const result = await save(kind, message)
+      const result = await ('conversationId' in message ? save('chat', message) : save('room', message))
       if (message.id === second) secondSaved.resolve()
       return result
     })
@@ -561,11 +578,12 @@ describe('stream management resumption against a controlled XMPP server', { time
     const received = deferred()
     const resumeWrite = deferred()
     const save = messageCache.saveMessageWithResult
-    const cacheWrite = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (kind, message) => {
-      if (message.id !== id) return save(kind, message)
-      received.resolve()
-      await resumeWrite.promise
-      return save(kind, message)
+    const cacheWrite = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (_kind, message) => {
+      if (message.id === id) {
+        received.resolve()
+        await resumeWrite.promise
+      }
+      return 'conversationId' in message ? save('chat', message) : save('room', message)
     })
     try {
       client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter })
@@ -606,6 +624,119 @@ describe('stream management resumption against a controlled XMPP server', { time
       chatStore.getState().reset()
       messageCache._resetDBForTesting()
     }
+  })
+
+  describe('FLM-1236 recoverable acknowledgement review', () => {
+    const alice = 'alice@example.com'
+    const bob = 'bob@example.com'
+    const carol = 'carol@example.com'
+
+    beforeEach(async () => {
+      stubSessionStorage(new Map())
+      vi.stubGlobal('indexedDB', new IDBFactory())
+      messageCache._resetDBForTesting()
+      chatStore.getState().reset()
+      client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter })
+      await client.connect({ jid: alice, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' })
+      await until(() => server.count('enable') === 1 && client.getStreamManagementState() !== null)
+      rosterStore.getState().setContacts([
+        { jid: bob, name: 'Bob', presence: 'offline', subscription: 'both' },
+        { jid: carol, name: 'Carol', presence: 'offline', subscription: 'both' },
+      ])
+      server.answering = false
+    })
+
+    afterEach(async () => {
+      vi.restoreAllMocks()
+      client?.cancelReconnect()
+      await client?.disconnect()
+      chatStore.getState().reset()
+      messageCache._resetDBForTesting()
+    })
+
+    async function readAck() {
+      const previous = server.count('a')
+      server.requestAck()
+      await until(() => server.count('a') > previous)
+      return Number(server.last('a')?.attrs.h)
+    }
+
+    it('can restore the first chat and its unread after acknowledging the saved body, without a trailing metadata write', async () => {
+      chatPersistence.flush()
+      const trailing = vi.spyOn(chatPersistence, 'schedule').mockImplementation(() => {})
+      const id = 'first-message-from-bob'
+      const body = 'Are you at the station yet?'
+      server.sendChat(id, body)
+      await until(() => chatStore.getState().conversations.get(bob)?.unreadCount === 1)
+      expect(await readAck()).toBe(server.sent)
+      expect((await messageCache.getMessage('chat', bob, id))?.body).toBe(body)
+
+      chatStore.getState().switchAccount(alice)
+      expect(chatStore.getState().conversations.get(bob)?.unreadCount).toBe(1)
+      expect(chatStore.getState().conversations.get(bob)?.lastMessage?.id).toBe(id)
+      trailing.mockRestore()
+    })
+
+    it('acknowledges later saved traffic without reviving an intentionally deleted chat during replay', async () => {
+      const id = 'bob-while-away'
+      const next = 'carol-while-away'
+      server.sendChat('bob-existing-chat', 'Meet me at the station')
+      await until(() => chatStore.getState().conversations.has(bob))
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const releaseCache = await holdStoreWrites(`fluux-message-cache:${alice}`, 'messages-canonical', id)
+      const first = chatStanza(id, 'I will wait for you').replace('</message>',
+        `<delay xmlns="urn:xmpp:delay" from="example.com" stamp="${new Date().toISOString()}"/></message>`)
+      try {
+        server.held = [first, chatStanza(next, 'I have the tickets', `${carol}/phone`)]
+        server.drop()
+        await until(() => server.held.length === 0)
+        expect(await readAck()).toBe(before)
+        chatStore.getState().deleteConversation(bob)
+        await releaseCache()
+        await until(() => chatStore.getState().conversations.get(carol)?.unreadCount === 1)
+        expect(await readAck()).toBe(server.sent)
+        expect(chatStore.getState().conversations.has(bob)).toBe(false)
+        expect(await messageCache.getMessage('chat', bob, id)).toBeNull()
+        expect((await messageCache.getMessage('chat', carol, next))?.body).toBe('I have the tickets')
+      } finally {
+        await releaseCache()
+      }
+    })
+
+    it('leaves a retraction outside the acknowledgement and snapshot until its cache and ledger writes commit', async () => {
+      const id = 'message-bob-retracts'
+      const body = 'The first train is cancelled'
+      chatStore.setState({ activeConversationId: bob })
+      server.sendChat(id, body)
+      await until(() => chatStore.getState().messages.get(bob)?.some(message => message.id === id) === true)
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      expect((await messageCache.getMessage('chat', bob, id))?.body).toBe(body)
+      const releaseCache = await holdStoreWrites(`fluux-message-cache:${alice}`, 'messages-canonical', id)
+      let releaseLedger: (() => Promise<void>) | undefined
+      try {
+        releaseLedger = await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
+        server.sendStanza(`<message xmlns="jabber:client" from="${bob}/phone" to="${alice}/web" type="chat" id="retract-bob"><retract xmlns="${NS_RETRACT}" id="${id}"/></message>`)
+        await until(() => chatStore.getState().messages.get(bob)?.some(message => message.id === id && message.isRetracted) === true)
+        expect(await readAck()).toBe(before)
+        client.persistSmState()
+        expect((await sessionStorageAdapter.getSessionState(alice))?.smInbound).toBe(before)
+        await releaseCache()
+        await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.isRetracted).toBe(true))
+        expect(await readAck()).toBe(before)
+        const acks = server.count('a')
+        await releaseLedger()
+        await until(() => server.count('a') > acks)
+        expect(Number(server.last('a')?.attrs.h)).toBe(before + 1)
+        const saved = await messageCache.getMessage('chat', bob, id)
+        expect(saved?.isRetracted).toBe(true)
+        expect(saved?.body).not.toContain(body)
+      } finally {
+        await releaseCache()
+        await releaseLedger?.()
+      }
+    })
   })
 
   // Room messages sent while the client was away come back in that resend, stamped by the

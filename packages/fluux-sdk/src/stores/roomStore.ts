@@ -43,7 +43,7 @@ import {
 import { getBareJid, getResource } from '../core/jid'
 import { logInfo, logWarn } from '../core/logger'
 import * as messageCache from '../utils/messageCache'
-import { holdInboundRecovery, shareInboundRecovery } from '../core/modules/inboundRecovery'
+import { hasInboundRecovery, holdInboundRecovery, shareInboundRecovery } from '../core/modules/inboundRecovery'
 import * as searchIndex from '../utils/searchIndex'
 import type { GetMessagesOptions } from '../utils/messageCache'
 import * as mamState from './shared/mamState'
@@ -387,11 +387,12 @@ function loadPendingRetractionsFromStorage(jid?: string | null): Map<string, Pen
   return new Map()
 }
 
-function savePendingRetractionsToStorage(pending: Map<string, PendingRetraction[]>, jid?: string | null): void {
+function savePendingRetractionsToStorage(pending: Map<string, PendingRetraction[]>, jid?: string | null): boolean {
   try {
     localStorage.setItem(getRoomPendingRetractionsStorageKey(jid), JSON.stringify([...pending.entries()]))
+    return true
   } catch {
-    // Ignore storage errors (quota exceeded, etc.)
+    return false
   }
 }
 
@@ -959,11 +960,15 @@ function mergeCachedRoomAround(
   return commitCachedRoomMessages(state, roomJid, merged, newestEvicted || tailTruncated ? false : undefined)
 }
 
-function captureRoomCacheRead(roomJid: string): () => boolean {
+function captureRoomCacheRead(roomJid: string) {
   const scope = captureStorageScope()
   const epoch = roomCacheEpoch
   const entityEpoch = currentRoomEntityEpoch(roomJid)
-  return () => scope.isCurrent() && epoch === roomCacheEpoch && entityEpoch === currentRoomEntityEpoch(roomJid)
+  const sameAccount = () => scope.isCurrent() && epoch === roomCacheEpoch
+  const sameRoom = () => entityEpoch === currentRoomEntityEpoch(roomJid)
+  return Object.assign(() => sameAccount() && sameRoom(), {
+    discarded: () => sameAccount() && !sameRoom(),
+  })
 }
 
 function commitCachedRoomMessages(state: RoomState, roomJid: string, rawMerged: RoomMessage[], atLiveEdge?: boolean) {
@@ -1195,7 +1200,7 @@ export interface RoomState {
     treatDelayedAsNew?: boolean
     onAccepted?: () => void
   }) => void
-  waitForMessageArrivals: (roomJid: string) => Promise<boolean> | undefined
+  waitForMessageArrivals: (roomJid: string, discard?: () => void) => Promise<boolean> | undefined
   updateReactions: (roomJid: string, messageId: string, reactorNick: string, emojis: string[]) => void
   resolveCorrectionReferences: (roomJid: string, targetId: string, actor: MessageActor) => Promise<CorrectionReferences | null | undefined>
   saveDateLookupPage: (roomJid: string, messages: RoomMessage[], reachesLive: boolean) => Promise<boolean>
@@ -1257,7 +1262,7 @@ export interface RoomState {
    * @param actorOccupantId - XEP-0421 occupant-id when advertised; preferred over the nick.
    * @param moderation - Metadata from an already verified room-service moderation event.
    */
-  recordPendingRetraction: (roomJid: string, targetId: string, actorJid: string, actorOccupantId?: string, moderation?: ModerationMetadata) => void
+  recordPendingRetraction: (roomJid: string, targetId: string, actorJid: string, actorOccupantId?: string, moderation?: ModerationMetadata, arrival?: object) => void
   /**
    * Epoch ms of the room's persisted last-known message (the entity preview),
    * or undefined. Used as a last-resort forward catch-up cursor so a persisted
@@ -2271,7 +2276,10 @@ export const roomStore = createStore<RoomState>()(
       roomMessageArrivals.set(roomJid, pending)
       try {
         if (previous) await previous
-        if (!isCurrent()) return
+        if (!isCurrent()) {
+          if (isCurrent.discarded()) recover?.()
+          return
+        }
         if (needsCache) incoming = (await get().reconcileHistoryMessages([incoming], { retractionsOnly: true }))[0]
         // A delayed copy of a message the archive already holds was counted, or
         // read, when that copy arrived. The resident window cannot show this once
@@ -2281,9 +2289,13 @@ export const roomStore = createStore<RoomState>()(
         if (needsCache && incrementUnread && (treatDelayedAsNew || !incoming.isDelayed)) {
           heldInArchive = (await messageCache.findMessageCopies('room', roomJid, incoming)).length > 0
         }
-        if (!isCurrent()) return
+        if (!isCurrent()) {
+          if (isCurrent.discarded()) recover?.()
+          return
+        }
       } catch {
-        if (isCurrent()) logWarn('Room replay reconciliation failed')
+        if (isCurrent.discarded()) recover?.()
+        else if (isCurrent()) logWarn('Room replay reconciliation failed')
         return
       } finally {
         if (roomMessageArrivals.get(roomJid) === pending) roomMessageArrivals.delete(roomJid)
@@ -2535,11 +2547,14 @@ export const roomStore = createStore<RoomState>()(
     }
   },
 
-  waitForMessageArrivals: (roomJid) => {
+  waitForMessageArrivals: (roomJid, discard) => {
     const pending = roomMessageArrivals.get(roomJid)
     if (!pending) return undefined
     const isCurrent = captureRoomCacheRead(roomJid)
-    return pending.then(isCurrent)
+    return pending.then(() => {
+      if (isCurrent.discarded()) discard?.()
+      return isCurrent()
+    })
   },
 
   updateReactions: async (roomJid, messageId, reactorNick, emojis) => {
@@ -2714,7 +2729,9 @@ export const roomStore = createStore<RoomState>()(
       }, target => messageCache.updateMessage('room', roomJid, target.id, updates, target.from, scope.jid, target), target => applyResidentUpdate(target, updates, scope.jid))
     }
     if (updates.isRetracted && updates.isModerated && !resolvedRetractionTarget) {
-      get().recordPendingRetraction(roomJid, messageId, roomJid, undefined, moderationMetadata(updates))
+      const moderation = moderationMetadata(updates)
+      if (hasInboundRecovery(updates)) get().recordPendingRetraction(roomJid, messageId, roomJid, undefined, moderation, updates)
+      else get().recordPendingRetraction(roomJid, messageId, roomJid, undefined, moderation)
       return
     }
     const recover = holdInboundRecovery(updates)
@@ -2722,7 +2739,10 @@ export const roomStore = createStore<RoomState>()(
     if (pending && !updates.isRetracted) {
       const isCurrent = captureRoomCacheRead(roomJid)
       await pending
-      if (!isCurrent()) return
+      if (!isCurrent()) {
+        if (isCurrent.discarded()) recover?.()
+        return
+      }
     }
     let recountNeeded = false
     const correctionPayload = updates
@@ -2835,7 +2855,11 @@ export const roomStore = createStore<RoomState>()(
           // The whole durable side of a retraction — cache row and search
           // document — is the storage sink's, so the resident path and the
           // not-resident path cannot drift.
-          void retractRoomMessageInStorage(roomJid, updatedMessage, updates)
+          const recoverWrite = holdInboundRecovery(correctionPayload)
+          const deletion = retractRoomMessageInStorage(roomJid, updatedMessage, updates, getStorageScopeJid(), !!recoverWrite)
+          if (recoverWrite) void deletion.then(confirmed => {
+            if (confirmed) recoverWrite()
+          }, error => logWarn(`Failed to persist room retraction: ${String(error)}`))
         } else if (correctionActor) {
           persistCorrection({ ...correctionPayload, ...(updates.isEdited && { ...correctionContent(updatedMessage), correctionAlternatives: updatedMessage.correctionAlternatives }), liveCorrection: liveCorrection && sameCorrection(correctionPayload, updatedMessage) }, messageReferences(updatedMessage, 'archive-first')[0])
         } else {
@@ -2946,7 +2970,8 @@ export const roomStore = createStore<RoomState>()(
     })
   },
 
-  recordPendingRetraction: (roomJid, targetId, actorJid, actorOccupantId, moderation) => {
+  recordPendingRetraction: (roomJid, targetId, actorJid, actorOccupantId, moderation, arrival) => {
+    const recover = arrival && holdInboundRecovery(arrival)
     const storageScopeAtStart = getStorageScopeJid()
     const record: PendingRetraction = {
       targetId,
@@ -2963,20 +2988,16 @@ export const roomStore = createStore<RoomState>()(
     if (target) {
       // Resolved on the spot — updateMessage carries the write-through to
       // IndexedDB and the search-index removal.
-      get().updateMessage(
-        roomJid,
-        target.id,
-        {
-          ...moderation,
-          isRetracted: true,
-          retractedAt: target.retractedAt ?? new Date(record.retractedAt),
-        },
-        targetId,
-        target
-      )
+      const updates = { ...moderation, isRetracted: true, retractedAt: target.retractedAt ?? new Date(record.retractedAt) }
+      if (arrival) shareInboundRecovery(arrival, updates)
+      get().updateMessage(roomJid, target.id, updates, targetId, target)
+      recover?.()
       return
     }
-    if (resolution?.authoritative && !moderation) return
+    if (resolution?.authoritative && !moderation) {
+      recover?.()
+      return
+    }
 
     if (moderation) set(state => {
       const preview = state.roomMeta.get(roomJid)?.lastMessage ?? state.rooms.get(roomJid)?.lastMessage
@@ -2993,15 +3014,21 @@ export const roomStore = createStore<RoomState>()(
       if (next === existing) return state
       const nextPending = new Map(state.pendingRetractions)
       nextPending.set(roomJid, next)
-      savePendingRetractionsToStorage(nextPending)
+      if (!recover) savePendingRetractionsToStorage(nextPending)
       return { pendingRetractions: nextPending }
     })
+    const pendingSaved = recover && savePendingRetractionsToStorage(get().pendingRetractions, storageScopeAtStart)
 
     // The target is not resident, but it may well be CACHED — and the cache is
     // where its identity is still canonical. Resolve and tombstone it there now,
     // instead of leaving the body readable until something reloads the message.
-    void retractUnresidentRoomTarget(roomJid, record, storageScopeAtStart).then((outcome) => {
-      if (outcome === 'pending') return
+    void retractUnresidentRoomTarget(roomJid, record, storageScopeAtStart, !!recover).then((outcome) => {
+      if (outcome === 'unconfirmed') return
+      if (outcome === 'pending') {
+        if (pendingSaved) recover?.()
+        return
+      }
+      recover?.()
       if (getStorageScopeJid() !== storageScopeAtStart) {
         // The account switched during the probe, so the live state is another
         // account's. The settled record is removed from the starting account's
@@ -3036,7 +3063,7 @@ export const roomStore = createStore<RoomState>()(
         savePendingRetractionsToStorage(nextPending)
         return { pendingRetractions: nextPending, firstNewMessageCounts }
       })
-    })
+    }, error => logWarn(`Failed to resolve room retraction: ${String(error)}`))
   },
 
   getMessage: (roomJid, messageId) => {
@@ -3677,7 +3704,7 @@ export const roomStore = createStore<RoomState>()(
       })
     )
 
-    const updates = previews.filter((p): p is { roomJid: string; cachedMessages: RoomMessage[]; isCurrent: () => boolean } => p !== null)
+    const updates = previews.filter(p => p !== null)
     if (updates.length === 0) return
     for (const { roomJid, isCurrent } of updates) {
       if (isCurrent()) flushPendingRoomOccupants(roomJid)

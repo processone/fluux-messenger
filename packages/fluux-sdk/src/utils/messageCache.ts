@@ -2515,7 +2515,18 @@ async function chatUpdateMessage(
   scopeJid: string | null = getStorageScopeJid(),
   selected?: ChatRowSelector
 ): Promise<void> {
-  await writeChatMessageUpdate(conversationId, id, updates, from, scopeJid, selected)
+  await chatUpdateMessageWithResult(conversationId, id, updates, from, scopeJid, selected)
+}
+
+function chatUpdateMessageWithResult(
+  conversationId: string,
+  id: string,
+  updates: Partial<Message> & MessageImplState,
+  from: string,
+  scopeJid: string | null = getStorageScopeJid(),
+  selected?: ChatRowSelector,
+): Promise<GuardedMessageUpdate> {
+  return writeChatMessageUpdate(conversationId, id, updates, from, scopeJid, selected)
 }
 
 /** What a guarded update did. `failed` means storage did not answer, so nothing is known to be saved. */
@@ -3376,7 +3387,11 @@ export async function resolveArchivePosition(
  *     carrying that stanzaId no longer resolves to this row and is not wrongly
  *     merged in.
  */
-async function roomUpdateMessage(
+async function roomUpdateMessage(...args: Parameters<typeof roomUpdateMessageWithResult>): Promise<void> {
+  await roomUpdateMessageWithResult(...args)
+}
+
+async function roomUpdateMessageWithResult(
   roomJid: string,
   id: string,
   updates: Partial<RoomMessage> & MessageImplState,
@@ -3384,7 +3399,7 @@ async function roomUpdateMessage(
   scopeJid: string | null = getStorageScopeJid(),
   expectedOwner?: RoomMessage,
   expectedCacheKey?: string
-): Promise<void> {
+): Promise<GuardedMessageUpdate> {
   try {
     const db = await getDB(scopeJid)
     const tx = db.transaction(ROOM_MESSAGES_STORE, 'readwrite')
@@ -3396,13 +3411,13 @@ async function roomUpdateMessage(
             identityKeys(roomScope(roomJid), expectedOwner), expectedOwner))
           .find(row => from === undefined || row.from === from)
         : await findRoomRowById(store.index('ids'), roomJid, id, from, updates.occupantId)
-    if (!existing) { await tx.done; return }
+    if (!existing) { await tx.done; return 'missing' }
     if (expectedOwner && !roomRowBelongsToMessage(existing, expectedOwner)) {
       await tx.done
-      return
+      return 'declined'
     }
     const applicable = applicableCorrectionUpdates(existing, updates, scopeJid)
-    if (!applicable) { await tx.done; return }
+    if (!applicable) { await tx.done; return 'declined' }
     const updated = { ...deserializeRoomMessage(existing), ...applicable } as RoomMessage
     const serialized = serializeRoomMessage(updated)
     let written: StoredRoomMessage
@@ -3436,10 +3451,12 @@ async function roomUpdateMessage(
     if (['body', 'references', 'encryptedPayload', 'securityContext', 'attachment', 'isRetracted'].some(field => field in applicable)) {
       emitMessageCacheUpdate({ kind: 'room', conversationId: roomJid, account: scopeJid, target: deserializeRoomMessage(written) })
     }
+    return 'updated'
   } catch (error) {
     if (isIndexedDBAvailable()) {
       console.warn('Failed to update room message:', error)
     }
+    return 'failed'
   }
 }
 
@@ -3734,6 +3751,7 @@ const archiveOps = {
     findRetractionTargets: chatFindRetractionTargets,
     findMessageCopies: chatFindMessageCopies,
     updateMessage: chatUpdateMessage,
+    updateMessageWithResult: chatUpdateMessageWithResult,
     updateMessageReactions: chatUpdateMessageReactions,
     deleteMessage: chatDeleteMessage,
     deleteConversationMessages: chatDeleteConversationMessages,
@@ -3761,6 +3779,7 @@ const archiveOps = {
     findRetractionTargets: roomFindRetractionTargets,
     findMessageCopies: roomFindMessageCopies,
     updateMessage: roomUpdateMessage,
+    updateMessageWithResult: roomUpdateMessageWithResult,
     updateMessageReactions: roomUpdateMessageReactions,
     deleteMessage: roomDeleteMessage,
     deleteConversationMessages: roomDeleteMessages,
@@ -3804,6 +3823,7 @@ export const applyCorrection = byKind('applyCorrection')
 export const findRetractionTargets = byKind('findRetractionTargets')
 export const findMessageCopies = byKind('findMessageCopies')
 export const updateMessage = byKind('updateMessage')
+export const updateMessageWithResult = byKind('updateMessageWithResult')
 export const updateMessageReactions = byKind('updateMessageReactions')
 export const deleteMessage = byKind('deleteMessage')
 /** Delete every message of one conversation or room. */

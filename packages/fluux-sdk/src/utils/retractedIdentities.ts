@@ -459,6 +459,14 @@ export function ensureRetractionLedger(accountScope: string | null | undefined):
   return ledger.hydration
 }
 
+/** Confirm the queued deletion records before an acknowledgement can outlive them. */
+export async function persistRetractionLedger(accountScope: string | null): Promise<boolean> {
+  const ledger = ledgerFor(accountScope)
+  if (!state.sink) return false
+  await (ledger.draining ??= drain(ledger))
+  return isLive(ledger) && ledger.pendingPuts.size === 0 && ledger.pendingDeletes.size === 0
+}
+
 /** Attach (or detach, with `null`) what carries the ledger across restarts. */
 export function attachRetractionLedgerSink(sink: RetractionLedgerSink | null): void {
   state.sink = sink

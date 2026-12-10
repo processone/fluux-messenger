@@ -66,7 +66,7 @@ import { logUnreadRaises } from './shared/unreadLog'
 import { resolveCoverageBottom } from './shared/mamCoverage'
 import { createArchiveMerge, type ArchiveMergeOptions } from './archiveMerge'
 import { createReadTracker, readFieldsOf, withDivider, type ReadStateView } from './readTracker'
-import { flushKey, flush as flushThrottledStorage } from './shared/throttledStorage'
+import { flushKey, flush as flushThrottledStorage, writeKeyNow } from './shared/throttledStorage'
 import { scheduleDurableMaps, cancelDurableMaps, forgetAllDurableMapBaselines, noteCoverageTransition } from './shared/durableMapPersist'
 // Sliding-window bound (messages kept resident per conversation; rest live in IndexedDB + MAM).
 // Read via getResidentWindowSize() so a DEV/DEMO/TEST caller can shrink it — see shared/residentWindow.ts.
@@ -120,11 +120,15 @@ function getScopedStorageKey(jid?: string | null): string {
   return buildScopedStorageKey(STORAGE_KEY_BASE, jid)
 }
 
-function captureChatCacheRead(conversationId: string): () => boolean {
+function captureChatCacheRead(conversationId: string) {
   const scope = captureStorageScope()
   const epoch = chatCacheEpoch
   const entityEpoch = currentChatEntityEpoch(conversationId)
-  return () => scope.isCurrent() && epoch === chatCacheEpoch && entityEpoch === currentChatEntityEpoch(conversationId)
+  const sameAccount = () => scope.isCurrent() && epoch === chatCacheEpoch
+  const sameConversation = () => entityEpoch === currentChatEntityEpoch(conversationId)
+  return Object.assign(() => sameAccount() && sameConversation(), {
+    discarded: () => sameAccount() && !sameConversation(),
+  })
 }
 
 function backfillChatPreviewIdentity(preview: Message | undefined, messages: readonly Message[]): Message | undefined {
@@ -719,7 +723,7 @@ interface ChatState {
    *
    * @param actorJid - Bare JID the retraction came from.
    */
-  recordPendingRetraction: (conversationId: string, targetId: string, actorJid: string) => void
+  recordPendingRetraction: (conversationId: string, targetId: string, actorJid: string, arrival?: object) => void
   getMessage: (conversationId: string, messageId: ChatMessageTarget) => Message | undefined
   /**
    * Epoch ms of the conversation's persisted last-known message (the entity
@@ -820,6 +824,8 @@ const conversationArchiveSaves = createArchiveSaveChain()
 // Per conversation, the arrival still checking the local archive. Later arrivals
 // and message updates wait behind it so they keep their order and find its message.
 const chatMessageArrivals = new Map<string, Promise<void>>()
+// A duplicate on a new socket may follow a failed first metadata write in this tab.
+const undiscoverableChatArrivals = new Map<string, string>()
 
 /**
  * Commits an arrival in the conversation's arrival order: at once when no earlier
@@ -831,6 +837,7 @@ function commitChatArrivalInOrder(
   conversationId: string,
   check: (() => Promise<Message[]>) | undefined,
   commit: (heldCopies: Message[]) => void,
+  discard?: () => void,
 ): void {
   const previous = chatMessageArrivals.get(conversationId)
   if (!previous && !check) {
@@ -855,6 +862,7 @@ function commitChatArrivalInOrder(
       finish()
     }
     if (isCurrent()) commit(heldCopies)
+    else if (isCurrent.discarded()) discard?.()
   })()
 }
 
@@ -877,11 +885,14 @@ function stateHoldsChatCopy(state: ChatState, conversationId: string, heldCopies
 }
 
 /** Runs `retry` once the conversation's pending arrivals commit; false when none is pending. */
-function deferBehindChatArrivals(conversationId: string, retry: () => void): boolean {
+function deferBehindChatArrivals(conversationId: string, retry: () => void, discard?: () => void): boolean {
   const pending = chatMessageArrivals.get(conversationId)
   if (!pending) return false
   const isCurrent = captureChatCacheRead(conversationId)
-  void pending.then(() => { if (isCurrent()) retry() })
+  void pending.then(() => {
+    if (isCurrent()) retry()
+    else if (isCurrent.discarded()) discard?.()
+  })
   return true
 }
 
@@ -1112,6 +1123,7 @@ function invalidateChatEntity(conversationId: string): void {
   chatEntityEpoch.set(conversationId, currentChatEntityEpoch(conversationId) + 1)
   conversationArchiveSaves.cancel(conversationId)
   chatMessageArrivals.delete(conversationId)
+  undiscoverableChatArrivals.delete(conversationId)
   chatReadTracker.forgetEntity(conversationId)
 }
 
@@ -2037,7 +2049,10 @@ export const chatStore = createStore<ChatState>()(
         commitChatArrivalInOrder(incoming.conversationId, checkArchive
           ? async () => (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming)).map(copy => copy.message)
           : undefined, (heldCopies) => {
-          const countedBefore = stateHoldsChatCopy(get(), incoming.conversationId, heldCopies)
+          const conversationId = incoming.conversationId
+          const firstArrival = !get().conversationMeta.get(conversationId)?.lastMessage
+          const isCurrent = recover && captureChatCacheRead(conversationId)
+          const countedBefore = stateHoldsChatCopy(get(), conversationId, heldCopies)
           onAccepted?.()
           // XEP-0424: a retraction can outrun its target (live retraction against a
           // non-resident message, out-of-order delivery). Tombstone BEFORE the
@@ -2185,13 +2200,26 @@ export const chatStore = createStore<ChatState>()(
             // A resend on a new socket can find the original still only in memory.
             const write = durableWrite ?? (duplicate && !isNoLocalStore(duplicate)
               ? messageCache.saveMessageWithResult('chat', duplicate) : undefined)
-            if (write) void write.then(committed => { if (committed) recover() })
-            else recover()
+            if (write) {
+              if (firstArrival && acceptedMessage && !undiscoverableChatArrivals.has(conversationId)) {
+                undiscoverableChatArrivals.set(conversationId, msg.id)
+              }
+              void write.then(committed => {
+                if (!committed || !isCurrent) return
+                if (isCurrent() && undiscoverableChatArrivals.get(conversationId) === (duplicate?.id ?? msg.id)) {
+                  // A saved body cannot restore a conversation omitted from the sidebar state.
+                  const key = getScopedStorageKey()
+                  if (!writeKeyNow(key, () => JSON.stringify({ state: serializeState(get(), key) }))) return
+                  undiscoverableChatArrivals.delete(conversationId)
+                }
+                if (isCurrent() || isCurrent.discarded()) recover()
+              })
+            } else recover()
           }
           if (durableWrite) {
             searchIndex.indexMessage(msg).catch((e) => console.warn('[searchIndex] indexMessage failed:', e))
           }
-        })
+        }, recover)
       },
 
       markAsRead: (conversationId) => {
@@ -2435,7 +2463,7 @@ export const chatStore = createStore<ChatState>()(
         if (deferBehindChatArrivals(conversationId, () => {
           get().updateMessage(conversationId, selectedTarget, updates, retractionReference, correctionActor, onCorrectionMissing, onCorrectionResolved)
           recover?.()
-        })) return
+        }, recover)) return
         const applyResidentUpdate = (target: StoredMessage, patch: Partial<StoredMessage>, accountScope: string | null) =>
           set(state => withResidentMessageUpdate(state, conversationId, target, patch, accountScope))
         if (!correctionActor && Object.keys(updates).length === 1 && 'linkPreview' in updates) {
@@ -2454,6 +2482,8 @@ export const chatStore = createStore<ChatState>()(
           return
         }
         const messageId = typeof selectedTarget === 'string' ? selectedTarget : canonicalReference(selectedTarget)
+        const retractionAuthor = updates.isRetracted && typeof selectedTarget !== 'string' && 'from' in selectedTarget
+          ? selectedTarget.from : undefined
         let recountNeeded = false
         const correctionPayload = updates
         const contentRecovery = updates.contentRecovery
@@ -2531,6 +2561,7 @@ export const chatStore = createStore<ChatState>()(
               : undefined
           )
           if (target && correctionActor && !chatMessageAuthor(target, correctionActor)) return state
+          if (target && retractionAuthor && target.from !== retractionAuthor) return state
           if (!target) {
             if (correctionActor && resolveMessageReference(convMessages, messageId, 'archive-first')?.authoritative) return state
             if (correctionActor) {
@@ -2538,11 +2569,21 @@ export const chatStore = createStore<ChatState>()(
             } else if (typeof selectedTarget !== 'string') {
               const scope = captureStorageScope()
               const isCurrent = captureChatCacheRead(conversationId)
+              const recoverDeferred = updates.isRetracted ? holdInboundRecovery(correctionPayload) : undefined
               void messageCache.getMessage('chat', conversationId, selectedTarget.id, selectedTarget).then(async target => {
-                if (!target || !isCurrent()) return
+                if (!target || !isCurrent()) {
+                  if (isCurrent.discarded()) recoverDeferred?.()
+                  return
+                }
+                if (retractionAuthor && target.from !== retractionAuthor) {
+                  recoverDeferred?.()
+                  return
+                }
                 if ('deliveryError' in updates) queuedDeliveryMarks.delete(deliveryMarkKey(scope.jid, conversationId, target.id))
-                if (updates.isRetracted) await retractChatMessageInStorage(conversationId, target, updates, scope.jid)
-                else await messageCache.updateMessage('chat', conversationId, target.id, updates, target.from, scope.jid, target)
+                if (updates.isRetracted) {
+                  const confirmed = await retractChatMessageInStorage(conversationId, target, updates, scope.jid, retractionReference, !!recoverDeferred)
+                  if (confirmed) recoverDeferred?.()
+                } else await messageCache.updateMessage('chat', conversationId, target.id, updates, target.from, scope.jid, target)
                 if (!isCurrent()) return
                 const updated = await messageCache.getMessage('chat', conversationId, target.id, target)
                 if (updated && isCurrent()) {
@@ -2587,13 +2628,18 @@ export const chatStore = createStore<ChatState>()(
             // The whole durable side of a retraction — cache row and search
             // document — is the storage sink's, so the resident path and the
             // not-resident path cannot drift.
-            void retractChatMessageInStorage(
+            const recoverWrite = holdInboundRecovery(correctionPayload)
+            const deletion = retractChatMessageInStorage(
               conversationId,
               updatedMessage,
               updates,
               getStorageScopeJid(),
-              retractionReference ?? messageId
+              retractionReference ?? messageId,
+              !!recoverWrite,
             )
+            if (recoverWrite) void deletion.then(confirmed => {
+              if (confirmed) recoverWrite()
+            }, error => logWarn(`Failed to persist chat retraction: ${String(error)}`))
           } else if (correctionActor) {
             persistCorrection({ ...correctionPayload, ...(updates.isEdited && { ...correctionContent(updatedMessage), correctionAlternatives: updatedMessage.correctionAlternatives }), liveCorrection: liveCorrection && sameCorrection(correctionPayload, updatedMessage) }, messageReferences(target, 'archive-first')[0])
           } else {
@@ -2753,7 +2799,8 @@ export const chatStore = createStore<ChatState>()(
         })
       },
 
-      recordPendingRetraction: (conversationId, targetId, actorJid) => {
+      recordPendingRetraction: (conversationId, targetId, actorJid, arrival) => {
+        const recover = arrival && holdInboundRecovery(arrival)
         const storageScopeAtStart = getStorageScopeJid()
         const record: PendingRetraction = { targetId, actorJid, retractedAt: Date.now() }
         const resident = get().messages.get(conversationId)
@@ -2766,18 +2813,16 @@ export const chatStore = createStore<ChatState>()(
         if (target) {
           // Resolved on the spot — updateMessage carries the write-through to
           // IndexedDB and the search-index removal.
-          get().updateMessage(
-            conversationId,
-            target,
-            {
-              isRetracted: true,
-              retractedAt: target.retractedAt ?? new Date(record.retractedAt),
-            },
-            targetId
-          )
+          const updates = { isRetracted: true, retractedAt: target.retractedAt ?? new Date(record.retractedAt) }
+          if (arrival) shareInboundRecovery(arrival, updates)
+          get().updateMessage(conversationId, target, updates, targetId)
+          recover?.()
           return
         }
-        if (resolution?.authoritative) return
+        if (resolution?.authoritative) {
+          recover?.()
+          return
+        }
 
         set((state) => {
           const existing = state.pendingRetractions.get(conversationId) ?? []
@@ -2788,12 +2833,19 @@ export const chatStore = createStore<ChatState>()(
           return { pendingRetractions: nextPending }
         })
 
-        // The target is not resident, but it may well be CACHED — and the cache
-        // is where its identity is still canonical. Resolve and tombstone it
-        // there now, instead of leaving the body readable until something
-        // happens to reload the message.
-        void retractUnresidentChatTarget(conversationId, record, storageScopeAtStart).then((outcome) => {
-          if (outcome === 'pending') return
+        // A pending retraction must survive a crash even if its target is absent.
+        // Unlike a normal flush, the recovery path must know the write succeeded.
+        const key = getScopedStorageKey(storageScopeAtStart)
+        const pendingSaved = recover ? writeKeyNow(key, () => JSON.stringify({ state: serializeState(get(), key) })) : false
+        if (!recover) flushKey(key)
+        // A target outside the resident window may still need a tombstone on disk.
+        void retractUnresidentChatTarget(conversationId, record, storageScopeAtStart, !!recover).then((outcome) => {
+          if (outcome === 'unconfirmed') return
+          if (outcome === 'pending') {
+            if (pendingSaved) recover?.()
+            return
+          }
+          recover?.()
           if (getStorageScopeJid() !== storageScopeAtStart) {
             // The account switched during the probe, so the live state is another
             // account's. The settled record is removed from the starting
@@ -2815,19 +2867,7 @@ export const chatStore = createStore<ChatState>()(
             return { pendingRetractions: nextPending }
           })
           flushKey(getScopedStorageKey(storageScopeAtStart))
-        })
-
-        // A pending retraction is a durable EVENT, not a lagging mirror: it
-        // records a retraction whose target was not resident. Lose it and the
-        // message is never tombstoned — once coverage marks the range covered,
-        // MAM will not re-query it and the retraction never arrives again.
-        //
-        // `flushKey` rather than a re-serialize: the `set` above already drove
-        // the persist adapter (zustand calls `setItem` synchronously inside
-        // `set`), so the blob is either already on disk via the leading edge
-        // or sitting in the pending thunk. This lands the second case and
-        // costs nothing in the first.
-        flushKey(getScopedStorageKey(storageScopeAtStart))
+        }, error => logWarn(`Failed to resolve chat retraction: ${String(error)}`))
       },
 
       getMessage: (conversationId, messageId) => {
@@ -3220,6 +3260,7 @@ export const chatStore = createStore<ChatState>()(
         // deferred commits must not land in the new account's maps.
         conversationArchiveSaves.clear()
         chatMessageArrivals.clear()
+        undiscoverableChatArrivals.clear()
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForAccountSwitch()
@@ -3231,6 +3272,7 @@ export const chatStore = createStore<ChatState>()(
         clearAllTypingTimeouts()
         conversationArchiveSaves.clear()
         chatMessageArrivals.clear()
+        undiscoverableChatArrivals.clear()
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForLogout()

@@ -149,6 +149,13 @@ export function flushKey(key: string): void {
   if (entry.pending) write(key, entry.pending)
 }
 
+/** Commit the caller's current state rather than a possibly older queued snapshot. */
+export function writeKeyNow(key: string, produce: () => string): boolean {
+  if (!write(key, produce)) return false
+  cancel(key)
+  return true
+}
+
 /**
  * Drop one key's pending write and close its window.
  *

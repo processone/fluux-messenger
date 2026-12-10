@@ -34,6 +34,10 @@ export function shareInboundRecovery(source: object, target: object): void {
   if (receipt) receipts.set(target, receipt)
 }
 
+export function hasInboundRecovery(subject: object): boolean {
+  return receipts.has(subject)
+}
+
 export function holdInboundRecovery(subject: object): (() => void) | undefined {
   return receipts.get(subject)?.hold()
 }

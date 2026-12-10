@@ -89,7 +89,7 @@ import { parseXMPPError, formatXMPPError } from '../../utils/xmppError'
 import { archiveReference, senderReference } from '../../utils/messageIdentity'
 import type { MAM } from './MAM'
 import type { CorrectionReceipts } from './CorrectionReceipts'
-import { holdInboundRecovery, shareInboundRecovery } from './inboundRecovery'
+import { hasInboundRecovery, holdInboundRecovery, shareInboundRecovery } from './inboundRecovery'
 import type { StanzaClaim } from '../stanzaRouting'
 
 /**
@@ -366,7 +366,7 @@ export class Chat extends BaseModule {
         // Consume even if it matches no stored message — the body is just the
         // XEP-0428 fallback notice, never shown as a new whisper.
         this.handleIncomingRetraction(
-          whisperRetraction.targetId, from!, bareFrom, bareTo, 'groupchat', isSentCarbon,
+          stanza, whisperRetraction.targetId, from!, bareFrom, bareTo, 'groupchat', isSentCarbon,
           stanza.getChild('occupant-id', NS_OCCUPANT_ID)?.attrs.id,
         )
         return { handled: true }
@@ -390,13 +390,13 @@ export class Chat extends BaseModule {
         const correctWhisper = () => this.handleIncomingCorrection(
           stanza, whisperCorrection.targetId!, from!, bareFrom, bareTo, body, 'groupchat', isSentCarbon, delayEl,
         )
-        const pending = this.deps.stores?.room.waitForMessageArrivals?.(bareFrom)
+        const recover = holdInboundRecovery(stanza)
+        const pending = this.deps.stores?.room.waitForMessageArrivals?.(bareFrom, recover)
         if (pending) {
           const fallback = this.parseRoomWhisper(stanza, from!, bareFrom, body, isSentCarbon)
           const scope = captureStorageScope()
           const jid = this.deps.getCurrentJid()
           const manager = this.deps.getE2EEManager?.()
-          const recover = holdInboundRecovery(stanza)
           void pending.then(current => {
             if (!current || !scope.isCurrent() || jid !== this.deps.getCurrentJid() || manager !== this.deps.getE2EEManager?.()) return
             if (!correctWhisper()) receiveWhisper(fallback)
@@ -404,7 +404,9 @@ export class Chat extends BaseModule {
           })
           return { handled: true }
         }
-        if (correctWhisper()) return { handled: true }
+        const handled = correctWhisper()
+        recover?.()
+        if (handled) return { handled: true }
       }
 
       // Genuine new whisper (body or media), or a correction that matched no stored
@@ -440,11 +442,9 @@ export class Chat extends BaseModule {
     const moderation = parseModerationSignal(stanza)
     if (moderation) {
       if (type === 'groupchat' && !getResource(from)) {
-        this.deps.emitSDK('room:message-updated', {
-          roomJid: from,
-          messageId: moderation.targetId,
-          updates: { isRetracted: true, retractedAt: new Date(), ...moderation.moderation },
-        })
+        const updates = { isRetracted: true, retractedAt: new Date(), ...moderation.moderation }
+        shareInboundRecovery(stanza, updates)
+        this.deps.emitSDK('room:message-updated', { roomJid: from, messageId: moderation.targetId, updates })
       }
       return { handled: true }
     }
@@ -481,6 +481,7 @@ export class Chat extends BaseModule {
     const retraction = parseRetractionSignal(stanza)
     if (retraction?.targetId) {
       this.handleIncomingRetraction(
+        stanza,
         retraction.targetId,
         from,
         bareFrom,
@@ -2404,7 +2405,7 @@ export class Chat extends BaseModule {
    * IS loaded but was written by someone else is an unauthorized retraction and
    * is dropped outright.
    */
-  private handleIncomingRetraction(originalId: string, from: string, bareFrom: string, bareTo: string | undefined, type: string, isSentCarbon: boolean, senderOccupantId?: string): void {
+  private handleIncomingRetraction(stanza: Element, originalId: string, from: string, bareFrom: string, bareTo: string | undefined, type: string, isSentCarbon: boolean, senderOccupantId?: string): void {
     const myBareJid = getBareJid(this.deps.getCurrentJid() ?? '')
     const isOutgoing = isSentCarbon || bareFrom === myBareJid
     const conversationId = isOutgoing ? bareTo : bareFrom
@@ -2415,22 +2416,32 @@ export class Chat extends BaseModule {
       const original = this.deps.stores?.room.getMessage(conversationId, originalId)
       const retractionData = applyRetraction(!!original && this.isSameMucAuthor(original, from, senderOccupantId))
       if (retractionData) {
+        shareInboundRecovery(stanza, retractionData)
         this.deps.emitSDK('room:message-updated', { roomJid: conversationId, messageId: originalId, updates: retractionData })
       } else if (!original) {
-        this.deps.emitSDK('room:retraction-pending', {
+        const pending = {
           roomJid: conversationId,
           targetId: originalId,
           actorJid: from,
           ...(senderOccupantId ? { actorOccupantId: senderOccupantId } : {}),
-        })
+        }
+        shareInboundRecovery(stanza, pending)
+        this.deps.emitSDK('room:retraction-pending', pending)
       }
     } else {
       const original = this.deps.stores?.chat.getMessage(conversationId, originalId)
       const retractionData = applyRetraction(!!original && original.from === bareFrom)
-      if (retractionData) {
-        this.deps.emitSDK('chat:message-updated', { conversationId, messageId: originalId, updates: retractionData })
+      if (retractionData && original) {
+        shareInboundRecovery(stanza, retractionData)
+        // The row may leave memory while the binding waits behind earlier arrivals.
+        const target = hasInboundRecovery(stanza)
+          ? { id: original.id, stanzaId: original.stanzaId, originId: original.originId, from: original.from }
+          : undefined
+        this.deps.emitSDK('chat:message-updated', { conversationId, messageId: originalId, updates: retractionData, ...(target && { target }) })
       } else if (!original) {
-        this.deps.emitSDK('chat:retraction-pending', { conversationId, targetId: originalId, actorJid: bareFrom })
+        const pending = { conversationId, targetId: originalId, actorJid: bareFrom }
+        shareInboundRecovery(stanza, pending)
+        this.deps.emitSDK('chat:retraction-pending', pending)
       }
     }
   }
