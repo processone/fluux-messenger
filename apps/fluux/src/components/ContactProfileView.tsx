@@ -246,14 +246,14 @@ export function ContactProfileView({
       <div className="h-full flex flex-col bg-fluux-chat">
         {/* Header */}
         <div
-          className="h-14 px-4 flex items-center gap-2 border-b border-fluux-bg shadow-sm"
+          className="pane-header px-4 flex items-center gap-2 border-b border-fluux-bg shadow-sm"
           {...dragRegionProps}
         >
           {onBack && (
             <button
               type="button"
               onClick={onBack}
-              className="p-1 -ms-1 rounded hover:bg-fluux-hover md:hidden tap-target"
+              className="p-1 -ms-1 rounded hover:bg-fluux-hover multi-pane:hidden tap-target"
               aria-label={t('common.back')}
             >
               <ArrowLeft className="size-5 text-fluux-muted rtl-mirror" />

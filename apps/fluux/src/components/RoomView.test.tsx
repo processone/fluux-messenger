@@ -15,7 +15,7 @@ vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { RoomView } from './RoomView'
 import { useConversationDraft } from '@/hooks/useConversationDraft'
-import { isSmallScreen } from '@/hooks'
+import { occupantsCoverRoom } from '@/hooks'
 import type { RoomMessage, Room, RoomOccupant, Contact, FileAttachment } from '@fluux/sdk'
 
 const mockUploadFile = vi.fn()
@@ -399,7 +399,7 @@ vi.mock('@fluux/sdk/react', () => ({
 let mockDropOptions: { onFileDrop: (file: File) => void; onFileDropRejected?: () => void }
 // Mock app hooks
 vi.mock('@/hooks', () => ({
-  isSmallScreen: vi.fn(() => false),
+  occupantsCoverRoom: vi.fn(() => false),
   useClickOutside: () => {},
   useAnchoredMenu: () => ({
     triggerRef: { current: null },
@@ -631,6 +631,9 @@ vi.mock('lucide-react', () => ({
   Archive: () => <span>Archive</span>,
   AlertTriangle: () => <span>AlertTriangle</span>,
   Award: () => <span>Award</span>,
+  // The header menu's pin entry, which shows at the desktop width the test setup gives with the hover mock above
+  Pin: () => <span>Pin</span>,
+  PinOff: () => <span>PinOff</span>,
 }))
 
 // Create hoisted mock for MessageComposer (React 19: ref is a regular prop)
@@ -971,7 +974,7 @@ describe('RoomView', () => {
 
   it('composes mobile members outside the covered room and returns to a focused whisper composer', () => {
     mockActiveRoom = createRoom({ occupantsList: [createOccupant({ nick: 'Alice' })] })
-    vi.mocked(isSmallScreen).mockReturnValueOnce(true)
+    vi.mocked(occupantsCoverRoom).mockReturnValueOnce(true)
     function MobileRoom() {
       const [open, setOpen] = React.useState(true)
       return <RoomView showOccupants={open} onShowOccupantsChange={setOpen} covered={open}

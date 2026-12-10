@@ -553,13 +553,13 @@ export function AdminView({ activeCategory, onBack }: AdminViewProps) {
   return (
     <div className="flex-1 flex flex-col min-h-0 bg-fluux-chat">
       {/* Header */}
-      <div className="h-14 flex items-center px-4 border-b border-fluux-bg">
+      <div className="pane-header flex items-center px-4 border-b border-fluux-bg">
         {/* Back button - mobile only */}
         {onBack && (
           <button
             type="button"
             onClick={handleHeaderBack}
-            className="p-1 -ms-1 me-2 rounded hover:bg-fluux-hover md:hidden tap-target"
+            className="p-1 -ms-1 me-2 rounded hover:bg-fluux-hover multi-pane:hidden tap-target"
             aria-label={t('common.back')}
           >
             <ArrowLeft className="size-5 text-fluux-muted rtl-mirror" />
@@ -573,7 +573,7 @@ export function AdminView({ activeCategory, onBack }: AdminViewProps) {
             aria-haspopup="dialog"
             aria-expanded={sectionsMenuOpen}
             onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setSectionsMenuOpen(true) }}
-            className="p-1 -me-1 ms-auto rounded hover:bg-fluux-hover md:hidden tap-target"
+            className="p-1 -me-1 ms-auto rounded hover:bg-fluux-hover multi-pane:hidden tap-target"
             aria-label={t('admin.openSections')}
           >
             <Menu className="size-5 text-fluux-muted" />

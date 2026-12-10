@@ -108,7 +108,7 @@ function RegionErrorFallback({ variant, onRetry, onBack }: RegionErrorFallbackPr
       data-testid="region-render-error"
     >
       {onBack && (
-        <div className="h-12 px-4 flex items-center border-b border-fluux-bg md:hidden">
+        <div className="h-12 px-4 flex items-center border-b border-fluux-bg multi-pane:hidden">
           <button
             type="button"
             onClick={onBack}
