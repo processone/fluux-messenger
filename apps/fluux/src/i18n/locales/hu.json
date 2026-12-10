@@ -23,6 +23,27 @@
         "dismiss": "Elutasítás"
     },
     "login": {
+        "certificate": {
+            "review": "Tanúsítvány áttekintése",
+            "intro": "A Fluux nem tudta ellenőrizni, ki állította ki ezt a tanúsítványt. Ha a szerver adminisztrátora megadta az SHA-256 ujjlenyomatát, ellenőrizheti lentebb. A jelszó csak azután kerül elküldésre, hogy megbízik a tanúsítványban, és a kapcsolat ellenőrzése megtörtént.",
+            "account": "Fiók",
+            "domain": "Szerver",
+            "address": "Cím",
+            "validity": "Érvényes: {{from}} – {{to}}",
+            "fingerprint": "SHA-256 ujjlenyomat",
+            "paste": "Ujjlenyomat a szerver adminisztrátorától (nem kötelező)",
+            "risk": "Ha üresen hagyja, ellenőrzés nélkül megbízik a megjelenített tanúsítványban. Bárki, aki képes elfogni ezt a kapcsolatot, más tanúsítványt mutathatna be.",
+            "mismatch": "Az ujjlenyomat nem egyezik.",
+            "trust": "Megbízás és újrapróbálás",
+            "cancel": "Mégse",
+            "changedTitle": "A tanúsítvány megváltozott",
+            "trusted": "Tanúsítvány, amelyben megbízott",
+            "sent": "A szerver által küldött tanúsítvány",
+            "forget": "Tanúsítvány elfelejtése",
+            "forgotten": "A tanúsítvány elfelejtve. A következő bejelentkezés a szokásos tanúsítvány-ellenőrzéseket használja.",
+            "notReviewable": "Ez a tanúsítvány lejárt, vagy más névre állították ki, ezért nem megbízható.",
+            "failed": "Ezt a lépést nem sikerült befejezni: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Csatlakozás az XMPP szerverhez",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "A szerver tanúsítványa lejárt. Vegye fel a kapcsolatot a szerver adminisztrátorával. Ha a cím hibás, szerkessze az alábbi szerver mezőt.",
                 "nameMismatch": "A szerver tanúsítványát más gazdagépnévre állították ki. Ellenőrizze az alábbi szerver címét, vagy vegye fel a kapcsolatot a szerver adminisztrátorával.",
                 "untrusted": "A szerver tanúsítványa önaláírt vagy ismeretlen hatóság által kiállított, ezért nem megbízható. Ellenőrizze a szerver címét, vagy vegye fel a kapcsolatot a szerver adminisztrátorával.",
-                "generic": "A szerver biztonsági tanúsítványa nem ellenőrizhető. Ellenőrizze az alábbi szerver címét, vagy vegye fel a kapcsolatot a szerver adminisztrátorával."
+                "generic": "A szerver biztonsági tanúsítványa nem ellenőrizhető. Ellenőrizze az alábbi szerver címét, vagy vegye fel a kapcsolatot a szerver adminisztrátorával.",
+                "changed": "A szerver más tanúsítványt küldött, mint amelyben ennél a fióknál megbízott, ezért a bejelentkezés leállt. Az új tanúsítványban való megbízás előtt egyeztessen a szerver adminisztrátorával."
             }
         },
         "advancedMode": "Speciális mód"
@@ -1437,6 +1459,8 @@
         "copyVersionInfo": "Verzióinformáció másolása"
     },
     "profile": {
+        "trustedCertificate": "Megbízható tanúsítvány",
+        "trustedCertificateDescription": "Megbízott ebben a szerver-tanúsítványban a következőhöz: {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Hitelesítés",
         "deviceDetails": "Eszközadatok",
         "sessionId": "Munkamenet-azonosító",
@@ -1487,7 +1511,8 @@
             "version": "TLS-verzió",
             "suite": "Titkosítási csomag",
             "group": "Kulcscserecsoport",
-            "identity": "Kiszolgálóazonosság ellenőrzése",
+            "identity": "Szerver azonossága",
+            "identity_pinned": "Tanúsítvány, amelyben megbízott",
             "identity_verified": "Ellenőrizve",
             "identity_bypassed": "Megkerülve",
             "identity_unknown": "Nem érhető el",
@@ -2149,7 +2174,7 @@
         "minimumTitle": "A minimumszintekről",
         "rule": "Ha minimumot állít be, a Fluux blokkolja a bejelentkezést, ha a kapcsolat nem teljesíti azt.",
         "scope": "Ezek a szintek a Fluux és a kiszolgáló közötti TLS-t írják le, nem az üzenetek végpontok közötti titkosítását vagy a kiszolgálók közötti kapcsolatokat.",
-        "requirements": "Az 1–3. szint ellenőrzött kiszolgálóazonosságot, jóváhagyott titkosítási csomagot és jóváhagyott kulcscseremódszert igényel.",
+        "requirements": "Az 1–3. szint ellenőrzött kiszolgálóazonosságot, jóváhagyott titkosítási csomagot és jóváhagyott kulcscseremódszert igényel. Az asztali alkalmazásban a fiókhoz megbízhatónak elfogadott tanúsítvány is számít, akkor is, ha az ujjlenyomatát nem hasonlította össze.",
         "level": "{{level}}. szint",
         "level1": "TLS 1.2 klasszikus kulcscserével.",
         "level2": "TLS 1.3 klasszikus kulcscserével.",

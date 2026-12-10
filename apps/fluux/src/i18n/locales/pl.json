@@ -23,6 +23,27 @@
         "dismiss": "Odrzuć"
     },
     "login": {
+        "certificate": {
+            "review": "Sprawdź certyfikat",
+            "intro": "Fluux nie mógł sprawdzić, kto wystawił ten certyfikat. Jeśli administrator serwera podał ci jego odcisk SHA-256, możesz go sprawdzić poniżej. Hasło zostanie wysłane dopiero po tym, jak zaufasz certyfikatowi i połączenie zostanie sprawdzone.",
+            "account": "Konto",
+            "domain": "Serwer",
+            "address": "Adres",
+            "validity": "Ważny od {{from}} do {{to}}",
+            "fingerprint": "Odcisk SHA-256",
+            "paste": "Odcisk od administratora serwera (opcjonalnie)",
+            "risk": "Jeśli zostawisz to pole puste, ufasz wyświetlonemu certyfikatowi bez jego sprawdzenia. Każdy, kto potrafi przechwycić to połączenie, mógłby przedstawić inny certyfikat.",
+            "mismatch": "Odcisk się nie zgadza.",
+            "trust": "Zaufaj i spróbuj ponownie",
+            "cancel": "Anuluj",
+            "changedTitle": "Certyfikat się zmienił",
+            "trusted": "Certyfikat, któremu zaufano",
+            "sent": "Certyfikat przysłany przez serwer",
+            "forget": "Zapomnij certyfikat",
+            "forgotten": "Certyfikat zapomniany. Następne logowanie użyje zwykłych kontroli certyfikatów.",
+            "notReviewable": "Ten certyfikat wygasł lub został wystawiony dla innej nazwy, więc nie można mu zaufać.",
+            "failed": "Nie udało się ukończyć tego kroku: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Połącz się ze swoim serwerem XMPP",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Certyfikat serwera wygasł. Skontaktuj się z administratorem serwera. Jeśli adres jest nieprawidłowy, edytuj pole serwera poniżej.",
                 "nameMismatch": "Certyfikat serwera został wystawiony dla innej nazwy hosta. Sprawdź adres serwera poniżej lub skontaktuj się z administratorem serwera.",
                 "untrusted": "Certyfikat serwera jest samopodpisany lub wystawiony przez nieznany urząd certyfikacji, dlatego nie można mu zaufać. Sprawdź adres serwera lub skontaktuj się z administratorem serwera.",
-                "generic": "Nie można zweryfikować certyfikatu zabezpieczeń serwera. Sprawdź adres serwera poniżej lub skontaktuj się z administratorem serwera."
+                "generic": "Nie można zweryfikować certyfikatu zabezpieczeń serwera. Sprawdź adres serwera poniżej lub skontaktuj się z administratorem serwera.",
+                "changed": "Serwer przysłał inny certyfikat niż ten, któremu zaufano dla tego konta, więc logowanie zostało przerwane. Skonsultuj się z administratorem serwera, zanim zaufasz nowemu."
             }
         },
         "advancedMode": "Tryb zaawansowany"
@@ -1443,6 +1465,8 @@
         "copyVersionInfo": "Kopiuj informacje o wersji"
     },
     "profile": {
+        "trustedCertificate": "Zaufany certyfikat",
+        "trustedCertificateDescription": "Zaufano temu certyfikatowi serwera dla {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Uwierzytelnianie",
         "deviceDetails": "Szczegóły urządzeń",
         "sessionId": "Identyfikator sesji",
@@ -1493,7 +1517,8 @@
             "version": "Wersja TLS",
             "suite": "Zestaw szyfrów",
             "group": "Grupa wymiany kluczy",
-            "identity": "Weryfikacja tożsamości serwera",
+            "identity": "Tożsamość serwera",
+            "identity_pinned": "Certyfikat, któremu zaufano",
             "identity_verified": "Zweryfikowana",
             "identity_bypassed": "Pominięta",
             "identity_unknown": "Niedostępne",
@@ -2159,7 +2184,7 @@
         "minimumTitle": "O poziomach minimalnych",
         "rule": "Jeśli ustawisz minimum, Fluux blokuje logowanie, gdy połączenie go nie spełnia.",
         "scope": "Te poziomy opisują TLS między Fluux a Twoim serwerem, nie szyfrowanie wiadomości od końca do końca ani połączenia między serwerami.",
-        "requirements": "Poziomy 1–3 wymagają zweryfikowanej tożsamości serwera, zatwierdzonego zestawu szyfrów i zatwierdzonej metody wymiany kluczy.",
+        "requirements": "Poziomy 1–3 wymagają zweryfikowanej tożsamości serwera, zatwierdzonego zestawu szyfrów i zatwierdzonej metody wymiany kluczy. W aplikacji na komputer liczy się również certyfikat, któremu zaufano dla tego konta, nawet bez porównania jego odcisku.",
         "level": "Poziom {{level}}",
         "level1": "TLS 1.2 z klasyczną wymianą kluczy.",
         "level2": "TLS 1.3 z klasyczną wymianą kluczy.",

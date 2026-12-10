@@ -3,7 +3,7 @@ import { spawn, execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:net'
-import { access, chmod, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises'
+import { access, chmod, cp, mkdir, mkdtemp, open, readFile, readdir, readlink, rm, writeFile } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
@@ -238,7 +238,7 @@ async function main() {
     assert.equal(interrupted, undefined, `Launcher interrupted: ${interrupted}`)
     child = spawn('dbus-run-session', ['--config-file', busConfig, '--', process.execPath, fileURLToPath(import.meta.url), '--worker', JSON.stringify({ profile, evidence: options.evidence, inherited: options['inherited-display'], app: options.app, driver: options.driver, webkit: info.webkit, fail: options['fail-after-session'], journey })], { env, detached: true, stdio: ['ignore', log.fd, log.fd] })
     const exit = once(child, 'exit')
-    const timer = setTimeout(() => onSignal('timeout'), 120000)
+    const timer = setTimeout(() => onSignal('timeout'), (journey?.deadlineSeconds ?? 120) * 1000)
     let code
     try { [code] = await exit } finally { clearTimeout(timer) }
     assert.equal(interrupted, undefined, `Launcher interrupted: ${interrupted}`)
@@ -254,8 +254,14 @@ async function main() {
       process.off('SIGTERM', onTerm)
       process.off('SIGINT', onInt)
       try { await log?.close() } finally {
+        // The app's own log lives in the disposable profile; a failed journey is diagnosed from it.
+        // A copy error is recorded, not thrown: the profile holds a copied X authorization and must still be removed.
+        const appLogErrors = []
+        for (const identity of await readdir(join(profile, 'data')).catch(() => [])) {
+          await cp(join(profile, 'data', identity, 'logs'), join(options.evidence, 'app-logs', identity), { recursive: true }).catch(error => { if (error.code !== 'ENOENT') appLogErrors.push(`${identity}: ${error.message}`) })
+        }
         await rm(profile, { recursive: true, force: true })
-        await writeFile(join(options.evidence, 'cleanup.json'), JSON.stringify({ profile, removed: true, group: child?.pid, remaining: child?.pid ? await groupMembers(child.pid) : [], inheritedDisplayUntouched: true, interrupted: interrupted ?? null }, null, 2))
+        await writeFile(join(options.evidence, 'cleanup.json'), JSON.stringify({ profile, removed: true, group: child?.pid, remaining: child?.pid ? await groupMembers(child.pid) : [], inheritedDisplayUntouched: true, interrupted: interrupted ?? null, appLogErrors }, null, 2))
       }
     }
   }

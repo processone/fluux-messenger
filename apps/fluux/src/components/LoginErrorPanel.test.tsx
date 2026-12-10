@@ -22,6 +22,8 @@ vi.mock('@fluux/sdk', () => ({
   },
 }))
 
+vi.mock('./CertificateReview', () => ({ CertificateReview: () => <div>review-offered</div> }))
+
 describe('LoginErrorPanel', () => {
   it.each(['unknown', 'timeout', 'connection-refused', 'tls-certificate', 'tls-other'] as const)(
     'shows the discovery hint alongside a %s error', (kind) => {
@@ -109,5 +111,26 @@ describe('LoginErrorPanel', () => {
     expect(screen.getByText(`connectionMinimum.refusal.${refusal}.title`)).toBeInTheDocument()
     expect(screen.getByText(`connectionMinimum.refusal.${refusal}.body`)).toBeInTheDocument()
     expect(screen.getByText(reason)).toBeInTheDocument()
+  })
+})
+
+describe('LoginErrorPanel certificate review', () => {
+  // Source: FLM-1215: Review certificate is offered only for an unknown issuer, and a changed certificate has its own text.
+  const retry = () => undefined
+  it('offers review for an unknown issuer and for a changed certificate', () => {
+    for (const sub of ['certificate-untrusted', 'certificate-changed']) {
+      const { unmount } = render(<LoginErrorPanel kind="tls-certificate" rawError={`tls-error: ${sub}`}
+        account="me@example.org" onRetry={retry} />)
+      expect(screen.getByText('review-offered')).toBeTruthy()
+      unmount()
+    }
+  })
+  it.each(['certificate-expired', 'certificate-name-mismatch'])('offers no review for %s', (sub) => {
+    render(<LoginErrorPanel kind="tls-certificate" rawError={`tls-error: ${sub}`} account="me@example.org" onRetry={retry} />)
+    expect(screen.queryByText('review-offered')).toBeNull()
+  })
+  it('shows the changed-certificate text', () => {
+    render(<LoginErrorPanel kind="tls-certificate" rawError="tls-error: certificate-changed" />)
+    expect(screen.getByText('login.errors.cert.changed')).toBeTruthy()
   })
 })
