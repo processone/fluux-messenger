@@ -138,7 +138,7 @@ async function wheelPass(page: Page, phase: string, direction: -1 | 1, isWebKit:
   await page.evaluate(p => { const r = (window as any).__mediaScroll; r.phase = p; r.on = true }, phase)
   // Playwright's WebKit wheel command already waits for an animation frame.
   // Give the cold pass more 40px reading steps so image loads overlap with scrolling.
-  const steps = !isWebKit ? 150 : phase === 'up-cold' ? 120 : 100
+  const steps = !isWebKit ? 150 : phase === 'up-cold' ? 120 : 90
   let wheelMs = 0
   let stepWaitMs = 0
   for (let i = 0; i < steps; i++) {
