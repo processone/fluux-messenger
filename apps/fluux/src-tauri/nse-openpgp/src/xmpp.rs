@@ -203,7 +203,13 @@ impl std::error::Error for PolicyUnsupported {}
 /// network retry changes.
 pub fn is_untrusted(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
-        let rejected = |e: &rustls::Error| matches!(e, rustls::Error::InvalidCertificate(_));
+        let rejected = |e: &rustls::Error| match e {
+            rustls::Error::InvalidCertificate(_) => true,
+            rustls::Error::General(message) => {
+                message.starts_with(tls_trust_policy::certificate_pin::CHANGED_MARKER)
+            }
+            _ => false,
+        };
         cause.downcast_ref::<rustls::Error>().is_some_and(rejected)
             || cause
                 .downcast_ref::<std::io::Error>()
@@ -282,6 +288,13 @@ fn offer(floor: Minimum) -> Result<Offer> {
     }
     Ok((provider, versions))
 }
+fn preview_certificate_name(domain: &str) -> Result<String> {
+    let encoded = idna::domain_to_ascii(domain)?;
+    tls_trust_policy::certificate_pin::certificate_name(&encoded)
+        .map(str::to_owned)
+        .context("invalid preview certificate name")
+}
+
 fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -289,8 +302,6 @@ fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
     roots.add(rustls::pki_types::CertificateDer::from(
         B64.decode(&r.root_b64)?,
     ))?;
-    #[cfg(not(feature = "synthetic-lab"))]
-    let _ = r;
     // Unit tests trust their own synthetic CA so a loopback server can complete a real handshake.
     #[cfg(test)]
     roots
@@ -302,11 +313,36 @@ fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
         )
         .unwrap();
     let (provider, versions) = offer(floor)?;
-    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_protocol_versions(&versions)?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    if floor != Minimum::None {
+    let provider = Arc::new(provider);
+    let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_protocol_versions(&versions)?;
+    let mut config = if let Some(pin) = &r.trusted_fingerprint {
+        use tls_trust_policy::certificate_pin::{normalize_fingerprint, PinnedVerifier};
+        let (_, account_domain) = r
+            .account
+            .rsplit_once('@')
+            .context("invalid pinned account")?;
+        let account_name = preview_certificate_name(account_domain)?;
+        ensure!(
+            normalize_fingerprint(pin).as_ref() == Some(pin)
+                && preview_certificate_name(&r.domain)? == account_name
+                && r.endpoints
+                    .iter()
+                    .all(|endpoint| preview_certificate_name(&endpoint.tls_name).is_ok_and(|name| name == account_name)),
+            "certificate pin does not match preview account identity"
+        );
+        builder
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(PinnedVerifier::new(
+                provider,
+                pin.clone(),
+                Default::default(),
+            )))
+            .with_no_client_auth()
+    } else {
+        builder.with_root_certificates(roots).with_no_client_auth()
+    };
+    if floor != Minimum::None || r.trusted_fingerprint.is_some() {
         config.enable_early_data = false;
         config.resumption = rustls::client::Resumption::disabled();
     }
@@ -317,8 +353,9 @@ fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
 fn enforce(
     tls: &mut rustls::StreamOwned<rustls::ClientConnection, TcpStream>,
     floor: Minimum,
+    pinned: bool,
 ) -> Result<()> {
-    if floor == Minimum::None {
+    if floor == Minimum::None && !pinned {
         return Ok(());
     }
     while tls.conn.is_handshaking() {
@@ -347,8 +384,11 @@ fn enforce(
     }
     let evidence = Evidence {
         encrypted: true,
-        // This client has no verification bypass: a completed handshake verified the name.
-        identity: Identity::Verified,
+        identity: if pinned {
+            Identity::Pinned
+        } else {
+            Identity::Verified
+        },
         version: tls.conn.protocol_version().map(u16::from),
         group: tls
             .conn
@@ -538,12 +578,16 @@ fn on_endpoint<T>(
     let Transport::Plain(socket) = x.transport else {
         unreachable!()
     };
+    let name = match r.trusted_fingerprint {
+        Some(_) => preview_certificate_name(&endpoint.tls_name)?,
+        None => endpoint.tls_name.clone(),
+    };
     let connection = rustls::ClientConnection::new(
         tls.clone(),
-        rustls::pki_types::ServerName::try_from(endpoint.tls_name.clone())?,
+        rustls::pki_types::ServerName::try_from(name)?,
     )?;
     let mut tls = rustls::StreamOwned::new(connection, socket);
-    enforce(&mut tls, floor)?;
+    enforce(&mut tls, floor, r.trusted_fingerprint.is_some())?;
     // The account's policy can change while this socket was being set up, so an attempt already
     // retired stops here. The check is not atomic with the header write below, which carries no
     // credential; each credential write is admitted and written under the gate.
@@ -1175,6 +1219,47 @@ mod tests {
         );
     }
 
+    // The phone trust plan requires the helper to use the exact leaf even if its roots
+    // would otherwise accept the server. These SHA-256 values come from the fixture PEMs.
+    #[test]
+    fn protected_preview_pin_selects_the_exact_leaf_before_xmpp() {
+        let leaf = "afb87d3a58a70a240fb1c6d94893aa8fb76ecfd426cd9907f7676b1fa1b7ad09";
+        let issuer = "97812e45ade5ce13331aa3c0a0d84a6423998411b2f82b11d605fe32f8a24722";
+        for (pin, permits_stream) in [(leaf, true), (issuer, false)] {
+            let mut request = Request {
+                trusted_fingerprint: Some(pin.into()),
+                account: "bob@NSE.invalid。".into(),
+                domain: "NSE.invalid。".into(),
+                endpoints: vec![Endpoint {
+                    address: "127.0.0.1:0".into(),
+                    tls_name: "nse.invalid".into(),
+                    direct_tls: true,
+                }],
+                ..with_minimum(0)
+            };
+            // Reject invalid identity configuration before creating a listener that must see a socket.
+            config(&request, Minimum::None).expect("the routed preview must accept the normalized account name");
+            let (address, server) = serve_fixture(&rustls::version::TLS13);
+            request.endpoints[0].address = address.to_string();
+            let error = each_endpoint(
+                &request,
+                Instant::now() + Duration::from_secs(3),
+                Arc::new(AtomicBool::new(false)),
+                Purpose::Session,
+                &mut None,
+                |_, _| Ok(()),
+            )
+            .unwrap_err();
+            let seen = server.join().unwrap();
+            if permits_stream {
+                assert!(String::from_utf8_lossy(&seen).contains("<stream:stream"));
+            } else {
+                assert!(is_untrusted(&error), "{error:#}");
+                assert!(seen.is_empty());
+            }
+        }
+    }
+
     // The approved plan refuses before any secured header or credential: a server that
     // can only speak TLS 1.2 cannot satisfy a TLS 1.3 floor.
     #[test]
@@ -1579,12 +1664,12 @@ mod tests {
         )
         .unwrap();
         let mut tls = rustls::StreamOwned::new(connection, TcpStream::connect(address).unwrap());
-        enforce(&mut tls, Minimum::Level1).unwrap();
+        enforce(&mut tls, Minimum::Level1, false).unwrap();
         assert_eq!(
             tls.conn.protocol_version(),
             Some(rustls::ProtocolVersion::TLSv1_2)
         );
-        let error = enforce(&mut tls, Minimum::Level2).unwrap_err();
+        let error = enforce(&mut tls, Minimum::Level2, false).unwrap_err();
         assert!(error.is::<PolicyRefused>(), "{error:#}");
         drop(tls);
         server.join().unwrap();

@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Sisesta serveri haldurilt saadud SHA-256 sõrmejälg, mitte siin kuvatud sõrmejälg.",
+            "administratorFingerprint": "Serveri haldurilt saadud sõrmejälg",
             "review": "Vaata sertifikaat üle",
             "intro": "Fluux ei suutnud kontrollida, kes selle sertifikaadi välja andis. Kui serveri administraator andis sulle selle SHA-256 sõrmejälje, saad seda allpool kontrollida. Parool saadetakse alles pärast seda, kui oled sertifikaati usaldanud ja ühendus on kontrollitud.",
             "account": "Konto",
@@ -2177,6 +2179,7 @@
         "rule": "Kui määrad miinimumi, blokeerib Fluux sisselogimise, kui ühendus seda ei täida.",
         "scope": "Need tasemed kirjeldavad TLS-i Fluuxi ja sinu serveri vahel, mitte sõnumite läbivat krüptimist ega serveritevahelisi ühendusi.",
         "requirements": "Tasemed 1–3 nõuavad kinnitatud serveri identiteeti, heakskiidetud šifrikomplekti ja heakskiidetud võtmevahetusmeetodit. Arvutirakenduses läheb arvesse ka sertifikaat, mida selle konto jaoks usaldasid, isegi kui sa selle sõrmejälge ei võrrelnud.",
+        "requirementsMobile": "Tasemed 1–3 nõuavad kinnitatud serveri identiteeti, heakskiidetud šifrikomplekti ja heakskiidetud võtmevahetusmeetodit. Selle konto jaoks usaldatud sertifikaat tõendab serveri identiteeti, kui selle sõrmejälg kattus serveri administraatorilt saadud sõrmejäljega. Ühendus peab endiselt täitma taseme krüptimisnõuded.",
         "level": "Tase {{level}}",
         "level1": "TLS 1.2 klassikalise võtmevahetusega.",
         "level2": "TLS 1.3 klassikalise võtmevahetusega.",

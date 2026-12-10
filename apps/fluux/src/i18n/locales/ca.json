@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Introduïu l’empremta SHA-256 que us ha donat l’administrador del servidor, no la que es mostra aquí.",
+            "administratorFingerprint": "Empremta de l’administrador del servidor",
             "review": "Revisa el certificat",
             "intro": "Fluux no ha pogut comprovar qui ha emès aquest certificat. Si l'administrador del servidor us ha donat la seva empremta SHA-256, podeu comprovar-la a continuació. La contrasenya només s'envia després que confieu en el certificat i es comprovi la connexió.",
             "account": "Compte",
@@ -2179,6 +2181,7 @@
         "rule": "Si establiu un mínim, el Fluux bloqueja l’inici de sessió quan la connexió no el compleix.",
         "scope": "Aquests nivells descriuen el TLS entre el Fluux i el vostre servidor, no el xifratge d’extrem a extrem dels missatges ni les connexions entre servidors.",
         "requirements": "Els nivells 1–3 requereixen una identitat del servidor verificada, un conjunt de xifratge aprovat i un mètode d’intercanvi de claus aprovat. A l’aplicació d’escriptori, també compta un certificat en què vau confiar per al compte, encara que no n’hàgiu comparat l’empremta.",
+        "requirementsMobile": "Els nivells 1–3 requereixen una identitat del servidor verificada, un conjunt de xifratge aprovat i un mètode d’intercanvi de claus aprovat. Un certificat en què confieu per a aquest compte després de comprovar que coincideix amb l’empremta facilitada per l’administrador del servidor compta com a identitat verificada. La connexió encara ha de complir els requisits de xifratge del nivell.",
         "level": "Nivell {{level}}",
         "level1": "TLS 1.2 amb intercanvi de claus clàssic.",
         "level2": "TLS 1.3 amb intercanvi de claus clàssic.",

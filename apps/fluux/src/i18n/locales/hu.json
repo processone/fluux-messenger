@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "A kiszolgáló rendszergazdájától kapott SHA-256-ujjlenyomatot adja meg, ne az itt láthatót.",
+            "administratorFingerprint": "A kiszolgáló rendszergazdájától kapott ujjlenyomat",
             "review": "Tanúsítvány áttekintése",
             "intro": "A Fluux nem tudta ellenőrizni, ki állította ki ezt a tanúsítványt. Ha a szerver adminisztrátora megadta az SHA-256 ujjlenyomatát, ellenőrizheti lentebb. A jelszó csak azután kerül elküldésre, hogy megbízik a tanúsítványban, és a kapcsolat ellenőrzése megtörtént.",
             "account": "Fiók",
@@ -2175,6 +2177,7 @@
         "rule": "Ha minimumot állít be, a Fluux blokkolja a bejelentkezést, ha a kapcsolat nem teljesíti azt.",
         "scope": "Ezek a szintek a Fluux és a kiszolgáló közötti TLS-t írják le, nem az üzenetek végpontok közötti titkosítását vagy a kiszolgálók közötti kapcsolatokat.",
         "requirements": "Az 1–3. szint ellenőrzött kiszolgálóazonosságot, jóváhagyott titkosítási csomagot és jóváhagyott kulcscseremódszert igényel. Az asztali alkalmazásban a fiókhoz megbízhatónak elfogadott tanúsítvány is számít, akkor is, ha az ujjlenyomatát nem hasonlította össze.",
+        "requirementsMobile": "Az 1–3. szint ellenőrzött kiszolgálóazonosságot, jóváhagyott titkosítási csomagot és jóváhagyott kulcscseremódszert igényel. A fiókhoz megbízhatónak elfogadott tanúsítvány igazolja a kiszolgáló azonosságát, ha ujjlenyomata egyezik a kiszolgáló rendszergazdájától kapottal. A kapcsolatnak továbbra is meg kell felelnie az adott szint titkosítási követelményeinek.",
         "level": "{{level}}. szint",
         "level1": "TLS 1.2 klasszikus kulcscserével.",
         "level2": "TLS 1.3 klasszikus kulcscserével.",

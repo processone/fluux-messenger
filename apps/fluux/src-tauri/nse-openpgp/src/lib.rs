@@ -72,6 +72,9 @@ pub struct Request {
     /// before a credential is sent; a value the policy does not know refuses the session.
     #[serde(default)]
     pub minimum: u8,
+    /// A native per-account leaf fingerprint from the protected snapshot, never a CA root.
+    #[serde(default)]
+    pub trusted_fingerprint: Option<String>,
     /// Checked after each socket's TLS check and before anything secured is sent.
     #[serde(skip)]
     pub gate: Option<Gate>,

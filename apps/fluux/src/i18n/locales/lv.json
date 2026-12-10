@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Ievadiet no servera administratora saņemto SHA-256 pirkstu nospiedumu, nevis šeit redzamo.",
+            "administratorFingerprint": "No servera administratora saņemtais pirkstu nospiedums",
             "review": "Pārskatīt sertifikātu",
             "intro": "Fluux nevarēja pārbaudīt, kas izsniedzis šo sertifikātu. Ja servera administrators sniedza Jums tā SHA-256 pirkstu nospiedumu, varat to pārbaudīt zemāk. Parole tiek nosūtīta tikai pēc tam, kad esat uzticējies sertifikātam un savienojums ir pārbaudīts.",
             "account": "Konts",
@@ -2180,6 +2182,7 @@
         "rule": "Ja iestatāt minimumu, Fluux bloķē pierakstīšanos, ja savienojums to nesasniedz.",
         "scope": "Šie līmeņi apraksta TLS starp Fluux un jūsu serveri, nevis ziņojumu pilnīgu šifrēšanu vai savienojumus starp serveriem.",
         "requirements": "1.–3. līmenim nepieciešama pārbaudīta servera identitāte, apstiprināts šifru komplekts un apstiprināta atslēgu apmaiņas metode. Datora lietotnē tiek ieskaitīts arī sertifikāts, kam šim kontam uzticējāties, pat ja nesalīdzinājāt tā nospiedumu.",
+        "requirementsMobile": "1.–3. līmenim nepieciešama pārbaudīta servera identitāte, apstiprināts šifru komplekts un apstiprināta atslēgu apmaiņas metode. Sertifikāts, kuram uzticējāties šajā kontā pēc tam, kad tā nospiedums sakrita ar servera administratora sniegto, apliecina servera identitāti. Savienojumam tik un tā jāatbilst līmeņa šifrēšanas prasībām.",
         "level": "{{level}}. līmenis",
         "level1": "TLS 1.2 ar klasisku atslēgu apmaiņu.",
         "level2": "TLS 1.3 ar klasisku atslēgu apmaiņu.",

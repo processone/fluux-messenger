@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Syötä palvelimen ylläpitäjältä saamasi SHA-256-sormenjälki, älä tässä näkyvää.",
+            "administratorFingerprint": "Palvelimen ylläpitäjältä saatu sormenjälki",
             "review": "Tarkista sertifikaatti",
             "intro": "Fluux ei voinut tarkistaa, kuka tämän sertifikaatin on myöntänyt. Jos palvelimen ylläpitäjä antoi sinulle sen SHA-256-sormenjäljen, voit tarkistaa sen alla. Salasana lähetetään vasta, kun olet luottanut sertifikaattiin ja yhteys on tarkistettu.",
             "account": "Tili",
@@ -2175,6 +2177,7 @@
         "rule": "Jos asetat vähimmäistason, Fluux estää kirjautumisen, kun yhteys ei täytä sitä.",
         "scope": "Nämä tasot kuvaavat TLS-yhteyttä Fluuxin ja palvelimesi välillä, eivät viestien päästä päähän -salausta tai palvelinten välisiä yhteyksiä.",
         "requirements": "Tasot 1–3 edellyttävät varmennettua palvelimen identiteettiä, hyväksyttyä salausmenetelmäyhdistelmää ja hyväksyttyä avaintenvaihtomenetelmää. Työpöytäsovelluksessa myös sertifikaatti, johon luotit tällä tilillä, kelpaa, vaikka et olisi verrannut sen sormenjälkeä.",
+        "requirementsMobile": "Tasot 1–3 edellyttävät varmennettua palvelimen identiteettiä, hyväksyttyä salausmenetelmäyhdistelmää ja hyväksyttyä avaintenvaihtomenetelmää. Tälle tilille luotetuksi merkitty sertifikaatti varmentaa palvelimen identiteetin, kun sen sormenjälki on täsmännyt palvelimen ylläpitäjältä saatuun sormenjälkeen. Yhteyden on silti täytettävä tason salausvaatimukset.",
         "level": "Taso {{level}}",
         "level1": "TLS 1.2 klassisella avaintenvaihdolla.",
         "level2": "TLS 1.3 klassisella avaintenvaihdolla.",

@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Enter the SHA-256 fingerprint your server administrator gave you. Do not copy the fingerprint shown here.",
+            "administratorFingerprint": "Fingerprint from your server administrator",
             "review": "Review certificate",
             "intro": "Fluux could not check who issued this certificate. If your server administrator gave you its SHA-256 fingerprint, you can check it below. Your password is sent only after you trust the certificate and the connection is checked.",
             "account": "Account",
@@ -2175,6 +2177,7 @@
         "rule": "If you set a minimum, Fluux blocks sign-in when the connection doesn’t meet it.",
         "scope": "These levels describe TLS between Fluux and your server, not end-to-end message encryption or connections between servers.",
         "requirements": "Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method. In the desktop app, a certificate you trusted for the account counts too, even if you did not compare its fingerprint.",
+        "requirementsMobile": "Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method. A certificate trusted for this account after matching the fingerprint from your server administrator counts as verified identity. The connection must still meet the encryption requirements of the level.",
         "level": "Level {{level}}",
         "level1": "TLS 1.2 with classical key exchange.",
         "level2": "TLS 1.3 with classical key exchange.",

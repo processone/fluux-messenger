@@ -14,14 +14,25 @@ enum PreviewKeychain {
          kSecAttrSynchronizable as String: false]
     }
     static func read(group: String? = group, item: String = account) -> Data? {
-        guard let group = group else { return nil }
+        try? readChecked(group: group, item: item)
+    }
+    private static func readChecked(group: String?, item: String) throws -> Data? {
+        guard let group = group else { throw failure(errSecMissingEntitlement) }
         var query = query(group: group, item: item)
         query[kSecReturnData as String] = true
         query[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data, data.count <= maxBytes else { return nil }
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess else { throw failure(status) }
+        guard let data = result as? Data, data.count <= maxBytes else { throw failure(errSecDecode) }
         return data
+    }
+    static func checkedPublishedAccount(group: String? = group) throws -> String? {
+        guard let data = try readChecked(group: group, item: account) else { return nil }
+        guard let snapshot = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let owner = snapshot["account"] as? String, NotificationPresentation.bareJid(owner) == owner else { throw failure(errSecDecode) }
+        return owner
     }
     static func write(_ data: Data?, group: String? = group) throws {
         if let data = data {

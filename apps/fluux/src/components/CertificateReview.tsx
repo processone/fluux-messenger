@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { platform } from '@/platform'
 import {
@@ -13,25 +13,30 @@ interface CertificateReviewProps {
   /** The refusal text; a new one is a new attempt and withdraws the review. */
   rawError: string
   /** Signs in again; the native side runs a fresh handshake. */
-  onRetry: () => void
+  onRetry: (certificateApproval?: string) => void
+  onCancelApproval?: (challenge: string) => void
 }
 
 /**
  * Review certificate, Certificate changed and Forget certificate, on the refusal panel.
  * Trust is never saved here: Trust and retry approves one native challenge for the certificate
- * shown, and only the fresh handshake that follows saves it. The person may check the shown
- * fingerprint against the administrator's by typing it; an empty field trusts on their own answer.
+ * shown, and only the fresh handshake that follows saves it. Phones require the administrator's
+ * fingerprint. Only desktop permits an empty field to trust the presented certificate.
  */
-export function CertificateReview({ account, rawError, onRetry }: CertificateReviewProps) {
+export function CertificateReview({ account, rawError, onRetry, onCancelApproval }: CertificateReviewProps) {
   const { t, i18n } = useTranslation()
   const [review, setReview] = useState<Review | null>(null)
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState('')
   const [message, setMessage] = useState('')
-  const desktop = platform().shell === 'desktop'
+  const submitted = useRef<string | null>(null)
+  const activeChallenge = useRef<string | null>(null)
+  const handedOff = useRef<string | null>(null)
+  const { nativeXmppProxy: supported, shell } = platform()
+  const fingerprintRequired = shell === 'mobile'
 
   useEffect(() => {
-    if (!desktop) return
+    if (!supported) return
     let live = true
     let challenge: string | null = null
     setReview(null)
@@ -41,16 +46,18 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
     getCertificateReview(account).then(found => {
       if (!live) return
       challenge = found?.challenge ?? null
+      activeChallenge.current = challenge
       setReview(found)
     }, () => undefined)
     // Leaving, editing the address or a new attempt withdraws what was approved or pending.
     return () => {
       live = false
-      if (challenge) void withdrawCertificateReview(account, challenge).catch(() => undefined)
+      activeChallenge.current = null
+      if (challenge && challenge !== handedOff.current) void withdrawCertificateReview(account, challenge).catch(() => undefined)
     }
-  }, [account, rawError, desktop])
+  }, [account, rawError, supported])
 
-  if (!desktop || !review) return null
+  if (!supported || !review) return null
 
   const date = (seconds: number) =>
     new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }).format(new Date(seconds * 1000))
@@ -71,11 +78,32 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
     }
   }
 
+  const cancel = () => {
+    setOpen(false)
+    setTyped('')
+    if (!fingerprintRequired || submitted.current !== review.challenge) return
+    activeChallenge.current = null
+    setReview(null)
+    onCancelApproval?.(review.challenge)
+    void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
+  }
+
   const trust = async () => {
     try {
-      // An empty field trusts the certificate shown; the native approval binds to that one.
-      await trustCertificate(account, review.challenge, empty ? review.fingerprint : typed)
-      onRetry()
+      if (fingerprintRequired && (!matches || submitted.current === review.challenge)) return
+      if (fingerprintRequired) submitted.current = review.challenge
+      try {
+        await trustCertificate(account, review.challenge, empty ? review.fingerprint : typed)
+      } catch (error) {
+        submitted.current = null
+        if (fingerprintRequired) void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
+        throw error
+      }
+      if (!fingerprintRequired) onRetry()
+      else if (activeChallenge.current === review.challenge) {
+        handedOff.current = review.challenge
+        onRetry(review.challenge)
+      } else void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
     } catch (error) {
       fail(error)
     }
@@ -114,7 +142,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
       )}
       {open && (
         <div className="space-y-2" role="group" aria-label={t('login.certificate.review')}>
-          <p className="text-xs">{t('login.certificate.intro')}</p>
+          <p className="text-xs">{t(fingerprintRequired ? 'login.certificate.mobileIntro' : 'login.certificate.intro')}</p>
           <dl className="space-y-1 text-xs">
             <div><dt className="text-fluux-muted">{t('login.certificate.account')}</dt><dd className="break-all">{review.account}</dd></div>
             <div><dt className="text-fluux-muted">{t('login.certificate.domain')}</dt><dd className="break-all">{review.domain}</dd></div>
@@ -125,21 +153,23 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
               <dd className="font-mono select-all" data-testid="certificate-fingerprint"><CertificateFingerprint value={review.fingerprint} /></dd></div>
           </dl>
           <label className="block text-xs">
-            {t('login.certificate.paste')}
-            <input type="text" dir="ltr" data-testid="certificate-typed" value={typed} onChange={event => setTyped(event.target.value)}
+            {t(fingerprintRequired ? 'login.certificate.administratorFingerprint' : 'login.certificate.paste')}
+            <input type="text" dir="ltr" data-testid="certificate-typed" value={typed} onChange={event => {
+              if (fingerprintRequired && submitted.current === review.challenge) cancel()
+              else setTyped(event.target.value)
+            }}
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-              aria-invalid={mismatch}
+              aria-invalid={mismatch} aria-required={fingerprintRequired}
               className="mt-1 w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-2 py-1.5 font-mono text-xs" />
           </label>
           {mismatch && <p role="alert" className="text-xs">{t('login.certificate.mismatch')}</p>}
-          <p className="text-xs">{t('login.certificate.risk')}</p>
+          {!fingerprintRequired && <p className="text-xs">{t('login.certificate.risk')}</p>}
           <div className="flex flex-wrap gap-2">
-            {/* Cancel is the default: nothing is trusted unless Trust was pressed with an empty or matching field. */}
-            <button type="button" autoFocus data-testid="certificate-cancel" onClick={() => { setOpen(false); setTyped('') }}
+            <button type="button" autoFocus data-testid="certificate-cancel" onClick={cancel}
               className="px-3 py-1.5 rounded-lg bg-fluux-brand text-fluux-text-on-accent text-sm">
               {t('login.certificate.cancel')}
             </button>
-            <button type="button" data-testid="certificate-trust" disabled={mismatch} onClick={trust}
+            <button type="button" data-testid="certificate-trust" disabled={mismatch || (fingerprintRequired && !matches)} onClick={trust}
               className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm disabled:opacity-50">
               {t('login.certificate.trust')}
             </button>

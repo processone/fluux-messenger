@@ -726,7 +726,7 @@ export class Connection extends BaseModule {
    * first request is in flight. `requestEpoch` is the {@link disconnectEpoch}
    * read before any work the caller did ahead of this call.
    */
-  async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq, minimumRevision = this.deps.getMinimumConnectionRevision?.(jid)): Promise<void> {
+  async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure, certificateApproval }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq, minimumRevision = this.deps.getMinimumConnectionRevision?.(jid)): Promise<void> {
     // One rule for the whole request: after each await, and before each step
     // that would touch the socket, the proxy or the shared connection state,
     // a disconnect that happened in the meantime wins.
@@ -757,7 +757,7 @@ export class Connection extends BaseModule {
     // or similar transitions. The guard reads retryInitialFailure from
     // context when CONNECTION_ERROR is eventually dispatched.
     this.sendMachineEvent(
-      { type: 'SET_RETRY_INITIAL', retry: autoRetryOnTransientFailure === true },
+      { type: 'SET_RETRY_INITIAL', retry: !certificateApproval && autoRetryOnTransientFailure === true },
       'connect:set-retry-initial'
     )
 
@@ -899,7 +899,7 @@ export class Connection extends BaseModule {
       await this.proxyManager.awaitMinimumSupport(minimum, jid, this.retiredAttempts.signal)
       // A disconnect or newer sign-in during the wait owns the shared policy now.
       throwIfCancelled()
-      if (trustedCertificate) {
+      if (trustedCertificate || certificateApproval) {
         if (userProvidedWebSocketUrl || !canUseProxy) {
           throw new ConnectionError('A trusted certificate requires a native TCP endpoint, not WebSocket', 'connection-policy')
         }
@@ -981,7 +981,7 @@ export class Connection extends BaseModule {
       if (canUseProxy) {
         // Explicit tcp:// or tls:// inputs should remain proxy-first.
         throwIfCancelled()
-        const proxyResult = await this.proxyManager.ensureProxy(server, domain, skipDiscovery)
+        const proxyResult = await this.proxyManager.ensureProxy(server, domain, skipDiscovery, certificateApproval)
         await attemptConnection(proxyResult.server, proxyResult.connectionMethod)
         return
       }
@@ -1028,8 +1028,8 @@ export class Connection extends BaseModule {
       // JID domain), surface that actionable cause instead of the raw transport
       // message. Machine routing stays keyed on the original message.
       const displayError = humanizeStreamError(error.message) ?? error.message
-      if (error instanceof SuspendedConnectionAttemptError) {
-        // Retry even a first login: the credentials were never tested.
+      if (error instanceof SuspendedConnectionAttemptError && !certificateApproval) {
+        // Retry ordinary first logins: the credentials were never tested.
         this.sendMachineEvent({ type: 'SET_RETRY_INITIAL', retry: true }, 'connect:suspended-attempt')
       }
       if (classifyConnectionError(error) === 'connection-policy') {

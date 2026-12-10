@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Indtast SHA-256-fingeraftrykket fra serveradministratoren, ikke det viste.",
+            "administratorFingerprint": "Fingeraftryk fra serveradministratoren",
             "review": "Gennemgå certifikat",
             "intro": "Fluux kunne ikke kontrollere, hvem der har udstedt dette certifikat. Hvis din serveradministrator har givet dig dets SHA-256-fingeraftryk, kan du kontrollere det nedenfor. Din adgangskode sendes først, når du har valgt at stole på certifikatet, og forbindelsen er kontrolleret.",
             "account": "Konto",
@@ -2175,6 +2177,7 @@
         "rule": "Hvis du angiver et minimum, blokerer Fluux login, når forbindelsen ikke opfylder det.",
         "scope": "Disse niveauer beskriver TLS mellem Fluux og din server, ikke ende-til-ende-kryptering af beskeder eller forbindelser mellem servere.",
         "requirements": "Niveau 1–3 kræver en bekræftet serveridentitet, en godkendt krypteringspakke og en godkendt metode til nøgleudveksling. I computerappen tæller et certifikat, du har stolet på for kontoen, også med, selvom du ikke har sammenlignet dets fingeraftryk.",
+        "requirementsMobile": "Niveau 1–3 kræver en bekræftet serveridentitet, en godkendt krypteringspakke og en godkendt metode til nøgleudveksling. Et certifikat, du har stolet på for denne konto, efter at dets fingeraftryk matchede det fra serveradministratoren, tæller som bekræftet serveridentitet. Forbindelsen skal stadig opfylde niveauets krypteringskrav.",
         "level": "Niveau {{level}}",
         "level1": "TLS 1.2 med klassisk nøgleudveksling.",
         "level2": "TLS 1.3 med klassisk nøgleudveksling.",

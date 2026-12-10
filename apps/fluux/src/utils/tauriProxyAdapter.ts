@@ -19,8 +19,10 @@ export const tauriProxyAdapter: ProxyAdapter = {
   minimumLevelsKnown: (jid, retired) => whenNativeLevelsKnown(jid, retired),
   supportsMinimumLevel: level => availableMinimumLevels().includes(level),
   async hasTrustedCertificate(jid: string) {
-    // Phones keep today's checks: they have no trusted-certificate record.
-    if (platform().shell !== 'desktop') return false
+    if (platform().shell === 'mobile') {
+      const { invoke } = await import('@tauri-apps/api/core')
+      return invoke<boolean>('requires_native_certificate_tls', { account: jid })
+    }
     const { getTrustedCertificate } = await import('./certificateTrust')
     // A failed read rejects, so an unreadable record stops sign-in instead of reading as none.
     return (await getTrustedCertificate(jid)) !== null
@@ -33,7 +35,7 @@ export const tauriProxyAdapter: ProxyAdapter = {
     try {
       const result = await invoke<{ url: string }>(
         'start_xmpp_proxy',
-        { server, ...(policy ? { minimumLevel: policy.minimumLevel } : {}), ...(context ? { account: context.account } : {}) },
+        { server, ...(policy ? { minimumLevel: policy.minimumLevel } : {}), ...(context ? { account: context.account } : {}), ...(context?.certificateApproval ? { certificateApproval: context.certificateApproval } : {}) },
       )
       console.info(
         `[ProxyAdapter] op#${opId} start_xmpp_proxy ok in ${Date.now() - startedAt}ms url=${result.url}`
