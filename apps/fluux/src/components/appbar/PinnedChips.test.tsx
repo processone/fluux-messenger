@@ -27,6 +27,7 @@ vi.mock('../Avatar', () => ({ Avatar: ({ name }: { name?: string }) => <span dat
 vi.mock('../RoomAvatar', () => ({ RoomAvatar: ({ name }: { name?: string }) => <span data-testid="room-avatar">{name}</span> }))
 
 import { PinnedChips } from './PinnedChips'
+import { setPlatformForTesting } from '@/platform'
 import { estimateChipWidth, MORE_BUTTON_WIDTH } from '@/utils/pinnedBar'
 
 const alice = { jid: 'alice@example.com', kind: 'chat' as const }
@@ -103,6 +104,55 @@ describe('PinnedChips', () => {
     expect(document.querySelector(`[data-pin-jid="${team.jid}"]`)).not.toHaveAttribute('aria-current')
     act(() => { chatStore.setState({ activeConversationId: null }); roomStore.setState({ activeRoomJid: team.jid }) })
     expect(document.querySelector(`[data-pin-jid="${team.jid}"]`)).toHaveAttribute('aria-current', 'true')
+  })
+
+  // Intent: the requested shortcut hint describes only an existing numbered binding.
+  it('shows a key on the ninth desktop pin but keeps the tenth tooltip name-only', async () => {
+    const restore = setPlatformForTesting({ shell: 'desktop', os: 'linux' })
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64')
+    try {
+      const earlierPins = ['akiko', 'ben', 'diego', 'eleni', 'farah', 'ines', 'samir', 'zoe']
+        .map((name) => ({ jid: `${name}@example.com`, kind: 'chat' as const }))
+      setPins(...earlierPins, alice, team)
+      roomStore.setState({ rooms: new Map([[team.jid, room(team.jid)]]) as never })
+      render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+
+      const ninth = screen.getByRole('button', { name: /alice/ })
+      fireEvent.mouseEnter(ninth)
+      const tooltip = await screen.findByRole('tooltip')
+      expect(within(tooltip).getByText('Ctrl+9', { selector: 'kbd' })).toBeVisible()
+      fireEvent.mouseLeave(ninth)
+
+      const tenth = screen.getByRole('button', { name: /Team Chat/ })
+      fireEvent.mouseEnter(tenth)
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Team Chat$/)
+      expect(tenth).not.toHaveAttribute('aria-keyshortcuts')
+    } finally {
+      restore()
+    }
+  })
+
+  // Intent: dismissing the focused pin hint must not also invoke conversation Escape.
+  it('lets Escape through only when the focused pin has no visible tooltip', async () => {
+    setPins(alice)
+    render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+    const chip = screen.getByRole('button', { name: /alice/ })
+    const outerKeyDown = vi.fn()
+    window.addEventListener('keydown', outerKeyDown)
+    try {
+      act(() => chip.focus())
+      expect(await screen.findByRole('tooltip')).toBeVisible()
+
+      fireEvent.keyDown(chip, { key: 'Escape' })
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      expect(chip).toHaveFocus()
+      expect(outerKeyDown).not.toHaveBeenCalled()
+
+      fireEvent.keyDown(chip, { key: 'Escape' })
+      expect(outerKeyDown).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('keydown', outerKeyDown)
+    }
   })
 
   describe('unread signals', () => {

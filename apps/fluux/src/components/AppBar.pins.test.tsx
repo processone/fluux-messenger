@@ -56,7 +56,7 @@ function pinAll(count = NAMES.length) {
   chatStore.setState({ conversations: new Map(jids.map((jid, i) => [jid, { id: jid, name: NAMES[i], type: 'chat', unreadCount: 0 }])) as never })
   pinnedStore.setState({ pins: jids.slice(0, count).map((jid) => ({ jid, kind: 'chat' as const })) })
 }
-const chipJids = () => Array.from(document.querySelectorAll('[data-testid="pinned-chips"] > button[data-pin-jid]')).map((b) => b.getAttribute('data-pin-jid'))
+const chipJids = () => Array.from(document.querySelectorAll('[data-testid="pinned-chips"] button[data-pin-jid]')).map((b) => b.getAttribute('data-pin-jid'))
 
 const rect = (width: number) => ({ width, height: 40, left: 0, right: width, top: 0, bottom: 40, x: 0, y: 0, toJSON: () => ({}) })
 /** Lays the bar out at `width`; the chip row measures what `chipRowWidth` says (zero in jsdom, which lays out nothing). */

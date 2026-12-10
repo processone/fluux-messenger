@@ -7,7 +7,7 @@ import { bootDemo } from './harness/demoBoot'
 // window there is no bar and no pin entry.
 
 const chips = (page: Page) => page.getByTestId('pinned-chips').locator('[data-pin-jid]')
-const names = (page: Page) => chips(page).evaluateAll((els) => els.map((e) => e.getAttribute('title')))
+const names = (page: Page) => chips(page).locator(':scope > span[dir="auto"]').allTextContents()
 
 async function boot(page: Page, width: number) {
   await page.setViewportSize({ width, height: 844 })
@@ -104,6 +104,97 @@ test('pins and unpins the open conversation with Alt+P', async ({ page }) => {
   await expect.poll(() => names(page)).toEqual(['Emma Wilson', 'Design Review'])
   await page.keyboard.press('Alt+KeyP')
   await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
+})
+
+const help = (page: Page) => page.locator('[data-modal="true"]').filter({
+  has: page.getByRole('heading', { name: 'Keyboard Shortcuts', exact: true }),
+})
+const pinHelp = (page: Page) => help(page).getByRole('heading', { name: 'Pinned conversations', exact: true }).locator('..')
+
+// Intent: the requested shortcut is discoverable in help and names the exact pin it opens.
+for (const { os, navigatorPlatform, modifier, firstKey, range, toggle } of [
+  { os: 'macos', navigatorPlatform: 'MacIntel', modifier: 'Meta', firstKey: '⌘ 1', range: '⌘ 1–9', toggle: '⌥ P' },
+  { os: 'linux', navigatorPlatform: 'Linux x86_64', modifier: 'Control', firstKey: 'Ctrl+1', range: 'Ctrl+1–9', toggle: 'Alt+P' },
+  { os: 'windows', navigatorPlatform: 'Win32', modifier: 'Control', firstKey: 'Ctrl+1', range: 'Ctrl+1–9', toggle: 'Alt+P' },
+] as const) {
+  test(`shows the pinned shortcuts in the ${os} desktop tooltip and help`, async ({ page }) => {
+    // Win+digit belongs to the Windows taskbar and must not be announced by Fluux.
+    const accessibleKey = (slot: number) => os === 'windows' ? `Control+${slot}` : `Meta+${slot} Control+${slot}`
+    await page.addInitScript((value) => Object.defineProperty(navigator, 'platform', { value }), navigatorPlatform)
+    await boot(page, 1280)
+    await page.evaluate((os) => {
+      const demo = window as unknown as {
+        __installNotificationSettingsFixture: (authorization: string, badges: string, host: { shell: 'desktop'; os: 'macos' | 'linux' | 'windows' }) => void
+      }
+      demo.__installNotificationSettingsFixture('granted', 'enabled', { shell: 'desktop', os })
+    }, os)
+    // Navigation re-renders the layout under the fixture's desktop capabilities.
+    await page.locator('[data-nav="rooms"]').click()
+    await page.locator('[data-nav="messages"]').click()
+
+    await page.keyboard.press('Control+?')
+    await expect(pinHelp(page).getByText('Open pinned conversation', { exact: true })).toBeVisible()
+    await expect(pinHelp(page).getByText('Pin to top bar / Unpin from top bar', { exact: true })).toBeVisible()
+    await expect(pinHelp(page).locator('kbd')).toHaveText([range, toggle])
+    await page.keyboard.press('Escape')
+    await expect(help(page)).toHaveCount(0)
+
+    await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
+    await page.getByRole('button', { name: 'Pin to top bar', exact: true }).click()
+    const emma = chips(page).filter({ hasText: 'Emma Wilson' })
+    await emma.hover()
+    const tooltip = page.getByRole('tooltip').filter({ has: page.getByText('Emma Wilson', { exact: true }) })
+    await expect(tooltip.locator('kbd')).toHaveText(firstKey)
+    await expect(emma).toHaveAttribute('aria-keyshortcuts', accessibleKey(1))
+    await expect(emma).not.toHaveAttribute('aria-current')
+    await page.keyboard.press(`${modifier}+Digit1`)
+    await expect(emma).toHaveAttribute('aria-current', 'true')
+
+    await page.locator('[data-nav="rooms"]').click()
+    await page.getByRole('complementary').getByText('Design Review', { exact: true }).click({ button: 'right' })
+    await page.getByRole('button', { name: 'Pin to top bar', exact: true }).click()
+    await page.keyboard.press(`${modifier}+Digit1`)
+    await expect(emma).toHaveAttribute('aria-current', 'true')
+    const design = chips(page).filter({ hasText: 'Design Review' })
+    await design.focus()
+    const designHint = page.getByRole('tooltip').filter({ has: page.getByText('Design Review', { exact: true }) })
+    await expect(designHint).toBeVisible()
+    await expect(design).toHaveAttribute('aria-keyshortcuts', accessibleKey(2))
+    const centerError = async () => {
+      const [tab, hint] = await Promise.all([design.boundingBox(), designHint.boundingBox()])
+      return tab && hint ? Math.abs(tab.x + tab.width / 2 - hint.x - hint.width / 2) : Infinity
+    }
+    await expect.poll(centerError).toBeLessThan(2)
+
+    // Keyboard unpinning leaves the room button focused while the chat before it disappears.
+    await page.keyboard.press('Alt+KeyP')
+    await expect(emma).toHaveCount(0)
+    await expect(design).toBeFocused()
+    await expect(designHint.locator('kbd')).toHaveText(firstKey)
+    await expect(design).toHaveAttribute('aria-keyshortcuts', accessibleKey(1))
+    await expect.poll(centerError, { message: 'the open hint follows the pin after unpinning the preceding chip' }).toBeLessThan(2)
+  })
+}
+
+// Intent: the requested hints must not claim desktop-only keys in the browser.
+test('shows only the available pinning shortcut in wide web help', async ({ page }) => {
+  await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64' }))
+  await boot(page, 1280)
+  await page.keyboard.press('Control+?')
+  await expect(pinHelp(page).getByText('Pin to top bar / Unpin from top bar', { exact: true })).toBeVisible()
+  await expect(pinHelp(page).locator('kbd')).toHaveText(['Alt+P'])
+  await expect(help(page).getByText('Open pinned conversation', { exact: true })).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(help(page)).toHaveCount(0)
+
+  await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
+  await page.getByRole('button', { name: 'Pin to top bar', exact: true }).click()
+  const emma = chips(page).filter({ hasText: 'Emma Wilson' })
+  await expect(emma).not.toHaveAttribute('aria-keyshortcuts')
+  await emma.hover()
+  const tooltip = page.getByRole('tooltip').filter({ has: page.getByText('Emma Wilson', { exact: true }) })
+  await expect(tooltip).toHaveText('Emma Wilson')
+  await expect(tooltip.locator('kbd')).toHaveCount(0)
 })
 
 test('shows no bar and no pin entry on a narrow window', async ({ page }) => {
