@@ -138,16 +138,25 @@ describe('vCard cache through avatar dispatchers', () => {
     },
   )
 
-  it('restores the cached own picture while the reopened Profile page waits for its vCard', async () => {
-    // FLM-1320: the new page has the saved bytes and mapping, but no live avatar state.
-    const picture = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="30" fill="navy"/></svg>')
+  const pictureBytes = (color: string) => Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="30" fill="${color}"/></svg>`,
+  )
+
+  async function cachePictureFromPreviousPage(): Promise<string> {
+    const picture = pictureBytes('navy')
     const hash = createHash('sha1').update(picture).digest('hex')
     await cache.cacheAvatar(hash, picture.toString('base64'), 'image/svg+xml')
     await cache.saveAvatarHash(OWN, hash, 'contact')
+    // A new document retains the saved bytes and mapping, not the live versions or URLs.
     const { invalidateAllAvatarVersions } = await import('../../utils/avatarState')
     await invalidateAllAvatarVersions()
     cache.revokeAllBlobUrls()
+    return hash
+  }
 
+  // FLM-1320: reopening Profile must not make the resumed session lose its cached picture.
+  it('restores the cached own picture while the reopened Profile page waits for its vCard', async () => {
+    const hash = await cachePictureFromPreviousPage()
     let reply!: (result: Element) => void
     const vCard = new Promise<Element>(resolve => { reply = resolve })
     sendIQ.mockReturnValueOnce(vCard)
@@ -163,6 +172,38 @@ describe('vCard cache through avatar dispatchers', () => {
       reply(namedCard('Morgan'))
       await details
     }
+  })
+
+  // FLM-1320: displaying the cached picture must not invalidate an in-flight lookup.
+  it('replaces the restored own picture when the pending server lookup returns a newer one', async () => {
+    const cachedHash = await cachePictureFromPreviousPage()
+    const picture = pictureBytes('maroon')
+    const newHash = createHash('sha1').update(picture).digest('hex')
+    const metadata = xml('iq', { type: 'result' },
+      xml('pubsub', { xmlns: 'http://jabber.org/protocol/pubsub' },
+        xml('items', { node: 'urn:xmpp:avatar:metadata' },
+          xml('item', { id: newHash }, xml('metadata', { xmlns: 'urn:xmpp:avatar:metadata' },
+            xml('info', { id: newHash, type: 'image/svg+xml' }))))))
+    const data = xml('iq', { type: 'result' },
+      xml('pubsub', { xmlns: 'http://jabber.org/protocol/pubsub' },
+        xml('items', { node: 'urn:xmpp:avatar:data' },
+          xml('item', { id: newHash }, xml('data', { xmlns: 'urn:xmpp:avatar:data' }, picture.toString('base64'))))))
+    let reply!: (result: Element) => void
+    const pendingMetadata = new Promise<Element>(resolve => { reply = resolve })
+    sendIQ.mockReturnValueOnce(pendingMetadata).mockResolvedValueOnce(data)
+    const ownAvatar = vi.fn()
+    client.subscribe('connection:own-avatar', ownAvatar)
+
+    const restore = client.profile.refreshAllAvatarBlobUrls()
+    const lookup = client.profile.fetchOwnAvatar()
+    try {
+      await restore
+      expect(ownAvatar).toHaveBeenLastCalledWith({ avatar: expect.stringMatching(/^blob:/), hash: cachedHash })
+    } finally {
+      reply(metadata)
+      await lookup
+    }
+    expect(ownAvatar).toHaveBeenLastCalledWith({ avatar: expect.stringMatching(/^blob:/), hash: newHash })
   })
 
   it.each(['contact', 'own'])(

@@ -1151,7 +1151,11 @@ export class Profile extends BaseModule {
           // roster:avatar. Without this the own avatar's blob URL — revoked by
           // refreshAllBlobUrls — is never re-pointed and renders as a fallback.
           if (ownBareJid && mapping.jid === ownBareJid) {
-            await this.completeProfileUpdate({ event: 'connection:own-avatar', accountJid: ownBareJid, payload: { avatar: url, hash: mapping.hash } }, snapshot(mapping.jid, mapping.hash))
+            // Repoint the display without changing the generation a pending server lookup owns.
+            const version = snapshot(ownBareJid)
+            if (version.hash === undefined || version.hash === mapping.hash) {
+              await this.completeProfileUpdate({ event: 'connection:own-avatar', accountJid: ownBareJid, payload: { avatar: url, hash: mapping.hash } }, version)
+            }
             continue
           }
           const contact = this.deps.stores?.roster.getContact(mapping.jid)
