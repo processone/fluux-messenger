@@ -152,9 +152,12 @@ source revision. Physical iPhone qualification remains separate.
   The same family exercises shared-file app deduplication, same-total membership reconciliation,
   concurrent badge increments, late reads, rejected stale app frames and refused writer locks.
 - `FLUUX_DIAGNOSTIC_RESULTS=/absolute/path/outside/project npm run test:ios-diagnostic`:
-  creates a disposable unsigned simulator, presents the production native share
-  helper, cancels without sending, and verifies temporary-copy deletion. This
-  isolated native fixture is not the full Fluux application or a real APNs burst.
+  creates a disposable unsigned iPhone 17 Pro simulator, presents the production
+  native share helper, and checks that cancelling without a destination removes
+  the temporary copy it created. By default it uses iOS 26.5. To run on iOS 27.2,
+  also set `FLUUX_DIAGNOSTIC_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-2`.
+  The chosen runtime must be installed and support iPhone 17 Pro. This isolated
+  fixture is not the full Fluux application or a real APNs burst.
 - `npm exec -w @xmpp/fluux -- vitest run src/components/settings-components/IosNotificationsCard.test.tsx`:
   voluntary native command, offline/permission-denied availability, disabled busy
   state and generic retryable failure. No device account is needed.
