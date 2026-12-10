@@ -30,6 +30,7 @@ interface Options<T extends { id: string }> {
   formatForCopy?: (m: T) => CopyMessageMeta
   getMessageId?: (m: T) => string
   conversationId: string
+  locale?: string
   enabled?: boolean
 }
 
@@ -41,6 +42,7 @@ export function useMessageRangeSelection<T extends { id: string }>({
   formatForCopy,
   getMessageId = clientMessageId,
   conversationId,
+  locale,
   enabled = true,
 }: Options<T>) {
   const { t } = useTranslation()
@@ -62,6 +64,8 @@ export function useMessageRangeSelection<T extends { id: string }>({
   getMessageIdRef.current = getMessageId
   const tRef = useRef(t)
   tRef.current = t
+  const localeRef = useRef(locale)
+  localeRef.current = locale
 
   const copySelectedIds = useMemo(
     () => new Set(range ? rangeIds(orderedIds, range) : []),
@@ -104,7 +108,7 @@ export function useMessageRangeSelection<T extends { id: string }>({
       const only = msgs.find((message) => identify(message) === ids[0])
       text = only ? format(only).body || null : null
     } else {
-      text = buildCopyText(collectRangeMeta(msgs, r, format, identify))
+      text = buildCopyText(collectRangeMeta(msgs, r, format, identify), { locale: localeRef.current })
     }
     if (!text) return
     void navigator.clipboard

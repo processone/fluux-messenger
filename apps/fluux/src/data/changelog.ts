@@ -61,6 +61,7 @@ export const changelog: ChangelogEntry[] = [
         'macOS: a window that was maximized when you quit Fluux now returns to its earlier size and place when you unmaximize it after relaunch',
         'Android: the navigation handle no longer overlaps the message box after the keyboard closes',
         'Linux desktop: search results no longer wait on the app redrawing its panel shadow while the search runs',
+        'When you copy several messages, the date headings use the language and date format you use in Fluux',
       ],
     }],
   },
