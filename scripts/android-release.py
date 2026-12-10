@@ -198,8 +198,8 @@ def sign(tools, tag, unsigned, signed, keystore, alias, fingerprint):
             "--ks-pass", "env:FLUUX_ANDROID_KEYSTORE_PASSWORD", "--key-pass", "env:FLUUX_ANDROID_KEY_PASSWORD",
             "--v1-signing-enabled", "false", "--v4-signing-enabled", "false", "--out", candidate, aligned)
         verify(tools, tag, unsigned, candidate, fingerprint)
-        # Linking within the destination directory publishes complete bytes without overwriting an existing file.
-        signed.hardlink_to(candidate)
+        # Linking within the destination directory exposes complete bytes without overwriting an existing file.
+        os.link(candidate, signed)
     print(f"Signed ARM64 APK: {signed}")
 
 
