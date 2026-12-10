@@ -3,7 +3,7 @@ import { createInstance, type TFunction } from 'i18next'
 import { I18nextProvider, useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import type { BaseMessage } from '@fluux/sdk'
+import type { Message } from '@fluux/sdk'
 import { MessageAttachments } from '@/components/MessageAttachments'
 import de from './locales/de.json'
 import en from './locales/en.json'
@@ -63,8 +63,8 @@ describe('conversation wording in the selected interface language', () => {
   it('rewords only the reply with neither an original message nor its quoted text', async () => {
     const from = 'emma@example.org'
     const quoted = 'Please keep this note for the release.'
-    const message = (id: string, body: string, replyTo: BaseMessage['replyTo']): BaseMessage => ({
-      id, body, replyTo, from, type: 'chat', isOutgoing: false,
+    const message = (id: string, body: string, replyTo: Message['replyTo']): Message => ({
+      id, body, replyTo, from, conversationId: from, type: 'chat', isOutgoing: false,
       timestamp: new Date('2026-03-26T09:00:00Z'), stanzaId: undefined, originId: undefined,
     })
     const props = {
@@ -75,7 +75,7 @@ describe('conversation wording in the selected interface language', () => {
     const missing = message('reply-to-expired-message', 'I can take this one.', { id: 'expired-message' })
     const withQuote = message('reply-to-expired-note', 'I saved it in the checklist.', { id: 'expired-note', to: from, fallbackBody: quoted })
     const switchToEnglish = await renderInGerman(t => {
-      const context = (msg: BaseMessage) => buildReplyContext(msg, undefined, () => 'Emma', () => 'black', () => ({ avatarIdentifier: from }), t)
+      const context = (msg: Message) => buildReplyContext(msg, undefined, () => 'Emma', () => 'black', () => ({ avatarIdentifier: from }), t)
       return <>
         <MessageBubble {...props} message={missing} replyContext={context(missing)} />
         <MessageBubble {...props} message={withQuote} replyContext={context(withQuote)} />
