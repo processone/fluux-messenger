@@ -175,6 +175,7 @@ describe('StateSnapshot', () => {
       expect(contact?.lastSeen).toEqual(new Date('2026-04-20T18:00:00Z'))
 
       const bob = rosterStore.getState().contacts.get('bob@example.com')
+      expect(bob?.name).toBe('Bob')
       expect(bob?.lastInteraction).toBeUndefined()
       expect(bob?.lastSeen).toBeUndefined()
     })
@@ -373,8 +374,63 @@ describe('StateSnapshot', () => {
       expect(conn.httpUploadService?.jid).toBe('upload.example.com')
       expect(conn.ownNickname).toBe('Me')
       expect(conn.ownAvatarHash).toBe('abc123')
-      // Blob URL is per-page — must NOT be persisted/restored
+      // The saved profile holds the hash only: a blob URL dies with its page.
       expect(conn.ownAvatar).toBeNull()
+    })
+
+    // Intent: a reload keeps the discovered server features and upload service, and
+    // forgets one the session no longer had.
+    it.each([
+      ['discovered', { features: ['urn:xmpp:mam:2'], identities: [], domain: 'example.com' }, { jid: 'upload.example.com', maxFileSize: 1_000_000 }],
+      ['unknown', null, null],
+    ])('round-trips %s server settings through flush and hydrate', async (_case, serverInfo, uploadService) => {
+      adapterData.store.set('user@example.com', {
+        serverInfo: {
+          serverInfo: { features: ['urn:xmpp:carbons:2'], identities: [] },
+          httpUploadService: { jid: 'old-upload.example.com' },
+        },
+      })
+      connectionStore.getState().setServerInfo(serverInfo)
+      connectionStore.getState().setHttpUploadService(uploadService)
+      await snapshot.flush()
+      connectionStore.getState().reset()
+
+      await snapshot.hydrate('user@example.com')
+
+      expect(connectionStore.getState().serverInfo).toEqual(serverInfo)
+      expect(connectionStore.getState().httpUploadService).toEqual(uploadService)
+    })
+
+    // Intent: missing or unreadable device data leaves that part unknown and does not
+    // cost the reload the rest.
+    it.each([
+      ['absent', null],
+      ['corrupt', 'invalid json{'],
+    ])('leaves server settings unknown when %s and still restores the profile', async (_case, raw) => {
+      if (raw !== null) sessionStorage.setItem('fluux:server-info:user@example.com', raw)
+      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ avatarHash: null, nickname: 'Me' }))
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+
+      await stored.hydrate('user@example.com')
+
+      expect(connectionStore.getState().serverInfo).toBeNull()
+      expect(connectionStore.getState().httpUploadService).toBeNull()
+      expect(connectionStore.getState().ownNickname).toBe('Me')
+      sessionStorage.clear()
+    })
+
+    it.each([
+      ['absent', null],
+      ['corrupt', 'invalid json{'],
+    ])('leaves your profile unknown when %s', async (_case, raw) => {
+      if (raw !== null) sessionStorage.setItem('fluux:profile:user@example.com', raw)
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+
+      await expect(stored.hydrate('user@example.com')).resolves.toBeUndefined()
+
+      expect(connectionStore.getState()).toMatchObject({ ownNickname: null, ownAvatarHash: null })
+      expect(connectionStore.getState().ownResources.size).toBe(0)
+      sessionStorage.clear()
     })
 
     it('is a no-op when storage is empty', async () => {
@@ -385,10 +441,8 @@ describe('StateSnapshot', () => {
     })
 
     it('does NOT overwrite an already-populated store slice', async () => {
-      // Transition guard: during the migration period the legacy app-level
-      // persistence may have already populated stores via its own useEffect
-      // before XMPPClient.connect() runs. Hydrating over live data would risk
-      // reverting fresher state to a stale snapshot.
+      // An in-process reconnect hydrates stores that still hold the session's state, which is
+      // fresher than anything saved.
       rosterStore.getState().setContacts([makeContact('live@example.com', { name: 'Live' })])
       roomStore.getState().addRoom(makeRoom('live@conf.example.com', { name: 'Live Room' }))
       connectionStore.getState().setOwnNickname('LiveNick')

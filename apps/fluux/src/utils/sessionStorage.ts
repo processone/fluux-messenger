@@ -4,9 +4,14 @@ const SESSION_KEY = 'xmpp-session'
 const VIEW_STATE_KEY = 'xmpp-view-state'
 const ACTIVE_SESSION_JID_KEY = 'xmpp-active-session-jid'
 
+// Nothing reads or writes these any more. A tab that stays open across an update can still
+// hold them, so every wipe removes them too.
+const RETIRED_SESSION_KEYS = ['xmpp-roster', 'xmpp-server-info', 'xmpp-profile', 'xmpp-own-resources']
+
 const SCOPED_SESSION_KEYS = [
   SESSION_KEY,
   VIEW_STATE_KEY,
+  ...RETIRED_SESSION_KEYS,
 ]
 
 function normalizeSessionJid(jid: string | null | undefined): string | null {

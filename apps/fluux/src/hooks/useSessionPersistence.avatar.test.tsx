@@ -34,8 +34,10 @@ vi.mock('@/platform', () => ({ platform: () => ({
 const OWN = 'me@example.com'
 const HASH = createHash('sha1').update('image').digest('hex')
 
-// Intent: your own picture comes back from the avatar cache after a page reload that resumes the
-// session, from the hash the SDK saved, and never lands on an account you switched to meanwhile.
+// Intent (removing the app's own state restore changes nothing for people): your own picture comes
+// back from the avatar cache after a page reload that resumes the session, and never lands on an
+// account you switched to meanwhile. A reloaded page has no record of how long it was disconnected,
+// so the SDK takes the resume path that rebuilds every cached picture.
 describe('cached own avatar during session reload', () => {
   let finishTransport: () => void
   let releaseCache: () => void
@@ -82,12 +84,11 @@ describe('cached own avatar during session reload', () => {
     vi.spyOn(client.admin, 'discoverAdminCommands').mockResolvedValue(undefined)
     vi.spyOn(client.profile, 'refreshAllAvatarBlobUrls')
     vi.spyOn(client.profile, 'fetchOwnProfile')
-    vi.spyOn(client.profile, 'restoreOwnAvatarFromCache')
     releaseCache = undefined as unknown as () => void
-    const get = IDBObjectStore.prototype.get
-    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
-      const request = get.call(this, key)
-      if (this.name === 'avatars' && key === HASH) {
+    const getAll = IDBObjectStore.prototype.getAll
+    vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(function (this: IDBObjectStore, query, count) {
+      const request = getAll.call(this, query, count)
+      if (this.name === 'avatars') {
         request.addEventListener('success', event => {
           const complete = request.onsuccess
           request.onsuccess = null
@@ -117,12 +118,11 @@ describe('cached own avatar during session reload', () => {
       wrapper: ({ children }: { children: ReactNode }) => <XMPPProvider client={client}>{children}</XMPPProvider>,
     })
     await waitFor(() => expect(client.connection.connect).toHaveBeenCalledTimes(1))
-    await waitFor(() => expect(releaseCache).toBeTypeOf('function'))
     await act(async () => {
-      await onConnectionSuccess(true, undefined, 1_000)
+      await onConnectionSuccess(true)
       finishTransport()
     })
-    expect(client.profile.refreshAllAvatarBlobUrls).not.toHaveBeenCalled()
+    await waitFor(() => expect(releaseCache).toBeTypeOf('function'))
     expect(client.profile.fetchOwnProfile).not.toHaveBeenCalled()
     expect(connectionStore.getState().ownAvatar).toBeNull()
   }
@@ -130,18 +130,17 @@ describe('cached own avatar during session reload', () => {
   async function finishCachedRestore() {
     await act(async () => {
       releaseCache()
-      await vi.mocked(client.profile.restoreOwnAvatarFromCache).mock.results[0].value
+      await vi.mocked(client.profile.refreshAllAvatarBlobUrls).mock.results[0].value
     })
   }
 
   it.each(['native reload', 'claim granted', 'claim failure'])(
-    'restores the saved avatar after a short SM resume through %s', async path => {
+    'restores the saved avatar when a reload resumes the session through %s', async path => {
       await resume(path)
       await finishCachedRestore()
       expect(connectionStore.getState().jid).toBe(OWN)
       expect(connectionStore.getState().ownAvatar).toBe(cachedUrl)
       expect(connectionStore.getState().ownAvatarHash).toBe(HASH)
-      expect(client.profile.refreshAllAvatarBlobUrls).not.toHaveBeenCalled()
     },
   )
 

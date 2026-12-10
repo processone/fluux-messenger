@@ -21,6 +21,8 @@ const TEST_SERVER = 'wss://example.com/ws'
 const ACTIVE_SESSION_JID_KEY = 'xmpp-active-session-jid'
 const SESSION_KEY = 'xmpp-session'
 const VIEW_STATE_KEY = 'xmpp-view-state'
+// Written by earlier versions: a wipe must still remove what an upgraded tab holds.
+const RETIRED_KEYS = ['xmpp-roster', 'xmpp-server-info', 'xmpp-profile', 'xmpp-own-resources']
 
 function scopedKey(baseKey: string, jid: string = TEST_JID): string {
   return `${baseKey}:${jid}`
@@ -115,7 +117,7 @@ describe('sessionStorage', () => {
     })
 
     it('clears the active account and legacy keys while preserving other accounts and unrelated state', () => {
-      const keys = [SESSION_KEY, VIEW_STATE_KEY]
+      const keys = [SESSION_KEY, VIEW_STATE_KEY, ...RETIRED_KEYS]
       for (const key of keys) {
         mockStorage[key] = 'legacy'
         mockStorage[scopedKey(key)] = 'current'
@@ -151,9 +153,11 @@ describe('sessionStorage', () => {
         activeRoomJid: null,
         selectedContactJid: null,
       }, TEST_JID)
+      for (const key of RETIRED_KEYS) mockStorage[scopedKey(key)] = 'old'
 
       clearSession()
 
+      for (const key of RETIRED_KEYS) expect(mockStorage[scopedKey(key)]).toBeUndefined()
       expect(getSession()).toBeNull()
       expect(getSavedViewState(TEST_JID)).toBeNull()
       expect(mockStorage[ACTIVE_SESSION_JID_KEY]).toBeUndefined()
@@ -176,9 +180,11 @@ describe('sessionStorage', () => {
         activeRoomJid: 'room@conference.other.example',
         selectedContactJid: null,
       }, OTHER_JID)
+      for (const key of RETIRED_KEYS) mockStorage[scopedKey(key, OTHER_JID)] = 'old'
 
       clearSession({ allAccounts: true })
 
+      for (const key of RETIRED_KEYS) expect(mockStorage[scopedKey(key, OTHER_JID)]).toBeUndefined()
       expect(mockStorage[scopedKey(SESSION_KEY, TEST_JID)]).toBeUndefined()
       expect(mockStorage[scopedKey(SESSION_KEY, OTHER_JID)]).toBeUndefined()
       expect(mockStorage[scopedKey(VIEW_STATE_KEY, TEST_JID)]).toBeUndefined()
