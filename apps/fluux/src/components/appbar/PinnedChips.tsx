@@ -71,7 +71,7 @@ function usePinDisplays(pins: PinnedConversation[]): PinDisplay[] {
   })
 }
 
-function PinFace({ pin, showName }: { pin: PinDisplay; showName: boolean }) {
+function PinFace({ pin, showName, presenceBorderColor }: { pin: PinDisplay; showName: boolean; presenceBorderColor?: string }) {
   const { t } = useTranslation()
   return (
     <>
@@ -84,6 +84,7 @@ function PinFace({ pin, showName }: { pin: PinDisplay; showName: boolean }) {
               avatarUrl={pin.avatar}
               size="xs"
               presence={pin.presence}
+              presenceBorderColor={presenceBorderColor}
               forceOffline={pin.forceOffline}
             />}
         {pin.attention && (
@@ -291,7 +292,7 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
               onClick={() => { moreMenu.close(); onOpen(view(pin), pin.jid) }}
               className={`focus-ring-inset w-full px-3 py-2 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors ${pin.open ? 'bg-fluux-hover' : ''}`}
             >
-              <PinFace pin={pin} showName />
+              <PinFace pin={pin} showName presenceBorderColor="border-fluux-float" />
             </button>
           ))}
         </SidebarMenuPortal>

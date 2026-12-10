@@ -192,4 +192,6 @@ test('shows live presence on pinned contacts in the bar and overflow, but never 
   await expect(roomPill).toHaveCount(0)
   await expect(contactPill).toBeVisible()
   await expect(contactPill).toHaveAttribute('style', /--fluux-presence-offline\b/)
+  const menuBackground = await roomPin.locator('..').evaluate(menu => getComputedStyle(menu).backgroundColor)
+  await expect(contactPill).toHaveCSS('border-top-color', menuBackground)
 })
