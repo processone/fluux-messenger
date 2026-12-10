@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-const checker = fileURLToPath(new URL('./check-zustand-closures.mjs', import.meta.url))
+const checker = fileURLToPath(new URL('./check-zustand-selector-returns.mjs', import.meta.url))
 const pinnedChips = 'apps/fluux/src/components/appbar/PinnedChips.tsx'
 
 function check(t, source) {
@@ -30,9 +30,18 @@ const room = useRoomStore((s) => (drawn.some((p) => p.kind === 'room' && p.jid =
   assert.equal(result.stderr, '')
 })
 
-// The CI guard's existing example of a new closure on every store read.
-test('rejects a closure-returning room selector and reports its location', (t) => {
-  const result = check(t, '\nconst hasRoom = useRoomStore((s) => (jid) => s.rooms.has(jid))\n')
-  assert.equal(result.status, 1, result.stderr)
-  assert.match(result.stderr, /PinnedChips\.tsx:2: Zustand selector returns a new closure/)
-})
+// The existing CI guard rejects newly allocated references, even behind parentheses or a fallback.
+for (const [kind, expression] of [
+  ['a closure', '(jid) => s.rooms.has(jid)'],
+  ['a function expression', '(function hasRoom(jid) { return s.rooms.has(jid) })'],
+  ['a closure in a conditional branch', '(s.activeRoomJid ? (jid) => s.rooms.has(jid) : null)'],
+  ['an object literal', '({ jid: s.activeRoomJid })'],
+  ['an array literal', '([s.activeRoomJid])'],
+  ['a Set fallback', '(s.rooms.get(s.activeRoomJid)?.participants ?? new Set())'],
+]) {
+  test(`rejects ${kind} and reports its location`, (t) => {
+    const result = check(t, `\nuseRoomStore((s) => ${expression})\n`)
+    assert.equal(result.status, 1, result.stderr)
+    assert.match(result.stderr, /PinnedChips\.tsx:2: Zustand selector can create a new return value/)
+  })
+}

@@ -278,7 +278,7 @@ jobs:
           #
           # Dangerous patterns detected by this check:
           #
-          # 1. Closure-returning selectors — a new function is created on every call:
+          # 1. Inline allocations returned by selectors, including a new function:
           #      useRoomStore((s) => (jid) => s.rooms.has(jid))   // BAD
           #    Fix: use imperative store access instead:
           #      useCallback((jid) => roomStore.getState().rooms.has(jid), [])
@@ -296,10 +296,10 @@ jobs:
 
           ERRORS=0
 
-          node --test scripts/check-zustand-closures.test.mjs
+          node --test scripts/check-zustand-selector-returns.test.mjs
 
-          if ! node scripts/check-zustand-closures.mjs; then
-            echo "::error::Found closure-returning Zustand selector(s), or the closure check could not run."
+          if ! node scripts/check-zustand-selector-returns.mjs; then
+            echo "::error::Found an unstable Zustand selector return, or the return check could not run."
             ERRORS=1
           fi
 
