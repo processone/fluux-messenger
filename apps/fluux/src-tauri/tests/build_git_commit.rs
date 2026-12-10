@@ -48,11 +48,28 @@ struct BuildFixture {
 
 impl BuildFixture {
     fn new() -> Self {
+        Self::with_ref_format("files").unwrap()
+    }
+
+    fn with_ref_format(format: &str) -> Option<Self> {
         let scratch = Scratch::new();
         let repo = scratch.0.join("checkout");
         fs::create_dir_all(repo.join("native/src")).unwrap();
         let fixture = Self { scratch, repo };
-        fixture.git(&fixture.repo, &["init", "-b", "main"]);
+        fixture.git(
+            &fixture.repo,
+            &[
+                "-c",
+                &format!("init.defaultRefFormat={format}"),
+                "init",
+                "-b",
+                "main",
+            ],
+        );
+        if format == "reftable" && !fixture.repo.join(".git/reftable").is_dir() {
+            eprintln!("Git does not support creating a reftable checkout");
+            return None;
+        }
         let native = fixture.repo.join("native");
         for (path, contents) in [
             (
@@ -64,7 +81,7 @@ impl BuildFixture {
                 r#"mod build_git_commit;
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    build_git_commit::emit();
+    build_git_commit::emit(true);
 }
 "#,
             ),
@@ -81,7 +98,22 @@ fn main() {
         }
         fixture.git(&fixture.repo, &["add", "native"]);
         fixture.commit(&fixture.repo, "Initial build inputs");
-        fixture
+        Some(fixture)
+    }
+
+    fn linked_checkout(&self) -> PathBuf {
+        let checkout = self.scratch.0.join("linked checkout");
+        self.git(
+            &self.repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "test/build",
+                checkout.to_str().unwrap(),
+            ],
+        );
+        checkout
     }
 
     fn command(&self, program: &str) -> Command {
@@ -129,21 +161,10 @@ fn main() {
     }
 }
 
-// Follow-up: an incremental desktop build must not report the preceding commit.
 #[test]
 fn refreshes_the_commit_in_a_linked_worktree() {
     let fixture = BuildFixture::new();
-    let checkout = fixture.scratch.0.join("linked checkout");
-    fixture.git(
-        &fixture.repo,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "test/build",
-            checkout.to_str().unwrap(),
-        ],
-    );
+    let checkout = fixture.linked_checkout();
     fixture.assert_build_matches_head(&checkout);
 
     fixture.commit(&checkout, "Advance the shared branch");
@@ -168,4 +189,48 @@ fn refreshes_the_commit_when_a_branch_moves_between_packed_and_loose() {
 
     fixture.commit(checkout, "Advance the branch without repacking");
     fixture.assert_build_matches_head(checkout);
+}
+
+#[test]
+fn refreshes_the_commit_when_a_branch_alias_is_retargeted() {
+    let fixture = BuildFixture::new();
+    let checkout = &fixture.repo;
+    fixture.git(checkout, &["branch", "other"]);
+    fixture.commit(checkout, "Advance main independently of other");
+    fixture.git(
+        checkout,
+        &["symbolic-ref", "refs/heads/alias", "refs/heads/main"],
+    );
+    fixture.git(checkout, &["symbolic-ref", "HEAD", "refs/heads/alias"]);
+    fixture.assert_build_matches_head(checkout);
+
+    fixture.git(
+        checkout,
+        &["symbolic-ref", "refs/heads/alias", "refs/heads/other"],
+    );
+    fixture.assert_build_matches_head(checkout);
+}
+
+#[test]
+fn refreshes_the_commit_in_a_linked_reftable_worktree() {
+    let Some(fixture) = BuildFixture::with_ref_format("reftable") else {
+        return;
+    };
+    let checkout = fixture.linked_checkout();
+    fixture.assert_build_matches_head(&checkout);
+
+    fixture.commit(
+        &fixture.repo,
+        "Advance the branch from the primary checkout",
+    );
+    fixture.git(
+        &fixture.repo,
+        &["update-ref", "refs/heads/test/build", "HEAD"],
+    );
+    fixture.assert_build_matches_head(&checkout);
+
+    fixture.git(&checkout, &["checkout", "--detach", "HEAD"]);
+    fixture.assert_build_matches_head(&checkout);
+    fixture.commit(&checkout, "Advance the private reftable HEAD");
+    fixture.assert_build_matches_head(&checkout);
 }

@@ -25,7 +25,11 @@ fn main() {
         format!("pub const SDK_DISCONNECT_CLEANUP_MS: u64 = {sdk_cleanup_ms};\n"),
     )
     .expect("write derived startup cleanup timeout");
-    build_git_commit::emit();
+    let desktop = matches!(
+        std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("linux" | "macos" | "windows")
+    );
+    build_git_commit::emit(desktop);
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         // Small public-AppKit/WebKit adapter; no Swift runtime or signing access.
