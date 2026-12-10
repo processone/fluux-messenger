@@ -106,7 +106,7 @@ export interface PinnedConversationsSideEffectHost {
 
 /** The per-room ignore list operations the sync side effect drives. */
 export interface IgnoreSideEffectHost {
-  fetchIgnoredUsersForRoom(roomJid: string): Promise<IgnoredUser[]>
+  readIgnoredUsersForRoom(roomJid: string): Promise<PepFetch<IgnoredUser[]>>
   setIgnoredUsers(roomJid: string, users: IgnoredUser[]): Promise<void>
   removeIgnoredUsers(roomJid: string): Promise<void>
 }

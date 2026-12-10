@@ -21,6 +21,12 @@ const THIRD_ROOM = 'third@conference.example.com'
 const spammer = { identifier: 'occ-spam', displayName: 'Spammer' }
 const troll = { identifier: 'occ-troll', displayName: 'Troll' }
 
+type Read = Awaited<ReturnType<IgnoreSideEffectHost['readIgnoredUsersForRoom']>>
+const listed = (...users: IgnoredUser[]): Read => ({ status: 'ok', items: [users] })
+const unanswered: Read = { status: 'unavailable' }
+const stanzaError = (condition: string, message = condition) =>
+  Object.assign(new Error(message), { name: 'StanzaError', condition })
+
 function deferred<T>() {
   let resolve!: (value: T) => void
   const promise = new Promise<T>((res) => { resolve = res })
@@ -29,7 +35,7 @@ function deferred<T>() {
 
 describe('setupIgnoreSideEffects', () => {
   const ignore = {
-    fetchIgnoredUsersForRoom: vi.fn<IgnoreSideEffectHost['fetchIgnoredUsersForRoom']>(),
+    readIgnoredUsersForRoom: vi.fn<IgnoreSideEffectHost['readIgnoredUsersForRoom']>(),
     setIgnoredUsers: vi.fn<IgnoreSideEffectHost['setIgnoredUsers']>(),
     removeIgnoredUsers: vi.fn<IgnoreSideEffectHost['removeIgnoredUsers']>(),
   }
@@ -60,7 +66,7 @@ describe('setupIgnoreSideEffects', () => {
     connectionStore.getState().reset()
     roomStore.getState().reset()
     ignoreStore.getState().reset()
-    ignore.fetchIgnoredUsersForRoom.mockReset().mockResolvedValue([])
+    ignore.readIgnoredUsersForRoom.mockReset().mockResolvedValue(listed())
     ignore.setIgnoredUsers.mockReset().mockResolvedValue(undefined)
     ignore.removeIgnoredUsers.mockReset().mockResolvedValue(undefined)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -79,7 +85,7 @@ describe('setupIgnoreSideEffects', () => {
   })
 
   it('does not publish before the room fetch has settled', async () => {
-    ignore.fetchIgnoredUsersForRoom.mockReturnValue(deferred<IgnoredUser[]>().promise)
+    ignore.readIgnoredUsersForRoom.mockReturnValue(deferred<Read>().promise)
     await open(ROOM)
 
     ignoreUser(troll)
@@ -89,12 +95,12 @@ describe('setupIgnoreSideEffects', () => {
   })
 
   it('keeps and publishes an edit made while the fetch was in flight', async () => {
-    const fetch = deferred<IgnoredUser[]>()
-    ignore.fetchIgnoredUsersForRoom.mockReturnValue(fetch.promise)
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValue(fetch.promise)
     await open(ROOM)
 
     ignoreUser(troll)
-    fetch.resolve([spammer])
+    fetch.resolve(listed(spammer))
     await vi.advanceTimersByTimeAsync(0)
 
     expect(ignored()).toEqual([troll])
@@ -102,7 +108,7 @@ describe('setupIgnoreSideEffects', () => {
   })
 
   it('lets the server list win when nothing changed locally', async () => {
-    ignore.fetchIgnoredUsersForRoom.mockResolvedValue([spammer])
+    ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(spammer))
     await open(ROOM)
     await debounce()
 
@@ -111,12 +117,12 @@ describe('setupIgnoreSideEffects', () => {
   })
 
   it('discards a fetch that resolves after a disconnect', async () => {
-    const fetch = deferred<IgnoredUser[]>()
-    ignore.fetchIgnoredUsersForRoom.mockReturnValue(fetch.promise)
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValue(fetch.promise)
     await open(ROOM)
 
     setStatus('disconnected')
-    fetch.resolve([spammer])
+    fetch.resolve(listed(spammer))
     await vi.advanceTimersByTimeAsync(0)
 
     expect(ignored()).toEqual([])
@@ -139,7 +145,7 @@ describe('setupIgnoreSideEffects', () => {
   // Intent: "keep the local list as baseline when the fetch fails".
   it('keeps the local list as baseline when the fetch fails, and publishes only a later change', async () => {
     ignoreUser(spammer)
-    ignore.fetchIgnoredUsersForRoom.mockRejectedValue(new Error('pep down'))
+    ignore.readIgnoredUsersForRoom.mockResolvedValue(unanswered)
     await open(ROOM)
     await vi.advanceTimersByTimeAsync(1_500)
 
@@ -153,11 +159,11 @@ describe('setupIgnoreSideEffects', () => {
 
   // Intent: "fetch a room's list lazily on its first activation per session".
   it('fetches a room only on its first activation in a session', async () => {
-    expect(ignore.fetchIgnoredUsersForRoom).not.toHaveBeenCalled()
+    expect(ignore.readIgnoredUsersForRoom).not.toHaveBeenCalled()
 
     for (const jid of [ROOM, OTHER_ROOM, ROOM]) await open(jid)
 
-    expect(ignore.fetchIgnoredUsersForRoom.mock.calls).toEqual([[ROOM], [OTHER_ROOM]])
+    expect(ignore.readIgnoredUsersForRoom.mock.calls).toEqual([[ROOM], [OTHER_ROOM]])
   })
 
   it('fetches a room again in a new session', async () => {
@@ -166,7 +172,7 @@ describe('setupIgnoreSideEffects', () => {
     setStatus('disconnected')
     await connect()
 
-    expect(ignore.fetchIgnoredUsersForRoom.mock.calls).toEqual([[ROOM], [ROOM]])
+    expect(ignore.readIgnoredUsersForRoom.mock.calls).toEqual([[ROOM], [ROOM]])
   })
 
   // Intent: "debounce publishes".
@@ -187,21 +193,28 @@ describe('setupIgnoreSideEffects', () => {
 
   // Intent: "use the account epoch ... of pinnedConversationsSideEffects".
   it('neither adopts nor publishes a list for a room read under another account', async () => {
-    const fetch = deferred<IgnoredUser[]>()
-    ignore.fetchIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
     await open(OTHER_ROOM)
     await open(ROOM)
+    ignoreUser(spammer)
+    await debounce()
+    ignore.setIgnoredUsers.mockClear()
 
     setStorageScopeJid('other@example.com')
     ignoreStore.getState().rehydrate()
     connectionStore.getState().setJid('other@example.com/laptop')
-    fetch.resolve([spammer])
+    fetch.resolve(listed(spammer))
     await vi.advanceTimersByTimeAsync(0)
     ignoreUser(troll)
     await debounce()
 
+    await connect()
+    await debounce()
+
     expect(ignoreStore.getState().getIgnoredForRoom(OTHER_ROOM)).toEqual([])
     expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+    expect(ignore.removeIgnoredUsers).not.toHaveBeenCalled()
   })
 
   // Intent: "retry rules of pinnedConversationsSideEffects": silence is retried, a bounded number of times.
@@ -245,25 +258,25 @@ describe('setupIgnoreSideEffects', () => {
 
     await connect('resumed')
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
-    expect(ignore.fetchIgnoredUsersForRoom).toHaveBeenCalledTimes(1)
+    expect(ignore.readIgnoredUsersForRoom).toHaveBeenCalledTimes(1)
   })
 
   // Intent: "discard work from an earlier session" and "publish nothing before the fetch settled".
   it('on a fresh session reads again before sending an edit made while away', async () => {
-    const stale = deferred<IgnoredUser[]>()
-    const again = deferred<IgnoredUser[]>()
-    ignore.fetchIgnoredUsersForRoom.mockReturnValueOnce(stale.promise).mockReturnValueOnce(again.promise)
+    const stale = deferred<Read>()
+    const again = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(stale.promise).mockReturnValueOnce(again.promise)
     await open(ROOM)
 
     setStatus('reconnecting')
     ignoreUser(spammer)
     await connect()
-    stale.resolve([troll])
+    stale.resolve(listed(troll))
     await debounce()
     expect(ignored()).toEqual([spammer])
     expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
 
-    again.resolve([troll])
+    again.resolve(listed(troll))
     await vi.advanceTimersByTimeAsync(0)
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
   })
@@ -274,7 +287,7 @@ describe('setupIgnoreSideEffects', () => {
     ignoreUser(spammer)
     await debounce()
 
-    ignore.fetchIgnoredUsersForRoom.mockResolvedValue([troll])
+    ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(troll))
     setStatus('reconnecting')
     await connect()
 
@@ -284,12 +297,12 @@ describe('setupIgnoreSideEffects', () => {
 
   // Intent: "discard work from an earlier session": a terminal error ends it.
   it('discards a read and its edits after a terminal error', async () => {
-    const fetch = deferred<IgnoredUser[]>()
-    ignore.fetchIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
     await open(ROOM)
 
     setStatus('error')
-    fetch.resolve([spammer])
+    fetch.resolve(listed(spammer))
     await debounce()
 
     expect(ignored()).toEqual([])
@@ -345,7 +358,7 @@ describe('setupIgnoreSideEffects', () => {
     ignoreUser(spammer)
     await debounce()
 
-    expect(ignore.fetchIgnoredUsersForRoom).toHaveBeenCalledTimes(1)
+    expect(ignore.readIgnoredUsersForRoom).toHaveBeenCalledTimes(1)
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
   })
 
@@ -358,7 +371,7 @@ describe('setupIgnoreSideEffects', () => {
     cleanup = setupIgnoreSideEffects(running)
     await vi.advanceTimersByTimeAsync(0)
 
-    expect(ignore.fetchIgnoredUsersForRoom.mock.calls).toEqual([[ROOM]])
+    expect(ignore.readIgnoredUsersForRoom.mock.calls).toEqual([[ROOM]])
   })
 
   // Intent: "retry rules of pinnedConversationsSideEffects": an edit made during a publish needs its own.
@@ -376,5 +389,132 @@ describe('setupIgnoreSideEffects', () => {
     first.resolve()
     await debounce()
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]], [ROOM, [spammer, troll]]])
+  })
+
+  // Intent: "keep the local list as baseline when the fetch fails", for an edit still unsent from an earlier session.
+  it.each<Read>([unanswered, { status: 'refused', condition: 'forbidden' }])(
+    'does not replay an earlier edit over a list a fresh session could not read ($status)',
+    async (failure) => {
+      await open(ROOM)
+      setStatus('reconnecting')
+      ignoreUser(spammer)
+      ignore.readIgnoredUsersForRoom.mockResolvedValue(failure)
+      await connect()
+      await debounce()
+
+      expect(ignored()).toEqual([spammer])
+      expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+
+      ignoreUser(troll)
+      await debounce()
+      expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer, troll]]])
+    })
+
+  // Intent: "discard work from an earlier session": a read the connection cut off settles nothing.
+  it('reads again after a lost connection cut a read off, keeping the earlier edit', async () => {
+    const cut = deferred<Read>()
+    await open(ROOM)
+    setStatus('reconnecting')
+    ignoreUser(spammer)
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(cut.promise)
+    await connect()
+
+    setStatus('reconnecting')
+    cut.resolve(unanswered)
+    await vi.advanceTimersByTimeAsync(0)
+    ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(troll))
+    await connect()
+
+    expect(ignored()).toEqual([spammer])
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
+  })
+
+  // Intent: "fetch a room's list lazily on its first activation per session": the status turns online before the session is announced.
+  it('reads once a room opened between the online status and the session phase', async () => {
+    setStatus('reconnecting')
+    setStatus('online')
+    await open(ROOM)
+    await connect()
+
+    expect(ignore.readIgnoredUsersForRoom.mock.calls).toEqual([[ROOM]])
+  })
+
+  // Intent: "publish nothing before the fetch settled", in the session that is about to be announced too.
+  it('sends nothing between the online status and the session phase', async () => {
+    await open(ROOM)
+    setStatus('reconnecting')
+    setStatus('online')
+
+    ignoreUser(spammer)
+    await debounce()
+
+    expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+  })
+
+  // Intent: "do what useIgnoreSync does today": a rebinding does not repeat a read or overtake a write.
+  it('keeps one read in flight when the client is rebound', async () => {
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+    await open(ROOM)
+
+    cleanup()
+    cleanup = setupIgnoreSideEffects(client)
+    fetch.resolve(listed(spammer))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(ignore.readIgnoredUsersForRoom).toHaveBeenCalledTimes(1)
+    expect(ignored()).toEqual([spammer])
+  })
+
+  it('sends a later edit after the write in flight when the client is rebound', async () => {
+    const first = deferred<void>()
+    ignore.setIgnoredUsers.mockReturnValueOnce(first.promise)
+    await open(ROOM)
+    ignoreUser(spammer)
+    await debounce()
+
+    cleanup()
+    cleanup = setupIgnoreSideEffects(client)
+    ignoreUser(troll)
+    await debounce()
+    expect(ignore.setIgnoredUsers).toHaveBeenCalledTimes(1)
+
+    first.resolve()
+    await debounce()
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]], [ROOM, [spammer, troll]]])
+  })
+
+  // Intent: "discard work from an earlier session": a client torn down for good keeps none.
+  it('discards a read when the client is torn down', async () => {
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+    await open(ROOM)
+
+    cleanup()
+    await vi.advanceTimersByTimeAsync(0)
+    fetch.resolve(listed(spammer))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(ignored()).toEqual([])
+  })
+
+  // Intent: "retry a failed publish on the next change": only an item the server says is absent is already removed.
+  it.each([
+    { condition: 'item-not-found', kept: [troll] },
+    { condition: 'forbidden', kept: [] },
+  ])('counts a retraction answered $condition as done only if the item is absent', async ({ condition, kept }) => {
+    ignore.removeIgnoredUsers.mockRejectedValueOnce(stanzaError(condition, `${condition}: item-not-found`))
+    await open(ROOM)
+    ignoreUser(spammer)
+    await debounce()
+    ignoreStore.getState().removeIgnored(ROOM, spammer.identifier)
+    await debounce()
+
+    // A fresh session adopts the server's list over a finished removal, and keeps an unfinished one.
+    ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(troll))
+    setStatus('reconnecting')
+    await connect()
+
+    expect(ignored()).toEqual(kept)
   })
 })

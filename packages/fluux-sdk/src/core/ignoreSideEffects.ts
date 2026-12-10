@@ -15,7 +15,6 @@ import type { SideEffectsOptions } from './chatSideEffects'
 import { connectionStore } from '../stores/connectionStore'
 import { ignoreStore, type IgnoredUser } from '../stores/ignoreStore'
 import { roomStore } from '../stores/roomStore'
-import { isItemNotFoundError } from '../hooks/shared/mamCursor'
 import { getBareJid } from './jid'
 import { logWarn } from './logger'
 
@@ -53,22 +52,31 @@ interface IgnoreSync {
   rooms: Map<string, RoomSync>
   /** Rooms with edits the server may not have, waiting to be read again. */
   carried: Map<string, RoomBaseline>
+  /** The session has been announced and not lost since. The status turns online first. */
+  live: boolean
+  attached: boolean
+  /** Bumped when work in progress no longer applies: its answer is discarded. */
+  epoch: number
 }
 
-// Kept per client: rebinding a running client must not read its rooms again.
+// Kept per client: a rebind must not repeat a read or a request still in flight.
 const syncs = new WeakMap<SideEffectHost['internal'], IgnoreSync>()
 
 export function setupIgnoreSideEffects(
   client: SideEffectHost,
   _options: SideEffectsOptions = {},
 ): () => void {
-  const sync: IgnoreSync = syncs.get(client.internal) ?? { rooms: new Map(), carried: new Map() }
+  const sync: IgnoreSync = syncs.get(client.internal) ?? {
+    rooms: new Map(),
+    carried: new Map(),
+    // A client that is already online has announced its session.
+    live: connectionStore.getState().status === 'online',
+    attached: true,
+    epoch: 0,
+  }
   syncs.set(client.internal, sync)
+  sync.attached = true
   const { rooms, carried } = sync
-  // Bumped when work in progress no longer applies: its answer is discarded.
-  let epoch = 0
-
-  const online = () => connectionStore.getState().status === 'online'
   const listOf = (roomJid: string) => ignoreStore.getState().getIgnoredForRoom(roomJid)
   const serialize = (roomJid: string) => JSON.stringify(listOf(roomJid))
 
@@ -79,7 +87,7 @@ export function setupIgnoreSideEffects(
 
   function schedule(roomJid: string, delayMs = PUBLISH_DEBOUNCE_MS): void {
     const room = rooms.get(roomJid)
-    if (!room) return
+    if (!room || !sync.attached) return
     clearTimer(room)
     room.timer = setTimeout(() => {
       room.timer = undefined
@@ -89,11 +97,11 @@ export function setupIgnoreSideEffects(
 
   async function publish(roomJid: string): Promise<void> {
     const room = rooms.get(roomJid)
-    if (!room?.read || room.publishing || !online()) return
+    if (!room?.read || room.publishing || !sync.live) return
     const users = listOf(roomJid)
     const sent = JSON.stringify(users)
     if (sent === room.baseline || sent === room.refused) return
-    const mine = epoch
+    const mine = sync.epoch
     const previous = room.baseline
     room.publishing = true
     // Until the server answers, it may hold either list.
@@ -102,13 +110,14 @@ export function setupIgnoreSideEffects(
       if (users.length > 0) await client.ignore.setIgnoredUsers(roomJid, users)
       // Removing an item that was never stored leaves what was asked for.
       else await client.ignore.removeIgnoredUsers(roomJid).catch((error: unknown) => {
-        if (!isItemNotFoundError(error)) throw error
+        // The condition alone: an error that only mentions it is another answer.
+        if ((error as { condition?: string }).condition !== 'item-not-found') throw error
       })
-      if (mine !== epoch) return
+      if (mine !== sync.epoch) return
       room.failures = 0
       room.baseline = sent
     } catch (error) {
-      if (mine !== epoch) return
+      if (mine !== sync.epoch) return
       logWarn(`IgnoredUsers: publish failed: ${error instanceof Error ? error.message : String(error)}`)
       if (isDefinitiveRejection(error)) {
         room.baseline = previous
@@ -117,7 +126,7 @@ export function setupIgnoreSideEffects(
         schedule(roomJid, PUBLISH_RETRY_MS)
       }
     } finally {
-      if (mine === epoch) {
+      if (mine === sync.epoch) {
         room.publishing = false
         // An edit made while this publish was in flight needs its own.
         if (!room.timer && serialize(roomJid) !== sent) schedule(roomJid)
@@ -128,30 +137,36 @@ export function setupIgnoreSideEffects(
   async function load(roomJid: string): Promise<void> {
     const kept = carried.get(roomJid)
     carried.delete(roomJid)
+    const atRead = serialize(roomJid)
     // A carried edit counts as one made during this read.
-    const room: RoomSync = { baseline: serialize(roomJid), ...kept, read: false, publishing: false, failures: 0 }
+    const room: RoomSync = { baseline: atRead, ...kept, read: false, publishing: false, failures: 0 }
     rooms.set(roomJid, room)
-    const mine = epoch
-    let server: IgnoredUser[] = []
-    try {
-      server = await client.ignore.fetchIgnoredUsersForRoom(roomJid)
-    } catch (error) {
-      logWarn(`IgnoredUsers: read failed: ${error instanceof Error ? error.message : String(error)}`)
+    const mine = sync.epoch
+    const result = await client.ignore.readIgnoredUsersForRoom(roomJid)
+    if (mine !== sync.epoch) return
+    if (result.status === 'refused' || result.status === 'unavailable') {
+      logWarn(`IgnoredUsers: read ${result.status}`)
+      // Cut off by the connection: the next session reads it again.
+      if (!sync.live) return carry(roomJid, room)
+      // Only a change made from here on may be written over a list nobody read.
+      room.baseline = atRead
+      room.read = true
+    } else {
+      const server = (result.status === 'ok' && result.items[0]) || []
+      // An edit made while the read was in flight is newer than the server list.
+      const adopt = server.length > 0 && serialize(roomJid) === room.baseline
+      // A local list the server does not hold stays local until it changes.
+      // The baseline comes before the adoption, which notifies the store subscriber.
+      if (server.length > 0) room.baseline = JSON.stringify(server)
+      room.read = true
+      if (adopt) ignoreStore.getState().setIgnoredForRoom(roomJid, server)
     }
-    if (mine !== epoch) return
-    // An edit made while the read was in flight is newer than the server list.
-    const adopt = server.length > 0 && serialize(roomJid) === room.baseline
-    // A local list the server does not hold stays local until it changes.
-    // The baseline comes before the adoption, which notifies the store subscriber.
-    if (server.length > 0) room.baseline = JSON.stringify(server)
-    room.read = true
-    if (adopt) ignoreStore.getState().setIgnoredForRoom(roomJid, server)
     await publish(roomJid)
   }
 
   function loadActiveRoom(): void {
     const roomJid = roomStore.getState().activeRoomJid
-    if (roomJid && online() && !rooms.has(roomJid)) void load(roomJid)
+    if (roomJid && sync.live && !rooms.has(roomJid)) void load(roomJid)
   }
 
   /** Reads the active room if it is new to this session, and sends what is unsent. */
@@ -168,7 +183,8 @@ export function setupIgnoreSideEffects(
   }
 
   function endSession(): void {
-    epoch += 1
+    sync.epoch += 1
+    sync.live = false
     rooms.forEach(clearTimer)
     rooms.clear()
     carried.clear()
@@ -182,8 +198,9 @@ export function setupIgnoreSideEffects(
   }
 
   const unsubscribePhase = client.internal.on('sessionPhase', (phase) => {
+    sync.live = true
     if (phase.kind === 'fresh') {
-      epoch += 1
+      sync.epoch += 1
       for (const [roomJid, room] of rooms) carry(roomJid, room)
       loadActiveRoom()
     } else {
@@ -200,7 +217,7 @@ export function setupIgnoreSideEffects(
       if (next.ignoredUsers[roomJid] === previous.ignoredUsers[roomJid]) continue
       room.failures = 0
       room.refused = undefined
-      if (online()) schedule(roomJid)
+      if (sync.live) schedule(roomJid)
     }
   })
 
@@ -211,22 +228,27 @@ export function setupIgnoreSideEffects(
     if (next.status === status) return
     status = next.status
     if (status === 'disconnected' || status === 'error') endSession()
-    else if (status !== 'online') rooms.forEach(clearTimer)
+    else if (status !== 'online') {
+      sync.live = false
+      rooms.forEach(clearTimer)
+    }
   })
 
   // Set up on a client that is already running, no phase or status change will arrive.
   followAccount(connectionStore.getState().jid)
   if (status === 'disconnected' || status === 'error') endSession()
-  else if (online()) carryOn()
+  else if (status !== 'online') sync.live = false
+  else if (sync.live) carryOn()
 
   return () => {
-    epoch += 1
-    for (const [roomJid, room] of rooms) {
-      // An unsettled read is discarded, so its room is read again.
-      if (!room.read) carry(roomJid, room)
-      clearTimer(room)
-      room.publishing = false
-    }
+    sync.attached = false
+    rooms.forEach(clearTimer)
     unsubscribePhase(); unsubscribeRoom(); unsubscribeStore(); unsubscribeConnection()
+    // A rebind attaches again at once and keeps its requests; a teardown ends the session.
+    queueMicrotask(() => {
+      if (sync.attached) return
+      endSession()
+      syncs.delete(client.internal)
+    })
   }
 }
