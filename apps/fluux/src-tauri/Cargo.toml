@@ -29,7 +29,8 @@ production-tls = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tls-trust-policy = { path = "tls-trust-policy" }
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
+tls-trust-policy = { path = "tls-trust-policy", features = ["certificate-pin"] }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 tauri-plugin-os = "2"
@@ -51,11 +52,6 @@ hickory-resolver = "0.26"
 # dependency tree via hickory-resolver/url; declared here because the proxy
 # calls it directly.
 idna = "1"
-# The trusted-certificate verifier compares an exact leaf hash and checks the name
-# without building a chain, which rustls' provider verifiers cannot do for a
-# self-signed authority certificate sent as the server's own.
-rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }
-sha2 = "0.10"
 tracing = "0.1"
 # Shared: xmpp_proxy builds on every target and draws random listener ids.
 uuid = { version = "1", features = ["v4"] }
@@ -99,6 +95,7 @@ scraper = "0.29"
 
 [target.'cfg(target_os = "ios")'.dependencies]
 rustls-platform-verifier = { version = "0.7", default-features = false }
+core-foundation = "0.10"
 tauri-plugin-notification = "2"
 # Keychain items with an explicit accessibility, which `keyring` does not expose.
 security-framework = "3"
@@ -173,6 +170,7 @@ rustix = { version = "1", features = ["fs"] }
 keyring = { version = "3", features = ["windows-native", "sync-secret-service", "crypto-rust"] }
 
 [dev-dependencies]
+rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }
 # Mock runtime verifies desktop plugin registration without launching an app.
 tauri = { version = "2", features = ["test"] }
 # test-util enables tokio's paused-time test runtime (`#[tokio::test(start_paused = true)]`),

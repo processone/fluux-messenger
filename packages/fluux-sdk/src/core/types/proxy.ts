@@ -58,11 +58,11 @@ export interface ProxyAdapter {
    * @param server - Server specification
    * @param policy - Optional policy; omit it or set minimumLevel to zero for No minimum.
    * Numbered minimums require advertised support and a fresh policy-bound listener.
-   * @param context - Optional account the connection signs in for. A desktop adapter uses
-   * it to apply that account's trusted certificate; it never changes the minimum level.
+   * @param context - Optional native account and one-use certificate approval. Neither
+   * changes the minimum level.
    * @returns Local WebSocket URL and connection method
    */
-  startProxy(server: string, policy?: { minimumLevel: number }, context?: { account: string }): Promise<ProxyStartResult>
+  startProxy(server: string, policy?: { minimumLevel: number }, context?: { account: string; certificateApproval?: string }): Promise<ProxyStartResult>
 
   /**
    * Whether `jid` has a trusted server certificate saved natively. Such an account connects

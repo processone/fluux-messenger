@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Unesite SHA-256 otisak koji ste dobili od administratora poslužitelja, a ne onaj prikazan ovdje.",
+            "administratorFingerprint": "Otisak od administratora poslužitelja",
             "review": "Pregledaj certifikat",
             "intro": "Fluux nije mogao provjeriti tko je izdao ovaj certifikat. Ako vam je administrator poslužitelja dao njegov SHA-256 otisak, možete ga provjeriti u nastavku. Lozinka se šalje tek nakon što certifikatu date povjerenje i veza se provjeri.",
             "account": "Račun",
@@ -2179,6 +2181,7 @@
         "rule": "Ako postavite minimum, Fluux blokira prijavu kada ga veza ne zadovoljava.",
         "scope": "Ove razine opisuju TLS između Fluuxa i vašeg poslužitelja, a ne šifriranje poruka s kraja na kraj ili veze između poslužitelja.",
         "requirements": "Razine 1–3 zahtijevaju potvrđen identitet poslužitelja, odobren skup šifri i odobrenu metodu razmjene ključeva. U aplikaciji za računalo računa se i certifikat kojem ste vjerovali za taj račun, čak i ako niste usporedili njegov otisak.",
+        "requirementsMobile": "Razine 1–3 zahtijevaju potvrđen identitet poslužitelja, odobren skup šifri i odobrenu metodu razmjene ključeva. Certifikat kojem vjerujete za ovaj račun nakon što se njegov otisak podudario s onim koji ste dobili od administratora poslužitelja potvrđuje identitet poslužitelja. Veza i dalje mora zadovoljiti zahtjeve šifriranja te razine.",
         "level": "Razina {{level}}",
         "level1": "TLS 1.2 s klasičnom razmjenom ključeva.",
         "level2": "TLS 1.3 s klasičnom razmjenom ključeva.",

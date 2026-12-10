@@ -1,6 +1,9 @@
 //! Explicit TLS policy for XMPP reporting and optional minimum enforcement.
 //! IDs are from the IANA TLS registry; provider updates must not expand these lists.
 
+#[cfg(feature = "certificate-pin")]
+pub mod certificate_pin;
+
 pub const TLS12: u16 = 0x0303;
 pub const TLS13: u16 = 0x0304;
 pub const CLASSICAL_GROUPS: &[u16] = &[0x001d, 0x0017, 0x0018];

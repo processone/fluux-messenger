@@ -121,6 +121,8 @@ export interface ConnectOptions {
   server: string
   /** XMPP resource identifier (e.g., 'desktop', 'web', 'mobile') */
   resource?: string
+  /** One native certificate review, scoped to this sign-in only. */
+  certificateApproval?: string
   /**
    * XEP-0198 Stream Management state for session resumption.
    * Used internally to restore sessions after page reload.

@@ -2,11 +2,11 @@ import { useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { platform } from '@/platform'
 
-function TlsLevelGlossary() {
+function TlsLevelGlossary({ mobile }: { mobile: boolean }) {
   const { t } = useTranslation()
   return <>
     <p>{t('tlsHelp.scope')}</p>
-    <p>{t('tlsHelp.requirements')}</p>
+    <p>{t(mobile ? 'tlsHelp.requirementsMobile' : 'tlsHelp.requirements')}</p>
     <dl className="space-y-3">
       {[1, 2, 3].map(level => <div key={level}>
         <dt className="font-medium text-fluux-text">{t('tlsHelp.level', { level })}</dt>
@@ -21,7 +21,8 @@ export function TlsLevelHelp({ minimum = false }: { minimum?: boolean }) {
   const { t } = useTranslation()
   const contentId = useId()
   const [expanded, setExpanded] = useState(false)
-  if (platform().shell === 'web') return null
+  const { shell } = platform()
+  if (shell === 'web') return null
   return <details onToggle={event => setExpanded(event.currentTarget.open)} className="min-w-0 text-sm text-fluux-muted">
     <summary role="button" aria-expanded={expanded} aria-controls={contentId} className="cursor-pointer rounded py-2 text-fluux-text">
       {t(minimum ? 'tlsHelp.minimumTitle' : 'tlsHelp.liveTitle')}
@@ -37,7 +38,7 @@ export function TlsLevelHelp({ minimum = false }: { minimum?: boolean }) {
         </dl>
         <p>{t('tlsHelp.availability')}</p>
       </>}
-      <TlsLevelGlossary />
+      <TlsLevelGlossary mobile={shell === 'mobile'} />
       {!minimum && <p>{t('tlsHelp.level0')}</p>}
     </div>
   </details>

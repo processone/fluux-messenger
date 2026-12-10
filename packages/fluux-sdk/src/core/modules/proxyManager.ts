@@ -41,7 +41,7 @@ export class ProxyManager {
   private retirementUncertain = false
   // A listener stays bound to the target it was started for, so a sign-in to
   // any other endpoint never inherits it.
-  private listener: { url: string; target: string; account: string | null } | null = null
+  private listener: { url: string; target: string; account: string | null; singleUse: boolean } | null = null
   // A trusted server certificate is honored only by native TLS, so such an account never
   // reaches a WebSocket: no discovery, no explicit wss:// address and no fallback.
   private nativeOnly = false
@@ -245,13 +245,14 @@ export class ProxyManager {
   async ensureProxy(
     server: string,
     domain: string,
-    skipDiscovery?: boolean
+    skipDiscovery?: boolean,
+    certificateApproval?: string
   ): Promise<ServerResult> {
     const target = server || domain
     const minimumLevel = this.minimumLevel
     return this.runSerialized(
       `ensureProxy(${target})`,
-      async () => this.ensureProxyUnlocked(server, domain, skipDiscovery, minimumLevel)
+      async () => this.ensureProxyUnlocked(server, domain, skipDiscovery, minimumLevel, certificateApproval)
     )
   }
 
@@ -259,7 +260,8 @@ export class ProxyManager {
     server: string,
     domain: string,
     skipDiscovery?: boolean,
-    minimumLevel = this.minimumLevel
+    minimumLevel = this.minimumLevel,
+    certificateApproval?: string
   ): Promise<ServerResult> {
     if (!this.deps.proxyAdapter) {
       throw new Error('No proxy adapter available')
@@ -270,12 +272,12 @@ export class ProxyManager {
     if (minimumLevel > 0 && /^wss?:\/\//i.test(target)) {
       throw new ConnectionError('Minimum connection level requires a native TCP endpoint, not WebSocket', 'connection-policy', { settled: true })
     }
-    if (this.nativeOnly && /^wss?:\/\//i.test(target)) {
+    if ((this.nativeOnly || certificateApproval) && /^wss?:\/\//i.test(target)) {
       throw new ConnectionError('A trusted certificate requires a native TCP endpoint, not WebSocket', 'connection-policy', { settled: true })
     }
 
     // Numbered minimums get an attempt-owned listener; no policy snapshot is reused.
-    if (minimumLevel === 0 && this.proxyMinimumLevel === 0 && this.listener?.target === target && this.listener.account === this.account) {
+    if (!certificateApproval && minimumLevel === 0 && this.proxyMinimumLevel === 0 && this.listener?.target === target && !this.listener.singleUse && this.listener.account === this.account) {
       this.deps.console.addEvent(`Reusing proxy: ${this.listener.url}`, 'connection')
       this.lifecycleState = 'running'
       return { server: this.listener.url, connectionMethod: 'proxy' }
@@ -285,8 +287,9 @@ export class ProxyManager {
     if (this.listener || this.retirementUncertain) {
       this.deps.console.addEvent(`Proxy target changed: ${this.listener?.target ?? 'unknown'} -> ${target}, restarting`, 'connection')
       try {
-        await this.stopProxyUnlocked(minimumLevel > 0)
+        await this.stopProxyUnlocked(minimumLevel > 0 || !!certificateApproval)
       } catch (err) {
+        if (certificateApproval) throw new ConnectionError('Certificate retry could not retire its previous listener', 'connection-policy', { cause: err })
         if (minimumLevel > 0) {
           throw new ConnectionError('Minimum connection level could not retire the previous connection; retry without lowering it', 'connection-policy', { cause: err })
         }
@@ -302,11 +305,11 @@ export class ProxyManager {
       const proxyResult = await this.runWithTimeout(
         'startProxy',
         PROXY_START_TIMEOUT_MS,
-        this.startProxyWithPolicy(this.deps.proxyAdapter, target, minimumLevel)
+        this.startProxyWithPolicy(this.deps.proxyAdapter, target, minimumLevel, certificateApproval)
       )
       this.proxyMinimumLevel = minimumLevel
       this.retirementUncertain = false
-      this.listener = { url: proxyResult.url, target, account: this.account }
+      this.listener = { url: proxyResult.url, target, account: this.account, singleUse: !!certificateApproval }
       this.lifecycleState = 'running'
       this.deps.console.addEvent(
         `Proxy started: ${target} via ${proxyResult.url}`,
@@ -324,7 +327,8 @@ export class ProxyManager {
         this.lifecycleState = 'stopped'
         throw new ConnectionError(`Minimum connection level could not be established: ${err instanceof Error ? err.message : String(err)}`, 'connection-policy', { cause: err })
       }
-      if (this.nativeOnly) {
+      if (this.nativeOnly || certificateApproval) {
+        this.retirementUncertain = true
         this.listener = null
         this.lifecycleState = 'stopped'
         throw new ConnectionError(`A trusted certificate requires native TLS, which could not start: ${err instanceof Error ? err.message : String(err)}`, 'connection-policy', { cause: err })
@@ -348,8 +352,9 @@ export class ProxyManager {
 
   // Extra arguments are passed only when they carry something, so an adapter that knows
   // neither a minimum nor an account is called exactly as before.
-  private startProxyWithPolicy(adapter: ProxyAdapter, target: string, minimumLevel: number): Promise<{ url: string }> {
-    const account = this.account ? { account: this.account } : undefined
+  private startProxyWithPolicy(adapter: ProxyAdapter, target: string, minimumLevel: number, certificateApproval?: string): Promise<{ url: string }> {
+    const account = this.account ? { account: this.account, ...(certificateApproval ? { certificateApproval } : {}) } : undefined
+    if (certificateApproval && !account) throw new Error('Certificate approval has no account')
     if (minimumLevel === 0) {
       return account ? adapter.startProxy(target, undefined, account) : adapter.startProxy(target)
     }

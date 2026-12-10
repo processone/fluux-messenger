@@ -36,14 +36,14 @@ describe('native proxy IPC contract (mocked native boundary)', () => {
     await expect(tauriProxyAdapter.stopProxy()).rejects.toThrow('stop failed')
   })
 
-  // Source: FLM-1215: the account reaches the native start, and only desktop reads a trusted record.
+  // Source: FLM-1215: the account reaches the native start, and stays separate from the minimum.
   it('passes the account with the start and keeps the minimum separate', async () => {
     invoke.mockResolvedValue({ url: 'ws://127.0.0.1:1' })
     await tauriProxyAdapter.startProxy('example.test', { minimumLevel: 2 }, { account: 'me@example.test' })
     expect(invoke).toHaveBeenCalledWith('start_xmpp_proxy', { server: 'example.test', minimumLevel: 2, account: 'me@example.test' })
   })
 
-  it('reads the trusted certificate on desktop and never on a phone', async () => {
+  it('reads the native TLS requirement for the phone account', async () => {
     shell.current = 'desktop'
     invoke.mockResolvedValueOnce({ domain: 'example.test' }).mockResolvedValueOnce(null)
     expect(await tauriProxyAdapter.hasTrustedCertificate!('me@example.test')).toBe(true)
@@ -51,9 +51,22 @@ describe('native proxy IPC contract (mocked native boundary)', () => {
     expect(await tauriProxyAdapter.hasTrustedCertificate!('me@example.test')).toBe(false)
     invoke.mockClear()
     shell.current = 'mobile'
-    expect(await tauriProxyAdapter.hasTrustedCertificate!('me@example.test')).toBe(false)
-    expect(invoke).not.toHaveBeenCalled()
+    invoke.mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    expect(await tauriProxyAdapter.hasTrustedCertificate!('me@example.test')).toBe(true)
+    expect(invoke).toHaveBeenCalledWith('requires_native_certificate_tls', { account: 'me@example.test' })
+    expect(await tauriProxyAdapter.hasTrustedCertificate!('other@example.test')).toBe(false)
     shell.current = 'desktop'
+  })
+
+  // FLM-1215 phone retry: the native start must get the same specific approval as this sign-in.
+  it('passes a phone retry approval only to its own native start', async () => {
+    invoke.mockResolvedValue({ url: 'ws://127.0.0.1:12345' })
+    const route = 'tls://127.0.0.1:5223?domain=example.test'
+    const account = 'me@example.test'
+    await tauriProxyAdapter.startProxy(route, { minimumLevel: 2 }, { account, certificateApproval: 'review-id' })
+    await tauriProxyAdapter.startProxy(route, { minimumLevel: 2 }, { account })
+    expect(invoke).toHaveBeenNthCalledWith(1, 'start_xmpp_proxy', { server: route, minimumLevel: 2, account, certificateApproval: 'review-id' })
+    expect(invoke).toHaveBeenNthCalledWith(2, 'start_xmpp_proxy', { server: route, minimumLevel: 2, account })
   })
 
   it('stops sign-in when the saved record cannot be read', async () => {

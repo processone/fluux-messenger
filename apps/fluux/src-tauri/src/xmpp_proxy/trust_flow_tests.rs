@@ -135,7 +135,7 @@ async fn attempt(url: &str, attempt: &str) -> Outcome {
 
 async fn start(server: String, account: &str) -> String {
     page_started();
-    start_proxy(server, None, Minimum::None, Some(account.to_owned()), WINDOW.to_owned())
+    start_proxy(server, None, Minimum::None, Some(account.to_owned()), WINDOW.to_owned(), None)
         .await
         .unwrap()
         .url
@@ -434,6 +434,7 @@ async fn live_start(server: &str, account: &str, minimum: u8) -> String {
         Minimum::from_level(minimum).unwrap_or(Minimum::None),
         Some(account.to_owned()),
         WINDOW.to_owned(),
+        None,
     )
     .await
     .map(|started| if minimum > 0 { format!("{}&fluux-minimum={minimum}", started.url) } else { started.url })

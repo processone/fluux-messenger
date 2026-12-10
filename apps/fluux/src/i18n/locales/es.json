@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Introduce la huella SHA-256 que te dio el administrador del servidor, no la que se muestra aquí.",
+            "administratorFingerprint": "Huella del administrador del servidor",
             "review": "Revisar certificado",
             "intro": "Fluux no pudo comprobar quién emitió este certificado. Si el administrador del servidor te dio su huella SHA-256, puedes comprobarla a continuación. Tu contraseña se envía solo después de que confíes en el certificado y se compruebe la conexión.",
             "account": "Cuenta",
@@ -2179,6 +2181,7 @@
         "rule": "Si estableces un mínimo, Fluux bloquea el inicio de sesión si la conexión no lo cumple.",
         "scope": "Estos niveles describen TLS entre Fluux y tu servidor, no el cifrado de extremo a extremo de los mensajes ni las conexiones entre servidores.",
         "requirements": "Los niveles 1–3 requieren una identidad de servidor verificada, un conjunto de cifrado aprobado y un método de intercambio de claves aprobado. En la aplicación de escritorio, también vale un certificado en el que confiaste para la cuenta, aunque no hayas comparado su huella.",
+        "requirementsMobile": "Los niveles 1–3 requieren una identidad de servidor verificada, un conjunto de cifrado aprobado y un método de intercambio de claves aprobado. Un certificado en el que confías para esta cuenta tras comprobar que su huella coincide con la que te dio el administrador del servidor cuenta como identidad verificada. La conexión aún debe cumplir los requisitos de cifrado del nivel.",
         "level": "Nivel {{level}}",
         "level1": "TLS 1.2 con intercambio de claves clásico.",
         "level2": "TLS 1.3 con intercambio de claves clásico.",
