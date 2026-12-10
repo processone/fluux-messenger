@@ -112,6 +112,8 @@ export async function run(client, config, evidence, appPid, picture) {
     }
     await picture(`${mode}-before-trust`)
     await click('[data-testid="certificate-trust"]')
+    // The old refusal stays up, with an enabled submit button, until the approval returns and the retry starts.
+    await until(async () => assert.equal(await find('[data-testid="certificate-trust"]'), false), 'The retry did not start', 30000)
     return outcome()
   }
 
