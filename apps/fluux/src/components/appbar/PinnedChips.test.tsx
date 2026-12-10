@@ -4,9 +4,10 @@
  * pinned conversation shortcuts in the top bar.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { Profiler } from 'react'
 import { useStore } from 'zustand'
 import { render, screen, fireEvent, within, act } from '@testing-library/react'
-import { chatStore, roomStore, rosterStore, pinnedStore } from '@fluux/sdk'
+import { chatStore, connectionStore, roomStore, rosterStore, pinnedStore } from '@fluux/sdk'
 
 // The shared setup stubs the SDK; this suite needs its real stores.
 vi.mock('@fluux/sdk', async (importOriginal) => await importOriginal<typeof import('@fluux/sdk')>())
@@ -23,8 +24,19 @@ vi.mock('@fluux/sdk/react', async () => {
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (k: string, o?: { displayCount?: string }) => (o?.displayCount ? `${k}:${o.displayCount}` : k), i18n: { language: 'en' } }),
 }))
-vi.mock('../Avatar', () => ({ Avatar: ({ name }: { name?: string }) => <span data-testid="avatar">{name}</span> }))
-vi.mock('../RoomAvatar', () => ({ RoomAvatar: ({ name }: { name?: string }) => <span data-testid="room-avatar">{name}</span> }))
+const faceRenders = vi.hoisted(() => [] as string[])
+vi.mock('../Avatar', () => ({
+  Avatar: ({ identifier, name, avatarUrl, presence, forceOffline }: { identifier: string; name?: string; avatarUrl?: string; presence?: string; forceOffline?: boolean }) => {
+    faceRenders.push(identifier)
+    return <span data-testid="avatar" data-src={avatarUrl} data-presence={presence} data-app-offline={forceOffline}>{name}</span>
+  },
+}))
+vi.mock('../RoomAvatar', () => ({
+  RoomAvatar: ({ identifier, name, avatarUrl }: { identifier: string; name?: string; avatarUrl?: string }) => {
+    faceRenders.push(identifier)
+    return <span data-testid="room-avatar" data-src={avatarUrl}>{name}</span>
+  },
+}))
 
 import { PinnedChips } from './PinnedChips'
 import { setPlatformForTesting } from '@/platform'
@@ -62,6 +74,7 @@ beforeEach(() => {
   chatStore.setState({ conversations: new Map(), activeConversationId: null })
   roomStore.setState({ rooms: new Map(), activeRoomJid: null })
   rosterStore.setState({ contacts: new Map() })
+  connectionStore.getState().setStatus('disconnected')
 })
 
 afterEach(() => {
@@ -425,6 +438,131 @@ describe('PinnedChips', () => {
       fireEvent.pointerMove(chip, { clientX: 180, pointerId: 1 })
       fireEvent.pointerCancel(chip, { pointerId: 1 })
       expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([alice.jid, bob.jid])
+    })
+  })
+
+  // Intent: the captain asked whether the pinned tab area could create React performance issues;
+  // the approved fix is that only a change to something a tab shows renders the strip.
+  describe('rendering only what changed', () => {
+    const other = 'other@example.com'
+    const otherRoom = 'other@conference.example.com'
+    const quietRoom = room(team.jid, { unreadCount: 2, occupants: new Map() })
+
+    beforeEach(() => {
+      connectionStore.getState().setStatus('online')
+      rosterStore.getState().setContacts([contact(alice.jid, 'Alice Liddell'), contact(other, 'Other')] as never)
+      chatStore.setState({ conversations: new Map([alice.jid, bob.jid, other].map((jid) => [jid, conversation(jid)])) as never })
+      roomStore.setState({ rooms: new Map([[team.jid, quietRoom], [otherRoom, room(otherRoom)]]) as never })
+    })
+
+    function mount(availableWidth = WIDE) {
+      let commits = 0
+      render(
+        <Profiler id="strip" onRender={() => { commits++ }}>
+          <PinnedChips availableWidth={availableWidth} onOpen={open} />
+        </Profiler>,
+      )
+      /** The number of commits inside the strip that this change caused. */
+      return (change: () => void) => {
+        const before = commits
+        act(change)
+        return commits - before
+      }
+    }
+    const patchChat = (jid: string, patch: Record<string, unknown>) => {
+      const conversations = new Map(chatStore.getState().conversations)
+      conversations.set(jid, { ...conversations.get(jid)!, ...patch })
+      chatStore.setState({ conversations })
+    }
+    const preview = { id: 'm1', body: 'See you there', timestamp: new Date('2026-01-01T10:00:00Z') }
+
+    it('commits nothing for updates that leave every tab looking the same', () => {
+      setPins(alice, bob, team)
+      const commitsFor = mount()
+      const commits = {
+        'unpinned contact presence': commitsFor(() => rosterStore.getState().updatePresence(`${other}/phone`, 'away', 5)),
+        'pinned contact status text': commitsFor(() => rosterStore.getState().updatePresence(`${alice.jid}/phone`, null, 5, 'At lunch')),
+        'contact list refresh': commitsFor(() => rosterStore.getState().setContacts([...rosterStore.getState().contacts.values()])),
+        'unpinned chat unread': commitsFor(() => patchChat(other, { unreadCount: 3, lastMessage: preview })),
+        'pinned chat preview': commitsFor(() => patchChat(alice.jid, { lastMessage: preview })),
+        'unpinned chat opened': commitsFor(() => chatStore.setState({ activeConversationId: other })),
+        'unpinned room mention': commitsFor(() => roomStore.getState().updateRoom(otherRoom, { unreadCount: 1, mentionsCount: 1 })),
+        'pinned room subject': commitsFor(() => roomStore.getState().updateRoom(team.jid, { subject: 'Release day' })),
+        'quiet room count': commitsFor(() => roomStore.getState().updateRoom(team.jid, { unreadCount: 3 })),
+        'unpinned room opened': commitsFor(() => roomStore.setState({ activeRoomJid: otherRoom })),
+      }
+      expect(commits).toEqual(Object.fromEntries(Object.keys(commits).map((change) => [change, 0])))
+    })
+
+    it('does not tell room pins, or a chat pin without a presence pill, about the connection', () => {
+      setPins(bob, team)
+      const commitsFor = mount()
+      expect(commitsFor(() => connectionStore.getState().setStatus('reconnecting'))).toBe(0)
+      expect(commitsFor(() => connectionStore.getState().setStatus('disconnected'))).toBe(0)
+      expect(commitsFor(() => connectionStore.getState().setStatus('online'))).toBe(0)
+    })
+
+    it('shows the app going offline on a contact pin once, not on every later connection step', () => {
+      setPins(alice)
+      const commitsFor = mount()
+      expect(commitsFor(() => connectionStore.getState().setStatus('reconnecting'))).toBeGreaterThan(0)
+      expect(screen.getByTestId('avatar')).toHaveAttribute('data-app-offline', 'true')
+      expect(commitsFor(() => connectionStore.getState().setStatus('disconnected'))).toBe(0)
+    })
+
+    it('still follows every value a tab shows', () => {
+      setPins(alice, team)
+      mount()
+      const chat = () => document.querySelector(`[data-pin-jid="${alice.jid}"]`) as HTMLElement
+      const roomChip = () => document.querySelector(`[data-pin-jid="${team.jid}"]`) as HTMLElement
+      const face = () => within(chat()).getByTestId('avatar')
+
+      act(() => rosterStore.getState().updatePresence(`${alice.jid}/phone`, 'away', 5))
+      expect(face()).toHaveAttribute('data-presence', 'away')
+      act(() => rosterStore.getState().updateAvatar(alice.jid, 'blob:alice'))
+      expect(face()).toHaveAttribute('data-src', 'blob:alice')
+      act(() => rosterStore.getState().updateContact(alice.jid, { name: 'Alice L.' }))
+      expect(chat()).toHaveTextContent('Alice L.')
+      act(() => patchChat(alice.jid, { unreadCount: 2 }))
+      expect(within(chat()).getByRole('img')).toHaveTextContent('2')
+      act(() => chatStore.setState({ activeConversationId: alice.jid }))
+      expect(chat()).toHaveAttribute('aria-current', 'true')
+
+      expect(roomChip().querySelector('[data-pin-activity]')).not.toBeNull()
+      act(() => roomStore.getState().updateRoom(team.jid, { mentionsCount: 1 }))
+      expect(within(roomChip()).getByRole('img')).toHaveTextContent('2')
+      expect(roomChip().querySelector('[data-pin-activity]')).toBeNull()
+      act(() => roomStore.getState().updateRoom(team.jid, { unreadCount: 5 }))
+      expect(within(roomChip()).getByRole('img')).toHaveTextContent('5')
+      act(() => roomStore.getState().updateRoom(team.jid, { name: 'Release Team', avatar: 'blob:team' }))
+      expect(roomChip()).toHaveTextContent('Release Team')
+      expect(within(roomChip()).getByTestId('room-avatar')).toHaveAttribute('data-src', 'blob:team')
+    })
+
+    it('renders only the face of the tab whose unread count changed', () => {
+      setPins(alice, bob, team)
+      mount()
+      faceRenders.length = 0
+      act(() => patchChat(alice.jid, { unreadCount: 1 }))
+      expect(faceRenders).toEqual([alice.jid])
+    })
+
+    it('marks +N for a folded pin, and ignores what only its closed menu row would show', () => {
+      setPins(bob, alice, team)
+      const commitsFor = mount(MORE_BUTTON_WIDTH + 1)
+      const more = document.querySelector('[data-pin-more]') as HTMLElement
+
+      expect(commitsFor(() => rosterStore.getState().updatePresence(`${alice.jid}/phone`, 'away', 5))).toBe(0)
+      expect(commitsFor(() => connectionStore.getState().setStatus('reconnecting'))).toBe(0)
+      expect(commitsFor(() => patchChat(alice.jid, { unreadCount: 2 }))).toBeGreaterThan(0)
+      expect(more.querySelector('[data-pin-more-dot]')).not.toBeNull()
+      expect(commitsFor(() => patchChat(alice.jid, { unreadCount: 3 }))).toBe(0)
+      act(() => patchChat(alice.jid, { unreadCount: 0 }))
+      expect(more.querySelector('[data-pin-more-dot]')).toBeNull()
+      act(() => roomStore.getState().updateRoom(team.jid, { mentionsCount: 1 }))
+      expect(more.querySelector('[data-pin-more-dot]')).not.toBeNull()
+      act(() => chatStore.setState({ activeConversationId: bob.jid }))
+      expect(more.className.split(' ')).toContain('bg-fluux-hover')
     })
   })
 

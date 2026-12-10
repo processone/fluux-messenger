@@ -1,8 +1,9 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRight, PinOff } from 'lucide-react'
-import { getLocalPart, pinnedStore, roomActivityTone, type PinnedConversation, type PresenceStatus } from '@fluux/sdk'
+import { getLocalPart, pinnedStore, roomActivityTone, type PinnedConversation } from '@fluux/sdk'
 import { useChatStore, useConnectionStore, usePinnedStore, useRoomStore, useRosterStore } from '@fluux/sdk/react'
+import { useShallow } from 'zustand/react/shallow'
 import { Avatar } from '../Avatar'
 import { RoomAvatar } from '../RoomAvatar'
 import { AvatarUnreadBadge } from '../sidebar-components/AvatarUnreadBadge'
@@ -22,83 +23,119 @@ const DROP_SLACK_PX = 8
 
 type PinView = 'messages' | 'rooms'
 
-interface PinDisplay extends PinnedConversation {
+/** What the chip row itself draws; each face reads its own avatar and signals. */
+interface PinEntry extends PinnedConversation {
   name: string
-  avatar?: string
-  presence?: PresenceStatus
-  forceOffline?: boolean
+  open: boolean
+}
+
+/*
+ * Every selector below returns only what is drawn, so that a message, presence or room update
+ * which changes nothing here renders nothing.
+ */
+
+/** The inputs to sizing: each pin's name, from the stores the sidebar reads. */
+function usePinNames(pins: PinnedConversation[]): string[] {
+  const contactNames = useRosterStore(useShallow((s) => pins.map((p) => (p.kind === 'chat' ? s.contacts.get(p.jid)?.name : undefined))))
+  const chatNames = useChatStore(useShallow((s) => pins.map((p, i) => (p.kind === 'chat' && !contactNames[i] ? s.conversations.get(p.jid)?.name : undefined))))
+  const roomNames = useRoomStore(useShallow((s) => pins.map((p) => (p.kind === 'room' ? s.rooms.get(p.jid)?.name : undefined))))
+  return pins.map((p, i) => contactNames[i] || chatNames[i] || roomNames[i] || getLocalPart(p.jid))
+}
+
+/** The names, plus which pin is on screen. */
+function usePinEntries(pins: PinnedConversation[]): PinEntry[] {
+  const names = usePinNames(pins)
+  // Null unless a pin is open, so that switching between unpinned conversations changes nothing.
+  const openChat = useChatStore((s) => (pins.some((p) => p.kind === 'chat' && p.jid === s.activeConversationId) ? s.activeConversationId : null))
+  const openRoom = useRoomStore((s) => (pins.some((p) => p.kind === 'room' && p.jid === s.activeRoomJid) ? s.activeRoomJid : null))
+  return pins.map((p, i) => ({ ...p, name: names[i], open: (p.kind === 'room' ? openRoom : openChat) === p.jid }))
+}
+
+/** Whether a pin folded into +N has a red count. */
+function useHiddenAttention(hidden: PinnedConversation[]): boolean {
+  const chat = useChatStore((s) => hidden.some((p) => p.kind === 'chat' && (s.conversations.get(p.jid)?.unreadCount ?? 0) > 0))
+  const room = useRoomStore((s) => hidden.some((p) => {
+    const found = p.kind === 'room' ? s.rooms.get(p.jid) : undefined
+    return !!found && roomActivityTone(found) === 'accent'
+  }))
+  return chat || room
+}
+
+interface PinFaceProps {
+  pin: PinEntry
+  showName: boolean
+  presenceBorderColor?: string
+}
+
+function PinFace(props: PinFaceProps) {
+  return props.pin.kind === 'room' ? <RoomPinFace {...props} /> : <ChatPinFace {...props} />
+}
+
+function ChatPinFace({ pin, showName, presenceBorderColor }: PinFaceProps) {
+  const avatar = useRosterStore((s) => s.contacts.get(pin.jid)?.avatar)
+  const presence = useRosterStore((s) => s.contacts.get(pin.jid)?.presence)
+  // Only a presence pill shows that the app is offline, so a contact without one ignores the connection.
+  const forceOffline = useConnectionStore((s) => presence !== undefined && s.status !== 'online')
+  const unread = useChatStore((s) => s.conversations.get(pin.jid)?.unreadCount ?? 0)
+  return (
+    <PinFaceLayout name={pin.name} showName={showName} unread={unread} attention={unread > 0}>
+      <Avatar
+        identifier={pin.jid}
+        name={pin.name}
+        avatarUrl={avatar}
+        size="xs"
+        presence={presence}
+        presenceBorderColor={presenceBorderColor}
+        forceOffline={forceOffline}
+      />
+    </PinFaceLayout>
+  )
+}
+
+function RoomPinFace({ pin, showName }: PinFaceProps) {
+  const avatar = useRoomStore((s) => s.rooms.get(pin.jid)?.avatar)
+  const tone = useRoomStore((s) => {
+    const room = s.rooms.get(pin.jid)
+    return room ? roomActivityTone(room) : 'none'
+  })
+  // Only the red badge shows a number; the grey activity dot does not.
+  const unread = useRoomStore((s) => {
+    const room = s.rooms.get(pin.jid)
+    return room && roomActivityTone(room) === 'accent' ? room.unreadCount : 0
+  })
+  return (
+    <PinFaceLayout name={pin.name} showName={showName} unread={unread} attention={tone === 'accent'} quiet={tone === 'neutral'}>
+      <RoomAvatar identifier={pin.jid} name={pin.name} avatarUrl={avatar} size="xs" />
+    </PinFaceLayout>
+  )
+}
+
+interface PinFaceLayoutProps {
+  children: ReactNode
+  name: string
+  showName: boolean
   unread: number
   /** Red count: chat messages, and room mentions or the room's own attention tier. */
   attention: boolean
   /** Grey dot: room activity that does not call for attention. */
-  quiet: boolean
-  open: boolean
+  quiet?: boolean
 }
 
-/** Keep pin signals in sync with the sidebar even when their rows are not mounted. */
-function usePinDisplays(pins: PinnedConversation[]): PinDisplay[] {
-  const conversations = useChatStore((s) => s.conversations)
-  const activeConversationId = useChatStore((s) => s.activeConversationId)
-  const rooms = useRoomStore((s) => s.rooms)
-  const activeRoomJid = useRoomStore((s) => s.activeRoomJid)
-  const contacts = useRosterStore((s) => s.contacts)
-  const forceOffline = useConnectionStore((s) => s.status !== 'online')
-  return pins.map((pin) => {
-    if (pin.kind === 'chat') {
-      const conversation = conversations.get(pin.jid)
-      const contact = contacts.get(pin.jid)
-      const unread = conversation?.unreadCount ?? 0
-      return {
-        ...pin,
-        name: contact?.name || conversation?.name || getLocalPart(pin.jid),
-        avatar: contact?.avatar,
-        presence: contact?.presence,
-        forceOffline,
-        unread,
-        attention: unread > 0,
-        quiet: false,
-        open: activeConversationId === pin.jid,
-      }
-    }
-    const room = rooms.get(pin.jid)
-    const tone = room ? roomActivityTone(room) : 'none'
-    return {
-      ...pin,
-      name: room?.name || getLocalPart(pin.jid),
-      avatar: room?.avatar,
-      unread: room?.unreadCount ?? 0,
-      attention: tone === 'accent',
-      quiet: tone === 'neutral',
-      open: activeRoomJid === pin.jid,
-    }
-  })
-}
-
-function PinFace({ pin, showName, presenceBorderColor }: { pin: PinDisplay; showName: boolean; presenceBorderColor?: string }) {
+function PinFaceLayout({ children, name, showName, unread, attention, quiet }: PinFaceLayoutProps) {
   const { t } = useTranslation()
   return (
     <>
       <span className="relative flex-shrink-0">
-        {pin.kind === 'room'
-          ? <RoomAvatar identifier={pin.jid} name={pin.name} avatarUrl={pin.avatar} size="xs" />
-          : <Avatar
-              identifier={pin.jid}
-              name={pin.name}
-              avatarUrl={pin.avatar}
-              size="xs"
-              presence={pin.presence}
-              presenceBorderColor={presenceBorderColor}
-              forceOffline={pin.forceOffline}
-            />}
-        {pin.attention && (
+        {children}
+        {attention && (
           <AvatarUnreadBadge
-            count={pin.unread}
-            label={t('rooms.unreadMessages', { count: pin.unread, displayCount: formatUnreadCount(pin.unread) })}
+            count={unread}
+            label={t('rooms.unreadMessages', { count: unread, displayCount: formatUnreadCount(unread) })}
           />
         )}
-        {pin.quiet && <span aria-hidden="true" data-pin-activity className="absolute -top-0.5 -end-0.5 size-2 rounded-full bg-fluux-gray" />}
+        {quiet && <span aria-hidden="true" data-pin-activity className="absolute -top-0.5 -end-0.5 size-2 rounded-full bg-fluux-gray" />}
       </span>
-      {showName && <span dir="auto" className="truncate max-w-28 text-xs">{pin.name}</span>}
+      {showName && <span dir="auto" className="truncate max-w-28 text-xs">{name}</span>}
     </>
   )
 }
@@ -116,7 +153,7 @@ interface PinnedChipsProps {
 export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }: PinnedChipsProps) {
   const { t } = useTranslation()
   const pins = usePinnedStore((s) => s.pins)
-  const displays = usePinDisplays(pins)
+  const entries = usePinEntries(pins)
   const [drag, setDrag] = useState<{ jid: string; dx: number } | null>(null)
   const dragRef = useRef<{ jid: string; startX: number; pointerId: number; moved: boolean } | null>(null)
   const suppressClick = useRef(false)
@@ -129,11 +166,11 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
 
   // The estimate can run short of what the browser lays out; each measured overflow folds one more chip.
   const [extraFold, setExtraFold] = useState(0)
-  const estimatedCount = visiblePinCount(displays.map((p) => estimateChipWidth(p.name)), availableWidth)
+  const estimatedCount = visiblePinCount(entries.map((p) => estimateChipWidth(p.name)), availableWidth)
   const visibleCount = Math.max(0, estimatedCount - extraFold)
-  const layoutKey = `${availableWidth}|${displays.map((p) => p.name).join('\u0000')}`
+  const layoutKey = `${availableWidth}|${entries.map((p) => p.name).join('\u0000')}`
   useLayoutEffect(() => { setExtraFold(0) }, [layoutKey])
-  // Measured when the row's size changes, not on every render: chips re-render on each message and presence update.
+  // Measured when the row's size changes, not on every render.
   const [rowEl, setRowEl] = useState<HTMLDivElement | null>(null)
   const attachRow = useCallback((el: HTMLDivElement | null) => { rowRef.current = el; setRowEl(el) }, [])
   useEffect(() => {
@@ -145,9 +182,10 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
     observer.observe(rowEl)
     return () => observer.disconnect()
   }, [rowEl, availableWidth, visibleCount])
-  const visible = displays.slice(0, visibleCount)
-  const hidden = displays.slice(visibleCount)
-  if (displays.length === 0) return null
+  const visible = entries.slice(0, visibleCount)
+  const hidden = entries.slice(visibleCount)
+  const hiddenAttention = useHiddenAttention(hidden)
+  if (entries.length === 0) return null
 
   const view = (pin: PinnedConversation): PinView => (pin.kind === 'room' ? 'rooms' : 'messages')
   const isRtl = () => !!rowRef.current && getComputedStyle(rowRef.current).direction === 'rtl'
@@ -216,7 +254,6 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
     return menuIndex >= 0 && target >= 0 && target < visible.length
   }
 
-  const hiddenAttention = hidden.some((p) => p.attention)
   const hiddenOpen = hidden.some((p) => p.open)
   const hasPinShortcuts = platform().shell === 'desktop'
 
