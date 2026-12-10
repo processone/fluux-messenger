@@ -1,4 +1,4 @@
-import { useRef } from 'react'
+import { useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Download, RefreshCw, CheckCircle, AlertCircle } from 'lucide-react'
 import { Tooltip } from './Tooltip'
@@ -15,9 +15,12 @@ interface UpdateModalProps {
 export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: UpdateModalProps) {
   const { t } = useTranslation()
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const headingId = useId()
 
   return (
     <ModalOverlay
+      focusRef={headingRef}
+      panelProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': headingId }}
       onClose={onDismiss}
       panelClassName="overflow-hidden"
       dismissable={!state.downloading}
@@ -26,11 +29,12 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
         <>
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-fluux-hover">
-          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-fluux-text no-focus-ring">{t('update.title')}</h2>
+          <h2 ref={headingRef} id={headingId} tabIndex={-1} className="text-lg font-semibold text-fluux-text no-focus-ring">{t('update.title')}</h2>
           {!state.downloading && (
             <Tooltip content={t('common.close')}>
               <button
                 type="button"
+                aria-label={t('common.close')}
                 onClick={close}
                 className="p-1 text-fluux-muted hover:text-fluux-text rounded hover:bg-fluux-hover"
               >

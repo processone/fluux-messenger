@@ -12,7 +12,7 @@
  * Used for touch action menus (e.g. per-message actions) where a centered modal
  * or a hover toolbar doesn't fit thumb ergonomics.
  */
-import { useRef } from 'react'
+import { useRef, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useFocusTrap } from '@/hooks/useFocusTrap'
 import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
@@ -28,6 +28,8 @@ interface BottomSheetProps {
   ariaLabel?: string
   /** Extra classes for the sheet panel (e.g. a max-height). */
   panelClassName?: string
+  /** Opening target for content such as a selected tab; does not add a Tab stop. */
+  initialFocusRef?: RefObject<HTMLElement | null>
   children: React.ReactNode
 }
 
@@ -37,11 +39,12 @@ export function BottomSheet({
   title,
   ariaLabel,
   panelClassName,
+  initialFocusRef,
   children,
 }: BottomSheetProps) {
   const rootRef = useRef<HTMLDivElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
-  useFocusTrap(panelRef, { active: open })
+  useFocusTrap(panelRef, { active: open, initialFocusRef })
   // Consume Escape while open so it can't also fire the window-level conversation
   // shortcut (scroll-to-bottom / mark-read) behind the sheet. See useCloseOnEscape.
   useCloseOnEscape(onClose, open, rootRef)

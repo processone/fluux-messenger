@@ -27,13 +27,17 @@ export function AvatarLightbox({ avatarUrl, identifier, name, fallbackColor, onC
   const { t } = useTranslation()
 
   const overlayRef = useRef<HTMLDivElement>(null)
-  useFocusTrap(overlayRef)
+  const previewRef = useRef<HTMLDivElement>(null)
+  useFocusTrap(overlayRef, { initialFocusRef: previewRef })
   useCloseOnEscape(onClose, true, overlayRef)
 
   return createPortal(
     <div
       ref={overlayRef}
       data-modal="true"
+      role="dialog"
+      aria-modal="true"
+      aria-label={name || identifier}
       className="fixed-below-titlebar bg-black/70 flex flex-col items-center justify-center z-50"
     >
       {/* Click-outside-to-close backdrop (Escape also closes; see effect above) */}
@@ -54,24 +58,25 @@ export function AvatarLightbox({ avatarUrl, identifier, name, fallbackColor, onC
         <X className="size-6" />
       </button>
 
-      {/* Avatar */}
-      {avatarUrl ? (
-        <img
-          src={avatarUrl}
-          alt={name || identifier}
-          className="relative z-10 size-48 rounded-full object-cover shadow-2xl"
-          draggable={false}
-        />
-      ) : (
-        <div className="relative z-10">
-          <Avatar
-            identifier={identifier}
-            name={name}
-            size="xl"
-            fallbackColor={fallbackColor}
+      <div ref={previewRef} role="img" aria-label={name || identifier} tabIndex={-1} className="relative z-10">
+        {avatarUrl ? (
+          <img
+            src={avatarUrl}
+            alt=""
+            className="relative z-10 size-48 rounded-full object-cover shadow-2xl"
+            draggable={false}
           />
-        </div>
-      )}
+        ) : (
+          <div className="relative z-10">
+            <Avatar
+              identifier={identifier}
+              name={name}
+              size="xl"
+              fallbackColor={fallbackColor}
+            />
+          </div>
+        )}
+      </div>
 
       {/* Name label */}
       {name && (

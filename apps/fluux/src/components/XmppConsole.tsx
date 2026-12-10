@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
+import React, { useState, useRef, useEffect, useMemo, useCallback, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { format } from 'date-fns'
 import { X, Trash2, Send, ChevronDown, ChevronUp, Search, Download, Server, ArrowDownToLine } from 'lucide-react'
@@ -187,6 +187,8 @@ export function XmppConsole() {
   const [autoScroll, setAutoScroll] = useState(true)
   const [searchQuery, setSearchQuery] = useState('')
   const [showServerInfo, setShowServerInfo] = useState(false)
+  const serverInfoHeadingRef = useRef<HTMLHeadingElement>(null)
+  const serverInfoHeadingId = useId()
   const [enabledTypes, setEnabledTypes] = useState<Set<FilterType>>(
     new Set(['message', 'iq', 'event'])
   )
@@ -741,6 +743,8 @@ export function XmppConsole() {
       {showServerInfo && serverInfo && (
         <ModalOverlay
           onClose={() => setShowServerInfo(false)}
+          focusRef={serverInfoHeadingRef}
+          panelProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': serverInfoHeadingId }}
           width="max-w-2xl"
           panelClassName="max-h-[80vh] flex flex-col"
         >
@@ -748,10 +752,11 @@ export function XmppConsole() {
             <div className="flex items-center justify-between px-4 py-3 border-b border-fluux-bg">
               <div className="flex items-center gap-2">
                 <Server className="size-5 text-fluux-brand" />
-                <h2 className="text-lg font-semibold text-fluux-text">{t('console.serverInformation')}</h2>
+                <h2 ref={serverInfoHeadingRef} id={serverInfoHeadingId} tabIndex={-1} className="text-lg font-semibold text-fluux-text">{t('console.serverInformation')}</h2>
               </div>
               <button
                 type="button"
+                aria-label={t('common.close')}
                 onClick={() => setShowServerInfo(false)}
                 className="p-1 text-fluux-muted hover:text-fluux-text rounded"
               >
