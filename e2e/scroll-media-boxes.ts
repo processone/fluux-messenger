@@ -136,8 +136,8 @@ async function installRecorder(page: Page) {
 
 async function wheelPass(page: Page, phase: string, direction: -1 | 1) {
   await page.evaluate(p => { const r = (window as any).__mediaScroll; r.phase = p; r.on = true }, phase)
-  // Keep 6,000px of wheel input per pass without paying for 150 browser round trips.
-  // Pace the larger steps so images can finish loading while the reader is still moving.
+  // Wheel input is a costly round trip on busy WebKit runners; 60 steps cover 6,000px.
+  // The pauses give images time to finish loading while the reader is still moving.
   for (let i = 0; i < 60; i++) {
     await page.mouse.wheel(0, direction * 100)
     await page.waitForTimeout(32)
