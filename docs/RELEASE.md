@@ -157,7 +157,7 @@ npm run release:prepare X.Y.Z
 
 ## Step-by-Step Release
 
-Every release (stable or beta, minor or patch) follows these steps in order. Unless otherwise noted, work happens on a **release branch** (`release/X.Y.Z`), not directly on `main`. This keeps `main` clean during the stabilization window and lets us cherry-pick late fixes without disrupting other work.
+Every GitHub release (stable or beta, minor or patch) follows these steps in order. Do not create or push a GitHub release tag solely to submit a Store update. Unless otherwise noted, work happens on a **release branch** (`release/X.Y.Z`), not directly on `main`. This keeps `main` clean during the stabilization window and lets us cherry-pick late fixes without disrupting other work.
 
 ### 0. Set Up the Release Branch
 
@@ -384,7 +384,7 @@ include `--features production-tls`; `--release` alone only selects optimization
 
 ## Auto-Updater Flow
 
-When users have the app installed:
+For GitHub-distributed installations with the native updater enabled:
 
 1. On launch, the app fetches `latest.json` from GitHub Releases
 2. Compares the manifest version with the installed version
