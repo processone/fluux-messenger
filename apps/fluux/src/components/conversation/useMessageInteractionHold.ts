@@ -29,20 +29,21 @@ function selectionTouches(row: HTMLElement): boolean {
 
 interface InteractionPorts {
   begin: (rowId: string, control?: HTMLElement) => boolean
+  activateQuickReaction?: (rowId: string, emoji: string) => void
   release: (resume: boolean) => void
   menuChanged?: (open: boolean) => void
 }
 
 /** Passive hover never acquires a positioning hold. */
 export function useMessageInteractionHold({
-  scrollRef, conversationId, enabled, begin, release, menuChanged,
+  scrollRef, conversationId, enabled, begin, release, menuChanged, activateQuickReaction,
 }: InteractionPorts & {
   scrollRef: RefObject<HTMLElement | null>
   conversationId: string
   enabled: boolean
 }) {
-  const ports = useRef({ begin, release, menuChanged })
-  ports.current = { begin, release, menuChanged }
+  const ports = useRef({ begin, release, menuChanged, activateQuickReaction })
+  ports.current = { begin, release, menuChanged, activateQuickReaction }
   const [heldMessageId, setHeldMessageId] = useState<string | null>(null)
   const held = useRef<{ id: string; row: HTMLElement } | null>(null)
   const listeners = useRef(new Set<() => void>())
@@ -207,13 +208,22 @@ export function useMessageInteractionHold({
       maybeRelease()
     }
     const onClick = (event: MouseEvent) => {
-      if (event.detail === 0) return
-      const control = cancelledClick.current
-      cancelledClick.current = null
-      if (control && event.composedPath().includes(control)) {
-        event.preventDefault()
-        event.stopImmediatePropagation()
+      const path = event.composedPath()
+      if (event.detail !== 0) {
+        const control = cancelledClick.current
+        cancelledClick.current = null
+        if (control && path.includes(control)) {
+          event.preventDefault()
+          event.stopImmediatePropagation()
+          return
+        }
       }
+      const hold = held.current
+      if (!hold || menu.current || rowFor(event.target) !== hold.row) return
+      const source = path[0]
+      const button = source instanceof Element ? source.closest<HTMLButtonElement>('button[data-message-quick-reaction]') : null
+      const emoji = button?.dataset.messageQuickReaction
+      if (button && emoji && !button.disabled) ports.current.activateQuickReaction?.(hold.id, emoji)
     }
     const onMove = (event: MouseEvent) => {
       if (capturedPress.current) return

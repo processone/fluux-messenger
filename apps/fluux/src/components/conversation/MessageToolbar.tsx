@@ -253,6 +253,7 @@ export const MessageToolbar = memo(function MessageToolbar({
         <button
           type="button"
           key={emoji}
+          data-message-quick-reaction={emoji}
           disabled={!onReaction}
           onClick={(e: React.MouseEvent) => {
             if (onReaction && !myReactions.includes(emoji)) {

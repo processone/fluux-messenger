@@ -542,6 +542,7 @@ export function MessageList<T extends BaseMessage>({
   const cancelInteractionRef = useRef<() => void>(() => {})
   const {
     beginInteractionHold,
+    activateInteractionQuickReaction,
     releaseInteractionHold,
     setInteractionMenuOpen,
     interactionMenuOpen,
@@ -599,6 +600,7 @@ export function MessageList<T extends BaseMessage>({
     conversationId,
     enabled: !staticMode,
     begin: beginInteractionHold,
+    activateQuickReaction: activateInteractionQuickReaction,
     release: releaseInteractionHold,
     menuChanged: setInteractionMenuOpen,
   })

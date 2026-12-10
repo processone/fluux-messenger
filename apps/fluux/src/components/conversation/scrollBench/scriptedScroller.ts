@@ -100,7 +100,10 @@ export class ScriptedScroller {
   /** The viewport changes size (composer grows, keyboard opens); observers hear of it on the next layout. */
   setViewportHeight(height: number): void { this.viewportHeight = height }
 
-  get scrollHeight(): number { return Math.max(this.viewportHeight, this.spacerHeight()) }
+  get scrollHeight(): number {
+    const padding = parseFloat(this.scroller?.style.paddingBottom ?? '') || 0
+    return Math.max(this.viewportHeight, this.spacerHeight() + padding)
+  }
 
   get maxScrollTop(): number { return Math.max(0, this.scrollHeight - this.viewportHeight) }
 
@@ -146,7 +149,8 @@ export class ScriptedScroller {
     const wrapperTop = parseFloat(wrapper.style.top) || 0
     const height = this.rowElementHeight(wrapper)
     const own = element === wrapper || element.hasAttribute('data-message-row-id')
-    return { top: wrapperTop - this.top, left: 0, width: this.width, height: own ? height : 0 }
+    const nestedHeight = element instanceof HTMLElement ? parseFloat(element.style.height) || 0 : 0
+    return { top: wrapperTop - this.top, left: 0, width: this.width, height: own ? height : nestedHeight }
   }
 
   // ---- install ----------------------------------------------------------------------------------
