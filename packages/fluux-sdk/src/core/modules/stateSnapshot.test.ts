@@ -10,6 +10,7 @@ import { roomStore } from '../../stores/roomStore'
 import { connectionStore } from '../../stores/connectionStore'
 import { makeReadPointer } from '../../stores/shared/readPointer'
 import { StateSnapshot } from './stateSnapshot'
+import { sessionStorageAdapter } from '../../utils/sessionStorageAdapter'
 
 interface MemoryStore {
   roster?: unknown[]
@@ -149,6 +150,12 @@ describe('StateSnapshot', () => {
             ['phone', { show: 'away', priority: 5 }],
           ],
           lastInteraction: lastInteraction.toISOString(),
+          lastSeen: '2026-04-20T18:00:00.000Z',
+        }, {
+          jid: 'bob@example.com',
+          name: 'Bob',
+          presence: 'offline',
+          subscription: 'both',
         }],
       })
 
@@ -164,6 +171,44 @@ describe('StateSnapshot', () => {
       expect(laptop?.lastInteraction).toEqual(lastInteraction)
       const phone = contact?.resources?.get('phone')
       expect(phone?.show).toBe('away')
+      expect(phone?.lastInteraction).toBeUndefined()
+      expect(contact?.lastSeen).toEqual(new Date('2026-04-20T18:00:00Z'))
+
+      const bob = rosterStore.getState().contacts.get('bob@example.com')
+      expect(bob?.lastInteraction).toBeUndefined()
+      expect(bob?.lastSeen).toBeUndefined()
+    })
+
+    // Intent: other connected devices are still listed after a page reload.
+    it('round-trips own resources through flush and hydrate', async () => {
+      const lastInteraction = new Date('2026-04-21T08:00:00Z')
+      const conn = connectionStore.getState()
+      conn.updateOwnResource('desktop', 'away', 5, 'Back soon', lastInteraction, 'Fluux Desktop')
+      conn.updateOwnResource('mobile', null, 10, undefined, undefined, 'Conversations')
+      await snapshot.flush()
+      adapterData.store.set('user@example.com', JSON.parse(JSON.stringify(adapterData.store.get('user@example.com'))))
+      connectionStore.getState().reset()
+
+      await snapshot.hydrate('user@example.com')
+
+      const restored = connectionStore.getState().ownResources
+      expect([...restored.keys()]).toEqual(['desktop', 'mobile'])
+      expect(restored.get('desktop')).toMatchObject({ show: 'away', priority: 5, status: 'Back soon', lastInteraction, client: 'Fluux Desktop' })
+      expect(restored.get('mobile')).toMatchObject({ show: null, priority: 10, client: 'Conversations' })
+      expect(restored.get('mobile')?.lastInteraction).toBeUndefined()
+    })
+
+    // Intent: a corrupt saved snapshot does not stop the reload or lose the readable ones.
+    it('skips a corrupt saved roster and restores the rest', async () => {
+      sessionStorage.setItem('fluux:roster:user@example.com', 'invalid json{')
+      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ avatarHash: null, nickname: 'Me' }))
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+
+      await stored.hydrate('user@example.com')
+
+      expect(rosterStore.getState().isLoaded).toBe(false)
+      expect(connectionStore.getState().ownNickname).toBe('Me')
+      sessionStorage.clear()
     })
 
     // The read position rides in the snapshot as a `readPointer` (#1081),

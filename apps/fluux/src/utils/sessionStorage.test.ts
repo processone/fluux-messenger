@@ -11,15 +11,8 @@ import {
   clearSession,
   saveViewState,
   getSavedViewState,
-  saveRoster,
-  getSavedRoster,
-  saveServerInfo,
-  getSavedServerInfo,
-  saveOwnResources,
-  getSavedOwnResources,
   type ViewStateData,
 } from './sessionStorage'
-import type { Contact, ServerInfo, HttpUploadService, ResourcePresence } from '@fluux/sdk'
 import { connectionStore } from '@fluux/sdk'
 
 const TEST_JID = 'user@example.com'
@@ -27,9 +20,7 @@ const OTHER_JID = 'other@example.com'
 const TEST_SERVER = 'wss://example.com/ws'
 const ACTIVE_SESSION_JID_KEY = 'xmpp-active-session-jid'
 const SESSION_KEY = 'xmpp-session'
-const ROSTER_KEY = 'xmpp-roster'
 const VIEW_STATE_KEY = 'xmpp-view-state'
-const OWN_RESOURCES_KEY = 'xmpp-own-resources'
 
 function scopedKey(baseKey: string, jid: string = TEST_JID): string {
   return `${baseKey}:${jid}`
@@ -124,7 +115,7 @@ describe('sessionStorage', () => {
     })
 
     it('clears the active account and legacy keys while preserving other accounts and unrelated state', () => {
-      const keys = [SESSION_KEY, ROSTER_KEY, VIEW_STATE_KEY, OWN_RESOURCES_KEY, 'xmpp-profile', 'xmpp-server-info']
+      const keys = [SESSION_KEY, VIEW_STATE_KEY]
       for (const key of keys) {
         mockStorage[key] = 'legacy'
         mockStorage[scopedKey(key)] = 'current'
@@ -165,8 +156,6 @@ describe('sessionStorage', () => {
 
       expect(getSession()).toBeNull()
       expect(getSavedViewState(TEST_JID)).toBeNull()
-      expect(getSavedRoster(TEST_JID)).toBeNull()
-      expect(getSavedServerInfo(TEST_JID)).toBeNull()
       expect(mockStorage[ACTIVE_SESSION_JID_KEY]).toBeUndefined()
       // Note: Presence is now managed by XState machine with key 'fluux:presence-machine'
     })
@@ -336,194 +325,7 @@ describe('sessionStorage', () => {
     })
   })
 
-  describe('Roster serialization', () => {
-    it('should convert Date objects to ISO strings and back', () => {
-      const lastInteraction = new Date('2024-01-15T10:30:00Z')
-      const lastSeen = new Date('2024-01-14T18:00:00Z')
-
-      const contacts: Contact[] = [
-        {
-          jid: 'alice@example.com',
-          name: 'Alice',
-          presence: 'online',
-          subscription: 'both',
-          lastInteraction,
-          lastSeen,
-        },
-      ]
-
-      saveRoster(contacts, TEST_JID)
-      const restored = getSavedRoster(TEST_JID)
-
-      expect(restored).toHaveLength(1)
-      expect(restored![0].lastInteraction).toBeInstanceOf(Date)
-      expect(restored![0].lastInteraction?.getTime()).toBe(lastInteraction.getTime())
-      expect(restored![0].lastSeen).toBeInstanceOf(Date)
-      expect(restored![0].lastSeen?.getTime()).toBe(lastSeen.getTime())
-    })
-
-    it('should handle nested resource lastInteraction dates', () => {
-      const resourceLastInteraction = new Date('2024-01-15T12:00:00Z')
-
-      const contacts: Contact[] = [
-        {
-          jid: 'alice@example.com',
-          name: 'Alice',
-          presence: 'online',
-          subscription: 'both',
-          resources: new Map([
-            [
-              'mobile',
-              {
-                show: 'away',
-                priority: 5,
-                lastInteraction: resourceLastInteraction,
-                client: 'Conversations',
-              },
-            ],
-          ]),
-        },
-      ]
-
-      saveRoster(contacts, TEST_JID)
-      const restored = getSavedRoster(TEST_JID)
-
-      expect(restored).toHaveLength(1)
-      expect(restored![0].resources).toBeInstanceOf(Map)
-      const resource = restored![0].resources?.get('mobile')
-      expect(resource?.lastInteraction).toBeInstanceOf(Date)
-      expect(resource?.lastInteraction?.getTime()).toBe(resourceLastInteraction.getTime())
-    })
-
-    it('should handle contacts without Date fields', () => {
-      const contacts: Contact[] = [
-        {
-          jid: 'bob@example.com',
-          name: 'Bob',
-          presence: 'offline',
-          subscription: 'both',
-        },
-      ]
-
-      saveRoster(contacts, TEST_JID)
-      const restored = getSavedRoster(TEST_JID)
-
-      expect(restored).toHaveLength(1)
-      expect(restored![0].lastInteraction).toBeUndefined()
-      expect(restored![0].lastSeen).toBeUndefined()
-    })
-
-    it('should handle empty roster', () => {
-      saveRoster([], TEST_JID)
-      expect(getSavedRoster(TEST_JID)).toEqual([])
-    })
-  })
-
-  describe('Server info serialization', () => {
-    it('should save and retrieve server info', () => {
-      const serverInfo: ServerInfo = {
-        domain: 'example.com',
-        features: ['http://jabber.org/protocol/disco#info', 'urn:xmpp:mam:2'],
-        identities: [{ category: 'server', type: 'im', name: 'ejabberd' }],
-      }
-      const httpUploadService: HttpUploadService = {
-        jid: 'upload.example.com',
-        maxFileSize: 10485760,
-      }
-
-      saveServerInfo(serverInfo, httpUploadService, TEST_JID)
-      const restored = getSavedServerInfo(TEST_JID)
-
-      expect(restored?.serverInfo).toEqual(serverInfo)
-      expect(restored?.httpUploadService).toEqual(httpUploadService)
-    })
-
-    it('should handle null values', () => {
-      saveServerInfo(null, null, TEST_JID)
-      const restored = getSavedServerInfo(TEST_JID)
-
-      expect(restored?.serverInfo).toBeNull()
-      expect(restored?.httpUploadService).toBeNull()
-    })
-  })
-
-  describe('Own resources serialization', () => {
-    it('should save and retrieve own resources', () => {
-      const ownResources = new Map<string, ResourcePresence>([
-        ['desktop', { show: 'away', priority: 5, client: 'Fluux Desktop' }],
-        ['mobile', { show: null, priority: 10, status: 'On the go', client: 'Conversations' }],
-      ])
-
-      saveOwnResources(ownResources, TEST_JID)
-      const restored = getSavedOwnResources(TEST_JID)
-
-      expect(restored).toBeInstanceOf(Map)
-      expect(restored?.size).toBe(2)
-      expect(restored?.get('desktop')?.show).toBe('away')
-      expect(restored?.get('desktop')?.client).toBe('Fluux Desktop')
-      expect(restored?.get('mobile')?.priority).toBe(10)
-      expect(restored?.get('mobile')?.status).toBe('On the go')
-    })
-
-    it('should convert lastInteraction Date to ISO string and back', () => {
-      const lastInteraction = new Date('2024-01-15T10:30:00Z')
-      const ownResources = new Map<string, ResourcePresence>([
-        ['desktop', { show: 'away', priority: 5, lastInteraction, client: 'Fluux Desktop' }],
-      ])
-
-      saveOwnResources(ownResources, TEST_JID)
-      const restored = getSavedOwnResources(TEST_JID)
-
-      expect(restored?.get('desktop')?.lastInteraction).toBeInstanceOf(Date)
-      expect(restored?.get('desktop')?.lastInteraction?.getTime()).toBe(lastInteraction.getTime())
-    })
-
-    it('should handle resources without lastInteraction', () => {
-      const ownResources = new Map<string, ResourcePresence>([
-        ['mobile', { show: 'dnd', priority: -1, client: 'Mobile Client' }],
-      ])
-
-      saveOwnResources(ownResources, TEST_JID)
-      const restored = getSavedOwnResources(TEST_JID)
-
-      expect(restored?.get('mobile')?.lastInteraction).toBeUndefined()
-    })
-
-    it('should handle empty Map', () => {
-      const ownResources = new Map<string, ResourcePresence>()
-
-      saveOwnResources(ownResources, TEST_JID)
-      const stored = mockStorage[scopedKey(OWN_RESOURCES_KEY)]
-      expect(stored).toBe('[]')
-    })
-
-    it('should return null when no own resources exist', () => {
-      expect(getSavedOwnResources(TEST_JID)).toBeNull()
-    })
-
-    it('should be cleared by clearSession', () => {
-      const ownResources = new Map<string, ResourcePresence>([
-        ['desktop', { show: 'away', priority: 5, client: 'Fluux Desktop' }],
-      ])
-      saveOwnResources(ownResources, TEST_JID)
-
-      clearSession()
-
-      expect(getSavedOwnResources(TEST_JID)).toBeNull()
-    })
-
-    it('should return null for invalid JSON', () => {
-      mockStorage[scopedKey(OWN_RESOURCES_KEY)] = 'invalid json{'
-      expect(getSavedOwnResources(TEST_JID)).toBeNull()
-    })
-  })
-
   describe('Error handling', () => {
-    it('should return null for invalid JSON in roster', () => {
-      mockStorage[scopedKey(ROSTER_KEY)] = 'invalid json{'
-      expect(getSavedRoster(TEST_JID)).toBeNull()
-    })
-
     it('should return null for invalid JSON in view state', () => {
       mockStorage[scopedKey(VIEW_STATE_KEY)] = '{ broken'
       expect(getSavedViewState(TEST_JID)).toBeNull()

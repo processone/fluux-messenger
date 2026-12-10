@@ -2,7 +2,6 @@ import { iosHaptic } from '@/platform/ios/haptics'
 import { editableForward } from '../utils/forwardMessage'
 import type { ChatMessageTarget, GapInterval } from '@fluux/sdk'
 import type { MessageRowRef } from '@fluux/sdk'
-import { NS_MAM } from '@fluux/sdk/xmpp'
 import { messageRowId } from './conversation/messageRowIdentity'
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo, memo, type RefObject } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -10,7 +9,7 @@ import { format } from 'date-fns'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import type { CopyMessageMeta } from '@/utils/buildCopyText'
 import { deriveCopyBody } from '@/utils/copyMessageBody'
-import { useChatActive, useContactIdentities, useRosterActions, useBlocking, useReferencedMessage, getBareJid, getLocalPart, getMyReactions, useXMPPContext, chatStore, getStorageScopeJid, type Message, type ContactIdentity } from '@fluux/sdk'
+import { useChatActive, useContactIdentities, useRosterActions, useBlocking, useReferencedMessage, getBareJid, getLocalPart, getMyReactions, useXMPPContext, chatStore, connectionSelectors, getStorageScopeJid, type Message, type ContactIdentity } from '@fluux/sdk'
 import { useToastStore } from '@/stores/toastStore'
 import { useConversationPlaintextOverrideStore } from '@/stores/conversationPlaintextOverrideStore'
 import { VerifyPeerDialog } from './VerifyPeerDialog'
@@ -94,7 +93,7 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
   const activeMessagesRef = useRef(activeMessages)
   useLayoutEffect(() => { activeMessagesRef.current = activeMessages }, [activeMessages])
   const readActiveMessages = useCallback(() => activeMessagesRef.current, [])
-  const serverInfo = useConnectionStore((state) => state.serverInfo)
+  const archiveAvailable = useConnectionStore(connectionSelectors.archiveSupport)
 
   const thread = useConversationThread<Message>({
     kind: 'chat',
@@ -105,7 +104,7 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
     fetchOlderHistory,
     isLoadingOlder: activeHistoryState?.isLoading,
     historyGaps: activeHistoryState?.gaps,
-    archiveAvailable: serverInfo ? serverInfo.features.includes(NS_MAM) : undefined,
+    archiveAvailable,
     windowAtLiveEdge,
     recenterToLatest,
     isHistoryComplete: activeHistoryState?.isHistoryComplete,
