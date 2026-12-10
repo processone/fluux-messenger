@@ -2294,7 +2294,10 @@ export const roomStore = createStore<RoomState>()(
           if (isCurrent.discarded()) recover?.()
           return
         }
-        if (hydrateLedger) await ensureRetractionLedger(accountScope)
+        if (hydrateLedger && !await ensureRetractionLedger(accountScope)) {
+          if (isCurrent.discarded()) recover?.()
+          return
+        }
         if (needsCache) incoming = (await get().reconcileHistoryMessages([incoming], { retractionsOnly: true }))[0]
         // A delayed copy of a message the archive already holds was counted, or
         // read, when that copy arrived. The resident window cannot show this once

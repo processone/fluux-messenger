@@ -166,12 +166,14 @@ move that count past the pending message. When the gap closes, Fluux sends an
 updated acknowledgement even if the server sent no new request. A first incoming
 message, including a reply to a locally sent message, needs saved conversation
 metadata that includes the arrival so the app can find the body and recover
-unread state after reload. Saving an outgoing preview is not enough.
+unread state after reload. Saving an outgoing preview is not enough. Chat
+arrivals share the normal throttled metadata snapshot and wait for it to commit.
 Retractions wait for a durable deletion or a durable pending record. When the
 missing target arrives, the pending record stays on disk until the verified
 ledger entry commits. The chat and room stores apply verified deletions before
 showing replayed messages, even if the cached target did not survive the crash.
-Search cleanup does not delay acknowledgement. Rejected
+If the ledger cannot be read, the affected arrivals stay hidden and unacknowledged
+so the server can replay them. Search cleanup does not delay acknowledgement. Rejected
 retractions and arrivals discarded by intentional chat or room removal do not
 block later acknowledgements. A failed authoritative write leaves the gap open
 for server replay. Messages that are intentionally memory-only are handled at

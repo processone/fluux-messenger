@@ -29,10 +29,15 @@ import { measured } from '../../utils/measure'
  */
 const WINDOW_MS = 1000
 
+interface Snapshot {
+  produce: () => string
+  onSaved?: () => void
+}
+
 interface Entry {
   timer: ReturnType<typeof setTimeout>
-  /** Latest thunk received while the window was open; undefined = window idle. */
-  pending?: () => string
+  /** Latest snapshot received while the window was open; undefined = window idle. */
+  pending?: Snapshot
 }
 
 /** Open windows, keyed by storage key. Absence of a key means no open window. */
@@ -49,20 +54,21 @@ let lifecycleRegistered = false
  * throw escaping here would propagate out of a `set()` call or a `pagehide`
  * handler.
  */
-function write(key: string, produce: () => string): boolean {
+function write(key: string, { produce, onSaved }: Snapshot): boolean {
   try {
     // Both halves block, and the module header above names the consequence: the
     // serialization is the expensive part and `setItem` is a synchronous disk
     // write. This is the single chokepoint for every persisted write, so measuring
     // here covers the leading edge, the trailing timer and every flush.
     measured('persist', () => localStorage.setItem(key, produce()))
-    return true
   } catch {
     // Continue without persistence, as every replaced call site did — but the
     // CALLER must know, so it can avoid arming a window around a write that
     // never landed.
     return false
   }
+  onSaved?.()
+  return true
 }
 
 function onTimer(key: string): void {
@@ -117,12 +123,13 @@ function registerLifecycleHandlers(): void {
  * `produce`. A trailing write that fires after an account switch has to land
  * under the key that was current when its state was produced.
  */
-export function schedule(key: string, produce: () => string): void {
+export function schedule(key: string, produce: () => string, onSaved?: () => void): void {
   registerLifecycleHandlers()
 
+  const snapshot = { produce, onSaved }
   const entry = entries.get(key)
   if (entry) {
-    entry.pending = produce
+    entry.pending = snapshot
     return
   }
 
@@ -130,7 +137,7 @@ export function schedule(key: string, produce: () => string): void {
   // must leave no window and no timer, so the next schedule can retry
   // immediately on its own leading edge rather than being coalesced behind a
   // window that is guarding nothing.
-  if (!write(key, produce)) return
+  if (!write(key, snapshot)) return
   entries.set(key, { timer: setTimeout(() => onTimer(key), WINDOW_MS) })
 }
 
@@ -151,7 +158,7 @@ export function flushKey(key: string): void {
 
 /** Commit the caller's current state rather than a possibly older queued snapshot. */
 export function writeKeyNow(key: string, produce: () => string): boolean {
-  if (!write(key, produce)) return false
+  if (!write(key, { produce })) return false
   cancel(key)
   return true
 }

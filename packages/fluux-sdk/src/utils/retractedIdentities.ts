@@ -150,7 +150,7 @@ interface Ledger {
   /** `{kind}\0{entityId}\0{alias}` -> record keys. */
   byAlias: Map<string, Set<string>>
   hydrated: boolean
-  hydration: Promise<void> | null
+  hydration: Promise<boolean> | null
   pendingPuts: Map<string, VerifiedRetraction>
   pendingDeletes: Set<string>
   drainScheduled: boolean
@@ -400,7 +400,7 @@ function scheduleDrain(ledger: Ledger): void {
 
 async function drain(ledger: Ledger): Promise<void> {
   try {
-    await ensureRetractionLedger(ledger.accountScope)
+    if (!await ensureRetractionLedger(ledger.accountScope)) return
     while (state.sink && isLive(ledger) && (ledger.pendingPuts.size > 0 || ledger.pendingDeletes.size > 0)) {
       const sink = state.sink
       const puts = [...ledger.pendingPuts.values()]
@@ -427,36 +427,27 @@ async function drain(ledger: Ledger): Promise<void> {
   }
 }
 
-async function hydrate(ledger: Ledger): Promise<void> {
-  const sink = state.sink
-  if (sink) {
-    try {
-      const stored = await sink.load(ledger.accountScope)
-      if (isLive(ledger)) {
-        for (const record of stored) {
-          upsertRecord(ledger, record, matchingRecords(ledger, record, record.aliases, record), false)
-        }
-      }
-    } catch (error) {
-      console.warn('Failed to load the retraction ledger:', error)
+async function hydrate(ledger: Ledger): Promise<boolean> {
+  try {
+    const stored = await state.sink?.load(ledger.accountScope)
+    if (!isLive(ledger)) return false
+    for (const record of stored ?? []) {
+      upsertRecord(ledger, record, matchingRecords(ledger, record, record.aliases, record), false)
     }
+    ledger.hydrated = true
+    rotateIfNeeded(ledger)
+    return true
+  } catch (error) {
+    console.warn('Failed to load the retraction ledger:', error)
+    return false
   }
-  ledger.hydrated = true
-  ledger.hydration = null
-  rotateIfNeeded(ledger)
 }
 
-/**
- * Resolve once the account's stored records are in memory. Every cache
- * connection awaits this before serving a write, so no write is judged against
- * an empty ledger after a restart. Never rejects: a ledger that cannot be
- * loaded degrades to this session's notes.
- */
-export function ensureRetractionLedger(accountScope: string | null | undefined): Promise<void> {
+/** False means storage could not be checked, not that it contained no retractions. */
+export function ensureRetractionLedger(accountScope: string | null | undefined): Promise<boolean> {
   const ledger = ledgerFor(resolveAccountScope(accountScope))
-  if (ledger.hydrated) return Promise.resolve()
-  if (!ledger.hydration) ledger.hydration = hydrate(ledger)
-  return ledger.hydration
+  if (ledger.hydrated) return Promise.resolve(true)
+  return ledger.hydration ??= hydrate(ledger).finally(() => { ledger.hydration = null })
 }
 
 export function isRetractionLedgerReady(accountScope: string | null): boolean {
@@ -468,7 +459,7 @@ export async function persistRetractionLedger(accountScope: string | null): Prom
   const ledger = ledgerFor(accountScope)
   if (!state.sink) return false
   await (ledger.draining ??= drain(ledger))
-  return isLive(ledger) && ledger.pendingPuts.size === 0 && ledger.pendingDeletes.size === 0
+  return isLive(ledger) && ledger.hydrated && ledger.pendingPuts.size === 0 && ledger.pendingDeletes.size === 0
 }
 
 /** Attach (or detach, with `null`) what carries the ledger across restarts. */
@@ -481,16 +472,27 @@ export async function clearRetractionLedger(accountScope: string | null): Promis
   const ledger = state.ledgers.get(accountScope ?? '')
   if (ledger) {
     if (ledger.draining) await ledger.draining.catch(() => {})
+    await ledger.hydration
+    ledger.hydrated = false
     ledger.records.clear()
     ledger.byAlias.clear()
     ledger.pendingPuts.clear()
     ledger.pendingDeletes.clear()
-    ledger.hydrated = true
   }
-  try {
-    await state.sink?.clear(accountScope)
-  } catch (error) {
-    console.warn('Failed to clear the retraction ledger:', error)
+  const cleared = Promise.resolve().then(async () => {
+    try {
+      await state.sink?.clear(accountScope)
+      return true
+    } catch (error) {
+      console.warn('Failed to clear the retraction ledger:', error)
+      return false
+    }
+  })
+  if (ledger) ledger.hydration = cleared
+  const confirmed = await cleared
+  if (ledger) {
+    ledger.hydrated = confirmed
+    ledger.hydration = null
   }
 }
 
@@ -528,7 +530,7 @@ function retractionLedgerEvictedEvent(
  * whose tombstone write is still in flight is uncarried and cannot be compacted.
  */
 async function rotateOnce(ledger: Ledger): Promise<void> {
-  await ensureRetractionLedger(ledger.accountScope)
+  if (!await ensureRetractionLedger(ledger.accountScope)) return
   if (!isLive(ledger) || ledger.records.size <= RETRACTION_LEDGER_CAP) return
   const ordered = [...ledger.records.values()].sort((a, b) => a.notedAt - b.notedAt)
   let compacted = 0
@@ -833,7 +835,7 @@ export async function _settleRetractionLedgerForTesting(): Promise<void> {
   for (let round = 0; round < 100; round++) {
     const ledgers = [...state.ledgers.values()]
     const inFlight = ledgers.flatMap((ledger) => [ledger.hydration, ledger.draining, ledger.rotation])
-      .filter((promise): promise is Promise<void> => promise !== null)
+      .filter(promise => promise !== null)
     const scheduled = ledgers.some((ledger) => ledger.drainScheduled || ledger.rotationDue)
     if (inFlight.length === 0 && !scheduled) return
     await Promise.all(inFlight.map((promise) => promise.catch(() => {})))

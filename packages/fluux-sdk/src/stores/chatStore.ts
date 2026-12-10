@@ -833,8 +833,21 @@ const conversationArchiveSaves = createArchiveSaveChain()
 // Later arrivals and message updates wait behind the local archive or ledger check
 // so they keep their order and find its message.
 const chatMessageArrivals = new Map<string, Promise<void>>()
-// A saved snapshot confirms only the metadata revisions it contains, not future replies.
-let confirmedChatMetadata = new WeakSet<ConversationMetadata>()
+// A coalesced snapshot confirms all earlier mutations to the same account.
+let chatMetadataRevision = 0
+let savedChatMetadataRevision = 0
+const chatMetadataWaiters = new Set<() => boolean>()
+
+function settleChatMetadataWaiters(): void {
+  for (const release of chatMetadataWaiters) {
+    if (release()) chatMetadataWaiters.delete(release)
+  }
+}
+
+function confirmChatMetadata(revision: number): void {
+  savedChatMetadataRevision = revision
+  if (chatMetadataWaiters.size) queueMicrotask(settleChatMetadataWaiters)
+}
 
 /**
  * Commits an arrival in the conversation's arrival order: at once when no earlier
@@ -844,7 +857,7 @@ let confirmedChatMetadata = new WeakSet<ConversationMetadata>()
  */
 function commitChatArrivalInOrder(
   conversationId: string,
-  check: (() => Promise<Message[]>) | undefined,
+  check: (() => Promise<Message[] | null>) | undefined,
   commit: (heldCopies: Message[]) => void,
   discard?: () => void,
 ): void {
@@ -858,7 +871,7 @@ function commitChatArrivalInOrder(
   const pending = new Promise<void>(resolve => { finish = resolve })
   chatMessageArrivals.set(conversationId, pending)
   void (async () => {
-    let heldCopies: Message[] = []
+    let heldCopies: Message[] | null = []
     try {
       if (previous) await previous
       if (check && isCurrent()) heldCopies = await check()
@@ -870,7 +883,7 @@ function commitChatArrivalInOrder(
       // Resolving only queues the waiters, so the commit below lands before any of them runs.
       finish()
     }
-    if (isCurrent()) commit(heldCopies)
+    if (isCurrent() && heldCopies) commit(heldCopies)
     else if (isCurrent.discarded()) discard?.()
   })()
 }
@@ -1131,6 +1144,7 @@ function invalidateChatEntity(conversationId: string): void {
   chatEntityEpoch.set(conversationId, currentChatEntityEpoch(conversationId) + 1)
   conversationArchiveSaves.cancel(conversationId)
   chatMessageArrivals.delete(conversationId)
+  if (chatMetadataWaiters.size) queueMicrotask(settleChatMetadataWaiters)
   chatReadTracker.forgetEntity(conversationId)
 }
 
@@ -2058,7 +2072,7 @@ export const chatStore = createStore<ChatState>()(
         const hydrateLedger = checkLedger && !isRetractionLedgerReady(accountScope)
         commitChatArrivalInOrder(incoming.conversationId, checkArchive || hydrateLedger
           ? async () => {
-              if (hydrateLedger) await ensureRetractionLedger(accountScope)
+              if (hydrateLedger && !await ensureRetractionLedger(accountScope)) return null
               return checkArchive
                 ? (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming, accountScope)).map(copy => copy.message)
                 : []
@@ -2204,6 +2218,7 @@ export const chatStore = createStore<ChatState>()(
             return { ...window, lastArrivedMessage: newArrived, ...interiorPlacementPatch }
           })
           reviveArchivedConversation(msg.conversationId, [msg])
+          const metadataRevision = chatMetadataRevision
 
           const durableWrite = acceptedMessage && !isNoLocalStore(msg)
             ? messageCache.saveMessageWithResult('chat', msg)
@@ -2216,19 +2231,15 @@ export const chatStore = createStore<ChatState>()(
             if (write) {
               void write.then(committed => {
                 if (!committed || !isCurrent) return
-                if (isCurrent()) {
-                  const state = get()
-                  const metadata = state.conversationMeta.get(conversationId)
-                  if (!metadata || !state.conversationEntities.has(conversationId)) return
-                  if (!confirmedChatMetadata.has(metadata)) {
-                    const key = getScopedStorageKey()
-                    if (!writeKeyNow(key, () => JSON.stringify({ state: serializeState(state, key) }))) return
-                    for (const [id, written] of state.conversationMeta) {
-                      if (state.conversationEntities.has(id)) confirmedChatMetadata.add(written)
-                    }
-                  }
+                const release = () => {
+                  if (isCurrent()) {
+                    if (savedChatMetadataRevision < metadataRevision) return false
+                    const state = get()
+                    if (state.conversationEntities.has(conversationId) && state.conversationMeta.has(conversationId)) recover()
+                  } else if (isCurrent.discarded()) recover()
+                  return true
                 }
-                if (isCurrent() || isCurrent.discarded()) recover()
+                if (!release()) chatMetadataWaiters.add(release)
               })
             } else recover()
           }
@@ -2852,6 +2863,7 @@ export const chatStore = createStore<ChatState>()(
         // Unlike a normal flush, the recovery path must know the write succeeded.
         const key = getScopedStorageKey(storageScopeAtStart)
         const pendingSaved = recover ? writeKeyNow(key, () => JSON.stringify({ state: serializeState(get(), key) })) : false
+        if (pendingSaved) confirmChatMetadata(chatMetadataRevision)
         if (!recover) flushKey(key)
         // A target outside the resident window may still need a tombstone on disk.
         void retractUnresidentChatTarget(conversationId, record, storageScopeAtStart).then((outcome) => {
@@ -3275,7 +3287,8 @@ export const chatStore = createStore<ChatState>()(
         // deferred commits must not land in the new account's maps.
         conversationArchiveSaves.clear()
         chatMessageArrivals.clear()
-        confirmedChatMetadata = new WeakSet()
+        chatMetadataWaiters.clear()
+        savedChatMetadataRevision = 0
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForAccountSwitch()
@@ -3287,7 +3300,8 @@ export const chatStore = createStore<ChatState>()(
         clearAllTypingTimeouts()
         conversationArchiveSaves.clear()
         chatMessageArrivals.clear()
-        confirmedChatMetadata = new WeakSet()
+        chatMetadataWaiters.clear()
+        savedChatMetadataRevision = 0
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForLogout()
@@ -3343,10 +3357,13 @@ export const chatStore = createStore<ChatState>()(
           // that motivated the throttle is not one. Detection lives here, at the
           // single funnel every chat mutation passes through, rather than at the
           // ~8 gap/coverage mutation sites. See durableMapPersist.
+          const scope = captureStorageScope()
+          const revision = ++chatMetadataRevision
           scheduleDurableMaps(
             scopedStorageKey,
             { gaps: state.conversationGaps, coverage: state.conversationCoverage },
-            () => JSON.stringify({ state: serializeState(state, scopedStorageKey) })
+            () => JSON.stringify({ state: serializeState(state, scopedStorageKey) }),
+            () => { if (scope.isCurrent()) confirmChatMetadata(revision) }
           )
         },
         removeItem: () => {

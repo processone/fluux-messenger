@@ -262,7 +262,7 @@ function hasCoverageRemoval(
  * either already on disk from its leading edge — in which case the flush writes
  * nothing — or sitting in the pending slot, in which case it lands now.
  */
-export function scheduleDurableMaps(key: string, maps: DurableMaps, produce: () => string): void {
+export function scheduleDurableMaps(key: string, maps: DurableMaps, produce: () => string, onSaved?: () => void): void {
   const baseline = baselines.get(key)
 
   // Both halves are evaluated: short-circuiting would leave the skipped map
@@ -290,7 +290,7 @@ export function scheduleDurableMaps(key: string, maps: DurableMaps, produce: () 
   }
   baselines.set(key, next)
 
-  schedule(key, produce)
+  schedule(key, produce, onSaved)
   if (gapFormed || coverageInvalidated) flushKey(key)
 }
 

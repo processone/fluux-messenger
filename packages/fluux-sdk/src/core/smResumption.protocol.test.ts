@@ -20,11 +20,12 @@ import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { rosterStore } from '../stores/rosterStore'
 import * as messageCache from '../utils/messageCache'
+import * as retractionLedgerStore from '../utils/retractionLedgerStore'
 import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
 import * as searchIndex from '../utils/searchIndex'
 import { openDB } from 'idb'
 import * as chatPersistence from '../stores/shared/throttledStorage'
-import { NS_RETRACT } from './namespaces'
+import { NS_CHATSTATES, NS_RETRACT } from './namespaces'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { createInMemoryFastTokenStorage, saveFastToken } from './fastTokenStorage'
@@ -457,7 +458,7 @@ describe('stream management resumption against a controlled XMPP server', { time
     expect(Number(server.last('a')!.attrs.h)).toBe(server.sent)
   })
 
-  // FLM-1236: a renderer crash can follow an ack without running the SDK's unload save.
+  // FLM-1236: transient chat states isolate checkpoint timing from durable message handling.
   it.each(['active', 'inactive'] as const)('resumes from the last ack sent by an %s page without an unload save', async (activity) => {
     stubSessionStorage(new Map())
     const received: string[] = []
@@ -475,7 +476,9 @@ describe('stream management resumption against a controlled XMPP server', { time
     await openPage()
     await until(() => server.count('enable') === 1 && client.getStreamManagementState() !== null)
     server.answering = false
-    server.sendChat('before-crash', 'See you at the station')
+    const chatState = (id: string, state: 'composing' | 'paused' | 'active') =>
+      `<message xmlns="jabber:client" from="bob@example.com/phone" to="alice@example.com/web" type="chat" id="${id}"><${state} xmlns="${NS_CHATSTATES}"/></message>`
+    server.sendStanza(chatState('before-crash', 'composing'))
     await until(() => received.includes('before-crash'))
     const before = server.sent
     const acksBeforeCrash = server.count('a')
@@ -484,7 +487,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       client.setClientState('inactive')
     } else {
       server.requestAck()
-      server.sendChat(duringDebounce, 'I will wait by the clock')
+      server.sendStanza(chatState(duringDebounce, 'paused'))
       await until(() => received.includes(duringDebounce))
     }
     await until(() => server.count('a') > acksBeforeCrash)
@@ -494,7 +497,7 @@ describe('stream management resumption against a controlled XMPP server', { time
     const closed = Promise.all([...server.sockets].map(socket => once(socket, 'close')))
     server.drop()
     await closed
-    server.held = [chatStanza('while-away', 'I am on platform two')]
+    server.held = [chatState('while-away', 'active')]
     await openPage()
     await until(() => received.includes('while-away'))
     expect(server.count('enable')).toBe(1)
@@ -662,22 +665,36 @@ describe('stream management resumption against a controlled XMPP server', { time
       messageCache._resetDBForTesting()
     })
 
-    async function readAck() {
+    const chatKey = `xmpp-chat-storage:${alice}`
+
+    async function readAck({ flushMetadata = true } = {}) {
+      if (flushMetadata) chatPersistence.flushKey(chatKey)
       const previous = server.count('a')
       server.requestAck()
       await until(() => server.count('a') > previous)
       return Number(server.last('a')?.attrs.h)
     }
 
-    const savedChatState = () => JSON.parse(localStorage.getItem(`xmpp-chat-storage:${alice}`) ?? 'null')?.state
+    const savedChatState = () => JSON.parse(localStorage.getItem(chatKey) ?? 'null')?.state
 
     it.each([
       'first contact message',
       'first reply after a local send',
       'first reply after a different chat saved the outgoing preview',
     ] as const)('restores one unread after acknowledging the saved %s without a trailing metadata write', async arrival => {
-      chatPersistence.flush()
-      const trailing = vi.spyOn(chatPersistence, 'schedule').mockImplementation(() => {})
+      chatPersistence.flushKey(chatKey)
+      const schedule = chatPersistence.schedule
+      let held: Parameters<typeof schedule> | undefined
+      const trailing = vi.spyOn(chatPersistence, 'schedule').mockImplementation((...args) => {
+        if (args[0] === chatKey) held = args
+        else schedule(...args)
+      })
+      const commitHeldSnapshot = () => {
+        expect(held).toBeDefined()
+        if (held) schedule(...held)
+        chatPersistence.flushKey(chatKey)
+        held = undefined
+      }
       if (arrival !== 'first contact message') {
         chatStore.getState().addConversation({ id: bob, name: 'Bob', type: 'chat', unreadCount: 0 })
         const outgoing = await client.messages.sendMessage(bob, 'I have reached the station')
@@ -685,6 +702,8 @@ describe('stream management resumption against a controlled XMPP server', { time
         expect(savedChatState()?.conversationEntities?.some(([jid]: [string]) => jid === bob) ?? false).toBe(false)
         if (arrival === 'first reply after a different chat saved the outgoing preview') {
           server.sendStanza(chatStanza('first-message-from-carol', 'I have the tickets', `${carol}/phone`))
+          await until(() => chatStore.getState().conversations.get(carol)?.unreadCount === 1)
+          commitHeldSnapshot()
           expect(await readAck()).toBe(server.sent)
           expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({
             unreadCount: 0, lastMessage: { id: outgoing },
@@ -693,15 +712,47 @@ describe('stream management resumption against a controlled XMPP server', { time
       }
       const id = 'first-message-from-bob'
       const body = 'Are you at the station yet?'
+      const before = server.sent
       server.sendChat(id, body)
-      await until(() => chatStore.getState().conversations.get(bob)?.unreadCount === 1)
+      await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.body).toBe(body))
+      expect(await readAck({ flushMetadata: false })).toBe(before)
+      commitHeldSnapshot()
       expect(await readAck()).toBe(server.sent)
-      expect((await messageCache.getMessage('chat', bob, id))?.body).toBe(body)
 
       chatStore.getState().switchAccount(alice)
       expect(chatStore.getState().conversations.get(bob)?.unreadCount).toBe(1)
       expect(chatStore.getState().conversations.get(bob)?.lastMessage?.id).toBe(id)
       trailing.mockRestore()
+    })
+
+    it('coalesces separately committed chat arrivals without acknowledging an unsaved unread count', async () => {
+      server.sendChat('meeting-plan', 'Meet me at the station')
+      await until(() => chatStore.getState().conversations.get(bob)?.unreadCount === 1)
+      client.setClientState('inactive')
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const writes = vi.spyOn(localStorage, 'setItem')
+      writes.mockClear()
+      chatStore.setState({ activeConversationId: carol })
+      const writeCount = () => writes.mock.calls.filter(([key]) => key === chatKey).length
+      expect(writeCount()).toBe(1)
+
+      const updates = [
+        ['platform', 'The train now leaves from platform three'],
+        ['tickets', 'I have both tickets'],
+        ['carriage', 'Meet me at the front carriage'],
+        ['arrival', 'I will be there at ten past'],
+      ]
+      for (const [id, body] of updates) {
+        server.sendChat(id, body)
+        await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.body).toBe(body), { interval: 10 })
+      }
+      expect(writeCount()).toBe(1)
+      expect(await readAck({ flushMetadata: false })).toBe(before)
+      expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ unreadCount: 1 })
+      expect(await readAck()).toBe(server.sent)
+      expect(writeCount()).toBe(2)
+      expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ unreadCount: 5 })
     })
 
     it('acknowledges later saved traffic without reviving an intentionally deleted chat during replay', async () => {
@@ -763,7 +814,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       }
     })
 
-    it('never exposes a replayed target in the chat or sidebar when only the verified ledger survived', async () => {
+    it.each(['held', 'rejected'] as const)('never exposes a replayed target from a %s verified ledger read', async ledgerRead => {
       const id = 'station-directions-retracted-before-delivery'
       const body = 'Use the old station entrance'
       retract(id)
@@ -792,7 +843,12 @@ describe('stream management resumption against a controlled XMPP server', { time
         server.drop()
         await closed
         cache.mockRestore()
-        const releaseLedgerRead = await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
+        const releaseLedgerRead = ledgerRead === 'held'
+          ? await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
+          : undefined
+        const rejectedLoad = ledgerRead === 'rejected'
+          ? vi.spyOn(retractionLedgerStore, 'loadRetractions').mockRejectedValue(new Error('Retraction ledger is unavailable'))
+          : undefined
         _clearRetractedIdentitiesForTesting()
         messageCache._resetDBForTesting()
         chatStore.getState().switchAccount(alice)
@@ -808,8 +864,23 @@ describe('stream management resumption against a controlled XMPP server', { time
         try {
           await until(() => server.held.length === 0)
           expect(server.last('resume')?.attrs.h).toBe(String(before))
-          expect(await readAck()).toBe(before)
-          await releaseLedgerRead()
+          const acknowledged = await readAck()
+          if (ledgerRead === 'rejected') {
+            expect(visible).not.toContain(body)
+            expect(acknowledged).toBe(before)
+            client.persistSmState()
+            expect((await sessionStorageAdapter.getSessionState(alice))?.smInbound).toBe(before)
+            expect(await messageCache.getMessage('chat', bob, id)).toBeNull()
+            const otherMessage = {
+              type: 'chat' as const, id: 'later-local-note', stanzaId: undefined, originId: undefined,
+              conversationId: carol, from: alice, body: 'Bring the printed tickets', timestamp: new Date(), isOutgoing: true,
+            }
+            expect(await messageCache.saveMessageWithResult('chat', otherMessage)).toBe(true)
+            expect((await messageCache.getMessage('chat', carol, otherMessage.id))?.body).toBe(otherMessage.body)
+            return
+          }
+          expect(acknowledged).toBe(before)
+          await releaseLedgerRead?.()
           await reopened
           await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.isRetracted).toBe(true))
           expect(visible).not.toContain(body)
@@ -817,7 +888,8 @@ describe('stream management resumption against a controlled XMPP server', { time
           expect(await readAck()).toBe(before + 1)
         } finally {
           unsubscribe()
-          await releaseLedgerRead()
+          rejectedLoad?.mockRestore()
+          await releaseLedgerRead?.()
           await reopened
         }
       } finally {
