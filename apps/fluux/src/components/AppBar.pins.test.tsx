@@ -16,6 +16,7 @@ vi.mock('@fluux/sdk/react', async () => {
   return {
     usePinnedStore: (sel: (s: never) => unknown) => useStore(sdk.pinnedStore, sel as never),
     useChatStore: (sel: (s: never) => unknown) => useStore(sdk.chatStore, sel as never),
+    useConnectionStore: (sel: (s: never) => unknown) => useStore(sdk.connectionStore, sel as never),
     useRoomStore: (sel: (s: never) => unknown) => useStore(sdk.roomStore, sel as never),
     useRosterStore: (sel: (s: never) => unknown) => useStore(sdk.rosterStore, sel as never),
   }

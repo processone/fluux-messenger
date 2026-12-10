@@ -150,3 +150,46 @@ test('keeps 160 px of the bar free while pins fold into +N', async ({ page }) =>
   expect(previousVisible).toBeLessThan(total)
   await page.screenshot({ path: test.info().outputPath('folded-bar.png'), clip: { x: 0, y: 0, width: 800, height: 60 } })
 })
+
+// Intent: pinned one-to-one contacts show live presence, but room pins do not.
+test('shows live presence on pinned contacts in the bar and overflow, but never on rooms', async ({ page }) => {
+  await boot(page, 1440)
+  const sidebar = page.getByRole('complementary')
+  const contactJid = 'emma@fluux.chat'
+  const contactPin = page.locator(`[data-pin-jid="${contactJid}"]`)
+  const roomPin = page.locator('[data-pin-jid="design@conference.fluux.chat"]')
+  const desktop = `${contactJid}/desktop`
+
+  await page.locator('[data-nav="messages"]').click()
+  for (const name of ['James Chen', 'Sophia Rodriguez', 'Olivia Park', 'Mia Thompson', 'Liam Brooks', 'Ava Martinez', 'Emma Wilson']) {
+    await sidebar.getByText(name, { exact: true }).click({ button: 'right' })
+    await page.getByRole('button', { name: 'Pin to top bar' }).click()
+  }
+  await page.locator('[data-nav="rooms"]').click()
+  await sidebar.getByText('Design Review', { exact: true }).click({ button: 'right' })
+  await page.getByRole('button', { name: 'Pin to top bar' }).click()
+
+  const contactPill = contactPin.locator('.rounded-full.border-2')
+  const roomPill = roomPin.locator('.rounded-full.border-2')
+  await expect(roomPin).toBeVisible()
+  await expect(roomPill).toHaveCount(0)
+  await expect(contactPill).toBeVisible()
+  await expect(contactPill).toHaveAttribute('style', /--fluux-presence-online\b/)
+
+  await page.evaluate(fullJid => (window as unknown as { __demoClient: DemoClient }).__demoClient.emitSDK('contacts:presence', {
+    fullJid, show: 'away', priority: 5, statusMessage: 'Back soon',
+  }), desktop)
+  await expect(contactPill).toHaveAttribute('style', /--fluux-presence-away\b/)
+
+  await page.evaluate(fullJid => (window as unknown as { __demoClient: DemoClient }).__demoClient.emitSDK('contacts:presence-offline', { fullJid }), desktop)
+  await expect(contactPill).toHaveAttribute('style', /--fluux-presence-offline\b/)
+
+  await page.setViewportSize({ width: 800, height: 844 })
+  await expect(contactPin).toHaveCount(0)
+  await expect(roomPin).toHaveCount(0)
+  await page.locator('[data-pin-more]').click()
+  await expect(roomPin).toBeVisible()
+  await expect(roomPill).toHaveCount(0)
+  await expect(contactPill).toBeVisible()
+  await expect(contactPill).toHaveAttribute('style', /--fluux-presence-offline\b/)
+})
