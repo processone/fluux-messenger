@@ -612,4 +612,19 @@ describe('setupIgnoreSideEffects', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(ignore.readIgnoredUsersForRoom).toHaveBeenCalledTimes(2)
   })
+
+  // Intent: "fetch a room's list lazily on its first activation per session": an activated room keeps its read.
+  it('on resumption reads again an interrupted room the user left, and no settled one', async () => {
+    const pending = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(pending.promise)
+    await open(ROOM)
+    ignoreUser(spammer)
+    await open(OTHER_ROOM)
+
+    setStatus('reconnecting')
+    await connect('resumed')
+
+    expect(ignore.readIgnoredUsersForRoom.mock.calls).toEqual([[ROOM], [OTHER_ROOM], [ROOM]])
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
+  })
 })

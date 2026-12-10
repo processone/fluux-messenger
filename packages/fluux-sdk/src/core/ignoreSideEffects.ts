@@ -141,7 +141,8 @@ export function setupIgnoreSideEffects(
     const room: RoomSync = { baseline: atRead, ...kept, read: false, publishing: false, failures: 0 }
     rooms.set(roomJid, room)
     const result = await client.ignore.readIgnoredUsersForRoom(roomJid)
-    if (!current(roomJid, room)) return
+    // With the connection lost, the phase that follows it reads the room again.
+    if (!current(roomJid, room) || !sync.live) return
     if (result.status === 'refused' || result.status === 'unavailable') {
       logWarn(`IgnoredUsers: read ${result.status}`)
       // Only a change made from here on may be written over a list nobody read.
@@ -171,13 +172,10 @@ export function setupIgnoreSideEffects(
     for (const roomJid of rooms.keys()) schedule(roomJid, 0)
   }
 
-  /**
-   * Forgets a room's read and writes, keeping an edit the server may not have.
-   * An unsettled read is kept too, so an edit made before the next one counts.
-   */
+  /** Forgets a room's read and writes, keeping an edit the server may not have. */
   function carry(roomJid: string, room: RoomSync): void {
     clearTimer(room)
-    if (!room.read || serialize(roomJid) !== room.baseline) carried.set(roomJid, { baseline: room.baseline, refused: room.refused })
+    if (serialize(roomJid) !== room.baseline) carried.set(roomJid, { baseline: room.baseline, refused: room.refused })
     rooms.delete(roomJid)
   }
 
@@ -201,6 +199,12 @@ export function setupIgnoreSideEffects(
       for (const [roomJid, room] of rooms) carry(roomJid, room)
       loadActiveRoom()
     } else {
+      // A new transport never answers a request made on the old one.
+      for (const [roomJid, room] of [...rooms]) {
+        if (room.read) continue
+        carry(roomJid, room)
+        void load(roomJid)
+      }
       carryOn()
     }
   })
@@ -227,11 +231,7 @@ export function setupIgnoreSideEffects(
     if (status === 'disconnected' || status === 'error') endSession()
     else if (status !== 'online') {
       sync.live = false
-      for (const [roomJid, room] of rooms) {
-        // A new transport never answers a request made on the old one.
-        if (!room.read) carry(roomJid, room)
-        else clearTimer(room)
-      }
+      rooms.forEach(clearTimer)
     }
   })
 
