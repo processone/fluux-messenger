@@ -1316,14 +1316,35 @@ export function useMessageListScroll({
     if (!controller?.hasInteractionHold() || desired?.kind !== 'anchor' || desired.messageId !== rowId ||
       desired.placement.kind !== 'top-offset' || desired.placement.rowHeightPx !== undefined) return
     const scroller = scrollerRef.current
-    if (!scroller || windowAtLiveEdge === false || getDistanceFromBottom(scroller) > 1) return
+    if (!scroller || windowAtLiveEdge === false || Math.abs(distanceBelowMessages(scroller)) > 1) return
     const row = findMessageRowElement(scroller, rowId)
     if (!row || row.querySelector('[data-msg-reactions]')) return
     const bottom = row.getBoundingClientRect().bottom
     const viewport = scroller.getBoundingClientRect()
     if (bottom <= viewport.top || bottom > viewport.bottom) return
     controller.reconcileInteractionHold({
-      conversationId, quickReaction: emoji, executor: createAnchorPreservationExecutor('interaction-anchor'),
+      conversationId, reaction: { emoji }, executor: createAnchorPreservationExecutor('interaction-anchor'),
+    })
+  }
+
+  const commitInteractionQuickReaction = () => {
+    const controller = positioningControllerRef.current
+    const desired = controller?.snapshot().active?.request.desired
+    if (!controller?.hasInteractionHold() || desired?.kind !== 'anchor' || desired.placement.kind !== 'top-offset') return false
+    const { quickReaction, offsetPx } = desired.placement
+    const scroller = scrollerRef.current
+    if (!scroller || quickReaction === undefined) return false
+    const row = findMessageRowElement(scroller, desired.messageId)
+    const bubble = row?.querySelector('[data-message-body]') ?? row
+    const strip = row?.querySelector('[data-msg-reactions]')
+    if (!bubble || !strip || !Array.from(strip.querySelectorAll<HTMLElement>('[data-reaction-emoji]'))
+      .some(chip => chip.dataset.reactionEmoji === quickReaction)) return false
+    const anchorDelta = bubble.getBoundingClientRect().top - scroller.getBoundingClientRect().top - offsetPx
+    // Fold in only the overflow created in this layout. A later arrival must not spend any
+    // unused strip height or move the held toolbar a second time.
+    const growthPx = Math.min(strip.getBoundingClientRect().height, Math.max(0, distanceBelowMessages(scroller) - anchorDelta))
+    return controller.reconcileInteractionHold({
+      conversationId, reaction: { growthPx }, executor: createAnchorPreservationExecutor('interaction-anchor'),
     })
   }
 
@@ -1356,7 +1377,7 @@ export function useMessageListScroll({
     observeViewportGeometry(id)
     commit()
     observeViewportGeometry(id)
-    if (positioningControllerRef.current?.hasInteractionHold()) reconcileMessageTargetAfterResize()
+    if (positioningControllerRef.current?.hasInteractionHold() && !commitInteractionQuickReaction()) reconcileMessageTargetAfterResize()
   })
 
   const reconcileReadingWidth = () => {
@@ -2476,6 +2497,7 @@ export function useMessageListScroll({
   const rowGrowth = () => {
     const scroller = scrollerRef.current
     if (!scroller || staticMode) return
+    if (!virtualizer && commitInteractionQuickReaction()) return
     if (reconcileMessageTargetAfterResize()) return
 
     // Measure against the last geometry the reader actually saw, and keep the SIGN. A mounted list

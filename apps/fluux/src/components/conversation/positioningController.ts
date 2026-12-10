@@ -6,6 +6,7 @@ import {
   deactivateConversation,
   initialPositioningModel,
   isCurrentGeneration,
+  pixelOffset,
   resolveReachability,
   selectEntryPosition,
   selectLiveEdgeNavigation,
@@ -217,7 +218,7 @@ export class PositioningController {
     conversationId: string
     typingBandHeight?: number
     controlBounds?: { topPx: number; bottomPx: number }
-    quickReaction?: string
+    reaction?: { emoji: string } | { growthPx: number }
     executor: AnchorPreservationExecutor
   }): boolean {
     const active = this.model.active
@@ -232,10 +233,17 @@ export class PositioningController {
       const currentBandHeightPx = input.typingBandHeight ?? previous.currentBandHeightPx
       const controlTopPx = input.controlBounds?.topPx ?? previous.controlTopPx
       const controlBottomPx = input.controlBounds?.bottomPx ?? previous.controlBottomPx
-      if (input.quickReaction !== undefined || currentBandHeightPx !== previous.currentBandHeightPx || controlTopPx !== previous.controlTopPx || controlBottomPx !== previous.controlBottomPx) {
+      if (input.reaction || currentBandHeightPx !== previous.currentBandHeightPx || controlTopPx !== previous.controlTopPx || controlBottomPx !== previous.controlBottomPx) {
+        const growth = input.reaction && 'growthPx' in input.reaction ? input.reaction.growthPx : 0
         request = { ...request, desired: { ...request.desired, placement: {
-          ...placement, ...(input.quickReaction !== undefined ? { quickReaction: input.quickReaction } : {}),
-          typingClearance: { ...previous, currentBandHeightPx, controlTopPx, controlBottomPx },
+          ...placement,
+          ...(input.reaction ? {
+            offsetPx: pixelOffset(placement.offsetPx - growth),
+            quickReaction: 'emoji' in input.reaction ? input.reaction.emoji : undefined,
+          } : {}),
+          typingClearance: {
+            ...previous, currentBandHeightPx, controlTopPx: controlTopPx - growth, controlBottomPx: controlBottomPx - growth,
+          },
         } } }
         this.model = { ...this.model, active: { ...active, request } }
       }

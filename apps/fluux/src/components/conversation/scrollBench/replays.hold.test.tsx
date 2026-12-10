@@ -96,6 +96,11 @@ it.each([0, 20])('H1a a penultimate quick reaction stays at the real bottom with
   expect(bench.distanceFromEnd()).toBeLessThanOrEqual(1)
   expect(s.scrollTop - start).toBe(growth - spareRoom)
   expect(parseFloat(bench.element().style.paddingBottom) || 0).toBe(0)
+
+  bench.update({ messages: makeMessages(8) })
+  s.frames(3)
+  expect(bench.element()).toHaveAttribute('data-message-interaction', target)
+  expect(s.scrollTop - start, 'a newer arrival must not spend any unused reaction growth').toBe(growth - spareRoom)
 })
 
 it('H2 an ongoing text selection keeps its row while crossing jump-to-latest (fd9af96b)', () => {
