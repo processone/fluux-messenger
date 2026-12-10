@@ -37,7 +37,6 @@
             "trust": "Considera attendibile e riprova",
             "cancel": "Annulla",
             "changedTitle": "Certificato cambiato",
-            "changedBody": "Il server ha inviato un certificato diverso da quello che avevi considerato attendibile per questo account, quindi l’accesso è stato interrotto.",
             "trusted": "Certificato che hai considerato attendibile",
             "sent": "Certificato inviato dal server",
             "forget": "Dimentica il certificato",

@@ -37,7 +37,6 @@
             "trust": "Vjeruj i pokušaj ponovno",
             "cancel": "Odustani",
             "changedTitle": "Certifikat je promijenjen",
-            "changedBody": "Poslužitelj je poslao drugačiji certifikat od onoga kojem ste vjerovali za ovaj račun, pa je prijava zaustavljena.",
             "trusted": "Certifikat kojem ste vjerovali",
             "sent": "Certifikat koji je poslao poslužitelj",
             "forget": "Zaboravi certifikat",

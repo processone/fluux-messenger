@@ -37,7 +37,6 @@
             "trust": "Stol på det og prøv igjen",
             "cancel": "Avbryt",
             "changedTitle": "Sertifikatet er endret",
-            "changedBody": "Serveren sendte et annet sertifikat enn det du stolte på for denne kontoen, så påloggingen ble stoppet.",
             "trusted": "Sertifikat du stolte på",
             "sent": "Sertifikat serveren sendte",
             "forget": "Glem sertifikatet",

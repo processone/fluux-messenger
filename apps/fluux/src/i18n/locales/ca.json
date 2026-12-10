@@ -37,7 +37,6 @@
             "trust": "Confia-hi i torna-ho a provar",
             "cancel": "Cancel·la",
             "changedTitle": "El certificat ha canviat",
-            "changedBody": "El servidor ha enviat un certificat diferent del que vau confiar per a aquest compte, de manera que s'ha aturat l'inici de sessió.",
             "trusted": "Certificat en què vau confiar",
             "sent": "Certificat que ha enviat el servidor",
             "forget": "Oblida el certificat",

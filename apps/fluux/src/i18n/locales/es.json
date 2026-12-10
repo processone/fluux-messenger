@@ -37,7 +37,6 @@
             "trust": "Confiar y reintentar",
             "cancel": "Cancelar",
             "changedTitle": "El certificado ha cambiado",
-            "changedBody": "El servidor envió un certificado distinto del que habías aceptado para esta cuenta, así que se detuvo el inicio de sesión.",
             "trusted": "Certificado en el que confiaste",
             "sent": "Certificado que envió el servidor",
             "forget": "Olvidar certificado",

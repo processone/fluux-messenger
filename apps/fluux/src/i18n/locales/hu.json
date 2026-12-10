@@ -37,7 +37,6 @@
             "trust": "Megbízás és újrapróbálás",
             "cancel": "Mégse",
             "changedTitle": "A tanúsítvány megváltozott",
-            "changedBody": "A szerver más tanúsítványt küldött, mint amelyben ennél a fióknál megbízott, ezért a bejelentkezés leállt.",
             "trusted": "Tanúsítvány, amelyben megbízott",
             "sent": "A szerver által küldött tanúsítvány",
             "forget": "Tanúsítvány elfelejtése",

@@ -37,7 +37,6 @@
             "trust": "Usalda ja proovi uuesti",
             "cancel": "Tühista",
             "changedTitle": "Sertifikaat muutus",
-            "changedBody": "Server saatis teistsuguse sertifikaadi kui see, mida selle konto jaoks usaldasid, seega sisselogimine peatati.",
             "trusted": "Sertifikaat, mida usaldasid",
             "sent": "Sertifikaat, mille server saatis",
             "forget": "Unusta sertifikaat",

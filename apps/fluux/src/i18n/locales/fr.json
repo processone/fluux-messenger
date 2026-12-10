@@ -37,7 +37,6 @@
             "trust": "Faire confiance et réessayer",
             "cancel": "Annuler",
             "changedTitle": "Certificat modifié",
-            "changedBody": "Le serveur a envoyé un certificat différent de celui auquel vous aviez fait confiance pour ce compte, la connexion a donc été interrompue.",
             "trusted": "Certificat auquel vous avez fait confiance",
             "sent": "Certificat envoyé par le serveur",
             "forget": "Oublier le certificat",

@@ -37,7 +37,6 @@
             "trust": "Uzticēties un mēģināt vēlreiz",
             "cancel": "Atcelt",
             "changedTitle": "Sertifikāts mainījies",
-            "changedBody": "Serveris nosūtīja citu sertifikātu nekā to, kam uzticējāties šim kontam, tāpēc pieteikšanās tika apturēta.",
             "trusted": "Sertifikāts, kam uzticējāties",
             "sent": "Sertifikāts, ko nosūtīja serveris",
             "forget": "Aizmirst sertifikātu",

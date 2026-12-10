@@ -37,7 +37,6 @@
             "trust": "Pasitikėti ir bandyti dar kartą",
             "cancel": "Atšaukti",
             "changedTitle": "Sertifikatas pasikeitė",
-            "changedBody": "Serveris atsiuntė kitą sertifikatą nei tas, kuriuo pasitikėjote šiai paskyrai, todėl prisijungimas sustabdytas.",
             "trusted": "Sertifikatas, kuriuo pasitikėjote",
             "sent": "Serverio atsiųstas sertifikatas",
             "forget": "Pamiršti sertifikatą",

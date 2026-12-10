@@ -37,7 +37,6 @@
             "trust": "Acceptă și reîncearcă",
             "cancel": "Anulează",
             "changedTitle": "Certificat modificat",
-            "changedBody": "Serverul a trimis un certificat diferit de cel în care ai avut încredere pentru acest cont, așa că autentificarea a fost oprită.",
             "trusted": "Certificat în care ai avut încredere",
             "sent": "Certificat trimis de server",
             "forget": "Uită certificatul",

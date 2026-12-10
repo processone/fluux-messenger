@@ -37,7 +37,6 @@
             "trust": "Zaupaj in poskusi znova",
             "cancel": "Prekliči",
             "changedTitle": "Potrdilo se je spremenilo",
-            "changedBody": "Strežnik je poslal drugo potrdilo, kot ste mu zaupali za ta račun, zato je bila prijava ustavljena.",
             "trusted": "Potrdilo, ki ste mu zaupali",
             "sent": "Potrdilo, ki ga je poslal strežnik",
             "forget": "Pozabi potrdilo",

@@ -37,7 +37,6 @@
             "trust": "信任并重试",
             "cancel": "取消",
             "changedTitle": "证书已更改",
-            "changedBody": "服务器发送的证书与您为此账户信任的证书不同，因此登录已停止。",
             "trusted": "您信任的证书",
             "sent": "服务器发送的证书",
             "forget": "忘记证书",

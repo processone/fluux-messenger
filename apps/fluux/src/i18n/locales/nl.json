@@ -37,7 +37,6 @@
             "trust": "Vertrouwen en opnieuw proberen",
             "cancel": "Annuleren",
             "changedTitle": "Certificaat gewijzigd",
-            "changedBody": "De server heeft een ander certificaat gestuurd dan het certificaat dat je voor dit account vertrouwde, dus het inloggen is gestopt.",
             "trusted": "Certificaat dat je vertrouwde",
             "sent": "Certificaat dat de server stuurde",
             "forget": "Certificaat vergeten",

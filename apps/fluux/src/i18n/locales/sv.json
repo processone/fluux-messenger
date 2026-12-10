@@ -37,7 +37,6 @@
             "trust": "Lita på det och försök igen",
             "cancel": "Avbryt",
             "changedTitle": "Certifikatet har ändrats",
-            "changedBody": "Servern skickade ett annat certifikat än det du litade på för det här kontot, så inloggningen stoppades.",
             "trusted": "Certifikat du litade på",
             "sent": "Certifikat som servern skickade",
             "forget": "Glöm certifikatet",

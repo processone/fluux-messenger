@@ -37,7 +37,6 @@
             "trust": "Dôverovať a skúsiť znova",
             "cancel": "Zrušiť",
             "changedTitle": "Certifikát sa zmenil",
-            "changedBody": "Server poslal iný certifikát, než ktorému ste pre tento účet dôverovali, preto bolo prihlásenie zastavené.",
             "trusted": "Certifikát, ktorému ste dôverovali",
             "sent": "Certifikát, ktorý poslal server",
             "forget": "Zabudnúť certifikát",

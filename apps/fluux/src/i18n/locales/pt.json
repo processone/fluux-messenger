@@ -37,7 +37,6 @@
             "trust": "Confiar e tentar novamente",
             "cancel": "Cancelar",
             "changedTitle": "Certificado alterado",
-            "changedBody": "O servidor enviou um certificado diferente daquele em que confiou para esta conta, por isso o início de sessão foi interrompido.",
             "trusted": "Certificado em que confiou",
             "sent": "Certificado enviado pelo servidor",
             "forget": "Esquecer certificado",

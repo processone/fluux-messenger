@@ -87,7 +87,6 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
       {changed && (
         <>
           <p className="font-medium">{t('login.certificate.changedTitle')}</p>
-          <p>{t('login.certificate.changedBody')}</p>
           <dl className="space-y-1 text-xs">
             <div><dt className="text-fluux-muted">{t('login.certificate.trusted')}</dt>
               <dd className="font-mono" data-testid="certificate-saved-fingerprint"><CertificateFingerprint value={review.savedFingerprint ?? ''} /></dd></div>

@@ -37,7 +37,6 @@
             "trust": "Trust and retry",
             "cancel": "Cancel",
             "changedTitle": "Certificate changed",
-            "changedBody": "The server sent a different certificate than the one you trusted for this account, so sign-in stopped.",
             "trusted": "Certificate you trusted",
             "sent": "Certificate the server sent",
             "forget": "Forget certificate",

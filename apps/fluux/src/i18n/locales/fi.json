@@ -37,7 +37,6 @@
             "trust": "Luota ja yritä uudelleen",
             "cancel": "Peruuta",
             "changedTitle": "Sertifikaatti muuttui",
-            "changedBody": "Palvelin lähetti eri sertifikaatin kuin se, johon luotit tälle tilille, joten kirjautuminen keskeytettiin.",
             "trusted": "Sertifikaatti, johon luotit",
             "sent": "Sertifikaatti, jonka palvelin lähetti",
             "forget": "Unohda sertifikaatti",

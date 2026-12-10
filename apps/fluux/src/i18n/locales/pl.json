@@ -37,7 +37,6 @@
             "trust": "Zaufaj i spróbuj ponownie",
             "cancel": "Anuluj",
             "changedTitle": "Certyfikat się zmienił",
-            "changedBody": "Serwer przysłał inny certyfikat niż ten, któremu zaufano dla tego konta, więc logowanie zostało przerwane.",
             "trusted": "Certyfikat, któremu zaufano",
             "sent": "Certyfikat przysłany przez serwer",
             "forget": "Zapomnij certyfikat",

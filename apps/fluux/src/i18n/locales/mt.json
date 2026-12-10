@@ -37,7 +37,6 @@
             "trust": "Afda u erġa' pprova",
             "cancel": "Ikkanċella",
             "changedTitle": "Iċ-ċertifikat inbidel",
-            "changedBody": "Is-server bagħat ċertifikat differenti minn dak li fdajt għal dan il-kont, għalhekk il-bidu tas-sessjoni twaqqaf.",
             "trusted": "Ċertifikat li fdajt",
             "sent": "Ċertifikat li bagħat is-server",
             "forget": "Insa ċ-ċertifikat",

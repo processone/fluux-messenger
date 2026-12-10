@@ -37,7 +37,6 @@
             "trust": "Vertrauen und erneut versuchen",
             "cancel": "Abbrechen",
             "changedTitle": "Zertifikat geändert",
-            "changedBody": "Der Server hat ein anderes Zertifikat gesendet als das, dem du für dieses Konto vertraut hast, daher wurde die Anmeldung gestoppt.",
             "trusted": "Zertifikat, dem du vertraut hast",
             "sent": "Zertifikat, das der Server gesendet hat",
             "forget": "Zertifikat vergessen",
