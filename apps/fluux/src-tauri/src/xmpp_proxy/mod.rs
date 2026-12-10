@@ -490,6 +490,8 @@ pub struct XmppProxy {
     /// The account and window whose trusted certificate this proxy's connections may use.
     account: Option<String>,
     window: String,
+    enrollment: Option<trusted::Approval>,
+    one_shot: bool,
     /// Full local WebSocket URL (e.g., "ws://127.0.0.1:12345")
     ws_url: String,
     /// Local WebSocket server address
@@ -511,6 +513,8 @@ impl XmppProxy {
             minimum: Minimum::None,
             account: None,
             window: String::new(),
+            enrollment: None,
+            one_shot: false,
             ws_url: String::new(),
             local_addr: None,
             task: None,
@@ -569,8 +573,9 @@ impl XmppProxy {
             .map_err(|e| format!("Failed to get local address: {}", e))?;
 
         self.local_addr = Some(local_addr);
-        // Numbered starts bind their URLs to a listener epoch, not just a reusable port.
-        let listener_id = (self.minimum != Minimum::None).then(|| uuid::Uuid::new_v4().to_string());
+        // Numbered floors and review retries bind their URLs to a listener epoch, not a reusable port.
+        let listener_id =
+            (self.minimum != Minimum::None || self.one_shot).then(|| uuid::Uuid::new_v4().to_string());
         let ws_url = match listener_id.as_deref() {
             Some(id) => format!(
                 "ws://{}:{}/?fluux-listener={id}",
@@ -596,6 +601,9 @@ impl XmppProxy {
         let minimum = self.minimum;
         let account = self.account.clone();
         let window = self.window.clone();
+        let enrollment = self
+            .one_shot
+            .then(|| Arc::new(std::sync::Mutex::new(self.enrollment.take())));
         let mut shutdown_rx = shutdown_tx.subscribe();
         let task = tokio::spawn(async move {
             // The listener owns every document connection, including setup.
@@ -612,10 +620,11 @@ impl XmppProxy {
                         let listener_id = listener_id.clone();
                         let account = account.clone();
                         let window = window.clone();
+                        let enrollment = enrollment.clone();
 
                         connections.spawn(async move {
                             if let Err(e) = handle_connection(
-                                stream, &server_str, shutdown, conn_counter, handle, minimum, listener_id, account, window,
+                                stream, &server_str, shutdown, conn_counter, handle, minimum, listener_id, account, window, enrollment,
                             ).await {
                                 error!(error = %e, "Connection error");
                             }
@@ -644,7 +653,8 @@ impl XmppProxy {
         account: &Option<String>,
         window: &str,
     ) -> bool {
-        minimum == Minimum::None
+        !self.one_shot
+            && minimum == Minimum::None
             && self.minimum == minimum
             && self.account == *account
             && self.window == window
@@ -690,6 +700,7 @@ async fn handle_connection(
     listener_id: Option<String>,
     account: Option<String>,
     window: String,
+    enrollment: Option<Arc<std::sync::Mutex<Option<trusted::Approval>>>>,
 ) -> Result<(), String> {
     let conn_id = NEXT_PROXY_CONNECTION_ID.fetch_add(1, Ordering::Relaxed);
     let connection_started = Instant::now();
@@ -764,7 +775,16 @@ async fn handle_connection(
     let mut pending_ws_texts = vec![initial_ws_text];
 
     let upstream_connect_started = Instant::now();
-    let trust_ctx = Trust::new(account, window);
+    let approval = match enrollment {
+        Some(slot) => Some(
+            slot.lock()
+                .unwrap()
+                .take()
+                .ok_or("Certificate retry already used")?,
+        ),
+        None => None,
+    };
+    let trust_ctx = Trust::with_approval(account, window, approval);
     #[cfg(target_os = "ios")]
     let trust_ctx = trust_ctx.with_app(app_handle.clone());
     let connect_future =
@@ -1673,6 +1693,7 @@ pub(crate) async fn start_proxy(
     minimum: Minimum,
     account: Option<String>,
     window: String,
+    enrollment: Option<trusted::Approval>,
 ) -> Result<ProxyStartResult, String> {
     crate::tls::init_crypto_provider();
     minimum::builder(minimum)?;
@@ -1683,9 +1704,9 @@ pub(crate) async fn start_proxy(
         return Err("Page connection is retiring for startup recovery".to_owned());
     }
 
-    // Numbered attempts cannot inherit a listener left by an uncertain IPC result.
+    // A numbered floor or certificate retry cannot inherit a listener left by an uncertain IPC result.
     if let Some(ref existing) = *proxy_guard {
-        if existing.reusable(&server, minimum, &account, &window) {
+        if enrollment.is_none() && existing.reusable(&server, minimum, &account, &window) {
             info!(server = %server, url = %existing.ws_url, "Proxy already running for this server, reusing");
             return Ok(ProxyStartResult {
                 url: existing.ws_url.clone(),
@@ -1699,11 +1720,14 @@ pub(crate) async fn start_proxy(
     if let Some(mut old_proxy) = proxy_guard.take() {
         info!("Stopping existing proxy before starting new one");
         let retired = old_proxy.stop().await;
-        if minimum != Minimum::None {
+        if minimum != Minimum::None || enrollment.is_some() {
+            let policy = if enrollment.is_some() {
+                "Certificate retry"
+            } else {
+                "Minimum connection level"
+            };
             retired.map_err(|error| {
-                format!(
-                    "Minimum connection level could not retire the previous connection: {error}"
-                )
+                format!("{policy} could not retire the previous connection: {error}")
             })?;
         }
     }
@@ -1712,6 +1736,8 @@ pub(crate) async fn start_proxy(
     proxy.minimum = minimum;
     proxy.account = account;
     proxy.window = window;
+    proxy.one_shot = enrollment.is_some();
+    proxy.enrollment = enrollment;
     if let Some(handle) = app_handle {
         proxy.set_app_handle(handle);
     }
@@ -1968,6 +1994,7 @@ mod tests {
                 None,
                 None,
                 String::new(),
+                None,
             )
             .await
         });
@@ -2032,12 +2059,12 @@ mod tests {
     async fn page_retirement_blocks_old_page_proxy_starts_until_document_start() {
         let _lock = PROXY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         retire_for_page_reload().await.unwrap();
-        assert!(start_proxy("tcp://127.0.0.1:9".into(), None, Minimum::None, None, String::new())
+        assert!(start_proxy("tcp://127.0.0.1:9".into(), None, Minimum::None, None, String::new(), None)
             .await
             .unwrap_err()
             .contains("retiring"));
         page_started();
-        let started = start_proxy("tcp://127.0.0.1:9".into(), None, Minimum::None, None, String::new()).await.unwrap();
+        let started = start_proxy("tcp://127.0.0.1:9".into(), None, Minimum::None, None, String::new(), None).await.unwrap();
         assert!(started.url.starts_with("ws://127.0.0.1:"));
         stop_proxy().await.unwrap();
     }
@@ -2216,6 +2243,7 @@ mod tests {
                 None,
                 None,
                 String::new(),
+                None,
             )
             .await;
         });
@@ -2368,6 +2396,7 @@ mod tests {
                 None,
                 None,
                 String::new(),
+                None,
             )
             .await;
         });

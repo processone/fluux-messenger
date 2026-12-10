@@ -13,8 +13,7 @@ mod native {
     pub(in crate::xmpp_proxy) struct Trust {
         pub account: Option<String>,
         pub window: String,
-        #[cfg(any(target_os = "ios", target_os = "android"))]
-        enrolling: bool,
+        enrollment: Option<trusted::Approval>,
         #[cfg(target_os = "ios")]
         app: Option<tauri::AppHandle>,
     }
@@ -24,23 +23,21 @@ mod native {
             Trust {
                 account: None,
                 window: String::new(),
-                #[cfg(any(target_os = "ios", target_os = "android"))]
-                enrolling: false,
+                enrollment: None,
                 #[cfg(target_os = "ios")]
                 app: None,
             }
         }
 
-        pub(in crate::xmpp_proxy) fn new(account: Option<String>, window: String) -> Self {
-            #[cfg(any(target_os = "ios", target_os = "android"))]
-            let enrolling = account
-                .as_deref()
-                .is_some_and(|account| trusted::has_approval(account, &window));
+        pub(in crate::xmpp_proxy) fn with_approval(
+            account: Option<String>,
+            window: String,
+            enrollment: Option<trusted::Approval>,
+        ) -> Self {
             Trust {
                 account,
                 window,
-                #[cfg(any(target_os = "ios", target_os = "android"))]
-                enrolling,
+                enrollment,
                 #[cfg(target_os = "ios")]
                 app: None,
             }
@@ -48,7 +45,7 @@ mod native {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         pub(in crate::xmpp_proxy) fn requires_service_identity(&self) -> Result<bool, String> {
             match self.account.as_deref() {
-                Some(account) => Ok(self.enrolling || trusted::get(account)?.is_some()),
+                Some(account) => Ok(self.enrollment.is_some() || trusted::get(account)?.is_some()),
                 None => Ok(false),
             }
         }
@@ -115,17 +112,22 @@ mod native {
             plan.host = host.to_owned();
             plan.port = port;
             plan.route = route;
-            plan.kind = if let Some(approval) =
-                trusted::consume_approval(account, &trust.window, domain, host, port, route)
-            {
-                Kind::Enrolling(approval.fingerprint)
-            } else {
-                #[cfg(any(target_os = "ios", target_os = "android"))]
-                if trust.enrolling {
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            let desktop_approval =
+                trusted::consume_approval(account, &trust.window, domain, host, port, route);
+            #[cfg(not(any(target_os = "ios", target_os = "android")))]
+            let enrollment = trust.enrollment.as_ref().or(desktop_approval.as_ref());
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let enrollment = trust.enrollment.as_ref();
+            plan.kind = if let Some(approval) = enrollment {
+                if !approval.current() || !approval.names_endpoint(domain, host, port, route) {
                     return Err(
-                        "The endpoint does not match the approved certificate review".to_owned(),
+                        "The endpoint does not match a current approved certificate review"
+                            .to_owned(),
                     );
                 }
+                Kind::Enrolling(approval.fingerprint.clone())
+            } else {
                 match trusted::get(account)? {
                     Some(saved) if trusted::same_domain(&saved.domain, domain) => {
                         Kind::Pinned(saved)
@@ -234,6 +236,14 @@ mod native {
             else {
                 return Ok(());
             };
+            if self
+                .trust
+                .enrollment
+                .as_ref()
+                .is_some_and(|approval| !approval.current())
+            {
+                return Err("Certificate approval expired during the TLS handshake".into());
+            }
             let leaf = leaf.ok_or("The server presented no certificate")?;
             // The verifier already proved this; the record must hold the very certificate it saw.
             if &fingerprint(leaf) != approved {

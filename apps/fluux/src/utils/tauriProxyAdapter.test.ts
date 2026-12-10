@@ -58,6 +58,17 @@ describe('native proxy IPC contract (mocked native boundary)', () => {
     shell.current = 'desktop'
   })
 
+  // FLM-1215 phone retry: the native start must get the same specific approval as this sign-in.
+  it('passes a phone retry approval only to its own native start', async () => {
+    invoke.mockResolvedValue({ url: 'ws://127.0.0.1:12345' })
+    const route = 'tls://127.0.0.1:5223?domain=example.test'
+    const account = 'me@example.test'
+    await tauriProxyAdapter.startProxy(route, { minimumLevel: 2 }, { account, certificateApproval: 'review-id' })
+    await tauriProxyAdapter.startProxy(route, { minimumLevel: 2 }, { account })
+    expect(invoke).toHaveBeenNthCalledWith(1, 'start_xmpp_proxy', { server: route, minimumLevel: 2, account, certificateApproval: 'review-id' })
+    expect(invoke).toHaveBeenNthCalledWith(2, 'start_xmpp_proxy', { server: route, minimumLevel: 2, account })
+  })
+
   it('stops sign-in when the saved record cannot be read', async () => {
     invoke.mockRejectedValueOnce(new Error('unreadable'))
     await expect(tauriProxyAdapter.hasTrustedCertificate!('me@example.test')).rejects.toThrow('unreadable')

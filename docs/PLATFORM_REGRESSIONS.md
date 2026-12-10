@@ -15,8 +15,8 @@ and Android are distinct from browsers on those devices. The inventory describes
 required coverage, not successful test results.
 
 The connection family includes differences below the capability flag: desktop
-loads native CA certificates, iOS uses Apple's platform verifier, Android uses
-bundled Mozilla roots, and web delegates WSS trust to the browser. See
+loads native CA certificates, unpinned iOS accounts use Apple's platform verifier, and unpinned Android accounts use
+bundled Mozilla roots. Web delegates WSS trust to the browser. An [account pin](TLS_TRUST_POLICY.md#certificates-you-trust) uses exact-leaf validation in the native proxy on all three platforms and in the iOS notification helper. See
 `apps/fluux/src-tauri/src/xmpp_proxy/mod.rs`. In particular, a private root installed
 on Android is not automatically included in the current native app trust policy.
 Changes to these `cfg` branches require the corresponding native build and `tls`
@@ -175,10 +175,10 @@ the XMPP certificate identity. With verification enabled, a certificate valid fo
 that XMPP identity and trusted by the platform's actual native verifier must
 succeed. Where that verifier supports isolated disposable trust, supply the
 fixture root through that mechanism; an app profile alone does not establish
-native trust. Android instead uses bundled Mozilla roots, not private roots
+native trust. Unpinned Android accounts use bundled Mozilla roots, not private roots
 installed on the device: its successful fixture needs a chain trusted by those
 bundled roots, or the successful native-verifier case remains untested. Do not
-change the verifier or bypass verification to count that case as passing.
+change the verifier or bypass verification to count that case as passing. Test a pinned account separately: a private-authority leaf at a routed native endpoint must meet the supported numbered floor after exact fingerprint approval, with no WebSocket fallback.
 
 On each qualified platform, a wrong-identity certificate and an untrusted
 certificate must fail before XMPP authentication, without a ranked report. Test

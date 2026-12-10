@@ -118,14 +118,46 @@ pub(crate) async fn change_certificate(
     edit: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let _writing = SNAPSHOT_WRITE.lock().await;
-    let account = crate::xmpp_proxy::trusted::account_key(account);
-    // The extension's credential gate reads the shared snapshot, not this process's policy.
-    let revoked = tauri_plugin_push::write_preview(app, None).await;
-    drop_policy(&account)?;
-    revoked?;
-    edit()?;
+    replace_certificate_authority(
+        account,
+        tauri_plugin_push::preview_owner(app),
+        |owner| async move { tauri_plugin_push::revoke_preview_owner(app, &owner).await },
+        edit,
+    )
+    .await?;
     let _ = app.emit("notification-preview-certificate-changed", account);
     Ok(())
+}
+
+#[cfg(any(target_os = "ios", test))]
+async fn replace_certificate_authority<Read, Revoke>(
+    account: &str,
+    read: Read,
+    revoke: impl FnOnce(String) -> Revoke,
+    edit: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String>
+where
+    Read: std::future::Future<Output = Result<Option<String>, String>>,
+    Revoke: std::future::Future<Output = Result<(), String>>,
+{
+    // Publication shares SNAPSHOT_WRITE, so no other account can publish while we retire this owner.
+    let key = policy_key(account);
+    let revoked = match read.await {
+        Ok(Some(owner)) if policy_key(&owner) == key => revoke(owner).await,
+        Ok(_) => Ok(()),
+        Err(error) => Err(error),
+    };
+    // The helper must not reach credentials through an earlier generation even on a failed edit.
+    drop_policy(&key)?;
+    revoked?;
+    edit()
+}
+
+#[cfg(any(target_os = "ios", test))]
+fn policy_key(account: &str) -> String {
+    crate::xmpp_proxy::trusted::mobile_account_key(
+        account.split('/').next().unwrap_or(account).trim(),
+    )
 }
 
 #[cfg(target_os = "ios")]
@@ -157,17 +189,14 @@ pub async fn ios_notification_preview_publish(
         .and_then(|v| v.as_str())
         .ok_or("Invalid account")?;
     let domain = account_domain(jid)?;
-    let policy = held(
-        &crate::xmpp_proxy::trusted::account_key(jid),
-        policy_generation,
-    )?;
+    let policy = held(&policy_key(jid), policy_generation)?;
     if values.get("minimum").and_then(|v| v.as_u64()) != Some(u64::from(policy.level)) {
         return Err(POLICY_CHANGED.to_string());
     }
     let pin = certificate_fingerprint(jid, &domain)?;
     values.insert("domain".into(), serde_json::Value::String(domain));
     values.insert("trusted_fingerprint".into(), serde_json::json!(pin));
-    tauri_plugin_push::write_preview(&app, Some(snapshot)).await
+    tauri_plugin_push::write_preview(&app, snapshot).await
 }
 
 /// Reports the saved floor before any notification attempt for the account starts, and answers
@@ -181,10 +210,11 @@ pub async fn ios_notification_preview_policy(
 ) -> Result<Option<u64>, String> {
     let _writing = SNAPSHOT_WRITE.lock().await;
     crate::xmpp_proxy::trusted::ensure_open(&app);
+    let key = policy_key(&account_jid);
     match minimum_level {
-        Some(level) => set_policy(&account_jid, level).map(|policy| Some(policy.generation)),
+        Some(level) => set_policy(&key, level).map(|policy| Some(policy.generation)),
         // The app could not read or decode the saved floor: nothing may assume the previous one.
-        None => drop_policy(&account_jid).map(|()| None),
+        None => drop_policy(&key).map(|()| None),
     }
 }
 
@@ -227,8 +257,6 @@ const POLICY_REFUSED: &str = "minimum-level";
 #[tauri::command]
 pub async fn ios_notification_preview_material(
     account_jid: String,
-    // The canonical key the floor is saved under; the key cache keeps the account's own spelling.
-    policy_account: String,
     server: String,
     state: State<'_, Arc<OpenpgpState>>,
 ) -> Result<Material, String> {
@@ -238,6 +266,7 @@ pub async fn ios_notification_preview_material(
         .notification_subkeys(&account_jid)
         .map_err(|_| KEY_UNAVAILABLE.to_string())?;
     // Fails closed unless the app has reported the saved floor, so no snapshot assumes none.
+    let policy_account = policy_key(&account_jid);
     let policy = policy_of(&policy_account)?;
     let pinned = certificate_fingerprint(&account_jid, &domain)?.is_some();
     let endpoints = resolve_endpoints(&domain, &server, policy.level, pinned).await?;
@@ -258,14 +287,13 @@ pub async fn ios_notification_preview_material(
 #[tauri::command]
 pub async fn ios_notification_preview_provision(
     account_jid: String,
-    policy_account: String,
     policy_generation: u64,
     server: String,
     password: String,
     user_agent_id: String,
 ) -> Result<fluux_nse_openpgp::FastToken, String> {
     let request = engine_request(
-        (&account_jid, &policy_account, policy_generation),
+        (&account_jid, policy_generation),
         &server,
         (password, String::new()),
         &user_agent_id,
@@ -279,14 +307,13 @@ pub async fn ios_notification_preview_provision(
 #[tauri::command]
 pub async fn ios_notification_preview_invalidate(
     account_jid: String,
-    policy_account: String,
     policy_generation: u64,
     server: String,
     user_agent_id: String,
     token: String,
 ) -> Result<(), String> {
     let request = engine_request(
-        (&account_jid, &policy_account, policy_generation),
+        (&account_jid, policy_generation),
         &server,
         (String::new(), token),
         &user_agent_id,
@@ -307,12 +334,13 @@ fn account_domain(account_jid: &str) -> Result<String, String> {
 
 #[cfg(target_os = "ios")]
 async fn engine_request(
-    (account_jid, policy_account, policy_generation): (&str, &str, u64),
+    (account_jid, policy_generation): (&str, u64),
     server: &str,
     (password, fast_token): (String, String),
     user_agent_id: &str,
 ) -> Result<fluux_nse_openpgp::Request, String> {
-    let policy = held(policy_account, policy_generation)?;
+    let account = policy_key(account_jid);
+    let policy = held(&account, policy_generation)?;
     let domain = account_domain(account_jid)?;
     let pin = certificate_fingerprint(account_jid, &domain)?;
     let endpoints = resolve_endpoints(&domain, server, policy.level, pin.is_some()).await?;
@@ -329,7 +357,6 @@ async fn engine_request(
     .map_err(|_| "Invalid notification preview request".to_string())?;
     // Asked after each socket's TLS result and before every credential write, so a change
     // while features or a FAST verdict are pending still sends nothing.
-    let account = policy_account.to_owned();
     request.gate = Some(Arc::new(move |write| admit(&account, policy, write)));
     Ok(request)
 }
@@ -536,6 +563,59 @@ mod tests {
             Err(POLICY_CHANGED.to_string())
         );
         assert_eq!(held(account, again.generation), Ok(again));
+    }
+
+    // FLM-1215 phone scope: editing a pin retires its own preview even when the owner
+    // uses another spelling, but must not revoke a different account's capability.
+    #[tokio::test]
+    async fn pin_edits_retire_only_the_matching_preview_authority() {
+        use std::{cell::RefCell, future::ready};
+        let owner = "Éloïse@bücher.example";
+        let key = "éloïse@xn--bcher-kva.example";
+        let spelling = "E\u{301}loïse@BÜCHER.example/phone";
+        let other = "andre@xn--bcher-kva.example";
+        let other_policy = set_policy(other, 2).unwrap();
+        for (stored, revoke_result, edits) in [
+            (Ok(Some(owner.to_owned())), Ok(()), true),
+            (
+                Ok(Some(owner.to_owned())),
+                Err("revoke failed".to_owned()),
+                false,
+            ),
+            (Ok(Some(other.to_owned())), Ok(()), true),
+            (Ok(None), Ok(()), true),
+            (Err("storage unavailable".to_owned()), Ok(()), false),
+        ] {
+            let old = set_policy(key, 1).unwrap();
+            let writes = RefCell::new(Vec::new());
+            let matches_owner = stored
+                .as_ref()
+                .is_ok_and(|value| value.as_deref() == Some(owner));
+            let result = replace_certificate_authority(
+                spelling,
+                ready(stored),
+                |revoked| {
+                    assert_eq!(revoked, owner);
+                    writes.borrow_mut().push("revoke");
+                    ready(revoke_result)
+                },
+                || {
+                    assert!(held(key, old.generation).is_err());
+                    writes.borrow_mut().push("edit");
+                    Ok(())
+                },
+            )
+            .await;
+            assert_eq!(result.is_ok(), edits);
+            let expected: Vec<_> = (matches_owner.then_some("revoke"))
+                .into_iter()
+                .chain(edits.then_some("edit"))
+                .collect();
+            assert_eq!(writes.into_inner(), expected);
+            assert!(held(key, old.generation).is_err());
+            assert!(!admit(key, old, &mut || panic!("retired credentials")));
+            assert_eq!(held(other, other_policy.generation), Ok(other_policy));
+        }
     }
 
     // The approved plan requires every credential write to honor the current floor: a change must

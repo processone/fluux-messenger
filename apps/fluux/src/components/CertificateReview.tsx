@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { platform } from '@/platform'
 import {
@@ -13,7 +13,7 @@ interface CertificateReviewProps {
   /** The refusal text; a new one is a new attempt and withdraws the review. */
   rawError: string
   /** Signs in again; the native side runs a fresh handshake. */
-  onRetry: () => void
+  onRetry: (certificateApproval?: string) => void
 }
 
 /**
@@ -28,6 +28,8 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState('')
   const [message, setMessage] = useState('')
+  const submitted = useRef<string | null>(null)
+  const activeChallenge = useRef<string | null>(null)
   const { nativeXmppProxy: supported, shell } = platform()
   const fingerprintRequired = shell === 'mobile'
 
@@ -42,12 +44,14 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
     getCertificateReview(account).then(found => {
       if (!live) return
       challenge = found?.challenge ?? null
+      activeChallenge.current = challenge
       setReview(found)
     }, () => undefined)
     // Leaving, editing the address or a new attempt withdraws what was approved or pending.
     return () => {
       live = false
-      if (challenge) void withdrawCertificateReview(account, challenge).catch(() => undefined)
+      activeChallenge.current = null
+      if (challenge && challenge !== submitted.current) void withdrawCertificateReview(account, challenge).catch(() => undefined)
     }
   }, [account, rawError, supported])
 
@@ -74,9 +78,18 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
 
   const trust = async () => {
     try {
-      if (fingerprintRequired && !matches) return
-      await trustCertificate(account, review.challenge, empty ? review.fingerprint : typed)
-      onRetry()
+      if (fingerprintRequired && (!matches || submitted.current === review.challenge)) return
+      if (fingerprintRequired) submitted.current = review.challenge
+      try {
+        await trustCertificate(account, review.challenge, empty ? review.fingerprint : typed)
+      } catch (error) {
+        submitted.current = null
+        if (fingerprintRequired) void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
+        throw error
+      }
+      if (!fingerprintRequired) onRetry()
+      else if (activeChallenge.current === review.challenge) onRetry(review.challenge)
+      else void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
     } catch (error) {
       fail(error)
     }

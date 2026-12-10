@@ -74,6 +74,21 @@ describe('approved minimum connection routing contract', () => {
     expect(adapter.startProxy).not.toHaveBeenCalled()
   })
 
+  // FLM-1215 phone retry: an expired approval is a refusal, not permission to discover WSS.
+  it('carries a specific phone approval and refuses transport fallback when it is lost', async () => {
+    floor = 0
+    adapter.hasTrustedCertificate = vi.fn().mockResolvedValue(false)
+    vi.mocked(adapter.startProxy).mockRejectedValueOnce(new Error('Certificate approval expired'))
+    setup()
+    await expect(client.connect({ ...options, certificateApproval: 'review-id' }))
+      .rejects.toMatchObject({ kind: 'connection-policy' })
+    expect(adapter.startProxy).toHaveBeenCalledExactlyOnceWith('xmpp.fixture.test', undefined, {
+      account: options.jid, certificateApproval: 'review-id',
+    })
+    expect(boundary.discovery).not.toHaveBeenCalled()
+    expect(socket.connect).not.toHaveBeenCalled()
+  })
+
   // The approved plan keeps a level unavailable where the native provider cannot offer it:
   // the saved floor then fails before any client or proxy exists, never weakening.
   it('refuses a saved floor the native provider cannot offer', async () => {

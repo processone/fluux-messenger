@@ -29,6 +29,7 @@ production-tls = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 tls-trust-policy = { path = "tls-trust-policy", features = ["certificate-pin"] }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
@@ -107,9 +108,6 @@ tauri-plugin-http = "2"
 tauri-plugin-deep-link = "=2.6.1"
 # The notification extension's sign-in, which the app runs to issue and revoke its FAST token.
 fluux-nse-openpgp = { path = "nse-openpgp" }
-
-[target.'cfg(any(target_os = "ios", target_os = "android"))'.dependencies]
-icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 webpki-roots = "1"

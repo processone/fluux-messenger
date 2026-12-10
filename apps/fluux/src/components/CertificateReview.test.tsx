@@ -61,7 +61,7 @@ describe('CertificateReview', () => {
     fireEvent.change(field, { target: { value: FINGERPRINT } })
     expect(trust.disabled).toBe(false)
     fireEvent.click(trust)
-    await waitFor(() => expect(onRetry).toHaveBeenCalledOnce())
+    await waitFor(() => expect(onRetry).toHaveBeenCalledExactlyOnceWith('c1'))
     expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT)
   })
 

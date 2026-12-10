@@ -241,30 +241,55 @@ mod platform {
             .map_err(|e| e.to_string())
     }
 
-    /// Publishes or revokes the capability from the native connection policy owner.
-    pub async fn write_preview<R: Runtime>(
+    async fn preview_command<R: Runtime>(
         app: &tauri::AppHandle<R>,
-        snapshot: Option<serde_json::Value>,
+        input: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
-        if snapshot
-            .as_ref()
-            .is_some_and(|s| s.to_string().len() > 512 * 1024)
-        {
-            return Err("Notification snapshot too large".into());
-        }
-        let operation = if snapshot.is_some() {
-            "publish"
-        } else {
-            "revoke"
-        };
         app.state::<Push<R>>()
             .0
-            .run_mobile_plugin_async(
-                "setNotificationPreview",
-                serde_json::json!({"snapshot": snapshot, "operation": operation}),
-            )
+            .run_mobile_plugin_async("setNotificationPreview", input)
             .await
             .map_err(|error| error.to_string())
+    }
+
+    /// Publishes a capability prepared by the native connection policy owner.
+    pub async fn write_preview<R: Runtime>(
+        app: &tauri::AppHandle<R>,
+        snapshot: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        if snapshot.to_string().len() > 512 * 1024 {
+            return Err("Notification snapshot too large".into());
+        }
+        preview_command(
+            app,
+            serde_json::json!({"snapshot": snapshot, "operation": "publish"}),
+        )
+        .await
+    }
+
+    pub async fn preview_owner<R: Runtime>(
+        app: &tauri::AppHandle<R>,
+    ) -> Result<Option<String>, String> {
+        #[derive(serde::Deserialize)]
+        struct Owner {
+            account: Option<String>,
+        }
+        let answer = preview_command(app, serde_json::json!({"operation": "owner"})).await?;
+        serde_json::from_value::<Owner>(answer)
+            .map(|owner| owner.account)
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn revoke_preview_owner<R: Runtime>(
+        app: &tauri::AppHandle<R>,
+        owner: &str,
+    ) -> Result<(), String> {
+        preview_command(
+            app,
+            serde_json::json!({"operation": "revokeOwner", "account": owner}),
+        )
+        .await
+        .map(|_| ())
     }
 
     #[tauri::command]
@@ -277,7 +302,12 @@ mod platform {
         account: Option<String>,
         fast_token: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
-        if snapshot.is_some() || operation.as_deref() == Some("publish") {
+        if snapshot.is_some()
+            || matches!(
+                operation.as_deref(),
+                Some("publish" | "owner" | "revokeOwner")
+            )
+        {
             return Err(
                 "Notification previews must be published under a native connection policy".into(),
             );
@@ -323,4 +353,4 @@ mod platform {
 }
 
 #[cfg(target_os = "ios")]
-pub use platform::{init, write_preview};
+pub use platform::{init, preview_owner, revoke_preview_owner, write_preview};

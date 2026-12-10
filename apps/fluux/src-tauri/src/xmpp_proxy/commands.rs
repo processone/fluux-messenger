@@ -16,8 +16,26 @@ pub(crate) async fn start_xmpp_proxy(
     server: String,
     minimum_level: Option<u8>,
     account: Option<String>,
+    certificate_approval: Option<String>,
 ) -> Result<xmpp_proxy::ProxyStartResult, String> {
     super::trusted::ensure_open(&app);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let approval = certificate_approval
+        .as_deref()
+        .map(|challenge| {
+            let jid = account
+                .as_deref()
+                .ok_or("Certificate approval has no account")?;
+            super::trusted::claim_approval(jid, window.label(), challenge)
+        })
+        .transpose()?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let approval = {
+        if certificate_approval.is_some() {
+            return Err("Unexpected phone certificate approval".into());
+        }
+        None
+    };
     tokio::time::timeout(
         START_XMPP_PROXY_COMMAND_TIMEOUT,
         xmpp_proxy::start_proxy(
@@ -26,6 +44,7 @@ pub(crate) async fn start_xmpp_proxy(
             super::minimum::parse(minimum_level.unwrap_or(0))?,
             account,
             window.label().to_owned(),
+            approval,
         ),
     )
     .await
@@ -117,17 +136,15 @@ pub(crate) fn get_trusted_certificate(
     )
 }
 
-/// A phone retry must reach the native handshake even before enrollment has saved the pin.
+/// A saved pin requires native TLS; an unsaved approval travels only with its explicit retry.
 #[cfg(any(target_os = "ios", target_os = "android"))]
 #[tauri::command]
 pub(crate) fn requires_native_certificate_tls(
     app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
     account: String,
 ) -> Result<bool, String> {
     super::trusted::ensure_open(&app);
-    Ok(super::trusted::get(&account)?.is_some()
-        || super::trusted::has_approval(&account, window.label()))
+    Ok(super::trusted::get(&account)?.is_some())
 }
 
 /// The newest certificate this window's refused attempt for the account presented.

@@ -1,9 +1,10 @@
+import { withdrawCertificateReview } from '@/utils/certificateTrust'
 import { LoginMinimumConnectionLevel } from './MinimumConnectionLevel'
 import { acceptSavedMinimum, holdForMinimumSaves } from '@/utils/connectionMinimum'
 import { useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { reportStartupShell, isStartupRecoveryDisconnect } from '@/utils/startupRecovery'
-import React, { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { TextInput } from './ui/TextInput'
 import { useTranslation } from 'react-i18next'
 import { BrandMark } from './brand/BrandMark'
@@ -355,8 +356,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const jidValidation = validateBareJid(jid)
   const showJidError = jidTouched && !jidValidation.valid && jidValidation.reason === 'malformed'
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault()
+  const submitLogin = async (certificateApproval?: string) => {
     const loginJid = jid.trim()
     acceptSavedMinimum(loginJid)
     const minimumSaved = holdForMinimumSaves(loginJid)
@@ -427,7 +427,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         hasAutoConnected.current = true
         clearStartupReconnectCancellation()
         await minimumSaved().catch(showMinimumNotSaved)
-        await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: rememberMe })
+        await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: rememberMe, ...(certificateApproval ? { certificateApproval } : {}) })
       } catch (error) {
         stopSaving()
         throw error
@@ -463,7 +463,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         </div>
 
         {/* Login Form */}
-        <form ref={loginFormRef} onSubmit={handleSubmit} name="login" className="bg-fluux-sidebar rounded-xl p-7 space-y-4 border border-[color:var(--fluux-surface-divider)] shadow-[var(--fluux-shadow-overlay)]">
+        <form ref={loginFormRef} onSubmit={e => { e.preventDefault(); void submitLogin() }} name="login" className="bg-fluux-sidebar rounded-xl p-7 space-y-4 border border-[color:var(--fluux-surface-divider)] shadow-[var(--fluux-shadow-overlay)]">
           {/* JID Field */}
           <div>
             <label htmlFor="jid" className="block text-sm font-medium text-fluux-text mb-1.5">
@@ -637,7 +637,10 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
           {/* Error Message */}
           {error && (
             <LoginErrorPanel kind={errorKind ?? classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure}
-              account={jidValidation.valid ? jid.trim() : undefined} onRetry={() => loginFormRef.current?.requestSubmit()} />
+              account={jidValidation.valid ? jid.trim() : undefined} onRetry={approval => {
+                if (!approval) loginFormRef.current?.requestSubmit()
+                else void submitLogin(approval).finally(() => withdrawCertificateReview(jid.trim(), approval).catch(() => undefined))
+              }} />
           )}
 
           {/* Submit Button */}

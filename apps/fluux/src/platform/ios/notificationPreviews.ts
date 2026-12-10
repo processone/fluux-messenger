@@ -139,7 +139,7 @@ let refreshActive: (() => Promise<void>) | undefined
 let invalidateActive: (() => void) | undefined
 let stopActive: (() => Promise<void>) | undefined
 /** Accounts the native side holds a policy for; a floor change must reach every one of them. */
-const reported = new Set<string>()
+const reported = new Map<string, string>()
 /** Accounts whose floor is being changed: nothing may report their old floor until it is saved or refused. */
 const retiring = new Set<string>()
 /**
@@ -157,11 +157,11 @@ async function syncPolicy(spelling: string): Promise<number> {
     if (retiring.has(account)) throw SUPERSEDED
     minimumLevel = readConnectionMinimum(account)
   } catch (error) {
-    await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel: null })
+    await invoke('ios_notification_preview_policy', { accountJid: spelling, minimumLevel: null })
     throw error
   }
-  reported.add(account)
-  return invoke<number>('ios_notification_preview_policy', { accountJid: account, minimumLevel })
+  reported.set(account, spelling)
+  return invoke<number>('ios_notification_preview_policy', { accountJid: spelling, minimumLevel })
 }
 let unsubscribePolicyRetirement: (() => void) | undefined
 /**
@@ -179,7 +179,7 @@ async function retireAuthorities(account: string): Promise<void> {
       await write(null)
     } finally {
       const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('ios_notification_preview_policy', { accountJid: account, minimumLevel: null })
+      await invoke('ios_notification_preview_policy', { accountJid: reported.get(account) ?? account, minimumLevel: null })
     }
   })
 }
@@ -194,7 +194,7 @@ export function installIOSPolicyRetirement(): void {
     begin: retireAuthorities,
     end: account => {
       retiring.delete(account)
-      void enqueue(async () => { await syncPolicy(account) }).catch(() => {}).finally(() => { void refreshActive?.().catch(() => {}) })
+      void enqueue(async () => { await syncPolicy(reported.get(account) ?? account) }).catch(() => {}).finally(() => { void refreshActive?.().catch(() => {}) })
     },
   })
   unsubscribePolicyRetirement = subscribeConnectionMinimum(() => {
@@ -204,7 +204,7 @@ export function installIOSPolicyRetirement(): void {
       try {
         await write(null)
       } finally {
-        await Promise.allSettled([...new Set([...reported, ...(active ? [active] : [])])].map(syncPolicy))
+        await Promise.allSettled([...new Set([...reported.values(), ...(active ? [active] : [])])].map(syncPolicy))
       }
     }).catch(() => {}).finally(() => { void refreshActive?.().catch(() => {}) })
   })
@@ -236,7 +236,7 @@ async function write(snapshot: Record<string, unknown> | null, purge = false): P
       // A floor change since the release retired this invalidation with the rest.
       if (connectionMinimumRevision(released.account) !== revision) return
       return invoke('ios_notification_preview_invalidate', {
-        accountJid: released.account, policyAccount: canonicalAccount(released.account), policyGeneration,
+        accountJid: released.account, policyGeneration,
         server: getSession(released.account)?.server ?? '', userAgentId: released.userAgentId, token: released.token,
       })
     }).catch(() => {})
@@ -284,12 +284,12 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
     const found = session?.jid.split('/')[0] === account && session.password ? session : await getCredentials()
     const credentials = found?.jid.split('/')[0] === account ? found : null
     const material = await invoke<Record<string, unknown>>('ios_notification_preview_material', {
-      accountJid: account, policyAccount: canonicalAccount(account), server: credentials?.server || account.split('@')[1],
+      accountJid: account, server: credentials?.server || account.split('@')[1],
     })
     const { password } = await ensureExtensionCredential(account, {
       saved: async () => credentials,
       tokenStatus: (account) => invoke('plugin:push|set_notification_preview', { operation: 'fastToken', account }),
-      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, policyAccount: canonicalAccount(account), policyGeneration, ...request }),
+      provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, policyGeneration, ...request }),
       // Queued with retirement and purge, so a retired attempt's token is never stored after them.
       storeToken: (fastToken) => enqueue(async () => {
         if (live()) await invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken })
@@ -331,7 +331,7 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
   let stopCertificateListener: (() => void) | undefined
   void import('@tauri-apps/api/event').then(({ listen }) => listen<string>('notification-preview-certificate-changed', ({ payload }) => {
     const account = state().account
-    if (account && canonicalAccount(account) === payload) {
+    if (account && canonicalAccount(account) === canonicalAccount(payload)) {
       invalidateActive?.()
       schedule()
     }

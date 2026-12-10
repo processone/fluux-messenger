@@ -151,6 +151,10 @@ class PushPlugin: Plugin {
             let args = try invoke.parseArgs(PreviewArguments.self)
             mirrorQueue.async {
                 do {
+                    if args.operation == "owner" {
+                        let owner = try PreviewKeychain.checkedPublishedAccount()
+                        invoke.resolve(owner.map { ["account": $0] } ?? [:]); return
+                    }
                     guard let root = NotificationMirror.root else { throw PushError.sharedContainerUnavailable }
                     if args.operation == "fastToken" {
                         guard let account = args.account else { throw PreviewLedger.Failure.invalid }
@@ -185,13 +189,17 @@ class PushPlugin: Plugin {
                     // Revocation shares only the short state lock with worker reads and credential writes.
                     // It must complete even while an extension holds fast-token.lock on network I/O.
                     var released: PreviewToken?
-                    let session = try PreviewToken.withStateLock(root: root, onUnavailable: {
+                    let session: PreviewLedger.Session? = try PreviewToken.withStateLock(root: root, onUnavailable: {
                         // A failed lock must not leave the password/secret-key capability
                         // published after revoke or sign-out. Still report incomplete cleanup.
                         if args.operation == "revoke" || args.operation == "purge" {
                             try PreviewToken.revokeWithoutLock(purge: args.operation == "purge")
                         }
                     }) {
+                        if args.operation == "revokeOwner" {
+                            guard let owner = args.account else { throw PreviewLedger.Failure.invalid }
+                            guard try PreviewKeychain.checkedPublishedAccount() == owner else { return nil }
+                        }
                         try PreviewKeychain.write(nil)
                         if args.operation == "purge" || (account != nil && PreviewToken.stored()?.account != account) {
                             released = PreviewToken.stored().flatMap { $0.token.isEmpty ? nil : $0 }
@@ -550,7 +558,7 @@ private struct PreviewArguments: Decodable {
         let values = try decoder.container(keyedBy: Keys.self)
         operation = try values.decodeIfPresent(String.self, forKey: .operation) ?? "revoke"
         requestId = try values.decodeIfPresent(String.self, forKey: .requestId)
-        guard ["publish", "revoke", "purge", "merge", "claimApp", "fastToken", "storeFastToken"].contains(operation) else { throw PreviewLedger.Failure.invalid }
+        guard ["publish", "revoke", "purge", "merge", "claimApp", "fastToken", "storeFastToken", "owner", "revokeOwner"].contains(operation) else { throw PreviewLedger.Failure.invalid }
         account = try values.decodeIfPresent(String.self, forKey: .account)
         fastToken = try values.decodeIfPresent(PreviewToken.self, forKey: .fastToken)
         deltas = try values.decodeIfPresent([PreviewLedger.Delta].self, forKey: .deltas)

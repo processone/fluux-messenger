@@ -35,7 +35,7 @@ export const tauriProxyAdapter: ProxyAdapter = {
     try {
       const result = await invoke<{ url: string }>(
         'start_xmpp_proxy',
-        { server, ...(policy ? { minimumLevel: policy.minimumLevel } : {}), ...(context ? { account: context.account } : {}) },
+        { server, ...(policy ? { minimumLevel: policy.minimumLevel } : {}), ...(context ? { account: context.account } : {}), ...(context?.certificateApproval ? { certificateApproval: context.certificateApproval } : {}) },
       )
       console.info(
         `[ProxyAdapter] op#${opId} start_xmpp_proxy ok in ${Date.now() - startedAt}ms url=${result.url}`

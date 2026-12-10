@@ -11,7 +11,7 @@ interface LoginErrorPanelProps {
   discoveryFailure?: DiscoveryFailure | null
   /** Bare address of the refused sign-in, with a way to retry it; both enable certificate review. */
   account?: string
-  onRetry?: () => void
+  onRetry?: (certificateApproval?: string) => void
 }
 
 /** Map a cert sub-class (from `extractTransportErrorClass`) to its body i18n key. */

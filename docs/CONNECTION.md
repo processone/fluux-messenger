@@ -124,7 +124,7 @@ With No minimum, when the connection drops, the SDK's reconnection logic:
 3. If a direct WebSocket fails in a native app with a non-terminal error, falls back to the proxy and keeps using it for the rest of the session. The proxy target is the server the user signed in with, or the JID domain when that server was an explicit WebSocket URL.
 4. Attempts Stream Management session resumption (XEP-0198) if state is available.
 
-Terminal errors, such as refused authentication or a resource conflict, end the attempt without a fallback. A numbered minimum instead starts a fresh native listener for every reconnect and never falls back (see [Connection Resolution](#connection-resolution)). An account with a trusted server certificate (desktop) never uses a WebSocket either: every sign-in and reconnect goes through the native proxy, and a *Certificate changed* refusal ends automatic reconnection.
+Terminal errors, such as refused authentication or a resource conflict, end the attempt without a fallback. A numbered minimum instead starts a fresh native listener for every reconnect and never falls back (see [Connection Resolution](#connection-resolution)). An account with a trusted server certificate (native apps) never uses a WebSocket either: every sign-in and reconnect goes through the native proxy, and a *Certificate changed* refusal ends automatic reconnection.
 
 The session keeps the requested server and authentication parameters separately from the resolved transport: its WebSocket URL and whether it uses the native proxy. An explicitly supplied loopback WebSocket URL remains a direct WebSocket transport. Every proxy start uses the requested server, or the JID domain for an explicit WebSocket request, and goes through the full resolution path. A proxy listener stays bound to the target it was started for. A No minimum sign-in or reconnect reuses a running listener only when it was also started under No minimum for the same target and the same account. Any other listener, for another target such as the previous account's server or for a numbered minimum, is stopped and replaced. Neither the sign-in fallback nor the reconnect fallback goes through a listener set up for a previous endpoint.
 
@@ -191,7 +191,7 @@ After those shared steps, the platform paths differ:
 - In native apps, a discovered or configured WebSocket endpoint is tried first. If it fails,
   or if neither exists, the native TCP/TLS proxy performs SRV resolution.
 
-An account with a trusted certificate (desktop only, see [Certificates you trust](TLS_TRUST_POLICY.md#certificates-you-trust-desktop)) also skips WebSocket discovery, the configured fallback and the WebSocket step: it signs in over native direct TLS or STARTTLS only, an explicit `wss://` address is refused, and a failing native start is not recovered by a WebSocket.
+An account with a trusted certificate (see [Certificates you trust](TLS_TRUST_POLICY.md#certificates-you-trust)) also skips WebSocket discovery, the configured fallback and the WebSocket step: it signs in over native direct TLS or STARTTLS only, an explicit `wss://` address is refused, and a failing native start is not recovered by a WebSocket.
 
 A numbered minimum (desktop, and mobile builds that report the level) bypasses WebSocket discovery and fallback. Every sign-in,
 session restore and reconnect uses a fresh native direct TLS or STARTTLS attempt;

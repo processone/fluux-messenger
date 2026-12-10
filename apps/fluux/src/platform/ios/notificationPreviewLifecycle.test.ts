@@ -4,7 +4,7 @@ import type { XMPPClient } from '@fluux/sdk/core'
 import { setPlatformForTesting } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { setOpenPGPTrustView } from '@/e2ee/openpgpTrustView'
-import { commitConnectionMinimum, readConnectionMinimum, saveConnectionMinimum } from '@/utils/connectionMinimum'
+import { canonicalAccount, commitConnectionMinimum, readConnectionMinimum, saveConnectionMinimum } from '@/utils/connectionMinimum'
 import { useIOSPreviewSettingsStore } from './previewSettings'
 import { startIOSNotificationPreviews, setIOSNotificationPreviews, purgeIOSNotificationPreviews, resetIOSPolicyRetirementForTesting } from './notificationPreviews'
 vi.mock('@fluux/sdk', async (importOriginal) => {
@@ -13,7 +13,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
   return { ...sdk, connectionStore }
 })
 const lab = vi.hoisted(() => ({
-  shared: null as Record<string, unknown> | null, reads: 0, password: 'synthetic', materialError: null as string | null,
+  shared: null as Record<string, unknown> | null, reads: 0, password: 'synthetic', sessionJid: 'bob@nse.invalid', materialError: null as string | null,
   token: null as Record<string, unknown> | null, provisionError: null as string | null,
   provisioned: [] as Record<string, unknown>[], invalidated: [] as Record<string, unknown>[],
   policy: [] as { accountJid: string; minimumLevel: number | null }[],
@@ -27,13 +27,19 @@ const lab = vi.hoisted(() => ({
   // Native order of events: the saved floor must be reported before material or a token attempt.
   order: [] as string[],
 }))
-vi.mock('@/utils/sessionStorage', () => ({ getSession: () => ({ jid: 'bob@nse.invalid', password: lab.password, server: 'tls://127.0.0.1:15223' }) }))
+const pinEvents = vi.hoisted(() => new Set<(event: { payload: string }) => void>())
+vi.mock('@tauri-apps/api/event', () => ({ listen: async (name: string, handler: (event: { payload: string }) => void) => {
+  if (name !== 'notification-preview-certificate-changed') return () => {}
+  pinEvents.add(handler)
+  return () => { pinEvents.delete(handler) }
+} }))
+vi.mock('@/utils/sessionStorage', () => ({ getSession: () => ({ jid: lab.sessionJid, password: lab.password, server: 'tls://127.0.0.1:15223' }) }))
 vi.mock('@/utils/keychain', () => ({ getCredentials: async () => null }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: Record<string, unknown>) => {
   if (command === 'ios_notification_preview_policy') {
     lab.policy.push(args as never); lab.order.push('policy'); await lab.hold.policy
     // As notification_previews.rs numbers it: a dropped or changed floor starts a new generation.
-    const account = args.accountJid as string
+    const account = canonicalAccount(args.accountJid as string)
     const level = args.minimumLevel as number | null
     if (level == null) { lab.generations.delete(account); return null }
     if (lab.generations.get(account)?.level !== level) lab.generations.set(account, { level, id: ++lab.generation })
@@ -50,7 +56,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: R
   if (command === 'ios_notification_preview_invalidate') { lab.invalidated.push(args); return }
   if (command === 'ios_notification_preview_publish') {
     const snapshot = args.snapshot as Record<string, unknown>
-    const policy = lab.generations.get(snapshot.account as string)
+    const policy = lab.generations.get(canonicalAccount(snapshot.account as string))
     if (!policy || args.policyGeneration !== policy.id || snapshot.minimum !== policy.level) throw 'policy-changed'
     lab.order.push('snapshot:publish')
     lab.shared = snapshot
@@ -58,7 +64,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: R
     return
   }
   if (command !== 'plugin:push|set_notification_preview') return
-  if (args.operation === 'fastToken') return { userAgentId: 'synthetic-agent', present: lab.token != null }
+  if (args.operation === 'fastToken') { lab.order.push('token:read'); return { userAgentId: 'synthetic-agent', present: lab.token != null } }
   if (args.operation === 'storeFastToken') { lab.token = args.fastToken as Record<string, unknown>; lab.stored.push(lab.token); return }
   lab.order.push(`snapshot:${String(args.operation)}`)
   if (args.operation === 'revoke') { await lab.hold.revoke; if (lab.revokeError) throw lab.revokeError }
@@ -83,7 +89,7 @@ describe('account-scoped notification provisioning triggers', () => {
       getTrustState: () => ({ status: 'sealed' }), getOwnKeyConflict: () => null,
       getKeyDecisions: () => ({}), subscribeTrustView: () => () => {},
     }, { onConversationSecurityChanged: (listener) => { keyListeners.add(listener); return () => { keyListeners.delete(listener) } } })
-    localStorage.clear(); lab.shared = null; lab.reads = 0; lab.password = 'synthetic'; lab.materialError = null
+    localStorage.clear(); lab.shared = null; lab.reads = 0; lab.password = 'synthetic'; lab.sessionJid = 'bob@nse.invalid'; lab.materialError = null
     lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.materials = []; lab.order = []; lab.hold = {}; lab.published = []; lab.revokeError = null; lab.generations.clear(); lab.stored = []
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     connectionStore.getState().setJid('bob@nse.invalid/fixture')
@@ -235,12 +241,14 @@ describe('account-scoped notification provisioning triggers', () => {
     await vi.waitFor(() => expect(lab.policy.at(-1)).toEqual({ accountJid: 'bob@nse.invalid', minimumLevel: 2 }))
     expect(lab.policy.every(entry => entry.accountJid === 'bob@nse.invalid')).toBe(true)
   })
-  // Notification keys and tokens are stored under the account's own spelling; only the floor is
-  // looked up under the canonical one, so another spelling keeps its previews.
-  it('asks for preview material under the account spelling and the canonical policy key', async () => {
-    connectionStore.getState().setJid('Bob@NSE.invalid/fixture')
+  // FLM-1219: the native policy owner derives its key without changing the address used for keys.
+  it('publishes an internationalized account without rewriting the spelling used for keys', async () => {
+    lab.sessionJid = 'Éloïse@BÜCHER.example'
+    connectionStore.getState().setJid('Éloïse@BÜCHER.example/fixture')
     stop = startIOSNotificationPreviews({ e2ee: { getPlugin: () => ({ getOwnFingerprint: () => 'synthetic-own', notificationVerifierSnapshot: () => peers }) } } as unknown as XMPPClient)
-    await vi.waitFor(() => expect(lab.materials[0]).toMatchObject({ accountJid: 'Bob@NSE.invalid', policyAccount: 'bob@nse.invalid' }))
+    await vi.waitFor(() => expect(lab.shared?.account).toBe('Éloïse@BÜCHER.example'))
+    expect(lab.materials[0]).toMatchObject({ accountJid: 'Éloïse@BÜCHER.example' })
+    expect(lab.policy[0]).toEqual({ accountJid: 'Éloïse@BÜCHER.example', minimumLevel: 0 })
   })
   // Native retirement is acknowledged before the floor is persisted: a save that outran it
   // would leave the old native generation eligible beside the new saved floor.
@@ -333,6 +341,30 @@ describe('account-scoped notification provisioning triggers', () => {
       expect(lab.provisioned).toHaveLength(1)
       expect(lab.provisioned[0].policyGeneration).toBe(lab.generations.get('bob@nse.invalid')!.id)
     } finally { material.release() }
+  })
+  // FLM-1219: replacing or forgetting the active pin retires work which has prepared material
+  // but not yet handed a credential to the native provisioner.
+  it('only provisions for fresh material after the native pin changes', async () => {
+    const old = deferred()
+    const provision = deferred()
+    lab.hold.material = old.promise
+    lab.hold.provision = provision.promise
+    try {
+      stop = startIOSNotificationPreviews(client)
+      await vi.waitFor(() => expect(lab.materials).toHaveLength(1))
+      await vi.waitFor(() => expect(pinEvents.size).toBe(1))
+      const firstGeneration = lab.generations.get('bob@nse.invalid')!.id
+      // Native retirement drops the policy before notifying the app of either edit.
+      lab.generations.delete('bob@nse.invalid')
+      lab.hold.material = undefined
+      pinEvents.forEach(listener => listener({ payload: 'Bob@NSE.invalid' }))
+      await vi.waitFor(() => expect(lab.provisioned).toHaveLength(1))
+      old.release()
+      await vi.waitFor(() => expect(lab.order.filter(step => step === 'token:read')).toHaveLength(2))
+      provision.release()
+      await vi.waitFor(() => expect(lab.shared?.account).toBe('bob@nse.invalid'))
+      expect(lab.provisioned.map(args => args.policyGeneration)).toEqual([firstGeneration + 1])
+    } finally { old.release(); provision.release() }
   })
   // The same rule once the command is already running: its token belongs to the retired authority.
   it('does not store a token issued to a sign-in that was retired while it ran', async () => {
@@ -480,7 +512,7 @@ describe('account-scoped notification provisioning triggers', () => {
   it('activation issues the extension token once and the snapshot then needs no password', async () => {
     stop = startIOSNotificationPreviews(client)
     await setIOSNotificationPreviews(true)
-    expect(lab.provisioned).toEqual([{ accountJid: 'bob@nse.invalid', policyAccount: 'bob@nse.invalid', policyGeneration: lab.generations.get('bob@nse.invalid')!.id, server: 'tls://127.0.0.1:15223', password: 'synthetic', userAgentId: 'synthetic-agent' }])
+    expect(lab.provisioned).toEqual([{ accountJid: 'bob@nse.invalid', policyGeneration: lab.generations.get('bob@nse.invalid')!.id, server: 'tls://127.0.0.1:15223', password: 'synthetic', userAgentId: 'synthetic-agent' }])
     expect(lab.token).toMatchObject({ account: 'bob@nse.invalid', userAgentId: 'synthetic-agent', token: 'synthetic-token' })
     lab.password = ''
     keysChanged('alice@nse.invalid')
@@ -493,7 +525,7 @@ describe('account-scoped notification provisioning triggers', () => {
     await setIOSNotificationPreviews(true)
     await setIOSNotificationPreviews(false)
     await vi.waitFor(() => expect(lab.invalidated).toEqual([{
-      accountJid: 'bob@nse.invalid', policyAccount: 'bob@nse.invalid', policyGeneration: lab.generations.get('bob@nse.invalid')!.id,
+      accountJid: 'bob@nse.invalid', policyGeneration: lab.generations.get('bob@nse.invalid')!.id,
       server: 'tls://127.0.0.1:15223', userAgentId: 'synthetic-agent', token: 'synthetic-token',
     }]))
   })

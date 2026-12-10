@@ -241,7 +241,7 @@ certificate the verifier rejected, a device whose provider cannot offer the floo
 an unreachable server; an attempt dropped locally because the floor changed is not
 shown as a server problem. The generic notification fallback stays in place.
 
-## Certificates you trust (desktop)
+## Certificates you trust
 
 A server whose certificate has no known issuer (self-signed, or signed by a private authority)
 is refused like any other untrusted certificate, under every minimum. The numbered levels do
@@ -261,9 +261,10 @@ risk, and Cancel is the default.
   newest refusal for an account replaces the earlier challenge and withdraws its approval,
   except a refusal from another endpoint of the same retry (a domain whose SRV lists direct
   TLS and STARTTLS refuses at the first before the approved one is tried). Trusting, with a matching field (or an empty one on desktop), approves the challenge for that window, XMPP domain, address, port and route
-  (direct TLS or STARTTLS); the next matching handshake consumes the approval, and it
-  expires after two minutes. Cancel only closes the form, and nothing is trusted until the
-  fresh handshake succeeds.
+  (direct TLS or STARTTLS). On iPhone and Android, only the explicit retry can claim the
+  approval; it fails if the approval was withdrawn, has expired, or names another endpoint.
+  On desktop the next matching handshake consumes it. The approval expires after two minutes,
+  and nothing is trusted until the fresh handshake succeeds.
 - **Check before secrets.** The handshake that consumes the challenge compares the leaf's
   SHA-256 exactly, checks the name and dates, and verifies the handshake signature against
   the leaf's key. Only then is the certificate saved, after the minimum-level gate. No
@@ -289,7 +290,7 @@ developer flag `--dangerous-insecure-tls` remains a bypass that meets no minimum
 
 On iPhone, the protected notification snapshot carries the saved fingerprint for its account.
 The helper checks the same exact leaf, name, dates and handshake signature before sign-in.
-A certificate change retires the shared snapshot before the app replaces or removes the pin.
+A certificate change retires the matching account’s shared snapshot and native policy generation before the app replaces or removes the pin.
 A preview without a pin still uses the helper’s bundled roots; unpinned app sign-in still uses
 Apple trust on iPhone and the bundled public roots on Android.
 
