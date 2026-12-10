@@ -103,7 +103,7 @@ function SavedPreview({ entry, index, total, onRemove, onOpen }: {
 
   return (
     <div className="flex flex-col h-full bg-fluux-surface/50" data-testid="saved-preview">
-      <header className="h-14 px-4 flex items-center border-b border-fluux-bg shadow-sm gap-3" {...dragRegionProps}>
+      <header className="pane-header px-4 flex items-center border-b border-fluux-bg shadow-sm gap-3" {...dragRegionProps}>
         <ConversationAvatar entry={entry} name={name} />
         <div className="flex-1 min-w-0">
           <div className="type-view-title text-fluux-text truncate !leading-tight">{name}</div>

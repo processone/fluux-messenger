@@ -3,13 +3,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setPlatformForTesting } from '@/platform'
 import { useIosPaneNavigation, type IosPaneEntry } from './useIosPaneNavigation'
 
+// The width query answers from the window, as a browser's does; the other query asked is reduced motion.
+const media = (reducedMotion: boolean) => (query: string) =>
+  ({ matches: query === '(min-width: 768px)' ? window.innerWidth >= 768 : reducedMotion && query.includes('reduced-motion') }) as MediaQueryList
+
 describe('iOS pane navigation', () => {
   let pane: HTMLElement
   let restore: () => void
   let width: number
   beforeEach(() => {
     vi.useFakeTimers()
-    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
+    vi.stubGlobal('matchMedia', vi.fn(media(false)))
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     width = window.innerWidth
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 })
@@ -76,7 +80,7 @@ describe('iOS pane navigation', () => {
   })
 
   it('respects reduced motion while still requiring release', () => {
-    vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList)
+    vi.spyOn(window, 'matchMedia').mockImplementation(media(true))
     const back = vi.fn()
     const ref = { current: pane }
     const { result } = renderHook(() => useIosPaneNavigation(ref, true, back))
@@ -179,7 +183,7 @@ describe('iOS pane navigation', () => {
       expect(notAnimated.result.current.preview).toBe(false)
       notAnimated.unmount()
 
-      vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList)
+      vi.spyOn(window, 'matchMedia').mockImplementation(media(true))
       const reduced = render({ shown: false, animated: true })
       reduced.rerender({ entry: { shown: true, animated: true }, id: null })
       expect(reduced.result.current.preview).toBe(false)
@@ -229,7 +233,7 @@ describe('iOS pane navigation', () => {
     })
 
     it('navigates at once with reduced motion', () => {
-      vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList)
+      vi.spyOn(window, 'matchMedia').mockImplementation(media(true))
       const ref = { current: pane }
       const navigate = vi.fn()
       const { result } = renderHook(() => useIosPaneNavigation(ref, true, vi.fn()))

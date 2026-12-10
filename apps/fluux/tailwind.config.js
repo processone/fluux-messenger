@@ -155,6 +155,14 @@ export default {
       // width+platform *layout* query, not a *capability* query.)
       addVariant('can-hover', '@media (hover: hover) and (pointer: fine)')
       addVariant('touch', '@media (hover: none), (pointer: coarse)')
+      // Pane-mode variants. `multi-pane:` is wherever the list and the conversation are both on
+      // screen (beside each other, or the list sliding over) and replaces `md:` where `md:` meant
+      // "not one pane at a time". Outside compact landscape the width rule stays a media query:
+      // on Linux WebKit a script-set attribute lagged seconds behind a window resize.
+      // In compact landscape, hooks/usePaneMode decides and sets <html data-panes>.
+      const wide = '@media (min-width: 768px) { :root:not([data-compact-landscape]) & }'
+      addVariant('two-pane', [wide, ':root[data-compact-landscape][data-panes="two"] &'])
+      addVariant('multi-pane', [wide, ':root[data-compact-landscape] &'])
     }),
   ],
 }

@@ -49,12 +49,14 @@ import { setPlatformForTesting } from './platform'
 import { ShellSettledProbe } from './demo/shellSettledProbe'
 import { installMobileViewport } from './utils/mobileViewport'
 import { installEdgeTop } from './utils/edgeTop'
+import { installPaneMode } from './hooks/usePaneMode'
 import { installScrollbarReveal } from './utils/scrollbarReveal'
 import { installFocusRings } from './utils/focusRings'
 import { useAdvancedModeStore } from './stores/advancedModeStore'
 import { loadNativeMinimumLevels } from './utils/nativeMinimumLevels'
 
 installEdgeTop()
+installPaneMode()
 installMobileViewport()
 installScrollbarReveal()
 installFocusRings()
