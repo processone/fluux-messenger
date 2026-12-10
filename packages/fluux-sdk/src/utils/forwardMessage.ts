@@ -1,5 +1,8 @@
-import { forwardedCopyQuoteRange } from '@fluux/sdk'
-import type { BaseMessage, ForwardedCopy, DataReference, MentionReference, MessageReference } from '@fluux/sdk'
+import { getBareJid } from '../core/jid'
+import type { BaseMessage, DataReference, FileAttachment, ForwardedCopy, ForwardedCopyInput, MentionReference, MessageReference } from '../core/types'
+import { forwardedCopyQuoteRange } from './forwardedCopyQuote'
+import { forwardedFileName } from './forwardOrigin'
+import { quoteAuthor } from './quoteAuthor'
 
 /** The source text a forward quotes: who wrote it and what it said. */
 export interface ForwardQuote {
@@ -35,7 +38,7 @@ export function forwardSourceIds(message: { id: string; originId?: string; stanz
 const MAX_COPY_CHARACTERS = 4000
 
 /** The structured copy of the source; null when it cannot be built (no author address or no text). */
-export function buildForwardedCopy(quote?: ForwardQuote): { from: string; text: string; timestamp?: number; type?: 'chat' | 'groupchat'; id?: string; stanzaId?: string; stanzaIdBy?: string } | null {
+export function buildForwardedCopy(quote?: ForwardQuote): ForwardedCopyInput | null {
   const text = quote?.text.trim()
   if (!quote?.from || !text) return null
   return {
@@ -99,7 +102,7 @@ export function composeForward(comment: string, link: string | undefined, quote?
 export function composeForwardWithCopy(comment: string, link: string | undefined, quote?: ForwardQuote): {
   body: string
   references: DataReference[]
-  forwarded: { from: string; text: string; timestamp?: number; type?: 'chat' | 'groupchat'; id?: string; stanzaId?: string; stanzaIdBy?: string; fromEncrypted?: boolean; fallback: { begin: number; end: number } }
+  forwarded: ForwardedCopyInput & { fallback: { begin: number; end: number } }
 } | null {
   const copy = buildForwardedCopy(quote)
   if (!copy) return null
@@ -120,11 +123,6 @@ export function forwardFallbackRange(references?: MessageReference[]): { begin: 
   return undefined
 }
 
-/** The quote that only stands in for a copy the reader shows; undefined when there is no marked copy or the body changed since. */
-export function forwardedCopyFallbackRange(message: Pick<BaseMessage, 'body' | 'forwarded' | 'isRetracted'>): { begin: number; end: number } | undefined {
-  return forwardedCopyQuoteRange(message)
-}
-
 /**
  * Remove only the marked [begin, end) interval, keeping text on both sides. A mention
  * after it moves up with the text; one inside it is dropped. The range is a forward's
@@ -134,7 +132,7 @@ export function withoutForwardFallback(message: Pick<BaseMessage, 'body' | 'refe
   body: string
   mentions?: MentionReference[]
 } {
-  const range = copyShown ? forwardedCopyFallbackRange(message) : forwardFallbackRange(message.references)
+  const range = copyShown ? forwardedCopyQuoteRange(message) : forwardFallbackRange(message.references)
   if (!range || range.end > message.body.length) return { body: message.body, mentions }
   const before = message.body.slice(0, range.begin).trimEnd()
   const rest = message.body.slice(range.end)
@@ -158,4 +156,42 @@ export function editableForward(message: Pick<BaseMessage, 'body' | 'references'
   // Only a quote that closes the body can be set aside from the comment above it.
   if (!range || range.begin >= range.end || range.end !== message.body.length) return { body: message.body }
   return { body: message.body.slice(0, range.begin).trimEnd(), forwardQuote: message.body.slice(range.begin, range.end) }
+}
+
+/** A message from an encrypted chat may only be forwarded into an encrypted chat; rooms have no encryption. */
+export function forwardRequiresEncryption(source: Pick<BaseMessage, 'type' | 'securityContext'>): boolean {
+  return source.type === 'chat' && !!source.securityContext
+}
+
+/**
+ * What a forward of this message would quote: its text, with a copy it holds flattened into it so
+ * forwards do not nest, or else its file's name, so the forward still names its sender. Empty when
+ * the message cannot be read.
+ */
+export function forwardQuoteText(
+  source: Pick<BaseMessage, 'body' | 'references' | 'forwarded' | 'isRetracted' | 'encryptedPayload' | 'unsupportedEncryption'>,
+  attachment?: FileAttachment,
+): string {
+  if (source.isRetracted || source.encryptedPayload || source.unsupportedEncryption) return ''
+  const text = source.forwarded
+    ? forwardableText(withoutForwardFallback(source, undefined, true).body, source.forwarded)
+    : source.body
+  if (text.trim()) return text
+  return attachment ? forwardedFileName(attachment) : ''
+}
+
+/** The quote of a source message; undefined when there is nothing to quote. */
+export function forwardQuote(source: BaseMessage, attachment: FileAttachment | undefined, ownNickname: string | null | undefined): ForwardQuote | undefined {
+  const text = forwardQuoteText(source, attachment)
+  if (!text.trim()) return undefined
+  const room = source.type === 'groupchat'
+  return {
+    author: quoteAuthor(source, ownNickname),
+    text,
+    from: room ? source.from : getBareJid(source.from),
+    type: source.type,
+    timestamp: source.timestamp.getTime(),
+    ...forwardSourceIds(source, room ? getBareJid(source.from) : undefined),
+    ...(forwardRequiresEncryption(source) && { fromEncrypted: true }),
+  }
 }

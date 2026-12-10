@@ -21,10 +21,9 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 vi.mock('@fluux/sdk', async () => ({
   matchNameOrJid: (await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')).matchNameOrJid,
   useRoster: () => ({ contacts: [{ jid: 'emma@fluux.chat', name: 'Emma' }] }),
-  useChatActions: () => ({
-    sendMessage: (to: string, body: string, options?: unknown) => (session.chat as Chat).sendMessage(to, body, options as never),
-  }),
-  useRoomActions: () => ({ sendMessage: vi.fn() }),
+  forwardQuoteText: (await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')).forwardQuoteText,
+  forwardRequiresEncryption: (await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')).forwardRequiresEncryption,
+  useXMPPContext: () => ({ client: { messages: session.chat } }),
   roomStore: { getState: () => ({ rooms: new Map() }) },
   chatStore: { getState: () => ({ conversations: new Map() }) },
 }))
@@ -45,7 +44,9 @@ function script() {
 }
 
 const forwardTo = (comment: string) => {
-  render(<ForwardMessageModal link={link} quote={{ author: 'Bob', text: 'Ship it', from: `${roomJid}/Bob` }} onClose={vi.fn()} />)
+  const source = { type: 'groupchat' as const, id: 'g1', stanzaId: undefined, originId: undefined, from: `${roomJid}/Bob`,
+    body: 'Ship it', timestamp: new Date(1731490000000), isOutgoing: false }
+  render(<ForwardMessageModal link={link} source={source} onClose={vi.fn()} />)
   fireEvent.change(screen.getByLabelText('chat.forwardDestination'), { target: { value: 'em' } })
   fireEvent.keyDown(screen.getByLabelText('chat.forwardDestination'), { key: 'Enter' })
   fireEvent.change(screen.getByLabelText('chat.forwardComment'), { target: { value: comment } })

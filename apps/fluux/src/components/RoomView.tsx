@@ -1,5 +1,4 @@
 import { iosHaptic } from '@/platform/ios/haptics'
-import { editableForward } from '../utils/forwardMessage'
 import { isSpamModerated } from '@/utils/spamModeration'
 import { SpamModerationOption } from './SpamModerationOption'
 import { RoomReadBadge } from './RoomReadMarkers'
@@ -9,7 +8,7 @@ import { flushSync } from 'react-dom'
 import { shallow } from 'zustand/shallow'
 import { useTranslation } from 'react-i18next'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
-import { getRoomModerationId, archiveReference, senderReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, type RoomMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
+import { getRoomModerationId, archiveReference, senderReference, useRoomActive, usePolls, useRoomModeration, useRoomManagement, useRoomEntity, useContactIdentities, getBareJid, generateConsistentColorHexSync, createMessageLookup, useReferencedMessage, useRoomMessageSnapshots, resolveRoomMessageSnapshot, isMessageFromIgnoredUser, isReplyToIgnoredUser, filterIgnoredReactions, canKick, canBan, getAvailableAffiliations, getAvailableRoles, getMyReactions, WhisperCounterpartGoneError, getStorageScopeJid, editableForward, type RoomMessage, type Room, type RoomOccupant, type MentionReference, type ChatStateNotification, type ContactIdentity, type FileAttachment, type RoomAffiliation, type RoomRole, type PollData } from '@fluux/sdk'
 import { useConnectionStore, useIgnoreStore, useRoomStore } from '@fluux/sdk/react'
 import { ignoreStore, roomStore, type IgnoredUser } from '@fluux/sdk/stores'
 import { useMentionAutocomplete, useMessageHoverState, useConversationDraft, useTimeFormat, useContextMenu, useWhisperCounterpartPresent, useRoomOccupantCountBelow, occupantsCoverRoom } from '@/hooks'
@@ -1694,7 +1693,7 @@ interface RoomMessageInputProps {
   onRegisterDraftResume?: RegisterDraftResume
   roomJid: string
   textareaRef?: React.RefObject<ComposerInputElement | null>
-  sendMessage: (roomJid: string, body: string, options?: { replyTo?: { id: string; to: string; fallback?: { author: string; body: string } }; references?: MentionReference[]; attachment?: FileAttachment }) => Promise<string>
+  sendMessage: (roomJid: string, body: string, options?: { replyTo?: { message: RoomMessage }; references?: MentionReference[]; attachment?: FileAttachment }) => Promise<string>
   sendCorrection: (roomJid: string, messageId: string, newBody: string, attachment?: FileAttachment) => Promise<void>
   retractMessage: (roomJid: string, messageId: string) => Promise<void>
   sendChatState: (roomJid: string, state: ChatStateNotification) => Promise<void>
@@ -2120,17 +2119,8 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
     if (getStorageScopeJid() !== sendingAccount) return false
     const sendReply = replyingTo ? await resolveRoomMessageSnapshot(replyingTo) : undefined
     const sendReplyIsSpam = !!sendReply && isSpamModerated(sendReply)
-    // Include reply info if replying to a message
-    // SDK resolves stanzaId vs id for the protocol reference (XEP-0461)
-    let replyTo: { id: string; stanzaId?: string; to: string; fallback?: { author: string; body: string } } | undefined
-    if (sendReply && !sendReplyIsSpam) {
-      replyTo = {
-        id: sendReply.id,
-        stanzaId: sendReply.stanzaId,
-        to: sendReply.from,
-        fallback: { author: sendReply.nick, body: replyingTo!.body }
-      }
-    }
+    // The reference comes from the stored row; the quote repeats the text that was replied to.
+    const replyTo = sendReply && !sendReplyIsSpam ? { message: { ...sendReply, body: replyingTo!.body } } : undefined
 
     // The body is the file URL if no text was entered, otherwise the user's text
     const body = sendText || attachment?.url || ''

@@ -1,5 +1,4 @@
 import { iosHaptic } from '@/platform/ios/haptics'
-import { editableForward } from '../utils/forwardMessage'
 import type { ChatMessageTarget, GapInterval } from '@fluux/sdk'
 import type { MessageRowRef } from '@fluux/sdk'
 import { messageRowId } from './conversation/messageRowIdentity'
@@ -9,7 +8,7 @@ import { format } from 'date-fns'
 import { detectRenderLoop } from '@/utils/renderLoopDetector'
 import type { CopyMessageMeta } from '@/utils/buildCopyText'
 import { deriveCopyBody } from '@/utils/copyMessageBody'
-import { useChatActive, useContactIdentities, useRosterActions, useBlocking, useReferencedMessage, getBareJid, getLocalPart, getMyReactions, useXMPPContext, chatStore, connectionSelectors, getStorageScopeJid, type Message, type ContactIdentity } from '@fluux/sdk'
+import { useChatActive, useContactIdentities, useRosterActions, useBlocking, useReferencedMessage, getBareJid, getLocalPart, getMyReactions, useXMPPContext, chatStore, connectionSelectors, getStorageScopeJid, editableForward, isEncryptedSource, type Message, type ContactIdentity } from '@fluux/sdk'
 import { useToastStore } from '@/stores/toastStore'
 import { useConversationPlaintextOverrideStore } from '@/stores/conversationPlaintextOverrideStore'
 import { VerifyPeerDialog } from './VerifyPeerDialog'
@@ -32,7 +31,6 @@ import { useSlashCommands } from '@/hooks/useSlashCommands'
 import { visibleCommands } from '@/commands/registry'
 import { CommandHelpPanel } from './composer/CommandHelpPanel'
 import type { CommandContext } from '@/commands/types'
-import { isEncryptedSource } from '@/utils/replyEncryption'
 import { ConfirmDialog } from './ConfirmDialog'
 import { computeMediaAutoload } from '@/utils/mediaAutoload'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -904,7 +902,7 @@ export const MessageInput = memo(function MessageInput({
   onCancelReply: () => void
   editingMessage: Message | null
   onCancelEdit: () => void
-  sendMessage: (to: string, body: string, options?: { replyTo?: { id: string; to?: string; fallback?: { author: string; body: string; fromEncrypted?: boolean } }; attachment?: import('@fluux/sdk').FileAttachment }) => Promise<string>
+  sendMessage: (to: string, body: string, options?: { replyTo?: { message: Message }; attachment?: import('@fluux/sdk').FileAttachment }) => Promise<string>
   sendCorrection: (conversationId: string, messageId: ChatMessageTarget, newBody: string, attachment?: import('@fluux/sdk').FileAttachment) => Promise<void>
   retractMessage: (conversationId: string, messageId: ChatMessageTarget) => Promise<void>
   sendChatState: (to: string, state: import('@fluux/sdk').ChatStateNotification, type?: 'chat' | 'groupchat') => Promise<void>
@@ -1065,20 +1063,8 @@ export const MessageInput = memo(function MessageInput({
       onSwitchToMessages?.(conversationId)
     }
 
-    // Include reply info if replying to a message (with XEP-0428 fallback for compatibility)
-    // SDK resolves stanzaId vs id for the protocol reference (XEP-0461)
-    let replyTo: { id: string; to: string; fallback?: { author: string; body: string; fromEncrypted?: boolean } } | undefined
-    if (replyingTo) {
-      // The quote is sent with the reply, so it must not carry the private name you gave the
-      // contact in your contact list (the reply preview above may keep it: it stays on this device).
-      // Quote the contact by address; your own messages keep your local part.
-      const authorName = replyingTo.isOutgoing ? getLocalPart(replyingTo.from) : getBareJid(replyingTo.from)
-      replyTo = {
-        id: replyingTo.id,
-        to: replyingTo.from,
-        fallback: { author: authorName, body: replyingTo.body, fromEncrypted: isEncryptedSource(replyingTo) }
-      }
-    }
+    // The SDK quotes the message for clients that cannot render the reply.
+    const replyTo = replyingTo ? { message: replyingTo } : undefined
 
     // If there's a pending attachment, upload it first (privacy: only upload when user explicitly sends).
     // When the conversation is E2EE-active we encrypt the file bytes

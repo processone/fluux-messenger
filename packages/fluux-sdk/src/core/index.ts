@@ -28,6 +28,8 @@ export type {
   RoomMessage,
   SendMessageOptions,
   ReplyTarget,
+  QuotedMessage,
+  ForwardMessageOptions,
   AnyMessage,
   MentionReference,
   DataReference,

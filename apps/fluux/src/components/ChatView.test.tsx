@@ -103,6 +103,12 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   savedStore: (await importOriginal<typeof import('@fluux/sdk')>()).savedStore,
   findRoomMessageLink: (await importOriginal<typeof import('@fluux/sdk')>()).findRoomMessageLink,
   forwardedCopyQuoteRange: (await importOriginal<typeof import('@fluux/sdk')>()).forwardedCopyQuoteRange,
+  // How a row reads a forward back, and whether a quoted message was encrypted.
+  editableForward: (await importOriginal<typeof import('@fluux/sdk')>()).editableForward,
+  forwardFallbackRange: (await importOriginal<typeof import('@fluux/sdk')>()).forwardFallbackRange,
+  forwardQuoteText: (await importOriginal<typeof import('@fluux/sdk')>()).forwardQuoteText,
+  withoutForwardFallback: (await importOriginal<typeof import('@fluux/sdk')>()).withoutForwardFallback,
+  isEncryptedSource: (await importOriginal<typeof import('@fluux/sdk')>()).isEncryptedSource,
   messageRowRef: (message: { id: string; stanzaId?: string; originId?: string }) => ({
     id: message.id,
     ...(message.stanzaId ? { stanzaId: message.stanzaId } : message.originId ? { originId: message.originId } : {}),
@@ -746,9 +752,9 @@ describe('ChatView', () => {
       }
     })
 
-    // The reply's quote is sent to the contact: it names them by address, never by the
-    // private name you gave them in your contact list.
-    it('quotes the contact by address, not by your contact-list name', async () => {
+    // The reply's quote is sent to the contact, so the SDK writes its name from the message itself;
+    // the private name you gave them in your contact list is never handed to it.
+    it('replies with the message itself, never with your contact-list name', async () => {
       render(<ChatView />)
       const row = screen.getByText('Hello there!').closest('[data-message-id]') as HTMLElement
       fireEvent.click(within(row).getByTestId('icon-reply').closest('button')!)
@@ -758,7 +764,7 @@ describe('ChatView', () => {
       expect(mockSendMessage).toHaveBeenCalledOnce()
       const [to, body, options] = mockSendMessage.mock.calls[0]
       expect([to, body]).toEqual(['alice@example.com', 'test message'])
-      expect(options.replyTo).toMatchObject({ id: 'msg-1', to: 'alice@example.com', fallback: { author: 'alice@example.com', body: 'Hello there!' } })
+      expect(options.replyTo).toEqual({ message: expect.objectContaining({ id: 'msg-1', from: 'alice@example.com', body: 'Hello there!' }) })
       expect(JSON.stringify(mockSendMessage.mock.calls)).not.toContain('Alice Smith')
     })
   })

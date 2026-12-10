@@ -29,6 +29,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'changed',
       items: [
+        'A reply quoting your own message now names you by your published nickname, when you have set one, instead of the first part of your address, and forwarding your own room message quotes the nickname you sent it under',
         'Fluux uses less processor time while many messages arrive, such as when catching up after a reconnect: it now saves its badge diagnostics at most once a second instead of after every badge decision',
         'macOS: Fluux no longer imports old individual keychain items at launch. Existing combined secrets still work; if your sign-in was saved only in the old items, sign in again. Old items are kept',
         'macOS: OpenPGP no longer reads old individual passphrases at launch or during recovery, so those items cannot prompt again. If your key depends on one, it stays locked until you restore from a backup or create a new key. Signing in again or creating a new key does not recover encrypted history',

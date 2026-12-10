@@ -7,15 +7,13 @@ const fixture = vi.hoisted(() => ({
   contacts: [] as Contact[],
   conversations: new Map<string, Conversation>(),
   rooms: new Map<string, Room>(),
-  chatSend: vi.fn(),
-  roomSend: vi.fn(),
+  forward: vi.fn(),
 }))
 
 vi.mock('@fluux/sdk', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@fluux/sdk')>()),
   useRoster: () => ({ contacts: fixture.contacts }),
-  useChatActions: () => ({ sendMessage: fixture.chatSend }),
-  useRoomActions: () => ({ sendMessage: fixture.roomSend }),
+  useXMPPContext: () => ({ client: { messages: { forwardMessage: fixture.forward } } }),
   roomStore: { getState: () => ({ rooms: fixture.rooms }) },
   chatStore: { getState: () => ({ conversations: fixture.conversations }) },
 }))
@@ -32,8 +30,7 @@ describe('Forward destination address spelling', () => {
     fixture.contacts = []
     fixture.conversations.clear()
     fixture.rooms.clear()
-    fixture.chatSend.mockReset().mockResolvedValue('sent-chat-message')
-    fixture.roomSend.mockReset().mockResolvedValue('sent-room-message')
+    fixture.forward.mockReset().mockResolvedValue('sent-message')
   })
 
   it.each(['chat', 'room'] as const)('retains the existing %s destination beside a case-variant roster entry', async (kind) => {
@@ -53,7 +50,10 @@ describe('Forward destination address spelling', () => {
       })
     }
     const onClose = vi.fn()
-    render(<ForwardMessageModal link="xmpp:design@conference.fluux.chat?join;msg=1731490000123456" onClose={onClose} />)
+    const link = 'xmpp:design@conference.fluux.chat?join;msg=1731490000123456'
+    const source = { type: 'groupchat' as const, id: 'g1', stanzaId: undefined, originId: undefined, from: 'design@conference.fluux.chat/Bob',
+      body: 'Ship it', timestamp: new Date(1731490000000), isOutgoing: false }
+    render(<ForwardMessageModal link={link} source={source} onClose={onClose} />)
     const input = screen.getByLabelText('chat.forwardDestination')
     fireEvent.focus(input)
     const list = within(screen.getByTestId('contact-suggestions'))
@@ -64,9 +64,6 @@ describe('Forward destination address spelling', () => {
     fireEvent.click(screen.getByRole('button', { name: 'chat.forwardSend' }))
 
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    const action = kind === 'chat' ? fixture.chatSend : fixture.roomSend
-    const otherAction = kind === 'chat' ? fixture.roomSend : fixture.chatSend
-    expect(action).toHaveBeenCalledExactlyOnceWith(jid, expect.any(String), expect.any(Object))
-    expect(otherAction).not.toHaveBeenCalled()
+    expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(jid, source, { comment: '', link, attachment: undefined })
   })
 })

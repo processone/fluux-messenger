@@ -295,7 +295,7 @@ describe('staged Spam replies', () => {
     expect(capturedComposer.props?.replyingTo?.body).toBe(stagedOriginal.body)
     await act(async () => { await capturedComposer.props?.onSend?.('Legitimate reply') })
     expect(sendMessage).toHaveBeenCalledWith(STABLE.roomJid, 'Legitimate reply', expect.objectContaining({
-      replyTo: { id: stagedOriginal.id, stanzaId: stagedOriginal.stanzaId, to: stagedOriginal.from, fallback: { author: stagedOriginal.nick, body: stagedOriginal.body } },
+      replyTo: { message: expect.objectContaining({ id: stagedOriginal.id, stanzaId: stagedOriginal.stanzaId, from: stagedOriginal.from, body: stagedOriginal.body }) },
     }))
   })
 })
@@ -381,7 +381,7 @@ describe('evicted staged replies', () => {
       kind === 'other-room' ? 'other@conference.example.com' : STABLE.roomJid))
     await act(async () => { await capturedComposer.props?.onSend?.('Legitimate reply') })
     expect(sendMessage).toHaveBeenCalledWith(STABLE.roomJid, 'Legitimate reply', expect.objectContaining({
-      replyTo: { id: stagedOriginal.id, stanzaId: stagedOriginal.stanzaId, to: stagedOriginal.from, fallback: { author: stagedOriginal.nick, body: stagedOriginal.body } },
+      replyTo: { message: expect.objectContaining({ id: stagedOriginal.id, stanzaId: stagedOriginal.stanzaId, from: stagedOriginal.from, body: stagedOriginal.body }) },
     }))
   })
 })
@@ -415,7 +415,7 @@ it.each(['display', 'upload'])('retains a staged ordinary quotation after cache 
   }
   await act(async () => { finishUpload(uploadedAttachment); await sending })
   expect(sendMessage).toHaveBeenCalledWith(STABLE.roomJid, 'Retained draft', expect.objectContaining({
-    replyTo: { id: stagedOriginal.id, stanzaId: stagedOriginal.stanzaId, to: stagedOriginal.from, fallback: { author: stagedOriginal.nick, body: stagedOriginal.body } },
+    replyTo: { message: expect.objectContaining({ id: stagedOriginal.id, stanzaId: stagedOriginal.stanzaId, from: stagedOriginal.from, body: stagedOriginal.body }) },
     attachment: uploadedAttachment,
   }))
 })
@@ -446,8 +446,7 @@ describe('selected reply archive identity', () => {
     expect(sendMessage).toHaveBeenCalledWith(STABLE.roomJid, 'Keep my draft', expect.objectContaining({
       attachment: uploadedAttachment,
       replyTo: moderated === 'target' ? undefined : {
-        id: selected.id, stanzaId: selected.stanzaId, to: selected.from,
-        fallback: { author: selected.nick, body: selected.body },
+        message: expect.objectContaining({ id: selected.id, stanzaId: selected.stanzaId, from: selected.from, body: selected.body }),
       },
     }))
     expect(JSON.stringify(sendMessage.mock.calls)).not.toContain(sibling.body)

@@ -11,6 +11,9 @@ import { generateUUID, generateStableMessageId } from '../../utils/uuid'
 import { toCodePointOffset } from '../../utils/xep0426'
 import { roomMessageLinkReferences } from '../../utils/roomMessageLink'
 import { forwardedCopyQuoteRange } from '../../utils/forwardedCopyQuote'
+import { composeForward, composeForwardWithCopy, forwardQuote, forwardRequiresEncryption } from '../../utils/forwardMessage'
+import { quoteAuthor } from '../../utils/quoteAuthor'
+import { isEncryptedSource } from '../../utils/encryptedSource'
 import {
   NS_CHATSTATES,
   NS_CARBONS,
@@ -63,6 +66,8 @@ import type {
   ForwardedCopy,
   FileAttachment,
   SendMessageOptions,
+  ForwardMessageOptions,
+  BaseMessage,
   ChatStateNotification,
   HistoryQueryOptions,
   HistoryResult,
@@ -108,11 +113,7 @@ import type { StanzaClaim } from '../stanzaRouting'
  * @example Sending a reply
  * ```typescript
  * await client.messages.sendMessage('user@example.com', 'I agree!', {
- *   replyTo: {
- *     id: 'original-message-id',
- *     to: 'user@example.com',
- *     fallback: { author: 'User', body: 'What do you think?' }
- *   }
+ *   replyTo: { message: original }
  * })
  * ```
  *
@@ -976,6 +977,8 @@ export class Chat extends BaseModule {
    */
   async sendMessage(to: string, body: string, options?: SendMessageOptions): Promise<string> {
     const { replyTo, attachment } = options ?? {}
+    const quoted = replyTo?.message
+    const reply = replyTo?.message ? { id: replyTo.message.id, to: replyTo.message.from, stanzaId: replyTo.message.stanzaId } : replyTo
     const references = [...(options?.references ?? [])]
     if (options?.forwarded && this.conversationKind(to) !== 'chat') {
       // A room's support says nothing about every present and future reader: rooms get the quoted copy.
@@ -996,9 +999,9 @@ export class Chat extends BaseModule {
 
     let fullBody = body
     let fallbackEnd = 0
-    if (replyTo?.fallback) {
-      const quotedLines = replyTo.fallback.body.split('\n').map(line => `> ${line}`).join('\n')
-      const fallbackText = `> ${replyTo.fallback.author} wrote:\n${quotedLines}\n`
+    if (quoted) {
+      const quotedLines = quoted.body.split('\n').map(line => `> ${line}`).join('\n')
+      const fallbackText = `> ${quoteAuthor(quoted, this.deps.stores?.connection.getOwnNickname())} wrote:\n${quotedLines}\n`
       fallbackEnd = fallbackText.length
       fullBody = fallbackText + body
     }
@@ -1026,15 +1029,15 @@ export class Chat extends BaseModule {
       xml('active', { xmlns: NS_CHATSTATES })
     ]
 
-    if (replyTo) {
+    if (reply) {
       // For MUC, prefer stanzaId (server-assigned, stable) for the reply reference
-      const replyReferenceId = type === 'groupchat' && replyTo.stanzaId
-        ? replyTo.stanzaId : this.getMessageReferenceId(to, replyTo.id, type)
+      const replyReferenceId = type === 'groupchat' && reply.stanzaId
+        ? reply.stanzaId : this.getMessageReferenceId(to, reply.id, type)
       const replyAttrs: Record<string, string> = { xmlns: NS_REPLY, id: replyReferenceId }
-      if (replyTo.to) replyAttrs.to = replyTo.to
+      if (reply.to) replyAttrs.to = reply.to
       children.push(xml('reply', replyAttrs))
 
-      if (replyTo.fallback) {
+      if (quoted) {
         children.push(
           xml('fallback', { xmlns: NS_FALLBACK, for: NS_REPLY },
             xml('body', { start: '0', end: String(toCodePointOffset(fullBody, fallbackEnd)) })
@@ -1095,7 +1098,7 @@ export class Chat extends BaseModule {
     // Never let a quote decrypted from an encrypted message ride in a
     // cleartext body. Only relevant for 1:1 chat (MUC has no E2EE) and only
     // when the send actually went out unencrypted (no security context).
-    if (type === 'chat' && !outgoingSecurityContext && replyTo?.fallback?.fromEncrypted) {
+    if (type === 'chat' && !outgoingSecurityContext && quoted && isEncryptedSource(quoted)) {
       this.stripEncryptedReplyQuoteFromCleartext(children, {
         fullBody,
         fallbackEnd,
@@ -1138,7 +1141,7 @@ export class Chat extends BaseModule {
         isOutgoing: true,
         ...(references.length && { references }),
         ...(forwarded && { forwarded }),
-        ...(replyTo && { replyTo: { id: replyTo.id, to: replyTo.to } }),
+        ...(reply && { replyTo: { id: reply.id, to: reply.to } }),
         ...(attachment && { attachment }),
         ...(outgoingSecurityContext && { securityContext: outgoingSecurityContext }),
       }
@@ -1148,6 +1151,37 @@ export class Chat extends BaseModule {
     return id
   }
 
+
+  /**
+   * Forward a message to a one-to-one chat or a room.
+   *
+   * The sent body is the comment, a quote of the source under the name its author published, and
+   * the room link when given; the quote and link are marked as XEP-0428 fallback. A one-to-one
+   * chat also gets a structured copy (XEP-0297) the quote stands in for; a room gets the quote
+   * alone. A source that cannot be read, or has nothing to quote, goes out as the link only.
+   *
+   * @param to - Recipient JID (user for chat, room for groupchat)
+   * @param source - The message being forwarded
+   * @param options - Comment, room link and file. See {@link ForwardMessageOptions}.
+   * @returns The message ID
+   * @throws If a message from an encrypted chat is forwarded to a room, or would leave unencrypted
+   *
+   * @example
+   * ```typescript
+   * await client.messages.forwardMessage('user@example.com', original, { comment: 'See this' })
+   * ```
+   */
+  async forwardMessage(to: string, source: BaseMessage, { comment = '', link, attachment }: ForwardMessageOptions = {}): Promise<string> {
+    const type = this.conversationKind(to)
+    if (type === 'groupchat' && forwardRequiresEncryption(source)) {
+      throw new Error('A message from an encrypted chat cannot be forwarded to a room')
+    }
+    const quote = forwardQuote(source, attachment, this.deps.stores?.connection.getOwnNickname())
+    // A chat gets one stanza for every reader, quote and copy together; no device is asked.
+    const { body, references, forwarded } = (type === 'chat' ? composeForwardWithCopy(comment, link, quote) : null)
+      ?? { ...composeForward(comment, link, quote), forwarded: undefined }
+    return this.sendMessage(to, body, { references, ...(forwarded && { forwarded }), ...(attachment && { attachment }) })
+  }
 
   /**
    * Resend a previously failed message.

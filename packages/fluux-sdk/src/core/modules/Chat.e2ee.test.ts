@@ -292,7 +292,7 @@ describe('Chat E2EE wiring', () => {
     it('preserves <fallback for="urn:xmpp:reply:0"> when OOB fallback is removed', async () => {
       // Removing the OOB fallback must be surgical — unrelated fallbacks (e.g. reply
       // quote for legacy clients) must not be collateral damage.
-      await chat.sendMessage('bob@example.com', 'Nice photo!', { replyTo: { id: 'orig-msg-id', to: 'bob@example.com', fallback: { author: 'Bob', body: 'seen this?' } }, attachment: {
+      await chat.sendMessage('bob@example.com', 'Nice photo!', { replyTo: { message: { type: 'chat', id: 'orig-msg-id', stanzaId: undefined, from: 'bob@example.com', body: 'seen this?', isOutgoing: false } }, attachment: {
           url: 'https://upload.example.com/reply.bin',
           name: 'reply.jpg',
           mediaType: 'image/jpeg',
@@ -2063,9 +2063,8 @@ describe('Chat E2EE wiring', () => {
 
   describe('reply-quote leak protection (cleartext reply to an encrypted message)', () => {
     const encryptedReply = {
-      id: 'orig',
-      to: 'bob@example.com',
-      fallback: { author: 'Bob', body: 'the code is 4471', fromEncrypted: true },
+      message: { type: 'chat' as const, id: 'orig', stanzaId: undefined, from: 'bob@example.com', body: 'the code is 4471', isOutgoing: false,
+        securityContext: { protocolId: 'openpgp', trust: 'verified' as const } },
     }
 
     it('strips the quote from the outer body when the reply is sent in CLEARTEXT', async () => {
@@ -2088,7 +2087,7 @@ describe('Chat E2EE wiring', () => {
       const body = sent.getChild('body')?.text() ?? ''
       // The decrypted quote must NOT appear in the cleartext body.
       expect(body).not.toContain('4471')
-      expect(body).not.toContain('> Bob wrote:')
+      expect(body).not.toContain('> bob@example.com wrote:')
       expect(body).toBe('sure thing')
 
       // The reply fallback marker is dropped (its [0, end) region no longer exists)…
@@ -2139,17 +2138,14 @@ describe('Chat E2EE wiring', () => {
       const plainChat = new Chat(deps, new MAM(deps))
 
       await plainChat.sendMessage('bob@example.com', 'sure thing', {
-        replyTo: {
-          id: 'orig',
-          to: 'bob@example.com',
-          fallback: { author: 'Bob', body: 'hello there' }, // fromEncrypted omitted → false
-        },
+        // No securityContext: the quoted message arrived in the clear.
+        replyTo: { message: { type: 'chat', id: 'orig', stanzaId: undefined, from: 'bob@example.com', body: 'hello there', isOutgoing: false } },
       })
 
       const sent = captured[0]
       const body = sent.getChild('body')?.text() ?? ''
       // The quote is preserved exactly as today.
-      expect(body).toContain('> Bob wrote:')
+      expect(body).toContain('> bob@example.com wrote:')
       expect(body).toContain('hello there')
       const replyFallback = sent
         .getChildren('fallback', 'urn:xmpp:fallback:0')
@@ -2187,13 +2183,13 @@ describe('Chat E2EE wiring', () => {
       const plainChat = new Chat(deps, new MAM(deps))
 
       const attachmentUrl = 'https://upload.example.com/file.bin'
-      await plainChat.sendMessage('bob@example.com', 'sure thing', { replyTo: { id: 'orig', to: 'bob@example.com', fallback: { author: 'Bob', body: 'the code is 4471', fromEncrypted: true } }, attachment: { url: attachmentUrl, name: 'file.bin', mediaType: 'application/octet-stream' } })
+      await plainChat.sendMessage('bob@example.com', 'sure thing', { replyTo: { message: { type: 'chat', id: 'orig', stanzaId: undefined, from: 'bob@example.com', body: 'the code is 4471', isOutgoing: false, securityContext: { protocolId: 'openpgp', trust: 'verified' } } }, attachment: { url: attachmentUrl, name: 'file.bin', mediaType: 'application/octet-stream' } })
 
       const sent = captured[0]
       const body = sent.getChild('body')?.text() ?? ''
       // Quote stripped, but caption and URL preserved.
       expect(body).not.toContain('4471')
-      expect(body).not.toContain('> Bob wrote:')
+      expect(body).not.toContain('> bob@example.com wrote:')
       expect(body).toContain('sure thing')
       expect(body).toContain(attachmentUrl)
 

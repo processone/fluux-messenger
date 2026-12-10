@@ -77,6 +77,16 @@ export interface DataReference {
 export type MessageReference = MentionReference | DataReference
 
 /**
+ * What the SDK reads from a message to quote it in a reply.
+ *
+ * @category Chat
+ */
+export type QuotedMessage = Pick<
+  BaseMessage,
+  'type' | 'id' | 'from' | 'body' | 'isOutgoing' | 'stanzaId' | 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption'
+>
+
+/**
  * The message an outgoing one replies to (XEP-0461).
  *
  * Distinct from {@link ReplyInfo}, which records a reply that already exists:
@@ -84,19 +94,38 @@ export type MessageReference = MentionReference | DataReference
  *
  * @category Chat
  */
-export interface ReplyTarget {
-  /** Selected room row's archive ID; overrides ID lookup for groupchat replies only. */
-  stanzaId?: string
-  /** Client ID of the message being replied to, even when `stanzaId` is supplied. */
-  id: string
-  /** Author of that message, when the reply has to address them (MUC). */
-  to?: string
-  /**
-   * Text to quote for clients that cannot render a reply. The SDK puts it above
-   * the body and marks the range per XEP-0428, so clients that can render the
-   * reply strip the quote instead of showing it twice.
-   */
-  fallback?: { author: string; body: string; fromEncrypted?: boolean }
+export type ReplyTarget =
+  | {
+    /**
+     * The message being replied to. For clients that cannot render a reply, the
+     * SDK quotes it above the body, under the name its author published, and
+     * marks the range per XEP-0428 so that clients that can render the reply
+     * strip the quote instead of showing it twice.
+     */
+    message: QuotedMessage
+  }
+  | {
+    message?: never
+    /** Selected room row's archive ID; overrides ID lookup for groupchat replies only. */
+    stanzaId?: string
+    /** Client ID of the message being replied to, even when `stanzaId` is supplied. */
+    id: string
+    /** Author of that message, when the reply has to address them (MUC). */
+    to?: string
+  }
+
+/**
+ * Everything optional about a forward.
+ *
+ * @category Chat
+ */
+export interface ForwardMessageOptions {
+  /** Written above the quoted source. */
+  comment?: string
+  /** The room message link of the source; a one-to-one message has none. */
+  link?: string
+  /** The source's file, sent again as a file. */
+  attachment?: FileAttachment
 }
 
 /**

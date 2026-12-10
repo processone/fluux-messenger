@@ -8,7 +8,7 @@ import type {
   FileAttachment,
   RoomFeatures,
   SendMessageOptions,
-  ReplyTarget,
+  ReplyTarget, QuotedMessage,
 } from '../core/types'
 import { createFetchOlderHistory, pickOldestArchiveId } from './shared'
 import { usePolls } from './usePolls'
@@ -17,7 +17,7 @@ import { useRoomManagement } from './useRoomManagement'
 
 /** {@link SendMessageOptions} with the room reply rule applied. */
 type RoomSendMessageOptions = Omit<SendMessageOptions, 'replyTo'> & {
-  replyTo?: ReplyTarget & { to: string }
+  replyTo?: ReplyTarget & ({ message: QuotedMessage } | { to: string })
 }
 
 /**

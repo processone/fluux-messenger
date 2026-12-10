@@ -22,6 +22,8 @@ export type {
   ChatStateNotification,
   ReplyInfo,
   ReplyTarget,
+  QuotedMessage,
+  ForwardMessageOptions,
   SendMessageOptions,
   ForwardedCopyInput,
   MentionReference,

@@ -112,7 +112,7 @@ describe('quotes on the wire', () => {
   })
 
   it('forwards a room message to a room with its link, marking the quote and link as one fallback', async () => {
-    forward({ ...source, type: 'groupchat', id: 'g1', roomJid, nick: 'Bob', from: `${roomJid}/Bob`, stanzaId: '1731490000123456', body: 'Ship it\nTonight' },
+    forward({ ...source, type: 'groupchat', id: 'g1', roomJid, nick: 'Bob', occupantId: undefined, from: `${roomJid}/Bob`, stanzaId: '1731490000123456', body: 'Ship it\nTonight' },
       roomJid, 'ops')
 
     const link = 'xmpp:design@conference.fluux.chat?join;msg=1731490000123456'

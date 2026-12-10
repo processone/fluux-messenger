@@ -318,6 +318,8 @@ export type {
   Conversation,
   ReplyInfo,
   ReplyTarget,
+  QuotedMessage,
+  ForwardMessageOptions,
   SendMessageOptions,
   ChatStateNotification,
 
@@ -663,6 +665,8 @@ export { getAttachmentEmoji, getMessagePreview, stripReplyQuote } from './utils/
 export { stripQuotedLines } from './utils/previewQuotes'
 export type { AttachmentDisplay, AttachmentKind, MessagePreview } from './utils/messagePreview'
 export { forwardedCopyQuoteRange } from './utils/forwardedCopyQuote'
+export { editableForward, forwardFallbackRange, forwardQuoteText, forwardRequiresEncryption, withoutForwardFallback } from './utils/forwardMessage'
+export { isEncryptedSource } from './utils/encryptedSource'
 export { isPreviewableMessage } from './stores/shared/lastMessageUtils'
 
 // Configuration constants

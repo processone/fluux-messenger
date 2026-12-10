@@ -1,13 +1,12 @@
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { FileAttachment } from '@fluux/sdk'
-import { useChatActions, useRoomActions, useRoster, roomStore } from '@fluux/sdk'
+import type { BaseMessage, FileAttachment } from '@fluux/sdk'
+import { useXMPPContext, useRoster, roomStore, forwardQuoteText, forwardRequiresEncryption } from '@fluux/sdk'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { encryptionSendErrorKey, isKeysAwaitingDecision } from '@/e2ee/encryptionSendError'
 import { formatShortcutKey } from '@/hooks/useKeyboardShortcuts'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 import { trackSend } from '@/utils/pendingSends'
-import { composeForward, composeForwardWithCopy, type ForwardQuote } from '@/utils/forwardMessage'
 import { ContactSelector } from './ContactSelector'
 import { usesMobileEnterKey } from './composer/mobileEnter'
 import { ModalShell } from './ModalShell'
@@ -16,21 +15,20 @@ import { TextArea } from './ui/TextInput'
 interface ForwardMessageModalProps {
   /** The room message link; left out for a one-to-one message, which has none. */
   link?: string
-  /** The readable source text; left out when the source cannot be read. */
-  quote?: ForwardQuote
+  /** The message being forwarded; the SDK decides what of it is quoted. */
+  source: BaseMessage
   /** The source's file, sent again as a file rather than only as a link or caption. */
   attachment?: FileAttachment
   onClose: () => void
 }
 
-/** Forward a message as a comment, an attributed quote and, for a room message, its link. */
-export function ForwardMessageModal({ link, quote, attachment, onClose }: ForwardMessageModalProps) {
+/** Choose where a message is forwarded and what to say above it. */
+export function ForwardMessageModal({ link, source, attachment, onClose }: ForwardMessageModalProps) {
   const { t } = useTranslation()
   const { contacts } = useRoster()
   const conversations = useChatStore(s => s.conversations)
   const rooms = useRoomStore(s => s.rooms)
-  const chat = useChatActions()
-  const room = useRoomActions()
+  const { client } = useXMPPContext()
   const [destination, setDestination] = useState('')
   const [comment, setComment] = useState('')
   const [sending, setSending] = useState(false)
@@ -51,7 +49,7 @@ export function ForwardMessageModal({ link, quote, attachment, onClose }: Forwar
     }
   }
   // A message read from an encrypted chat never goes to a room: rooms have no encryption.
-  const encryptedSource = !!quote?.fromEncrypted
+  const encryptedSource = forwardRequiresEncryption(source) && !!forwardQuoteText(source, attachment).trim()
   const joinedRooms = encryptedSource ? [] : Array.from(rooms.values()).filter(item => item.joined && item.selfOccupant?.role !== 'visitor')
   const validDestination = destination.startsWith('room:')
     ? joinedRooms.some(item => item.jid === destination.slice(5))
@@ -80,30 +78,15 @@ export function ForwardMessageModal({ link, quote, attachment, onClose }: Forwar
     setFailed(null)
     setHeldPeer(null)
     try {
-      // The quote and link are marked as fallback: Fluux hides them when it can show the source.
       const jid = destination.slice(5)
       if (destination.startsWith('room:')) {
-        if (encryptedSource) throw new Error('Encrypted source cannot go to a room')
         const liveRoom = roomStore.getState().rooms.get(jid)
         if (!liveRoom?.joined || liveRoom.selfOccupant?.role === 'visitor') throw new Error('Room unavailable')
-        const { body, references } = composeForward(comment, link, quote)
-        await trackSend(room.sendMessage(jid, body, { references, ...(attachment && { attachment }) }))
-      } else {
-        // The SDK routes known room addresses as groupchat even via chat actions.
-        if (roomStore.getState().rooms.has(jid)) throw new Error('Destination changed')
-        // One stanza for every reader: the comment, quote and link, plus a structured copy. The quote
-        // is marked as the copy's fallback, so a reader that shows the copy hides it; no device is asked.
-        // The copy of a source from an encrypted chat is marked, so the SDK refuses the send unless this chat is encrypted too.
-        const fileOptions = attachment ? { attachment } : {}
-        const withCopy = composeForwardWithCopy(comment, link, quote)
-        if (withCopy) {
-          const { body, references, forwarded } = withCopy
-          await trackSend(chat.sendMessage(jid, body, { references, forwarded, ...fileOptions }))
-        } else {
-          const { body, references } = composeForward(comment, link, quote)
-          await trackSend(chat.sendMessage(jid, body, { references, ...fileOptions }))
-        }
+      } else if (roomStore.getState().rooms.has(jid)) {
+        // The SDK would send to a known room address as a room message.
+        throw new Error('Destination changed')
       }
+      await trackSend(client.messages.forwardMessage(jid, source, { comment, link, attachment }))
       onClose()
     } catch (err) {
       // Encryption refusals say why: the message stays unsent rather than going out as plaintext.

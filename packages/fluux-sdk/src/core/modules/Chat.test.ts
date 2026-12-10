@@ -1313,12 +1313,12 @@ describe('XMPPClient Message', () => {
     // An emoji in the quoted text makes the UTF-16 length exceed the code-point
     // count, so these assertions only bite on supplementary-plane input.
     const QUOTED = 'Nice 😀 work'
-    const FALLBACK = `> alice wrote:\n> ${QUOTED}\n`
+    const FALLBACK = `> alice@example.com wrote:\n> ${QUOTED}\n`
 
     it('should emit a reply fallback end counted in code points', async () => {
       await connectClient()
 
-      await xmppClient.messages.sendMessage('alice@example.com', 'Thanks!', { replyTo: { id: 'orig-1', to: 'alice@example.com', fallback: { author: 'alice', body: QUOTED } } })
+      await xmppClient.messages.sendMessage('alice@example.com', 'Thanks!', { replyTo: { message: { type: 'chat', id: 'orig-1', stanzaId: undefined, from: 'alice@example.com', body: QUOTED, isOutgoing: false } } })
 
       const sentStanza = mockXmppClientInstance.send.mock.calls[0][0]
       const fallbackEl = sentStanza.children.find((c: any) => c.name === 'fallback')
@@ -1352,7 +1352,7 @@ describe('XMPPClient Message', () => {
       const typed = 'yes @bob'
       const begin = typed.indexOf('@bob')
 
-      await xmppClient.messages.sendMessage('room@conference.example.com', typed, { replyTo: { id: 'orig-2', to: 'room@conference.example.com/Emma', fallback: { author: 'Emma', body: QUOTED } }, references: [{ begin, end: begin + '@bob'.length, type: 'mention', uri: 'xmpp:room@conference.example.com/bob' }] })
+      await xmppClient.messages.sendMessage('room@conference.example.com', typed, { replyTo: { message: { type: 'groupchat', id: 'orig-2', stanzaId: undefined, from: 'room@conference.example.com/Emma', body: QUOTED, isOutgoing: false } }, references: [{ begin, end: begin + '@bob'.length, type: 'mention', uri: 'xmpp:room@conference.example.com/bob' }] })
 
       const sentStanza = mockXmppClientInstance.send.mock.calls[0][0]
       const refEl = sentStanza.children.find((c: any) => c.name === 'reference')
@@ -2076,7 +2076,7 @@ describe('XMPPClient Message', () => {
         from: 'room@conference.example.com/alice',
       })
 
-      await xmppClient.messages.sendMessage('room@conference.example.com', 'My reply', { replyTo: { id: 'client-msg-id', to: 'room@conference.example.com/alice', fallback: { author: 'alice', body: 'Original message' } } })
+      await xmppClient.messages.sendMessage('room@conference.example.com', 'My reply', { replyTo: { id: 'client-msg-id', to: 'room@conference.example.com/alice' } })
 
       const sentStanza = mockXmppClientInstance.send.mock.calls[0][0]
       const replyEl = sentStanza.children.find((c: any) => c.name === 'reply')
@@ -2145,7 +2145,7 @@ describe('XMPPClient Message', () => {
         isOutgoing: false,
       })
 
-      await xmppClient.messages.sendMessage('bob@example.com', 'Nice!', { replyTo: { id: 'a1b2c3d4-uuid-style-id', to: 'bob@example.com', fallback: { author: 'bob', body: 'Check this out' } } })
+      await xmppClient.messages.sendMessage('bob@example.com', 'Nice!', { replyTo: { id: 'a1b2c3d4-uuid-style-id', to: 'bob@example.com' } })
 
       const sentStanza = mockXmppClientInstance.send.mock.calls[0][0]
       const replyEl = sentStanza.children.find((c: any) => c.name === 'reply')
