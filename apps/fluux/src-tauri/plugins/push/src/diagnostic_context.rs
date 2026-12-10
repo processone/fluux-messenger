@@ -1,4 +1,5 @@
-//! Only closed, identity-free application observations may cross the export command.
+//! Only closed, identity-free application observations cross the export command, beside the
+//! signed-in account the native side checks and never writes out.
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -35,6 +36,9 @@ enum BadgeAcknowledgement {
 
 #[derive(Serialize)]
 pub struct ExportDiagnosticArguments {
+    /// The signed-in account, which the native export checks its journal against.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub publisher: Option<PublisherDiagnostic>,
 }
@@ -55,12 +59,20 @@ mod tests {
         let value = context();
         let publisher: PublisherDiagnostic = serde_json::from_value(value.clone()).unwrap();
         let encoded = serde_json::to_value(ExportDiagnosticArguments {
+            account: Some("juliet@capulet.example".into()),
             publisher: Some(publisher),
         })
         .unwrap();
-        assert_eq!(encoded, json!({"publisher": value}));
         assert_eq!(
-            serde_json::to_value(ExportDiagnosticArguments { publisher: None }).unwrap(),
+            encoded,
+            json!({"account": "juliet@capulet.example", "publisher": value})
+        );
+        assert_eq!(
+            serde_json::to_value(ExportDiagnosticArguments {
+                account: None,
+                publisher: None
+            })
+            .unwrap(),
             json!({})
         );
     }

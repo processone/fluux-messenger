@@ -48,10 +48,21 @@ struct PreviewWords: Codable {
 
 /// Transport-only policy from docs/NOTIFICATION_CONTENT.md, before any opted-in archive preview.
 enum NotificationContent {
-    static func transportBody(_ body: String, encrypted: Bool?, activity: String) -> String {
+    /// Why the pushed body was replaced by the fallback or kept. The diagnostic export records
+    /// it, so the vocabulary stays closed and never carries the body.
+    enum Transport: String, Codable {
+        case encryptedFlag, blankBody, legacyPlaceholder, preservedFallbackText, preservedText
+    }
+
+    static func transportBody(_ body: String, encrypted: Bool?, activity: String) -> (body: String, transport: Transport) {
         let trimmed = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if encrypted == true { return (activity, .encryptedFlag) }
+        if trimmed.isEmpty { return (activity, .blankBody) }
         let placeholder = ["This message is encrypted", "[OpenPGP-encrypted message]", "[Encrypted message: could not decrypt]"].contains(trimmed)
-        return encrypted == true || trimmed.isEmpty || (encrypted != false && placeholder) ? activity : previewText(body)
+        if encrypted != false && placeholder { return (activity, .legacyPlaceholder) }
+        let kept = previewText(body)
+        // Kept text that reads like the fallback looks identical on screen, so it is told apart.
+        return (kept, kept.trimmingCharacters(in: .whitespacesAndNewlines) == activity ? .preservedFallbackText : .preservedText)
     }
 
     /// Twin of `stripQuotedLines` in the SDK: drop every line starting with `>` outside a code

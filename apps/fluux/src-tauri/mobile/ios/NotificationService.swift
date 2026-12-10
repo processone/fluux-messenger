@@ -17,10 +17,11 @@ final class NotificationService: UNNotificationServiceExtension {
         delivery?.finish()
         let delivery = PreviewDelivery()
         self.delivery = delivery
-        let names = loadNames()
         let root = ledgerRoot()
         // Capture one session for both paths: logout must reject every late event from this push.
+        // Before reading the names, so entries about the old account can never join a newer session.
         let record = PreviewTrace.batchRecorder(root: root, correlation: UUID())
+        let names = loadNames()
         let diagnostic: (PreviewDecision, Int?) -> Void = { decision, duration in
             record([.init(decision: decision, time: Date().timeIntervalSince1970, durationMs: duration)])
         }
@@ -70,8 +71,10 @@ final class NotificationService: UNNotificationServiceExtension {
                                                }, root: root, refreshCurrent: refreshCurrent)
             record(events.map(\.diagnostic))
         }
+        var transport: NotificationContent.Transport?
         let content = NotificationPresentation.content(for: request.content, names: names, activity: words.activity,
-                                                       badge: iconBadge, badgeRoot: root) { bare, isRoom, _ in
+                                                       badge: iconBadge, badgeRoot: root,
+                                                       classified: { transport = $0 }) { bare, isRoom, _ in
             recordCountedWidget(bare, isRoom: isRoom, refreshCurrent: true)
         }
         // A counted conversation can be missing from a stale list. Reconcile it without
@@ -89,6 +92,10 @@ final class NotificationService: UNNotificationServiceExtension {
             } else {
                 record([.init(decision: badge == nil ? .widgetBadgeUnavailable : .widgetNotCounted, time: time)])
             }
+        }
+        // Every decision from here on says how this push's own body was handled.
+        delivery.diagnostic = { [transport] decision, duration in
+            record([.init(decision: decision, time: Date().timeIntervalSince1970, durationMs: duration, transport: transport)])
         }
         delivery.begin(content, completion: finish)
         let sender = (content.userInfo["from"] as? String).flatMap(NotificationPresentation.bareJid)

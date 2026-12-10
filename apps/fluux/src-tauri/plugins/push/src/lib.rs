@@ -33,13 +33,14 @@ mod platform {
     #[tauri::command]
     async fn export_notification_diagnostic<R: Runtime>(
         app: tauri::AppHandle<R>,
+        account: Option<String>,
         publisher: Option<PublisherDiagnostic>,
     ) -> Result<(), String> {
         app.state::<Push<R>>()
             .0
             .run_mobile_plugin_async(
                 "exportNotificationDiagnostic",
-                ExportDiagnosticArguments { publisher },
+                ExportDiagnosticArguments { account, publisher },
             )
             .await
             .map_err(|e| e.to_string())

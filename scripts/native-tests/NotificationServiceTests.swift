@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import UserNotifications
 import Intents
 import CoreGraphics
@@ -242,6 +243,285 @@ import UniformTypeIdentifiers
         fflush(stdout)
         precondition(failures.isEmpty, "skip journal")
         print("skip journal passed")
+    }
+
+    /// Intent (the approved diagnostic plan for "pushes still show as new activity"): the export says,
+    /// beside the same skip decision, whether the alert kept the pushed text or showed the fallback and
+    /// why, and carries nothing from the push itself.
+    static func transportExport() throws {
+        let account = "juliet@capulet.example"
+        let peer = "romeo@montague.example"
+        let room = "garden@muc.capulet.example"
+        let names = SharedNames(contacts: [peer: "Romeo"], rooms: [room: "Orchard"], account: account)
+        let published = ["activity": "Nouvelle activité", "reaction": "{{nickname}} a réagi {{text}}",
+                         "edit": "{{nickname}} a modifié un message : {{text}}",
+                         "retraction": "{{nickname}} a supprimé un message", "messages": "{{nickname}} : {{count}} nouveaux messages"]
+        let allowedKeys: Set<String> = ["version", "time", "correlation", "decision", "durationMs", "transport"]
+        let privateInput = ["juliet", "capulet", "romeo", "montague", "garden", "Orchard", "Mercutio", "balcony",
+                            "OpenPGP", "This message", "Nouvelle", "New activity", "push-request-7f3a", "item-not-found"]
+        enum Route { case room, uncovered, previewsOff, covered, found, plaintext, ownRoomMessage, otherAccount }
+        var failures: [String] = []
+        func run(_ route: Route, body: String, encrypted: Bool?, shows: String?, transport: String?) throws {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let journal = try NotificationDiagnostic(root: root)
+            try journal.activate()
+            var snapshot: Data?
+            if route != .previewsOff {
+                let session = try PreviewLedger(root: root).capability(account: account, purge: false, now: Date().timeIntervalSince1970)!
+                snapshot = try JSONSerialization.data(withJSONObject: [
+                    "account": account, "opt_in": true, "words": published,
+                    "peers": [route == .uncovered ? "tybalt@capulet.example" : peer: [String]()],
+                    "ledger": try JSONSerialization.jsonObject(with: JSONEncoder().encode(session))])
+            }
+            let content = UNMutableNotificationContent()
+            content.body = body
+            var userInfo: [String: Any] = ["from": peer + "/balcony-phone", "to": account, "error": "item-not-found for juliet"]
+            if route == .room { userInfo["from"] = room + "/Mercutio" }
+            if route == .ownRoomMessage { userInfo["from"] = room + "/Juliet" }
+            if route == .otherAccount { userInfo["to"] = "tybalt@capulet.example" }
+            if let encrypted { userInfo["encrypted"] = encrypted }
+            content.userInfo = userInfo
+            var signedIn = names
+            signedIn.roomParticipants = [room: SharedRoomParticipants(ownNick: "Juliet", nicks: ["Juliet", "Mercutio"])]
+            let service = NotificationService()
+            service.loadNames = { signedIn }
+            service.readSnapshot = { snapshot }
+            service.ledgerRoot = { root }
+            service.previewsAllowed = { $0(true) }
+            let archived = PreviewEvent(uid: "romeo-archive-1", id: "", kind: "newMessage", body: "The orchard walls are high",
+                                        mutation: nil, target: nil, text: nil)
+            service.runPreview = { _, _, _, _, complete in
+                complete(route == .found ? PreviewResult(events: [archived], complete: true) : nil)
+                return {}
+            }
+            var delivered: [String] = []
+            service.didReceive(UNNotificationRequest(identifier: "push-request-7f3a", content: content, trigger: nil)) { delivered.append($0.body) }
+
+            let data = try journal.export()
+            let raw = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+            // Widget publication shares the journal; only preview decisions describe the alert.
+            let preview = raw.filter { !($0["decision"] as! String).hasPrefix("widget") }
+            let recorded = preview.map { "\($0["decision"]!):\($0["transport"] ?? "-")" }
+            let decision: String
+            switch route {
+            case .room: decision = "groupChat"
+            case .uncovered: decision = "senderNotCovered"
+            case .previewsOff: decision = "previewsOff"
+            case .covered: decision = "noEngineResult"
+            case .found: decision = "preview"
+            case .plaintext: decision = "notEncrypted"
+            case .ownRoomMessage: decision = "ownRoomMessage"
+            case .otherAccount: decision = "wrongAccount"
+            }
+            let name = "\(route) \(transport ?? "unclassified")"
+            print("\(name): shows \(delivered), exports \(recorded.joined(separator: ", "))")
+            if let shows, delivered != [shows] { failures.append("\(name) showed \(delivered)") }
+            if recorded != ["received:-", "\(decision):\(transport ?? "-")"] { failures.append("\(name) recorded \(recorded)") }
+            if Set(preview.map { $0["correlation"] as! String }).count != 1 { failures.append("\(name) split across runs") }
+            if raw.contains(where: { !Set($0.keys).isSubset(of: allowedKeys) }) { failures.append("\(name) exported an unknown field") }
+            if raw.contains(where: { ($0["decision"] as! String).hasPrefix("widget") && $0["transport"] != nil }) {
+                failures.append("\(name) classified a widget decision")
+            }
+            let text = String(data: data, encoding: .utf8)!
+            for word in privateInput where text.localizedCaseInsensitiveContains(word) { failures.append("\(name) exported \(word)") }
+        }
+        for route in [Route.room, .uncovered, .previewsOff, .covered] {
+            // Without a snapshot there is no published wording; the extension's own is the fallback.
+            let activity = route == .previewsOff ? "New activity" : "Nouvelle activité"
+            try run(route, body: "Meet me under the balcony", encrypted: true, shows: activity, transport: "encryptedFlag")
+            try run(route, body: " \n ", encrypted: nil, shows: activity, transport: "blankBody")
+            try run(route, body: "[OpenPGP-encrypted message]", encrypted: nil, shows: activity, transport: "legacyPlaceholder")
+            try run(route, body: activity, encrypted: nil, shows: activity, transport: "preservedFallbackText")
+            try run(route, body: "> Where art thou?\nUnder the balcony", encrypted: nil, shows: "Under the balcony", transport: "preservedText")
+        }
+        try run(.plaintext, body: "This message is encrypted", encrypted: false, shows: "This message is encrypted", transport: "preservedText")
+        // The archive text replaces the alert body; the category still describes what the push carried.
+        try run(.found, body: "Meet me under the balcony", encrypted: true, shows: "The orchard walls are high", transport: "encryptedFlag")
+        try run(.found, body: "[OpenPGP-encrypted message]", encrypted: nil, shows: "The orchard walls are high", transport: "legacyPlaceholder")
+        // Neither of these takes the transport step, so neither may claim a category.
+        try run(.ownRoomMessage, body: "[OpenPGP-encrypted message]", encrypted: true, shows: nil, transport: nil)
+        try run(.otherAccount, body: "[OpenPGP-encrypted message]", encrypted: true, shows: "New activity", transport: nil)
+        for failure in failures { print(failure) }
+        fflush(stdout)
+        precondition(failures.isEmpty, "transport export")
+        print("transport export passed")
+    }
+
+    /// Intent (the same plan): account isolation holds. The app switches accounts while the extension,
+    /// another process, handles a push of the old account, while its journal writes fail, when the new
+    /// names or their confirmation cannot be written, or when the app stops between the two; nothing
+    /// about the old account may reach the share export afterwards.
+    static func accountSwitchJournal() throws {
+        let old = "juliet@capulet.example"
+        let new = "nurse@capulet.example"
+        var failures: [String] = []
+        enum Switch { case pushBefore, pushDuring, locked, lockedFromEarlierBuild, lockedSignOut, unpublished, unpublishedSignOut, unpublishedLocked, stuck, stuckUnpublished, stuckLocked, interrupted }
+        for kind in [Switch.pushBefore, .pushDuring, .locked, .lockedFromEarlierBuild, .lockedSignOut,
+                     .unpublished, .unpublishedSignOut, .unpublishedLocked, .stuck, .stuckUnpublished, .stuckLocked, .interrupted] {
+            // Each case starts with no publication remembered, as an app launch does.
+            NotificationDiagnostic.confirmedAccount = nil
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let namesFile = root.appendingPathComponent("NotificationNames.json")
+            if kind == .lockedFromEarlierBuild || kind == .interrupted {
+                // An earlier build left a journal and names, and no confirmation of their owner.
+                let journal = try NotificationDiagnostic(root: root)
+                try journal.activate()
+                try journal.append(.init(version: "0.19.0 (0.19.0)", time: Date().timeIntervalSince1970, correlation: UUID(),
+                                         decision: .previewsOff, durationMs: nil), session: journal.session()!)
+                try JSONSerialization.data(withJSONObject: ["account": old]).write(to: namesFile)
+                // A cleanup that runs before that publication must leave the earlier history alone.
+                try NotificationDiagnostic(root: root).activate()
+                // The updated app's first publication for the same account keeps that history.
+                var launch = SharedNames(account: old)
+                launch.preserveIfEmpty = true
+                try NotificationMirror.writeNames(launch, root: root)
+                let kept = try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: NotificationDiagnostic(root: root).export())
+                if kept.map(\.decision) != [.previewsOff] { failures.append("the update dropped the earlier journal: \(kept.map(\.decision))") }
+            } else {
+                try NotificationMirror.writeNames(SharedNames(account: old), root: root)
+                try NotificationDiagnostic(root: root).activate()
+            }
+            func deliver(to account: String, loadNames: @escaping () -> SharedNames) {
+                let content = UNMutableNotificationContent()
+                content.body = "[OpenPGP-encrypted message]"
+                content.userInfo = ["from": "romeo@montague.example/balcony-phone", "to": account]
+                let service = NotificationService()
+                service.loadNames = loadNames
+                service.readSnapshot = { nil }
+                service.ledgerRoot = { root }
+                service.didReceive(UNNotificationRequest(identifier: "switch", content: content, trigger: nil)) { _ in }
+            }
+            let current = { SharedNames.load(root: root) }
+            let next = kind == .lockedSignOut || kind == .unpublishedSignOut ? nil : new
+            /// The app's own steps: publish the names, then follow the publication in the journal.
+            func publish(_ names: SharedNames) {
+                let changed = current().account != names.account || names.account == nil
+                try? NotificationMirror.writeNames(names, root: root)
+                NotificationDiagnostic.published(root: root, account: names.account, changed: changed)
+            }
+            func switchAccount(beforePublishing: () -> Void = {}) {
+                beforePublishing()
+                publish(SharedNames(account: next))
+            }
+            // Another connection holds the journal past its busy timeout: the app cannot clear it.
+            func switchWhileLocked() {
+                var locker: OpaquePointer?
+                precondition(sqlite3_open(root.appendingPathComponent("NotificationDiagnostic.sqlite").path, &locker) == SQLITE_OK)
+                precondition(sqlite3_exec(locker, "BEGIN IMMEDIATE", nil, nil, nil) == SQLITE_OK)
+                switchAccount()
+                sqlite3_close(locker)
+            }
+            let confirmation = root.appendingPathComponent("NotificationOwner")
+            /// The filesystem refuses to replace or remove the file: names keep the old account,
+            /// a confirmation stays as it was.
+            func setImmutable(_ value: Bool, _ files: [URL]) throws {
+                for file in files { try FileManager.default.setAttributes([.immutable: value], ofItemAtPath: file.path) }
+            }
+            /// Simulates a relaunch in this process: no publication remembered, then the launch cleanup.
+            func relaunch() {
+                NotificationDiagnostic.confirmedAccount = nil
+                NotificationDiagnostic.clean(root: root)
+            }
+            /// Everything the journal holds under the session the files still confirm, shared or not.
+            func journalHolds() throws -> Int {
+                try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: NotificationDiagnostic(root: root).export()).count
+            }
+            switch kind {
+            case .pushBefore:
+                var switched = false
+                deliver(to: old) {
+                    let names = current()
+                    if !switched { switched = true; switchAccount() }
+                    return names
+                }
+            case .pushDuring:
+                switchAccount { deliver(to: old, loadNames: current) }
+            case .locked, .lockedFromEarlierBuild, .lockedSignOut:
+                deliver(to: old, loadNames: current)
+                switchWhileLocked()
+            case .unpublished, .unpublishedSignOut, .unpublishedLocked:
+                deliver(to: old, loadNames: current)
+                try setImmutable(true, [namesFile])
+                if kind == .unpublishedLocked { switchWhileLocked() } else { switchAccount() }
+                precondition(current().account == old, "The old names must still be published")
+                relaunch()
+                // The extension still sees the old owner and keeps receiving that account's pushes.
+                deliver(to: old, loadNames: current)
+                // The withdrawn confirmation closes the journal to the extension too, cleared or not.
+                let held = try journalHolds()
+                if held != 0 { failures.append("\(kind): the extension still records under the old confirmation: \(held) entries") }
+            case .stuck:
+                deliver(to: old, loadNames: current)
+                try setImmutable(true, [confirmation])
+                switchAccount()
+                precondition(current().account == new, "The new names must be published")
+                deliver(to: old, loadNames: current)
+            case .stuckUnpublished, .stuckLocked:
+                // Neither the confirmation nor the names can change, so the files keep confirming the old owner.
+                deliver(to: old, loadNames: current)
+                try setImmutable(true, [confirmation, namesFile])
+                if kind == .stuckLocked { switchWhileLocked() } else { switchAccount() }
+                precondition(current().account == old, "The old names must still be published")
+                relaunch()
+                deliver(to: old, loadNames: current)
+                // With a locked journal the old session survives on disk; only the share path is closed to it.
+                let held = try journalHolds()
+                if kind == .stuckUnpublished, held != 0 { failures.append("\(kind): the relaunched app reopened the old journal with \(held) entries") }
+            case .interrupted:
+                // The app stops once the new names are written, before it confirms them or resets the journal.
+                try NotificationMirror.writeNames(SharedNames(account: new), root: root)
+                try FileManager.default.removeItem(at: confirmation)
+                var relaunch = SharedNames(account: new)
+                relaunch.preserveIfEmpty = true
+                publish(relaunch)
+            }
+            /// What the share sheet would hand out, without the group of current observations it adds.
+            func shared(asking account: String? = next ?? old) throws -> [String] {
+                let data = try WidgetDiagnostic.export(root: root, account: account, publisher: nil, badgeWrites: .init())
+                return try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: data)
+                    .filter { !$0.decision.rawValue.hasPrefix("widgetSnapshot") }
+                    .map { "\($0.decision.rawValue):\($0.transport?.rawValue ?? "-")" }
+            }
+            let atOnce = try shared()
+            // The app's periodic cleanup, which opens a session again once the account is confirmed.
+            NotificationDiagnostic.clean(root: root)
+            if [.unpublished, .unpublishedSignOut, .unpublishedLocked].contains(kind) {
+                deliver(to: old, loadNames: current)
+            }
+            let afterCleanup = try shared()
+            if kind == .unpublishedSignOut { try setImmutable(false, [namesFile]) }
+            print("\(kind): the share export holds \(atOnce), after cleanup \(afterCleanup)")
+            if !atOnce.isEmpty || !afterCleanup.isEmpty { failures.append("\(kind): the share export holds \(atOnce + afterCleanup)") }
+            if let next {
+                if [.unpublished, .unpublishedLocked, .stuck, .stuckUnpublished, .stuckLocked].contains(kind) {
+                    // Storage recovers, and the app publishes the account again.
+                    if kind != .stuck { try setImmutable(false, [namesFile]) }
+                    if [.stuck, .stuckUnpublished, .stuckLocked].contains(kind) { try setImmutable(false, [confirmation]) }
+                    publish(SharedNames(account: next))
+                }
+                deliver(to: next, loadNames: current)
+                let recorded = try shared().filter { !$0.hasPrefix("widget") }
+                if recorded != ["received:-", "previewsOff:legacyPlaceholder"] { failures.append("\(kind): the new account recorded \(recorded)") }
+                // A sign-out that timed out leaves one account published while another one asks.
+                let others = try shared(asking: old) + shared(asking: nil)
+                if !others.isEmpty { failures.append("\(kind): the app shared \(others) with another account") }
+                relaunch()
+                let unconfirmed = try shared()
+                publish(SharedNames(account: next))
+                let confirmed = try shared().filter { !$0.hasPrefix("widget") }
+                if !unconfirmed.isEmpty || confirmed != recorded {
+                    failures.append("\(kind): after a relaunch the app shared \(unconfirmed), then \(confirmed)")
+                }
+            }
+        }
+        for failure in failures { print(failure) }
+        fflush(stdout)
+        precondition(failures.isEmpty, "account switch journal")
+        print("account switch journal passed")
     }
 
     static func fixtureImage() -> Data {
@@ -562,6 +842,10 @@ import UniformTypeIdentifiers
             try! uncoveredBody()
         case "skip-journal":
             try! skipJournal()
+        case "transport-export":
+            try! transportExport()
+        case "account-switch":
+            try! accountSwitchJournal()
         case "mirror":
             try! mirror()
         case "intents":

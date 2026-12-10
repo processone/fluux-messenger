@@ -161,16 +161,19 @@ enum NotificationPresentation {
                                    serviceName: nil, sender: origin, attachments: nil)
     }
 
-    /// `badgeAdded` hears of a conversation a push adds to the badge: its bare JID, whether it is a room,
-    /// and the badge's new count.
+    /// `classified` hears how the pushed body was handled. `badgeAdded` hears of a conversation a push
+    /// adds to the badge: its bare JID, whether it is a room, and the badge's new count.
     static func content(for original: UNNotificationContent, names: SharedNames = SharedNames.load(),
                         activity: String = PreviewWords.localized.activity,
                         badge current: SharedBadge? = SharedBadge.load(),
                         badgeRoot: URL? = NotificationMirror.root,
+                        classified: (NotificationContent.Transport) -> Void = { _ in },
                         badgeAdded: ((String, Bool, Int) -> Void)? = nil) -> UNNotificationContent {
         guard let content = original.mutableCopy() as? UNMutableNotificationContent else { return original }
-        content.body = NotificationContent.transportBody(content.body, encrypted: content.userInfo["encrypted"] as? Bool,
+        let handled = NotificationContent.transportBody(content.body, encrypted: content.userInfo["encrypted"] as? Bool,
                                                         activity: activity)
+        content.body = handled.body
+        classified(handled.transport)
         guard let from = sender(of: content.userInfo, names: names) else { return content }
         if content.threadIdentifier.isEmpty, let bare = bareJid(from) { content.threadIdentifier = bare }
         if let settings = NotificationSoundSettings.load(root: NotificationMirror.root), settings.account != nil, settings.account == names.account {

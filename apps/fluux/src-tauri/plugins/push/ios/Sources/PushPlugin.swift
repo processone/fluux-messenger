@@ -40,10 +40,8 @@ class PushPlugin: Plugin {
     }
     private func cleanDiagnostic() {
         mirrorQueue.async {
-            guard let root = NotificationMirror.root, let store = try? NotificationDiagnostic(root: root) else { return }
-            if SharedNames.load(root: root).account == nil { try? store.reset(active: false) }
-            else { try? store.activate() }
-            _ = try? store.export()
+            guard let root = NotificationMirror.root else { return }
+            NotificationDiagnostic.clean(root: root)
         }
     }
     @objc public func exportNotificationDiagnostic(_ invoke: Invoke) {
@@ -51,7 +49,7 @@ class PushPlugin: Plugin {
             do {
                 guard let root = NotificationMirror.root else { throw PushError.sharedContainerUnavailable }
                 let arguments = try invoke.parseArgs(WidgetDiagnostic.Arguments.self)
-                let data = try WidgetDiagnostic.export(root: root, publisher: arguments.publisher, badgeWrites: self.widgetBadgeWrites)
+                let data = try WidgetDiagnostic.export(root: root, account: arguments.account, publisher: arguments.publisher, badgeWrites: self.widgetBadgeWrites)
                 DispatchQueue.main.async {
                     do {
                         guard let presenter = self.manager.viewController else { throw NotificationDiagnostic.Failure.unavailable }
@@ -104,15 +102,12 @@ class PushPlugin: Plugin {
                     guard let root = NotificationMirror.root else { throw PushError.sharedContainerUnavailable }
                     let accountChanged = SharedNames.load(root: root).account != names.account || names.account == nil
                     if accountChanged { self.widgetReads.clear(); self.widgetBadgeWrites.clear() }
-                    if let diagnostic = try? NotificationDiagnostic(root: root) {
-                        if accountChanged {
-                            try? diagnostic.reset(active: names.account != nil)
-                            DispatchQueue.main.async { NotificationDiagnosticShare.clear() }
-                        } else { try? diagnostic.activate() }
-                    }
                     ShareSuggestions.update(names, root: root) { error in
                         if let error { invoke.reject(error.localizedDescription) } else { invoke.resolve() }
                     }
+                    // After publishing: a journal session belongs to the names it was opened under.
+                    NotificationDiagnostic.published(root: root, account: names.account, changed: accountChanged)
+                    if accountChanged { DispatchQueue.main.async { NotificationDiagnosticShare.clear() } }
                 } catch { invoke.reject(error.localizedDescription) }
             }
         } catch { invoke.reject(error.localizedDescription) }

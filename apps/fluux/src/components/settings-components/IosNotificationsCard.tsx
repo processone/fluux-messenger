@@ -77,7 +77,10 @@ export function IosNotificationsCard({
     setExportFailed(false)
     try {
       const { invoke } = await import('@tauri-apps/api/core')
-      await invoke('plugin:push|export_notification_diagnostic', { publisher: unreadWidgetDiagnosticContext() })
+      await invoke('plugin:push|export_notification_diagnostic', {
+        account: connectionStore.getState().jid?.split('/')[0] ?? null,
+        publisher: unreadWidgetDiagnosticContext(),
+      })
     } catch { setExportFailed(true) }
     finally { setExporting(false) }
   }

@@ -11,6 +11,7 @@ test('widget current observations stay closed, bounded and separate from history
     const binary = join(scratch, 'widget-diagnostic')
     execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(scratch, 'cache'),
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewTrace.swift',
+      'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewResult.swift',
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/WidgetDiagnostic.swift',
       'scripts/native-tests/WidgetDiagnosticContextTests.swift', '-lsqlite3', '-o', binary], { timeout: 120000 })
     const output = execFileSync(binary, [], { encoding: 'utf8', timeout: 30000 })
@@ -25,6 +26,7 @@ test('FLM-31 content-free local diagnostic lifecycle', { skip: process.platform 
     const binary = join(scratch, 'diagnostic')
     execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(scratch, 'cache'),
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewTrace.swift',
+      'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewResult.swift',
       'scripts/native-tests/NotificationDiagnosticTests.swift', '-lsqlite3', '-o', binary], { timeout: 120000 })
     const config = JSON.parse(readFileSync('apps/fluux/src-tauri/tauri.conf.json', 'utf8'))
     assert.match(execFileSync(binary, [`${config.version} (test)`], { encoding: 'utf8', timeout: 60000 }), /passed/)
@@ -37,6 +39,7 @@ test('FLM-41 diagnostic lock recovery and cross-process writers', { skip: proces
     const binary = join(scratch, 'contention')
     execFileSync('xcrun', ['swiftc', '-swift-version', '5', '-module-cache-path', join(scratch, 'cache'),
       'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewTrace.swift',
+      'apps/fluux/src-tauri/plugins/push/ios/Sources/NotificationPreviews/PreviewResult.swift',
       'scripts/native-tests/NotificationDiagnosticContentionTests.swift', '-lsqlite3', '-o', binary], { timeout: 120000 })
     const config = JSON.parse(readFileSync('apps/fluux/src-tauri/tauri.conf.json', 'utf8'))
     assert.match(execFileSync(binary, [`${config.version} (test)`], { encoding: 'utf8', timeout: 60000 }), /passed/)
