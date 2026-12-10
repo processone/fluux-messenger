@@ -102,6 +102,13 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const [jidTouched, setJidTouched] = useState(false)
   const [password, setPassword] = useState('')
   const [server, setServer] = useState('')
+  const [reviewAttempt, setReviewAttempt] = useState(0)
+  const approvalInFlight = useRef<{ account: string; challenge: string } | null>(null)
+  const withdrawInFlight = async () => {
+    const active = approvalInFlight.current
+    approvalInFlight.current = null
+    if (active) await withdrawCertificateReview(active.account, active.challenge)
+  }
   const [rememberMe, setRememberMe] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
   const [showServerField, setShowServerField] = useState(false)
@@ -358,6 +365,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
   const submitLogin = async (certificateApproval?: string) => {
     const loginJid = jid.trim()
+    const reviewStillCurrent = () => !certificateApproval || approvalInFlight.current?.challenge === certificateApproval
     acceptSavedMinimum(loginJid)
     const minimumSaved = holdForMinimumSaves(loginJid)
 
@@ -427,6 +435,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         hasAutoConnected.current = true
         clearStartupReconnectCancellation()
         await minimumSaved().catch(showMinimumNotSaved)
+        if (!reviewStillCurrent()) { stopSaving(); return }
         await connect({ jid: loginJid, password, ...serverOptions, resource, lang: i18n.language, disableSmKeepalive: platform().hasNativeConnectionKeepalive, rememberSession: rememberMe, ...(certificateApproval ? { certificateApproval } : {}) })
       } catch (error) {
         stopSaving()
@@ -463,7 +472,12 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         </div>
 
         {/* Login Form */}
-        <form ref={loginFormRef} onSubmit={e => { e.preventDefault(); void submitLogin() }} name="login" className="bg-fluux-sidebar rounded-xl p-7 space-y-4 border border-[color:var(--fluux-surface-divider)] shadow-[var(--fluux-shadow-overlay)]">
+        <form ref={loginFormRef} onSubmit={e => {
+          e.preventDefault()
+          if (platform().shell !== 'mobile') { void submitLogin(); return }
+          setReviewAttempt(value => value + 1)
+          void withdrawInFlight().then(() => submitLogin()).catch(() => undefined)
+        }} name="login" className="bg-fluux-sidebar rounded-xl p-7 space-y-4 border border-[color:var(--fluux-surface-divider)] shadow-[var(--fluux-shadow-overlay)]">
           {/* JID Field */}
           <div>
             <label htmlFor="jid" className="block text-sm font-medium text-fluux-text mb-1.5">
@@ -479,6 +493,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
               spellCheck={false}
               value={jid}
               onChange={(e) => {
+                void withdrawInFlight().catch(() => undefined)
                 setJid(e.target.value)
                 setCredentialsModified(true)
                 // Drop the link-supplied resource when the user edits the JID:
@@ -603,6 +618,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
                 type="text"
                 value={server}
                 onChange={(e) => {
+                  void withdrawInFlight().catch(() => undefined)
                   setServer(e.target.value)
                   setCredentialsModified(true)
                 }}
@@ -636,10 +652,20 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
           {/* Error Message */}
           {error && (
-            <LoginErrorPanel kind={errorKind ?? classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure}
+            <LoginErrorPanel key={platform().shell === 'mobile' ? JSON.stringify([server, reviewAttempt]) : undefined} kind={errorKind ?? classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure}
               account={jidValidation.valid ? jid.trim() : undefined} onRetry={approval => {
                 if (!approval) loginFormRef.current?.requestSubmit()
-                else void submitLogin(approval).finally(() => withdrawCertificateReview(jid.trim(), approval).catch(() => undefined))
+                else {
+                  const attempt = { account: jid.trim(), challenge: approval }
+                  void withdrawInFlight().then(async () => {
+                    approvalInFlight.current = attempt
+                    try { await submitLogin(approval) }
+                    finally {
+                      if (approvalInFlight.current === attempt) approvalInFlight.current = null
+                      await withdrawCertificateReview(attempt.account, approval)
+                    }
+                  }).catch(() => undefined)
+                }
               }} />
           )}
 

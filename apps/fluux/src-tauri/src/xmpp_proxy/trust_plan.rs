@@ -257,7 +257,13 @@ mod native {
                 route: self.route,
                 saved_at: trusted::now_secs(),
             };
-            let save = || trusted::save(account, &certificate);
+            let save = || {
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                if let Some(approval) = self.trust.enrollment.as_ref() {
+                    return trusted::finish_approval(account, approval, || trusted::save(account, &certificate));
+                }
+                trusted::save(account, &certificate)
+            };
             #[cfg(target_os = "ios")]
             let result = crate::ios_notification_previews::change_certificate(
                 self.trust

@@ -30,6 +30,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
   const [message, setMessage] = useState('')
   const submitted = useRef<string | null>(null)
   const activeChallenge = useRef<string | null>(null)
+  const handedOff = useRef<string | null>(null)
   const { nativeXmppProxy: supported, shell } = platform()
   const fingerprintRequired = shell === 'mobile'
 
@@ -51,7 +52,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
     return () => {
       live = false
       activeChallenge.current = null
-      if (challenge && challenge !== submitted.current) void withdrawCertificateReview(account, challenge).catch(() => undefined)
+      if (challenge && challenge !== handedOff.current) void withdrawCertificateReview(account, challenge).catch(() => undefined)
     }
   }, [account, rawError, supported])
 
@@ -76,6 +77,15 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
     }
   }
 
+  const cancel = () => {
+    setOpen(false)
+    setTyped('')
+    if (!fingerprintRequired || submitted.current !== review.challenge) return
+    activeChallenge.current = null
+    setReview(null)
+    void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
+  }
+
   const trust = async () => {
     try {
       if (fingerprintRequired && (!matches || submitted.current === review.challenge)) return
@@ -88,8 +98,10 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
         throw error
       }
       if (!fingerprintRequired) onRetry()
-      else if (activeChallenge.current === review.challenge) onRetry(review.challenge)
-      else void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
+      else if (activeChallenge.current === review.challenge) {
+        handedOff.current = review.challenge
+        onRetry(review.challenge)
+      } else void withdrawCertificateReview(account, review.challenge).catch(() => undefined)
     } catch (error) {
       fail(error)
     }
@@ -140,7 +152,10 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
           </dl>
           <label className="block text-xs">
             {t(fingerprintRequired ? 'login.certificate.fingerprint' : 'login.certificate.paste')}
-            <input type="text" dir="ltr" data-testid="certificate-typed" value={typed} onChange={event => setTyped(event.target.value)}
+            <input type="text" dir="ltr" data-testid="certificate-typed" value={typed} onChange={event => {
+              if (fingerprintRequired && submitted.current === review.challenge) cancel()
+              else setTyped(event.target.value)
+            }}
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
               aria-invalid={mismatch} aria-required={fingerprintRequired}
               className="mt-1 w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-2 py-1.5 font-mono text-xs" />
@@ -148,7 +163,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
           {mismatch && <p role="alert" className="text-xs">{t('login.certificate.mismatch')}</p>}
           {!fingerprintRequired && <p className="text-xs">{t('login.certificate.risk')}</p>}
           <div className="flex flex-wrap gap-2">
-            <button type="button" autoFocus data-testid="certificate-cancel" onClick={() => { setOpen(false); setTyped('') }}
+            <button type="button" autoFocus data-testid="certificate-cancel" onClick={cancel}
               className="px-3 py-1.5 rounded-lg bg-fluux-brand text-fluux-text-on-accent text-sm">
               {t('login.certificate.cancel')}
             </button>

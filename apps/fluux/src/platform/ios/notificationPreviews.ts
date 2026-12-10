@@ -292,7 +292,7 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
       provision: ({ account, ...request }) => invoke('ios_notification_preview_provision', { accountJid: account, policyGeneration, ...request }),
       // Queued with retirement and purge, so a retired attempt's token is never stored after them.
       storeToken: (fastToken) => enqueue(async () => {
-        if (live()) await invoke('plugin:push|set_notification_preview', { operation: 'storeFastToken', fastToken })
+        if (live()) await invoke('ios_notification_preview_store_token', { accountJid: account, policyGeneration, fastToken })
       }),
       live,
     })

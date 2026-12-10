@@ -194,6 +194,8 @@ pub(crate) async fn forget_trusted_certificate(
     account: String,
 ) -> Result<(), String> {
     super::trusted::ensure_open(&app);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    super::trusted::withdraw_all(&account);
     let forget = || super::trusted::forget(&account);
     #[cfg(target_os = "ios")]
     return crate::ios_notification_previews::change_certificate(&app, &account, forget).await;

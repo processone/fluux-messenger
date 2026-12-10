@@ -292,6 +292,15 @@ mod platform {
         .map(|_| ())
     }
 
+    pub async fn store_preview_token<R: Runtime>(
+        app: &tauri::AppHandle<R>,
+        token: serde_json::Value,
+    ) -> Result<(), String> {
+        preview_command(app, serde_json::json!({"operation": "storeFastToken", "fastToken": token}))
+            .await
+            .map(|_| ())
+    }
+
     #[tauri::command]
     async fn set_notification_preview<R: Runtime>(
         app: tauri::AppHandle<R>,
@@ -300,12 +309,11 @@ mod platform {
         deltas: Option<serde_json::Value>,
         request_id: Option<String>,
         account: Option<String>,
-        fast_token: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
         if snapshot.is_some()
             || matches!(
                 operation.as_deref(),
-                Some("publish" | "owner" | "revokeOwner")
+                Some("publish" | "owner" | "revokeOwner" | "storeFastToken")
             )
         {
             return Err(
@@ -322,7 +330,7 @@ mod platform {
             .0
             .run_mobile_plugin_async::<serde_json::Value>(
                 "setNotificationPreview",
-                serde_json::json!({"snapshot": snapshot, "operation": operation.unwrap_or_else(|| "revoke".into()), "deltas": deltas, "requestId": request_id, "account": account, "fastToken": fast_token}),
+                serde_json::json!({"snapshot": snapshot, "operation": operation.unwrap_or_else(|| "revoke".into()), "deltas": deltas, "requestId": request_id, "account": account}),
             )
             .await
             .map_err(|e| e.to_string())
@@ -353,4 +361,4 @@ mod platform {
 }
 
 #[cfg(target_os = "ios")]
-pub use platform::{init, preview_owner, revoke_preview_owner, write_preview};
+pub use platform::{init, preview_owner, revoke_preview_owner, store_preview_token, write_preview};

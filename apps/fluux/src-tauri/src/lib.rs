@@ -155,6 +155,7 @@ pub fn run() {
             ios_notification_previews::ios_notification_preview_publish,
             ios_notification_previews::ios_notification_preview_material,
             ios_notification_previews::ios_notification_preview_provision,
+            ios_notification_previews::ios_notification_preview_store_token,
             ios_notification_previews::ios_notification_preview_invalidate,
             openpgp::openpgp_fingerprint,
             openpgp::openpgp_validate_cert,

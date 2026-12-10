@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { CertificateReview } from './CertificateReview'
 import { formatFingerprint } from '@/utils/certificateTrust'
 
@@ -63,6 +63,24 @@ describe('CertificateReview', () => {
     fireEvent.click(trust)
     await waitFor(() => expect(onRetry).toHaveBeenCalledExactlyOnceWith('c1'))
     expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT)
+  })
+
+  // FLM-1215: cancel a phone approval even while the native command is unresolved.
+  it('withdraws a phone review cancelled during approval IPC and never retries', async () => {
+    shell.current = 'mobile'
+    api.getCertificateReview.mockResolvedValue(review())
+    let reply!: () => void
+    const pending = new Promise<void>(resolve => { reply = resolve })
+    api.trustCertificate.mockReturnValue(pending)
+    const onRetry = vi.fn()
+    render(<CertificateReview account="me@example.org" rawError="e" onRetry={onRetry} />)
+    fireEvent.click(await screen.findByText('login.certificate.review'))
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: FINGERPRINT } })
+    fireEvent.click(screen.getByText('login.certificate.trust'))
+    fireEvent.click(screen.getByText('login.certificate.cancel'))
+    expect(api.withdrawCertificateReview).toHaveBeenCalledWith('me@example.org', 'c1')
+    await act(async () => { reply(); await pending })
+    expect(onRetry).not.toHaveBeenCalled()
   })
 
   it('trusts the shown certificate when the field is left empty', async () => {

@@ -556,6 +556,31 @@ describe('Connection race conditions', () => {
       expect(getMachineState(xmppClient)).toMatchObject({ connected: expect.anything() })
     })
 
+    // FLM-1215: a phone retry must never authenticate without the one-use approval.
+    it('does not retry a suspended phone certificate enrollment before a pin is saved', async () => {
+      const proxyAdapter = {
+        startProxy: vi.fn().mockResolvedValue({ url: 'ws://127.0.0.1:12345' }),
+        stopProxy: vi.fn().mockResolvedValue(undefined),
+        hasTrustedCertificate: vi.fn().mockResolvedValue(false),
+      }
+      const phone = new XMPPClient({ debug: false, proxyAdapter })
+      bindStoresForTesting(phone, mockStores)
+      const login = phone.connect({
+        jid: 'user@example.com', password: 'secret', server: 'tls://xmpp.example.com:5223',
+        certificateApproval: 'review-challenge',
+      })
+      const outcome = expect(login).rejects.toThrow()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(proxyAdapter.startProxy).toHaveBeenCalledTimes(1)
+      vi.setSystemTime(Date.now() + 8 * 60_000)
+      await vi.advanceTimersByTimeAsync(RECONNECT_ATTEMPT_TIMEOUT_MS)
+      await outcome
+      mockClientFactory.mockClear()
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(proxyAdapter.startProxy).toHaveBeenCalledTimes(1)
+      expect(mockClientFactory).not.toHaveBeenCalled()
+    })
+
     it('still fails a first login whose attempt really timed out', async () => {
       const login = startLogin()
       const outcome = expect(login).rejects.toThrow(/timed out/)

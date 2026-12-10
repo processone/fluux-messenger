@@ -108,7 +108,7 @@ fn held(account: &str, generation: u64) -> Result<Policy, String> {
 }
 
 /// Serializes protected publication with changes to the native policy or certificate record.
-#[cfg(target_os = "ios")]
+#[cfg(any(target_os = "ios", test))]
 static SNAPSHOT_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[cfg(target_os = "ios")]
@@ -302,6 +302,38 @@ pub async fn ios_notification_preview_provision(
     run_engine(move || fluux_nse_openpgp::provision(&request)).await
 }
 
+#[cfg(any(target_os = "ios", test))]
+async fn store_current_token<F>(
+    account: &str,
+    generation: u64,
+    write: impl FnOnce() -> F,
+) -> Result<(), String>
+where
+    F: std::future::Future<Output = Result<(), String>>,
+{
+    let _writing = SNAPSHOT_WRITE.lock().await;
+    held(&policy_key(account), generation)?;
+    write().await
+}
+
+/// Serializes a late provisioning result with native pin and floor changes.
+#[cfg(target_os = "ios")]
+#[tauri::command]
+pub async fn ios_notification_preview_store_token(
+    app: tauri::AppHandle,
+    account_jid: String,
+    policy_generation: u64,
+    fast_token: serde_json::Value,
+) -> Result<(), String> {
+    if fast_token.get("account").and_then(|value| value.as_str()) != Some(account_jid.as_str()) {
+        return Err("Invalid notification token account".into());
+    }
+    store_current_token(&account_jid, policy_generation, || {
+        tauri_plugin_push::store_preview_token(&app, fast_token)
+    })
+    .await
+}
+
 /// Has the server drop the notification extension's FAST token (XEP-0484 §6).
 #[cfg(target_os = "ios")]
 #[tauri::command]
@@ -409,7 +441,7 @@ async fn resolve_endpoints(
         let mut endpoints = Vec::new();
         for endpoint in candidates.into_iter().take(4) {
             let host = to_ascii_host(&endpoint.host)?;
-            let tls_name = to_ascii_host(endpoint.tls_name())?;
+            let tls_name = crate::xmpp_proxy::trusted::mobile_domain(endpoint.tls_name())?;
             let addresses = tokio::net::lookup_host((host.as_str(), endpoint.port))
                 .await
                 .map_err(|_| "Endpoint resolution failed".to_string())?;
@@ -565,6 +597,32 @@ mod tests {
         assert_eq!(held(account, again.generation), Ok(again));
     }
 
+    // FLM-1219: a provisioning reply may arrive before the webview hears about a pin edit.
+    #[tokio::test]
+    async fn a_late_token_does_not_replace_the_token_held_before_pin_retirement() {
+        use std::{cell::Cell, future::ready};
+        let account = "preview@bücher.example";
+        let key = "preview@xn--bcher-kva.example";
+        let original = set_policy(key, 0).unwrap();
+        let token = &Cell::new(None);
+        let store = |generation, value| {
+            store_current_token(account, generation, move || {
+                token.set(Some(value));
+                ready(Ok(()))
+            })
+        };
+        store(original.generation, "already stored").await.unwrap();
+        {
+            let _editing = SNAPSHOT_WRITE.lock().await;
+            replace_certificate_authority(account, ready(Ok(None)), |_| ready(Ok(())), || Ok(())).await.unwrap();
+        }
+        assert_eq!(store(original.generation, "late reply").await, Err(POLICY_CHANGED.into()));
+        assert_eq!(token.get(), Some("already stored"));
+        let refreshed = set_policy(key, 0).unwrap();
+        store(refreshed.generation, "current reply").await.unwrap();
+        assert_eq!(token.get(), Some("current reply"));
+    }
+
     // FLM-1215 phone scope: editing a pin retires its own preview even when the owner
     // uses another spelling, but must not revoke a different account's capability.
     #[tokio::test]
@@ -572,7 +630,7 @@ mod tests {
         use std::{cell::RefCell, future::ready};
         let owner = "Éloïse@bücher.example";
         let key = "éloïse@xn--bcher-kva.example";
-        let spelling = "E\u{301}loïse@BÜCHER.example/phone";
+        let spelling = "E\u{301}loïse@BÜCHER.example。/phone";
         let other = "andre@xn--bcher-kva.example";
         let other_policy = set_policy(other, 2).unwrap();
         for (stored, revoke_result, edits) in [

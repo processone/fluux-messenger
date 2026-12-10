@@ -63,9 +63,16 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: R
     lab.published.push(snapshot)
     return
   }
+  if (command === 'ios_notification_preview_store_token') {
+    const token = args.fastToken as Record<string, unknown>
+    const policy = lab.generations.get(canonicalAccount(args.accountJid as string))
+    if (args.accountJid !== token.account || args.policyGeneration !== policy?.id) throw 'policy-changed'
+    lab.token = token
+    lab.stored.push(token)
+    return
+  }
   if (command !== 'plugin:push|set_notification_preview') return
   if (args.operation === 'fastToken') { lab.order.push('token:read'); return { userAgentId: 'synthetic-agent', present: lab.token != null } }
-  if (args.operation === 'storeFastToken') { lab.token = args.fastToken as Record<string, unknown>; lab.stored.push(lab.token); return }
   lab.order.push(`snapshot:${String(args.operation)}`)
   if (args.operation === 'revoke') { await lab.hold.revoke; if (lab.revokeError) throw lab.revokeError }
   lab.shared = args.snapshot as Record<string, unknown> | null

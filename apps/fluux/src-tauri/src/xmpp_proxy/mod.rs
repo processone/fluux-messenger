@@ -411,7 +411,11 @@ async fn upgrade_to_tls(
     // Internationalized domains must be punycoded here: rustls accepts ASCII
     // names only, and certificates for IDNs carry the A-label in their SAN.
     // The XMPP domainpart stays a U-label on the wire (see `perform_starttls`).
-    let server_name = ServerName::try_from(to_ascii_host(host)?)
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let tls_host = trusted::mobile_domain(host)?;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    let tls_host = to_ascii_host(host)?;
+    let server_name = ServerName::try_from(tls_host)
         .map_err(|e| format!("Invalid server name: {}", e))?;
 
     let stream = connector
@@ -1702,6 +1706,13 @@ pub(crate) async fn start_proxy(
     #[cfg(any(target_os = "macos", test))]
     if PAGE_RETIRING.lock().unwrap().pending {
         return Err("Page connection is retiring for startup recovery".to_owned());
+    }
+
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if enrollment.is_none() {
+        if let Some(account) = account.as_deref() {
+            trusted::withdraw_all(account);
+        }
     }
 
     // A numbered floor or certificate retry cannot inherit a listener left by an uncertain IPC result.

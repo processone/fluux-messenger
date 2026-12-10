@@ -1028,8 +1028,8 @@ export class Connection extends BaseModule {
       // JID domain), surface that actionable cause instead of the raw transport
       // message. Machine routing stays keyed on the original message.
       const displayError = humanizeStreamError(error.message) ?? error.message
-      if (error instanceof SuspendedConnectionAttemptError) {
-        // Retry even a first login: the credentials were never tested.
+      if (error instanceof SuspendedConnectionAttemptError && !certificateApproval) {
+        // Retry ordinary first logins: the credentials were never tested.
         this.sendMachineEvent({ type: 'SET_RETRY_INITIAL', retry: true }, 'connect:suspended-attempt')
       }
       if (classifyConnectionError(error) === 'connection-policy') {

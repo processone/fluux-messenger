@@ -58,14 +58,32 @@ pub(crate) fn mobile_account_key(bare: &str) -> String {
     let normalizer = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
     let bare = normalizer.normalize(bare).to_lowercase();
     if let Some((local, domain)) = bare.rsplit_once('@') {
-        if let Ok(domain) = super::to_ascii_host(domain.trim_end_matches('.')) {
+        if let Ok(domain) = mobile_domain(domain) {
             return format!("{local}@{domain}");
         }
     }
     bare
 }
 
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+pub(crate) fn mobile_domain(domain: &str) -> Result<String, String> {
+    let encoded = super::to_ascii_host(domain)?;
+    if encoded.parse::<std::net::IpAddr>().is_ok() {
+        return Ok(encoded);
+    }
+    let host = encoded.strip_suffix('.').unwrap_or(&encoded);
+    if host.is_empty() || host.split('.').any(|label| label.is_empty())
+        || host.bytes().any(|byte| !byte.is_ascii_alphanumeric() && !matches!(byte, b'-' | b'.' | b'_'))
+    {
+        return Err("Invalid XMPP certificate domain".into());
+    }
+    Ok(host.to_owned())
+}
+
 pub(crate) fn same_domain(a: &str, b: &str) -> bool {
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    return matches!((mobile_domain(a), mobile_domain(b)), (Ok(a), Ok(b)) if a == b);
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     match (super::to_ascii_host(a), super::to_ascii_host(b)) {
         (Ok(a), Ok(b)) => a.eq_ignore_ascii_case(&b),
         _ => a.eq_ignore_ascii_case(b),
@@ -228,6 +246,8 @@ pub(crate) struct Refusal {
 pub(crate) struct Approval {
     #[cfg(any(target_os = "ios", target_os = "android", test))]
     challenge: String,
+    #[cfg(any(target_os = "ios", target_os = "android", test))]
+    claimed: bool,
     window: String,
     domain: String,
     host: String,
@@ -252,6 +272,9 @@ pub(crate) fn record_refusal(account: &str, mut refusal: Refusal) -> Refusal {
     refusal.challenge = uuid::Uuid::new_v4().to_string();
     let mut state = STATE.lock().unwrap();
     let key = account_key(account);
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let other_endpoint = false;
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     let other_endpoint = state.approvals.get(&key).is_some_and(|approval| {
         approval.created.elapsed() <= APPROVAL_TTL
             && approval.window == refusal.window
@@ -336,6 +359,8 @@ pub(crate) fn approve(
         Approval {
             #[cfg(any(target_os = "ios", target_os = "android", test))]
             challenge: refusal.challenge,
+            #[cfg(any(target_os = "ios", target_os = "android", test))]
+            claimed: false,
             window: refusal.window,
             domain: refusal.domain,
             host: refusal.host,
@@ -359,13 +384,33 @@ pub(crate) fn claim_approval(
     let approval = state
         .approvals
         .get(&key)
-        .filter(|approval| approval.challenge == challenge && approval.window == window)
+        .filter(|approval| !approval.claimed && approval.challenge == challenge && approval.window == window)
         .ok_or("Certificate approval is no longer current; review it again")?;
     if !approval.current() {
         state.approvals.remove(&key);
         return Err("Certificate approval expired; review it again".into());
     }
-    Ok(state.approvals.remove(&key).unwrap())
+    let approval = state.approvals.get_mut(&key).unwrap();
+    approval.claimed = true;
+    Ok(approval.clone())
+}
+
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+pub(crate) fn finish_approval(
+    account: &str,
+    approval: &Approval,
+    save: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut state = STATE.lock().unwrap();
+    let key = account_key(account);
+    if !state.approvals.get(&key).is_some_and(|active| {
+        active.claimed && active.challenge == approval.challenge && active.current()
+    }) {
+        return Err("Certificate approval is no longer current; review it again".into());
+    }
+    // Withdrawal and saving race under this lock; removing the approval makes this the final use.
+    state.approvals.remove(&key);
+    save()
 }
 
 impl Approval {
@@ -466,6 +511,15 @@ mod tests {
             Route::Starttls
         ));
         assert!(claim_approval(account, "login", &first).is_err());
+        withdraw(account, &first);
+        assert!(finish_approval(account, &approval, || panic!("cancelled approval reached save")).is_err());
+        let superseded = create();
+        let old = claim_approval(account, "login", &superseded).unwrap();
+        let replacement = create();
+        assert!(finish_approval(account, &old, || panic!("superseded approval reached save")).is_err());
+        let active = claim_approval(account, "login", &replacement).unwrap();
+        assert!(finish_approval(account, &active, || Ok(())).is_ok());
+        assert!(finish_approval(account, &active, || panic!("consumed approval reached save")).is_err());
         let cancelled = create();
         withdraw(account, &cancelled);
         assert!(claim_approval(account, "login", &cancelled).is_err());
