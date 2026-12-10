@@ -1,4 +1,6 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
+import { createInstance } from 'i18next'
+import en from '@/i18n/locales/en.json'
 import {
   isImageFile,
   isVideoFile,
@@ -17,7 +19,7 @@ import {
   isPdfMimeType,
   isDocumentMimeType,
   isArchiveMimeType,
-  getFileTypeLabel,
+  getFileTypeLabel as localizeFileTypeLabel,
   isTextMimeType,
   isTextFileByExtension,
   canPreviewAsText,
@@ -904,6 +906,16 @@ describe('isArchiveMimeType', () => {
 })
 
 describe('getFileTypeLabel', () => {
+  const i18n = createInstance()
+
+  beforeAll(async () => {
+    await i18n.init({ lng: 'en', resources: { en: { translation: en } } })
+  })
+
+  function getFileTypeLabel(mimeType: string | undefined) {
+    return localizeFileTypeLabel(mimeType, i18n.t)
+  }
+
   it('should return "PDF" for PDF files', () => {
     expect(getFileTypeLabel('application/pdf')).toBe('PDF')
   })

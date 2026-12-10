@@ -147,7 +147,7 @@ export interface MessageBubbleProps {
   replyContext?: {
     senderName: string
     senderColor: string
-    body: string
+    body?: string
     messageId: string | MessageRowRef
     avatarUrl?: string
     avatarIdentifier: string
@@ -889,7 +889,9 @@ export const MessageBubble = memo(function MessageBubble({
                 className="font-medium"
                 style={{ color: replyContext.senderColor }}
               ><NickText nick={replyContext.senderName} /></span>
-              <div className="reply-quote-preview min-w-0 max-w-full [overflow-wrap:anywhere] opacity-75 max-h-16 overflow-hidden">{renderQuotePreview(replyContext.body)}</div>
+              <div className="reply-quote-preview min-w-0 max-w-full [overflow-wrap:anywhere] opacity-75 max-h-16 overflow-hidden">
+                {replyContext.body ? renderQuotePreview(replyContext.body) : t('chat.originalMessageNotFound')}
+              </div>
             </div>
           </button>
         )}
@@ -1210,7 +1212,6 @@ export function buildReplyContext<T extends BaseMessage>(
   // The same wording as list previews (attachments, styling, etc.), keeping a leading quote of a non-reply
   const body = (originalMessage?.isRetracted && message.replyTo.fallbackBody)
     || (originalMessage ? wordMessagePreview(originalMessage, t) : message.replyTo.fallbackBody)
-    || 'Original message not found'
   const { avatarUrl, avatarIdentifier } = getAvatarInfo(originalMessage, fallbackId)
 
   const messageId = (originalMessage?.type === 'groupchat' ? messageRowRef(originalMessage) : originalMessage?.id)
