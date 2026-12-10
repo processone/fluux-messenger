@@ -59,6 +59,11 @@ describe('quotes written for a source message', () => {
     const stanza = sendStanza.mock.calls[0][0]
     expect(stanza.getChildText('body')).toBe(`Please review\n> Bob wrote:\n> Ship it\n> Tonight\n${link}`)
     expect(stanza.getChild('forwarded', NS_FORWARD)?.getChild('message')?.getChildText('body')).toBe('Ship it\nTonight')
+    // "Please review" and its newline take 14 code points; the link starts at 47 and ends the body at 105.
+    expect(stanza.getChildren('fallback', 'urn:xmpp:fallback:0').map(f => [f.attrs.for, f.getChild('body')?.attrs]))
+      .toEqual([[NS_FORWARD, { start: '14', end: '105' }]])
+    expect(stanza.getChildren('reference', 'urn:xmpp:reference:0').map(r => r.attrs))
+      .toEqual([{ xmlns: 'urn:xmpp:reference:0', type: 'data', uri: link, begin: '47', end: '105' }])
   })
 
   // A copy is attributed to an author address, so a source without one keeps the quoted text alone.
@@ -96,6 +101,11 @@ describe('quotes written for a source message', () => {
     ['undecryptable', { encryptedPayload: '<encrypted/>' }],
     ['retracted', { isRetracted: true }],
     ['in an unsupported encryption', { unsupportedEncryption: { namespace: 'eu.siacs.conversations.axolotl', name: 'OMEMO' } }],
+    // A decryption that failed for good leaves a placeholder body and no payload to retry.
+    ['past decrypting', { body: '[OpenPGP-encrypted message — could not decrypt]',
+      securityContext: { protocolId: 'openpgp', trust: 'untrusted' as const },
+      contentAvailability: { state: 'failed' as const, reason: 'unreadable' as const } }],
+    ['still waiting to be decrypted', { contentAvailability: { state: 'waiting' as const } }],
   ])('sends only the link, never the file, of a room message that is %s', async (_, state) => {
     const { chat, sendStanza } = harness()
     await chat.forwardMessage('carol@example.org', { ...roomSource, ...state }, { link, attachment: file })
@@ -107,6 +117,7 @@ describe('quotes written for a source message', () => {
 
   // docs/URL_SCHEMES.md: no Forward for a whisper or a failed message; one without content or link has none either.
   const secret: Message = { ...own, securityContext: { protocolId: 'openpgp', trust: 'verified' } }
+  const secretRoom: RoomMessage = { ...roomSource, securityContext: { protocolId: 'openpgp', trust: 'verified' } }
   const whisper: RoomMessage = { ...roomSource, isPrivate: true }
   it.each([
     ['a whisper', whisper, 'carol@example.org'],
@@ -117,16 +128,41 @@ describe('quotes written for a source message', () => {
     ['an encrypted message to a chat that cannot be encrypted', secret, 'carol@example.org'],
     ['an encrypted file to a chat that cannot be encrypted', { ...secret, body: '' }, 'carol@example.org'],
     ['an encrypted message with no author address', { ...secret, from: '', isOutgoing: false }, 'carol@example.org'],
+    ['an encrypted room message to a room', secretRoom, room],
+    ['an encrypted room message to a chat that cannot be encrypted', secretRoom, 'carol@example.org'],
   ])('refuses to forward %s, sending nothing', async (_, source, to) => {
     const { chat, sendStanza } = harness()
     await expect(chat.forwardMessage(to, source, { attachment: file })).rejects.toThrow()
     expect(sendStanza).not.toHaveBeenCalled()
   })
 
-  // The reply still goes out and threads; only the quote of the protected text is left out.
-  it.each(['carol@example.org', room])('leaves the quote of an encrypted message out of a cleartext reply to %s', async to => {
+  // A room link alone repeats nothing of the protected message.
+  it.each(['carol@example.org', room])('forwards only the link of an encrypted room message with nothing to quote to %s', async to => {
     const { chat, sendStanza } = harness()
-    await chat.sendMessage(to, 'Done', { replyTo: { message: { ...secret, body: 'The code is 4471' } } })
+    await chat.forwardMessage(to, { ...secretRoom, body: '' }, { link })
+    expect(sendStanza.mock.calls[0][0].getChildText('body')).toBe(link)
+  })
+
+  // A whisper is answered on the private room route; a public reply would show it to the room.
+  it('refuses to quote a whisper in a public reply, sending nothing', async () => {
+    const { chat, sendStanza } = harness()
+    await expect(chat.sendMessage(room, 'Done', { replyTo: { message: whisper } })).rejects.toThrow()
+    expect(sendStanza).not.toHaveBeenCalled()
+  })
+
+  it('quotes a cleartext room message in a room reply', async () => {
+    const { chat, sendStanza } = harness()
+    await chat.sendMessage(room, 'Done', { replyTo: { message: roomSource } })
+    expect(sendStanza.mock.calls[0][0].getChildText('body')).toBe('> Bob wrote:\n> Ship it\nDone')
+  })
+
+  // The reply still goes out and threads; only the quote of the protected text is left out.
+  it.each([
+    ['chat', 'carol@example.org', secret], ['chat', room, secret],
+    ['room', 'carol@example.org', secretRoom], ['room', room, secretRoom],
+  ] as const)('leaves the quote of an encrypted %s message out of a cleartext reply to %s', async (_, to, source) => {
+    const { chat, sendStanza } = harness()
+    await chat.sendMessage(to, 'Done', { replyTo: { message: { ...source, body: 'The code is 4471' } } })
     const stanza = sendStanza.mock.calls[0][0]
     expect(stanza.getChildText('body')).toBe('Done')
     expect(stanza.getChild('reply', 'urn:xmpp:reply:0')).toBeDefined()

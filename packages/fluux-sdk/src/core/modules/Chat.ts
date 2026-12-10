@@ -957,6 +957,7 @@ export class Chat extends BaseModule {
    * @param body - Message text content
    * @param options - Reply, mentions and attachment. See {@link SendMessageOptions}.
    * @returns The message ID
+   * @throws When the replied-to message is a whisper, which only the private room route may answer
    *
    * @example Simple message
    * ```typescript
@@ -978,6 +979,10 @@ export class Chat extends BaseModule {
   async sendMessage(to: string, body: string, options?: SendMessageOptions): Promise<string> {
     const { replyTo, attachment } = options ?? {}
     const quoted = replyTo?.message
+    if (quoted && 'isPrivate' in quoted && quoted.isPrivate) {
+      // A public quote and reply reference would show the room what was said to one occupant.
+      throw new Error('A whisper cannot be quoted in a public message')
+    }
     const reply = replyTo?.message ? { id: replyTo.message.id, to: replyTo.message.from, stanzaId: replyTo.message.stanzaId } : replyTo
     const references = [...(options?.references ?? [])]
     if (options?.forwarded && this.conversationKind(to) !== 'chat') {
@@ -1096,9 +1101,9 @@ export class Chat extends BaseModule {
         : undefined
 
     // Never let a quote decrypted from an encrypted message ride in a
-    // cleartext body, whether it goes to a chat or a room. Only a one-to-one
-    // source is encrypted; rooms have no E2EE.
-    if (!outgoingSecurityContext && quoted?.type === 'chat' && isEncryptedSource(quoted)) {
+    // cleartext body, whether it goes to a chat or a room. The source's own
+    // protection decides, not its kind: a room row can be encrypted too.
+    if (!outgoingSecurityContext && quoted && isEncryptedSource(quoted)) {
       this.stripEncryptedReplyQuoteFromCleartext(children, {
         fullBody,
         fallbackEnd,
@@ -1165,8 +1170,8 @@ export class Chat extends BaseModule {
    * @param source - The message being forwarded
    * @param options - Comment, room link and file. See {@link ForwardMessageOptions}.
    * @returns The message ID
-   * @throws For a whisper or a failed message, when there is neither a quote nor a link, and for a
-   * message from an encrypted chat that is forwarded to a room or would leave unencrypted
+   * @throws For a whisper or a failed message, when there is neither a quote nor a link, and when
+   * the quote or file of content that arrived encrypted would go to a room or leave unencrypted
    *
    * @example
    * ```typescript
@@ -1183,7 +1188,8 @@ export class Chat extends BaseModule {
     // A chat gets one stanza for every reader, quote and copy together; no device is asked.
     const copied = this.conversationKind(to) === 'chat' ? composeForwardWithCopy(comment, link, quote) : null
     // Only a marked copy makes sendMessage refuse an unencrypted send; a room takes none.
-    if (forwardRequiresEncryption(source) && !copied) {
+    // A link alone repeats nothing of the source, so it may go anywhere.
+    if (forwardRequiresEncryption(source) && !copied && (quote || file)) {
       throw new Error('A message from an encrypted chat can only be forwarded into an encrypted chat')
     }
     const { body, references, forwarded } = copied ?? { ...composeForward(comment, link, quote), forwarded: undefined }

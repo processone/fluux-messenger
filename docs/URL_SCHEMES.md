@@ -121,11 +121,12 @@ notice, and a failed encryption never falls back to plaintext. A failed send tha
 is retried keeps the marker. Cancelling sends nothing; a send failure keeps the
 picker and comment available. Forward is unavailable for whispers, unconfirmed
 messages and, for a room message, messages without a room archive id, just like Copy message link.
-A message read from an encrypted chat can be forwarded only into an encrypted
-chat: rooms are not offered for it, and a send, retry or edit that would go out
-unencrypted is refused before anything is sent. A retracted or failed one-to-one
+A message that arrived encrypted, in a chat or a room, can be forwarded with its
+text or file only into an encrypted chat: rooms are not offered for it, and a send,
+retry or edit that would go out unencrypted is refused before anything is sent. Its
+room message link alone may go anywhere. A retracted or failed one-to-one
 message, or an undecryptable one, has no Forward; an undecryptable room message still
-offers the link only. The SDK's `forwardMessage` holds other callers to the same rules: it refuses a whisper, a failed message and a forward with neither a quote nor a link, and sends no file of an unreadable source. A message that holds a structured copy, beside a comment or alone, forwards its displayed comment and the copied text under its claimed author as one readable quote, with no nested copy.
+offers the link only. A message whose decryption failed for good counts as undecryptable. The SDK's `forwardMessage` holds other callers to the same rules: it refuses a whisper, a failed message and a forward with neither a quote nor a link, and sends no file of an unreadable source. Its `sendMessage` refuses to quote a whisper in a public reply; a whisper is answered privately. A message that holds a structured copy, beside a comment or alone, forwards its displayed comment and the copied text under its claimed author as one readable quote, with no nested copy.
 
 **Structured copy (XEP-0297).** A forward to a one-to-one chat is one stanza for every
 reader: the same comment, quote and link as the quoted form above, plus a standalone

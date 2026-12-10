@@ -158,14 +158,22 @@ export function editableForward(message: Pick<BaseMessage, 'body' | 'references'
   return { body: message.body.slice(0, range.begin).trimEnd(), forwardQuote: message.body.slice(range.begin, range.end) }
 }
 
-/** A message from an encrypted chat may only be forwarded into an encrypted chat; rooms have no encryption. */
-export function forwardRequiresEncryption(source: Pick<BaseMessage, 'type' | 'securityContext'>): boolean {
-  return source.type === 'chat' && !!source.securityContext
+/**
+ * Content that arrived encrypted, from a chat or a room, may only be forwarded into an
+ * encrypted chat; rooms have no encryption to send it with.
+ */
+export function forwardRequiresEncryption(source: Pick<BaseMessage, 'securityContext'>): boolean {
+  return !!source.securityContext
 }
 
-/** A retracted or undecryptable message has no content to forward: neither text nor file. */
-export function isReadableSource(source: Pick<BaseMessage, 'isRetracted' | 'encryptedPayload' | 'unsupportedEncryption'>): boolean {
+/**
+ * A retracted or undecryptable message has no content to forward: neither text nor file. A
+ * decryption that failed for good leaves only a placeholder body, with no payload to retry.
+ */
+export function isReadableSource(source: Pick<BaseMessage, 'isRetracted' | 'encryptedPayload' | 'unsupportedEncryption' | 'contentAvailability'>): boolean {
+  const availability = source.contentAvailability?.state
   return !source.isRetracted && !source.encryptedPayload && !source.unsupportedEncryption
+    && availability !== 'failed' && availability !== 'waiting'
 }
 
 /**
@@ -174,7 +182,7 @@ export function isReadableSource(source: Pick<BaseMessage, 'isRetracted' | 'encr
  * the message cannot be read.
  */
 export function forwardQuoteText(
-  source: Pick<BaseMessage, 'body' | 'references' | 'forwarded' | 'isRetracted' | 'encryptedPayload' | 'unsupportedEncryption'>,
+  source: Pick<BaseMessage, 'body' | 'references' | 'forwarded' | 'isRetracted' | 'encryptedPayload' | 'unsupportedEncryption' | 'contentAvailability'>,
   attachment?: FileAttachment,
 ): string {
   if (!isReadableSource(source)) return ''

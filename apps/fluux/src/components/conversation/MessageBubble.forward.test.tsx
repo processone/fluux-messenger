@@ -214,10 +214,22 @@ describe('forward on a one-to-one message', () => {
       ['retracted', { isRetracted: true }],
       ['undecryptable', { encryptedPayload: '<encrypted/>' }],
       ['failed to send', { deliveryError: 'x' }],
+      ['past decrypting', { contentAvailability: { state: 'failed', reason: 'unreadable' } }],
     ])('offers no Forward on a %s file', (_name, message) => {
       renderDirect({ body: '', attachment, ...message } as Partial<BaseMessage>)
       expect(screen.queryAllByRole('button', { name: 'chat.forwardMessageLink' })).toHaveLength(0)
     })
+  })
+
+  // docs/URL_SCHEMES.md: a room message that cannot be read is forwarded as its link only.
+  it('hands the picker no file of a room message whose decryption failed for good', () => {
+    modal.props = undefined as typeof modal.props
+    const attachment = { url: 'https://upload.example/p.png', name: 'p.png', mediaType: 'image/png' }
+    render(<ForwardMessageProvider conversationId="room@conference.example.com">
+      <MessageBubble {...bubble({ type: 'groupchat', from: 'room@conference.example.com/Alicia', body: '', references: undefined, attachment, contentAvailability: { state: 'failed', reason: 'unreadable' }, stanzaId: '1731490000123456', roomJid: 'room@conference.example.com' } as Partial<BaseMessage>)} supportsMAM /></ForwardMessageProvider>)
+    fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
+    expect(modal.props?.link).toContain(';msg=1731490000123456')
+    expect(modal.props?.attachment).toBeUndefined()
   })
 
   it.each([

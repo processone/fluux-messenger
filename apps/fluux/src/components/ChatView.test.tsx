@@ -107,6 +107,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   editableForward: (await importOriginal<typeof import('@fluux/sdk')>()).editableForward,
   forwardFallbackRange: (await importOriginal<typeof import('@fluux/sdk')>()).forwardFallbackRange,
   forwardQuoteText: (await importOriginal<typeof import('@fluux/sdk')>()).forwardQuoteText,
+  isReadableSource: (await importOriginal<typeof import('@fluux/sdk')>()).isReadableSource,
   withoutForwardFallback: (await importOriginal<typeof import('@fluux/sdk')>()).withoutForwardFallback,
   isEncryptedSource: (await importOriginal<typeof import('@fluux/sdk')>()).isEncryptedSource,
   messageRowRef: (message: { id: string; stanzaId?: string; originId?: string }) => ({

@@ -8,7 +8,7 @@ import { iosHaptic } from '@/platform/ios/haptics'
 import { useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect, useContext, memo, type CSSProperties, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Bookmark, CornerUpRight, AlertCircle, RefreshCw, Shield, ShieldCheck, ShieldX, ShieldAlert, Ear, UserX } from 'lucide-react'
-import { formatXMPPError, forwardFallbackRange, forwardQuoteText, forwardedCopyQuoteRange, forwardedFileName, withoutForwardFallback, getBareJid, type BaseMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
+import { formatXMPPError, forwardFallbackRange, forwardQuoteText, forwardedCopyQuoteRange, forwardedFileName, isReadableSource, withoutForwardFallback, getBareJid, type BaseMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
 import { useKeyDecisions } from '@/e2ee/openpgpTrustView'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { Avatar } from '../Avatar'
@@ -590,7 +590,7 @@ export const MessageBubble = memo(function MessageBubble({
   }, [])
   const onCopyMessageLink = messageLink ? () => { void copyToClipboard(messageLink) } : undefined
   // A source that cannot be read, such as an undecryptable one, is forwarded as a link only.
-  const readable = !message.isRetracted && !message.encryptedPayload && !message.unsupportedEncryption
+  const readable = isReadableSource(message)
   const forwardAttachment = readable && !message.deliveryError ? message.attachment : undefined
   // A room message forwards with its link; a one-to-one message has none, so it needs something to quote.
   const directForward = message.type === 'chat' && !message.deliveryError && !!forwardQuoteText(message, forwardAttachment).trim()
