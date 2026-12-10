@@ -702,6 +702,7 @@ export class XMPPClient {
     this.stateSnapshot = new StateSnapshot({
       storageAdapter: this.storageAdapter,
       getJid: () => this.currentJid ? getBareJid(this.currentJid) : null,
+      restoreOwnAvatar: (avatarHash) => this.profile.restoreOwnAvatarFromCache(avatarHash),
     })
     this.stateSnapshot.start()
   }

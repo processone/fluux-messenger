@@ -4,6 +4,7 @@ import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb'
 import { Blob } from 'node:buffer'
 import { createHash } from 'node:crypto'
+import { sessionStorageAdapter } from '@fluux/sdk'
 import { XMPPClient } from '@fluux/sdk/core'
 import { connectionStore } from '@fluux/sdk/stores'
 import { XMPPProvider } from '@fluux/sdk/react'
@@ -12,18 +13,19 @@ import { xml, type Element } from '@fluux/sdk/xmpp'
 import { useSessionPersistence } from './useSessionPersistence'
 import { saveSession } from '@/utils/sessionStorage'
 
-vi.mock('@fluux/sdk', async () => {
+vi.mock('@fluux/sdk', async (importOriginal) => {
+  const { sessionStorageAdapter } = await importOriginal<typeof import('@fluux/sdk')>()
   const { connectionStore } = await import('@fluux/sdk/stores')
   const { useConnectionActions, useXMPPContext } = await import('@fluux/sdk/react')
   const { getBareJid, getDomain } = await import('@fluux/sdk/core')
-  return { connectionStore, useConnectionActions, useXMPPContext, getBareJid, getDomain,
+  return { connectionStore, sessionStorageAdapter, useConnectionActions, useXMPPContext, getBareJid, getDomain,
     hasFastToken: () => false, deleteFastToken: vi.fn() }
 })
 vi.mock('@fluux/sdk/react', async importOriginal => {
   // This integration exercises the real provider, actions and store subscriptions.
-  const { XMPPProvider, useConnectionActions, useXMPPContext, useConnectionStore, useRosterStore } =
+  const { XMPPProvider, useConnectionActions, useXMPPContext, useConnectionStore } =
     await importOriginal<typeof import('@fluux/sdk/react')>()
-  return { XMPPProvider, useConnectionActions, useXMPPContext, useConnectionStore, useRosterStore }
+  return { XMPPProvider, useConnectionActions, useXMPPContext, useConnectionStore }
 })
 vi.mock('@/platform', () => ({ platform: () => ({
   hasNativeConnectionKeepalive: true, nativeKeychain: true, hasStableInstallIdentity: true,
@@ -32,6 +34,8 @@ vi.mock('@/platform', () => ({ platform: () => ({
 const OWN = 'me@example.com'
 const HASH = createHash('sha1').update('image').digest('hex')
 
+// Intent: your own picture comes back from the avatar cache after a page reload that resumes the
+// session, from the hash the SDK saved, and never lands on an account you switched to meanwhile.
 describe('cached own avatar during session reload', () => {
   let finishTransport: () => void
   let releaseCache: () => void
@@ -48,7 +52,7 @@ describe('cached own avatar during session reload', () => {
   beforeEach(async () => {
     localStorage.clear()
     sessionStorage.clear()
-    connectionStore.setState({ status: 'disconnected', jid: null, ownAvatar: null, ownAvatarHash: null })
+    connectionStore.getState().reset()
     await clearAllAvatarData()
     class ReloadClient extends XMPPClient {
       protected override async sendStanza(): Promise<void> {}
@@ -63,7 +67,7 @@ describe('cached own avatar during session reload', () => {
     const connectionPrototype = Object.getPrototypeOf(probe.connection) as XMPPClient['connection']
     probe.destroy()
     const handler = vi.spyOn(connectionPrototype, 'setConnectionSuccessHandler')
-    client = new ReloadClient({ debug: false })
+    client = new ReloadClient({ debug: false, storageAdapter: sessionStorageAdapter })
     onConnectionSuccess = handler.mock.calls.at(-1)![0]
     await client.profile.fetchAvatarData(OWN, HASH)
     revokeAllBlobUrls()
@@ -93,7 +97,7 @@ describe('cached own avatar during session reload', () => {
       return request
     })
     saveSession(OWN, 'password', 'wss://example.com/ws')
-    sessionStorage.setItem(`xmpp-profile:${OWN}`, JSON.stringify({ ownAvatarHash: HASH }))
+    await sessionStorageAdapter.setProfile!(OWN, { avatarHash: HASH, nickname: 'Me' })
     localStorage.setItem(`fluux:cache-marker:${OWN}`, 'present')
   })
 

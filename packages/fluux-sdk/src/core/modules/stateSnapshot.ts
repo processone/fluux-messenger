@@ -256,6 +256,8 @@ function scheduleRoomColdStartRecounts(roomJids: string[], jid: string, getJid: 
 export interface StateSnapshotDeps {
   storageAdapter?: StorageAdapter
   getJid: () => string | null
+  /** Rebuilds the own avatar's blob URL from the cache, for the hash hydration just restored. */
+  restoreOwnAvatar?: (avatarHash: string) => Promise<unknown>
 }
 
 type Bucket = 'roster' | 'rooms' | 'serverInfo' | 'profile'
@@ -315,10 +317,10 @@ export class StateSnapshot {
         if (this.deps.getJid() !== jid) return
         if (saved?.nickname) conn.setOwnNickname(saved.nickname)
         if (saved?.avatarHash) {
-          // setOwnAvatar(null, hash) records the hash so the avatar cache can
-          // rebuild the blob URL asynchronously. Leaving the blob URL itself
-          // unset — it's a per-page ObjectURL and must be recreated.
+          // The blob URL is a per-page ObjectURL, so only the hash was saved.
+          // Not awaited: the cache read must not delay the socket.
           conn.setOwnAvatar(null, saved.avatarHash)
+          void this.deps.restoreOwnAvatar?.(saved.avatarHash)
         }
         if (saved?.ownResources) {
           for (const [resource, r] of saved.ownResources) {
