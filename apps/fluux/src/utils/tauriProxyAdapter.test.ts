@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { tauriProxyAdapter } from './tauriProxyAdapter'
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }))
+const { invoke, shell } = vi.hoisted(() => ({ invoke: vi.fn(), shell: { current: 'desktop' } }))
+vi.mock('@/platform', () => ({ platform: () => ({ shell: shell.current }) }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 
 describe('native proxy IPC contract (mocked native boundary)', () => {
@@ -33,5 +34,30 @@ describe('native proxy IPC contract (mocked native boundary)', () => {
     expect(stopped).toBe(true)
     invoke.mockRejectedValueOnce(new Error('stop failed'))
     await expect(tauriProxyAdapter.stopProxy()).rejects.toThrow('stop failed')
+  })
+
+  // Source: FLM-1215: the account reaches the native start, and only desktop reads a trusted record.
+  it('passes the account with the start and keeps the minimum separate', async () => {
+    invoke.mockResolvedValue({ url: 'ws://127.0.0.1:1' })
+    await tauriProxyAdapter.startProxy('example.test', { minimumLevel: 2 }, { account: 'me@example.test' })
+    expect(invoke).toHaveBeenCalledWith('start_xmpp_proxy', { server: 'example.test', minimumLevel: 2, account: 'me@example.test' })
+  })
+
+  it('reads the trusted certificate on desktop and never on a phone', async () => {
+    shell.current = 'desktop'
+    invoke.mockResolvedValueOnce({ domain: 'example.test' }).mockResolvedValueOnce(null)
+    expect(await tauriProxyAdapter.hasTrustedCertificate!('me@example.test')).toBe(true)
+    expect(invoke).toHaveBeenCalledWith('get_trusted_certificate', { account: 'me@example.test' })
+    expect(await tauriProxyAdapter.hasTrustedCertificate!('me@example.test')).toBe(false)
+    invoke.mockClear()
+    shell.current = 'mobile'
+    expect(await tauriProxyAdapter.hasTrustedCertificate!('me@example.test')).toBe(false)
+    expect(invoke).not.toHaveBeenCalled()
+    shell.current = 'desktop'
+  })
+
+  it('stops sign-in when the saved record cannot be read', async () => {
+    invoke.mockRejectedValueOnce(new Error('unreadable'))
+    await expect(tauriProxyAdapter.hasTrustedCertificate!('me@example.test')).rejects.toThrow('unreadable')
   })
 })

@@ -23,6 +23,27 @@
         "dismiss": "Opusti"
     },
     "login": {
+        "certificate": {
+            "review": "Preglej potrdilo",
+            "intro": "Fluux ni mogel preveriti, kdo je izdal to potrdilo. Če vam je skrbnik strežnika dal njegov prstni odtis SHA-256, ga lahko preverite spodaj. Geslo se pošlje šele, ko potrdilu zaupate in je povezava preverjena.",
+            "account": "Račun",
+            "domain": "Strežnik",
+            "address": "Naslov",
+            "validity": "Veljavno od {{from}} do {{to}}",
+            "fingerprint": "Prstni odtis SHA-256",
+            "paste": "Prstni odtis od skrbnika strežnika (neobvezno)",
+            "risk": "Če to pustite prazno, zaupate prikazanemu potrdilu, ne da bi ga preverili. Vsakdo, ki lahko prestreže to povezavo, bi lahko predstavil drugo potrdilo.",
+            "mismatch": "Prstni odtis se ne ujema.",
+            "trust": "Zaupaj in poskusi znova",
+            "cancel": "Prekliči",
+            "changedTitle": "Potrdilo se je spremenilo",
+            "trusted": "Potrdilo, ki ste mu zaupali",
+            "sent": "Potrdilo, ki ga je poslal strežnik",
+            "forget": "Pozabi potrdilo",
+            "forgotten": "Potrdilo je pozabljeno. Naslednja prijava bo uporabila običajna preverjanja potrdil.",
+            "notReviewable": "To potrdilo je poteklo ali je izdano za drugo ime, zato mu ni mogoče zaupati.",
+            "failed": "Tega koraka ni bilo mogoče dokončati: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Povežite se s svojim XMPP strežnikom",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Potrdilo strežnika je poteklo. Obrnite se na skrbnika strežnika. Če je naslov napačen, uredite polje strežnika spodaj.",
                 "nameMismatch": "Potrdilo strežnika je bilo izdano za drugo ime gostitelja. Preverite naslov strežnika spodaj ali se obrnite na skrbnika strežnika.",
                 "untrusted": "Potrdilo strežnika je samopodpisano ali izdano s strani neznane ustanove, zato mu ni mogoče zaupati. Preverite naslov strežnika ali se obrnite na skrbnika strežnika.",
-                "generic": "Varnostnega potrdila strežnika ni mogoče preveriti. Preverite naslov strežnika spodaj ali se obrnite na skrbnika strežnika."
+                "generic": "Varnostnega potrdila strežnika ni mogoče preveriti. Preverite naslov strežnika spodaj ali se obrnite na skrbnika strežnika.",
+                "changed": "Strežnik je poslal drugo potrdilo, kot ste mu zaupali za ta račun, zato je bila prijava ustavljena. Preden zaupate novemu, se posvetujte s skrbnikom strežnika."
             }
         },
         "advancedMode": "Napredni način"
@@ -1443,6 +1465,8 @@
         "copyVersionInfo": "Kopiraj informacije o različici"
     },
     "profile": {
+        "trustedCertificate": "Zaupanja vredno potrdilo",
+        "trustedCertificateDescription": "Zaupali ste temu potrdilu strežnika za {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Preverjanje pristnosti",
         "deviceDetails": "Podrobnosti naprav",
         "sessionId": "ID seje",
@@ -1493,7 +1517,8 @@
             "version": "Različica TLS",
             "suite": "Nabor šifer",
             "group": "Skupina za izmenjavo ključev",
-            "identity": "Preverjanje identitete strežnika",
+            "identity": "Identiteta strežnika",
+            "identity_pinned": "Potrdilo, ki ste mu zaupali",
             "identity_verified": "Preverjena",
             "identity_bypassed": "Preskočeno",
             "identity_unknown": "Ni na voljo",
@@ -2159,7 +2184,7 @@
         "minimumTitle": "O najnižjih ravneh",
         "rule": "Če nastavite najnižjo raven, Fluux prepreči prijavo, kadar je povezava ne dosega.",
         "scope": "Te ravni opisujejo TLS med Fluux in vašim strežnikom, ne šifriranja sporočil od konca do konca ali povezav med strežniki.",
-        "requirements": "Ravni 1–3 zahtevajo preverjeno identiteto strežnika, odobreno šifrirno zbirko in odobreno metodo izmenjave ključev.",
+        "requirements": "Ravni 1–3 zahtevajo preverjeno identiteto strežnika, odobreno šifrirno zbirko in odobreno metodo izmenjave ključev. V namizni aplikaciji šteje tudi potrdilo, ki ste mu za ta račun zaupali, tudi če niste primerjali njegovega prstnega odtisa.",
         "level": "Raven {{level}}",
         "level1": "TLS 1.2 s klasično izmenjavo ključev.",
         "level2": "TLS 1.3 s klasično izmenjavo ključev.",

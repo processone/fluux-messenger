@@ -23,6 +23,27 @@
         "dismiss": "Afvis"
     },
     "login": {
+        "certificate": {
+            "review": "Gennemgå certifikat",
+            "intro": "Fluux kunne ikke kontrollere, hvem der har udstedt dette certifikat. Hvis din serveradministrator har givet dig dets SHA-256-fingeraftryk, kan du kontrollere det nedenfor. Din adgangskode sendes først, når du har valgt at stole på certifikatet, og forbindelsen er kontrolleret.",
+            "account": "Konto",
+            "domain": "Server",
+            "address": "Adresse",
+            "validity": "Gyldigt fra {{from}} til {{to}}",
+            "fingerprint": "SHA-256-fingeraftryk",
+            "paste": "Fingeraftryk fra din serveradministrator (valgfrit)",
+            "risk": "Hvis du lader feltet stå tomt, stoler du på det viste certifikat uden at kontrollere det. Enhver, der kan opfange denne forbindelse, kan præsentere et andet certifikat.",
+            "mismatch": "Fingeraftrykket passer ikke.",
+            "trust": "Stol på det og prøv igen",
+            "cancel": "Annuller",
+            "changedTitle": "Certifikatet er ændret",
+            "trusted": "Certifikat, du stolede på",
+            "sent": "Certifikat, serveren sendte",
+            "forget": "Glem certifikat",
+            "forgotten": "Certifikatet er glemt. Næste login bruger de sædvanlige certifikatkontroller.",
+            "notReviewable": "Dette certifikat er udløbet eller udstedt til et andet navn, så det kan ikke stoles på.",
+            "failed": "Dette trin kunne ikke gennemføres: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Opret forbindelse til din XMPP-server",
         "jidLabel": "JID (Jabber-ID)",
@@ -59,7 +80,8 @@
                 "expired": "Serverens certifikat er udløbet. Kontakt serveradministratoren. Hvis adressen er forkert, skal du redigere serverfeltet nedenfor.",
                 "nameMismatch": "Serverens certifikat er udstedt til et andet værtsnavn. Kontroller serveradressen nedenfor, eller kontakt serveradministratoren.",
                 "untrusted": "Serverens certifikat er selvsigneret eller udstedt af en ukendt myndighed, så det kan ikke stoles på. Kontroller serveradressen, eller kontakt serveradministratoren.",
-                "generic": "Serverens sikkerhedscertifikat kunne ikke bekræftes. Kontroller serveradressen nedenfor, eller kontakt serveradministratoren."
+                "generic": "Serverens sikkerhedscertifikat kunne ikke bekræftes. Kontroller serveradressen nedenfor, eller kontakt serveradministratoren.",
+                "changed": "Serveren sendte et andet certifikat end det, du stolede på for denne konto, så login blev stoppet. Tjek med serveradministratoren, før du stoler på det nye."
             }
         },
         "advancedMode": "Avanceret tilstand"
@@ -1437,6 +1459,8 @@
         "copyVersionInfo": "Kopier versionsinformation"
     },
     "profile": {
+        "trustedCertificate": "Betroet certifikat",
+        "trustedCertificateDescription": "Du stolede på dette servercertifikat for {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Godkendelse",
         "deviceDetails": "Enhedsdetaljer",
         "sessionId": "Sessions-id",
@@ -1487,7 +1511,8 @@
             "version": "TLS-version",
             "suite": "Krypteringspakke",
             "group": "Nøgleudvekslingsgruppe",
-            "identity": "Bekræftelse af serverens identitet",
+            "identity": "Serverens identitet",
+            "identity_pinned": "Certifikat, du stolede på",
             "identity_verified": "Bekræftet",
             "identity_bypassed": "Omgået",
             "identity_unknown": "Ikke tilgængelig",
@@ -2149,7 +2174,7 @@
         "minimumTitle": "Om minimumsniveauer",
         "rule": "Hvis du angiver et minimum, blokerer Fluux login, når forbindelsen ikke opfylder det.",
         "scope": "Disse niveauer beskriver TLS mellem Fluux og din server, ikke ende-til-ende-kryptering af beskeder eller forbindelser mellem servere.",
-        "requirements": "Niveau 1–3 kræver en bekræftet serveridentitet, en godkendt krypteringspakke og en godkendt metode til nøgleudveksling.",
+        "requirements": "Niveau 1–3 kræver en bekræftet serveridentitet, en godkendt krypteringspakke og en godkendt metode til nøgleudveksling. I computerappen tæller et certifikat, du har stolet på for kontoen, også med, selvom du ikke har sammenlignet dets fingeraftryk.",
         "level": "Niveau {{level}}",
         "level1": "TLS 1.2 med klassisk nøgleudveksling.",
         "level2": "TLS 1.3 med klassisk nøgleudveksling.",

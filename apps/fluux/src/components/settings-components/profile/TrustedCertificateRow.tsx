@@ -1,0 +1,49 @@
+import { useEffect, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { useConnection } from '@fluux/sdk'
+import { SettingsRow } from '@/components/ui/SettingsRow'
+import { platform } from '@/platform'
+import { CertificateFingerprint } from '@/components/CertificateFingerprint'
+import { forgetTrustedCertificate, getTrustedCertificate, type TrustedCertificate } from '@/utils/certificateTrust'
+
+/** Shows the one certificate this account trusts, with Forget certificate. Desktop only. */
+export function TrustedCertificateRow() {
+  const { t } = useTranslation()
+  const { jid } = useConnection()
+  const [saved, setSaved] = useState<TrustedCertificate | null>(null)
+  const [error, setError] = useState('')
+  const desktop = platform().shell === 'desktop'
+
+  useEffect(() => {
+    if (!desktop || !jid) return
+    let live = true
+    setSaved(null)
+    getTrustedCertificate(jid).then(found => { if (live) setSaved(found) }, () => undefined)
+    return () => { live = false }
+  }, [desktop, jid])
+
+  if (!desktop || !jid || !saved) return null
+  const forget = async () => {
+    try {
+      await forgetTrustedCertificate(jid)
+      setSaved(null)
+    } catch (failure) {
+      setError(t('login.certificate.failed', { error: String(failure) }))
+    }
+  }
+  // The translation places the fingerprint; this marker is where its element goes.
+  const [before, after] = t('profile.trustedCertificateDescription', { domain: saved.domain, fingerprint: '\uFFFC' }).split('\uFFFC')
+  return (
+    <SettingsRow
+      label={t('profile.trustedCertificate')}
+      description={error || <>{before}<CertificateFingerprint value={saved.fingerprint} />{after}</>}
+      // The button drops below the text rather than squeezing a fingerprint into a few characters a line.
+      className="flex-wrap [&>div:first-child]:basis-48 [&>div:first-child]:grow [&_p]:break-words"
+    >
+      <button type="button" data-testid="trusted-certificate-forget" onClick={forget}
+        className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm">
+        {t('login.certificate.forget')}
+      </button>
+    </SettingsRow>
+  )
+}

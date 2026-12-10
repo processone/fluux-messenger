@@ -32,16 +32,16 @@ export function ConnectionSecurityRow() {
     ? `${value.name} (0x${value.id.toString(16).padStart(4, '0').toUpperCase()})`
     : unavailable
   const facts = [
-    [t('profile.tls.route'), live ? t(`profile.tls.route_${live.route}`) : unavailable],
-    [t('profile.tls.version'), algorithm(live?.version)],
-    [t('profile.tls.suite'), algorithm(live?.suite)],
-    [t('profile.tls.group'), algorithm(live?.group)],
-    [t('profile.tls.identity'), live ? t(`profile.tls.identity_${live.identity}`) : unavailable],
+    ['route', t('profile.tls.route'), live ? t(`profile.tls.route_${live.route}`) : unavailable],
+    ['version', t('profile.tls.version'), algorithm(live?.version)],
+    ['suite', t('profile.tls.suite'), algorithm(live?.suite)],
+    ['group', t('profile.tls.group'), algorithm(live?.group)],
+    ['identity', t('profile.tls.identity'), live ? t(`profile.tls.identity_${live.identity}`) : unavailable],
   ]
 
   return (
     <>
-      <SettingsRow label={t('profile.connection')} description={label} onClick={event => {
+      <SettingsRow testId="connection-row" label={t('profile.connection')} description={label} onClick={event => {
         // WebKit pointer activation need not focus the button; the trap must capture this opener.
         event.currentTarget.focus({ preventScroll: true })
         setDetailsOpen(true)
@@ -57,10 +57,10 @@ export function ConnectionSecurityRow() {
           <div role="region" aria-label={t('profile.tls.details')} tabIndex={0} className="min-h-0 px-4 py-4 space-y-4 overflow-y-auto">
             <p className="text-sm font-medium text-fluux-text" role="status">{label}</p>
             <dl className="space-y-3 text-sm">
-              {facts.map(([name, value]) => (
-                <div key={name} className="min-w-0">
+              {facts.map(([id, name, value]) => (
+                <div key={id} className="min-w-0">
                   <dt className="text-fluux-muted">{name}</dt>
-                  <dd className="text-fluux-text break-all">{value}</dd>
+                  <dd className="text-fluux-text break-all" data-testid={`tls-fact-${id}`}>{value}</dd>
                 </div>
               ))}
             </dl>

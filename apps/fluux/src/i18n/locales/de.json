@@ -23,6 +23,27 @@
         "dismiss": "Verwerfen"
     },
     "login": {
+        "certificate": {
+            "review": "Zertifikat prüfen",
+            "intro": "Fluux konnte nicht prüfen, wer dieses Zertifikat ausgestellt hat. Wenn dir dein Serveradministrator den SHA-256-Fingerabdruck genannt hat, kannst du ihn unten prüfen. Dein Passwort wird erst gesendet, nachdem du dem Zertifikat vertraut hast und die Verbindung geprüft wurde.",
+            "account": "Konto",
+            "domain": "Server",
+            "address": "Adresse",
+            "validity": "Gültig von {{from}} bis {{to}}",
+            "fingerprint": "SHA-256-Fingerabdruck",
+            "paste": "Fingerabdruck von deinem Serveradministrator (optional)",
+            "risk": "Wenn du das Feld leer lässt, vertraust du dem angezeigten Zertifikat ohne Prüfung. Jeder, der diese Verbindung abfangen kann, könnte ein anderes Zertifikat vorlegen.",
+            "mismatch": "Der Fingerabdruck stimmt nicht überein.",
+            "trust": "Vertrauen und erneut versuchen",
+            "cancel": "Abbrechen",
+            "changedTitle": "Zertifikat geändert",
+            "trusted": "Zertifikat, dem du vertraut hast",
+            "sent": "Zertifikat, das der Server gesendet hat",
+            "forget": "Zertifikat vergessen",
+            "forgotten": "Zertifikat vergessen. Bei der nächsten Anmeldung gelten wieder die üblichen Zertifikatsprüfungen.",
+            "notReviewable": "Dieses Zertifikat ist abgelaufen oder für einen anderen Namen ausgestellt, daher kann ihm nicht vertraut werden.",
+            "failed": "Dieser Schritt konnte nicht abgeschlossen werden: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Mit Ihrem XMPP-Server verbinden",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Das Zertifikat des Servers ist abgelaufen. Wende dich an den Serveradministrator. Wenn die Adresse falsch ist, bearbeite das Serverfeld unten.",
                 "nameMismatch": "Das Zertifikat des Servers wurde für einen anderen Hostnamen ausgestellt. Prüfe die Serveradresse unten oder wende dich an den Serveradministrator.",
                 "untrusted": "Das Sicherheitszertifikat des Servers ist selbstsigniert oder stammt von einer unbekannten Zertifizierungsstelle, daher kann ihm nicht vertraut werden. Überprüfe die Serveradresse, oder wende dich an den Serveradministrator.",
-                "generic": "Das Sicherheitszertifikat des Servers konnte nicht überprüft werden. Prüfe die Serveradresse unten oder wende dich an den Serveradministrator."
+                "generic": "Das Sicherheitszertifikat des Servers konnte nicht überprüft werden. Prüfe die Serveradresse unten oder wende dich an den Serveradministrator.",
+                "changed": "Der Server hat ein anderes Zertifikat gesendet als das, dem du für dieses Konto vertraut hast, daher wurde die Anmeldung gestoppt. Frage den Serveradministrator, bevor du dem neuen vertraust."
             }
         },
         "advancedMode": "Erweiterter Modus"
@@ -1440,6 +1462,8 @@
         "copyVersionInfo": "Versionsinformationen kopieren"
     },
     "profile": {
+        "trustedCertificate": "Vertrauenswürdiges Zertifikat",
+        "trustedCertificateDescription": "Du hast diesem Serverzertifikat für {{domain}} vertraut. SHA-256: {{fingerprint}}",
         "authentication": "Authentifizierung",
         "deviceDetails": "Gerätedetails",
         "sessionId": "Sitzungskennung",
@@ -1490,7 +1514,8 @@
             "version": "TLS-Version",
             "suite": "Verschlüsselungssuite",
             "group": "Schlüsselaustauschgruppe",
-            "identity": "Überprüfung der Serveridentität",
+            "identity": "Serveridentität",
+            "identity_pinned": "Zertifikat, dem du vertraut hast",
             "identity_verified": "Überprüft",
             "identity_bypassed": "Umgangen",
             "identity_unknown": "Nicht verfügbar",
@@ -2152,7 +2177,7 @@
         "minimumTitle": "Über Mindeststufen",
         "rule": "Wenn du eine Mindeststufe festlegst, verhindert Fluux die Anmeldung, wenn die Verbindung sie nicht erreicht.",
         "scope": "Diese Stufen beschreiben TLS zwischen Fluux und deinem Server, nicht die Ende-zu-Ende-Verschlüsselung von Nachrichten oder Verbindungen zwischen Servern.",
-        "requirements": "Die Stufen 1–3 erfordern eine verifizierte Serveridentität, eine zugelassene Cipher Suite und ein zugelassenes Schlüsselaustauschverfahren.",
+        "requirements": "Die Stufen 1–3 erfordern eine verifizierte Serveridentität, eine zugelassene Cipher Suite und ein zugelassenes Schlüsselaustauschverfahren. In der Desktop-App zählt auch ein Zertifikat, dem du für das Konto vertraut hast, selbst wenn du seinen Fingerabdruck nicht verglichen hast.",
         "level": "Stufe {{level}}",
         "level1": "TLS 1.2 mit klassischem Schlüsselaustausch.",
         "level2": "TLS 1.3 mit klassischem Schlüsselaustausch.",

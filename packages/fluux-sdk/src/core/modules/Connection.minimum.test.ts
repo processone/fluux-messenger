@@ -51,6 +51,29 @@ describe('approved minimum connection routing contract', () => {
 
   afterEach(() => { client?.cancelReconnect(); vi.useRealTimers() })
 
+  // Source: FLM-1215: a trusted certificate is honored by native TLS only, so such an account
+  // never discovers or uses a WebSocket, even with no minimum and a WebSocket address.
+  it('signs a trusted-certificate account in over native TLS without WebSocket discovery', async () => {
+    floor = 0
+    adapter.hasTrustedCertificate = vi.fn().mockResolvedValue(true)
+    setup()
+    const pending = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await pending
+    expect(boundary.discovery).not.toHaveBeenCalled()
+    expect(adapter.startProxy).toHaveBeenCalledWith('xmpp.fixture.test', undefined, { account: options.jid })
+    expect(socket.connect.mock.calls.every(([service]) => !/^wss?:\/\/(?!127\.0\.0\.1)/.test(service))).toBe(true)
+  })
+
+  it('refuses a WebSocket address for a trusted-certificate account', async () => {
+    floor = 0
+    adapter.hasTrustedCertificate = vi.fn().mockResolvedValue(true)
+    setup()
+    await expect(client.connect({ ...options, server: 'wss://xmpp.fixture.test/ws' })).rejects.toThrow('native TCP endpoint')
+    expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
   // The approved plan keeps a level unavailable where the native provider cannot offer it:
   // the saved floor then fails before any client or proxy exists, never weakening.
   it('refuses a saved floor the native provider cannot offer', async () => {
@@ -147,6 +170,25 @@ describe('approved minimum connection routing contract', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(write).not.toHaveBeenCalled()
     expect(adapter.startProxy).not.toHaveBeenCalled()
+  })
+
+  // Source: FLM-1215: a changed trusted certificate stops automatic reconnection; other refusals keep retrying.
+  it.each([
+    ['certificate-changed', false],
+    ['certificate-expired', true],
+  ])('after a reconnect refused as %s, retrying again is %s', async (reason, retries) => {
+    floor = 0
+    setup()
+    const first = client.connect(options)
+    await vi.advanceTimersByTimeAsync(0)
+    socket._emit('online')
+    await first
+    vi.mocked(socket.start).mockRejectedValue(new Error(`tls-error: ${reason}`))
+    const before = boundary.factory.mock.calls.length
+    socket._emit('disconnect', { clean: false })
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    const attempts = boundary.factory.mock.calls.length - before
+    expect(attempts > 3).toBe(retries)
   })
 
   it.each([-1, 4, NaN])('refuses invalid persisted floor %s before creating any client', async value => {

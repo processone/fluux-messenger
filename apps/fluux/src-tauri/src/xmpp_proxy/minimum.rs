@@ -160,11 +160,14 @@ pub(crate) fn bind_service_identity(
 pub(super) fn enforce(
     connection: &rustls::ClientConnection,
     minimum: Minimum,
+    pinned: bool,
 ) -> Result<(), String> {
     let evidence = Evidence {
         encrypted: true,
         identity: if super::is_insecure_tls() {
             Identity::Bypassed
+        } else if pinned {
+            Identity::Pinned
         } else {
             Identity::Verified
         },
@@ -279,7 +282,7 @@ mod tests {
             let mut proxy = super::super::XmppProxy::new();
             proxy.minimum = floor;
             proxy.start(server.to_owned()).await.unwrap();
-            assert_eq!(proxy.reusable(server, floor), floor == Minimum::None);
+            assert_eq!(proxy.reusable(server, floor, &None, ""), floor == Minimum::None);
             proxy.stop().await.unwrap();
         }
     }
@@ -379,9 +382,9 @@ mod tests {
     #[test]
     fn missing_handshake_evidence_cannot_open_a_numbered_bridge() {
         let connection = client(Minimum::None).unwrap();
-        assert!(enforce(&connection, Minimum::None).is_ok());
+        assert!(enforce(&connection, Minimum::None, false).is_ok());
         for floor in [Minimum::Level1, Minimum::Level2, Minimum::Level3] {
-            assert!(enforce(&connection, floor)
+            assert!(enforce(&connection, floor, false)
                 .unwrap_err()
                 .contains("before sign-in"));
         }

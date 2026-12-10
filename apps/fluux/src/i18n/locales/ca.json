@@ -23,6 +23,27 @@
         "dismiss": "Descarta"
     },
     "login": {
+        "certificate": {
+            "review": "Revisa el certificat",
+            "intro": "Fluux no ha pogut comprovar qui ha emès aquest certificat. Si l'administrador del servidor us ha donat la seva empremta SHA-256, podeu comprovar-la a continuació. La contrasenya només s'envia després que confieu en el certificat i es comprovi la connexió.",
+            "account": "Compte",
+            "domain": "Servidor",
+            "address": "Adreça",
+            "validity": "Vàlid del {{from}} al {{to}}",
+            "fingerprint": "Empremta SHA-256",
+            "paste": "Empremta de l'administrador del servidor (opcional)",
+            "risk": "Si deixeu això buit, confieu en el certificat mostrat sense comprovar-lo. Qualsevol persona capaç d'interceptar aquesta connexió podria presentar un certificat diferent.",
+            "mismatch": "L'empremta no coincideix.",
+            "trust": "Confia-hi i torna-ho a provar",
+            "cancel": "Cancel·la",
+            "changedTitle": "El certificat ha canviat",
+            "trusted": "Certificat en què vau confiar",
+            "sent": "Certificat que ha enviat el servidor",
+            "forget": "Oblida el certificat",
+            "forgotten": "S'ha oblidat el certificat. El proper inici de sessió farà les comprovacions de certificat habituals.",
+            "notReviewable": "Aquest certificat ha caducat o s'ha emès per a un altre nom, de manera que no s'hi pot confiar.",
+            "failed": "No s'ha pogut completar aquest pas: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Connecta't al teu servidor XMPP",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "El certificat del servidor ha caducat. Contacteu amb l'administrador del servidor. Si l'adreça és incorrecta, editeu el camp del servidor a continuació.",
                 "nameMismatch": "El certificat del servidor s'ha emès per a un nom d'amfitrió diferent. Comproveu l'adreça del servidor a continuació o contacteu amb l'administrador.",
                 "untrusted": "El certificat del servidor és autofirmat o emès per una autoritat desconeguda, de manera que no es pot confiar. Comproveu l'adreça del servidor o contacteu amb l'administrador.",
-                "generic": "No s'ha pogut verificar el certificat de seguretat del servidor. Comproveu l'adreça del servidor a continuació o contacteu amb l'administrador."
+                "generic": "No s'ha pogut verificar el certificat de seguretat del servidor. Comproveu l'adreça del servidor a continuació o contacteu amb l'administrador.",
+                "changed": "El servidor ha enviat un certificat diferent del que vau confiar per a aquest compte, de manera que s'ha aturat l'inici de sessió. Consulteu l'administrador del servidor abans de confiar en el nou."
             }
         },
         "advancedMode": "Mode avançat"
@@ -1441,6 +1463,8 @@
         "copyVersionInfo": "Copia informació de versió"
     },
     "profile": {
+        "trustedCertificate": "Certificat de confiança",
+        "trustedCertificateDescription": "Vau confiar en aquest certificat del servidor per a {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autenticació",
         "deviceDetails": "Detalls dels dispositius",
         "sessionId": "Identificador de sessió",
@@ -1491,7 +1515,8 @@
             "version": "Versió de TLS",
             "suite": "Conjunt de xifratge",
             "group": "Grup d’intercanvi de claus",
-            "identity": "Verificació de la identitat del servidor",
+            "identity": "Identitat del servidor",
+            "identity_pinned": "Certificat en què vau confiar",
             "identity_verified": "Verificada",
             "identity_bypassed": "Omessa",
             "identity_unknown": "No disponible",
@@ -2153,7 +2178,7 @@
         "minimumTitle": "Sobre els nivells mínims",
         "rule": "Si establiu un mínim, el Fluux bloqueja l’inici de sessió quan la connexió no el compleix.",
         "scope": "Aquests nivells descriuen el TLS entre el Fluux i el vostre servidor, no el xifratge d’extrem a extrem dels missatges ni les connexions entre servidors.",
-        "requirements": "Els nivells 1–3 requereixen una identitat del servidor verificada, un conjunt de xifratge aprovat i un mètode d’intercanvi de claus aprovat.",
+        "requirements": "Els nivells 1–3 requereixen una identitat del servidor verificada, un conjunt de xifratge aprovat i un mètode d’intercanvi de claus aprovat. A l’aplicació d’escriptori, també compta un certificat en què vau confiar per al compte, encara que no n’hàgiu comparat l’empremta.",
         "level": "Nivell {{level}}",
         "level1": "TLS 1.2 amb intercanvi de claus clàssic.",
         "level2": "TLS 1.3 amb intercanvi de claus clàssic.",

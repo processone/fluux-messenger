@@ -23,6 +23,27 @@
         "dismiss": "Dismiss"
     },
     "login": {
+        "certificate": {
+            "review": "Review certificate",
+            "intro": "Fluux could not check who issued this certificate. If your server administrator gave you its SHA-256 fingerprint, you can check it below. Your password is sent only after you trust the certificate and the connection is checked.",
+            "account": "Account",
+            "domain": "Server",
+            "address": "Address",
+            "validity": "Valid from {{from}} to {{to}}",
+            "fingerprint": "SHA-256 fingerprint",
+            "paste": "Fingerprint from your server administrator (optional)",
+            "risk": "If you leave this empty, you trust the certificate shown without checking it. Anyone able to intercept this connection could present a different certificate.",
+            "mismatch": "The fingerprint does not match.",
+            "trust": "Trust and retry",
+            "cancel": "Cancel",
+            "changedTitle": "Certificate changed",
+            "trusted": "Certificate you trusted",
+            "sent": "Certificate the server sent",
+            "forget": "Forget certificate",
+            "forgotten": "Certificate forgotten. The next sign-in uses the usual certificate checks.",
+            "notReviewable": "This certificate is expired or issued for another name, so it cannot be trusted.",
+            "failed": "Could not complete this step: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Connect to your XMPP server",
         "jidLabel": "JID (Jabber ID)",
@@ -60,7 +81,8 @@
                 "expired": "The server's certificate has expired. Contact the server administrator. If the address is wrong, edit the server field below.",
                 "nameMismatch": "The server's certificate was issued for a different host name. Check the server address below, or contact the server administrator.",
                 "untrusted": "The server's certificate is self-signed or issued by an unknown authority, so it can't be trusted. Check the server address, or contact the server administrator.",
-                "generic": "The server's security certificate could not be verified. Check the server address below, or contact the server administrator."
+                "generic": "The server's security certificate could not be verified. Check the server address below, or contact the server administrator.",
+                "changed": "The server sent a different certificate than the one you trusted for this account, so sign-in stopped. Check with the server administrator before trusting the new one."
             }
         }
     },
@@ -1437,6 +1459,8 @@
         "copyVersionInfo": "Copy version info"
     },
     "profile": {
+        "trustedCertificate": "Trusted certificate",
+        "trustedCertificateDescription": "You trusted this server certificate for {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Authentication",
         "deviceDetails": "Device details",
         "sessionId": "Session ID",
@@ -1487,7 +1511,8 @@
             "version": "TLS version",
             "suite": "Cipher suite",
             "group": "Key exchange group",
-            "identity": "Server identity verification",
+            "identity": "Server identity",
+            "identity_pinned": "Certificate you trusted",
             "identity_verified": "Verified",
             "identity_bypassed": "Bypassed",
             "identity_unknown": "Not available",
@@ -2149,7 +2174,7 @@
         "minimumTitle": "About minimum levels",
         "rule": "If you set a minimum, Fluux blocks sign-in when the connection doesn’t meet it.",
         "scope": "These levels describe TLS between Fluux and your server, not end-to-end message encryption or connections between servers.",
-        "requirements": "Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method.",
+        "requirements": "Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method. In the desktop app, a certificate you trusted for the account counts too, even if you did not compare its fingerprint.",
         "level": "Level {{level}}",
         "level1": "TLS 1.2 with classical key exchange.",
         "level2": "TLS 1.3 with classical key exchange.",

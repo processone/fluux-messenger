@@ -23,6 +23,27 @@
         "dismiss": "Hylkää"
     },
     "login": {
+        "certificate": {
+            "review": "Tarkista sertifikaatti",
+            "intro": "Fluux ei voinut tarkistaa, kuka tämän sertifikaatin on myöntänyt. Jos palvelimen ylläpitäjä antoi sinulle sen SHA-256-sormenjäljen, voit tarkistaa sen alla. Salasana lähetetään vasta, kun olet luottanut sertifikaattiin ja yhteys on tarkistettu.",
+            "account": "Tili",
+            "domain": "Palvelin",
+            "address": "Osoite",
+            "validity": "Voimassa {{from}} – {{to}}",
+            "fingerprint": "SHA-256-sormenjälki",
+            "paste": "Sormenjälki palvelimen ylläpitäjältä (valinnainen)",
+            "risk": "Jos jätät kentän tyhjäksi, luotat näytettyyn sertifikaattiin tarkistamatta sitä. Kuka tahansa, joka pystyy siepaamaan tämän yhteyden, voisi esittää toisen sertifikaatin.",
+            "mismatch": "Sormenjälki ei täsmää.",
+            "trust": "Luota ja yritä uudelleen",
+            "cancel": "Peruuta",
+            "changedTitle": "Sertifikaatti muuttui",
+            "trusted": "Sertifikaatti, johon luotit",
+            "sent": "Sertifikaatti, jonka palvelin lähetti",
+            "forget": "Unohda sertifikaatti",
+            "forgotten": "Sertifikaatti unohdettu. Seuraavassa kirjautumisessa käytetään tavallisia sertifikaattitarkistuksia.",
+            "notReviewable": "Tämä sertifikaatti on vanhentunut tai myönnetty toiselle nimelle, joten siihen ei voi luottaa.",
+            "failed": "Tätä vaihetta ei voitu suorittaa: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Yhdistä XMPP-palvelimeen",
         "jidLabel": "JID (Jabber-tunnus)",
@@ -59,7 +80,8 @@
                 "expired": "Palvelimen sertifikaatti on vanhentunut. Ota yhteyttä palvelimen ylläpitäjään. Jos osoite on väärä, muokkaa alla olevaa palvelinkenttää.",
                 "nameMismatch": "Palvelimen sertifikaatti on myönnetty eri isäntänimelle. Tarkista alla oleva palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään.",
                 "untrusted": "Palvelimen sertifikaatti on itse allekirjoitettu tai tuntemattoman viranomaisen myöntämä, joten siihen ei voi luottaa. Tarkista palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään.",
-                "generic": "Palvelimen turvasertifikaattia ei voitu varmentaa. Tarkista alla oleva palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään."
+                "generic": "Palvelimen turvasertifikaattia ei voitu varmentaa. Tarkista alla oleva palvelimen osoite tai ota yhteyttä palvelimen ylläpitäjään.",
+                "changed": "Palvelin lähetti eri sertifikaatin kuin se, johon luotit tälle tilille, joten kirjautuminen keskeytettiin. Tarkista palvelimen ylläpitäjältä, ennen kuin luotat uuteen."
             }
         },
         "advancedMode": "Edistynyt tila"
@@ -1437,6 +1459,8 @@
         "copyVersionInfo": "Kopioi versiotiedot"
     },
     "profile": {
+        "trustedCertificate": "Luotettu sertifikaatti",
+        "trustedCertificateDescription": "Luotit tähän palvelimen sertifikaattiin verkkotunnukselle {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Todennus",
         "deviceDetails": "Laitteiden tiedot",
         "sessionId": "Istunnon tunniste",
@@ -1487,7 +1511,8 @@
             "version": "TLS-versio",
             "suite": "Salausmenetelmäyhdistelmä",
             "group": "Avaintenvaihtoryhmä",
-            "identity": "Palvelimen henkilöllisyyden varmentaminen",
+            "identity": "Palvelimen henkilöllisyys",
+            "identity_pinned": "Sertifikaatti, johon luotit",
             "identity_verified": "Varmennettu",
             "identity_bypassed": "Ohitettu",
             "identity_unknown": "Ei saatavilla",
@@ -2149,7 +2174,7 @@
         "minimumTitle": "Tietoja vähimmäistasoista",
         "rule": "Jos asetat vähimmäistason, Fluux estää kirjautumisen, kun yhteys ei täytä sitä.",
         "scope": "Nämä tasot kuvaavat TLS-yhteyttä Fluuxin ja palvelimesi välillä, eivät viestien päästä päähän -salausta tai palvelinten välisiä yhteyksiä.",
-        "requirements": "Tasot 1–3 edellyttävät varmennettua palvelimen identiteettiä, hyväksyttyä salausmenetelmäyhdistelmää ja hyväksyttyä avaintenvaihtomenetelmää.",
+        "requirements": "Tasot 1–3 edellyttävät varmennettua palvelimen identiteettiä, hyväksyttyä salausmenetelmäyhdistelmää ja hyväksyttyä avaintenvaihtomenetelmää. Työpöytäsovelluksessa myös sertifikaatti, johon luotit tällä tilillä, kelpaa, vaikka et olisi verrannut sen sormenjälkeä.",
         "level": "Taso {{level}}",
         "level1": "TLS 1.2 klassisella avaintenvaihdolla.",
         "level2": "TLS 1.3 klassisella avaintenvaihdolla.",

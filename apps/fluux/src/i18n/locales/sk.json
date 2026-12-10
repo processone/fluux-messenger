@@ -23,6 +23,27 @@
         "dismiss": "Zamietnuť"
     },
     "login": {
+        "certificate": {
+            "review": "Skontrolovať certifikát",
+            "intro": "Fluux nemohol overiť, kto tento certifikát vydal. Ak vám správca servera dal jeho odtlačok SHA-256, môžete ho skontrolovať nižšie. Heslo sa odošle až potom, čo certifikátu dôverujete a spojenie sa overí.",
+            "account": "Účet",
+            "domain": "Server",
+            "address": "Adresa",
+            "validity": "Platný od {{from}} do {{to}}",
+            "fingerprint": "Odtlačok SHA-256",
+            "paste": "Odtlačok od správcu servera (voliteľné)",
+            "risk": "Ak pole necháte prázdne, dôverujete zobrazenému certifikátu bez overenia. Ktokoľvek, kto dokáže toto spojenie zachytiť, by mohol predložiť iný certifikát.",
+            "mismatch": "Odtlačok nesúhlasí.",
+            "trust": "Dôverovať a skúsiť znova",
+            "cancel": "Zrušiť",
+            "changedTitle": "Certifikát sa zmenil",
+            "trusted": "Certifikát, ktorému ste dôverovali",
+            "sent": "Certifikát, ktorý poslal server",
+            "forget": "Zabudnúť certifikát",
+            "forgotten": "Certifikát bol zabudnutý. Ďalšie prihlásenie použije obvyklé kontroly certifikátov.",
+            "notReviewable": "Platnosť tohto certifikátu vypršala alebo bol vydaný pre iné meno, preto mu nemožno dôverovať.",
+            "failed": "Tento krok sa nepodarilo dokončiť: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Pripojte sa k vášmu XMPP serveru",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Platnosť certifikátu servera vypršala. Kontaktujte správcu servera. Ak je adresa nesprávna, upravte pole servera nižšie.",
                 "nameMismatch": "Certifikát servera bol vydaný pre iné meno hostiteľa. Skontrolujte adresu servera nižšie alebo kontaktujte správcu servera.",
                 "untrusted": "Certifikát servera je podpísaný sám sebou alebo vydaný neznámou autoritou, preto mu nemožno dôverovať. Skontrolujte adresu servera alebo kontaktujte správcu servera.",
-                "generic": "Bezpečnostný certifikát servera sa nepodarilo overiť. Skontrolujte adresu servera nižšie alebo kontaktujte správcu servera."
+                "generic": "Bezpečnostný certifikát servera sa nepodarilo overiť. Skontrolujte adresu servera nižšie alebo kontaktujte správcu servera.",
+                "changed": "Server poslal iný certifikát, než ktorému ste pre tento účet dôverovali, preto bolo prihlásenie zastavené. Predtým, než dôverujete novému, poraďte sa so správcom servera."
             }
         },
         "advancedMode": "Pokročilý režim"
@@ -1442,6 +1464,8 @@
         "copyVersionInfo": "Kopírovať informácie o verzii"
     },
     "profile": {
+        "trustedCertificate": "Dôveryhodný certifikát",
+        "trustedCertificateDescription": "Tomuto certifikátu servera pre {{domain}} ste dôverovali. SHA-256: {{fingerprint}}",
         "authentication": "Overenie",
         "deviceDetails": "Podrobnosti zariadení",
         "sessionId": "Identifikátor relácie",
@@ -1492,7 +1516,8 @@
             "version": "Verzia TLS",
             "suite": "Šifrovacia sada",
             "group": "Skupina výmeny kľúčov",
-            "identity": "Overenie identity servera",
+            "identity": "Identita servera",
+            "identity_pinned": "Certifikát, ktorému ste dôverovali",
             "identity_verified": "Overená",
             "identity_bypassed": "Obídené",
             "identity_unknown": "Nie je k dispozícii",
@@ -2158,7 +2183,7 @@
         "minimumTitle": "O minimálnych úrovniach",
         "rule": "Ak nastavíte minimum, Fluux zablokuje prihlásenie, keď ho spojenie nespĺňa.",
         "scope": "Tieto úrovne opisujú TLS medzi Fluux a vaším serverom, nie koncové šifrovanie správ ani spojenia medzi servermi.",
-        "requirements": "Úrovne 1–3 vyžadujú overenú identitu servera, schválenú šifrovaciu sadu a schválenú metódu výmeny kľúčov.",
+        "requirements": "Úrovne 1–3 vyžadujú overenú identitu servera, schválenú šifrovaciu sadu a schválenú metódu výmeny kľúčov. V aplikácii pre počítač sa počíta aj certifikát, ktorému ste pre tento účet dôverovali, aj keď ste neporovnali jeho odtlačok.",
         "level": "Úroveň {{level}}",
         "level1": "TLS 1.2 s klasickou výmenou kľúčov.",
         "level2": "TLS 1.3 s klasickou výmenou kľúčov.",
