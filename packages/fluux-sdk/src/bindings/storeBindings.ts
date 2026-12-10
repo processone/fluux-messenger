@@ -273,7 +273,6 @@ export function createStoreBindings(
     const stores = getStores()
     if (correctionActor && (onCorrectionMissing || onCorrectionResolved)) stores.chat.updateMessage(conversationId, target ?? messageId, updates, undefined, correctionActor, onCorrectionMissing, onCorrectionResolved)
     else if (correctionActor) stores.chat.updateMessage(conversationId, target ?? messageId, updates, undefined, correctionActor)
-    else if (updates.isRetracted && target) stores.chat.updateMessage(conversationId, target, updates, messageId)
     else stores.chat.updateMessage(conversationId, target ?? messageId, updates)
   })
 
