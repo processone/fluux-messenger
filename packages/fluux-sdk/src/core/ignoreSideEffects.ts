@@ -13,7 +13,7 @@
 import type { SideEffectHost } from './sideEffectHost'
 import type { SideEffectsOptions } from './chatSideEffects'
 import { connectionStore } from '../stores/connectionStore'
-import { ignoreStore, type IgnoredUser } from '../stores/ignoreStore'
+import { ignoreStore } from '../stores/ignoreStore'
 import { roomStore } from '../stores/roomStore'
 import { getBareJid } from './jid'
 import { logWarn } from './logger'
