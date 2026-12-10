@@ -124,6 +124,19 @@ import { getBareJid, generateConsistentColorHex } from '@fluux/sdk'
 
 ### Headless Usage (Bots, CLI, Non-React)
 
+A room's ignore list syncs with the server once the room is active. Each bundle
+keeps its own stores, so with `@fluux/sdk/core` use the ones it exports:
+
+```typescript
+import { XMPPClient, roomStore, ignoreStore } from '@fluux/sdk/core'
+
+roomStore.getState().setActiveRoom('room@conference.example.com') // reads the list
+ignoreStore.getState().addIgnored('room@conference.example.com', {
+  identifier: 'spammer@example.com',
+  displayName: 'Spammer'
+}) // publishes it
+```
+
 ```typescript
 import { XMPPClient } from '@fluux/sdk/core'
 import { connectionStore, chatStore } from '@fluux/sdk/stores'

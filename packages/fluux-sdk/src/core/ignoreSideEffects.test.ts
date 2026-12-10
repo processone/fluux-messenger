@@ -4,7 +4,7 @@
  * settled, and local edits are published whole.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { localStorageMock, createMockClient } from './sideEffects.testHelpers'
+import { localStorageMock, createMockClient, sessionPhase } from './sideEffects.testHelpers'
 
 Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock, writable: true })
 
@@ -17,6 +17,7 @@ import type { IgnoreSideEffectHost } from './sideEffectHost'
 
 const ROOM = 'room@conference.example.com'
 const OTHER_ROOM = 'other@conference.example.com'
+const THIRD_ROOM = 'third@conference.example.com'
 const spammer = { identifier: 'occ-spam', displayName: 'Spammer' }
 const troll = { identifier: 'occ-troll', displayName: 'Troll' }
 
@@ -32,10 +33,17 @@ describe('setupIgnoreSideEffects', () => {
     setIgnoredUsers: vi.fn<IgnoreSideEffectHost['setIgnoredUsers']>(),
     removeIgnoredUsers: vi.fn<IgnoreSideEffectHost['removeIgnoredUsers']>(),
   }
+  let client: ReturnType<typeof createMockClient>
   let cleanup: () => void
 
-  const setStatus = (status: 'online' | 'reconnecting' | 'disconnected') =>
+  const setStatus = (status: 'online' | 'reconnecting' | 'disconnected' | 'error') =>
     connectionStore.getState().setStatus(status)
+  // As the client does it: the status turns online, then the session phase says which kind of session this is.
+  const connect = async (kind: 'fresh' | 'resumed' = 'fresh') => {
+    setStatus('online')
+    client._emit('sessionPhase', sessionPhase[kind]())
+    await vi.advanceTimersByTimeAsync(0)
+  }
   const open = async (roomJid: string | null) => {
     roomStore.getState().setActiveRoom(roomJid)
     await vi.advanceTimersByTimeAsync(0)
@@ -56,11 +64,12 @@ describe('setupIgnoreSideEffects', () => {
     ignore.setIgnoredUsers.mockReset().mockResolvedValue(undefined)
     ignore.removeIgnoredUsers.mockReset().mockResolvedValue(undefined)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
-    const client = createMockClient()
+    client = createMockClient()
     ;(client as unknown as { ignore: IgnoreSideEffectHost }).ignore = ignore
     cleanup = setupIgnoreSideEffects(client)
     connectionStore.getState().setJid('me@example.com/laptop')
     setStatus('online')
+    client._emit('sessionPhase', sessionPhase.fresh())
   })
 
   afterEach(() => {
@@ -155,8 +164,7 @@ describe('setupIgnoreSideEffects', () => {
     await open(ROOM)
 
     setStatus('disconnected')
-    setStatus('online')
-    await vi.advanceTimersByTimeAsync(0)
+    await connect()
 
     expect(ignore.fetchIgnoredUsersForRoom.mock.calls).toEqual([[ROOM], [ROOM]])
   })
@@ -226,8 +234,8 @@ describe('setupIgnoreSideEffects', () => {
     expect(ignore.setIgnoredUsers).toHaveBeenLastCalledWith(ROOM, [spammer, troll])
   })
 
-  // Intent: "retry rules of pinnedConversationsSideEffects": an unsent edit goes out when the session is back.
-  it('publishes an edit made while the connection was away once it is back', async () => {
+  // Intent: "retry rules of pinnedConversationsSideEffects": a resumed session keeps its read and sends what is unsent.
+  it('publishes an edit made while the connection was away once the session resumes, without reading again', async () => {
     await open(ROOM)
 
     setStatus('reconnecting')
@@ -235,9 +243,122 @@ describe('setupIgnoreSideEffects', () => {
     await debounce()
     expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
 
-    setStatus('online')
+    await connect('resumed')
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
+    expect(ignore.fetchIgnoredUsersForRoom).toHaveBeenCalledTimes(1)
+  })
+
+  // Intent: "discard work from an earlier session" and "publish nothing before the fetch settled".
+  it('on a fresh session reads again before sending an edit made while away', async () => {
+    const stale = deferred<IgnoredUser[]>()
+    const again = deferred<IgnoredUser[]>()
+    ignore.fetchIgnoredUsersForRoom.mockReturnValueOnce(stale.promise).mockReturnValueOnce(again.promise)
+    await open(ROOM)
+
+    setStatus('reconnecting')
+    ignoreUser(spammer)
+    await connect()
+    stale.resolve([troll])
+    await debounce()
+    expect(ignored()).toEqual([spammer])
+    expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+
+    again.resolve([troll])
     await vi.advanceTimersByTimeAsync(0)
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
+  })
+
+  // Intent: "let the server list win when nothing changed locally", in a fresh session too.
+  it('on a fresh session adopts the server list of a room with nothing unsent', async () => {
+    await open(ROOM)
+    ignoreUser(spammer)
+    await debounce()
+
+    ignore.fetchIgnoredUsersForRoom.mockResolvedValue([troll])
+    setStatus('reconnecting')
+    await connect()
+
+    expect(ignored()).toEqual([troll])
+    expect(ignore.setIgnoredUsers).toHaveBeenCalledTimes(1)
+  })
+
+  // Intent: "discard work from an earlier session": a terminal error ends it.
+  it('discards a read and its edits after a terminal error', async () => {
+    const fetch = deferred<IgnoredUser[]>()
+    ignore.fetchIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+    await open(ROOM)
+
+    setStatus('error')
+    fetch.resolve([spammer])
+    await debounce()
+
+    expect(ignored()).toEqual([])
+    expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+  })
+
+  // Intent: "retry a failed publish on the next change": an unanswered write may have reached the server.
+  it('retracts after an undo when the first publish was never answered', async () => {
+    ignore.setIgnoredUsers.mockRejectedValueOnce(new Error('timeout'))
+    await open(ROOM)
+    ignoreUser(spammer)
+    await debounce()
+
+    ignoreStore.getState().removeIgnored(ROOM, spammer.identifier)
+    await debounce()
+
+    expect(ignore.removeIgnoredUsers.mock.calls).toEqual([[ROOM]])
+  })
+
+  // Intent: "retry rules of pinnedConversationsSideEffects", kept for each room by itself.
+  it('gives each room its own retries, and never repeats a refused list by itself', async () => {
+    ignore.setIgnoredUsers.mockImplementation((roomJid) => Promise.reject(roomJid === ROOM
+      ? Object.assign(new Error('forbidden'), { name: 'StanzaError' })
+      : new Error('timeout')))
+    await open(ROOM)
+    await open(OTHER_ROOM)
+    await open(THIRD_ROOM)
+    const sentTo = (jid: string) => ignore.setIgnoredUsers.mock.calls.filter(([room]) => room === jid).length
+
+    ignoreUser(spammer)
+    ignoreStore.getState().addIgnored(OTHER_ROOM, troll)
+    ignoreStore.getState().addIgnored(THIRD_ROOM, troll)
+    await debounce()
+    await vi.advanceTimersByTimeAsync(300_000)
+    setStatus('reconnecting')
+    await connect('resumed')
+    setStatus('reconnecting')
+    await connect()
+
+    expect(sentTo(ROOM)).toBe(1)
+    // The first send, three timed retries, then once on resumption. The fresh
+    // session sends again only for the open room, the last one, which it reads.
+    expect(sentTo(OTHER_ROOM)).toBe(5)
+    expect(sentTo(THIRD_ROOM)).toBe(6)
+  })
+
+  // Intent: "do what useIgnoreSync does today": a rebinding of the client's stores does not reach the sync.
+  it('keeps its rooms when the client is rebound while online', async () => {
+    await open(ROOM)
+
+    cleanup()
+    cleanup = setupIgnoreSideEffects(client)
+    ignoreUser(spammer)
+    await debounce()
+
+    expect(ignore.fetchIgnoredUsersForRoom).toHaveBeenCalledTimes(1)
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
+  })
+
+  // Intent: "fetch a room's list lazily on its first activation per session".
+  it('reads the room already open when set up on a running client', async () => {
+    cleanup()
+    roomStore.getState().setActiveRoom(ROOM)
+    const running = createMockClient()
+    ;(running as unknown as { ignore: IgnoreSideEffectHost }).ignore = ignore
+    cleanup = setupIgnoreSideEffects(running)
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(ignore.fetchIgnoredUsersForRoom.mock.calls).toEqual([[ROOM]])
   })
 
   // Intent: "retry rules of pinnedConversationsSideEffects": an edit made during a publish needs its own.
