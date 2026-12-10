@@ -4,9 +4,11 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+from struct import unpack_from
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,7 @@ from zipfile import BadZipFile, ZipFile
 PACKAGE = "net.processone.fluux"
 LABEL = "Fluux Messenger"
 MIN_SDK = 24
+PAGE_SIZE = 16 * 1024
 PROJECT = Path("apps/fluux/src-tauri/gen/android")
 APK_OUTPUTS = PROJECT / "app/build/outputs/apk"
 TAG = re.compile(r"v(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(?:-(alpha|beta|rc)\.([1-9][0-9]?))?")
@@ -51,6 +54,12 @@ def configure(tag, commit, config):
         raise ValueError("Release tag, expected commit and checkout must match")
     if run("git", "status", "--porcelain") or PROJECT.exists() or PROJECT.is_symlink():
         raise ValueError("Release packaging requires a clean checkout without a generated Android project")
+    if run("git", "ls-files", "--others", "--ignored", "--exclude-standard", "--",
+           ":(glob).env*", ":(glob)apps/fluux/.env*") or any(
+        name.startswith("VITE_") or name in {"FLUUX_E2E_BUILD", "FLUUX_ANOMALY", "NODE_ENV"}
+        for name in os.environ
+    ):
+        raise ValueError("Release packaging does not accept local frontend environment overrides")
     overlay = {
         "productName": LABEL,
         "identifier": PACKAGE,
@@ -62,6 +71,30 @@ def configure(tag, commit, config):
         json.dump(overlay, output, indent=2)
         output.write("\n")
     print(f"Android input: {tag} at {commit}; versionName={name}, versionCode={code}")
+
+
+def check_library(stream, entry):
+    header = stream.read(64)
+    if len(header) != 64 or header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\xb7\x00":
+        raise ValueError(f"Native library is not little-endian ARM64 ELF: {entry.filename}")
+    offset = unpack_from("<Q", header, 32)[0]
+    size, count = unpack_from("<HH", header, 54)
+    if offset < len(header) or size != 56 or not count or offset + size * count > entry.file_size:
+        raise ValueError(f"Invalid ELF program header table: {entry.filename}")
+    stream.seek(offset)
+    load_segments = 0
+    for _ in range(count):
+        segment = stream.read(size)
+        if len(segment) != size:
+            raise ValueError(f"Truncated ELF program header: {entry.filename}")
+        kind, _, file_offset, address, _, _, _, alignment = unpack_from("<II6Q", segment)
+        if kind != 1:  # PT_LOAD
+            continue
+        load_segments += 1
+        if alignment < PAGE_SIZE or alignment & (alignment - 1) or (address - file_offset) % alignment:
+            raise ValueError(f"ELF load segment is not compatible with 16 KiB pages: {entry.filename}")
+    if not load_segments:
+        raise ValueError(f"No ELF load segments: {entry.filename}")
 
 
 def apk_payload(apk, *, unsigned=False, hash_entries=False):
@@ -88,9 +121,8 @@ def apk_payload(apk, *, unsigned=False, hash_entries=False):
             if not re.fullmatch(r"lib/arm64-v8a/[^/]+\.so", entry.filename):
                 raise ValueError(f"Unexpected native library: {entry.filename}")
             with archive.open(entry) as stream:
-                header = stream.read(20)
-                if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\xb7\x00":
-                    raise ValueError(f"Native library is not little-endian ARM64 ELF: {entry.filename}")
+                check_library(stream, entry)
+        print(f"Verified 16 KiB ELF load alignment for {len(libraries)} ARM64 libraries")
         if not hash_entries:
             return None
         payload = {}

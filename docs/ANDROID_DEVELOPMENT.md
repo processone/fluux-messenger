@@ -130,9 +130,11 @@ setup (Node 26, JDK 25, SDK 37, NDK 27.2.12479018 and ARM64 Rust target), keeps
 its debug build, and saves the Gradle dependency cache only on `main`. The
 release action only restores cached native dependencies and can build cold.
 
-To reproduce without GitHub using the same tooling, set `RELEASE_TAG` to a
-local release tag in a disposable checkout, and set `WORK` to a fresh absolute
-scratch directory outside it. Run from the repository root:
+To reproduce without GitHub, install the pinned SDK packages with
+`sdkmanager 'platforms;android-37.0' 'ndk;27.2.12479018' 'build-tools;36.0.0'`.
+Set `RELEASE_TAG` to a local release tag in a disposable checkout, and set
+`WORK` to a fresh absolute scratch directory outside it. Do not copy ignored
+`.env` files or set frontend build overrides. Run from the repository root:
 
 ```bash
 export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
@@ -170,7 +172,8 @@ Run signing separately from development builds and never use a debug keystore,
 Play upload key or Tauri updater key as the release signing identity. The
 helper aligns before signing, verifies the pinned signer and alignment, then
 checks package, full version, version code, minimum API 24, ARM64 ELF libraries,
-non-debuggable status and unchanged ZIP payload. Delete disposable keystores
+non-debuggable status and unchanged ZIP payload. It checks 16 KiB ELF load
+alignment separately from ZIP alignment. Delete disposable keystores
 when done; do not attach them or their passwords to qualification evidence.
 
 For packaging qualification on disposable ARM64 Android, install the lower-code

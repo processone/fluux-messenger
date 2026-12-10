@@ -35,6 +35,13 @@ fn main() {
         .unwrap_or_else(|| "unknown".to_string());
     println!("cargo:rustc-env=GIT_HASH={}", git_hash);
 
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
+        && std::env::var("PROFILE").as_deref() == Ok("release")
+    {
+        // NDK r27 needs an explicit ELF load-segment alignment for 16 KiB devices.
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-z,max-page-size=16384");
+    }
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         // Small public-AppKit/WebKit adapter; no Swift runtime or signing access.
         let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
