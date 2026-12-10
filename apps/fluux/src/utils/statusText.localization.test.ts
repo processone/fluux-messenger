@@ -12,6 +12,10 @@ describe('last-seen wording in weeks', () => {
     [1, 'pt', 'Visto pela última vez há 1 semana'],
     [1, 'he', 'נראה לאחרונה לפני שבוע'],
     [1, 'ar', 'آخر ظهور منذ أسبوع واحد'],
+    // Arabic needs the dual after منذ and the plural at three and four weeks.
+    [2, 'ar', 'آخر ظهور منذ أسبوعين'],
+    [3, 'ar', 'آخر ظهور منذ 3 أسابيع'],
+    [4, 'ar', 'آخر ظهور منذ 4 أسابيع'],
   ])('formats %i week(s) in %s', async (weeks, language, expected) => {
     const { default: translation } = await import(`../i18n/locales/${language}.json`)
     const i18n = createInstance()

@@ -133,6 +133,8 @@
         "daysAgo": "منذ {{count}} ي",
         "weeksAgo": "منذ {{count}} أسبوع",
         "weeksAgo_one": "منذ أسبوع واحد",
+        "weeksAgo_two": "منذ أسبوعين",
+        "weeksAgo_few": "منذ {{count}} أسابيع",
         "changeStatus": "تغيير الحالة",
         "localTime": "التوقيت المحلي لجهة الاتصال",
         "monthsAgo": "منذ {{count}} ش",
