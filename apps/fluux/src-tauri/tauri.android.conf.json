@@ -12,6 +12,6 @@
   },
   "bundle": {
     "createUpdaterArtifacts": false,
-    "android": { "minSdkVersion": 24 }
+    "android": { "minSdkVersion": 24, "debugApplicationIdSuffix": ".debug" }
   }
 }

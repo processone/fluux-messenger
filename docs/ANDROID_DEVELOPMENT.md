@@ -3,13 +3,14 @@
 [Developer guide](DEVELOPER.md) · [iOS development](IOS_DEVELOPMENT.md)
 
 These instructions use macOS and run commands from the repository root unless
-stated otherwise. The Android host is experimental and is not in the release
-workflow. Its app name is **Fluux Messenger Android Dev**, with application ID
+stated otherwise. Android support is experimental. The debug build is
+**Fluux Messenger Android Dev**, with application ID `net.processone.fluux.debug`.
+The release candidate is **Fluux Messenger**, with application ID
 `net.processone.fluux`.
 
 ## Install the toolchain
 
-Install Node.js 24 and Rust, then install [Android Studio](https://developer.android.com/studio)
+Install Node.js 26, Python 3 and Rust, then install [Android Studio](https://developer.android.com/studio)
 for your Mac architecture. Launch it and complete its setup wizard. Open
 **SDK Manager** from the welcome screen or Android Studio settings.
 
@@ -109,8 +110,85 @@ and signing certificate match. A signature mismatch requires the original
 signing key or a deliberate uninstall; uninstalling deletes the app's local data.
 See [Android Debug Bridge](https://developer.android.com/tools/adb#move).
 
-Keep `--debug` for this workflow: removing it selects a release build whose
-signing/distribution setup is separate. No Play Store upload is involved.
+Keep `--debug` for this workflow. New debug builds install as
+`net.processone.fluux.debug`, alongside the canonical release app at
+`net.processone.fluux`. Older debug APKs do not upgrade into either new package:
+changing the package ID creates a separate app, and a release cannot replace a
+canonical debug installation signed with another key. Preserve any data you
+need from an old debug installation before uninstalling it.
+
+## Build and verify a release candidate
+
+The Ubuntu release build action (`.github/actions/build-android-release`) takes
+`tag` and `commit`. Its caller must resolve the exact tag and check out the
+peeled commit shared by the other release assets. Fetch the tag ref as well as
+the checkout, and use a clean checkout with no generated Android project.
+The action checks all three identities before generating an overlay, uses that
+overlay for both init and build, and returns `apk`, the verified **unsigned**
+artifact path. It does not publish. The native CI debug lane shares the
+setup (Node 26, JDK 25, SDK 37, NDK 27.2.12479018 and ARM64 Rust target), keeps
+its debug build, and saves the Gradle dependency cache only on `main`. The
+release action only restores cached native dependencies and can build cold.
+
+To reproduce without GitHub, install the pinned SDK packages with
+`sdkmanager 'platforms;android-37.0' 'ndk;27.2.12479018' 'build-tools;36.0.0'`.
+Set `RELEASE_TAG` to a local release tag in a disposable checkout, and set
+`WORK` to a fresh absolute scratch directory outside it. Do not copy ignored
+`.env` files or set frontend build overrides. Run from the repository root:
+
+```bash
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+export NDK_HOME="$ANDROID_NDK_HOME"
+TOOLS="$ANDROID_HOME/build-tools/36.0.0"
+COMMIT=$(git rev-parse --verify "refs/tags/$RELEASE_TAG^{commit}")
+python3 -B scripts/android-release.py configure "$RELEASE_TAG" "$COMMIT" "$WORK/tauri.conf.json"
+npm ci
+npm run test:android
+npm run tauri:android:init -w @xmpp/fluux -- --config "$WORK/tauri.conf.json"
+npm run tauri:android:build -- --target aarch64 --config "$WORK/tauri.conf.json"
+python3 -B scripts/android-release.py collect "$TOOLS" "$RELEASE_TAG" "$WORK/unsigned.apk"
+```
+
+The full tag version becomes the Android display version. The version code is
+`(major × 1000000 + minor × 1000 + patch) × 100 + slot`. Alpha, beta and RC use
+slots `N`, `32 + N`, and `64 + N`, for `1 ≤ N ≤ 31`; stable uses `99`.
+Same-tag reruns use the same code. The app label is **Fluux Messenger** and the
+build retains the existing Android capabilities and network policy.
+
+Set `FLUUX_ANDROID_KEYSTORE_PASSWORD` and `FLUUX_ANDROID_KEY_PASSWORD` in the
+signing process environment. For qualification, generate a disposable keystore
+and get the SHA-256 certificate fingerprint from its public certificate. Use
+the fingerprint as 64 hex digits, without separators, and supply it independently
+of the APK being checked. With `KEYSTORE`, `KEY_ALIAS` and `FINGERPRINT` set:
+
+```bash
+python3 -B scripts/android-release.py sign "$TOOLS" "$RELEASE_TAG" "$WORK/unsigned.apk" \
+  "$WORK/signed.apk" "$FINGERPRINT" "$KEYSTORE" "$KEY_ALIAS"
+python3 -B scripts/android-release.py verify "$TOOLS" "$RELEASE_TAG" "$WORK/unsigned.apk" \
+  "$WORK/signed.apk" "$FINGERPRINT"
+```
+
+Run signing separately from development builds and never use a debug keystore,
+Play upload key or Tauri updater key as the release signing identity. The
+helper aligns before signing, verifies the pinned signer and alignment, then
+checks package, full version, version code, minimum API 24, ARM64 ELF libraries,
+non-debuggable status and unchanged ZIP payload. It checks 16 KiB ELF load
+alignment separately from ZIP alignment. Delete disposable keystores
+when done; do not attach them or their passwords to qualification evidence.
+
+For packaging qualification on disposable ARM64 Android, install the lower-code
+candidate fresh, launch it and save identifiable in-app state. Upgrade with
+`adb install -r` using the higher-code candidate signed by the same disposable
+key. Confirm the new version and retained state. Try the higher-code APK signed
+by a second key and confirm `INSTALL_FAILED_UPDATE_INCOMPATIBLE` without changing
+the installed app or data. Keep evidence for both APK versions and the tested
+commit. On a physical phone, also check sideload through the platform installer
+and first launch. ADB or an emulator does not close that gap or any open Android
+`device` cell in [the release qualification gate](PLATFORM_REGRESSIONS.md#release-qualification).
+The current Android cells are `session`, `tls`, `resume`, `files`,
+`notifications`, `shell` and `secrets`; keep trust, lifecycle, keyboard and touch
+observations with the matching physical-device evidence. Do not mark missing
+cells as passed. No Play Store upload or Android auto-updater is involved.
 
 ## Keyboard and composer
 

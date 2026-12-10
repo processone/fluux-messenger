@@ -151,62 +151,29 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/setup-android
+        id: android
         with:
-          node-version: '26'
-          cache: npm
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: '25'
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: apps/fluux/src-tauri
-          key: android
-          # Only main saves: a cache saved from a pull request is private to it.
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Install Android NDK
-        run: |
-          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          "$sdkmanager" 'ndk;27.2.12479018' || "$sdkmanager" 'ndk;27.2.12479018'
-          echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
-      - run: npm ci
-      - run: npm run test:android
-      - run: npm run tauri:android:init
-      # Without this cache every run downloads Gradle's plugins and libraries, and
-      # Maven Central can refuse them with HTTP 429 Too Many Requests. The Gradle
-      # project only exists after init, so the key is computed here. Cargo.lock is
-      # in it because the Tauri crates' Android libraries declare dependencies too.
-      - name: Restore Gradle dependencies
-        id: gradle-cache
-        uses: actions/cache/restore@v6
-        with:
-          path: ~/.gradle/caches/modules-2
-          key: android-gradle-${{ runner.os }}-${{ hashFiles('apps/fluux/src-tauri/gen/android/**/*.gradle*', 'apps/fluux/src-tauri/gen/android/**/gradle-wrapper.properties', 'apps/fluux/src-tauri/gen/android/**/*.versions.toml', 'apps/fluux/src-tauri/plugins/*/android/**/*.gradle*', 'apps/fluux/src-tauri/Cargo.lock') }}
-          # Main restores only its exact key, so each entry it saves holds one
-          # dependency set and old versions do not accumulate. Other branches fall
-          # back to main's newest entry when their dependency set differs.
-          restore-keys: ${{ github.ref != 'refs/heads/main' && format('android-gradle-{0}-', runner.os) || '' }}
+          save-rust-cache: ${{ github.ref == 'refs/heads/main' }}
+          exact-gradle-cache: ${{ github.ref == 'refs/heads/main' }}
+          npm-cache: npm
       - run: npm run tauri:android:build -- --debug --target aarch64
       # Only main saves: a cache saved from a pull request is private to it.
       # Gradle's guidance is to copy its dependency cache without the *.lock and
       # gc.properties files. Stopping the daemon first means nothing writes to
       # the cache while it is copied.
       - name: Stop Gradle before saving its dependencies
-        if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.android.outputs.gradle-cache-hit != 'true'
         working-directory: apps/fluux/src-tauri/gen/android
         run: |
           ./gradlew --stop
           find ~/.gradle/caches/modules-2 \( -name '*.lock' -o -name gc.properties \) -type f -delete
       - name: Save Gradle dependencies
-        if: github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && steps.android.outputs.gradle-cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ~/.gradle/caches/modules-2
-          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+          key: ${{ steps.android.outputs.gradle-cache-primary-key }}
       - name: Record proof boundary
         if: always()
         run: |
