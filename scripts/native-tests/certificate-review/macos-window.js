@@ -124,31 +124,36 @@ function run(argv) {
     const select = waitFor('minimum selector', () => all().find(item => /PopUpButton/.test(item.role || '')), 10).el
     const current = () => String(attr(select, 'value') || '').toLowerCase()
     if (wanted.includes(current())) return
-    select.actions.byName('AXPress').perform()
-    const option = waitFor('minimum option', () => {
-      try {
-        const items = select.menus[0].menuItems
-        const index = items.title().findIndex(title => wanted.includes(String(title).toLowerCase()))
-        return index < 0 ? null : items[index]
-      } catch (e) { return null }
-    }, 10)
-    option.actions.byName('AXPress').perform(); sleep(0.7)
+    // WebKit's open popup menu is not among the window's elements, so the option is chosen by typing its label.
+    const language = hasButton([T.connect[0]]) ? 0 : 1
+    select.actions.byName('AXPress').perform(); sleep(0.7)
+    se.keystroke(wanted[language]); sleep(0.3); se.keyCode(36); sleep(0.7)
     must(wanted.includes(current()), `The minimum selector reads ${current()}`)
   }
 
   function signIn(who, address, minimum) {
     launch()
-    type(fields()[0], who)
     type(all().find(item => attr(item.el, 'subrole') === 'AXSecureTextField'), data.password)
     const remember = all().find(item => /CheckBox/.test(item.role || '') && named(item, T.remember) && attr(item.el, 'subrole') !== 'AXSwitch')
     if (remember && Number(attr(remember.el, 'value')) === 1) { remember.el.actions.byName('AXPress').perform(); sleep(0.4) }
     const advanced = all().find(item => attr(item.el, 'subrole') === 'AXSwitch' && named(item, T.advanced))
     if (advanced && Number(attr(advanced.el, 'value')) !== 1) { advanced.el.actions.byName('AXPress').perform(); sleep(0.6) }
-    type(waitFor('server field', () => server(), 10), address)
+    // The form restores the remembered account and server after it appears, which can overwrite what was just typed.
+    waitFor('typed account and server to stay', () => {
+      if (fields()[0].value !== who) type(fields()[0], who)
+      const field = waitFor('server field', () => server(), 10)
+      if (field.value !== address) type(field, address)
+      sleep(1)
+      return fields()[0].value === who && server().value === address
+    }, 20)
     chooseMinimum(minimum || 0)
     instance.errors = logged(REFUSAL)
     press(T.connect)
-    return outcome()
+    const result = outcome()
+    // Both routes of a server present the same certificate, so only the log shows which address was reached.
+    const reached = appLog().filter(line => /Proxy connection handling started/.test(line)).pop() || ''
+    must(`${reached} `.includes(`server_input=${address} `), `The app did not connect to ${address}: ${reached}`)
+    return result
   }
   const isSignedIn = () => all().some(item => /Button|RadioButton|CheckBox/.test(item.role || '') && named(item, T.settings))
   // A refusal is waited for in the app's log first, then read from the window once the review has had time to appear.
