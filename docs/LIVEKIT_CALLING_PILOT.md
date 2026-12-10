@@ -1,118 +1,93 @@
 # Internal LiveKit calling pilot
 
-**Status: proposed.** Learn how real calls behave by running one-to-one voice and video
-between Fluux clients on a self-hosted pilot server. This is not a public release or a
-commitment to a protocol for interoperable calls.
+**Status: proposed.** Learn how one-to-one voice and video behave between Fluux clients
+on a self-hosted pilot server. The clients handle ringing; the server only issues media
+credentials. This is not a public release or a choice of interoperable calling protocol.
 
 ## First slice
 
-- Start with two disposable accounts on the managed pilot XMPP domain. Then allowlist
-  internal testers on that same domain and test network or VPN. Use the Fluux web app
-  in desktop Chromium, served over HTTPS with XMPP over WSS. Qualify a packaged Tauri
-  runtime separately before enabling it there; Chromium does not prove that its capture
-  prompts, playback or device lifecycle work. Mobile and background ringing are out of scope.
-- Put **Voice call** and **Video call** in eligible one-to-one contact chats. Show an
-  in-app incoming call with caller, call type, and Accept/Decline. In a call, show the
-  connection state, mute, camera control for video, and hang up. Keep calls independent
-  of chat navigation. Voice calls never request a camera. On a video call, require an
-  explicit camera action before publishing video; a denied camera leaves voice available.
-- Ring only a ready pilot session. Return unavailable or busy without leaving a chat
-  item. No guest links, federated calling, other XMPP clients, group calls, screen
-  sharing, recording, call history or push. Do not advertise Jingle support or fall
-  back to sending a join link or ordinary message.
+- Start with one pair of disposable accounts on the managed pilot XMPP domain. For a
+  supervised follow-up, allowlist internal test accounts on that same domain and test
+  network or VPN. Use desktop Chromium over HTTPS with XMPP over WSS. Qualify Tauri
+  separately before enabling it. Mobile and background ringing are out of scope.
+- Put **Voice call** and **Video call** in eligible one-to-one contact chats. Show the
+  caller and call type with Accept/Decline, and show connection state, mute, camera control
+  for video and hang up while connected. Voice never requests camera access. For video,
+  each participant explicitly enables their camera; denying camera access leaves voice
+  available. Switching chats, tabs or windows does not end an active call.
+- No guest links, federation, other XMPP clients, group calls, screen sharing, recording,
+  call history or push. Do not advertise Jingle or fall back to a chat message or join link.
 
-## Split call control from media
+## Responsibilities
 
 | Owner | Responsibility |
 | --- | --- |
-| Fluux SDK | Use the signed-in XMPP session for a versioned private calling namespace. Discover the configured call service with [`disco#info`](../packages/fluux-sdk/src/core/modules/Discovery.ts). Handle its IQs and typed events in a dedicated module using [existing stanza routing](../packages/fluux-sdk/src/core/stanzaRouting.ts), outside the message and archive paths. Reset discovery and call state when the session changes. |
-| Server-side call service | Authenticate requests through the local XMPP server session, not a JID supplied by the app. An ejabberd-local handler is the preferred integration; verify access to bound-session identity and block rules before settling its shape. Own eligibility, call state, deadlines and token issuance. No new user login or XMPP passwords forwarded to the service. |
-| Fluux app | Add call entry points to the [direct-chat header](../apps/fluux/src/components/ChatView.tsx) and own a session-scoped call controller above the chat view. Use the [platform-capability model](../apps/fluux/src/platform/capabilities.ts) to hide controls on unqualified runtimes. Keep the LiveKit JavaScript SDK in the app, not in the XMPP SDK. |
-| Self-hosted LiveKit | Carry WebRTC media. Start with one dedicated pilot instance and one opaque room per accepted call. Disable implicit room creation (`room.auto_create: false`), set `max_participants` to two, and set short `empty_timeout` and `departure_timeout` values to clean up rooms. Use trusted TLS for signaling and enable TURN/TLS for restricted networks. Qualify both direct media and a forced relay; a successful WSS connection alone does not prove media works. |
+| Fluux SDK | Use the signed-in XMPP session and [existing stanza routing](../packages/fluux-sdk/src/core/stanzaRouting.ts) for private IQs. Send call actions to the peer's full JID, and request join credentials separately from the trusted issuer. Keep both out of chat and archive paths. |
+| Fluux app | Add call entry points to the [direct-chat header](../apps/fluux/src/components/ChatView.tsx). Keep the call state with the signed-in session, above the chat view, and use the LiveKit JavaScript SDK for media. Hide pilot controls on unqualified [platforms](../apps/fluux/src/platform/capabilities.ts). |
+| Token issuer | Authenticate the requester using the bound local XMPP session, not a JID supplied by the app. Check the allowlist and the room assignment for the nominated pair. Return only that participant's join credential. Do not route invitations, track ringing or acceptance, or forward passwords. |
+| Self-hosted LiveKit | Carry WebRTC media. Use trusted TLS for signaling and enable TURN/TLS for restricted networks. Disable implicit room creation (`room.auto_create: false`), limit rooms to two participants, and set short `empty_timeout` and `departure_timeout` values. |
 
-Use IQ requests and service-originated IQ events addressed to the exact bound resource
-rather than peer chat messages. This keeps private call control out of chat delivery,
-carbons, offline storage, archive and push. The implementation must verify those boundaries
-on the pilot server. Use the existing authenticated XMPP session rather than adding a
-separate web identity or relying on a LiveKit data channel before the callee has joined.
+For the rehearsal, use one designated Fluux session per tester and the nominated peer's
+full JID. Do not fork an invitation to every device. Both clients check the routed
+sender against the nominated full JID and their block list. Only a foreground session rings.
+Use private IQs for invite, accept, decline, cancel, and end, with an opaque call ID and
+local expiry. An acknowledgment is not acceptance. Match replies to the live call and
+expected resource; ignore duplicate or late replies. Verify that these IQs do not enter
+chat history, carbons, offline storage, or push. Do not send credentials to the peer.
 
-### Call and session rules
+After an explicit accept, each client asks the issuer for its own token and connects to
+LiveKit. Request capture only then. The app ends locally on decline, cancel, expiry,
+hangup, failed join, logout, page reload/close, or loss of the owner session. Stop tracks
+and discard credentials without waiting for the peer. Send the end event if still
+connected; use a bounded disconnect timeout on the other client. Do not silently resume
+capture after the call or XMPP session ends.
 
-1. A pilot client registers a short-lived readiness lease on its bound XMPP resource.
-   Only a foreground session can be rung. Both accounts must be allowlisted, on the
-   same local domain, contacts and not blocked in either direction. One resource per
-   account owns the lease; another tab or device cannot answer or take over. Recheck
-   eligibility on invite, accept and token issue; the client flag is not authorization.
-2. The service reserves both accounts atomically and sends an invitation with an opaque
-   call ID and deadline (start with 30 seconds). Decline, cancel, busy or timeout is
-   terminal. Only that callee resource can accept. Simultaneous dials, duplicate IQs and
-   late answers must not open another room or revive a terminated call.
-3. On accept, allocate the room and let each bound resource fetch only its own join
-   credential via a correlated IQ. The service checks that the call is still live.
-   The app shows Connecting until both peers are present and media is ready. Request
-   media only after the user starts or accepts a call and acceptance is confirmed;
-   fail clearly if the microphone is unavailable. Use a bounded join timeout.
-4. Switching tabs or windows does not end an active call. On hangup, join failure,
-   logout, closing or reloading the app page, or loss of the owner session, stop tracks
-   and drop credentials on that client. The service closes the call, signals the peer,
-   denies new credentials and closes the room. Session leases and room timeouts cover
-   crashes or missing end events. A brief media interruption may recover in the same
-   live call; otherwise end it. Do not silently resume capture after the call or XMPP
-   session ended.
+The issuer does not verify that the callee accepted. Pair-scoped authorization limits
+who may join; it does not turn a client decision into a server-enforced one. Keep the
+first rehearsal to one supervised pair and one call at a time. Server readiness leases,
+atomic reservation, centralized busy or race handling, and invite rate limits are
+follow-up work only if the trial warrants it.
 
-### Access and privacy
+## Access and cleanup
 
-- Start disabled on both the app and server. Limit pilot ingress to the test network
-  or VPN, with a separate LiveKit deployment and credentials. Rate-limit invites and
-  keep ordinary chat working when the calling service is unavailable.
-- Keep LiveKit signing and administrator credentials server-side. Mint join-only tokens
-  with explicit short TTLs, the assigned room and opaque participant identity, and only
-  microphone/camera publication as appropriate, plus subscription. Explicitly deny data
-  and screen sharing. Keep tokens in memory, not in chat, persistent storage, or any
-  client/server logs including stanza consoles and LiveKit proxy logs.
-- Pin a LiveKit release that supports self-hosted `token_revocation` and enable it;
-  it is off by default. Keep revocation records longer than the join credentials,
-  including refreshed ones. On teardown stop token issuance, explicitly remove the
-  participants with a revocation cutoff that covers recently refreshed credentials,
-  then close the room. Verify old tokens neither rejoin nor recreate it. Never reuse
-  a room ID or rely on TTL to disconnect an active call. To stop the pilot immediately,
-  disable call control and stop or isolate the dedicated media service, including TURN
-  and media traffic. Verify active calls end and old credentials cannot reconnect while
-  disabled.
-- Calls are encrypted in transit, **not end-to-end encrypted** in this pilot. The media
-  server can access the call. Tell testers before they join, use non-sensitive content,
-  and do not imply that chat encryption also protects calls. Record timings, connection
-  path and coarse failure reasons only; keep no audio or video recordings or credentials.
+- Keep the client flag and issuer off by default. Limit access to the pilot network or
+  VPN. Use a dedicated LiveKit deployment and server-side credentials. For each rehearsal
+  call, provision a fresh opaque room and assign it to the two testers before calling.
+  This is operator setup, not a room lifecycle service. The issuer must not accept an
+  arbitrary room or give a room token to another allowlisted tester outside the pair.
+- Issue short-lived, join-only tokens scoped to one room and an opaque participant ID.
+  Allow subscription and only microphone or camera publication as appropriate. Deny
+  data and screen sharing. Keep tokens out of storage, chat and logs, including stanza
+  consoles and proxy logs. Ordinary chat must still work when calling is unavailable.
+- Pin a release with self-hosted `token_revocation` and enable it. Keep revocation entries
+  longer than issued or refreshed credentials. After the call, the pilot operator closes
+  issuance for that room, removes both participants with a cutoff covering refreshed
+  credentials, then closes the room. Never reuse the room ID. Verify stale credentials
+  neither rejoin nor recreate it. TTL alone does not end a live call.
+- To stop the pilot, disable the issuer and stop or isolate the dedicated media service,
+  including TURN. Confirm that active calls end and old credentials cannot reconnect.
+  Tell testers the server can access the call: transport is encrypted, but the pilot
+  is not end-to-end encrypted. Use non-sensitive content and retain no audio or video.
 
-## Build and decide
+## First rehearsal and follow-up
 
-1. **Media and operations spike:** use disposable accounts and the proposed deployment
-   path to prove Chromium capture, remote playback, direct UDP and forced TURN/TLS. Verify
-   available HTTPS/WSS, certs and network reachability, and rehearse the isolated kill
-   switch. Confirm the authenticated XMPP hook and that private IQs can be redacted.
-   Verify the room controls and opt-in revocation on the pinned LiveKit release. Do not
-   use an existing production account or enable calling for ordinary users.
-2. **Call service and SDK:** agree on the private contract and state transitions. Test
-   authorization, timeouts, races and redaction against the chosen local XMPP integration;
-   keep JWT generation and room administration server-side. Only then wire the call UI
-   and media controller to it; keep the opt-in flag off in normal builds.
-3. **Internal trial:** run the following gates with two real Fluux clients on disposable
-   accounts. Use fake devices for deterministic browser UI checks, but real cameras and
-   microphones for media qualification. Retain build/server versions and sanitized
-   observations for each run. Do not enable the tester cohort until every gate passes.
+1. Set up the isolated LiveKit instance, the issuer and the two disposable accounts.
+   Verify the room controls, trusted endpoints and credential redaction before using them.
+2. In two real Fluux clients, place a voice call, then a video call. Confirm two-way
+   audio, opt-in video, mute and hangup. Switch tabs during an active call. Try decline
+   or timeout and verify neither client starts capture. Check that each account can
+   join only its assigned room, that a nonmember cannot get a token, and that previously
+   issued or refreshed tokens are rejected after teardown.
+3. Try a call on a restricted network and confirm the TURN/TLS route in connection
+   stats. Try denied permissions, a disconnect and the pilot shutdown. Check that calls
+   end cleanly when recovery fails and no media remains active. Before adding any
+   allowlisted testers, fix access, privacy or teardown failures.
 
-| Gate | Look for |
-| --- | --- |
-| Voice and video | Both people hear each other. Video is visible at both ends after each opts in. Mute, camera off and hangup work; voice does not request camera, and refusal of camera permission does not kill voice. |
-| Routing and reliability | In ten scripted accepted calls spanning voice/video, same and separate networks, direct UDP and forced TURN/TLS, at least nine have usable two-way audio within five seconds of acceptance (permissions already granted). Confirm the selected route from connection stats and explain every failure. These are pilot targets, not a service-level promise. |
-| No unintended calls | Decline, cancel, timeout, busy, duplicate/late events and a second resource neither start capture nor produce a second call. A blocked contact, unlisted account, other domain, old client or unsupported server/runtime cannot ring or receive credentials. Ordinary chat still works; no archive, push or unread effects. |
-| Failure and cleanup | An active call continues when a tester switches tabs or windows. Deny microphone, interrupt the network, reload or close the app page and log out. Both sides recover within the same active call or reach a terminal state; tracks and resources are released. Exercise stale and refreshed token replay and the kill switch, including an already active call and a reconnect attempt. |
-
-Review connection success, setup time, relay usage and failure reasons at the end of the
-trial. Stop and fix access, privacy or teardown failures even if media looks good. Use the
-results to decide whether to qualify a packaged desktop client or revisit Jingle
-interoperability. Group calls remain planned on the LiveKit SFU. The experiment does
-not decide which public protocol to use.
+This is a hands-on rehearsal, not a scripted reliability gate. Note setup time, direct
+or relayed path, permission friction and failure reasons without saving sensitive content.
+Use what the trial shows to decide whether to qualify a packaged desktop client, harden
+call coordination or revisit Jingle interoperability. Group calls remain planned on the
+LiveKit SFU. The experiment does not decide which public protocol to use.
 
 References: [LiveKit deployment](https://docs.livekit.io/transport/self-hosting/deployment/),
 [access tokens and grants](https://docs.livekit.io/frontends/reference/tokens-grants/),
