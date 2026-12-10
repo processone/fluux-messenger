@@ -42,8 +42,9 @@ final class NotificationDiagnostic {
     }
     private var db: OpaquePointer?
     enum Failure: Error { case unavailable }
+    private static func file(in root: URL) -> URL { root.appendingPathComponent("NotificationDiagnostic.sqlite") }
     init(root: URL) throws {
-        let url = root.appendingPathComponent("NotificationDiagnostic.sqlite")
+        let url = Self.file(in: root)
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { throw Failure.unavailable }
         // App/extension bursts can hold the writer longer than 150 ms on slower storage.
         // Keep contention recoverable without waiting indefinitely or changing journal retention.
@@ -81,13 +82,19 @@ final class NotificationDiagnostic {
             if active { try sql("INSERT INTO session VALUES(1, '\(UUID().uuidString)')") }
         }
     }
-    /// Publishes new owner names between two rotations. The extension is another process: a push that
-    /// starts after the first one can still read the old names, and only the second one discards it.
+    /// Publishes owner names. On an account change the journal stays closed until they are published:
+    /// the extension is another process, and a push starting meanwhile can still read the old names.
+    /// A journal that cannot be cleared is deleted, so a failure never hands it to the next account.
     static func publishingNames(root: URL, accountChanged: Bool, signedIn: Bool, publish: () -> Void) {
-        let store = try? NotificationDiagnostic(root: root)
-        if accountChanged { try? store?.reset(active: signedIn) } else { try? store?.activate() }
+        guard accountChanged else {
+            try? NotificationDiagnostic(root: root).activate()
+            return publish()
+        }
+        do { try NotificationDiagnostic(root: root).reset(active: false) }
+        catch { try? FileManager.default.removeItem(at: file(in: root)) }
         publish()
-        if accountChanged { try? store?.reset(active: signedIn) }
+        // Best effort: if this fails the journal stays closed until the app's next cleanup opens it.
+        try? NotificationDiagnostic(root: root).reset(active: signedIn)
     }
     func activate() throws {
         try transaction {
