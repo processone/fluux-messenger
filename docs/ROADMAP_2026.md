@@ -158,8 +158,11 @@ Sequence:
 
 ### 3: Voice / video
 
-1. 1:1 desktop calls via Jingle, bounded scope, ships independently
-2. Group calls via LiveKit SFU (already decided), larger investment, sequenced after 1:1
+1. [Internal LiveKit pilot](LIVEKIT_CALLING_PILOT.md): one-to-one voice and video between
+   Fluux clients on a self-hosted server. Start with an allowlisted foreground web build
+   and use the trial to learn about call setup, media quality, permissions and cleanup.
+2. Revisit broader platform support, group calling and Jingle interoperability after the
+   pilot. The pilot neither implements Jingle nor sets the long-term calling protocol.
 
 ### 4: MLS
 
