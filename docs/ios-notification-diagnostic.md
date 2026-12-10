@@ -20,8 +20,9 @@ for competing work before returning a best-effort storage failure; diagnostic
 content never controls notification presentation. Automatic cleanup samples
 the current time after acquiring the transaction, so waiting writers do not
 mistake newer concurrent entries for a clock rollback. Logout/account changes
-clear it and rotate its random session marker, so a finishing old extension cannot
-restore it.
+clear it and rotate its random session marker, both before and after the new account
+is published, so an extension still working for the old account cannot restore it
+or add to the new one.
 An export also removes expired entries. Notification processing and the running
 app perform automatic cleanup; iOS does not guarantee any code execution while an
 app is suspended or the phone is off. Expired entries are removed on the next

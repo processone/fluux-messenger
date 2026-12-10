@@ -17,10 +17,11 @@ final class NotificationService: UNNotificationServiceExtension {
         delivery?.finish()
         let delivery = PreviewDelivery()
         self.delivery = delivery
-        let names = loadNames()
         let root = ledgerRoot()
         // Capture one session for both paths: logout must reject every late event from this push.
+        // Before reading the names, so entries about the old account can never join a newer session.
         let record = PreviewTrace.batchRecorder(root: root, correlation: UUID())
+        let names = loadNames()
         let diagnostic: (PreviewDecision, Int?) -> Void = { decision, duration in
             record([.init(decision: decision, time: Date().timeIntervalSince1970, durationMs: duration)])
         }

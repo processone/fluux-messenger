@@ -109,6 +109,9 @@ import Foundation
         let sharedEntries = try JSONSerialization.jsonObject(with: shared) as! [[String: Any]]
         precondition(sharedEntries.filter { $0["decision"] as? String == "groupChat" }.map { $0["transport"] as? String } == ["blankBody"],
                      "The voluntary share copy keeps a preview decision's transport category")
+        precondition(sharedEntries.allSatisfy { fields.isSubset(of: Set($0.keys)) && Set($0.keys).isSubset(of: fields.union(["transport"])) })
+        precondition(sharedEntries.allSatisfy { !($0["decision"] as! String).hasPrefix("widget") || $0["transport"] == nil },
+                     "No widget row of the share copy claims a transport category")
         try store.reset(active: false)
         let (_, signedOut) = try exported(publisher())
         let afterExportSession = try store.session()

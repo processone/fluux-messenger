@@ -81,6 +81,14 @@ final class NotificationDiagnostic {
             if active { try sql("INSERT INTO session VALUES(1, '\(UUID().uuidString)')") }
         }
     }
+    /// Publishes new owner names between two rotations. The extension is another process: a push that
+    /// starts after the first one can still read the old names, and only the second one discards it.
+    static func publishingNames(root: URL, accountChanged: Bool, signedIn: Bool, publish: () -> Void) {
+        let store = try? NotificationDiagnostic(root: root)
+        if accountChanged { try? store?.reset(active: signedIn) } else { try? store?.activate() }
+        publish()
+        if accountChanged { try? store?.reset(active: signedIn) }
+    }
     func activate() throws {
         try transaction {
             if try session() == nil { try sql("INSERT INTO session VALUES(1, '\(UUID().uuidString)')") }

@@ -258,7 +258,7 @@ import UniformTypeIdentifiers
         let allowedKeys: Set<String> = ["version", "time", "correlation", "decision", "durationMs", "transport"]
         let privateInput = ["juliet", "capulet", "romeo", "montague", "garden", "Orchard", "Mercutio", "balcony",
                             "OpenPGP", "This message", "Nouvelle", "New activity", "push-request-7f3a", "item-not-found"]
-        enum Route { case room, uncovered, previewsOff, covered, plaintext, ownRoomMessage, otherAccount }
+        enum Route { case room, uncovered, previewsOff, covered, found, plaintext, ownRoomMessage, otherAccount }
         var failures: [String] = []
         func run(_ route: Route, body: String, encrypted: Bool?, shows: String?, transport: String?) throws {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -289,7 +289,12 @@ import UniformTypeIdentifiers
             service.readSnapshot = { snapshot }
             service.ledgerRoot = { root }
             service.previewsAllowed = { $0(true) }
-            service.runPreview = { _, _, _, _, complete in complete(nil); return {} }
+            let archived = PreviewEvent(uid: "romeo-archive-1", id: "", kind: "newMessage", body: "The orchard walls are high",
+                                        mutation: nil, target: nil, text: nil)
+            service.runPreview = { _, _, _, _, complete in
+                complete(route == .found ? PreviewResult(events: [archived], complete: true) : nil)
+                return {}
+            }
             var delivered: [String] = []
             service.didReceive(UNNotificationRequest(identifier: "push-request-7f3a", content: content, trigger: nil)) { delivered.append($0.body) }
 
@@ -304,6 +309,7 @@ import UniformTypeIdentifiers
             case .uncovered: decision = "senderNotCovered"
             case .previewsOff: decision = "previewsOff"
             case .covered: decision = "noEngineResult"
+            case .found: decision = "preview"
             case .plaintext: decision = "notEncrypted"
             case .ownRoomMessage: decision = "ownRoomMessage"
             case .otherAccount: decision = "wrongAccount"
@@ -330,6 +336,9 @@ import UniformTypeIdentifiers
             try run(route, body: "> Where art thou?\nUnder the balcony", encrypted: nil, shows: "Under the balcony", transport: "preservedText")
         }
         try run(.plaintext, body: "This message is encrypted", encrypted: false, shows: "This message is encrypted", transport: "preservedText")
+        // The archive text replaces the alert body; the category still describes what the push carried.
+        try run(.found, body: "Meet me under the balcony", encrypted: true, shows: "The orchard walls are high", transport: "encryptedFlag")
+        try run(.found, body: "[OpenPGP-encrypted message]", encrypted: nil, shows: "The orchard walls are high", transport: "legacyPlaceholder")
         // Neither of these takes the transport step, so neither may claim a category.
         try run(.ownRoomMessage, body: "[OpenPGP-encrypted message]", encrypted: true, shows: nil, transport: nil)
         try run(.otherAccount, body: "[OpenPGP-encrypted message]", encrypted: true, shows: "New activity", transport: nil)
@@ -337,6 +346,63 @@ import UniformTypeIdentifiers
         fflush(stdout)
         precondition(failures.isEmpty, "transport export")
         print("transport export passed")
+    }
+
+    /// Intent (the same plan): account isolation holds. The app switches accounts while the extension,
+    /// another process, handles a push of the old account; nothing about that push may reach the new journal.
+    static func accountSwitchJournal() throws {
+        let old = "juliet@capulet.example"
+        let new = "nurse@capulet.example"
+        var failures: [String] = []
+        enum Start { case beforeSwitch, duringSwitch }
+        for start in [Start.beforeSwitch, .duringSwitch] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            try NotificationMirror.writeNames(SharedNames(account: old), root: root)
+            let journal = try NotificationDiagnostic(root: root)
+            try journal.activate()
+            func deliver(to account: String, loadNames: @escaping () -> SharedNames) {
+                let content = UNMutableNotificationContent()
+                content.body = "[OpenPGP-encrypted message]"
+                content.userInfo = ["from": "romeo@montague.example/balcony-phone", "to": account]
+                let service = NotificationService()
+                service.loadNames = loadNames
+                service.readSnapshot = { nil }
+                service.ledgerRoot = { root }
+                service.didReceive(UNNotificationRequest(identifier: "switch", content: content, trigger: nil)) { _ in }
+            }
+            func switchAccount(first: () -> Void) {
+                NotificationDiagnostic.publishingNames(root: root, accountChanged: true, signedIn: true) {
+                    first()
+                    try! NotificationMirror.writeNames(SharedNames(account: new), root: root)
+                }
+            }
+            if start == .duringSwitch {
+                switchAccount { deliver(to: old) { SharedNames.load(root: root) } }
+            } else {
+                var switched = false
+                deliver(to: old) {
+                    let names = SharedNames.load(root: root)
+                    if !switched { switched = true; switchAccount {} }
+                    return names
+                }
+            }
+            func recorded() throws -> [String] {
+                try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: journal.export())
+                    .filter { !$0.decision.rawValue.hasPrefix("widget") }
+                    .map { "\($0.decision.rawValue):\($0.transport?.rawValue ?? "-")" }
+            }
+            let leaked = try recorded()
+            if !leaked.isEmpty { failures.append("\(start): the new session holds \(leaked)") }
+            deliver(to: new) { SharedNames.load(root: root) }
+            let next = try recorded()
+            if next != ["received:-", "previewsOff:legacyPlaceholder"] { failures.append("\(start): the new account recorded \(next)") }
+        }
+        for failure in failures { print(failure) }
+        fflush(stdout)
+        precondition(failures.isEmpty, "account switch journal")
+        print("account switch journal passed")
     }
 
     static func fixtureImage() -> Data {
@@ -659,6 +725,8 @@ import UniformTypeIdentifiers
             try! skipJournal()
         case "transport-export":
             try! transportExport()
+        case "account-switch":
+            try! accountSwitchJournal()
         case "mirror":
             try! mirror()
         case "intents":

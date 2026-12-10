@@ -221,6 +221,8 @@ import UserNotifications
             let allowed = required.union(["durationMs", "transport"])
             precondition(required.isSubset(of: Set(entry.keys)) && Set(entry.keys).isSubset(of: allowed),
                          "Export only the content-free schema")
+            precondition(!(entry["decision"] as! String).hasPrefix("widget") || entry["transport"] == nil,
+                         "Only a preview decision says how the alert body was handled")
         }
         let text = String(data: data, encoding: .utf8)!
         for privateValue in [account, sender, "other@example.com", "Private fixture name", "Private muted room", content.body, "fixture-request"] {
