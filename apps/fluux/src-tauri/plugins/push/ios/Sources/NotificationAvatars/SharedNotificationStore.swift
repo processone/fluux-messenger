@@ -141,7 +141,8 @@ enum NotificationMirror {
         let directory = root.appendingPathComponent("Avatars", isDirectory: true)
         let old = SharedNames.load(root: root)
         // The diagnostic journal records and shares only while this file names the published publication.
-        // It is withdrawn before an account change, so a publication that fails leaves the journal closed.
+        // Withdrawing it before an account change is best effort: if it survives a failed publication, the
+        // extension can keep recording, and only the export's account check keeps that from being shared.
         // Empty for names an earlier build published, which keeps the journal it recorded for them.
         let publication = old.account == input.account ? old.publication ?? "" : UUID().uuidString
         let owner = root.appendingPathComponent("NotificationOwner")

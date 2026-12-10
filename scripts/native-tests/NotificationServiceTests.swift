@@ -360,7 +360,7 @@ import UniformTypeIdentifiers
         enum Switch { case pushBefore, pushDuring, locked, lockedFromEarlierBuild, lockedSignOut, unpublished, unpublishedSignOut, unpublishedLocked, stuck, stuckUnpublished, stuckLocked, interrupted }
         for kind in [Switch.pushBefore, .pushDuring, .locked, .lockedFromEarlierBuild, .lockedSignOut,
                      .unpublished, .unpublishedSignOut, .unpublishedLocked, .stuck, .stuckUnpublished, .stuckLocked, .interrupted] {
-            // Each case starts in a fresh app process.
+            // Each case starts with no publication remembered, as an app launch does.
             NotificationDiagnostic.confirmedAccount = nil
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -421,7 +421,7 @@ import UniformTypeIdentifiers
             func setImmutable(_ value: Bool, _ files: [URL]) throws {
                 for file in files { try FileManager.default.setAttributes([.immutable: value], ofItemAtPath: file.path) }
             }
-            /// A new app process remembers no publication and cleans up before it publishes.
+            /// Simulates a relaunch in this process: no publication remembered, then the launch cleanup.
             func relaunch() {
                 NotificationDiagnostic.confirmedAccount = nil
                 NotificationDiagnostic.clean(root: root)
