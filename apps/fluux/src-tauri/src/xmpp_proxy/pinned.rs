@@ -8,7 +8,7 @@ mod tests {
     use super::*;
     use rustls::client::danger::ServerCertVerifier;
     use rustls::pki_types::pem::PemObject;
-    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
     use std::sync::Arc;
     use tls_trust_policy::certificate_pin::{validity, Validity, CHANGED_MARKER};
     use tokio::io::AsyncWriteExt;
