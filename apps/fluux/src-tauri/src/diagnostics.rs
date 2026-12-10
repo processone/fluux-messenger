@@ -1359,22 +1359,27 @@ INFO webview: ua=Mozilla/5.0 Chrome/130.0.0.0 at 12:34:56 in std::fs::read, boun
             &mut AddressScrubber::new(RandomState::new()),
             FAILED_ENDPOINTS,
         );
-        for secret in [
+        // A random token can contain address text, as addr:cfd006b9 did in CI.
+        let token = Regex::new(r"\baddr:[0-9a-f]{8}\b").unwrap();
+        let expected = [
             "edge",
-            "2001:db8",
+            "2001:db8::7",
             "192.0.2.44",
-            "intranet",
-            "mailhub",
+            "2001:db8:0:0:0:0:0:9",
             "nas",
             "printer",
-            "fd00",
-        ] {
-            assert!(!out.contains(secret), "{secret} survived in:\n{out}");
-        }
-        assert!(out.contains("]:5223: Network is unreachable (os error 101)"));
-        assert!(out.ends_with(
-            "ua=Mozilla/5.0 Chrome/130.0.0.0 at 12:34:56 in std::fs::read, bound to [::1]:5222 and 127.0.0.1"
-        ));
+            "fd00::5",
+            "intranet",
+            "mailhub",
+        ]
+        .into_iter()
+        .fold(FAILED_ENDPOINTS.to_owned(), |log, endpoint| {
+            log.replace(endpoint, "<address>")
+        });
+        assert!(
+            token.split(&out).eq(expected.split("<address>")),
+            "unexpected endpoint redaction:\n{out}"
+        );
     }
 
     // An unbracketed IPv6 host, as `debracket` leaves it for fields and errors.
