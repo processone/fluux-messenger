@@ -85,7 +85,7 @@ import { resolveCoverageBottom } from './shared/mamCoverage'
 import { createArchiveMerge, type ArchiveMergeOptions } from './archiveMerge'
 import { createReadTracker, readFieldsOf, withDivider, type ReadStateView } from './readTracker'
 import { schedule, flush as flushThrottledStorage } from './shared/throttledStorage'
-import { ensureRetractionLedger, isRetractionLedgerReady } from '../utils/retractedIdentities'
+import { ensureRetractionLedgerForArrival, isRetractionLedgerReady } from '../utils/retractedIdentities'
 import { scheduleDurableMaps, cancelDurableMaps, forgetAllDurableMapBaselines, noteCoverageTransition } from './shared/durableMapPersist'
 // Sliding-window bound (messages kept resident per room; rest live in IndexedDB + MAM). Read via
 // getResidentWindowSize() so a DEV/DEMO/TEST caller can shrink it — see shared/residentWindow.ts.
@@ -2207,8 +2207,7 @@ export const roomStore = createStore<RoomState>()(
     // loadRoomReadState(A) against a blob predating A's last mutations, and
     // that stale load becomes the live state.
     flushThrottledStorage()
-    // Free after the flush above: every window is closed, so the next write's
-    // force-flush finds no pending thunk.
+    // The account switch must not reuse another account's structural baseline.
     forgetAllDurableMapBaselines()
     // In-flight archive-save gates belong to the previous account; their
     // deferred commits must not land in the new account's maps.
@@ -2294,7 +2293,7 @@ export const roomStore = createStore<RoomState>()(
           if (isCurrent.discarded()) recover?.()
           return
         }
-        if (hydrateLedger && !await ensureRetractionLedger(accountScope)) {
+        if (hydrateLedger && !await ensureRetractionLedgerForArrival(accountScope)) {
           if (isCurrent.discarded()) recover?.()
           return
         }

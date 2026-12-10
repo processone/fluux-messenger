@@ -89,10 +89,8 @@
  *   persisted and skip its flush. (Concretely: `roomStore.reset` removes the
  *   gaps key and nothing re-writes it, so a formation for the same room after a
  *   re-login would otherwise look like a no-op.)
- * - `forgetAllDurableMapBaselines` is called by both stores' `switchAccount`,
- *   which `flush()`es first — so every window is already closed and the
- *   resulting force-flush on the next write has no pending thunk to write,
- *   i.e. it costs zero writes.
+ * - Both stores flush pending writes before clearing these baselines on
+ *   account switch. A retry retains its original storage key.
  *
  * @module Stores/Shared/DurableMapPersist
  */

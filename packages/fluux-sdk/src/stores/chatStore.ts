@@ -66,8 +66,8 @@ import { logUnreadRaises } from './shared/unreadLog'
 import { resolveCoverageBottom } from './shared/mamCoverage'
 import { createArchiveMerge, type ArchiveMergeOptions } from './archiveMerge'
 import { createReadTracker, readFieldsOf, withDivider, type ReadStateView } from './readTracker'
-import { flushKey, flush as flushThrottledStorage, writeKeyNow } from './shared/throttledStorage'
-import { ensureRetractionLedger, isRetractionLedgerReady } from '../utils/retractedIdentities'
+import { flushKey, flush as flushThrottledStorage } from './shared/throttledStorage'
+import { ensureRetractionLedgerForArrival, isRetractionLedgerReady } from '../utils/retractedIdentities'
 import { scheduleDurableMaps, cancelDurableMaps, forgetAllDurableMapBaselines, noteCoverageTransition } from './shared/durableMapPersist'
 // Sliding-window bound (messages kept resident per conversation; rest live in IndexedDB + MAM).
 // Read via getResidentWindowSize() so a DEV/DEMO/TEST caller can shrink it — see shared/residentWindow.ts.
@@ -847,6 +847,22 @@ function settleChatMetadataWaiters(): void {
 function confirmChatMetadata(revision: number): void {
   savedChatMetadataRevision = revision
   if (chatMetadataWaiters.size) queueMicrotask(settleChatMetadataWaiters)
+}
+
+function afterChatMetadataSaved(
+  revision: number,
+  isCurrent: ReturnType<typeof captureChatCacheRead>,
+  recover: () => void,
+  onDiscard: () => void,
+): void {
+  const release = () => {
+    if (isCurrent()) {
+      if (savedChatMetadataRevision < revision) return false
+      recover()
+    } else if (isCurrent.discarded()) onDiscard()
+    return true
+  }
+  if (!release()) chatMetadataWaiters.add(release)
 }
 
 /**
@@ -2072,7 +2088,7 @@ export const chatStore = createStore<ChatState>()(
         const hydrateLedger = checkLedger && !isRetractionLedgerReady(accountScope)
         commitChatArrivalInOrder(incoming.conversationId, checkArchive || hydrateLedger
           ? async () => {
-              if (hydrateLedger && !await ensureRetractionLedger(accountScope)) return null
+              if (hydrateLedger && !await ensureRetractionLedgerForArrival(accountScope)) return null
               return checkArchive
                 ? (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming, accountScope)).map(copy => copy.message)
                 : []
@@ -2231,15 +2247,10 @@ export const chatStore = createStore<ChatState>()(
             if (write) {
               void write.then(committed => {
                 if (!committed || !isCurrent) return
-                const release = () => {
-                  if (isCurrent()) {
-                    if (savedChatMetadataRevision < metadataRevision) return false
-                    const state = get()
-                    if (state.conversationEntities.has(conversationId) && state.conversationMeta.has(conversationId)) recover()
-                  } else if (isCurrent.discarded()) recover()
-                  return true
-                }
-                if (!release()) chatMetadataWaiters.add(release)
+                afterChatMetadataSaved(metadataRevision, isCurrent, () => {
+                  const state = get()
+                  if (state.conversationEntities.has(conversationId) && state.conversationMeta.has(conversationId)) recover()
+                }, recover)
               })
             } else recover()
           }
@@ -2860,16 +2871,14 @@ export const chatStore = createStore<ChatState>()(
         })
 
         // A pending retraction must survive a crash even if its target is absent.
-        // Unlike a normal flush, the recovery path must know the write succeeded.
-        const key = getScopedStorageKey(storageScopeAtStart)
-        const pendingSaved = recover ? writeKeyNow(key, () => JSON.stringify({ state: serializeState(get(), key) })) : false
-        if (pendingSaved) confirmChatMetadata(chatMetadataRevision)
-        if (!recover) flushKey(key)
+        const metadataRevision = chatMetadataRevision
+        const isCurrent = captureChatCacheRead(conversationId)
+        flushKey(getScopedStorageKey(storageScopeAtStart))
         // A target outside the resident window may still need a tombstone on disk.
         void retractUnresidentChatTarget(conversationId, record, storageScopeAtStart).then((outcome) => {
           if (outcome === 'unconfirmed') return
           if (outcome === 'pending') {
-            if (pendingSaved) recover?.()
+            if (recover) afterChatMetadataSaved(metadataRevision, isCurrent, recover, recover)
             return
           }
           recover?.()
@@ -3279,8 +3288,7 @@ export const chatStore = createStore<ChatState>()(
         // blob that predates its last mutations, and that stale load becomes
         // the live state.
         flushThrottledStorage()
-        // Free after the flush above: every window is closed, so the next
-        // write's force-flush finds no pending thunk.
+        // The account switch must not reuse another account's structural baseline.
         forgetAllDurableMapBaselines()
         clearAllTypingTimeouts()
         // In-flight archive-save gates belong to the previous account; their

@@ -21,6 +21,7 @@ import {
   retractRoomMessageInStorage,
 } from './shared/retractionStorage'
 import * as messageCache from '../utils/messageCache'
+import * as retractionLedgerStore from '../utils/retractionLedgerStore'
 import type { StoredMessage, StoredRoomMessage } from '../utils/messageCache'
 import * as searchIndex from '../utils/searchIndex'
 import { CHAT_SCOPE, canonicalKey, identityKeys, roomScope } from '../utils/messageIdentity'
@@ -1199,21 +1200,30 @@ describe('retraction propagates to the cache and the search index', () => {
       await expectNoTraceOf(SECRET)
     })
 
-    it('applies a verified room deletion before accepting a managed replay into the resident window', async () => {
+    it.each(['successful', 'temporarily rejected'] as const)('applies a verified room deletion after a %s ledger read before showing managed replay', async read => {
       const message = roomMessage({ stanzaId: 'archive-1', occupantId: 'occ-alice', body: 'Use the old station entrance' })
       noteRetractedIdentity({ kind: 'room', entityId: ROOM, accountScope: SCOPE }, roomRetractionAliases(message), message, Date.now())
       expect(await persistRetractionLedger(SCOPE)).toBe(true)
       _clearRetractedIdentitiesForTesting()
       roomStore.getState().addRoom(room(), [])
 
+      const failedRead = read === 'temporarily rejected'
+        ? vi.spyOn(retractionLedgerStore, 'loadRetractions').mockRejectedValueOnce(new Error('Retraction ledger is unavailable'))
+        : undefined
       const recovery = new InboundRecovery(() => {})
-      recovery.deliver('resumed-session', 1, message, () => {
-        void roomStore.getState().addMessage(ROOM, message)
-      })
-      await vi.waitFor(() => expect(recovery.through('resumed-session', 1)).toBe(1))
-      const resident = roomStore.getState().messages.get(ROOM)?.find(row => row.id === message.id)
-      expect(resident?.isRetracted).toBe(true)
-      expect(resident?.body).not.toContain(message.body)
+      try {
+        recovery.deliver('resumed-session', 1, message, () => {
+          void roomStore.getState().addMessage(ROOM, message)
+        })
+        expect(recovery.through('resumed-session', 1)).toBe(0)
+        expect(roomStore.getState().messages.get(ROOM) ?? []).toEqual([])
+        await vi.waitFor(() => expect(recovery.through('resumed-session', 1)).toBe(1), { timeout: 4000 })
+        const resident = roomStore.getState().messages.get(ROOM)?.find(row => row.id === message.id)
+        expect(resident?.isRetracted).toBe(true)
+        expect(resident?.body).not.toContain(message.body)
+      } finally {
+        failedRead?.mockRestore()
+      }
     })
 
     it('finds an earlier room tombstone through a lower identity tier', async () => {

@@ -151,6 +151,7 @@ interface Ledger {
   byAlias: Map<string, Set<string>>
   hydrated: boolean
   hydration: Promise<boolean> | null
+  arrivalHydration?: Promise<boolean>
   pendingPuts: Map<string, VerifiedRetraction>
   pendingDeletes: Set<string>
   drainScheduled: boolean
@@ -452,6 +453,17 @@ export function ensureRetractionLedger(accountScope: string | null | undefined):
 
 export function isRetractionLedgerReady(accountScope: string | null): boolean {
   return ledgerFor(accountScope).hydrated
+}
+
+/** A transient read failure must not discard the arrivals sharing that read. */
+export function ensureRetractionLedgerForArrival(accountScope: string | null): Promise<boolean> {
+  const ledger = ledgerFor(accountScope)
+  return ledger.arrivalHydration ??= ensureRetractionLedger(accountScope).then(async ready => {
+    if (ready) return true
+    // Share one delayed retry per account, not one storage open per replayed stanza.
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    return isLive(ledger) && await ensureRetractionLedger(accountScope)
+  }).finally(() => { ledger.arrivalHydration = undefined })
 }
 
 /** Confirm the queued deletion records before an acknowledgement can outlive them. */

@@ -38,6 +38,7 @@ interface Entry {
   timer: ReturnType<typeof setTimeout>
   /** Latest snapshot received while the window was open; undefined = window idle. */
   pending?: Snapshot
+  retrying?: boolean
 }
 
 /** Open windows, keyed by storage key. Absence of a key means no open window. */
@@ -71,6 +72,15 @@ function write(key: string, { produce, onSaved }: Snapshot): boolean {
   return true
 }
 
+function retryOrClose(key: string, snapshot: Snapshot, retrying = false): void {
+  // Only a recovery-bearing write can leave a stream position waiting.
+  if (snapshot.onSaved && !retrying) {
+    entries.set(key, { timer: setTimeout(() => onTimer(key), WINDOW_MS), pending: snapshot, retrying: true })
+  } else {
+    entries.delete(key)
+  }
+}
+
 function onTimer(key: string): void {
   const entry = entries.get(key)
   if (!entry) return
@@ -86,12 +96,10 @@ function onTimer(key: string): void {
   // armed to be retried forever.
   entry.pending = undefined
   if (!write(key, pending)) {
-    // Failed write: close the window instead of rearming. Leaving a timer
-    // armed around a failure would make the next good save wait a full window
-    // for no reason; closing lets it take the leading edge immediately.
-    entries.delete(key)
+    retryOrClose(key, pending, entry.retrying)
     return
   }
+  entry.retrying = false
   // Open a fresh window rather than closing. This is what makes a sustained
   // burst write at a steady rate instead of going silent after two writes.
   entry.timer = setTimeout(() => onTimer(key), WINDOW_MS)
@@ -133,16 +141,15 @@ export function schedule(key: string, produce: () => string, onSaved?: () => voi
     return
   }
 
-  // Only arm a window if the leading write actually landed. A failed write
-  // must leave no window and no timer, so the next schedule can retry
-  // immediately on its own leading edge rather than being coalesced behind a
-  // window that is guarding nothing.
-  if (!write(key, snapshot)) return
+  if (!write(key, snapshot)) {
+    retryOrClose(key, snapshot)
+    return
+  }
   entries.set(key, { timer: setTimeout(() => onTimer(key), WINDOW_MS) })
 }
 
 /**
- * Force one key's pending write out now and close its window.
+ * Force one key's pending write out now, retaining only an eligible failed retry.
  *
  * The durability escape hatch for data that must not sit in a pending thunk.
  * Carries no thunk of its own — it flushes whatever the caller already
@@ -153,14 +160,7 @@ export function flushKey(key: string): void {
   if (!entry) return
   clearTimeout(entry.timer)
   entries.delete(key)
-  if (entry.pending) write(key, entry.pending)
-}
-
-/** Commit the caller's current state rather than a possibly older queued snapshot. */
-export function writeKeyNow(key: string, produce: () => string): boolean {
-  if (!write(key, { produce })) return false
-  cancel(key)
-  return true
+  if (entry.pending && !write(key, entry.pending)) retryOrClose(key, entry.pending, entry.retrying)
 }
 
 /**
@@ -176,13 +176,9 @@ export function cancel(key: string): void {
   entries.delete(key)
 }
 
-/** Write every pending thunk now and close all windows. */
+/** Flush each current window once, leaving any newly scheduled retries for later. */
 export function flush(): void {
-  for (const [key, entry] of entries) {
-    clearTimeout(entry.timer)
-    if (entry.pending) write(key, entry.pending)
-  }
-  entries.clear()
+  for (const key of [...entries.keys()]) flushKey(key)
 }
 
 /**

@@ -677,6 +677,20 @@ describe('stream management resumption against a controlled XMPP server', { time
 
     const savedChatState = () => JSON.parse(localStorage.getItem(chatKey) ?? 'null')?.state
 
+    function failNextChatMetadataWrite() {
+      const failed = deferred()
+      const setItem = localStorageMock.setItem.getMockImplementation()!
+      let attempts = 0
+      vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+        if (key === chatKey && ++attempts === 1) {
+          failed.resolve()
+          throw new Error('Chat metadata storage is temporarily unavailable')
+        }
+        setItem(key, value)
+      })
+      return { failed: failed.promise, attempts: () => attempts }
+    }
+
     it.each([
       'first contact message',
       'first reply after a local send',
@@ -755,6 +769,25 @@ describe('stream management resumption against a controlled XMPP server', { time
       expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ unreadCount: 5 })
     })
 
+    it('acknowledges the final message only after retrying its failed metadata snapshot', async () => {
+      server.sendChat('meeting-plan', 'Meet me at the station')
+      await until(() => chatStore.getState().conversations.get(bob)?.unreadCount === 1)
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      chatStore.setState({ activeConversationId: carol })
+      const { failed, attempts } = failNextChatMetadataWrite()
+      const id = 'last-station-update'
+      const body = 'The front entrance is open'
+      server.sendChat(id, body)
+      await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.body).toBe(body))
+      await failed
+      expect(await readAck({ flushMetadata: false })).toBe(before)
+      expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ unreadCount: 1 })
+      await until(() => Number(server.last('a')?.attrs.h) === before + 1, 4000)
+      expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ unreadCount: 2 })
+      expect(attempts()).toBe(2)
+    })
+
     it('acknowledges later saved traffic without reviving an intentionally deleted chat during replay', async () => {
       const id = 'bob-while-away'
       const next = 'carol-while-away'
@@ -783,6 +816,20 @@ describe('stream management resumption against a controlled XMPP server', { time
     })
 
     const retract = (target: string) => server.sendStanza(`<message xmlns="jabber:client" from="${bob}/phone" to="${alice}/web" type="chat" id="retract-${target}"><retract xmlns="${NS_RETRACT}" id="${target}"/></message>`)
+
+    it('acknowledges a pending retraction only after its failed snapshot is saved on retry', async () => {
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      chatStore.setState({ activeConversationId: carol })
+      const { failed } = failNextChatMetadataWrite()
+      const id = 'station-directions-awaiting-delivery'
+      retract(id)
+      await failed
+      expect(await readAck({ flushMetadata: false })).toBe(before)
+      expect(new Map(savedChatState()?.pendingRetractions).has(bob)).toBe(false)
+      await until(() => Number(server.last('a')?.attrs.h) === before + 1, 4000)
+      expect(new Map(savedChatState()?.pendingRetractions).get(bob)).toMatchObject([{ targetId: id }])
+    })
 
     it('keeps an acknowledged pending retraction on disk while the target and verified ledger writes are held', async () => {
       const id = 'late-bob-message'
@@ -814,7 +861,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       }
     })
 
-    it.each(['held', 'rejected'] as const)('never exposes a replayed target from a %s verified ledger read', async ledgerRead => {
+    it.each(['held', 'temporarily rejected'] as const)('delivers a replayed target safely on the same socket after a %s ledger read', async ledgerRead => {
       const id = 'station-directions-retracted-before-delivery'
       const body = 'Use the old station entrance'
       retract(id)
@@ -846,7 +893,7 @@ describe('stream management resumption against a controlled XMPP server', { time
         const releaseLedgerRead = ledgerRead === 'held'
           ? await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
           : undefined
-        const rejectedLoad = ledgerRead === 'rejected'
+        const rejectedLoad = ledgerRead === 'temporarily rejected'
           ? vi.spyOn(retractionLedgerStore, 'loadRetractions').mockRejectedValue(new Error('Retraction ledger is unavailable'))
           : undefined
         _clearRetractedIdentitiesForTesting()
@@ -865,7 +912,8 @@ describe('stream management resumption against a controlled XMPP server', { time
           await until(() => server.held.length === 0)
           expect(server.last('resume')?.attrs.h).toBe(String(before))
           const acknowledged = await readAck()
-          if (ledgerRead === 'rejected') {
+          const laterId = 'carriage-after-retraction'
+          if (rejectedLoad) {
             expect(visible).not.toContain(body)
             expect(acknowledged).toBe(before)
             client.persistSmState()
@@ -877,15 +925,21 @@ describe('stream management resumption against a controlled XMPP server', { time
             }
             expect(await messageCache.saveMessageWithResult('chat', otherMessage)).toBe(true)
             expect((await messageCache.getMessage('chat', carol, otherMessage.id))?.body).toBe(otherMessage.body)
-            return
+            server.sendChat(laterId, 'Meet me at the front carriage')
+            rejectedLoad.mockRestore()
           }
           expect(acknowledged).toBe(before)
           await releaseLedgerRead?.()
           await reopened
-          await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.isRetracted).toBe(true))
+          await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.isRetracted).toBe(true), { timeout: 4000 })
           expect(visible).not.toContain(body)
           expect(chatStore.getState().messages.get(bob)?.find(message => message.id === id)?.isRetracted).toBe(true)
-          expect(await readAck()).toBe(before + 1)
+          if (rejectedLoad) {
+            await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, laterId))?.body).toBe('Meet me at the front carriage'))
+            expect(chatStore.getState().messages.get(bob)?.map(message => message.id)).toEqual([id, laterId])
+          }
+          expect(await readAck()).toBe(before + (rejectedLoad ? 2 : 1))
+          expect(server.count('resume')).toBe(1)
         } finally {
           unsubscribe()
           rejectedLoad?.mockRestore()
