@@ -110,11 +110,13 @@ import type { StanzaClaim } from '../stanzaRouting'
  * await client.messages.sendMessage('room@conference.example.com', 'Hello room!')
  * ```
  *
- * @example Sending a reply
+ * @example Replying to a direct message
  * ```typescript
- * await client.messages.sendMessage('user@example.com', 'I agree!', {
- *   replyTo: { message: original }
- * })
+ * async function replyToMessage(original: Message) {
+ *   await client.messages.sendMessage(original.conversationId, 'I agree!', {
+ *     replyTo: { message: original }
+ *   })
+ * }
  * ```
  *
  * @example Typing indicators
@@ -1175,9 +1177,11 @@ export class Chat extends BaseModule {
    * @throws For a whisper, a room message that does not say it is public or a failed message, when there is neither a quote nor a link, and when
    * the quote or file of content that arrived encrypted would go to a room or leave unencrypted
    *
-   * @example
+   * @example Forwarding a direct message
    * ```typescript
-   * await client.messages.forwardMessage('user@example.com', original, { comment: 'See this' })
+   * async function forwardToContact(original: Message, recipient: string) {
+   *   await client.messages.forwardMessage(recipient, original, { comment: 'See this' })
+   * }
    * ```
    */
   async forwardMessage(to: string, source: QuotedMessage, { comment = '', link, attachment }: ForwardMessageOptions = {}): Promise<string> {
