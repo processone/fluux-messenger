@@ -32,7 +32,7 @@ vi.mock('@/hooks/useNativePush', () => ({
 }))
 
 vi.mock('@fluux/sdk', () => ({
-  connectionStore: { getState: () => ({ setWebPushEnabled: mockSetWebPushEnabled }) },
+  connectionStore: { getState: () => ({ jid: 'juliet@capulet.example/phone', setWebPushEnabled: mockSetWebPushEnabled }) },
 }))
 
 vi.mock('@tauri-apps/plugin-opener', () => ({ openUrl: (url: string) => mockOpenUrl(url) }))
@@ -157,7 +157,9 @@ describe('notification diagnostic export', () => {
     renderCard({ permission: 'denied', isConnected: false })
     expect(mockInvoke).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'settings.notificationDiagnostic.export' }))
-    await waitFor(() => expect(mockInvoke).toHaveBeenCalledExactlyOnceWith('plugin:push|export_notification_diagnostic', { publisher: diagnosticContext }))
+    // The native export shares its journal only with the account that asks (account isolation).
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledExactlyOnceWith('plugin:push|export_notification_diagnostic',
+      { account: 'juliet@capulet.example', publisher: diagnosticContext }))
     expect(mockSetWebPushEnabled).not.toHaveBeenCalled()
   })
   it('prevents duplicate exports and explains failure without showing native error details', async () => {

@@ -37,10 +37,14 @@ final class NotificationDiagnostic {
         let correlation: UUID
         let decision: PreviewDecision
         let durationMs: Int?
+        /// Only on a preview decision of a push whose body went through the transport step.
+        var transport: NotificationContent.Transport? = nil
     }
     private var db: OpaquePointer?
+    private let root: URL
     enum Failure: Error { case unavailable }
     init(root: URL) throws {
+        self.root = root
         let url = root.appendingPathComponent("NotificationDiagnostic.sqlite")
         guard sqlite3_open_v2(url.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK else { throw Failure.unavailable }
         // App/extension bursts can hold the writer longer than 150 ms on slower storage.
@@ -65,23 +69,74 @@ final class NotificationDiagnostic {
         do { let result = try work(); try sql("COMMIT"); return result }
         catch { try? sql("ROLLBACK"); throw error }
     }
+    /// The account whose names the latest publication in this app process wrote. While there is none the
+    /// files may still confirm an earlier owner, so the app opens no session; it shares only with this one.
+    static var confirmedAccount: String?
+    private struct Published: Decodable {
+        let account: String?
+        let publication: String?
+        static var file: String { "NotificationNames.json" }
+        init?(root: URL) {
+            guard let data = try? Data(contentsOf: root.appendingPathComponent(Self.file)),
+                  let names = try? JSONDecoder().decode(Self.self, from: data) else { return nil }
+            self = names
+        }
+    }
+    /// The app's journal step after publishing the names of `account`.
+    static func published(root: URL, account: String?, changed: Bool) {
+        confirmedAccount = Published(root: root)?.account == account ? account : nil
+        guard let journal = try? NotificationDiagnostic(root: root) else { return }
+        if changed { try? journal.reset(active: confirmedAccount != nil) }
+        else if confirmedAccount != nil { try? journal.activate() }
+    }
+    /// The app's cleanup at launch and every minute after.
+    static func clean(root: URL) {
+        guard let journal = try? NotificationDiagnostic(root: root) else { return }
+        if Published(root: root)?.account == nil { try? journal.reset(active: false) }
+        else if confirmedAccount != nil { try? journal.activate() }
+        _ = try? journal.export()
+    }
+    /// The published names' publication, once the writer confirmed it. Anything else closes the journal;
+    /// before any names there is no owner to confuse.
+    private func owner() -> String? {
+        guard let names = Published(root: root) else {
+            return FileManager.default.fileExists(atPath: root.appendingPathComponent(Published.file).path) ? nil : ""
+        }
+        let publication = names.publication ?? ""
+        guard let confirmed = try? Data(contentsOf: root.appendingPathComponent("NotificationOwner")),
+              confirmed == Data(publication.utf8) else { return nil }
+        return publication
+    }
+    /// A session opened under earlier names is no session: nothing records into it or exports it,
+    /// even when the account change could not clear it.
     func session() throws -> UUID? {
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         guard sqlite3_prepare_v2(db, "SELECT marker FROM session WHERE id=1", -1, &statement, nil) == SQLITE_OK else { throw Failure.unavailable }
         guard sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return nil }
-        return UUID(uuidString: String(cString: text))
+        let parts = String(cString: text).split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let current = owner(), (parts.count > 1 ? String(parts[1]) : "") == current else { return nil }
+        return UUID(uuidString: String(parts[0]))
     }
-    /// Rotate before logout/account changes so in-flight extension work cannot restore old entries.
+    private func openSession() throws {
+        // The id is the writer's own UUID or empty; anything else never reaches the statement.
+        guard let owner = owner(), owner.isEmpty || UUID(uuidString: owner) != nil else { return }
+        try sql("INSERT INTO session VALUES(1, '\(UUID().uuidString)/\(owner)')")
+    }
+    /// Rotate on logout/account changes so in-flight extension work cannot restore old entries.
     func reset(active: Bool) throws {
         try transaction {
             try sql("DELETE FROM entries; DELETE FROM session")
-            if active { try sql("INSERT INTO session VALUES(1, '\(UUID().uuidString)')") }
+            if active { try openSession() }
         }
     }
     func activate() throws {
         try transaction {
-            if try session() == nil { try sql("INSERT INTO session VALUES(1, '\(UUID().uuidString)')") }
+            // Entries stay while the owner is unconfirmed; only a confirmed one replaces them.
+            if try session() == nil, owner() != nil {
+                try sql("DELETE FROM entries; DELETE FROM session")
+                try openSession()
+            }
         }
     }
     private func prune(now: TimeInterval) throws {
@@ -118,6 +173,8 @@ final class NotificationDiagnostic {
         try transaction {
             let now = now ?? Date().timeIntervalSince1970
             try prune(now: now)
+            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            guard try session() != nil else { return try encoder.encode([Entry]()) }
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }
             guard sqlite3_prepare_v2(db, "SELECT data FROM entries ORDER BY id", -1, &statement, nil) == SQLITE_OK else { throw Failure.unavailable }
@@ -126,7 +183,6 @@ final class NotificationDiagnostic {
                 guard let bytes = sqlite3_column_blob(statement, 0) else { throw Failure.unavailable }
                 entries.append(try JSONDecoder().decode(Entry.self, from: Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))))
             }
-            let encoder = JSONEncoder(); encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             return try encoder.encode(entries)
         }
     }
@@ -140,6 +196,7 @@ enum PreviewTrace {
         let decision: PreviewDecision
         let time: TimeInterval
         var durationMs: Int? = nil
+        var transport: NotificationContent.Transport? = nil
     }
     /// Owned by the app's mirror queue. Targets are bounded in memory and checked within the journal's time window.
     /// Observe the read now, but inspect its effect after publication, not during the 500 ms debounce.
@@ -230,7 +287,7 @@ enum PreviewTrace {
             guard let store = try? NotificationDiagnostic(root: root) else { return }
             let entries = events.map {
                 NotificationDiagnostic.Entry(version: version, time: $0.time, correlation: correlation,
-                                             decision: $0.decision, durationMs: $0.durationMs)
+                                             decision: $0.decision, durationMs: $0.durationMs, transport: $0.transport)
             }
             try? store.append(entries, session: session)
         }

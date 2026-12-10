@@ -9,11 +9,14 @@ import Foundation
         func write(_ file: String, _ value: [String: Any]) throws {
             try JSONSerialization.data(withJSONObject: value).write(to: root.appendingPathComponent(file))
         }
-        try write("NotificationNames.json", ["account": account])
+        let publication = UUID().uuidString
+        try write("NotificationNames.json", ["account": account, "publication": publication])
+        // What the app writes once the names are published.
+        try Data(publication.utf8).write(to: root.appendingPathComponent("NotificationOwner"))
         try write("NotificationBadge.json", ["account": account, "unread": ["private-sender@example.test"]])
         try write("UnreadWidget.json", ["account": account, "rows": [["name": "Private fixture body"]]])
         let store = try NotificationDiagnostic(root: root)
-        try store.activate()
+        NotificationDiagnostic.published(root: root, account: account, changed: false)
         let session = try store.session()!
         let now = Date().timeIntervalSince1970
         let historical = NotificationDiagnostic.Entry(version: "fixture", time: now, correlation: UUID(), decision: .widgetAccountMismatch, durationMs: nil)
@@ -29,7 +32,7 @@ import Foundation
                 from: JSONSerialization.data(withJSONObject: value.merging(extras) { _, new in new }))
         }
         func exported(_ input: WidgetDiagnostic.Publisher?) throws -> (Data, [NotificationDiagnostic.Entry]) {
-            let data = try WidgetDiagnostic.export(root: root, publisher: input, badgeWrites: writes)
+            let data = try WidgetDiagnostic.export(root: root, account: account, publisher: input, badgeWrites: writes)
             return (data, try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: data))
         }
         let (data, entries) = try exported(publisher())
@@ -94,7 +97,8 @@ import Foundation
             writes.finished(attempt, phase: phase)
             precondition(writes.observed(account: account) == phase)
         }
-        for input in ["{\"account\":\"private\"}", "{\"publisher\":{\"error\":\"private\"}}", "{\"publisher\":{\"badgeCommand\":\"private\"}}"] {
+        // The account rides beside the observations, never inside them.
+        for input in ["{\"owner\":\"private\"}", "{\"publisher\":{\"account\":\"private\"}}", "{\"publisher\":{\"error\":\"private\"}}", "{\"publisher\":{\"badgeCommand\":\"private\"}}"] {
             do {
                 _ = try JSONDecoder().decode(WidgetDiagnostic.Arguments.self, from: Data(input.utf8))
                 preconditionFailure("Unexpected fields and arbitrary states must be rejected")
@@ -103,6 +107,15 @@ import Foundation
         let sparse = try JSONDecoder().decode(WidgetDiagnostic.Arguments.self, from: Data("{\"publisher\":{}}".utf8))
         let (_, sparseEntries) = try exported(sparse.publisher)
         precondition(WidgetDiagnostic.observations(in: Array(sparseEntries.suffix(group.count)))[.acknowledgement] == .widgetSnapshotBadgeAckUnknown)
+        try store.append(.init(version: "fixture", time: Date().timeIntervalSince1970, correlation: UUID(),
+            decision: .groupChat, durationMs: nil, transport: .blankBody), session: session)
+        let (shared, _) = try exported(publisher())
+        let sharedEntries = try JSONSerialization.jsonObject(with: shared) as! [[String: Any]]
+        precondition(sharedEntries.filter { $0["decision"] as? String == "groupChat" }.map { $0["transport"] as? String } == ["blankBody"],
+                     "The voluntary share copy keeps a preview decision's transport category")
+        precondition(sharedEntries.allSatisfy { fields.isSubset(of: Set($0.keys)) && Set($0.keys).isSubset(of: fields.union(["transport"])) })
+        precondition(sharedEntries.allSatisfy { !($0["decision"] as! String).hasPrefix("widget") || $0["transport"] == nil },
+                     "No widget row of the share copy claims a transport category")
         try store.reset(active: false)
         let (_, signedOut) = try exported(publisher())
         let afterExportSession = try store.session()
