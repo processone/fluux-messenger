@@ -69,7 +69,7 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
       const usernameMatch = jid.split('@')[0].toLowerCase().includes(lowerQuery)
       return nameMatch || usernameMatch
     },
-    formatMessagePreview: (msg: { body?: string }) => msg?.body || '',
+    getMessagePreview: (msg: { body?: string }) => ({ type: 'text', text: msg?.body || '' }),
     searchStore: { getState: () => ({ search: mockSearchFn }) },
     // Entity rows now render <Avatar>, which derives its fallback color from this.
     generateConsistentColorHexSync: () => '#888888',

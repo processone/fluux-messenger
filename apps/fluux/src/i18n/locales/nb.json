@@ -98,7 +98,9 @@
         "statusPlaceholder": "Hva skjer?",
         "active": "Aktiv",
         "activeNow": "Aktiv nå",
-        "idle": "Inaktiv",
+        "idleMinutes": "Inaktiv {{count}}m",
+        "idleHours": "Inaktiv {{count}}t",
+        "idleDays": "Inaktiv {{count}}d",
         "lastSeen": "Sist sett {{time}}",
         "justNow": "akkurat nå",
         "minutesAgo": "{{count}}m siden",
@@ -2156,5 +2158,20 @@
         "accept2": "Godtar nivå 2 og 3.",
         "accept3": "Godtar bare nivå 3.",
         "availability": "Nye valg avhenger av hva denne appversjonen kan håndheve, ikke av det nåværende forbindelsesnivået."
+    },
+    "preview": {
+        "pollClosed": "Avstemningen er lukket: {{title}}",
+        "photo": "Bilde",
+        "video": "Video",
+        "audio": "Lyd",
+        "code": "Kode",
+        "text": "Tekst",
+        "pdf": "PDF",
+        "book": "Bok",
+        "spreadsheet": "Regneark",
+        "presentation": "Presentasjon",
+        "document": "Dokument",
+        "archive": "Arkiv",
+        "file": "Fil"
     }
 }

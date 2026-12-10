@@ -98,7 +98,9 @@
         "statusPlaceholder": "Cad atá ag tarlú?",
         "active": "Gníomhach",
         "activeNow": "Gníomhach anois",
-        "idle": "Díomhaoin",
+        "idleMinutes": "Díomhaoin {{count}} nóim",
+        "idleHours": "Díomhaoin {{count}}u",
+        "idleDays": "Díomhaoin {{count}}l",
         "lastSeen": "Feicthe go deireanach {{time}}",
         "justNow": "díreach anois",
         "minutesAgo": "{{count}} nóim ó shin",
@@ -2164,5 +2166,20 @@
         "accept2": "Glacann sé le leibhéil 2 agus 3.",
         "accept3": "Ní ghlacann sé ach le leibhéal 3.",
         "availability": "Braitheann roghanna nua ar an méid is féidir leis an leagan seo den aip a fhorfheidhmiú, ní ar leibhéal an naisc reatha."
+    },
+    "preview": {
+        "pollClosed": "Vótáil dúnta: {{title}}",
+        "photo": "Grianghraf",
+        "video": "Físeán",
+        "audio": "Fuaim",
+        "code": "Cód",
+        "text": "Téacs",
+        "pdf": "PDF",
+        "book": "Leabhar",
+        "spreadsheet": "Scarbhileog",
+        "presentation": "Cur i láthair",
+        "document": "Doiciméad",
+        "archive": "Cartlann",
+        "file": "Comhad"
     }
 }

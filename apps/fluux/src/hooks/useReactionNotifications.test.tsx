@@ -51,7 +51,7 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({
     // Include `preview` so tests can assert the derived preview text, not just the key.
     t: (key: string, params?: Record<string, unknown>) =>
-      `${key}:${params?.name ?? ''}:${params?.emoji ?? ''}:${params?.preview ?? ''}`,
+      `${key}:${params?.name ?? ''}:${params?.emoji ?? ''}:${params?.preview ?? ''}${params?.title ?? ''}`,
   }),
 }))
 

@@ -98,7 +98,9 @@
         "statusPlaceholder": "Kas notiek?",
         "active": "Aktīvs",
         "activeNow": "Tagad aktīvs",
-        "idle": "Neaktīvs",
+        "idleMinutes": "Neaktīvs {{count}} min",
+        "idleHours": "Neaktīvs {{count}} st",
+        "idleDays": "Neaktīvs {{count}} d",
         "lastSeen": "Pēdējo reizi redzēts {{time}}",
         "justNow": "tikko",
         "minutesAgo": "pirms {{count}} min",
@@ -2161,5 +2163,20 @@
         "accept2": "Pieņem 2. un 3. līmeni.",
         "accept3": "Pieņem tikai 3. līmeni.",
         "availability": "Jaunās izvēles ir atkarīgas no tā, ko šī lietotnes versija spēj nodrošināt, nevis no pašreizējā savienojuma līmeņa."
+    },
+    "preview": {
+        "pollClosed": "Aptauja aizvērta: {{title}}",
+        "photo": "Fotoattēls",
+        "video": "Video",
+        "audio": "Audio ieraksts",
+        "code": "Kods",
+        "text": "Teksts",
+        "pdf": "PDF",
+        "book": "Grāmata",
+        "spreadsheet": "Izklājlapa",
+        "presentation": "Prezentācija",
+        "document": "Dokuments",
+        "archive": "Arhīvs",
+        "file": "Fails"
     }
 }

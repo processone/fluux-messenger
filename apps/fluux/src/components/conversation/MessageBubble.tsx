@@ -8,7 +8,7 @@ import { iosHaptic } from '@/platform/ios/haptics'
 import { useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect, useContext, memo, type CSSProperties, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Bookmark, CornerUpRight, AlertCircle, RefreshCw, Shield, ShieldCheck, ShieldX, ShieldAlert, Ear, UserX } from 'lucide-react'
-import { formatMessagePreview, formatXMPPError, forwardedFileName, getBareJid, type BaseMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
+import { formatXMPPError, forwardedFileName, getBareJid, type BaseMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
 import { useKeyDecisions } from '@/e2ee/openpgpTrustView'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { Avatar } from '../Avatar'
@@ -22,6 +22,7 @@ import { forwardFallbackRange, forwardSourceIds, forwardableText, forwardedCopyF
 import { MessageBody } from './MessageBody'
 import { renderQuotePreview } from '@/utils/messageStyles'
 import { deriveCopyBody } from '@/utils/copyMessageBody'
+import { wordMessagePreview } from '@/utils/messagePreviewText'
 import { isSpamModerated } from '@/utils/spamModeration'
 import { EncryptedPlaceholder } from './EncryptedPlaceholder'
 import { UnsupportedEncryptionNotice } from './UnsupportedEncryptionNotice'
@@ -1198,6 +1199,7 @@ export function buildReplyContext<T extends BaseMessage>(
   getSenderName: (msg: T | undefined, fallbackId: string | undefined) => string,
   getSenderColor: (msg: T | undefined, fallbackId: string | undefined, isDarkMode?: boolean) => string,
   getAvatarInfo: (msg: T | undefined, fallbackId: string | undefined) => { avatarUrl?: string; avatarIdentifier: string },
+  t: Parameters<typeof wordMessagePreview>[1],
   isDarkMode?: boolean
 ): MessageBubbleProps['replyContext'] {
   if (!message.replyTo || originalMessage === null || (originalMessage && isSpamModerated(originalMessage))) return undefined
@@ -1205,9 +1207,9 @@ export function buildReplyContext<T extends BaseMessage>(
   const fallbackId = message.replyTo.to
   const senderName = getSenderName(originalMessage, fallbackId)
   const senderColor = getSenderColor(originalMessage, fallbackId, isDarkMode)
-  // Use formatMessagePreview for consistent display (handles attachments, styling, etc.)
+  // The same wording as list previews (attachments, styling, etc.), keeping a leading quote of a non-reply
   const body = (originalMessage?.isRetracted && message.replyTo.fallbackBody)
-    || (originalMessage ? formatMessagePreview(originalMessage) : message.replyTo.fallbackBody)
+    || (originalMessage ? wordMessagePreview(originalMessage, t) : message.replyTo.fallbackBody)
     || 'Original message not found'
   const { avatarUrl, avatarIdentifier } = getAvatarInfo(originalMessage, fallbackId)
 

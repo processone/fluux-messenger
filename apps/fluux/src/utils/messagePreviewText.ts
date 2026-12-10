@@ -1,10 +1,10 @@
 import { isSpamModerated } from './spamModeration'
-import { formatMessagePreview, type BaseMessage, type DecryptFailureReason } from '@fluux/sdk'
+import { getMessagePreview, type BaseMessage, type DecryptFailureReason } from '@fluux/sdk'
 
 /** Minimal shape of the i18next `t` we rely on — avoids coupling to its generics. */
 type TranslateFn = (key: string, options?: Record<string, unknown>) => string
 
-type PreviewMessage = Parameters<typeof formatMessagePreview>[0] &
+type PreviewMessage = Parameters<typeof getMessagePreview>[0] &
   Pick<BaseMessage, 'isRetracted' | 'isModerated' | 'moderationReason' | 'unsupportedEncryption' | 'encryptedPayload' | 'securityContext' | 'contentAvailability'>
 
 export interface PreviewEncryptionState {
@@ -29,11 +29,11 @@ export function conversationDecryptionKey(message: PreviewMessage, state: Previe
 /**
  * Localized last-message preview / notification text.
  *
- * Mirrors {@link formatMessagePreview} but substitutes a localized notice for
+ * Words {@link getMessagePreview} through {@link wordMessagePreview}, substituting a localized notice for
  * messages whose `<body>` must not — or cannot — be surfaced verbatim:
  *
  *  1. **Retracted messages.** The store deliberately preserves `body` through a
- *     retraction, so the SDK formatter would echo the text the sender just
+ *     retraction, so the SDK preview would echo the text the sender just
  *     deleted; and a bodiless retraction would collapse to an empty preview.
  *     Ordinary retractions read "message deleted". Moderated Spam is hidden
  *     under the same policy as the conversation timeline.
@@ -54,9 +54,6 @@ export function conversationDecryptionKey(message: PreviewMessage, state: Previe
  * test. Callers that style a retraction (the sidebars italicise it) still read
  * `message.isRetracted` themselves: that is a presentation choice this shared
  * text derivation has no business making.
- *
- * It stays in the app rather than in the SDK's `formatMessagePreview` because
- * only the app has `t`; the SDK formatter remains localization-free.
  */
 export function formatLocalizedPreview(message: PreviewMessage, t: TranslateFn, encryption?: PreviewEncryptionState): string {
   if (isSpamModerated(message)) return ''
@@ -73,8 +70,23 @@ export function formatLocalizedPreview(message: PreviewMessage, t: TranslateFn, 
       ? t('chat.encryption.unsupportedMessage', { method: unsupported.name })
       : t('chat.encryption.unsupportedMessageGeneric')
   }
-  // Previews show the comment, not what it quotes (reply cards in a chat use formatMessagePreview directly).
-  return formatMessagePreview(message, { dropQuotes: true })
+  // Previews show the comment, not what it quotes (reply cards in a chat use wordMessagePreview directly).
+  return wordMessagePreview(message, t, { dropQuotes: true })
+}
+
+/** The SDK's preview parts as text in the reader's language, with no retraction or encryption policy. */
+export function wordMessagePreview(
+  message: Parameters<typeof getMessagePreview>[0],
+  t: TranslateFn,
+  options?: Parameters<typeof getMessagePreview>[1],
+): string {
+  const preview = getMessagePreview(message, options)
+  switch (preview.type) {
+    case 'text': return preview.text
+    case 'poll': return `📊 ${preview.title}`
+    case 'pollClosed': return `📊 ${t('preview.pollClosed', { title: preview.title })}`
+    case 'attachment': return `${preview.emoji} ${preview.text ?? t(`preview.${preview.kind}`)}`
+  }
 }
 
 /** Shared failure text for message bubbles and compact previews. */

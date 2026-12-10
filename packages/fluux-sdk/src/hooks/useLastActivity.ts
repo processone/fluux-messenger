@@ -8,7 +8,7 @@ import { useRosterStore } from '../react/storeHooks'
  *
  * This is a fire-and-forget hook: it triggers the query, and the result is
  * written directly into the roster store's `lastSeen` field. Existing UI
- * code that reads `lastSeen` (via `getLastSeenInfo` / `getStatusText`)
+ * code that reads `lastSeen` (via `getLastSeenInfo`)
  * will re-render automatically.
  *
  * Pass `null` to skip querying (e.g., for group chats or online contacts).

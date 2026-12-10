@@ -15,8 +15,10 @@ import { describe, it, expect } from 'vitest'
 import { buildCopyText, type CopyMessageMeta } from './buildCopyText'
 import { deriveCopyBody, type CopyableMessage } from './copyMessageBody'
 
-const t = (key: string, options?: Record<string, unknown>) =>
-  options?.method ? `${key}:${String(options.method)}` : key
+const t = (key: string, options?: Record<string, unknown>) => {
+  const detail = options?.method ?? options?.title
+  return detail ? `${key}:${String(detail)}` : key
+}
 
 /** The derivation both `formatMessageForCopy` implementations perform. */
 const meta = (
@@ -80,7 +82,7 @@ describe('copying a selection with bodyless messages', () => {
       meta('1', 'Alice', '14:30', { body: 'Results?' }),
       meta('2', 'Alice', '14:31', POLL_CLOSED),
     ])
-    expect(out).toBe([HEADER, 'Alice 14:30', 'Results?', 'Alice 14:31', '📊 Poll closed: Lunch where?'].join('\n'))
+    expect(out).toBe([HEADER, 'Alice 14:30', 'Results?', 'Alice 14:31', '📊 preview.pollClosed:Lunch where?'].join('\n'))
   })
 
   it('includes a file-only message as its emoji and filename', () => {

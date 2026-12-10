@@ -1043,7 +1043,7 @@ describe('MessageBubble', () => {
       const { container, rerender } = render(<MessageBubble {...props} />)
 
       const messageDiv = container.firstChild as HTMLElement
-      expect(messageDiv.getAttribute('data-message-body')).toBe('📊 Poll closed: Lunch where?')
+      expect(messageDiv.getAttribute('data-message-body')).toBe('📊 preview.pollClosed')
 
       rerender(
         <MessageBubble
@@ -1192,7 +1192,7 @@ describe('buildReplyContext', () => {
       id: 'shared', occupantId: 'peer', stanzaId: 'first', body: 'First row' })
     const second = roomMessageFixture({ ...first, stanzaId: 'second', body: 'Second row' })
     const reply = createTestMessage({ type: 'groupchat', id: 'reply', body: 'Reply body', replyTo: { id: second.stanzaId } })
-    const context = buildReplyContext(reply, second, () => 'Peer', () => 'black', () => ({ avatarIdentifier: 'peer' }))
+    const context = buildReplyContext(reply, second, () => 'Peer', () => 'black', () => ({ avatarIdentifier: 'peer' }), (key) => key)
     let reached: HTMLElement | null = null
     const { container } = render(<MessageTargetProvider value={ref => { reached = findMessageRowElement(container, messageTargetRowId(ref)) }}>
       <div data-message-id={first.id} data-message-row-id={messageRowId(first)} data-testid="first-row" />
@@ -1212,7 +1212,8 @@ describe('buildReplyContext', () => {
       undefined,
       () => 'Unknown',
       () => 'rgb(0, 0, 0)',
-      () => ({ avatarUrl: undefined, avatarIdentifier: 'unknown' })
+      () => ({ avatarUrl: undefined, avatarIdentifier: 'unknown' }),
+      (key) => key
     )
 
     expect(result).toBeUndefined()
@@ -1234,7 +1235,8 @@ describe('buildReplyContext', () => {
       originalMessage,
       (msg) => msg ? 'Bob' : 'Unknown',
       () => 'rgb(100, 100, 100)',
-      (msg) => ({ avatarUrl: msg ? 'http://example.com/bob.jpg' : undefined, avatarIdentifier: 'bob@example.com' })
+      (msg) => ({ avatarUrl: msg ? 'http://example.com/bob.jpg' : undefined, avatarIdentifier: 'bob@example.com' }),
+      (key) => key
     )
 
     expect(result).toEqual({
@@ -1255,6 +1257,7 @@ describe('buildReplyContext', () => {
     })
     const context = (target: BaseMessage) => buildReplyContext(
       reply, target, () => 'Spammer', () => 'rgb(0, 0, 0)', () => ({ avatarIdentifier: 'spammer' }),
+      (key) => key,
     )
     const props = createDefaultProps({ message: reply })
     const { rerender } = render(<MessageBubble {...props} replyContext={context(original)} />)
@@ -1278,7 +1281,7 @@ describe('buildReplyContext', () => {
   ])('retains reply context for messages outside the Spam policy: %j', moderation => {
     const original = createTestMessage({ id: 'original', ...moderation })
     const reply = createTestMessage({ replyTo: { id: original.id } })
-    expect(buildReplyContext(reply, original, () => 'Alice', () => 'black', () => ({ avatarIdentifier: 'alice' })))
+    expect(buildReplyContext(reply, original, () => 'Alice', () => 'black', () => ({ avatarIdentifier: 'alice' }), (key) => key))
       .toMatchObject({ messageId: original.id })
   })
 
@@ -1297,7 +1300,8 @@ describe('buildReplyContext', () => {
       undefined,
       (msg, fallbackId) => msg ? 'Found' : (fallbackId ? 'Charlie' : 'Unknown'),
       () => 'rgb(50, 50, 50)',
-      (_msg, fallbackId) => ({ avatarUrl: undefined, avatarIdentifier: fallbackId || 'unknown' })
+      (_msg, fallbackId) => ({ avatarUrl: undefined, avatarIdentifier: fallbackId || 'unknown' }),
+      (key) => key
     )
 
     expect(result).toEqual({
@@ -1332,7 +1336,8 @@ describe('buildReplyContext', () => {
       originalMessage,
       (msg) => msg ? 'Bob' : 'Unknown',
       () => 'rgb(100, 100, 100)',
-      () => ({ avatarUrl: 'http://example.com/bob.jpg', avatarIdentifier: 'bob@example.com' })
+      () => ({ avatarUrl: 'http://example.com/bob.jpg', avatarIdentifier: 'bob@example.com' }),
+      (key) => key
     )
 
     // The messageId should be the client-generated ID (used in DOM),

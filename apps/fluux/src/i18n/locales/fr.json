@@ -98,7 +98,9 @@
         "statusPlaceholder": "Que se passe-t-il ?",
         "active": "Actif",
         "activeNow": "Actif maintenant",
-        "idle": "Inactif",
+        "idleMinutes": "Inactif {{count}} min",
+        "idleHours": "Inactif {{count}} h",
+        "idleDays": "Inactif {{count}} j",
         "lastSeen": "Vu {{time}}",
         "justNow": "à l'instant",
         "minutesAgo": "il y a {{count}}m",
@@ -2159,5 +2161,20 @@
         "accept2": "Accepte les niveaux 2 et 3.",
         "accept3": "Accepte uniquement le niveau 3.",
         "availability": "Les nouveaux choix dépendent des niveaux que cette version de Fluux peut imposer, pas du niveau de la connexion en cours."
+    },
+    "preview": {
+        "pollClosed": "Sondage clôturé : {{title}}",
+        "photo": "Photo",
+        "video": "Vidéo",
+        "audio": "Audio",
+        "code": "Code",
+        "text": "Texte",
+        "pdf": "PDF",
+        "book": "Livre",
+        "spreadsheet": "Feuille de calcul",
+        "presentation": "Présentation",
+        "document": "Document",
+        "archive": "Archive",
+        "file": "Fichier"
     }
 }

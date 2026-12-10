@@ -98,7 +98,9 @@
         "statusPlaceholder": "ماذا يحدث؟",
         "active": "نشط",
         "activeNow": "نشط الآن",
-        "idle": "خامل",
+        "idleMinutes": "خامل {{count}}د",
+        "idleHours": "خامل {{count}}س",
+        "idleDays": "خامل {{count}}ي",
         "lastSeen": "آخر ظهور {{time}}",
         "justNow": "الآن",
         "minutesAgo": "منذ {{count}} د",
@@ -2172,5 +2174,20 @@
         "accept2": "يقبل المستويين 2 و3.",
         "accept3": "يقبل المستوى 3 فقط.",
         "availability": "تعتمد الخيارات الجديدة على ما يمكن لهذا الإصدار من التطبيق فرضه، وليس على مستوى الاتصال الحالي."
+    },
+    "preview": {
+        "pollClosed": "تم إغلاق الاستطلاع: {{title}}",
+        "photo": "صورة",
+        "video": "فيديو",
+        "audio": "صوت",
+        "code": "شيفرة",
+        "text": "نص",
+        "pdf": "PDF",
+        "book": "كتاب",
+        "spreadsheet": "جدول بيانات",
+        "presentation": "عرض تقديمي",
+        "document": "مستند",
+        "archive": "ملف مضغوط",
+        "file": "ملف"
     }
 }

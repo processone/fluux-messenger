@@ -769,6 +769,7 @@ const ChatMessageBubble = memo(function ChatMessageBubble({
         avatarIdentifier: senderId || 'unknown',
       }
     },
+    t,
     isDarkMode
   )
 

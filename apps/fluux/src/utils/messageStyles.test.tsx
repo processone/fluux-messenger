@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, fireEvent, screen } from '@testing-library/react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { formatMessagePreview } from '@fluux/sdk'
+import { getMessagePreview } from '@fluux/sdk'
 import { LiveEdgeGrowthContext } from '@/components/conversation/liveEdgeGrowthContext'
 import { useWrappedCodeBlocksStore } from '@/stores/wrappedCodeBlocksStore'
 import { setPlatformForTesting } from '@/platform'
@@ -1227,7 +1227,7 @@ describe('preview / renderer parity for code spans', () => {
   ]
 
   it.each(cases)('preview matches rendered text for %j', (body) => {
-    expect(formatMessagePreview({ body })).toBe(renderedText(body))
+    expect(getMessagePreview({ body })).toEqual({ type: 'text', text: renderedText(body) })
   })
 })
 

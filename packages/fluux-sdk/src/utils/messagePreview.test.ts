@@ -1,86 +1,86 @@
 import { describe, it, expect } from 'vitest'
-import { getAttachmentEmoji, formatMessagePreview, stripReplyQuote, stripMessageStyling } from './messagePreview'
+import { getAttachmentEmoji, getMessagePreview, stripReplyQuote, stripMessageStyling } from './messagePreview'
 import type { Message, FileAttachment } from '../core/types'
 
 describe('messagePreview', () => {
   describe('getAttachmentEmoji', () => {
     it('should return camera emoji for images', () => {
       const attachment: FileAttachment = { url: 'test.jpg', mediaType: 'image/jpeg' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📷', label: 'Photo' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📷', kind: 'photo' })
     })
 
     it('should return book emoji for EPUB files', () => {
       const attachment: FileAttachment = { url: 'test.epub', name: 'test.epub', mediaType: 'application/epub+zip' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📚', label: 'Book' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📚', kind: 'book' })
     })
 
     it('should return video emoji for videos', () => {
       const attachment: FileAttachment = { url: 'test.mp4', mediaType: 'video/mp4' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '🎬', label: 'Video' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '🎬', kind: 'video' })
     })
 
     it('should return audio emoji for audio files', () => {
       const attachment: FileAttachment = { url: 'test.mp3', mediaType: 'audio/mpeg' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '🎵', label: 'Audio' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '🎵', kind: 'audio' })
     })
 
     it('should return code emoji for JavaScript files', () => {
       const attachment: FileAttachment = { url: 'test.js', name: 'test.js', mediaType: 'text/javascript' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '💻', label: 'Code' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '💻', kind: 'code' })
     })
 
     it('should return code emoji for TypeScript files by extension', () => {
       const attachment: FileAttachment = { url: 'test.ts', name: 'test.ts' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '💻', label: 'Code' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '💻', kind: 'code' })
     })
 
     it('should return code emoji for Python files', () => {
       const attachment: FileAttachment = { url: 'test.py', name: 'test.py', mediaType: 'text/x-python' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '💻', label: 'Code' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '💻', kind: 'code' })
     })
 
     it('should return text emoji for markdown files', () => {
       const attachment: FileAttachment = { url: 'test.md', name: 'test.md' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📝', label: 'Text' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📝', kind: 'text' })
     })
 
     it('should return text emoji for JSON files', () => {
       const attachment: FileAttachment = { url: 'test.json', name: 'test.json', mediaType: 'application/json' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📝', label: 'Text' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📝', kind: 'text' })
     })
 
     it('should return PDF emoji for PDF files', () => {
       const attachment: FileAttachment = { url: 'test.pdf', mediaType: 'application/pdf' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📕', label: 'PDF' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📕', kind: 'pdf' })
     })
 
     it('should return document emoji for Word files', () => {
       const attachment: FileAttachment = { url: 'test.docx', name: 'test.docx', mediaType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📄', label: 'Document' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📄', kind: 'document' })
     })
 
     it('should return spreadsheet emoji for Excel files', () => {
       const attachment: FileAttachment = { url: 'test.xlsx', name: 'test.xlsx', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📊', label: 'Spreadsheet' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📊', kind: 'spreadsheet' })
     })
 
     it('should return presentation emoji for PowerPoint files', () => {
       const attachment: FileAttachment = { url: 'test.pptx', name: 'test.pptx', mediaType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📽️', label: 'Presentation' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📽️', kind: 'presentation' })
     })
 
     it('should return archive emoji for ZIP files', () => {
       const attachment: FileAttachment = { url: 'test.zip', name: 'test.zip', mediaType: 'application/zip' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📦', label: 'Archive' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📦', kind: 'archive' })
     })
 
     it('should return file emoji for unknown types', () => {
       const attachment: FileAttachment = { url: 'test.xyz', name: 'test.xyz', mediaType: 'application/octet-stream' }
-      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📎', label: 'File' })
+      expect(getAttachmentEmoji(attachment)).toEqual({ emoji: '📎', kind: 'file' })
     })
   })
 
-  describe('formatMessagePreview', () => {
+  describe('getMessagePreview', () => {
     const baseMessage: Message = {
       type: 'chat',
       id: '1',
@@ -92,16 +92,24 @@ describe('messagePreview', () => {
       isOutgoing: false,
     }
 
+    // The SDK has no translations: a closed poll's wording belongs to the application.
+    it('returns a poll and a closed poll as their titles, without wording', () => {
+      const poll = { title: 'Lunch?', options: [], settings: { allowMultiple: false, hideResultsBeforeVote: false } }
+      expect(getMessagePreview({ ...baseMessage, poll })).toEqual({ type: 'poll', title: 'Lunch?' })
+      expect(getMessagePreview({ ...baseMessage, pollClosed: { title: 'Lunch?', pollMessageId: 'p1', results: [] } }))
+        .toEqual({ type: 'pollClosed', title: 'Lunch?' })
+    })
+
     it('should return body when no attachment', () => {
       const message = { ...baseMessage, body: 'Hello world' }
-      expect(formatMessagePreview(message)).toBe('Hello world')
+      expect(getMessagePreview(message)).toEqual({ type: 'text', text: 'Hello world' })
     })
 
     // Review: a forwarded copy without a comment previews as the copied text, not blank.
     it('previews a forwarded copy that has no comment, and prefers the comment when present', () => {
       const forwarded = { author: 'Bob', text: 'Ship *it*' }
-      expect(formatMessagePreview({ ...baseMessage, forwarded })).toBe('Ship it')
-      expect(formatMessagePreview({ ...baseMessage, body: 'Look', forwarded })).toBe('Look')
+      expect(getMessagePreview({ ...baseMessage, forwarded })).toEqual({ type: 'text', text: 'Ship it' })
+      expect(getMessagePreview({ ...baseMessage, body: 'Look', forwarded })).toEqual({ type: 'text', text: 'Look' })
     })
 
     // Rework: the quote that stands in for a shown copy is left out; with a comment only the comment previews.
@@ -110,17 +118,17 @@ describe('messagePreview', () => {
       const marked = (lead: string) => ({ ...baseMessage, body: `${lead}${quote}xmpp:r@c?join;msg=1`,
         forwarded: { author: 'Bob', text: 'Ship it', fallback: { begin: lead.length, end: lead.length + quote.length + 'xmpp:r@c?join;msg=1'.length,
           text: `${quote}xmpp:r@c?join;msg=1` } } })
-      expect(formatMessagePreview(marked('Look\n'))).toBe('Look')
-      expect(formatMessagePreview(marked(''))).toBe('Ship it')
-      expect(formatMessagePreview({ ...marked('Look\n'), forwarded: { author: 'Bob', text: 'Ship it', fallback: { begin: 2, end: 9999, text: 'x' } } }))
-        .toContain('Bob wrote')
+      expect(getMessagePreview(marked('Look\n'))).toEqual({ type: 'text', text: 'Look' })
+      expect(getMessagePreview(marked(''))).toEqual({ type: 'text', text: 'Ship it' })
+      expect(getMessagePreview({ ...marked('Look\n'), forwarded: { author: 'Bob', text: 'Ship it', fallback: { begin: 2, end: 9999, text: 'x' } } }))
+        .toMatchObject({ type: 'text', text: expect.stringContaining('Bob wrote') })
       // An edit that changed the marked text: the preview shows the new body whole.
-      expect(formatMessagePreview({ ...marked('Longer comment\n') , forwarded: marked('Look\n').forwarded })).toContain('Bob wrote')
+      expect(getMessagePreview({ ...marked('Longer comment\n') , forwarded: marked('Look\n').forwarded })).toMatchObject({ type: 'text', text: expect.stringContaining('Bob wrote') })
     })
 
     it('should return empty string when no body and no attachment', () => {
       const message = { ...baseMessage, body: '' }
-      expect(formatMessagePreview(message)).toBe('')
+      expect(getMessagePreview(message)).toEqual({ type: 'text', text: '' })
     })
 
     it('should show emoji + body when attachment has body text', () => {
@@ -129,7 +137,7 @@ describe('messagePreview', () => {
         body: 'Check this out',
         attachment: { url: 'photo.jpg', mediaType: 'image/jpeg' },
       }
-      expect(formatMessagePreview(message)).toBe('📷 Check this out')
+      expect(getMessagePreview(message)).toEqual({ type: 'attachment', emoji: '📷', kind: 'photo', text: 'Check this out' })
     })
 
     it('should show emoji + filename when attachment has no body', () => {
@@ -138,16 +146,16 @@ describe('messagePreview', () => {
         body: '',
         attachment: { url: 'document.pdf', name: 'report.pdf', mediaType: 'application/pdf' },
       }
-      expect(formatMessagePreview(message)).toBe('📕 report.pdf')
+      expect(getMessagePreview(message)).toEqual({ type: 'attachment', emoji: '📕', kind: 'pdf', text: 'report.pdf' })
     })
 
-    it('should show emoji + label when attachment has no body and no filename', () => {
+    it('should leave the kind to be named when attachment has no body and no filename', () => {
       const message = {
         ...baseMessage,
         body: '',
         attachment: { url: 'https://example.com/file', mediaType: 'video/mp4' },
       }
-      expect(formatMessagePreview(message)).toBe('🎬 Video')
+      expect(getMessagePreview(message)).toEqual({ type: 'attachment', emoji: '🎬', kind: 'video', text: undefined })
     })
 
     it('should handle whitespace-only body as empty', () => {
@@ -156,23 +164,23 @@ describe('messagePreview', () => {
         body: '   ',
         attachment: { url: 'audio.mp3', name: 'song.mp3', mediaType: 'audio/mpeg' },
       }
-      expect(formatMessagePreview(message)).toBe('🎵 song.mp3')
+      expect(getMessagePreview(message)).toEqual({ type: 'attachment', emoji: '🎵', kind: 'audio', text: 'song.mp3' })
     })
 
     describe('XEP-0393 styling', () => {
       it('should strip bold markup from preview', () => {
         const message = { ...baseMessage, body: 'This is *important* news' }
-        expect(formatMessagePreview(message)).toBe('This is important news')
+        expect(getMessagePreview(message)).toEqual({ type: 'text', text: 'This is important news' })
       })
 
       it('should strip italic markup from preview', () => {
         const message = { ...baseMessage, body: 'Read the _documentation_ first' }
-        expect(formatMessagePreview(message)).toBe('Read the documentation first')
+        expect(getMessagePreview(message)).toEqual({ type: 'text', text: 'Read the documentation first' })
       })
 
       it('should strip inline code from preview', () => {
         const message = { ...baseMessage, body: 'Run `npm install` to start' }
-        expect(formatMessagePreview(message)).toBe('Run npm install to start')
+        expect(getMessagePreview(message)).toEqual({ type: 'text', text: 'Run npm install to start' })
       })
 
       it('should strip styling from attachment preview', () => {
@@ -181,7 +189,7 @@ describe('messagePreview', () => {
           body: 'Check this *amazing* photo',
           attachment: { url: 'photo.jpg', mediaType: 'image/jpeg' },
         }
-        expect(formatMessagePreview(message)).toBe('📷 Check this amazing photo')
+        expect(getMessagePreview(message)).toEqual({ type: 'attachment', emoji: '📷', kind: 'photo', text: 'Check this amazing photo' })
       })
     })
 
@@ -192,7 +200,7 @@ describe('messagePreview', () => {
           body: '> Bob: Hello there\nMy reply',
           replyTo: { id: 'original-msg-id' },
         }
-        expect(formatMessagePreview(message)).toBe('My reply')
+        expect(getMessagePreview(message)).toEqual({ type: 'text', text: 'My reply' })
       })
 
       it('should strip multiple quote lines when message is a reply', () => {
@@ -201,7 +209,7 @@ describe('messagePreview', () => {
           body: '> Bob: First line\n> of quoted text\nMy reply',
           replyTo: { id: 'original-msg-id' },
         }
-        expect(formatMessagePreview(message)).toBe('My reply')
+        expect(getMessagePreview(message)).toEqual({ type: 'text', text: 'My reply' })
       })
 
       it('should not strip quote if not a reply', () => {
@@ -210,7 +218,7 @@ describe('messagePreview', () => {
           body: '> Bob: Hello there\nMy text',
           // No replyTo
         }
-        expect(formatMessagePreview(message)).toBe('> Bob: Hello there\nMy text')
+        expect(getMessagePreview(message)).toEqual({ type: 'text', text: '> Bob: Hello there\nMy text' })
       })
 
       it('should handle reply with already-processed body (no quote prefix)', () => {
@@ -219,7 +227,7 @@ describe('messagePreview', () => {
           body: 'My reply',
           replyTo: { id: 'original-msg-id' },
         }
-        expect(formatMessagePreview(message)).toBe('My reply')
+        expect(getMessagePreview(message)).toEqual({ type: 'text', text: 'My reply' })
       })
 
       it('should handle reply with attachment and quote', () => {
@@ -229,7 +237,7 @@ describe('messagePreview', () => {
           attachment: { url: 'photo.jpg', mediaType: 'image/jpeg' },
           replyTo: { id: 'original-msg-id' },
         }
-        expect(formatMessagePreview(message)).toBe('📷 Here it is')
+        expect(getMessagePreview(message)).toEqual({ type: 'attachment', emoji: '📷', kind: 'photo', text: 'Here it is' })
       })
 
       it('should show attachment only if reply body is all quotes', () => {
@@ -239,7 +247,7 @@ describe('messagePreview', () => {
           attachment: { url: 'photo.jpg', name: 'photo.jpg', mediaType: 'image/jpeg' },
           replyTo: { id: 'original-msg-id' },
         }
-        expect(formatMessagePreview(message)).toBe('📷 photo.jpg')
+        expect(getMessagePreview(message)).toEqual({ type: 'attachment', emoji: '📷', kind: 'photo', text: 'photo.jpg' })
       })
     })
   })
