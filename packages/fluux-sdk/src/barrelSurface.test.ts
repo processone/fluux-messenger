@@ -53,6 +53,12 @@ describe('public API surface', () => {
     expect(leaked).toEqual([])
   })
 
+  // Intent: "headless SDK users gain the server's ignore list", through the stores their client watches.
+  it('gives the bot/CLI entry the stores that drive the ignore-list sync', () => {
+    expect(core.roomStore).toBe(stores.roomStore)
+    expect(core.ignoreStore).toBe(stores.ignoreStore)
+  })
+
   it('keeps both off the bot/CLI entry, which most has to read as XMPP-free', () => {
     const leaked = Object.keys(core).filter(
       (key) => key.startsWith('NS_') || PROTOCOL_ONLY.includes(key),

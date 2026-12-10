@@ -30,6 +30,7 @@ import type { SyncedConversation } from './modules/ConversationSync'
 import type { PinnedFetch } from './modules/PinnedConversations'
 import type { PinnedConversation } from './types/pinned'
 import type { PepFetch } from './modules/PepNode'
+import type { IgnoredUser } from '../stores/ignoreStore'
 import type { SavedMessage } from './types/saved'
 
 /** A message as the catch-up entry points read it: position, not content. */
@@ -103,6 +104,13 @@ export interface PinnedConversationsSideEffectHost {
   publish(pins: PinnedConversation[]): Promise<void>
 }
 
+/** The per-room ignore list operations the sync side effect drives. */
+export interface IgnoreSideEffectHost {
+  readIgnoredUsersForRoom(roomJid: string): Promise<PepFetch<IgnoredUser[]>>
+  setIgnoredUsers(roomJid: string, users: IgnoredUser[]): Promise<void>
+  removeIgnoredUsers(roomJid: string): Promise<void>
+}
+
 /** Capability discovery and search probes owned by background session preparation. */
 export interface DiscoverySideEffectHost {
   fetchServerInfo(): Promise<void>
@@ -138,6 +146,7 @@ export interface SideEffectHost extends SDKEventSource {
   readonly e2ee: E2EEWarmupHost | null
   readonly rooms: MucSideEffectHost
   readonly server: DiscoverySideEffectHost
+  readonly ignore: IgnoreSideEffectHost
   /**
    * The modules the SDK drives rather than offers. Grouped so the client can
    * keep them off its public surface: a consumer has no reason to name MAM,

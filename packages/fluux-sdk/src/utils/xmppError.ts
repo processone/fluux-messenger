@@ -112,11 +112,13 @@ export function formatXMPPError(error: XMPPStanzaError): string {
  * Check whether a caught error carries the given RFC 6120 defined condition.
  *
  * xmpp.js iqCaller rejections are StanzaErrors exposing `.condition`
- * (e.g. 'forbidden'); the error message is checked as a fallback for
- * errors that only carry the condition in their text.
+ * (e.g. 'forbidden'); the error message is checked only for errors that carry
+ * no condition. A StanzaError's message quotes free server text, which can name
+ * another condition.
  */
 export function hasErrorCondition(err: unknown, condition: string): boolean {
-  if ((err as { condition?: string } | null)?.condition === condition) return true
+  const own = (err as { condition?: string } | null)?.condition
+  if (own) return own === condition
   return err instanceof Error && err.message.includes(condition)
 }
 
