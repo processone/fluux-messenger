@@ -27,9 +27,15 @@ credentials. This is not a public release or a choice of interoperable calling p
 | Token issuer | Authenticate the requester using the bound local XMPP session, not a JID supplied by the app. Check the allowlist and the room assignment for the nominated pair. Return only that participant's join credential. Do not route invitations, track ringing or acceptance, or forward passwords. |
 | Self-hosted LiveKit | Carry WebRTC media. Use trusted TLS for signaling and enable TURN/TLS for restricted networks. Disable implicit room creation (`room.auto_create: false`), limit rooms to two participants, and set short `empty_timeout` and `departure_timeout` values. |
 
-For the rehearsal, use one designated Fluux session per tester and the nominated peer's
-full JID. Do not fork an invitation to every device. Both clients check the routed
-sender against the nominated full JID and their block list. Only a foreground session rings.
+An enabled pilot session advertises a private calling feature through
+[Entity Capabilities (XEP-0115)](https://xmpp.org/extensions/xep-0115.html). Resolve
+feature support with `disco#info` for the contact's current online resources. Ring only
+when exactly one resource advertises and resolves the feature, addressing that full JID.
+If none qualify or more than one does, show unavailable and send no invite. Do not fall
+back to the bare JID. Capability discovery selects a destination; it is not authorization.
+The recipient checks the routed sender against its pilot peer and block list and rings
+only in the foreground.
+
 Use private IQs for invite, accept, decline, cancel, and end, with an opaque call ID and
 local expiry. An acknowledgment is not acceptance. Match replies to the live call and
 expected resource; ignore duplicate or late replies. Verify that these IQs do not enter
@@ -75,9 +81,10 @@ follow-up work only if the trial warrants it.
    Verify the room controls, trusted endpoints and credential redaction before using them.
 2. In two real Fluux clients, place a voice call, then a video call. Confirm two-way
    audio, opt-in video, mute and hangup. Switch tabs during an active call. Try decline
-   or timeout and verify neither client starts capture. Check that each account can
-   join only its assigned room, that a nonmember cannot get a token, and that previously
-   issued or refreshed tokens are rejected after teardown.
+   or timeout and verify neither client starts capture. Verify no invite goes out if
+   the peer has no capable session or has two. Check that each account can join only
+   its assigned room, a nonmember cannot get a token, and old tokens are rejected after
+   teardown, including refreshed tokens.
 3. Try a call on a restricted network and confirm the TURN/TLS route in connection
    stats. Try denied permissions, a disconnect and the pilot shutdown. Check that calls
    end cleanly when recovery fails and no media remains active. Before adding any
