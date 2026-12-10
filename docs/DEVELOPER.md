@@ -942,7 +942,12 @@ Two things differ from a release build:
 
 Everything else matches `release.yml`, including the production identifier `net.processone.fluux` and the WiX `upgradeCode`. That means a test build installs *over* an installed Fluux Messenger and exercises the real upgrade path, which is usually what you want, but it does replace the release copy on that machine.
 
-The app reports its commit hash (embedded by `src-tauri/build.rs` as `GIT_HASH`), so you can confirm which build you actually installed. The version string still reads as the current `tauri.conf.json` version. Tauri v2 rejects non-`X.Y.Z` versions, so test builds are not separately stamped.
+The desktop startup log reports the build's short Git commit as `commit` on the
+`[Environment]` line. The native build script refreshes this value when the
+checked-out commit changes, even when Cargo reuses the same target directory.
+Builds without Git commit information report `unknown`. The version string still
+reads as the current `tauri.conf.json` version. Tauri v2 rejects non-`X.Y.Z`
+versions, so test builds are not separately stamped.
 
 ## Windows Installer Artwork
 
