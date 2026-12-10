@@ -127,7 +127,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
           </dl>
           <label className="block text-xs">
             {t('login.certificate.paste')}
-            <input type="text" data-testid="certificate-typed" value={typed} onChange={event => setTyped(event.target.value)}
+            <input type="text" dir="ltr" data-testid="certificate-typed" value={typed} onChange={event => setTyped(event.target.value)}
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
               aria-invalid={mismatch}
               className="mt-1 w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-2 py-1.5 font-mono text-xs" />

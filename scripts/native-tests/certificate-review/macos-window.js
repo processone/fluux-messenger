@@ -74,18 +74,30 @@ function run(argv) {
   }
   // Each state is kept as the window's accessibility text, not a picture: capturing another app's window would need Screen Recording access.
   const shot = name => write(`${evidence}/${name}.txt`, texts().join('\n'))
-  // A fingerprint can wrap between any two bytes, so the window may expose it as several neighbouring texts.
-  // Every byte but the last needs its colon, which and starts it, which keeps the "256:" of "SHA-256:" out.
-  const fingerprintIn = text => { const found = text.match(/(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}:\s*){31}[0-9A-Fa-f]{2}/); return found ? norm(found[0]) : null }
-  const shown = () => fingerprintIn(texts().join(' '))
-
   const REFUSAL = /Connection error:|handshake failed/
   const T = {
     connect: L('login.connect'), advanced: L('login.advancedMode'), remember: L('login.rememberMe'), review: L('login.certificate.review'),
     trust: L('login.certificate.trust'), forget: L('login.certificate.forget'), trusted: L('login.certificate.trusted').concat(L('profile.tls.identity_pinned')),
-    changed: L('login.certificate.changedTitle'), settings: L('sidebar.settings'), profile: L('settings.categories.profile'),
+    changed: L('login.certificate.changedTitle'), fingerprint: L('login.certificate.fingerprint'), saved: L('login.certificate.trusted'),
+    sent: L('login.certificate.sent'), settings: L('sidebar.settings'), profile: L('settings.categories.profile'),
     connection: L('profile.connection'), savedRow: L('profile.trustedCertificateDescription').map(text => text.split('{{')[0].trim()),
     noMinimum: L('connectionMinimum.none'), atLeast: L('connectionMinimum.atLeast'), belowMinimum: L('connectionMinimum.refusal.server.title'),
+  }
+  // A fingerprint can wrap between any two bytes, so the window may expose one field as several neighbouring texts. A field ends at
+  // the first following text holding anything but hex digits, colons and spaces, and counts only as exactly 32 bytes.
+  const fieldFrom = (list, at, value) => {
+    for (let i = at + 1; i < list.length && /^[0-9A-Fa-f:\s]+$/.test(list[i]); i++) value += ` ${list[i]}`
+    return /^\s*(?:[0-9A-Fa-f]{2}:\s*){31}[0-9A-Fa-f]{2}\s*$/.test(value) ? norm(value) : null
+  }
+  const fingerprintUnder = (list, name) => {
+    const at = list.findIndex(text => names(name).includes(text.trim().toLowerCase()))
+    return at < 0 ? null : fieldFrom(list, at, '')
+  }
+  // The Account row is one sentence, with the value after "SHA-256:".
+  const fingerprintInRow = (list, sentence) => {
+    const at = list.findIndex(text => has(text, sentence))
+    const rest = at < 0 ? undefined : list[at].split(/SHA-256\s*:/)[1]
+    return rest === undefined ? null : fieldFrom(list, at, rest)
   }
   const server = () => fields().find(item => /server|serveur/i.test(label(item) + (attr(item.el, 'placeholderValue') || ''))) || fields()[1]
   const shell = command => app.doShellScript(command)
@@ -177,7 +189,7 @@ function run(argv) {
   const oneOff = digits => digits.slice(0, -1) + (digits.endsWith('0') ? '1' : '0')
   function trust(name, mode, picture) {
     press(T.review)
-    must(shown() === data.fingerprints[name], 'The review shows another certificate than the server serves')
+    must(fingerprintUnder(texts(), T.fingerprint) === data.fingerprints[name], 'The review shows another certificate than the server serves')
     if (mode === 'typed') {
       type(typedField(), oneOff(data.fingerprints[name]))
       must(attr(button(T.trust).el, 'enabled') === false, 'A fingerprint one digit off must keep Trust and retry disabled')
@@ -196,7 +208,7 @@ function run(argv) {
   // Connection details and the Account settings row of the signed-in account.
   function profile(picture) {
     press(T.settings); press(T.profile)
-    const row = waitFor('Trusted certificate row', () => { const text = texts().join(' '); return has(text, T.savedRow) && fingerprintIn(text) }, 20)
+    const row = waitFor('Trusted certificate row', () => fingerprintInRow(texts(), T.savedRow), 20)
     shot(`${picture}-account`)
     press(T.connection)
     const identity = waitFor('identity line', () => texts().find(text => has(text, T.trusted)), 20)
@@ -255,8 +267,9 @@ function run(argv) {
   // 4. A different certificate where the trusted one was: Certificate changed, both fingerprints, no sign-in and no automatic retry.
   const changed = signIn(account, url('tls', data.ports.changed.tls))
   must(!changed.signedIn && changed.review === 'changed', 'A different certificate must read Certificate changed')
-  const both = norm(texts().join(''))
-  must(both.includes(data.fingerprints.private) && both.includes(data.fingerprints.changed), 'Certificate changed must show both fingerprints')
+  const panel = texts()
+  must(fingerprintUnder(panel, T.saved) === data.fingerprints.private && fingerprintUnder(panel, T.sent) === data.fingerprints.changed,
+    'Certificate changed must show the trusted and the sent fingerprint under their labels')
   shot('certificate-changed'); log('certificate-changed', changed)
   // One line per connection: a reconnect to the same server reuses the listener, so "Starting proxy" would not show it.
   const connections = () => logged(/Proxy connection handling started/)
