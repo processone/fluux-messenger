@@ -98,7 +98,9 @@
         "statusPlaceholder": "Was machst du gerade?",
         "active": "Aktiv",
         "activeNow": "Gerade aktiv",
-        "idle": "Inaktiv",
+        "idleMinutes": "Inaktiv {{count}} Min.",
+        "idleHours": "Inaktiv {{count}} Std.",
+        "idleDays": "Inaktiv {{count}} T.",
         "lastSeen": "Zuletzt gesehen {{time}}",
         "justNow": "gerade eben",
         "minutesAgo": "vor {{count}} Min.",
@@ -2158,5 +2160,20 @@
         "accept2": "Akzeptiert die Stufen 2 und 3.",
         "accept3": "Akzeptiert nur Stufe 3.",
         "availability": "Neue Auswahlmöglichkeiten hängen davon ab, was diese App-Version erzwingen kann, nicht von der aktuellen Verbindungsstufe."
+    },
+    "preview": {
+        "pollClosed": "Umfrage geschlossen: {{title}}",
+        "photo": "Foto",
+        "video": "Video",
+        "audio": "Audio",
+        "code": "Code",
+        "text": "Text",
+        "pdf": "PDF",
+        "book": "Buch",
+        "spreadsheet": "Tabelle",
+        "presentation": "Präsentation",
+        "document": "Dokument",
+        "archive": "Archiv",
+        "file": "Datei"
     }
 }

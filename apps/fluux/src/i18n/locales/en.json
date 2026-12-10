@@ -98,7 +98,9 @@
         "statusPlaceholder": "What's happening?",
         "active": "Active",
         "activeNow": "Active now",
-        "idle": "Idle",
+        "idleMinutes": "Idle {{count}}m",
+        "idleHours": "Idle {{count}}h",
+        "idleDays": "Idle {{count}}d",
         "lastSeen": "Last seen {{time}}",
         "justNow": "just now",
         "minutesAgo": "{{count}}m ago",
@@ -2156,5 +2158,20 @@
         "accept2": "Accepts levels 2 and 3.",
         "accept3": "Accepts only level 3.",
         "availability": "New choices depend on what this app build can enforce, not the current connection level."
+    },
+    "preview": {
+        "pollClosed": "Poll closed: {{title}}",
+        "photo": "Photo",
+        "video": "Video",
+        "audio": "Audio",
+        "code": "Code",
+        "text": "Text",
+        "pdf": "PDF",
+        "book": "Book",
+        "spreadsheet": "Spreadsheet",
+        "presentation": "Presentation",
+        "document": "Document",
+        "archive": "Archive",
+        "file": "File"
     }
 }

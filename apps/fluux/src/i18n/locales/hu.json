@@ -98,7 +98,9 @@
         "statusPlaceholder": "Mi történik?",
         "active": "Aktív",
         "activeNow": "Most aktív",
-        "idle": "Tétlen",
+        "idleMinutes": "Tétlen {{count}} p",
+        "idleHours": "Tétlen {{count}} ó",
+        "idleDays": "Tétlen {{count}} n",
         "lastSeen": "Utoljára látva: {{time}}",
         "justNow": "épp most",
         "minutesAgo": "{{count}} perce",
@@ -2156,5 +2158,20 @@
         "accept2": "Elfogadja a 2. és 3. szintet.",
         "accept3": "Csak a 3. szintet fogadja el.",
         "availability": "Az új lehetőségek attól függnek, hogy az alkalmazás ezen verziója mit tud kikényszeríteni, nem az aktuális kapcsolat szintjétől."
+    },
+    "preview": {
+        "pollClosed": "Szavazás lezárva: {{title}}",
+        "photo": "Fénykép",
+        "video": "Videó",
+        "audio": "Hang",
+        "code": "Kód",
+        "text": "Szöveg",
+        "pdf": "PDF",
+        "book": "Könyv",
+        "spreadsheet": "Táblázat",
+        "presentation": "Bemutató",
+        "document": "Dokumentum",
+        "archive": "Archívum",
+        "file": "Fájl"
     }
 }

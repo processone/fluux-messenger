@@ -14,6 +14,8 @@ synthetic archive events. A missing platform projection means the input is not
 available there, not that the platform may invent that information. `null` app
 output means silence. The fixtures' English `words` are checked against the
 current app translations and passed to the native reducer as its localized words.
+An `app` projection may name a `language`; its expected output is then worded from
+that locale file.
 No executable formatter is shared between Swift and TypeScript.
 
 ## Message content
@@ -25,15 +27,15 @@ No executable formatter is shared between Swift and TypeScript.
 | Pending decryption/verification, failed or rejected content | Silent; the existing arrival may be reconsidered once on recovery | Generic `New message` when marked encrypted | Generic localized `New activity` unless an opted-in preview succeeds |
 | Unsupported encryption | Localized named or unnamed unsupported-method notice; never the sender's fallback | Keep an already-rendered notice when supplied as plain content | Keep an already-rendered plain notice even when the archive lookup is unknown |
 | Empty/whitespace body without another previewable feature | Silent | Generic `New message` | Generic `New activity`; a blank archive body is not a candidate |
-| Attachment or poll | SDK preview emoji and caption/name/title | Server-rendered text only | Archive body only; the NSE does not synthesize attachment or poll labels |
+| Attachment or poll | Emoji with the caption or file name, or the attachment kind in the app's language when there is neither; a poll's title, or the app-language closed-poll sentence with its title. The SDK supplies these parts and no words | Server-rendered text only | Archive body only; the NSE does not synthesize attachment or poll labels |
 | Correction | Current resolved message preview; eligibility/dedup belong to the SDK, not the builder | Server-rendered text only | Ledger replaces a unique verified candidate, or formats the existing localized edit notice |
 | Reaction | Not a new message body; separate reaction-notification eligibility and text remain in the app's reaction path | Server-rendered text only | Ledger formats the localized reaction notice |
 | Retraction | Deleted-message notice; Spam is silent | Server-rendered text only | Ledger hides the deleted body and uses the localized deletion notice |
 
 The app uses `isNotificationMessageReady` before `formatLocalizedPreview`, so a
 recoverable encrypted fallback cannot be mistaken for content. An attachment,
-poll or unsupported-method notice may be previewable without a body. Styling is stripped by the app's SDK preview formatter. The SW and NSE do not run that
-formatter: server/plain archive text retains styling. Quoted text is previewed the same on
+poll or unsupported-method notice may be previewable without a body. Styling is stripped by the SDK preview the app uses. The SW and NSE do not run that
+preview: server/plain archive text retains styling. Quoted text is previewed the same on
 every surface: every line starting with `>` outside a code fence is dropped, so the preview
 shows the comment, not what it quotes. A message made only of quote lines keeps its quote,
 `>` included, so it never previews as the sender's own words (and is never blank). The rule

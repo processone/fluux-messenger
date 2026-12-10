@@ -98,7 +98,9 @@
         "statusPlaceholder": "Kas vyksta?",
         "active": "Aktyvus",
         "activeNow": "Aktyvus dabar",
-        "idle": "Neaktyvus",
+        "idleMinutes": "Neaktyvus {{count}} min",
+        "idleHours": "Neaktyvus {{count}} val",
+        "idleDays": "Neaktyvus {{count}}d",
         "lastSeen": "Paskutinį kartą matytas {{time}}",
         "justNow": "ką tik",
         "minutesAgo": "prieš {{count}} min",
@@ -2164,5 +2166,20 @@
         "accept2": "Priima 2 ir 3 lygius.",
         "accept3": "Priima tik 3 lygį.",
         "availability": "Nauji pasirinkimai priklauso nuo to, ką ši programos versija gali užtikrinti, o ne nuo dabartinio ryšio lygio."
+    },
+    "preview": {
+        "pollClosed": "Apklausa uždaryta: {{title}}",
+        "photo": "Nuotrauka",
+        "video": "Vaizdo įrašas",
+        "audio": "Garsas",
+        "code": "Kodas",
+        "text": "Tekstas",
+        "pdf": "PDF",
+        "book": "Knyga",
+        "spreadsheet": "Skaičiuoklė",
+        "presentation": "Pateiktis",
+        "document": "Dokumentas",
+        "archive": "Archyvas",
+        "file": "Failas"
     }
 }

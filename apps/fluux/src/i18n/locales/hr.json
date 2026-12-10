@@ -98,7 +98,9 @@
         "statusPlaceholder": "Što se događa?",
         "active": "Aktivan",
         "activeNow": "Trenutno aktivan",
-        "idle": "Neaktivan",
+        "idleMinutes": "Neaktivan {{count}}m",
+        "idleHours": "Neaktivan {{count}}h",
+        "idleDays": "Neaktivan {{count}}d",
         "lastSeen": "Zadnji put viđen {{time}}",
         "justNow": "upravo sada",
         "minutesAgo": "prije {{count}}m",
@@ -2160,5 +2162,20 @@
         "accept2": "Prihvaća razine 2 i 3.",
         "accept3": "Prihvaća samo razinu 3.",
         "availability": "Novi izbori ovise o tome što ova verzija aplikacije može nametnuti, a ne o razini trenutačne veze."
+    },
+    "preview": {
+        "pollClosed": "Anketa zatvorena: {{title}}",
+        "photo": "Fotografija",
+        "video": "Video",
+        "audio": "Zvuk",
+        "code": "Kôd",
+        "text": "Tekst",
+        "pdf": "PDF",
+        "book": "Knjiga",
+        "spreadsheet": "Proračunska tablica",
+        "presentation": "Prezentacija",
+        "document": "Dokument",
+        "archive": "Arhiva",
+        "file": "Datoteka"
     }
 }

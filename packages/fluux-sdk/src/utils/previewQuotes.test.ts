@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { stripQuotedLines } from './previewQuotes'
-import { formatMessagePreview } from './messagePreview'
+import { getMessagePreview } from './messagePreview'
 
 // Intent (FLM-537): previews drop every `>` line outside code fences; a quote-only text keeps its quote.
 describe('stripQuotedLines', () => {
@@ -26,15 +26,15 @@ describe('stripQuotedLines idempotence', () => {
   })
 })
 
-describe('formatMessagePreview dropQuotes', () => {
+describe('getMessagePreview dropQuotes', () => {
   it('drops quotes on a message without a reply tag', () => {
-    expect(formatMessagePreview({ body: '> q\nmine' }, { dropQuotes: true })).toBe('mine')
+    expect(getMessagePreview({ body: '> q\nmine' }, { dropQuotes: true })).toEqual({ type: 'text', text: 'mine' })
   })
   it('keeps a quote-only reply visible', () => {
-    expect(formatMessagePreview({ body: '> Bob: hi', replyTo: { id: '1' } }, { dropQuotes: true })).toBe('> Bob: hi')
+    expect(getMessagePreview({ body: '> Bob: hi', replyTo: { id: '1' } }, { dropQuotes: true })).toEqual({ type: 'text', text: '> Bob: hi' })
   })
   it('keeps nested quotes without the option (reply cards)', () => {
-    expect(formatMessagePreview({ body: 'a\n> q' })).toBe('a\n> q')
+    expect(getMessagePreview({ body: 'a\n> q' })).toEqual({ type: 'text', text: 'a\n> q' })
   })
 })
 

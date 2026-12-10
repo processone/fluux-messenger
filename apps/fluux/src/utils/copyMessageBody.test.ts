@@ -5,8 +5,10 @@ import { describe, it, expect } from 'vitest'
 import { deriveCopyBody, type CopyableMessage } from './copyMessageBody'
 
 /** Translator stub: returns the key so localized notices are identifiable. */
-const t = (key: string, options?: Record<string, unknown>) =>
-  options?.method ? `${key}:${String(options.method)}` : key
+const t = (key: string, options?: Record<string, unknown>) => {
+  const detail = options?.method ?? options?.title
+  return detail ? `${key}:${String(detail)}` : key
+}
 
 const message = (over: Partial<CopyableMessage>): CopyableMessage =>
   ({ body: '', ...over }) as CopyableMessage
@@ -54,7 +56,7 @@ describe('deriveCopyBody', () => {
       const closed = message({
         pollClosed: { title: 'Lunch where?', pollMessageId: 'p1', results: [] },
       } as Partial<CopyableMessage>)
-      expect(deriveCopyBody(closed, t)).toBe('📊 Poll closed: Lunch where?')
+      expect(deriveCopyBody(closed, t)).toBe('📊 preview.pollClosed:Lunch where?')
     })
 
     it('renders a file-only message as its emoji and filename', () => {

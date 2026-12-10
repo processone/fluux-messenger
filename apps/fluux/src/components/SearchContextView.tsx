@@ -528,6 +528,7 @@ export const SearchContextMessageList = memo(function SearchContextMessageList({
           const contact = senderId ? contactsByJid.get(senderId) : undefined
           return { avatarUrl: contact?.avatar, avatarIdentifier: senderId || 'unknown' }
         },
+        t,
         isDarkMode
       )
 

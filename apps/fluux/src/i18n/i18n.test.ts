@@ -105,7 +105,8 @@ describe('i18n', () => {
 
     // These strings first shipped with their English text copied into other languages, which the
     // key checks above cannot see: the Forward strings, the encryption on/off texts of the chat
-    // header and composer, and the reaction notification for a message with nothing to quote.
+    // header and composer, and the reaction notification for a message with nothing to quote. The
+    // closed-poll preview is listed too: it reached readers in English from the SDK.
     // Danish and Norwegian "Send" is the language's own word, not a copied placeholder.
     const forwardKeys = enKeys.filter(key => key.startsWith('chat.forward'))
     const copiedFromEnglish = [
@@ -117,6 +118,7 @@ describe('i18n', () => {
       'chat.encryption.plaintextForced',
       'chat.encryption.plaintextForcedTooltip',
       'reactions.mentionNoPreview',
+      'preview.pollClosed',
     ]
     const sameAsEnglish: Record<string, string[]> = { da: ['chat.forwardSend'], nb: ['chat.forwardSend'] }
     it.each(nonEnglish)('%s should translate every string first copied from English', (code) => {

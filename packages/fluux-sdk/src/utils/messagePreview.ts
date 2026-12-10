@@ -1,33 +1,57 @@
 /**
  * Message Preview Utilities
  *
- * Utilities for formatting message previews in conversation/room lists.
+ * What a conversation or room list shows of a message, as parts the application
+ * words: the SDK has no translations, so it returns no words of its own.
  */
 
 import { forwardedCopyQuoteRange } from './forwardedCopyQuote'
 import { stripQuotedLines } from './previewQuotes'
 import type { BaseMessage, FileAttachment, ReplyInfo } from '../core/types'
 
+/** The kind of file an attachment holds, for the application to name. */
+export type AttachmentKind =
+  | 'photo'
+  | 'video'
+  | 'audio'
+  | 'code'
+  | 'text'
+  | 'pdf'
+  | 'book'
+  | 'spreadsheet'
+  | 'presentation'
+  | 'document'
+  | 'archive'
+  | 'file'
+
 /**
- * Attachment emoji and label result
+ * Attachment emoji and kind result
  */
 export interface AttachmentDisplay {
   /** Emoji representing the file type */
   emoji: string
-  /** Human-readable label for the file type */
-  label: string
+  /** The file type */
+  kind: AttachmentKind
 }
 
+/** The parts of a message preview. `type` says which wording the application owes. */
+export type MessagePreview =
+  | { type: 'text'; text: string }
+  | { type: 'poll'; title: string }
+  | { type: 'pollClosed'; title: string }
+  /** Without `text` (no caption and no file name), the application names the `kind`. */
+  | { type: 'attachment'; emoji: string; kind: AttachmentKind; text?: string }
+
 /**
- * Get emoji and label for a file attachment based on its media type.
+ * Get emoji and kind for a file attachment based on its media type.
  *
  * @param attachment - File attachment to analyze
- * @returns Object with emoji and label for the attachment type
+ * @returns Object with emoji and kind for the attachment type
  *
  * @example
  * ```typescript
  * getAttachmentEmoji({ url: 'https://example.com/photo.png', mediaType: 'image/png', name: 'photo.png' })
- * // { emoji: '📷', label: 'Photo' }
+ * // { emoji: '📷', kind: 'photo' }
  * ```
  */
 export function getAttachmentEmoji(attachment: FileAttachment): AttachmentDisplay {
@@ -36,17 +60,17 @@ export function getAttachmentEmoji(attachment: FileAttachment): AttachmentDispla
 
   // Images
   if (mediaType.startsWith('image/')) {
-    return { emoji: '📷', label: 'Photo' }
+    return { emoji: '📷', kind: 'photo' }
   }
 
   // Videos
   if (mediaType.startsWith('video/')) {
-    return { emoji: '🎬', label: 'Video' }
+    return { emoji: '🎬', kind: 'video' }
   }
 
   // Audio
   if (mediaType.startsWith('audio/')) {
-    return { emoji: '🎵', label: 'Audio' }
+    return { emoji: '🎵', kind: 'audio' }
   }
 
   // Code files
@@ -58,7 +82,7 @@ export function getAttachmentEmoji(attachment: FileAttachment): AttachmentDispla
       mediaType.includes('x-java') || mediaType.includes('x-c') ||
       mediaType.includes('x-swift') || mediaType.includes('x-kotlin') ||
       mediaType.includes('x-sql') || mediaType.includes('x-shellscript')) {
-    return { emoji: '💻', label: 'Code' }
+    return { emoji: '💻', kind: 'code' }
   }
 
   // Text/Markdown files
@@ -67,35 +91,35 @@ export function getAttachmentEmoji(attachment: FileAttachment): AttachmentDispla
       mediaType.startsWith('text/') ||
       mediaType === 'application/json' ||
       mediaType === 'application/xml') {
-    return { emoji: '📝', label: 'Text' }
+    return { emoji: '📝', kind: 'text' }
   }
 
   // PDF
   if (mediaType === 'application/pdf' || name.endsWith('.pdf')) {
-    return { emoji: '📕', label: 'PDF' }
+    return { emoji: '📕', kind: 'pdf' }
   }
 
   // Ebooks (EPUB)
   if (mediaType === 'application/epub+zip' || name.endsWith('.epub')) {
-    return { emoji: '📚', label: 'Book' }
+    return { emoji: '📚', kind: 'book' }
   }
 
   // Spreadsheets (check before generic document)
   if (mediaType.includes('spreadsheet') || mediaType.includes('excel') ||
       name.endsWith('.xls') || name.endsWith('.xlsx')) {
-    return { emoji: '📊', label: 'Spreadsheet' }
+    return { emoji: '📊', kind: 'spreadsheet' }
   }
 
   // Presentations (check before generic document)
   if (mediaType.includes('presentation') || mediaType.includes('powerpoint') ||
       name.endsWith('.ppt') || name.endsWith('.pptx')) {
-    return { emoji: '📽️', label: 'Presentation' }
+    return { emoji: '📽️', kind: 'presentation' }
   }
 
   // Office documents (Word, RTF, etc.)
   if (mediaType.includes('word') || mediaType.includes('msword') ||
       name.endsWith('.doc') || name.endsWith('.docx') || name.endsWith('.rtf')) {
-    return { emoji: '📄', label: 'Document' }
+    return { emoji: '📄', kind: 'document' }
   }
 
   // Archives
@@ -103,11 +127,11 @@ export function getAttachmentEmoji(attachment: FileAttachment): AttachmentDispla
       mediaType.includes('tar') || mediaType.includes('gzip') ||
       name.endsWith('.zip') || name.endsWith('.rar') || name.endsWith('.7z') ||
       name.endsWith('.tar') || name.endsWith('.gz')) {
-    return { emoji: '📦', label: 'Archive' }
+    return { emoji: '📦', kind: 'archive' }
   }
 
   // Default for unknown files
-  return { emoji: '📎', label: 'File' }
+  return { emoji: '📎', kind: 'file' }
 }
 
 /**
@@ -241,8 +265,8 @@ export function stripReplyQuote(body: string): string {
 }
 
 /**
- * Format a message body for preview, including attachment indicator.
- * Returns the formatted preview string suitable for conversation lists.
+ * Derive the preview of a message for conversation lists, including the
+ * attachment indicator.
  *
  * Works with any message type (chat or groupchat) since it only uses
  * shared fields from {@link BaseMessage}: `body`, `attachment`, and `replyTo`.
@@ -255,31 +279,30 @@ export function stripReplyQuote(body: string): string {
  * @param options - `dropQuotes` drops every `>` line outside code fences (conversation,
  *   room, notification previews); a quote-only message keeps its quote. Without it, only a
  *   leading quote of a reply is removed, which reply cards inside a chat rely on.
- * @returns Formatted preview string
+ * @returns The parts of the preview
  *
  * @example
  * ```typescript
- * formatMessagePreview({ body: 'Hello', attachment: undefined })
- * // 'Hello'
+ * getMessagePreview({ body: 'Hello', attachment: undefined })
+ * // { type: 'text', text: 'Hello' }
  *
- * formatMessagePreview({ body: '', attachment: { url: 'https://example.com/photo.png', mediaType: 'image/png', name: 'photo.png' } })
- * // '📷 photo.png'
+ * getMessagePreview({ body: '', attachment: { url: 'https://example.com/photo.png', mediaType: 'image/png' } })
+ * // { type: 'attachment', emoji: '📷', kind: 'photo', text: undefined }
  *
  * // Reply with quote still in body (no XEP-0428)
- * formatMessagePreview({ body: '> Bob: hi\nMy reply', replyTo: { id: '123' } })
- * // 'My reply'
+ * getMessagePreview({ body: '> Bob: hi\nMy reply', replyTo: { id: '123' } })
+ * // { type: 'text', text: 'My reply' }
  * ```
  */
-export function formatMessagePreview(
+export function getMessagePreview(
   message: Pick<BaseMessage, 'body' | 'attachment' | 'replyTo' | 'forwarded' | 'poll' | 'pollClosed'>,
   options: { dropQuotes?: boolean } = {},
-): string {
-  // Poll messages: show title with poll emoji
+): MessagePreview {
   if (message.poll) {
-    return `📊 ${message.poll.title}`
+    return { type: 'poll', title: message.poll.title }
   }
   if (message.pollClosed) {
-    return `📊 Poll closed: ${message.pollClosed.title}`
+    return { type: 'pollClosed', title: message.pollClosed.title }
   }
 
   const { body, attachment, replyTo } = message as { body: string; attachment?: FileAttachment; replyTo?: ReplyInfo }
@@ -303,15 +326,9 @@ export function formatMessagePreview(
   previewBody = stripMessageStyling(previewBody)
 
   if (attachment) {
-    const { emoji } = getAttachmentEmoji(attachment)
-    // If there's body text, show emoji + body
-    // If no body, show emoji + filename or label
-    if (previewBody && previewBody.trim()) {
-      return `${emoji} ${previewBody}`
-    }
-    const { label } = getAttachmentEmoji(attachment)
-    return `${emoji} ${attachment.name || label}`
+    const text = previewBody.trim() ? previewBody : attachment.name || undefined
+    return { type: 'attachment', ...getAttachmentEmoji(attachment), text }
   }
 
-  return previewBody
+  return { type: 'text', text: previewBody }
 }

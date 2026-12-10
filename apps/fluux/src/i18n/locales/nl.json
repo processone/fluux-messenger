@@ -98,7 +98,9 @@
         "statusPlaceholder": "Wat ben je aan het doen?",
         "active": "Actief",
         "activeNow": "Nu actief",
-        "idle": "Inactief",
+        "idleMinutes": "Inactief {{count}}m",
+        "idleHours": "Inactief {{count}}u",
+        "idleDays": "Inactief {{count}}d",
         "lastSeen": "Laatst gezien {{time}}",
         "justNow": "zojuist",
         "minutesAgo": "{{count}}m geleden",
@@ -2156,5 +2158,20 @@
         "accept2": "Accepteert niveaus 2 en 3.",
         "accept3": "Accepteert alleen niveau 3.",
         "availability": "Nieuwe keuzes hangen af van wat deze appversie kan afdwingen, niet van het huidige verbindingsniveau."
+    },
+    "preview": {
+        "pollClosed": "Peiling gesloten: {{title}}",
+        "photo": "Foto",
+        "video": "Video",
+        "audio": "Audio",
+        "code": "Code",
+        "text": "Tekst",
+        "pdf": "PDF",
+        "book": "Boek",
+        "spreadsheet": "Spreadsheet",
+        "presentation": "Presentatie",
+        "document": "Document",
+        "archive": "Archief",
+        "file": "Bestand"
     }
 }
