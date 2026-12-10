@@ -124,6 +124,8 @@ for (const [view, role, name] of cases) {
 test('Server Information opens on its heading and keeps both Close controls', async ({ page }) => {
   await boot(page)
   await page.evaluate(async url => (await import(/* @vite-ignore */ url)).openServerConsole(), fixtureUrl)
+  // The console's opening frame must finish owning focus before this nested-dialog journey starts.
+  await expect(page.locator('.xmpp-console-log')).toBeFocused()
   const opener = page.getByRole('button', { name: 'Server info', exact: true })
   await opener.focus()
   await opener.press('Enter')
