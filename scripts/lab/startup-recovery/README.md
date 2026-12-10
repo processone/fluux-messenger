@@ -58,6 +58,12 @@ scripts/lab/startup-recovery/run.sh stall-persistent <out-dir>
 scripts/lab/startup-recovery/run.sh controls <out-dir>
 ```
 
+Lab copies on the same Mac share a single-instance socket, even across
+worktrees. If another lab owns the socket or its bundle's native executable
+is still starting, `run.sh` asks you to quit that copy and try again. It leaves
+the profile and output directory untouched. A stale socket file alone does
+not block a run.
+
 Each run launches the app once through `open` (add `--background` to keep it
 behind your windows; the startup clock only runs while the window is visible),
 photographs the window at each recovery milestone, waits up to 90 s for the
