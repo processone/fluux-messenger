@@ -26,10 +26,11 @@ binary="$app/Contents/MacOS/fluux"
 home="$root/apps/fluux/src-tauri/target/startup-lab/home"
 pasteboard=net.processone.fluux.startup-lab.diagnostics
 [ -x "$binary" ] || { echo "build the lab app first: $lab/build.sh" >&2; exit 1; }
-# Tauri keys this socket by bundle identifier, not by worktree or lab home.
-# Look for a live owner: a socket file can survive a lab crash.
+# Tauri shares one socket across worktrees. A stale file is not an owner,
+# and a lab executable can be running before Tauri binds the socket.
 socket=/tmp/net_processone_fluux_startup_lab_si.sock
-if pgrep -f -- "$binary" >/dev/null || lsof -nP -a -U -t -- "$socket" >/dev/null 2>&1; then
+if PATH="$PATH:/usr/sbin" lsof -nP -a -U -t -- "$socket" >/dev/null 2>&1 ||
+  ps -axww -o comm= | grep -Eq '/Fluux Startup Lab\.app/Contents/MacOS/fluux$'; then
   echo "Fluux Startup Lab is already running on this Mac; quit it and try again." >&2
   exit 1
 fi

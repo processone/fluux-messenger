@@ -1,14 +1,11 @@
 import assert from 'node:assert/strict'
-import { spawn, spawnSync } from 'node:child_process'
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 
-// A lab from another worktree must block run.sh only while it owns the socket.
-test('run.sh refuses a live cross-worktree owner but not a stale socket', {
-  skip: process.platform !== 'darwin', timeout: 15000,
-}, async (t) => {
+function checkout(t) {
   const root = mkdtempSync('/tmp/fluux-lab-run-')
   const runner = join(root, 'scripts/lab/startup-recovery/run.sh')
   const target = join(root, 'apps/fluux/src-tauri/target/startup-lab')
@@ -25,7 +22,7 @@ test('run.sh refuses a live cross-worktree owner but not a stale socket', {
   writeFileSync(join(home, 'profile-marker'), 'disposable profile\n')
   writeFileSync(join(out, 'summary.txt'), 'outcome=Open\n')
 
-  // Use Darwin's real file lookup against a private socket rather than the shared lab path.
+  // Keep the real Darwin lookups, but isolate them from unrelated lab runs on the same Mac.
   writeFileSync(join(bin, 'lsof'), `#!/bin/sh
 for arg do
   shift
@@ -36,34 +33,50 @@ for arg do
 done
 exec /usr/sbin/lsof "$@"
 `, { mode: 0o755 })
+  writeFileSync(join(bin, 'ps'), '#!/bin/sh\n/bin/ps "$@" | grep -F -- "$LAB_TEST_ROOT/"\n', { mode: 0o755 })
   writeFileSync(join(bin, 'open'), '#!/bin/sh\n: >"$LAB_TEST_OPENED"\nexit 1\n', { mode: 0o755 })
   const run = () => {
     const result = spawnSync('/bin/sh', [runner, 'normal', out], {
-      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, LAB_TEST_SOCKET: socket, LAB_TEST_OPENED: opened },
+      env: { ...process.env, PATH: `${bin}:/usr/bin:/bin`, LAB_TEST_ROOT: root,
+        LAB_TEST_SOCKET: socket, LAB_TEST_OPENED: opened },
       encoding: 'utf8', timeout: 5000,
     })
     assert.ifError(result.error)
     return { status: result.status, stderr: result.stderr }
   }
+  const assertRefused = () => {
+    const blocked = run()
+    assert.equal(blocked.status, 1)
+    assert.equal(existsSync(opened), false, 'must refuse before calling open')
+    assert.match(blocked.stderr, /Fluux Startup Lab is already running.*quit it/i)
+    assert.equal(readFileSync(join(home, 'profile-marker'), 'utf8'), 'disposable profile\n')
+    assert.equal(readFileSync(join(out, 'summary.txt'), 'utf8'), 'outcome=Open\n')
+  }
+  return { root, socket, opened, run, assertRefused }
+}
 
+function stopAfterTest(t, child) {
+  const stopped = once(child, 'exit')
+  t.after(async () => {
+    child.kill()
+    await stopped
+  })
+  return stopped
+}
+
+const onMac = { skip: process.platform !== 'darwin', timeout: 15000 }
+
+test('run.sh refuses a live cross-worktree owner but not a stale socket', onMac, async (t) => {
+  const { socket, opened, run, assertRefused } = checkout(t)
   const otherCopy = spawn(process.execPath, ['-e', `
     const { createServer } = require('node:net')
     createServer().listen(process.argv[1], () => process.send('listening'))
     process.on('disconnect', () => process.exit(0))
   `, socket], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
-  const stopped = once(otherCopy, 'exit')
-  t.after(async () => {
-    otherCopy.kill()
-    await stopped
-  })
+  const stopped = stopAfterTest(t, otherCopy)
   const [ready] = await once(otherCopy, 'message')
   assert.equal(ready, 'listening')
-  const blocked = run()
-  assert.equal(blocked.status, 1)
-  assert.equal(existsSync(opened), false, 'must refuse before calling open')
-  assert.match(blocked.stderr, /Fluux Startup Lab is already running.*quit it/i)
-  assert.equal(readFileSync(join(home, 'profile-marker'), 'utf8'), 'disposable profile\n')
-  assert.equal(readFileSync(join(out, 'summary.txt'), 'utf8'), 'outcome=Open\n')
+  assertRefused()
   assert.equal(otherCopy.kill(0), true)
 
   otherCopy.disconnect()
@@ -71,4 +84,22 @@ exec /usr/sbin/lsof "$@"
   assert(lstatSync(socket).isSocket())
   run()
   assert.equal(existsSync(opened), true, 'must launch when the socket has no owner')
+})
+
+test('run.sh refuses another lab executable before it owns the socket', onMac, async (t) => {
+  const { root, socket, assertRefused } = checkout(t)
+  const binary = join(root, 'another worktree/Fluux Startup Lab.app/Contents/MacOS/fluux')
+  mkdirSync(dirname(binary), { recursive: true })
+  execFileSync('/usr/bin/cc', ['-x', 'c', '-', '-o', binary], {
+    input: '#include <stdio.h>\nint main(void) { puts("ready"); fflush(stdout); getchar(); return 0; }\n',
+    timeout: 10000,
+  })
+  const otherCopy = spawn(binary, [], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const stopped = stopAfterTest(t, otherCopy)
+  const [ready] = await once(otherCopy.stdout, 'data')
+  assert.equal(ready.toString(), 'ready\n')
+  assert.equal(existsSync(socket), false)
+  assertRefused()
+  otherCopy.stdin.end()
+  assert.deepEqual(await stopped, [0, null])
 })
