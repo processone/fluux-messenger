@@ -2,7 +2,7 @@ import { prepareNativePushAccount } from '@/hooks/useNativePush'
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ConnectionCancelledError, connectionStore, useXMPPContext, useConnectionActions, getBareJid, getDomain, deleteFastToken, classifyConnectionError } from '@fluux/sdk'
-import { useRosterStore, useConnectionStore } from '@fluux/sdk/react'
+import { useConnectionStore } from '@fluux/sdk/react'
 import type { ConnectOptions, LoginPrefill } from '@fluux/sdk'
 import { getResource } from '@/utils/xmppResource'
 import { platform } from '@/platform'
@@ -20,10 +20,6 @@ import {
   clearSession,
   getSession,
   saveSession,
-  getSavedRoster,
-  getSavedServerInfo,
-  getSavedProfile,
-  getSavedOwnResources,
   type SessionData,
 } from '@/utils/sessionStorage'
 
@@ -70,15 +66,6 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
   // All other values are read via getState() to avoid render loops during connection
   // when serverInfo, httpUploadService, ownAvatarHash, etc. update frequently.
   const status = useConnectionStore((s) => s.status)
-  // NOTE: We intentionally do NOT subscribe to contacts or rooms Maps here.
-  // Subscribing to entire Maps causes render loops during connection when many
-  // contacts/rooms are loaded. Instead, we access them via .getState() when
-  // needed (in beforeunload handler) and save periodically with an interval.
-  const setContacts = useRosterStore((s) => s.setContacts)
-  const setServerInfo = useConnectionStore((s) => s.setServerInfo)
-  const setHttpUploadService = useConnectionStore((s) => s.setHttpUploadService)
-  const setOwnNickname = useConnectionStore((s) => s.setOwnNickname)
-  const updateOwnResource = useConnectionStore((s) => s.updateOwnResource)
   const autoReconnectCheckedRef = useRef(false)
   const isResumptionRef = useRef(false)
   const keychainRetryAttempted = useRef(false)
@@ -100,11 +87,6 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
 
   // Note: SM state is now managed by SDK's storage adapter.
   // The SDK automatically loads SM state on connect and persists it on enable/resume.
-
-  // Restore avatar from cache without subscribing to store
-  const restoreOwnAvatarFromCache = useCallback(async (avatarHash: string) => {
-    return client.profile.restoreOwnAvatarFromCache(avatarHash)
-  }, [client])
 
   // Every way a startup ends goes through here.
   const endStartup = useCallback(() => {
@@ -159,50 +141,11 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
   }, [endStartup])
 
   // ── Path A: sessionStorage has credentials (page reload within same tab) ──
-  // SM resumption is attempted first by the SDK. We restore cached state
-  // in case SM succeeds (server only sends deltas).
   const reconnectFromSession = useCallback(async (epoch: number, session: SessionData) => {
     isResumptionRef.current = true
 
-    // Restore roster (for SM resumption case where server sends deltas)
-    const savedRoster = getSavedRoster(session.jid)
-    if (savedRoster) {
-      setContacts(savedRoster, getBareJid(session.jid))
-    }
-
-    // Restore server discovery info
-    const savedServerInfo = getSavedServerInfo(session.jid)
-    if (savedServerInfo) {
-      if (savedServerInfo.serverInfo) {
-        setServerInfo(savedServerInfo.serverInfo)
-      }
-      if (savedServerInfo.httpUploadService) {
-        setHttpUploadService(savedServerInfo.httpUploadService)
-      }
-    }
-
-    // Note: Presence state is now restored by XState machine's native persistence
-    // in XMPPProvider (key: 'fluux:presence-machine')
-
-    // Restore profile data (nickname, avatar from cache)
-    const savedProfile = getSavedProfile(session.jid)
-    if (savedProfile) {
-      if (savedProfile.ownNickname) {
-        setOwnNickname(savedProfile.ownNickname)
-      }
-    }
-
-    // Restore own resources (other connected devices)
-    const savedOwnResources = getSavedOwnResources(session.jid)
-    if (savedOwnResources && savedOwnResources.size > 0) {
-      savedOwnResources.forEach((resource, resourceKey) => {
-        updateOwnResource(resourceKey, resource.show, resource.priority, resource.status, resource.lastInteraction, resource.client)
-      })
-    }
-
     // Auto-reconnect with stored credentials (password from sessionStorage)
-    // Note: SDK automatically loads SM state from storage and attempts resumption
-    // Room joining is now handled by the SDK's readStateStorage, not sessionStorage
+    // The SDK restores its own snapshot and stream-management state before it connects.
     const resource = getResource()
     const hasNativeConnectionKeepalive = platform().hasNativeConnectionKeepalive
     console.log('[Auth] Reconnecting on page reload with password (SDK will attempt SM resumption first)')
@@ -223,15 +166,10 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
 
     try {
       await prepareNativePushAccount(session.jid)
-      const connecting = startupConnect(epoch, buildStartupConnectionOptions(
+      await startupConnect(epoch, buildStartupConnectionOptions(
         { jid: session.jid, password: session.password, ...serverOptions, resource, lang: i18n.language },
         { kind: 'session', hasNativeConnectionKeepalive, rememberSession },
       ))
-      if (savedProfile?.ownAvatarHash) {
-        // The SDK establishes account ownership before accepting cached avatar results.
-        restoreOwnAvatarFromCache(savedProfile.ownAvatarHash).catch(() => {})
-      }
-      await connecting
     } catch (err) {
       // A retired request may finish after its replacement signed in, whose session this is now.
       if (err instanceof ConnectionCancelledError) return
@@ -241,7 +179,7 @@ export function useSessionPersistence(claimConnection?: (jid: string) => Promise
       if (classifyConnectionError(err) !== 'connection-policy') clearSession()
       isResumptionRef.current = false
     }
-  }, [claimConnection, i18n.language, restoreOwnAvatarFromCache, setContacts, setHttpUploadService, setOwnNickname, setServerInfo, startupConnect, updateOwnResource])
+  }, [claimConnection, i18n.language, startupConnect])
 
   // ── Path B: FAST token auto-connect (new tab, no sessionStorage) ──
   // When the user closed the tab, sessionStorage is lost but a FAST token
