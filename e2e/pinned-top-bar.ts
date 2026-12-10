@@ -115,13 +115,16 @@ const pinHelp = (page: Page) => help(page).getByRole('heading', { name: 'Pinned 
 for (const { os, navigatorPlatform, modifier, firstKey, range, toggle } of [
   { os: 'macos', navigatorPlatform: 'MacIntel', modifier: 'Meta', firstKey: '⌘ 1', range: '⌘ 1–9', toggle: '⌥ P' },
   { os: 'linux', navigatorPlatform: 'Linux x86_64', modifier: 'Control', firstKey: 'Ctrl+1', range: 'Ctrl+1–9', toggle: 'Alt+P' },
+  { os: 'windows', navigatorPlatform: 'Win32', modifier: 'Control', firstKey: 'Ctrl+1', range: 'Ctrl+1–9', toggle: 'Alt+P' },
 ] as const) {
   test(`shows the pinned shortcuts in the ${os} desktop tooltip and help`, async ({ page }) => {
+    // Win+digit belongs to the Windows taskbar and must not be announced by Fluux.
+    const accessibleKey = (slot: number) => os === 'windows' ? `Control+${slot}` : `Meta+${slot} Control+${slot}`
     await page.addInitScript((value) => Object.defineProperty(navigator, 'platform', { value }), navigatorPlatform)
     await boot(page, 1280)
     await page.evaluate((os) => {
       const demo = window as unknown as {
-        __installNotificationSettingsFixture: (authorization: string, badges: string, host: { shell: 'desktop'; os: 'macos' | 'linux' }) => void
+        __installNotificationSettingsFixture: (authorization: string, badges: string, host: { shell: 'desktop'; os: 'macos' | 'linux' | 'windows' }) => void
       }
       demo.__installNotificationSettingsFixture('granted', 'enabled', { shell: 'desktop', os })
     }, os)
@@ -142,7 +145,7 @@ for (const { os, navigatorPlatform, modifier, firstKey, range, toggle } of [
     await emma.hover()
     const tooltip = page.getByRole('tooltip').filter({ has: page.getByText('Emma Wilson', { exact: true }) })
     await expect(tooltip.locator('kbd')).toHaveText(firstKey)
-    await expect(emma).toHaveAttribute('aria-keyshortcuts', 'Meta+1 Control+1')
+    await expect(emma).toHaveAttribute('aria-keyshortcuts', accessibleKey(1))
     await expect(emma).not.toHaveAttribute('aria-current')
     await page.keyboard.press(`${modifier}+Digit1`)
     await expect(emma).toHaveAttribute('aria-current', 'true')
@@ -156,7 +159,7 @@ for (const { os, navigatorPlatform, modifier, firstKey, range, toggle } of [
     await design.focus()
     const designHint = page.getByRole('tooltip').filter({ has: page.getByText('Design Review', { exact: true }) })
     await expect(designHint).toBeVisible()
-    await expect(design).toHaveAttribute('aria-keyshortcuts', 'Meta+2 Control+2')
+    await expect(design).toHaveAttribute('aria-keyshortcuts', accessibleKey(2))
     const centerError = async () => {
       const [tab, hint] = await Promise.all([design.boundingBox(), designHint.boundingBox()])
       return tab && hint ? Math.abs(tab.x + tab.width / 2 - hint.x - hint.width / 2) : Infinity
@@ -168,7 +171,7 @@ for (const { os, navigatorPlatform, modifier, firstKey, range, toggle } of [
     await expect(emma).toHaveCount(0)
     await expect(design).toBeFocused()
     await expect(designHint.locator('kbd')).toHaveText(firstKey)
-    await expect(design).toHaveAttribute('aria-keyshortcuts', 'Meta+1 Control+1')
+    await expect(design).toHaveAttribute('aria-keyshortcuts', accessibleKey(1))
     await expect.poll(centerError, { message: 'the open hint follows the pin after unpinning the preceding chip' }).toBeLessThan(2)
   })
 }

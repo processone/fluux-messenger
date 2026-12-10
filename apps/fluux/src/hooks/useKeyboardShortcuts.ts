@@ -679,7 +679,9 @@ export function getPinnedConversationShortcut(index: number): { label: string; a
   if (!shortcut) return undefined
   return {
     label: formatShortcutKey(shortcut),
-    // The dispatcher accepts either modifier even though the hint shows the platform convention.
-    ariaKeyShortcuts: `Meta+${shortcut.key} Control+${shortcut.key}`,
+    // Windows reserves Win+digit for its taskbar even though the app matcher accepts either modifier.
+    ariaKeyShortcuts: getPlatform() === 'windows'
+      ? `Control+${shortcut.key}`
+      : `Meta+${shortcut.key} Control+${shortcut.key}`,
   }
 }
