@@ -8,7 +8,10 @@ import { RoomAvatar } from '../RoomAvatar'
 import { AvatarUnreadBadge } from '../sidebar-components/AvatarUnreadBadge'
 import { MenuButton } from '../sidebar-components/SidebarListMenu'
 import { SidebarMenuPortal } from '../sidebar-components/SidebarMenuPortal'
+import { Tooltip } from '../Tooltip'
 import { useContextMenu } from '@/hooks/useContextMenu'
+import { formatPinnedConversationShortcut } from '@/hooks/useKeyboardShortcuts'
+import { platform } from '@/platform'
 import { estimateChipWidth, visiblePinCount } from '@/utils/pinnedBar'
 import { formatUnreadCount } from '@/utils/formatUnreadCount'
 
@@ -215,36 +218,48 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
 
   const hiddenAttention = hidden.some((p) => p.attention)
   const hiddenOpen = hidden.some((p) => p.open)
+  const hasPinShortcuts = platform().shell === 'desktop'
 
   return (
     <div ref={attachRow} role="group" aria-label={t('pins.group')} data-testid="pinned-chips" className="flex items-center gap-1 min-w-0 flex-shrink-0">
-      {visible.map((pin) => {
+      {visible.map((pin, index) => {
         const dragging = drag?.jid === pin.jid
+        const shortcut = hasPinShortcuts ? formatPinnedConversationShortcut(index) : undefined
         return (
-          <button
+          <Tooltip
             key={pin.jid}
-            ref={(el) => { if (el) chipRefs.current.set(pin.jid, el); else chipRefs.current.delete(pin.jid) }}
-            type="button"
-            data-pin-jid={pin.jid}
-            aria-current={pin.open ? 'true' : undefined}
-            title={pin.name}
-            onClick={() => {
-              if (suppressClick.current) { suppressClick.current = false; return }
-              onOpen(view(pin), pin.jid)
-            }}
-            onContextMenu={(e) => openChipMenu(e, pin.jid)}
-            onKeyDown={onChipKeyDown}
-            onPointerDown={(e) => onPointerDown(e, pin.jid)}
-            onPointerMove={onPointerMove}
-            onPointerUp={(e) => endDrag(e, true)}
-            onPointerCancel={(e) => endDrag(e, false)}
-            style={dragging ? { transform: `translateX(${drag.dx}px)`, zIndex: 20 } : undefined}
-            className={`flex items-center gap-1.5 h-7 px-1.5 rounded-md text-fluux-text transition-colors touch-none ${
-              pin.open ? 'bg-fluux-hover' : 'hover:bg-fluux-bg/60'
-            } ${dragging ? 'opacity-80 shadow-md' : ''}`}
+            position="bottom"
+            disabled={drag !== null || chipMenu.isOpen || moreMenu.isOpen}
+            content={
+              <span className="flex items-baseline gap-2">
+                <bdi className="min-w-0 [overflow-wrap:anywhere]">{pin.name}</bdi>
+                {shortcut && <kbd dir="ltr" className="shrink-0 whitespace-nowrap font-sans text-xs text-fluux-muted">{shortcut}</kbd>}
+              </span>
+            }
           >
-            <PinFace pin={pin} showName />
-          </button>
+            <button
+              ref={(el) => { if (el) chipRefs.current.set(pin.jid, el); else chipRefs.current.delete(pin.jid) }}
+              type="button"
+              data-pin-jid={pin.jid}
+              aria-current={pin.open ? 'true' : undefined}
+              onClick={() => {
+                if (suppressClick.current) { suppressClick.current = false; return }
+                onOpen(view(pin), pin.jid)
+              }}
+              onContextMenu={(e) => openChipMenu(e, pin.jid)}
+              onKeyDown={onChipKeyDown}
+              onPointerDown={(e) => onPointerDown(e, pin.jid)}
+              onPointerMove={onPointerMove}
+              onPointerUp={(e) => endDrag(e, true)}
+              onPointerCancel={(e) => endDrag(e, false)}
+              style={dragging ? { transform: `translateX(${drag.dx}px)`, zIndex: 20 } : undefined}
+              className={`flex items-center gap-1.5 h-7 px-1.5 rounded-md text-fluux-text transition-colors touch-none ${
+                pin.open ? 'bg-fluux-hover' : 'hover:bg-fluux-bg/60'
+              } ${dragging ? 'opacity-80 shadow-md' : ''}`}
+            >
+              <PinFace pin={pin} showName />
+            </button>
+          </Tooltip>
         )
       })}
 

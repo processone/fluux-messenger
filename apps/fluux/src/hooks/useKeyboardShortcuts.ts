@@ -14,9 +14,15 @@ export interface ShortcutDefinition {
   displayOnly?: boolean
   /** Handled like any other shortcut but left out of the help list: one entry there stands for a group. */
   hidden?: boolean
-  /** What the help shows for the key when one entry stands for several, such as 1–9. */
+  /** Key label override for help, including when one entry stands for a range. */
   displayKey?: string
+  helpSection?: 'pins'
 }
+
+const PIN_SHORTCUTS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((key) => ({
+  key,
+  modifiers: ['meta'],
+} satisfies Pick<ShortcutDefinition, 'key' | 'modifiers'>))
 
 type SidebarView = 'messages' | 'rooms' | 'contacts' | 'admin' | 'settings' | 'search' | 'saved'
 
@@ -516,18 +522,18 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     ...(quitShortcut ? [quitShortcut] : []),
     // Ctrl/Cmd+1-9 open pins 1-9. The help lists the first as 1–9; the rest are matched but not listed.
     ...(onOpenPinned
-      ? Array.from({ length: 9 }, (_, i): ShortcutDefinition => ({
-          key: String(i + 1),
-          modifiers: ['meta'],
+      ? PIN_SHORTCUTS.map((shortcut, i): ShortcutDefinition => ({
+          ...shortcut,
           description: 'shortcuts.openPinned',
           category: 'navigation',
+          helpSection: 'pins',
           action: () => onOpenPinned(i),
-          ...(i === 0 ? { displayKey: '1–9' } : { hidden: true }),
+          ...(i === 0 ? { displayKey: `${shortcut.key}–${PIN_SHORTCUTS[PIN_SHORTCUTS.length - 1].key}` } : { hidden: true }),
         }))
       : []),
     // Alt+P matches the physical key (see matchesShortcut), as macOS types π for Alt+P.
     ...(onTogglePin
-      ? [{ key: 'p', modifiers: ['alt'], description: 'shortcuts.togglePin', category: 'actions', action: onTogglePin } satisfies ShortcutDefinition]
+      ? [{ key: 'p', modifiers: ['alt'], displayKey: 'P', description: 'shortcuts.togglePin', category: 'actions', helpSection: 'pins', action: onTogglePin } satisfies ShortcutDefinition]
       : []),
     {
       key: 'Escape',
@@ -666,4 +672,9 @@ export function formatShortcutKey(shortcut: Pick<ShortcutDefinition, 'key' | 'mo
   // Mac: space between symbols for readability
   // Windows/Linux: + between parts
   return parts.join(isMac ? ' ' : '+')
+}
+
+export function formatPinnedConversationShortcut(index: number): string | undefined {
+  const shortcut = PIN_SHORTCUTS[index]
+  return shortcut && formatShortcutKey(shortcut)
 }

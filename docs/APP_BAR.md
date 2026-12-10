@@ -43,8 +43,12 @@ for navigation and the command palette.
   macOS window (360 px), where the `+N` button alone leaves 102 px
   (`utils/pinnedBar.ts` estimates chip widths; the chip row then measures
   itself and folds one more chip while it overflows). On Windows the title takes
-  the room the pins leave. Alt+P pins or unpins the conversation on screen (wherever the bar shows, matched by physical key and allowed while typing). Ctrl/Cmd+1 to 9 open pins 1 to 9 in the desktop app
-  only. The bar, and so pins, are absent on touch and narrow web windows.
+  the room the pins leave. Alt+P (Option+P on macOS) pins or unpins the conversation on
+  screen wherever the bar shows; it matches the physical key and works while typing.
+  Ctrl/Cmd+1 to 9 open pins 1 to 9 in the desktop app only. A chip's tooltip shows its
+  current shortcut when it has one. The Pinned conversations section of Keyboard
+  Shortcuts lists the available pin commands. The bar, and so pins, are absent on
+  touch and narrow web windows.
 
 Settings is intentionally **not** in the bar, it already lives in the sidebar
 rail, so duplicating it would be redundant. The account/identity panel likewise
