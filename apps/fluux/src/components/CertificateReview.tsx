@@ -89,9 +89,9 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
           <p>{t('login.certificate.changedBody')}</p>
           <dl className="space-y-1 text-xs">
             <div><dt className="text-fluux-muted">{t('login.certificate.trusted')}</dt>
-              <dd className="font-mono break-all" data-testid="certificate-saved-fingerprint">{formatFingerprint(review.savedFingerprint ?? '')}</dd></div>
+              <dd className="font-mono break-words" data-testid="certificate-saved-fingerprint">{formatFingerprint(review.savedFingerprint ?? '')}</dd></div>
             <div><dt className="text-fluux-muted">{t('login.certificate.sent')}</dt>
-              <dd className="font-mono break-all" data-testid="certificate-sent-fingerprint">{formatFingerprint(review.fingerprint)}</dd></div>
+              <dd className="font-mono break-words" data-testid="certificate-sent-fingerprint">{formatFingerprint(review.fingerprint)}</dd></div>
           </dl>
           {!review.reviewable && <p className="text-xs">{t('login.certificate.notReviewable')}</p>}
         </>
@@ -122,7 +122,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
               <dd className="break-all">{review.host}:{review.port} · {t(`profile.tls.route_${review.route}`)}</dd></div>
             <div><dt className="text-fluux-muted">{t('login.certificate.validity', { from: date(review.notBefore), to: date(review.notAfter) })}</dt></div>
             <div><dt className="text-fluux-muted">{t('login.certificate.fingerprint')}</dt>
-              <dd className="font-mono break-all select-all" data-testid="certificate-fingerprint">{formatFingerprint(review.fingerprint)}</dd></div>
+              <dd className="font-mono break-words select-all" data-testid="certificate-fingerprint">{formatFingerprint(review.fingerprint)}</dd></div>
           </dl>
           <label className="block text-xs">
             {t('login.certificate.paste')}

@@ -34,7 +34,7 @@ export function TrustedCertificateRow() {
     <SettingsRow
       label={t('profile.trustedCertificate')}
       description={error || t('profile.trustedCertificateDescription', { domain: saved.domain, fingerprint: formatFingerprint(saved.fingerprint) })}
-      className="[&_p]:break-all"
+      className="[&_p]:break-words"
     >
       <button type="button" data-testid="trusted-certificate-forget" onClick={forget}
         className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm">

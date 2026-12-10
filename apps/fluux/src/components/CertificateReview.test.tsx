@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { CertificateReview } from './CertificateReview'
+import { formatFingerprint } from '@/utils/certificateTrust'
 
 // Source: FLM-1215 fingerprint-check answer, then the captain's reply that checking is up to the
 // user: the field starts empty, Trust and retry works on an empty or exactly matching field and
@@ -71,8 +72,8 @@ describe('CertificateReview', () => {
     api.getCertificateReview.mockResolvedValue(review({ kind: 'changed', savedFingerprint: saved }))
     render(<CertificateReview account="me@example.org" rawError="e" onRetry={vi.fn()} />)
     expect(await screen.findByText('login.certificate.changedTitle')).toBeTruthy()
-    expect(screen.getByText(saved.toUpperCase().match(/.{2}/g)!.join(':'))).toBeTruthy()
-    expect(screen.getByText(FINGERPRINT.toUpperCase().match(/.{2}/g)!.join(':'))).toBeTruthy()
+    expect(screen.getByText(formatFingerprint(saved))).toBeTruthy()
+    expect(screen.getByText(formatFingerprint(FINGERPRINT))).toBeTruthy()
     fireEvent.click(screen.getByText('login.certificate.forget'))
     await waitFor(() => expect(api.forgetTrustedCertificate).toHaveBeenCalledWith('me@example.org'))
   })
