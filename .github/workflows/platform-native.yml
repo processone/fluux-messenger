@@ -57,6 +57,8 @@ jobs:
           FLUUX_MACOS_REFERENCE_APP="$REFERENCE_DIR/Fluux Messenger.app" node --test scripts/macos-signature-read.test.mjs
       - name: Test unsigned communication contracts
         run: node --test scripts/macos-communication.test.mjs
+      - name: Test the startup recovery lab launcher
+        run: node --test scripts/lab/startup-recovery/launcher.test.mjs
       - name: Test the iPhone hinge layout
         run: npm run test:ios-hinge
       - name: Test the iPhone keyboard docking rule
