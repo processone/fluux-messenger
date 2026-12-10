@@ -244,6 +244,101 @@ import UniformTypeIdentifiers
         print("skip journal passed")
     }
 
+    /// Intent (the approved diagnostic plan for "pushes still show as new activity"): the export says,
+    /// beside the same skip decision, whether the alert kept the pushed text or showed the fallback and
+    /// why, and carries nothing from the push itself.
+    static func transportExport() throws {
+        let account = "juliet@capulet.example"
+        let peer = "romeo@montague.example"
+        let room = "garden@muc.capulet.example"
+        let names = SharedNames(contacts: [peer: "Romeo"], rooms: [room: "Orchard"], account: account)
+        let published = ["activity": "Nouvelle activité", "reaction": "{{nickname}} a réagi {{text}}",
+                         "edit": "{{nickname}} a modifié un message : {{text}}",
+                         "retraction": "{{nickname}} a supprimé un message", "messages": "{{nickname}} : {{count}} nouveaux messages"]
+        let allowedKeys: Set<String> = ["version", "time", "correlation", "decision", "durationMs", "transport"]
+        let privateInput = ["juliet", "capulet", "romeo", "montague", "garden", "Orchard", "Mercutio", "balcony",
+                            "OpenPGP", "This message", "Nouvelle", "New activity", "push-request-7f3a", "item-not-found"]
+        enum Route { case room, uncovered, previewsOff, covered, plaintext, ownRoomMessage, otherAccount }
+        var failures: [String] = []
+        func run(_ route: Route, body: String, encrypted: Bool?, shows: String?, transport: String?) throws {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let journal = try NotificationDiagnostic(root: root)
+            try journal.activate()
+            var snapshot: Data?
+            if route != .previewsOff {
+                let session = try PreviewLedger(root: root).capability(account: account, purge: false, now: Date().timeIntervalSince1970)!
+                snapshot = try JSONSerialization.data(withJSONObject: [
+                    "account": account, "opt_in": true, "words": published,
+                    "peers": [route == .uncovered ? "tybalt@capulet.example" : peer: [String]()],
+                    "ledger": try JSONSerialization.jsonObject(with: JSONEncoder().encode(session))])
+            }
+            let content = UNMutableNotificationContent()
+            content.body = body
+            var userInfo: [String: Any] = ["from": peer + "/balcony-phone", "to": account, "error": "item-not-found for juliet"]
+            if route == .room { userInfo["from"] = room + "/Mercutio" }
+            if route == .ownRoomMessage { userInfo["from"] = room + "/Juliet" }
+            if route == .otherAccount { userInfo["to"] = "tybalt@capulet.example" }
+            if let encrypted { userInfo["encrypted"] = encrypted }
+            content.userInfo = userInfo
+            var signedIn = names
+            signedIn.roomParticipants = [room: SharedRoomParticipants(ownNick: "Juliet", nicks: ["Juliet", "Mercutio"])]
+            let service = NotificationService()
+            service.loadNames = { signedIn }
+            service.readSnapshot = { snapshot }
+            service.ledgerRoot = { root }
+            service.previewsAllowed = { $0(true) }
+            service.runPreview = { _, _, _, _, complete in complete(nil); return {} }
+            var delivered: [String] = []
+            service.didReceive(UNNotificationRequest(identifier: "push-request-7f3a", content: content, trigger: nil)) { delivered.append($0.body) }
+
+            let data = try journal.export()
+            let raw = try JSONSerialization.jsonObject(with: data) as! [[String: Any]]
+            // Widget publication shares the journal; only preview decisions describe the alert.
+            let preview = raw.filter { !($0["decision"] as! String).hasPrefix("widget") }
+            let recorded = preview.map { "\($0["decision"]!):\($0["transport"] ?? "-")" }
+            let decision: String
+            switch route {
+            case .room: decision = "groupChat"
+            case .uncovered: decision = "senderNotCovered"
+            case .previewsOff: decision = "previewsOff"
+            case .covered: decision = "noEngineResult"
+            case .plaintext: decision = "notEncrypted"
+            case .ownRoomMessage: decision = "ownRoomMessage"
+            case .otherAccount: decision = "wrongAccount"
+            }
+            let name = "\(route) \(transport ?? "unclassified")"
+            print("\(name): shows \(delivered), exports \(recorded.joined(separator: ", "))")
+            if let shows, delivered != [shows] { failures.append("\(name) showed \(delivered)") }
+            if recorded != ["received:-", "\(decision):\(transport ?? "-")"] { failures.append("\(name) recorded \(recorded)") }
+            if Set(preview.map { $0["correlation"] as! String }).count != 1 { failures.append("\(name) split across runs") }
+            if raw.contains(where: { !Set($0.keys).isSubset(of: allowedKeys) }) { failures.append("\(name) exported an unknown field") }
+            if raw.contains(where: { ($0["decision"] as! String).hasPrefix("widget") && $0["transport"] != nil }) {
+                failures.append("\(name) classified a widget decision")
+            }
+            let text = String(data: data, encoding: .utf8)!
+            for word in privateInput where text.localizedCaseInsensitiveContains(word) { failures.append("\(name) exported \(word)") }
+        }
+        for route in [Route.room, .uncovered, .previewsOff, .covered] {
+            // Without a snapshot there is no published wording; the extension's own is the fallback.
+            let activity = route == .previewsOff ? "New activity" : "Nouvelle activité"
+            try run(route, body: "Meet me under the balcony", encrypted: true, shows: activity, transport: "encryptedFlag")
+            try run(route, body: " \n ", encrypted: nil, shows: activity, transport: "blankBody")
+            try run(route, body: "[OpenPGP-encrypted message]", encrypted: nil, shows: activity, transport: "legacyPlaceholder")
+            try run(route, body: activity, encrypted: nil, shows: activity, transport: "preservedFallbackText")
+            try run(route, body: "> Where art thou?\nUnder the balcony", encrypted: nil, shows: "Under the balcony", transport: "preservedText")
+        }
+        try run(.plaintext, body: "This message is encrypted", encrypted: false, shows: "This message is encrypted", transport: "preservedText")
+        // Neither of these takes the transport step, so neither may claim a category.
+        try run(.ownRoomMessage, body: "[OpenPGP-encrypted message]", encrypted: true, shows: nil, transport: nil)
+        try run(.otherAccount, body: "[OpenPGP-encrypted message]", encrypted: true, shows: "New activity", transport: nil)
+        for failure in failures { print(failure) }
+        fflush(stdout)
+        precondition(failures.isEmpty, "transport export")
+        print("transport export passed")
+    }
+
     static func fixtureImage() -> Data {
         // The mirror/image contracts use real project bytes, shared with the iOS fixture.
         let project = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -562,6 +657,8 @@ import UniformTypeIdentifiers
             try! uncoveredBody()
         case "skip-journal":
             try! skipJournal()
+        case "transport-export":
+            try! transportExport()
         case "mirror":
             try! mirror()
         case "intents":

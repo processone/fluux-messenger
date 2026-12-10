@@ -7,9 +7,10 @@ Nothing is uploaded automatically. Cancelling the sheet sends nothing.
 The local App Group journal keeps at most 200 entries for a 48-hour window. One
 notification can produce several entries. It records only the exact app/extension
 version and build, Unix time in seconds, an allowlisted decision, elapsed
-milliseconds when available, and a fresh random UUID correlating that processing
-run. App and extension runs get independent markers; these are not message or
-notification request identifiers. There are no message bodies, correspondents,
+milliseconds when available, an allowlisted transport category on preview
+decisions (see [Transport category](#transport-category)), and a fresh random UUID
+correlating that processing run. App and extension runs get independent markers;
+these are not message or notification request identifiers. There are no message bodies, correspondents,
 message identifiers, push payloads, tokens, keys or arbitrary error text.
 The same export includes widget decisions; see [Unread conversations widget](IOS_DEVELOPMENT.md#unread-conversations-widget) for their meaning and proof limits.
 
@@ -51,6 +52,28 @@ skips before that step (`groupChat`, `notEncrypted`, `noSender`, `previewsOff`,
 that one preview decision only, never a trailing `noEngineResult`. Widget decisions
 recorded for the same push are separate and share its correlation.
 
+## Transport category
+
+Each preview decision of a push whose body went through the
+[transport fallback](NOTIFICATION_CONTENT.md#transport-fallback-and-privacy) also
+carries `transport`, which says what that step did with the pushed body:
+
+- `encryptedFlag`: the push was marked `encrypted`, so the fallback replaced the body.
+- `blankBody`: the body was empty or whitespace, so the fallback replaced it.
+- `legacyPlaceholder`: the body was a recognized encryption placeholder with no
+  `encrypted` flag, so the fallback replaced it.
+- `preservedFallbackText`: the push's own text was kept and reads the same as the
+  fallback wording used for that push. The alert looks like a fallback, but the
+  text came from the server.
+- `preservedText`: the push's own text was kept (quoted lines dropped) and differs
+  from that wording.
+
+With a `preview` decision, the archive text then replaced that body. A server's
+generic wording in another language than the one used for the push counts as
+`preservedText`. `received`, `wrongAccount`, `ownRoomMessage` and widget entries
+carry no category: no fallback applies to them. Entries recorded by an earlier
+version have none either, so past alerts stay unexplained.
+
 ## Widget refusal categories and current observations
 
 Historical `widgetAccountMismatch` remains available. Future refusals also record
@@ -62,7 +85,7 @@ entries retroactively.
 
 The existing voluntary export also adds a current-observation group to its
 **temporary share copy**, not to another persistent log or the stored journal.
-The existing five fields are unchanged. `widgetSnapshotBegin` and
+Its entries use the existing fields. `widgetSnapshotBegin` and
 `widgetSnapshotEnd` delimit the group under one fresh random `correlation`.
 Each intervening entry contains one closed `decision` and its observation `time`.
 There is no `snapshot` field, account value, identity hash or free-text error.

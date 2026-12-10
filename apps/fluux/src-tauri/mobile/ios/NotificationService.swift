@@ -70,8 +70,10 @@ final class NotificationService: UNNotificationServiceExtension {
                                                }, root: root, refreshCurrent: refreshCurrent)
             record(events.map(\.diagnostic))
         }
+        var transport: NotificationContent.Transport?
         let content = NotificationPresentation.content(for: request.content, names: names, activity: words.activity,
-                                                       badge: iconBadge, badgeRoot: root) { bare, isRoom, _ in
+                                                       badge: iconBadge, badgeRoot: root,
+                                                       classified: { transport = $0 }) { bare, isRoom, _ in
             recordCountedWidget(bare, isRoom: isRoom, refreshCurrent: true)
         }
         // A counted conversation can be missing from a stale list. Reconcile it without
@@ -89,6 +91,10 @@ final class NotificationService: UNNotificationServiceExtension {
             } else {
                 record([.init(decision: badge == nil ? .widgetBadgeUnavailable : .widgetNotCounted, time: time)])
             }
+        }
+        // Every decision from here on says how this push's own body was handled.
+        delivery.diagnostic = { [transport] decision, duration in
+            record([.init(decision: decision, time: Date().timeIntervalSince1970, durationMs: duration, transport: transport)])
         }
         delivery.begin(content, completion: finish)
         let sender = (content.userInfo["from"] as? String).flatMap(NotificationPresentation.bareJid)

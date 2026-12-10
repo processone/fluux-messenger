@@ -103,6 +103,12 @@ import Foundation
         let sparse = try JSONDecoder().decode(WidgetDiagnostic.Arguments.self, from: Data("{\"publisher\":{}}".utf8))
         let (_, sparseEntries) = try exported(sparse.publisher)
         precondition(WidgetDiagnostic.observations(in: Array(sparseEntries.suffix(group.count)))[.acknowledgement] == .widgetSnapshotBadgeAckUnknown)
+        try store.append(.init(version: "fixture", time: Date().timeIntervalSince1970, correlation: UUID(),
+            decision: .groupChat, durationMs: nil, transport: .blankBody), session: session)
+        let (shared, _) = try exported(publisher())
+        let sharedEntries = try JSONSerialization.jsonObject(with: shared) as! [[String: Any]]
+        precondition(sharedEntries.filter { $0["decision"] as? String == "groupChat" }.map { $0["transport"] as? String } == ["blankBody"],
+                     "The voluntary share copy keeps a preview decision's transport category")
         try store.reset(active: false)
         let (_, signedOut) = try exported(publisher())
         let afterExportSession = try store.session()
