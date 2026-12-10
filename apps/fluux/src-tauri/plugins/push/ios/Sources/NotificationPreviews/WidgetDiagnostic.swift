@@ -135,6 +135,9 @@ enum WidgetDiagnostic {
     /// Historical retention is unchanged; the copy reserves room within the same 200-entry ceiling.
     static func export(root: URL, publisher: Publisher?, badgeWrites: BadgeWrites,
                        clock: () -> TimeInterval = { Date().timeIntervalSince1970 }) throws -> Data {
+        guard NotificationDiagnostic.ownerConfirmed else {
+            return try JSONEncoder().encode([NotificationDiagnostic.Entry]())
+        }
         let store = try NotificationDiagnostic(root: root)
         let session = try store.session()
         let history = try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: store.export())

@@ -69,9 +69,9 @@ final class NotificationDiagnostic {
         do { let result = try work(); try sql("COMMIT"); return result }
         catch { try? sql("ROLLBACK"); throw error }
     }
-    /// Set while this app process's latest publication failed: the previous owner's files remain,
-    /// possibly with a confirmation that could not be withdrawn.
-    static var publicationFailed = false
+    /// Whether the latest publication in this app process matched the account the app asked for. Until
+    /// then the files may still confirm an earlier owner, so the app neither opens nor shares the journal.
+    static var ownerConfirmed = false
     private struct Published: Decodable {
         let account: String?
         let publication: String?
@@ -84,14 +84,21 @@ final class NotificationDiagnostic {
     }
     /// The app's journal step after publishing the names of `account`.
     static func published(root: URL, account: String?, changed: Bool) {
-        publicationFailed = Published(root: root)?.account != account
+        ownerConfirmed = Published(root: root)?.account == account
         guard let journal = try? NotificationDiagnostic(root: root) else { return }
-        if changed { try? journal.reset(active: account != nil) } else { try? journal.activate() }
+        if changed { try? journal.reset(active: ownerConfirmed && account != nil) }
+        else if ownerConfirmed { try? journal.activate() }
+    }
+    /// The app's cleanup at launch and every minute after.
+    static func clean(root: URL) {
+        guard let journal = try? NotificationDiagnostic(root: root) else { return }
+        if Published(root: root)?.account == nil { try? journal.reset(active: false) }
+        else if ownerConfirmed { try? journal.activate() }
+        _ = try? journal.export()
     }
     /// The published names' publication, once the writer confirmed it. Anything else closes the journal;
     /// before any names there is no owner to confuse.
     private func owner() -> String? {
-        guard !Self.publicationFailed else { return nil }
         guard let names = Published(root: root) else {
             return FileManager.default.fileExists(atPath: root.appendingPathComponent(Published.file).path) ? nil : ""
         }

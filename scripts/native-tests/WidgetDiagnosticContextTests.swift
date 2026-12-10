@@ -16,7 +16,7 @@ import Foundation
         try write("NotificationBadge.json", ["account": account, "unread": ["private-sender@example.test"]])
         try write("UnreadWidget.json", ["account": account, "rows": [["name": "Private fixture body"]]])
         let store = try NotificationDiagnostic(root: root)
-        try store.activate()
+        NotificationDiagnostic.published(root: root, account: account, changed: false)
         let session = try store.session()!
         let now = Date().timeIntervalSince1970
         let historical = NotificationDiagnostic.Entry(version: "fixture", time: now, correlation: UUID(), decision: .widgetAccountMismatch, durationMs: nil)

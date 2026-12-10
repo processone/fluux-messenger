@@ -27,6 +27,8 @@ that changes with the account. The confirmation is withdrawn before the names ch
 and written after they are published, so a failed publication or a journal that could
 not be cleared records and exports nothing. After updating from a version without the
 confirmation, nothing is recorded until the app has published the names once.
+Each time the app starts, it exports nothing and opens no session until it has
+published the signed-in account's names; a failed publication keeps it that way.
 An export also removes expired entries. Notification processing and the running
 app perform automatic cleanup; iOS does not guarantee any code execution while an
 app is suspended or the phone is off. Expired entries are removed on the next

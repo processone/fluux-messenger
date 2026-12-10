@@ -40,10 +40,8 @@ class PushPlugin: Plugin {
     }
     private func cleanDiagnostic() {
         mirrorQueue.async {
-            guard let root = NotificationMirror.root, let store = try? NotificationDiagnostic(root: root) else { return }
-            if SharedNames.load(root: root).account == nil { try? store.reset(active: false) }
-            else { try? store.activate() }
-            _ = try? store.export()
+            guard let root = NotificationMirror.root else { return }
+            NotificationDiagnostic.clean(root: root)
         }
     }
     @objc public func exportNotificationDiagnostic(_ invoke: Invoke) {
