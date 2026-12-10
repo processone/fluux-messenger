@@ -65,8 +65,8 @@ function usePinNames(pins: PinnedConversation[]): string[] {
 
 /** The open pin among those given, so that switching between any other conversations changes nothing. */
 function useOpenPin(drawn: PinnedConversation[]): (pin: PinnedConversation) => boolean {
-  const chat = useChatStore((s) => (drawn.some((p) => p.kind === 'chat' && p.jid === s.activeConversationId) ? s.activeConversationId : null))
-  const room = useRoomStore((s) => (drawn.some((p) => p.kind === 'room' && p.jid === s.activeRoomJid) ? s.activeRoomJid : null))
+  const chat = useChatStore((s) => drawn.some((p) => p.kind === 'chat' && p.jid === s.activeConversationId) ? s.activeConversationId : null)
+  const room = useRoomStore((s) => drawn.some((p) => p.kind === 'room' && p.jid === s.activeRoomJid) ? s.activeRoomJid : null)
   return (pin) => (pin.kind === 'room' ? room : chat) === pin.jid
 }
 
