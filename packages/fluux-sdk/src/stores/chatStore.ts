@@ -48,7 +48,7 @@ import { isPreviewableMessage, findLastPreviewableMessage, shouldReplaceLastMess
 import { derivePreviewAfterMerge } from './shared/previewState'
 import { draftConversationMaps, rebuildCompatEntry, type ConversationMapsDraft } from './shared/conversationMaps'
 import { addPendingRetraction, applyPendingRetractions, removePendingRetraction, type PendingRetraction } from './shared/pendingRetractions'
-import { retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
+import { persistPendingRetractionTombstones, retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
 import { rowRefOfPointer } from './shared/readPointer'
 import {
   foldPendingRemoteDisplayed,
@@ -348,16 +348,15 @@ function commitCachedChatMessages(state: ChatState, conversationId: string, merg
   const current = backfillChatPreviewIdentity(reconciled, trimmed)
   const { lastMessage } = derivePreviewAfterMerge(current, trimmed, findLastPreviewableMessage)
   const changed = lastMessage !== previous
-  if (!changed && trimmed === state.messages.get(conversationId) && !resolved.pendingRetractions) return null
-  const retractionPatch = resolved.pendingRetractions ? { pendingRetractions: resolved.pendingRetractions } : {}
+  if (!changed && trimmed === state.messages.get(conversationId)) return null
   if (changed) {
     const draft = draftConversationMaps(state)
     if (draft.patchMeta(conversationId, { lastMessage })) {
-      return { ...window, ...draft.commit(), ...retractionPatch }
+      return { ...window, ...draft.commit() }
     }
   }
 
-  return { ...window, ...retractionPatch }
+  return window
 }
 
 
@@ -394,19 +393,16 @@ const chatCacheLoaderAdapter: CacheLoaderAdapter<Message, ChatState> = {
 /**
  * Replay a conversation's pending retractions against a slice of its messages.
  *
- * Returns the patched slice plus the new `pendingRetractions` map when anything
- * resolved (`undefined` when nothing did, so callers can skip the state write).
- * Tombstones are written through to the durable cache — the record is dropped
- * once resolved, so the tombstone has to outlive it. `persist: false` is for a
- * message not yet in the cache: its own save writes the tombstone, and a
- * concurrent update would race that save.
+ * Retire a matched record only after the verified ledger entry commits.
+ * `persist: false` skips the cache update when the caller's own write carries
+ * the tombstone, so a concurrent update cannot race that write.
  */
 function resolvePendingRetractions(
   state: ChatState,
   conversationId: string,
   slice: Message[],
   options: { persist?: boolean } = {}
-): { messages: Message[]; pendingRetractions?: ChatState['pendingRetractions'] } {
+): { messages: Message[] } {
   const pending = state.pendingRetractions.get(conversationId)
   if (!pending || pending.length === 0) return { messages: slice }
 
@@ -417,16 +413,28 @@ function resolvePendingRetractions(
   )
   if (remaining.length === pending.length) return { messages }
 
-  if (options.persist !== false) {
-    for (const { message, retractedAt } of resolved) {
-      void retractChatMessageInStorage(conversationId, message, { retractedAt })
-    }
-  }
-
-  const nextPending = new Map(state.pendingRetractions)
-  if (remaining.length === 0) nextPending.delete(conversationId)
-  else nextPending.set(conversationId, remaining)
-  return { messages, pendingRetractions: nextPending }
+  const accountScope = getStorageScopeJid()
+  const isCurrent = captureChatCacheRead(conversationId)
+  const resolvedRecords = new Set(pending.filter(record => !remaining.includes(record)))
+  const durability = options.persist === false
+    ? persistPendingRetractionTombstones({ kind: 'chat', entityId: conversationId, accountScope }, resolved)
+    : Promise.all(resolved.map(({ message, retractedAt }) =>
+        retractChatMessageInStorage(conversationId, message, { retractedAt }, accountScope, undefined, true)
+      )).then(results => results.every(Boolean))
+  void durability.then(confirmed => {
+    if (!confirmed || !isCurrent()) return
+    chatStore.setState(current => {
+      const existing = current.pendingRetractions.get(conversationId)
+      if (!existing) return current
+      const retained = existing.filter(record => !resolvedRecords.has(record))
+      if (retained.length === existing.length) return current
+      const next = new Map(current.pendingRetractions)
+      if (retained.length) next.set(conversationId, retained)
+      else next.delete(conversationId)
+      return { pendingRetractions: next }
+    })
+  }, error => logWarn(`Failed to confirm retraction tombstone: ${String(error)}`))
+  return { messages }
 }
 
 function getLegacyStorageKey(): string {
@@ -824,8 +832,8 @@ const conversationArchiveSaves = createArchiveSaveChain()
 // Per conversation, the arrival still checking the local archive. Later arrivals
 // and message updates wait behind it so they keep their order and find its message.
 const chatMessageArrivals = new Map<string, Promise<void>>()
-// A duplicate on a new socket may follow a failed first metadata write in this tab.
-const undiscoverableChatArrivals = new Map<string, string>()
+// Only a successful write, not a local send's preview, establishes discovery after reload.
+const recoverableChatMetadata = new Set<string>()
 
 /**
  * Commits an arrival in the conversation's arrival order: at once when no earlier
@@ -1026,7 +1034,6 @@ const chatArchiveMerge = createArchiveMerge<Message>('chat', {
   },
   replayRetractions: (conversationId, page) => {
     const replay = resolvePendingRetractions(chatStore.getState(), conversationId, page, { persist: false })
-    if (replay.pendingRetractions) chatStore.setState({ pendingRetractions: replay.pendingRetractions })
     return replay.messages
   },
   lastHeldTimestamp: (conversationId) => chatStore.getState().getConversationLastTimestamp(conversationId),
@@ -1123,7 +1130,7 @@ function invalidateChatEntity(conversationId: string): void {
   chatEntityEpoch.set(conversationId, currentChatEntityEpoch(conversationId) + 1)
   conversationArchiveSaves.cancel(conversationId)
   chatMessageArrivals.delete(conversationId)
-  undiscoverableChatArrivals.delete(conversationId)
+  recoverableChatMetadata.delete(conversationId)
   chatReadTracker.forgetEntity(conversationId)
 }
 
@@ -2050,7 +2057,6 @@ export const chatStore = createStore<ChatState>()(
           ? async () => (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming)).map(copy => copy.message)
           : undefined, (heldCopies) => {
           const conversationId = incoming.conversationId
-          const firstArrival = !get().conversationMeta.get(conversationId)?.lastMessage
           const isCurrent = recover && captureChatCacheRead(conversationId)
           const countedBefore = stateHoldsChatCopy(get(), conversationId, heldCopies)
           onAccepted?.()
@@ -2060,7 +2066,6 @@ export const chatStore = createStore<ChatState>()(
           // afterwards would race saveMessage.
           const arrival = resolvePendingRetractions(get(), incoming.conversationId, [incoming], { persist: false })
           const msg = arrival.messages[0]
-          if (arrival.pendingRetractions) set({ pendingRetractions: arrival.pendingRetractions })
 
           // The read tracker records an arrival the reader has not seen in its transient overlay:
           // until the cache write commits — and for a message never stored locally, for good — the
@@ -2201,16 +2206,16 @@ export const chatStore = createStore<ChatState>()(
             const write = durableWrite ?? (duplicate && !isNoLocalStore(duplicate)
               ? messageCache.saveMessageWithResult('chat', duplicate) : undefined)
             if (write) {
-              if (firstArrival && acceptedMessage && !undiscoverableChatArrivals.has(conversationId)) {
-                undiscoverableChatArrivals.set(conversationId, msg.id)
-              }
               void write.then(committed => {
                 if (!committed || !isCurrent) return
-                if (isCurrent() && undiscoverableChatArrivals.get(conversationId) === (duplicate?.id ?? msg.id)) {
-                  // A saved body cannot restore a conversation omitted from the sidebar state.
+                if (isCurrent() && !recoverableChatMetadata.has(conversationId)) {
                   const key = getScopedStorageKey()
-                  if (!writeKeyNow(key, () => JSON.stringify({ state: serializeState(get(), key) }))) return
-                  undiscoverableChatArrivals.delete(conversationId)
+                  const state = get()
+                  if (!state.conversationEntities.has(conversationId) || !state.conversationMeta.has(conversationId)) return
+                  if (!writeKeyNow(key, () => JSON.stringify({ state: serializeState(state, key) }))) return
+                  for (const id of state.conversationEntities.keys()) {
+                    if (state.conversationMeta.has(id)) recoverableChatMetadata.add(id)
+                  }
                 }
                 if (isCurrent() || isCurrent.discarded()) recover()
               })
@@ -2500,7 +2505,7 @@ export const chatStore = createStore<ChatState>()(
           const completed = replay.messages[0]
           const window = withChatMessageWindow(current, conversationId, { messages: rows.map((row, i) => i === index ? completed : row) })
           if (preview) draft.patchMeta(conversationId, { lastMessage: reconcileChatPreview(preview, completed, scope) ?? preview })
-          return { ...window, ...draft.commit(), ...(replay.pendingRetractions && { pendingRetractions: replay.pendingRetractions }) }
+          return { ...window, ...draft.commit() }
         })
         const persistCorrection = (pendingUpdates: Partial<StoredMessage>, targetId = messageId) => {
           if (!correctionActor) return
@@ -2616,7 +2621,6 @@ export const chatStore = createStore<ChatState>()(
           if (updatedMessage.isRetracted) updates = { ...updates, isRetracted: true, retractedAt: updatedMessage.retractedAt }
           // A forwarded copy holds the forwarded text: a deletion removes it from the resident row too.
           if (updatedMessage.isRetracted && updatedMessage.forwarded) updatedMessage = { ...updatedMessage, forwarded: undefined }
-          const pendingPatch = replay.pendingRetractions ? { pendingRetractions: replay.pendingRetractions } : {}
           if (messageIndex !== -1) updatedConvMessages[messageIndex] = updatedMessage
           const window = messageIndex !== -1
             ? withChatMessageWindow(state, conversationId, { messages: updatedConvMessages })
@@ -2690,11 +2694,11 @@ export const chatStore = createStore<ChatState>()(
           if (preview) {
             const draft = draftConversationMaps(state)
             if (draft.patchMeta(conversationId, { lastMessage: preview })) {
-              return { ...window, ...draft.commit(), ...pendingPatch }
+              return { ...window, ...draft.commit() }
             }
           }
 
-          return { ...window, ...pendingPatch }
+          return window ?? state
         })
 
         if (recountNeeded) void get().recomputeUnreadForConversation(conversationId)
@@ -2839,7 +2843,7 @@ export const chatStore = createStore<ChatState>()(
         const pendingSaved = recover ? writeKeyNow(key, () => JSON.stringify({ state: serializeState(get(), key) })) : false
         if (!recover) flushKey(key)
         // A target outside the resident window may still need a tombstone on disk.
-        void retractUnresidentChatTarget(conversationId, record, storageScopeAtStart, !!recover).then((outcome) => {
+        void retractUnresidentChatTarget(conversationId, record, storageScopeAtStart).then((outcome) => {
           if (outcome === 'unconfirmed') return
           if (outcome === 'pending') {
             if (pendingSaved) recover?.()
@@ -3260,7 +3264,7 @@ export const chatStore = createStore<ChatState>()(
         // deferred commits must not land in the new account's maps.
         conversationArchiveSaves.clear()
         chatMessageArrivals.clear()
-        undiscoverableChatArrivals.clear()
+        recoverableChatMetadata.clear()
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForAccountSwitch()
@@ -3272,7 +3276,7 @@ export const chatStore = createStore<ChatState>()(
         clearAllTypingTimeouts()
         conversationArchiveSaves.clear()
         chatMessageArrivals.clear()
-        undiscoverableChatArrivals.clear()
+        recoverableChatMetadata.clear()
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForLogout()

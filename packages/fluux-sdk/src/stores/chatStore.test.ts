@@ -56,6 +56,7 @@ vi.mock('../utils/messageCache', async (importOriginal) => {
       getMessages(...args).then((value: Message[]) => ({ status: 'ok' as const, value }))),
     getMessagesAround: vi.fn().mockResolvedValue([]),
     updateMessage: vi.fn().mockResolvedValue(undefined),
+    updateMessageWithResult: vi.fn().mockResolvedValue('updated'),
     updateMessageReactions: vi.fn().mockResolvedValue(true),
   }
 })
@@ -5359,7 +5360,7 @@ describe('chatStore', () => {
         id: 'msg-1',
         isRetracted: true,
       })
-      expect(chatStore.getState().pendingRetractions.get(convId) ?? []).toHaveLength(0)
+      expect(chatStore.getState().pendingRetractions.get(convId)).toMatchObject([{ targetId: 'msg-1' }])
     })
 
     // Review: a forwarded copy holds the forwarded text, so a deletion removes it from the resident row on every path.
@@ -5415,10 +5416,10 @@ describe('chatStore', () => {
       await chatStore.getState().loadMessagesFromCache(convId)
 
       expect(chatStore.getState().messages.get(convId)?.[0]).toMatchObject({ isRetracted: true })
-      expect(chatStore.getState().pendingRetractions.get(convId) ?? []).toHaveLength(0)
-      // Written through, so the tombstone survives a reload without the record.
+      expect(chatStore.getState().pendingRetractions.get(convId)).toMatchObject([{ targetId: 'msg-1' }])
+      // Hydration requests a durable row update before the pending record can be retired.
       await flushRetractionStorage()
-      expect(messageCache.updateMessage).toHaveBeenCalledWith(
+      expect(messageCache.updateMessageWithResult).toHaveBeenCalledWith(
         'chat',
         convId,
         'msg-1',
@@ -5441,7 +5442,7 @@ describe('chatStore', () => {
         id: 'msg-1',
         isRetracted: true,
       })
-      expect(chatStore.getState().pendingRetractions.get(convId) ?? []).toHaveLength(0)
+      expect(chatStore.getState().pendingRetractions.get(convId)).toMatchObject([{ targetId: 'msg-1' }])
       // The tombstone rides the archive write instead of racing it.
       expect(messageCache.saveMessages).toHaveBeenCalledWith('chat', [
         expect.objectContaining({ id: 'msg-1', isRetracted: true }),

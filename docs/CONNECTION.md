@@ -163,14 +163,16 @@ removes the mark if it did arrive. A manual disconnect marks nothing.
 Web Stream Management acknowledgements stop before the first message still
 waiting for decryption or a local message write. Stanzas handled later cannot
 move that count past the pending message. When the gap closes, Fluux sends an
-updated acknowledgement even if the server sent no new request. A first chat
-also needs its conversation and unread state on disk so the saved body can be
-found after reload. Retractions wait for a durable deletion or a durable pending
-record; rejected retractions and arrivals discarded by an intentional chat or
-room removal do not block later acknowledgements. A failed write leaves the
-gap open for server replay. Messages that are intentionally memory-only are
-handled at in-memory acceptance; Fluux never writes their payload to session
-storage.
+updated acknowledgement even if the server sent no new request. A first incoming
+message, including a reply to a locally sent message, needs saved conversation
+metadata so the app can find the body and recover unread state after reload.
+Retractions wait for a durable deletion or a durable pending record. When the
+missing target arrives, the pending record stays on disk until the verified
+ledger entry commits. Search cleanup does not delay acknowledgement. Rejected
+retractions and arrivals discarded by intentional chat or room removal do not
+block later acknowledgements. A failed authoritative write leaves the gap open
+for server replay. Messages that are intentionally memory-only are handled at
+in-memory acceptance; Fluux never writes their payload to session storage.
 
 Fluux checkpoints the exact acknowledgement count before sending it. Session
 snapshots also stop at the recoverable count. After a renderer crash without an

@@ -67,7 +67,7 @@ import * as timeline from './shared/messageTimeline'
 import { shouldUpdateLastMessage, shouldReplaceLastMessage, isPreviewableMessage, findLastNonIgnoredMessage, isResolvedSamePreview } from './shared/lastMessageUtils'
 import { derivePreviewAfterMerge } from './shared/previewState'
 import { addPendingRetraction, applyPendingRetractions, removePendingRetraction, type PendingRetraction } from './shared/pendingRetractions'
-import { retractRoomMessageInStorage, retractUnresidentRoomTarget } from './shared/retractionStorage'
+import { persistPendingRetractionTombstones, retractRoomMessageInStorage, retractUnresidentRoomTarget } from './shared/retractionStorage'
 import { rowRefOfPointer } from './shared/readPointer'
 import {
   foldPendingRemoteDisplayed,
@@ -570,7 +570,6 @@ const roomArchiveMerge = createArchiveMerge<RoomMessage>('room', {
   replayRetractions: (roomJid, page) => {
     if (!roomStore.getState().rooms.has(roomJid)) return page
     const replay = resolveRoomPendingRetractions(roomStore.getState(), roomJid, page, { persist: false })
-    if (replay.pendingRetractions) roomStore.setState({ pendingRetractions: replay.pendingRetractions })
     return replay.messages
   },
   lastHeldTimestamp: (roomJid) => roomStore.getState().getRoomLastTimestamp(roomJid),
@@ -838,7 +837,7 @@ function resolveRoomPendingRetractions(
   roomJid: string,
   slice: StoredRoomMessage[],
   options: { persist?: boolean } = {}
-): { messages: StoredRoomMessage[]; pendingRetractions?: RoomState['pendingRetractions'] } {
+): { messages: StoredRoomMessage[] } {
   const pending = state.pendingRetractions.get(roomJid)
   if (!pending || pending.length === 0) return { messages: slice }
 
@@ -849,17 +848,29 @@ function resolveRoomPendingRetractions(
   )
   if (remaining.length === pending.length) return { messages }
 
-  if (options.persist !== false) {
-    for (const { message, retractedAt } of resolved) {
-      void retractRoomMessageInStorage(roomJid, message, { retractedAt, ...moderationMetadata(message) })
-    }
-  }
-
-  const nextPending = new Map(state.pendingRetractions)
-  if (remaining.length === 0) nextPending.delete(roomJid)
-  else nextPending.set(roomJid, remaining)
-  savePendingRetractionsToStorage(nextPending)
-  return { messages, pendingRetractions: nextPending }
+  const accountScope = getStorageScopeJid()
+  const isCurrent = captureRoomCacheRead(roomJid)
+  const resolvedRecords = new Set(pending.filter(record => !remaining.includes(record)))
+  const durability = options.persist === false
+    ? persistPendingRetractionTombstones({ kind: 'room', entityId: roomJid, accountScope }, resolved)
+    : Promise.all(resolved.map(({ message, retractedAt }) =>
+        retractRoomMessageInStorage(roomJid, message, { retractedAt, ...moderationMetadata(message) }, accountScope, true)
+      )).then(results => results.every(Boolean))
+  void durability.then(confirmed => {
+    if (!confirmed || !isCurrent()) return
+    roomStore.setState(current => {
+      const existing = current.pendingRetractions.get(roomJid)
+      if (!existing) return current
+      const retained = existing.filter(record => !resolvedRecords.has(record))
+      if (retained.length === existing.length) return current
+      const next = new Map(current.pendingRetractions)
+      if (retained.length) next.set(roomJid, retained)
+      else next.delete(roomJid)
+    savePendingRetractionsToStorage(next, accountScope)
+      return { pendingRetractions: next }
+    })
+  }, error => logWarn(`Failed to confirm retraction tombstone: ${String(error)}`))
+  return { messages }
 }
 
 /**
@@ -1003,7 +1014,6 @@ function commitCachedRoomMessages(state: RoomState, roomJid: string, rawMerged: 
   return {
     ...written,
     roomMeta: newMeta,
-    ...(resolvedRetractions.pendingRetractions ? { pendingRetractions: resolvedRetractions.pendingRetractions } : {}),
   }
 }
 
@@ -2318,7 +2328,6 @@ export const roomStore = createStore<RoomState>()(
     // below so it persists the tombstone — patching afterwards would race it.
     const arrival = resolveRoomPendingRetractions(get(), roomJid, [incoming], { persist: false })
     const messageToAdd = messageCache.reconcileRoomRetraction(arrival.messages[0])
-    if (arrival.pendingRetractions) set({ pendingRetractions: arrival.pendingRetractions })
 
     // The read tracker records an arrival the reader has not seen in its transient overlay:
     // until the cache write commits — and for a message never stored locally, for good — the
@@ -2779,7 +2788,7 @@ export const roomStore = createStore<RoomState>()(
               const written = withRoomMessageWindow(current, roomJid, rows.map((row, i) => i === index ? completed : row))
               const previewPatch = commitRoomCorrectionPreview(current, roomJid, completed.isRetracted
                 ? { ...message, isRetracted: true, retractedAt: completed.retractedAt } : message)
-              return { ...written, ...previewPatch, ...(replay.pendingRetractions && { pendingRetractions: replay.pendingRetractions }) }
+              return { ...written, ...previewPatch }
             })
             void searchIndex.updateMessage(message, scope.jid).catch(error => logWarn(`Failed to index correction: ${String(error)}`))
             if (isCurrent()) onCorrectionResolved?.(message, isCurrent)
@@ -2832,7 +2841,6 @@ export const roomStore = createStore<RoomState>()(
         if (!applicable) return state
         updates = applicable
       }
-      let pendingPatch: Partial<Pick<RoomState, 'pendingRetractions'>> = {}
       let updatedMessage: StoredRoomMessage | undefined
       const newMessages = targetIdx === -1 ? resident : resident.map((msg, i) => {
         if (i !== targetIdx) return msg
@@ -2845,7 +2853,6 @@ export const roomStore = createStore<RoomState>()(
         const replay = resolveRoomPendingRetractions(state, roomJid, [updatedMessage], { persist: false })
         updatedMessage = replay.messages[0]
         if (updatedMessage.isRetracted) updates = { ...updates, isRetracted: true, retractedAt: updatedMessage.retractedAt }
-        if (replay.pendingRetractions) pendingPatch = { pendingRetractions: replay.pendingRetractions }
         return updatedMessage
       })
 
@@ -2905,7 +2912,7 @@ export const roomStore = createStore<RoomState>()(
       const written = withRoomMessageWindow(state, roomJid, newMessages)
       if (!written) return state
 
-      const result: Partial<RoomState> = { ...written, ...pendingPatch }
+      const result: Partial<RoomState> = { ...written }
       if (updatedMessage) {
         if (correctionActor || updates.isEdited || updates.correctionRevision || updates.correctionStanzaIds || contentRecovery) {
           Object.assign(result, commitRoomCorrectionPreview(state, roomJid, { ...updatedMessage, ...(contentRecovery && { contentRecovery }) }))
@@ -3022,7 +3029,7 @@ export const roomStore = createStore<RoomState>()(
     // The target is not resident, but it may well be CACHED — and the cache is
     // where its identity is still canonical. Resolve and tombstone it there now,
     // instead of leaving the body readable until something reloads the message.
-    void retractUnresidentRoomTarget(roomJid, record, storageScopeAtStart, !!recover).then((outcome) => {
+    void retractUnresidentRoomTarget(roomJid, record, storageScopeAtStart).then((outcome) => {
       if (outcome === 'unconfirmed') return
       if (outcome === 'pending') {
         if (pendingSaved) recover?.()

@@ -20,6 +20,7 @@ import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { rosterStore } from '../stores/rosterStore'
 import * as messageCache from '../utils/messageCache'
+import * as searchIndex from '../utils/searchIndex'
 import { openDB } from 'idb'
 import * as chatPersistence from '../stores/shared/throttledStorage'
 import { NS_RETRACT } from './namespaces'
@@ -661,9 +662,15 @@ describe('stream management resumption against a controlled XMPP server', { time
       return Number(server.last('a')?.attrs.h)
     }
 
-    it('can restore the first chat and its unread after acknowledging the saved body, without a trailing metadata write', async () => {
+    it.each(['first contact message', 'first reply after a local send'] as const)('restores one unread after acknowledging the saved %s without a trailing metadata write', async arrival => {
       chatPersistence.flush()
       const trailing = vi.spyOn(chatPersistence, 'schedule').mockImplementation(() => {})
+      if (arrival === 'first reply after a local send') {
+        chatStore.getState().addConversation({ id: bob, name: 'Bob', type: 'chat', unreadCount: 0 })
+        const outgoing = await client.messages.sendMessage(bob, 'I have reached the station')
+        expect(chatStore.getState().conversations.get(bob)?.lastMessage?.id).toBe(outgoing)
+        expect(JSON.parse(localStorage.getItem(`xmpp-chat-storage:${alice}`) ?? 'null')?.state?.conversationEntities?.some(([jid]: [string]) => jid === bob) ?? false).toBe(false)
+      }
       const id = 'first-message-from-bob'
       const body = 'Are you at the station yet?'
       server.sendChat(id, body)
@@ -704,6 +711,69 @@ describe('stream management resumption against a controlled XMPP server', { time
       }
     })
 
+    const retract = (target: string) => server.sendStanza(`<message xmlns="jabber:client" from="${bob}/phone" to="${alice}/web" type="chat" id="retract-${target}"><retract xmlns="${NS_RETRACT}" id="${target}"/></message>`)
+
+    it('keeps an acknowledged pending retraction on disk while the target and verified ledger writes are held', async () => {
+      const id = 'late-bob-message'
+      const stateFromDisk = () => JSON.parse(localStorage.getItem(`xmpp-chat-storage:${alice}`) ?? 'null')?.state
+      const pendingFromDisk = () => (stateFromDisk()?.pendingRetractions ?? []).flatMap(([, records]: [string, Array<{ targetId: string }>]) => records.map(record => record.targetId))
+      retract(id)
+      await until(() => pendingFromDisk().includes(id))
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const releaseCache = await holdStoreWrites(`fluux-message-cache:${alice}`, 'messages-canonical', id)
+      let releaseLedger: (() => Promise<void>) | undefined
+      try {
+        releaseLedger = await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
+        chatStore.setState({ activeConversationId: bob })
+        server.sendChat(id, 'Use the old station entrance')
+        await until(() => chatStore.getState().messages.get(bob)?.some(message => message.id === id && message.isRetracted) === true)
+        expect(await readAck()).toBe(before)
+        chatPersistence.flush()
+        expect(pendingFromDisk()).toEqual([id])
+        await releaseLedger()
+        await until(() => !chatStore.getState().pendingRetractions.has(bob))
+        chatPersistence.flush()
+        expect(pendingFromDisk()).toEqual([])
+        await releaseCache()
+        await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.isRetracted).toBe(true))
+        expect(await readAck()).toBe(before + 1)
+      } finally {
+        await releaseCache()
+        await releaseLedger?.()
+      }
+    })
+
+    it('acknowledges the next saved stanza when removing only the search copy fails', async () => {
+      const id = 'retraction-with-unavailable-search'
+      chatStore.setState({ activeConversationId: bob })
+      server.sendChat(id, 'Leave the key under the mat')
+      await until(() => chatStore.getState().messages.get(bob)?.some(message => message.id === id) === true)
+      expect(await readAck()).toBe(server.sent)
+      vi.spyOn(searchIndex, 'removeMessage').mockRejectedValueOnce(new Error('Search index unavailable'))
+      retract(id)
+      server.sendStanza(chatStanza('after-search-failure', 'The spare key is in the drawer', `${carol}/phone`))
+      await vi.waitFor(async () => {
+        expect((await messageCache.getMessage('chat', bob, id))?.isRetracted).toBe(true)
+        expect((await messageCache.getMessage('chat', carol, 'after-search-failure'))?.body).toBe('The spare key is in the drawer')
+      })
+      expect(await readAck()).toBe(server.sent)
+    })
+
+    it('holds the acknowledgement when only the authoritative cache deletion fails', async () => {
+      const id = 'retraction-with-unavailable-cache'
+      chatStore.setState({ activeConversationId: bob })
+      server.sendChat(id, 'Use the side entrance')
+      await until(() => chatStore.getState().messages.get(bob)?.some(message => message.id === id) === true)
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      vi.spyOn(messageCache, 'updateMessageWithResult').mockResolvedValueOnce('failed')
+      retract(id)
+      server.sendStanza(chatStanza('after-cache-failure', 'The main door is open', `${carol}/phone`))
+      await vi.waitFor(async () => expect((await messageCache.getMessage('chat', carol, 'after-cache-failure'))?.body).toBe('The main door is open'))
+      expect(await readAck()).toBe(before)
+    })
+
     it('leaves a retraction outside the acknowledgement and snapshot until its cache and ledger writes commit', async () => {
       const id = 'message-bob-retracts'
       const body = 'The first train is cancelled'
@@ -717,7 +787,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       let releaseLedger: (() => Promise<void>) | undefined
       try {
         releaseLedger = await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
-        server.sendStanza(`<message xmlns="jabber:client" from="${bob}/phone" to="${alice}/web" type="chat" id="retract-bob"><retract xmlns="${NS_RETRACT}" id="${id}"/></message>`)
+        retract(id)
         await until(() => chatStore.getState().messages.get(bob)?.some(message => message.id === id && message.isRetracted) === true)
         expect(await readAck()).toBe(before)
         client.persistSmState()

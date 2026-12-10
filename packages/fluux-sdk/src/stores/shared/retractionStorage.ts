@@ -41,6 +41,24 @@ import { type PendingRetraction } from './pendingRetractions'
 
 export type PendingRetractionOutcome = 'pending' | 'consumed' | 'resolved' | 'unconfirmed'
 
+function removeRetractedSearchCopy(...args: Parameters<typeof searchIndex.removeMessage>): void {
+  // Search suppresses verified retractions even before physical index cleanup finishes.
+  void searchIndex.removeMessage(...args).catch(error => console.warn('Failed to remove retracted message from search:', error))
+}
+
+/** A pending record can be retired only after its author-verified replacement survives reload. */
+export async function persistPendingRetractionTombstones(
+  scope: RetractionScope & { accountScope: string | null },
+  resolved: ReadonlyArray<{ message: Message | RoomMessage; retractedAt: Date }>,
+): Promise<boolean> {
+  if (resolved.length === 0) return true
+  for (const { message, retractedAt } of resolved) {
+    const aliases = 'roomJid' in message ? roomRetractionAliases(message) : chatRetractionAliases(message)
+    noteRetractedIdentity(scope, aliases, message, retractedAt.getTime(), moderationMetadata(message))
+  }
+  return persistRetractionLedger(scope.accountScope)
+}
+
 /**
  * Apply a retraction to the durable copies of a KNOWN chat message.
  *
@@ -115,8 +133,8 @@ export async function retractChatMessageInStorage(
     if (requireRecoverable) {
       if (await messageCache.updateMessageWithResult(...args) === 'failed') cacheConfirmed = false
     } else await messageCache.updateMessage(...args)
-    await searchIndex.removeMessage(target, storageScope, { ids, identityKeys })
     redactSavedCopy(buildSavedMessage({ ...target, isRetracted: true }, connectionStore.getState().jid ?? ''))
+    removeRetractedSearchCopy(target, storageScope, { ids, identityKeys })
   }
   return !requireRecoverable || (cacheConfirmed && await persistRetractionLedger(storageScope))
 }
@@ -164,12 +182,8 @@ export async function retractRoomMessageInStorage(
     if (requireRecoverable) {
       if (await messageCache.updateMessageWithResult(...args) === 'failed') cacheConfirmed = false
     } else await messageCache.updateMessage(...args)
-    await searchIndex.removeMessage(
-      target.message,
-      storageScope,
-      { identityKeys: target.identityKeys, ids: target.ids }
-    )
     redactSavedCopy(buildSavedMessage({ ...target.message, isRetracted: true }, connectionStore.getState().jid ?? ''))
+    removeRetractedSearchCopy(target.message, storageScope, { identityKeys: target.identityKeys, ids: target.ids })
   }
   return !requireRecoverable || (cacheConfirmed && await persistRetractionLedger(storageScope))
 }
@@ -185,7 +199,6 @@ export async function retractUnresidentChatTarget(
   conversationId: string,
   record: PendingRetraction,
   storageScope: string | null = getStorageScopeJid(),
-  requireRecoverable = false,
 ): Promise<PendingRetractionOutcome> {
   const scope: RetractionScope = { kind: 'chat', entityId: conversationId, accountScope: storageScope }
   notePendingRetractionIdentity(scope, record.targetId, record)
@@ -213,7 +226,7 @@ export async function retractUnresidentChatTarget(
     { retractedAt: new Date(record.retractedAt) },
     storageScope,
     record.targetId,
-    requireRecoverable,
+    true,
   )
   if (!recoverable) return 'unconfirmed'
   consumePendingRetractionIdentity(
@@ -239,7 +252,6 @@ export async function retractUnresidentRoomTarget(
   roomJid: string,
   record: PendingRetraction,
   storageScope: string | null = getStorageScopeJid(),
-  requireRecoverable = false,
 ): Promise<'pending' | 'consumed' | 'unconfirmed' | { message: RoomMessage }> {
   const scope: RetractionScope = { kind: 'room', entityId: roomJid, accountScope: storageScope }
   notePendingRetractionIdentity(scope, record.targetId, record)
@@ -263,7 +275,7 @@ export async function retractUnresidentRoomTarget(
     target,
     { retractedAt: new Date(record.retractedAt), ...record.moderation },
     storageScope,
-    requireRecoverable,
+    true,
   )
   if (!recoverable) return 'unconfirmed'
   consumePendingRetractionIdentity(

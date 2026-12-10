@@ -1142,7 +1142,7 @@ describe('retraction propagates to the cache and the search index', () => {
         (message) => message.id === target.id
       )
       expect(residentTarget?.isRetracted).toBe(true)
-      expect(roomStore.getState().pendingRetractions.get(ROOM) ?? []).toHaveLength(0)
+      await vi.waitFor(() => expect(roomStore.getState().pendingRetractions.get(ROOM)).toBeUndefined())
     })
 
     it('retains an unresolved actor after an unauthorized cache probe', async () => {
