@@ -8,9 +8,9 @@
  *    message array for the virtualized list (whose windowed DOM lacks the date
  *    separators the DOM path reads).
  *
- * Output mirrors the long-standing inline formatter: messages grouped by date,
- * each date preceded by a "— Weekday, Month D, YYYY —" header (blank line between
- * groups), each message as "From HH:MM\nbody". Returns null when fewer than two
+ * Each group starts with a full date in the reader's locale (rather than a
+ * relative label like Today, which would lose meaning after pasting). Each
+ * message is written as "From HH:MM\nbody". Returns null when fewer than two
  * messages carry text — single-message selections fall back to the browser's
  * native copy.
  *
@@ -31,7 +31,7 @@ export interface CopyMessageMeta {
 
 export function buildCopyText(
   messages: CopyMessageMeta[],
-  opts: { fallbackDate?: string } = {},
+  opts: { fallbackDate?: string; locale?: string } = {},
 ): string | null {
   // Only messages that carry text participate; a single message is left to the
   // native browser copy. Whitespace-only counts as absent — a message that would
@@ -56,13 +56,14 @@ export function buildCopyText(
     else byDate.set(key, [msg])
   }
 
+  const headingFormat = new Intl.DateTimeFormat(opts.locale ? [opts.locale, 'en-US'] : 'en-US', { dateStyle: 'full' })
   const lines: string[] = []
   const sortedDates = [...byDate.keys()].sort()
   sortedDates.forEach((dateStr, dateIndex) => {
     if (dateIndex > 0) lines.push('')
     let header: string
     try {
-      header = format(parseISO(dateStr), 'EEEE, MMMM d, yyyy')
+      header = headingFormat.format(parseISO(dateStr))
     } catch {
       header = dateStr
     }

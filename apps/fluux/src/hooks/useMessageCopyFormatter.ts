@@ -149,7 +149,7 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
           if (i0 !== -1 && i1 !== -1) {
             const lo = Math.min(i0, i1)
             const hi = Math.max(i0, i1)
-            setClipboard(buildCopyText(msgs.slice(lo, hi + 1).map(format)))
+            setClipboard(buildCopyText(msgs.slice(lo, hi + 1).map(format), { locale }))
             return
           }
         }
@@ -157,7 +157,7 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
       }
 
       // DOM path: collect metadata from the mounted rows the selection intersects.
-      setClipboard(buildCopyText(collectDomSelection(container, range)))
+      setClipboard(buildCopyText(collectDomSelection(container, range), { locale }))
     }
 
     container.addEventListener('copy', handleCopy)
