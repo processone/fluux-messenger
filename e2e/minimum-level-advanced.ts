@@ -166,6 +166,7 @@ test.describe('minimum level inline guide', () => {
       await summary.focus()
       await page.keyboard.press('Enter')
       await expect(summary).toMatchAriaSnapshot(`- button "${copy.tlsHelp.minimumTitle}" [expanded]`)
+      await expect(summary).toHaveCSS('outline-width', '2px')
       expect(await guide.locator('summary + div > :first-child').textContent()).toBe(copy.tlsHelp.rule)
       await shot(page, `guide-${locale}-${surface}-${width}-start`, info)
       for (const text of [copy.tlsHelp.none, copy.tlsHelp.accept1, copy.tlsHelp.accept2, copy.tlsHelp.accept3, copy.tlsHelp.availability, copy.tlsHelp.scope, copy.tlsHelp.requirements, copy.tlsHelp.level1, copy.tlsHelp.level2, copy.tlsHelp.level3, copy.profile.tls.hybridNote]) {
@@ -187,6 +188,11 @@ test.describe('minimum level inline guide', () => {
       await page.keyboard.press('Space')
       await expect(guide).not.toHaveAttribute('open')
       await expect(summary).toBeFocused()
+      await summary.click()
+      await expect(guide).toHaveAttribute('open')
+      await expect(summary).toHaveCSS('outline-style', 'none')
+      await summary.click()
+      await expect(guide).not.toHaveAttribute('open')
       if (surface === 'signin') {
         await page.locator('#jid').fill('alex@')
         await expect(select).toBeDisabled()

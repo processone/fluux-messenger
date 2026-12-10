@@ -23,7 +23,7 @@ export function TlsLevelHelp({ minimum = false }: { minimum?: boolean }) {
   const [expanded, setExpanded] = useState(false)
   if (platform().shell === 'web') return null
   return <details onToggle={event => setExpanded(event.currentTarget.open)} className="min-w-0 text-sm text-fluux-muted">
-    <summary role="button" aria-expanded={expanded} aria-controls={contentId} className="cursor-pointer rounded py-2 text-fluux-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fluux-brand">
+    <summary role="button" aria-expanded={expanded} aria-controls={contentId} className="cursor-pointer rounded py-2 text-fluux-text">
       {t(minimum ? 'tlsHelp.minimumTitle' : 'tlsHelp.liveTitle')}
     </summary>
     <div id={contentId} className="space-y-3 break-words py-2">
