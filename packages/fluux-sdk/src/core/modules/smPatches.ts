@@ -112,6 +112,7 @@ const DEBOUNCE_MS = 250
 export interface SmPatchState {
   smAckDebounceTimer: ReturnType<typeof setTimeout> | null
   sendAck: (() => Promise<void>) | null
+  acknowledgeRecovered: (() => void) | null
   /** Send acks without debouncing; kept across reconnects like the client state. */
   ackImmediately: boolean
 }
@@ -121,6 +122,7 @@ export function createSmPatchState(): SmPatchState {
   return {
     smAckDebounceTimer: null,
     sendAck: null,
+    acknowledgeRecovered: null,
     ackImmediately: false,
   }
 }
@@ -134,9 +136,8 @@ function sendFreshAck(state: SmPatchState): Promise<void> {
 }
 
 /**
- * Switch between debounced and immediate acks. Entering immediate mode also
- * acknowledges everything received so far: XEP-0198 lets a client send <a/>
- * at any time, without waiting for the server's <r/>.
+ * Entering immediate mode acknowledges the recoverable prefix without waiting
+ * for a server request, as XEP-0198 allows.
  */
 export function setSmAckImmediate(state: SmPatchState, xmppClient: Client | null, immediate: boolean): void {
   state.ackImmediately = immediate
@@ -148,8 +149,8 @@ export function setSmAckImmediate(state: SmPatchState, xmppClient: Client | null
  * Debounce SM ack responses to reduce traffic during high-volume periods.
  *
  * Wraps entity.send() to intercept `<a xmlns="urn:xmpp:sm:3" h="N"/>` stanzas
- * and debounce them. When the timer fires, it sends a fresh ack with the latest
- * sm.inbound value (which may have advanced since the original <r/>).
+ * and debounce them. Evaluate the recoverable count when replying, not when
+ * xmpp.js first creates an ack in response to <r/>.
  *
  * Guard: only patches real xmpp.js clients — test mocks (which lack outbound_q)
  * are left untouched.
@@ -157,33 +158,44 @@ export function setSmAckImmediate(state: SmPatchState, xmppClient: Client | null
 export function patchSmAckDebounce(
   state: SmPatchState,
   xmppClient: Client,
+  recoverableInbound: () => number,
   checkpoint: (id: string, inbound: number) => void,
 ): void {
   const sm = xmppClient.streamManagement
   if (!Array.isArray(sm?.outbound_q)) return
 
   const originalSend = xmppClient.send.bind(xmppClient)
+  let partialAck: { id: string | null; h: number } | undefined
   const sendAck = () => {
-    const h = sm.inbound
+    const h = recoverableInbound()
     // The server can discard these stanzas as soon as it sees the ack. Record
     // exactly this h before writing to the socket, not when the server asks.
     if (sm.enabled && sm.id) checkpoint(sm.id, h)
+    partialAck = h < sm.inbound ? { id: sm.id, h } : undefined
     return originalSend(xml('a', { xmlns: NS_SM, h: String(h) }))
   }
   state.sendAck = sendAck
+  state.acknowledgeRecovered = () => {
+    // A server that already got a partial response need not send another <r/>.
+    if (!partialAck || partialAck.id !== sm.id || !sm.enabled || recoverableInbound() <= partialAck.h || state.smAckDebounceTimer) return
+    if (state.ackImmediately) void sendAck().catch(() => {})
+    else void scheduleAck()
+  }
+
+  function scheduleAck(): Promise<void> {
+    if (state.smAckDebounceTimer) clearTimeout(state.smAckDebounceTimer)
+    return new Promise<void>((resolve) => {
+      state.smAckDebounceTimer = setTimeout(() => {
+        state.smAckDebounceTimer = null
+        sendAck().then(resolve, resolve)
+      }, DEBOUNCE_MS)
+    })
+  }
 
   xmppClient.send = ((stanza: Element): Promise<void> => {
     if (stanza.name === 'a' && stanza.attrs?.xmlns === NS_SM) {
       if (state.ackImmediately) return sendFreshAck(state).catch(() => {})
-      if (state.smAckDebounceTimer) {
-        clearTimeout(state.smAckDebounceTimer)
-      }
-      return new Promise<void>((resolve) => {
-        state.smAckDebounceTimer = setTimeout(() => {
-          state.smAckDebounceTimer = null
-          sendAck().then(resolve, resolve)
-        }, DEBOUNCE_MS)
-      })
+      return scheduleAck()
     }
     return originalSend(stanza)
   }) as Client['send']
@@ -480,4 +492,5 @@ export function clearSmAckDebounce(state: SmPatchState): void {
     state.smAckDebounceTimer = null
   }
   state.sendAck = null
+  state.acknowledgeRecovered = null
 }

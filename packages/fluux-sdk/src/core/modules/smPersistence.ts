@@ -406,7 +406,7 @@ export class SmPersistence {
    *
    * @param xmpp - The xmpp.js client instance (may be null after socket death)
    */
-  getState(xmpp: SmStateSource | null): SmStateCache | null {
+  getState(xmpp: SmStateSource | null, inbound = xmpp?.streamManagement?.inbound ?? 0): SmStateCache | null {
     const sm = xmpp?.streamManagement
     if (sm?.id) {
       // Capture total outbound: already-acked (sm.outbound) + still-pending (outbound_q).
@@ -420,7 +420,7 @@ export class SmPersistence {
       this.cache = {
         id: sm.id,
         ...(boundJid ? { boundJid } : {}),
-        inbound: sm.inbound || 0,
+        inbound,
         outbound: (sm.outbound || 0) + pendingOutbound,
         // A frozen live object read after the interruption is not a fresh capture.
         timestamp: previous?.interruptedAt != null ? previous.timestamp : Date.now(),

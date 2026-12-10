@@ -18,15 +18,24 @@ import type { SessionState, StorageAdapter } from './types'
 import { roomStore } from '../stores/roomStore'
 import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
+import { rosterStore } from '../stores/rosterStore'
+import * as messageCache from '../utils/messageCache'
+import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
 import { createInMemoryFastTokenStorage, saveFastToken } from './fastTokenStorage'
 import { localStorageMock } from './sideEffects.testHelpers'
-import { sessionStorageAdapter } from '../utils/sessionStorageAdapter'
+import { inboundAckStorageKey, sessionStorageAdapter } from '../utils/sessionStorageAdapter'
 
 Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock, writable: true })
 
 const FRAMING = 'urn:ietf:params:xml:ns:xmpp-framing'
 const SM = 'urn:xmpp:sm:3'
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
+function deferred() {
+  let resolve!: () => void
+  const promise = new Promise<void>(done => { resolve = done })
+  return { promise, resolve }
+}
 async function until(cond: () => boolean, ms = 15000) {
   const end = Date.now() + ms
   while (!cond()) {
@@ -479,6 +488,124 @@ describe('stream management resumption against a controlled XMPP server', { time
     expect(received).toEqual(activity === 'active'
       ? ['before-crash', duringDebounce, 'while-away']
       : ['before-crash', 'while-away'])
+  })
+
+  // FLM-1236 review: later stanzas cannot make an earlier unfinished message safe to skip.
+  it.each(['active', 'inactive'] as const)('acks only the recoverable prefix on an %s page, then catches up without another request', async activity => {
+    stubSessionStorage(new Map())
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    messageCache._resetDBForTesting()
+    chatStore.getState().reset()
+    const first = 'waiting-for-cache'
+    const second = 'saved-out-of-order'
+    const heldWrite = deferred()
+    const secondSaved = deferred()
+    const save = messageCache.saveMessageWithResult
+    const cacheWrite = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (kind, message) => {
+      if (message.id === first) await heldWrite.promise
+      const result = await save(kind, message)
+      if (message.id === second) secondSaved.resolve()
+      return result
+    })
+    try {
+      client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter, shouldAutoReconnect: () => false })
+      await client.connect({
+        jid: 'alice@example.com', password: 'secret', server: `ws://localhost:${server.port}`,
+        skipDiscovery: true, resource: 'web',
+      })
+      await until(() => server.count('enable') === 1 && client.getStreamManagementState() !== null)
+      rosterStore.getState().addOrUpdateContact({ jid: 'bob@example.com', name: 'Bob', presence: 'offline', subscription: 'both' })
+      if (activity === 'inactive') {
+        const initialAcks = server.count('a')
+        client.setClientState('inactive')
+        await until(() => server.count('a') > initialAcks)
+      }
+      server.answering = false
+      const before = server.sent
+      const acks = server.count('a')
+      server.sendChat(first, 'See you at the station')
+      server.sendChat(second, 'I will wait by the clock')
+      await secondSaved.promise
+      expect((await messageCache.getMessage('chat', 'bob@example.com', second))?.body).toBe('I will wait by the clock')
+      expect(await messageCache.getMessage('chat', 'bob@example.com', first)).toBeNull()
+
+      server.requestAck()
+      await until(() => server.count('a') > acks)
+      expect(server.last('a')?.attrs.h).toBe(String(before))
+      client.persistSmState()
+      const saved = await sessionStorageAdapter.getSessionState('alice@example.com')
+      expect(saved?.smInbound).toBe(before)
+      expect(JSON.parse(sessionStorage.getItem(inboundAckStorageKey('alice@example.com')) ?? '{}')).toEqual({ id: saved?.smId, inbound: before })
+
+      heldWrite.resolve()
+      await until(() => server.count('a') > acks + 1)
+      expect(server.last('a')?.attrs.h).toBe(String(before + 2))
+      expect((await messageCache.getMessage('chat', 'bob@example.com', first))?.body).toBe('See you at the station')
+    } finally {
+      heldWrite.resolve()
+      cacheWrite.mockRestore()
+      await client?.disconnect()
+      chatStore.getState().reset()
+      messageCache._resetDBForTesting()
+    }
+  })
+
+  // FLM-1236 review: a replay on a surviving page can match a row whose write never finished.
+  it('does not acknowledge a replay against a resident-only duplicate', async () => {
+    stubSessionStorage(new Map())
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    messageCache._resetDBForTesting()
+    chatStore.getState().reset()
+    const id = 'in-memory-during-reconnect'
+    const body = 'The train is at platform two'
+    const received = deferred()
+    const resumeWrite = deferred()
+    const save = messageCache.saveMessageWithResult
+    const cacheWrite = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (kind, message) => {
+      if (message.id !== id) return save(kind, message)
+      received.resolve()
+      await resumeWrite.promise
+      return save(kind, message)
+    })
+    try {
+      client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter })
+      await client.connect({
+        jid: 'alice@example.com', password: 'secret', server: `ws://localhost:${server.port}`,
+        skipDiscovery: true, resource: 'web',
+      })
+      await until(() => server.count('enable') === 1 && client.getStreamManagementState() !== null)
+      rosterStore.getState().addOrUpdateContact({ jid: 'bob@example.com', name: 'Bob', presence: 'offline', subscription: 'both' })
+      const peer = 'bob@example.com'
+      chatStore.setState({ activeConversationId: peer })
+      server.answering = false
+      const before = server.sent
+      server.sendChat(id, body)
+      await received.promise
+      expect(chatStore.getState().messages.get(peer)?.map(message => message.id)).toEqual([id])
+      expect(await messageCache.getMessage('chat', peer, id)).toBeNull()
+
+      server.held = [chatStanza(id, body)]
+      server.drop()
+      await until(() => server.count('resume') === 1 && client.getStreamManagementState()?.id === server.last('resume')?.attrs.previd)
+      expect(server.last('resume')?.attrs.h).toBe(String(before))
+      const acks = server.count('a')
+      server.requestAck()
+      await until(() => server.count('a') > acks)
+      expect(server.last('a')?.attrs.h).toBe(String(before))
+      expect(chatStore.getState().messages.get(peer)?.map(message => message.id)).toEqual([id])
+
+      resumeWrite.resolve()
+      await until(() => server.count('a') > acks + 1)
+      expect(server.last('a')?.attrs.h).toBe(String(before + 1))
+      expect((await messageCache.getMessage('chat', peer, id))?.body).toBe(body)
+    } finally {
+      resumeWrite.resolve()
+      cacheWrite.mockRestore()
+      client?.cancelReconnect()
+      await client?.disconnect()
+      chatStore.getState().reset()
+      messageCache._resetDBForTesting()
+    }
   })
 
   // Room messages sent while the client was away come back in that resend, stamped by the

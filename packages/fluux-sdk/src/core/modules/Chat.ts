@@ -89,6 +89,7 @@ import { parseXMPPError, formatXMPPError } from '../../utils/xmppError'
 import { archiveReference, senderReference } from '../../utils/messageIdentity'
 import type { MAM } from './MAM'
 import type { CorrectionReceipts } from './CorrectionReceipts'
+import { holdInboundRecovery, shareInboundRecovery } from './inboundRecovery'
 import type { StanzaClaim } from '../stanzaRouting'
 
 /**
@@ -275,6 +276,7 @@ export class Chat extends BaseModule {
           ?? stanza.getChild('delay', NS_DELAY)
           ?? delayEl
         if (this.replayedStanzas.has(stanza)) this.replayedStanzas.add(forwardedMessage)
+        shareInboundRecovery(stanza, forwardedMessage)
         return this.handleMessageInternal(forwardedMessage, {
           isCarbonCopy: true,
           isSentCarbon: !!carbonSent,
@@ -372,6 +374,7 @@ export class Chat extends BaseModule {
 
       const receiveWhisper = (whisper: RoomMessage | null) => {
         if (!whisper) return null
+        shareInboundRecovery(stanza, whisper)
         this.deps.emitSDK('room:whisper', {
           roomJid: whisper.roomJid,
           message: whisper,
@@ -393,9 +396,11 @@ export class Chat extends BaseModule {
           const scope = captureStorageScope()
           const jid = this.deps.getCurrentJid()
           const manager = this.deps.getE2EEManager?.()
+          const recover = holdInboundRecovery(stanza)
           void pending.then(current => {
             if (!current || !scope.isCurrent() || jid !== this.deps.getCurrentJid() || manager !== this.deps.getE2EEManager?.()) return
             if (!correctWhisper()) receiveWhisper(fallback)
+            recover?.()
           })
           return { handled: true }
         }
@@ -608,6 +613,7 @@ export class Chat extends BaseModule {
       ? this.deps.stores?.connection?.beginUpdate?.(room ? [`room:${peer}`, 'rooms'] : [`chat:${peer}`, 'messages'])
       : undefined
     const finish = this.correctionReceipts.begin(stanza)
+    const recover = holdInboundRecovery(stanza)
     try {
       await decryptStanzaInPlace(stanza, manager, peer, 'live', {
         isSelfOutgoing, entityKind: this.badgeEntityKind(stanza),
@@ -615,6 +621,7 @@ export class Chat extends BaseModule {
       if (!scope.isCurrent() || jid !== this.deps.getCurrentJid() || manager !== this.deps.getE2EEManager?.()) return
       this.handleMessageInternal(stanza, context)
       if (room && delayed) await this.deps.stores?.room.waitForMessageArrivals?.(peer)
+      recover?.()
     } finally {
       endUpdate?.()
       finish()
@@ -2333,20 +2340,26 @@ export class Chat extends BaseModule {
       const original = candidate && this.isSameMucAuthor(candidate, from, senderOccupantId) ? candidate : undefined
       if (!original && !onMissing) return false
       const updates = this.correctionUpdates(stanza, body, original, delayEl, correctionStanzaId, correctionExpectedBy, true)
-      if (updates) this.deps.emitSDK('room:message-updated', {
-        roomJid: conversationId, messageId: originalId, updates,
-        correctionActor: { actorJid: from, actorOccupantId: senderOccupantId }, ...(!original && { onCorrectionMissing }),
-        onCorrectionResolved: this.mamModule.correctionCompletion(conversationId, true, updates.correctionRevision),
-      })
+      if (updates) {
+        shareInboundRecovery(stanza, updates)
+        this.deps.emitSDK('room:message-updated', {
+          roomJid: conversationId, messageId: originalId, updates,
+          correctionActor: { actorJid: from, actorOccupantId: senderOccupantId }, ...(!original && { onCorrectionMissing }),
+          onCorrectionResolved: this.mamModule.correctionCompletion(conversationId, true, updates.correctionRevision),
+        })
+      }
     } else {
       const candidate = this.deps.stores.chat.getMessage(conversationId, originalId)
       const original = candidate?.from === bareFrom ? candidate : undefined
       if (!original && !onMissing) return false
       const updates = this.correctionUpdates(stanza, body, original, delayEl, correctionStanzaId, correctionExpectedBy)
-      if (updates) this.deps.emitSDK('chat:message-updated', {
-        conversationId, messageId: originalId, updates, correctionActor: { actorJid: bareFrom }, ...(!original && { onCorrectionMissing }),
-        onCorrectionResolved: this.mamModule.correctionCompletion(conversationId, false, updates.correctionRevision),
-      })
+      if (updates) {
+        shareInboundRecovery(stanza, updates)
+        this.deps.emitSDK('chat:message-updated', {
+          conversationId, messageId: originalId, updates, correctionActor: { actorJid: bareFrom }, ...(!original && { onCorrectionMissing }),
+          onCorrectionResolved: this.mamModule.correctionCompletion(conversationId, false, updates.correctionRevision),
+        })
+      }
     }
     return true
   }
@@ -2574,6 +2587,7 @@ export class Chat extends BaseModule {
       && isDelayStampedByOwnServer(stanza, this.deps.getCurrentJid(), delayEl)
 
     // SDK event only - binding calls store.addMessage
+    shareInboundRecovery(stanza, message)
     this.deps.emitSDK('chat:message', { message, isLiveArrival: true, ...(resentAfterResume && { resentAfterResume: true }) })
     return message
   }
@@ -2705,6 +2719,7 @@ export class Chat extends BaseModule {
       && this.replayedStanzas.has(stanza)
       && isDelayStampedByOwnServer(stanza, this.deps.getCurrentJid())
 
+    shareInboundRecovery(stanza, message)
     // SDK event only - binding calls store.addMessage
     this.deps.emitSDK('room:message', {
       roomJid,

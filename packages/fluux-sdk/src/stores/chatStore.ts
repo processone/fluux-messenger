@@ -29,6 +29,7 @@ import {
 } from '../utils/messageIdentity'
 import { logInfo, logWarn } from '../core/logger'
 import * as messageCache from '../utils/messageCache'
+import { holdInboundRecovery, shareInboundRecovery } from '../core/modules/inboundRecovery'
 import * as searchIndex from '../utils/searchIndex'
 import * as mamState from './shared/mamState'
 import type { HistoryQueryDirection } from './shared/mamState'
@@ -2023,6 +2024,7 @@ export const chatStore = createStore<ChatState>()(
       },
 
       addMessage: (incoming, { isLiveArrival = true, resentAfterResume = false, onAccepted } = {}) => {
+        const recover = holdInboundRecovery(incoming)
         // Every delayed 1:1 copy counts as new. A resumed stream resends what the
         // client never acknowledged, which can be a message it already counted, or
         // read, when its first copy arrived. The resident window cannot show this
@@ -2058,6 +2060,7 @@ export const chatStore = createStore<ChatState>()(
             { increment: !countedBefore, diagnosticKey: badgeMessageKey(incoming) },
           )
           let acceptedMessage = false
+          let duplicate: StoredMessage | undefined
 
           set((state) => {
             const convMessages = state.messages.get(msg.conversationId) || []
@@ -2076,8 +2079,12 @@ export const chatStore = createStore<ChatState>()(
               appendObservation
             )
 
-            if (append.kind === 'duplicate-unchanged') return state
+            if (append.kind === 'duplicate-unchanged') {
+              duplicate = append.matched
+              return state
+            }
             if (append.kind === 'duplicate-backfilled') {
+              duplicate = append.patched[0]
               // Persist the backfilled archive ids so pagination cursors survive a reload.
               for (const p of append.patched) {
                 void messageCache.updateMessage(
@@ -2174,6 +2181,13 @@ export const chatStore = createStore<ChatState>()(
             ? messageCache.saveMessageWithResult('chat', msg)
             : undefined
           chatReadTracker.endArrival(arrivalNote, { accepted: acceptedMessage, durableWrite })
+          if (recover) {
+            // A resend on a new socket can find the original still only in memory.
+            const write = durableWrite ?? (duplicate && !isNoLocalStore(duplicate)
+              ? messageCache.saveMessageWithResult('chat', duplicate) : undefined)
+            if (write) void write.then(committed => { if (committed) recover() })
+            else recover()
+          }
           if (durableWrite) {
             searchIndex.indexMessage(msg).catch((e) => console.warn('[searchIndex] indexMessage failed:', e))
           }
@@ -2417,9 +2431,11 @@ export const chatStore = createStore<ChatState>()(
       },
 
       updateMessage: (conversationId, selectedTarget, updates, retractionReference, correctionActor, onCorrectionMissing, onCorrectionResolved) => {
-        if (deferBehindChatArrivals(conversationId, () => get().updateMessage(
-          conversationId, selectedTarget, updates, retractionReference, correctionActor, onCorrectionMissing, onCorrectionResolved,
-        ))) return
+        const recover = holdInboundRecovery(updates)
+        if (deferBehindChatArrivals(conversationId, () => {
+          get().updateMessage(conversationId, selectedTarget, updates, retractionReference, correctionActor, onCorrectionMissing, onCorrectionResolved)
+          recover?.()
+        })) return
         const applyResidentUpdate = (target: StoredMessage, patch: Partial<StoredMessage>, accountScope: string | null) =>
           set(state => withResidentMessageUpdate(state, conversationId, target, patch, accountScope))
         if (!correctionActor && Object.keys(updates).length === 1 && 'linkPreview' in updates) {
@@ -2458,6 +2474,7 @@ export const chatStore = createStore<ChatState>()(
         })
         const persistCorrection = (pendingUpdates: Partial<StoredMessage>, targetId = messageId) => {
           if (!correctionActor) return
+          const recoverWrite = holdInboundRecovery(correctionPayload)
           const scope = captureStorageScope()
           const isCurrent = captureChatCacheRead(conversationId)
           const fallback = () => {
@@ -2465,7 +2482,9 @@ export const chatStore = createStore<ChatState>()(
             const current = get().messages.get(conversationId) ?? []
             const resolution = resolveMessageReference(current, messageId, 'archive-first')
             if (resolution?.candidates.some(({ message }) => chatMessageAuthor(message, correctionActor))) {
-              get().updateMessage(conversationId, selectedTarget, { ...pendingUpdates, liveCorrection: false }, undefined, correctionActor)
+              const patch = { ...pendingUpdates, liveCorrection: false }
+              shareInboundRecovery(correctionPayload, patch)
+              get().updateMessage(conversationId, selectedTarget, patch, undefined, correctionActor)
             } else if (!resolution?.authoritative) onCorrectionMissing()
           }
           void messageCache.applyCorrection('chat', conversationId, targetId, pendingUpdates, correctionActor, scope.jid, typeof selectedTarget === 'string' ? undefined : selectedTarget)
@@ -2480,10 +2499,15 @@ export const chatStore = createStore<ChatState>()(
                   const rows = get().messages.get(conversationId) ?? []
                   const current = resolveMessageReference(rows, targetId, 'archive-first')?.candidates
                     .find(({ message }) => chatMessageAuthor(message, correctionActor))?.message
-                  if (current) { onCorrectionResolved?.(current, isCurrent); return }
+                  if (current) {
+                    onCorrectionResolved?.(current, isCurrent)
+                    recoverWrite?.()
+                    return
+                  }
                 }
                 fallback()
               }
+              recoverWrite?.()
             }, error => { logWarn(`Failed to persist chat correction: ${String(error)}`) })
         }
         set((state) => {
@@ -2628,6 +2652,7 @@ export const chatStore = createStore<ChatState>()(
         })
 
         if (recountNeeded) void get().recomputeUnreadForConversation(conversationId)
+        recover?.()
       },
 
       markUnconfirmedDelivery: async (conversationId, messageId) => {

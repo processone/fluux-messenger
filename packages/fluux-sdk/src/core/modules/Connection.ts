@@ -57,6 +57,7 @@ import {
   fallbackWebSocketUrlFor,
 } from './serverResolution'
 import { SmPersistence } from './smPersistence'
+import { InboundRecovery } from './inboundRecovery'
 import { resolveSmRequestSeconds } from './smResumptionPolicy'
 import { ClientStateIndication } from './clientStateIndication'
 import { fetchFastToken, saveFastToken, deleteFastToken } from '../fastTokenStorage'
@@ -253,6 +254,7 @@ export class Connection extends BaseModule {
   // SM patches state (ack debounce timer + original send reference)
   // See smPatches.ts for implementation details
   private smPatchState: SmPatchState = createSmPatchState()
+  private readonly inboundRecovery = new WeakMap<Client, InboundRecovery>()
 
   // Set by handleDeadSocket to signal that error recovery is already in progress.
   // Prevents setupConnectionHandlers' error handler from rejecting the connection
@@ -628,7 +630,7 @@ export class Connection extends BaseModule {
     if (!this.credentials?.jid) return
 
     // Get latest SM state from live client (updates cache)
-    this.smPersistence.getState(this.xmpp)
+    this.captureSmState()
 
     // Filter out quickchat rooms — they're transient and won't exist after everyone leaves
     const joinedRooms = (this.stores.room.joinedRooms() ?? [])
@@ -1351,7 +1353,7 @@ export class Connection extends BaseModule {
    * whenever SM is enabled or resumed.
    */
   getStreamManagementState(): SmResumptionState | null {
-    return this.smPersistence.getState(this.xmpp)
+    return this.captureSmState()
   }
 
   /**
@@ -1610,7 +1612,7 @@ export class Connection extends BaseModule {
       }
       // The stream answered: any earlier interruption is over.
       this.smPersistence.clearInterruption()
-      this.smPersistence.getState(this.xmpp)
+      this.captureSmState()
       return 'healthy'
     } catch (err) {
       if (this.xmpp && this.xmpp !== clientAtStart) return 'stale'
@@ -1783,7 +1785,7 @@ export class Connection extends BaseModule {
     // for session resumption in attemptReconnect().
     // Note: the state machine tracks smResumeViable — attemptReconnect reads it
     // from context to decide whether to hydrate SM state or start fresh.
-    this.smPersistence.getState(this.xmpp)
+    this.captureSmState()
     this.smPersistence.markInterrupted()
     this.cleanupClient()
 
@@ -1853,7 +1855,7 @@ export class Connection extends BaseModule {
         break
 
       case 'sleeping':
-        this.smPersistence.getState(this.xmpp)
+        this.captureSmState()
         this.smPersistence.markInterrupted()
         this.sendMachineEvent({ type: 'SLEEP' }, 'notifySystemState:sleeping')
         this.stores.console.addEvent('System state: sleeping', 'connection')
@@ -2177,6 +2179,11 @@ export class Connection extends BaseModule {
 
     this.authentications.set(xmppClient, authentication)
     const bareJid = getBareJid(jid)
+    if (this.storageAdapter && 'sessionStorage' in globalThis) {
+      this.inboundRecovery.set(xmppClient, new InboundRecovery(() => {
+        if (xmppClient === this.xmpp) this.smPatchState.acknowledgeRecovered?.()
+      }))
+    }
     const scramCheck = installXmppClientAdaptations(xmppClient, {
       authentication,
       fastTokenHooks: {
@@ -2204,6 +2211,7 @@ export class Connection extends BaseModule {
         state: this.smPatchState,
         requestSeconds: this.smRequestSeconds,
         disableKeepalive: options.disableSmKeepalive,
+        recoverableInbound: () => this.recoverableInbound(xmppClient),
         checkpointInboundAck: (id, h) => {
           if (xmppClient === this.xmpp) this.smPersistence.checkpointInboundAck(jid, id, h)
         },
@@ -2224,8 +2232,26 @@ export class Connection extends BaseModule {
 
   // The stanza handler publishes each stanza on the client's raw feed (onStanza)
   // before routing it, so emitting it here too would hand every subscriber two copies.
-  private deliverStanza(stanza: Element): void {
-    this.onStanza?.(stanza)
+  private deliverStanza(client: Client, stanza: Element): void {
+    const sm = client.streamManagement
+    const recovery = this.inboundRecovery.get(client)
+    // A replay can arrive behind <resumed/> in the same socket read, before
+    // xmpp.js sets enabled. Its hydrated ID already identifies the session.
+    if (stanza.name === 'message' && sm?.id && recovery) {
+      recovery.deliver(sm.id, sm.inbound, stanza, () => this.onStanza?.(stanza))
+    } else {
+      this.onStanza?.(stanza)
+    }
+  }
+
+  private recoverableInbound(client: Client | null): number {
+    const sm = client?.streamManagement
+    const received = sm?.inbound ?? 0
+    return client ? this.inboundRecovery.get(client)?.through(sm?.id, received) ?? received : received
+  }
+
+  private captureSmState() {
+    return this.smPersistence.getState(this.xmpp, this.recoverableInbound(this.xmpp))
   }
 
   /**
@@ -2243,7 +2269,7 @@ export class Connection extends BaseModule {
       // the rest then reach neither the modules nor the count of handled stanzas.
       if (this.xmpp !== client) return
       if (sm) sm.inbound += 1
-      if (deliver) this.deliverStanza(stanza)
+      if (deliver) this.deliverStanza(client, stanza)
     }
   }
 
@@ -2441,7 +2467,7 @@ export class Connection extends BaseModule {
         if (resolved || refuseUnverifiedSignIn(clientAtStart)) return
         const smLive = this.xmpp?.streamManagement
         const previd = smLive?.id || ''
-        const inbound = smLive ? (smLive.inbound || 0) : 0
+        const inbound = this.recoverableInbound(this.xmpp)
         const outbound = smLive
           ? (smLive.outbound || 0) + (Array.isArray(smLive.outbound_q) ? smLive.outbound_q.length : 0)
           : 0
@@ -2496,7 +2522,7 @@ export class Connection extends BaseModule {
           && !getResource(clientAtStart.jid.toString())) {
           clientAtStart.jid = parseJid(address)
         }
-        const inbound = smLive ? smLive.inbound : 0
+        const inbound = this.recoverableInbound(this.xmpp)
         // patchSmResumeQueue already applied h and left only the messages to resend,
         // so sm.outbound + sm.outbound_q.length reflects the new total sent count.
         const outbound = smLive ? (smLive.outbound || 0) + (Array.isArray(smLive.outbound_q) ? smLive.outbound_q.length : 0) : 0
@@ -2779,7 +2805,7 @@ export class Connection extends BaseModule {
         held.deliver = true
         return
       }
-      this.deliverStanza(stanza)
+      this.deliverStanza(client, stanza)
     })
 
     // Handle stream errors (including resource conflict and server shutdown)
@@ -2992,7 +3018,7 @@ export class Connection extends BaseModule {
         this.sendMachineEvent({ type: 'SOCKET_DIED' }, 'disconnect:unexpected')
 
         // Capture SM state into cache BEFORE nulling the client reference.
-        this.smPersistence.getState(this.xmpp)
+        this.captureSmState()
         this.smPersistence.keepUnacknowledged(this.xmpp)
         this.smPersistence.markInterrupted()
 

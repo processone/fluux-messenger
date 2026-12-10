@@ -160,13 +160,19 @@ removes the mark if it did arrive. A manual disconnect marks nothing.
 
 ### Receiving after a tab crash
 
-Before sending a Stream Management acknowledgement, Fluux checkpoints that exact
-inbound count in the tab's session storage. If the renderer dies without a chance
-to save on unload, a reload uses the checkpoint only for the matching session
-and only if it is ahead of the session snapshot. This lets the resumed stream
-count from where the server may already have stopped keeping stanzas. Stanzas
-received after the last acknowledgement can still be replayed. The checkpoint
-does not extend the saved resumption window or change the outgoing queue.
+Web Stream Management acknowledgements stop before the first message still
+waiting for decryption or a local message write. Stanzas handled later cannot
+move that count past the pending message. When the gap closes, Fluux sends an
+updated acknowledgement even if the server sent no new request. A failed
+message write leaves the gap open so the server can still replay the message.
+Messages that are intentionally memory-only are handled at in-memory acceptance;
+Fluux never writes their payload to session storage.
+
+Fluux checkpoints the exact acknowledgement count before sending it. Session
+snapshots also stop at the recoverable count. After a renderer crash without an
+unload save, a reload uses the checkpoint only if it belongs to the same session
+and is ahead of the snapshot. The checkpoint neither extends the resumption
+window nor changes the outgoing queue.
 
 ### Stream Management resumption window
 

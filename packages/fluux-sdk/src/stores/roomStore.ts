@@ -43,6 +43,7 @@ import {
 import { getBareJid, getResource } from '../core/jid'
 import { logInfo, logWarn } from '../core/logger'
 import * as messageCache from '../utils/messageCache'
+import { holdInboundRecovery, shareInboundRecovery } from '../core/modules/inboundRecovery'
 import * as searchIndex from '../utils/searchIndex'
 import type { GetMessagesOptions } from '../utils/messageCache'
 import * as mamState from './shared/mamState'
@@ -2249,6 +2250,7 @@ export const roomStore = createStore<RoomState>()(
 
   // Message actions
   addMessage: async (roomJid, message, options = {}) => {
+    const recover = holdInboundRecovery(message)
     const { isLiveArrival = true, incrementUnread = true, incrementMentions = false, treatDelayedAsNew = false } = options
 
     // Get room to check if it's a Quick Chat (transient history)
@@ -2318,6 +2320,7 @@ export const roomStore = createStore<RoomState>()(
       { increment: incrementUnread && !heldInArchive, diagnosticKey: badgeMessageKey(message), treatDelayedAsNew },
     )
     let acceptedMessage = false
+    let duplicate: StoredRoomMessage | undefined
 
     set((state) => {
       const newRooms = new Map(state.rooms)
@@ -2341,8 +2344,12 @@ export const roomStore = createStore<RoomState>()(
         appendObservation
       )
 
-      if (append.kind === 'duplicate-unchanged') return state
+      if (append.kind === 'duplicate-unchanged') {
+        duplicate = append.matched
+        return state
+      }
       if (append.kind === 'duplicate-backfilled') {
+        duplicate = append.patched[0]
         // Persist the backfilled archive ids so pagination cursors survive a reload.
         for (const p of append.patched) {
           void messageCache.updateMessage(
@@ -2520,6 +2527,11 @@ export const roomStore = createStore<RoomState>()(
     roomReadTracker.endArrival(arrivalNote, { accepted: acceptedMessage, durableWrite })
     if (durableWrite) {
       searchIndex.indexMessage(messageToAdd).catch((e) => console.warn('[searchIndex] indexMessage failed:', e))
+    }
+    if (recover) {
+      const write = durableWrite ?? (duplicate && !isNoLocalStore(duplicate)
+        ? messageCache.saveMessageWithResult('room', duplicate) : undefined)
+      if (!write || await write) recover()
     }
   },
 
@@ -2705,6 +2717,7 @@ export const roomStore = createStore<RoomState>()(
       get().recordPendingRetraction(roomJid, messageId, roomJid, undefined, moderationMetadata(updates))
       return
     }
+    const recover = holdInboundRecovery(updates)
     const pending = roomMessageArrivals.get(roomJid)
     if (pending && !updates.isRetracted) {
       const isCurrent = captureRoomCacheRead(roomJid)
@@ -2717,6 +2730,7 @@ export const roomStore = createStore<RoomState>()(
     const liveCorrection = updates.liveCorrection
     const persistCorrection = (pendingUpdates: Partial<StoredRoomMessage>, targetId = messageId) => {
       if (!correctionActor) return
+      const recoverWrite = holdInboundRecovery(correctionPayload)
       const scope = captureStorageScope()
       const epoch = roomCacheEpoch
       const entityEpoch = currentRoomEntityEpoch(roomJid)
@@ -2726,7 +2740,9 @@ export const roomStore = createStore<RoomState>()(
         const current = get().messages.get(roomJid) ?? []
         const resolution = resolveMessageReference(current, messageId, 'archive-first')
         if (resolution?.candidates.some(({ message }) => roomMessageAuthor(message, correctionActor))) {
-          get().updateMessage(roomJid, messageId, { ...pendingUpdates, liveCorrection: false }, undefined, undefined, correctionActor)
+          const patch = { ...pendingUpdates, liveCorrection: false }
+          shareInboundRecovery(correctionPayload, patch)
+          get().updateMessage(roomJid, messageId, patch, undefined, undefined, correctionActor)
         } else if (!resolution?.authoritative) onCorrectionMissing()
       }
       void messageCache.applyCorrection('room', roomJid, targetId, pendingUpdates, correctionActor, scope.jid)
@@ -2752,10 +2768,15 @@ export const roomStore = createStore<RoomState>()(
               const rows = get().messages.get(roomJid) ?? []
               const current = resolveMessageReference(rows, targetId, 'archive-first')?.candidates
                 .find(({ message }) => roomMessageAuthor(message, correctionActor))?.message
-              if (current) { onCorrectionResolved?.(current, isCurrent); return }
+              if (current) {
+                onCorrectionResolved?.(current, isCurrent)
+                recoverWrite?.()
+                return
+              }
             }
             fallback()
           }
+          recoverWrite?.()
         }, error => { logWarn(`Failed to persist room correction: ${String(error)}`) })
     }
     set((state) => {
@@ -2876,6 +2897,7 @@ export const roomStore = createStore<RoomState>()(
     })
 
     if (recountNeeded) void get().recomputeUnreadForRoom(roomJid)
+    recover?.()
   },
 
   clearMessageStanzaId: (roomJid, stanzaId) => {
