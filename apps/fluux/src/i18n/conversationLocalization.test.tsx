@@ -1,6 +1,6 @@
 import { act, render, screen, within } from '@testing-library/react'
 import { createInstance, type TFunction } from 'i18next'
-import { I18nextProvider } from 'react-i18next'
+import { I18nextProvider, useTranslation } from 'react-i18next'
 import type { ReactNode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import type { BaseMessage } from '@fluux/sdk'
@@ -9,10 +9,15 @@ import de from './locales/de.json'
 import en from './locales/en.json'
 import { buildReplyContext, MessageBubble } from '@/components/conversation/MessageBubble'
 
+function TranslatedFixture({ children }: { children: (t: TFunction) => ReactNode }) {
+  const { t } = useTranslation()
+  return children(t)
+}
+
 async function renderInGerman(children: (t: TFunction) => ReactNode) {
   const i18n = createInstance()
   await i18n.init({ lng: 'de', resources: { de: { translation: de }, en: { translation: en } } })
-  render(<I18nextProvider i18n={i18n}>{children(i18n.t)}</I18nextProvider>)
+  render(<I18nextProvider i18n={i18n}><TranslatedFixture>{children}</TranslatedFixture></I18nextProvider>)
   return async () => { await act(() => i18n.changeLanguage('en')) }
 }
 
@@ -67,7 +72,7 @@ describe('conversation wording in the selected interface language', () => {
       myReactions: [], onReaction: vi.fn(), onReply: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn().mockResolvedValue(undefined),
       getReactorName: (id: string) => id, formatTime: () => '09:00', timeFormat: '24h' as const,
     }
-    const missing = message('reply-to-expired-message', 'I can take this one.', { id: 'expired-message', to: from })
+    const missing = message('reply-to-expired-message', 'I can take this one.', { id: 'expired-message' })
     const withQuote = message('reply-to-expired-note', 'I saved it in the checklist.', { id: 'expired-note', to: from, fallbackBody: quoted })
     const switchToEnglish = await renderInGerman(t => {
       const context = (msg: BaseMessage) => buildReplyContext(msg, undefined, () => 'Emma', () => 'black', () => ({ avatarIdentifier: from }), t)

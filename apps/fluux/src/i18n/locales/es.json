@@ -2177,7 +2177,7 @@
         "spreadsheet": "Hoja de cálculo",
         "presentation": "Presentación",
         "document": "Documento",
-        "archive": "Archivo comprimido",
+        "archive": "Archivo empaquetado",
         "file": "Archivo"
     }
 }
