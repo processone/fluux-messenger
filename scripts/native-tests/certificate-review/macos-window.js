@@ -76,7 +76,7 @@ function run(argv) {
   const shot = name => write(`${evidence}/${name}.txt`, texts().join('\n'))
   const REFUSAL = /Connection error:|handshake failed/
   const T = {
-    connect: L('login.connect'), advanced: L('login.advancedMode'), remember: L('login.rememberMe'), review: L('login.certificate.review'),
+    jid: L('login.jidLabel'), connect: L('login.connect'), advanced: L('login.advancedMode'), remember: L('login.rememberMe'), review: L('login.certificate.review'),
     trust: L('login.certificate.trust'), forget: L('login.certificate.forget'), trusted: L('login.certificate.trusted').concat(L('profile.tls.identity_pinned')),
     changed: L('login.certificate.changedTitle'), fingerprint: L('login.certificate.fingerprint'), saved: L('login.certificate.trusted'),
     sent: L('login.certificate.sent'), settings: L('sidebar.settings'), profile: L('settings.categories.profile'),
@@ -99,7 +99,14 @@ function run(argv) {
     const rest = at < 0 ? undefined : list[at].split(/SHA-256\s*:/)[1]
     return rest === undefined ? null : fieldFrom(list, at, rest)
   }
-  const server = () => fields().find(item => /server|serveur/i.test(label(item) + (attr(item.el, 'placeholderValue') || ''))) || fields()[1]
+  // A field is found by its own name, never by its position: a form that is still rendering can be missing one for a moment, and the
+  // field then in its place would receive the text.
+  const hinted = pattern => item => pattern.test(label(item) + (attr(item.el, 'placeholderValue') || ''))
+  const accountField = () => fields().find(item => named(item, T.jid))
+  const passwordField = () => fields().find(item => attr(item.el, 'subrole') === 'AXSecureTextField')
+  const serverField = () => fields().find(hinted(/server|serveur/i))
+  const typedField = () => fields().find(hinted(/fingerprint|empreinte/i))
+  const awaited = (what, find) => waitFor(`${what} field`, find, 20)
   const shell = command => app.doShellScript(command)
   const quoted = value => `'${value.replace(/'/g, `'\\''`)}'`
   const appLog = () => { try { return shell(`cat ${quoted(`${home}/Library/Logs/net.processone.fluux/daily`)}/*.log`).split('\r') } catch (e) { return [] } }
@@ -148,19 +155,19 @@ function run(argv) {
 
   function signIn(who, address, minimum) {
     launch()
-    type(all().find(item => attr(item.el, 'subrole') === 'AXSecureTextField'), data.password)
+    type(awaited('password', passwordField), data.password)
     const remember = all().find(item => /CheckBox/.test(item.role || '') && named(item, T.remember) && attr(item.el, 'subrole') !== 'AXSwitch')
     if (remember && Number(attr(remember.el, 'value')) === 1) { remember.el.actions.byName('AXPress').perform(); sleep(0.4) }
     const advanced = all().find(item => attr(item.el, 'subrole') === 'AXSwitch' && named(item, T.advanced))
     if (advanced && Number(attr(advanced.el, 'value')) !== 1) { advanced.el.actions.byName('AXPress').perform(); sleep(0.6) }
     // The form restores the remembered account and server after it appears, which can overwrite what was just typed.
     waitFor('typed account and server to stay', () => {
-      if (fields()[0].value !== who) type(fields()[0], who)
-      const field = waitFor('server field', () => server(), 10)
+      const name = awaited('account', accountField)
+      if (name.value !== who) type(name, who)
+      const field = awaited('server', serverField)
       if (field.value !== address) type(field, address)
       sleep(1)
-      // The form can be re-rendering when it is read, which leaves a field missing for a moment: that is "not yet".
-      return fields()[0]?.value === who && server()?.value === address
+      return accountField()?.value === who && serverField()?.value === address
     }, 20)
     chooseMinimum(minimum || 0)
     instance.errors = logged(REFUSAL)
@@ -186,16 +193,15 @@ function run(argv) {
     return { signedIn: false, review, alert: shown.join(' | ') }
   }
 
-  const typedField = () => fields().find(item => /fingerprint|empreinte/i.test(label(item) + (attr(item.el, 'placeholderValue') || ''))) || fields()[fields().length - 1]
   const oneOff = digits => digits.slice(0, -1) + (digits.endsWith('0') ? '1' : '0')
   function trust(name, mode, picture) {
     press(T.review)
     must(fingerprintUnder(texts(), T.fingerprint) === data.fingerprints[name], 'The review shows another certificate than the server serves')
     if (mode === 'typed') {
-      type(typedField(), oneOff(data.fingerprints[name]))
+      type(awaited('fingerprint', typedField), oneOff(data.fingerprints[name]))
       must(attr(button(T.trust).el, 'enabled') === false, 'A fingerprint one digit off must keep Trust and retry disabled')
       shot(`${picture}-one-digit-off`)
-      type(typedField(), data.fingerprints[name])
+      type(awaited('fingerprint', typedField), data.fingerprints[name])
     }
     must(attr(button(T.trust).el, 'enabled') !== false, `Trust and retry must be enabled with the field ${mode}`)
     shot(`${picture}-before-trust`)
