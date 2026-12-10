@@ -186,7 +186,8 @@ export function MessageList<T extends BaseMessage>({
   // splits the cost into React commit vs browser layout/paint in fluux.log.
   useRenderCostProbe('MessageList', () => `rows=${messages.length}, conversation=${conversationId}`)
 
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const copyLocale = i18n?.resolvedLanguage || 'en'
 
   // --------------------------------------------------------------------------
   // MESSAGE PROCESSING
@@ -727,10 +728,11 @@ export function MessageList<T extends BaseMessage>({
 
   // Store-backed copy is virtualized-only: when off-screen rows are unmounted, a
   // spanning selection is reconstructed from `deduplicatedMessages` via the caller's
-  // faithful formatter. Passing `undefined` on the flag-OFF path keeps the legacy
-  // pure-DOM copy behavior byte-for-byte unchanged.
+  // faithful formatter. The non-virtualized list collects the same metadata from the DOM.
   useMessageCopyFormatter({
     containerRef: scrollContainerRef,
+    locale: copyLocale,
+    enabled: !staticMode,
     messages: virtualized ? deduplicatedMessages : undefined,
     formatForCopy: virtualized ? formatMessageForCopy : undefined,
   })
@@ -751,6 +753,7 @@ export function MessageList<T extends BaseMessage>({
       formatForCopy: formatMessageForCopy,
       getMessageId,
       conversationId,
+      locale: copyLocale,
       enabled: !staticMode,
     })
 

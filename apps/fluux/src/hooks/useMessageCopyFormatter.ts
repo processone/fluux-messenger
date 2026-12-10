@@ -9,10 +9,9 @@
  *  - DOM path (default / non-virtualized): read each mounted row's `data-message-*`
  *    attributes for the rows the selection intersects.
  *  - Store-backed path (virtualized callers pass `messages` + `formatForCopy`):
- *    reconstruct the selected range from the in-memory array. This is needed because
- *    the virtualized DOM flattens date separators into separate windowed items, so the
- *    pure-DOM date walk below can't find them; sourcing from the array keeps the
- *    dates/names faithful.
+ *    reconstruct the selected range from the in-memory array when both endpoints
+ *    identify unique messages. Otherwise, copy the intersecting bubbles so a reused
+ *    client ID cannot include an unselected message.
  *
  * NOTE (verified on Blink, DOM-spec, same on WebKit): a selection can only ever be
  * WITHIN the mounted window. Virtualized rows are removed from the DOM as they scroll
@@ -31,11 +30,8 @@ interface UseMessageCopyFormatterOptions<T extends { id: string }> {
   containerRef: React.RefObject<HTMLElement | null>
   /** Locale for date formatting */
   locale?: string
-  /**
-   * In-memory ordered message array. Supplying this (with `formatForCopy`) enables
-   * store-backed reconstruction for selections that span unmounted virtualized rows.
-   * Omit on the non-virtualized path to keep the pure-DOM behavior unchanged.
-   */
+  enabled?: boolean
+  /** Ordered store rows for virtualized copy; without them, copy the mounted bubbles. */
   messages?: T[]
   /** Maps a message to its copy metadata, faithful to the rendered bubble (the caller
    *  resolves the display name / time the same way it builds the row). */
@@ -50,34 +46,26 @@ function rowIdAtBoundary(node: Node): string | null {
   return el?.closest?.('[data-message-id]')?.getAttribute('data-message-id') ?? null
 }
 
-/** Collect copy metadata from the mounted rows the selection intersects (DOM path). */
+function uniqueMessageIndex(messages: readonly { id: string }[], id: string): number {
+  let match = -1
+  for (const [index, message] of messages.entries()) {
+    if (message.id !== id) continue
+    if (match !== -1) return -1
+    match = index
+  }
+  return match
+}
+
+/** Collect copy metadata from the mounted bubbles the selection intersects (DOM path). */
 function collectDomSelection(container: HTMLElement, range: Range): CopyMessageMeta[] {
-  // Only the actual MessageBubble carries data-message-from (not the wrapper div).
-  const elements = container.querySelectorAll('[data-message-from]')
+  // The list wrapper also carries the sender and id, but only the bubble has copy text.
+  const elements = container.querySelectorAll<HTMLElement>('[data-message-body]')
   const meta: CopyMessageMeta[] = []
-  const seen = new Set<string>()
 
   elements.forEach((el) => {
     if (!range.intersectsNode(el)) return
-    const id = el.getAttribute('data-message-id') || ''
-    if (seen.has(id)) return
-    seen.add(id)
-
-    const from = el.getAttribute('data-message-from') || ''
-    const time = el.getAttribute('data-message-time') || ''
-    const body = el.getAttribute('data-message-body') || ''
-
-    // Date from the parent group's date separator.
-    // Structure: <div group> > <div data-date-separator> + <div wrapper> > <bubble>
-    let groupDiv = el.parentElement?.parentElement
-    let dateEl = groupDiv?.querySelector('[data-date-separator]')
-    if (!dateEl && groupDiv?.parentElement) {
-      groupDiv = groupDiv.parentElement
-      dateEl = groupDiv?.querySelector('[data-date-separator]')
-    }
-    const date = dateEl?.getAttribute('data-date-separator') || ''
-
-    meta.push({ id, from, time, body, date })
+    const { messageId = '', messageFrom = '', messageTime = '', messageBody = '', messageDate = '' } = el.dataset
+    meta.push({ id: messageId, from: messageFrom, time: messageTime, body: messageBody, date: messageDate })
   })
   return meta
 }
@@ -89,6 +77,7 @@ function collectDomSelection(container: HTMLElement, range: Range): CopyMessageM
 export function useMessageCopyFormatter<T extends { id: string } = { id: string }>({
   containerRef,
   locale = 'en',
+  enabled = true,
   messages,
   formatForCopy,
 }: UseMessageCopyFormatterOptions<T>): void {
@@ -110,7 +99,7 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
   }, [containerRef, container])
 
   useEffect(() => {
-    if (!container) return
+    if (!container || !enabled) return
 
     const handleCopy = (e: ClipboardEvent) => {
       const selection = window.getSelection()
@@ -134,33 +123,29 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
         e.clipboardData?.setData('text/plain', text)
       }
 
-      // Store-backed path (virtualized): reconstruct the selected range from the
-      // in-memory array (the source of truth for ordering AND dates/names), because the
-      // virtualized DOM lacks the date separators the DOM path reads. Endpoints are
-      // always mounted (a selection can't span unmounted rows — see the file header).
+      // The store gives the ordered span, but a client ID shared by multiple rows
+      // cannot identify an endpoint. Only the DOM can tell those rows apart.
       const msgs = messagesRef.current
       const format = formatForCopyRef.current
       if (msgs && format) {
         const startId = rowIdAtBoundary(range.startContainer)
         const endId = rowIdAtBoundary(range.endContainer)
         if (startId && endId && startId !== endId) {
-          const i0 = msgs.findIndex((m) => m.id === startId)
-          const i1 = msgs.findIndex((m) => m.id === endId)
+          const i0 = uniqueMessageIndex(msgs, startId)
+          const i1 = uniqueMessageIndex(msgs, endId)
           if (i0 !== -1 && i1 !== -1) {
             const lo = Math.min(i0, i1)
             const hi = Math.max(i0, i1)
-            setClipboard(buildCopyText(msgs.slice(lo, hi + 1).map(format)))
+            setClipboard(buildCopyText(msgs.slice(lo, hi + 1).map(format), { locale }))
             return
           }
         }
-        // Endpoints unresolved → fall through to the DOM path (best effort).
       }
 
-      // DOM path: collect metadata from the mounted rows the selection intersects.
-      setClipboard(buildCopyText(collectDomSelection(container, range)))
+      setClipboard(buildCopyText(collectDomSelection(container, range), { locale }))
     }
 
     container.addEventListener('copy', handleCopy)
     return () => container.removeEventListener('copy', handleCopy)
-  }, [container, locale])
+  }, [container, enabled, locale])
 }
