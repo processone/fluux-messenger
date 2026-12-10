@@ -28,10 +28,11 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState('')
   const [message, setMessage] = useState('')
-  const desktop = platform().shell === 'desktop'
+  const { nativeXmppProxy: supported, shell } = platform()
+  const fingerprintRequired = shell === 'mobile'
 
   useEffect(() => {
-    if (!desktop) return
+    if (!supported) return
     let live = true
     let challenge: string | null = null
     setReview(null)
@@ -48,9 +49,9 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
       live = false
       if (challenge) void withdrawCertificateReview(account, challenge).catch(() => undefined)
     }
-  }, [account, rawError, desktop])
+  }, [account, rawError, supported])
 
-  if (!desktop || !review) return null
+  if (!supported || !review) return null
 
   const date = (seconds: number) =>
     new Intl.DateTimeFormat(i18n.language, { dateStyle: 'medium' }).format(new Date(seconds * 1000))
@@ -73,7 +74,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
 
   const trust = async () => {
     try {
-      // An empty field trusts the certificate shown; the native approval binds to that one.
+      if (fingerprintRequired && !matches) return
       await trustCertificate(account, review.challenge, empty ? review.fingerprint : typed)
       onRetry()
     } catch (error) {
@@ -125,21 +126,20 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
               <dd className="font-mono select-all" data-testid="certificate-fingerprint"><CertificateFingerprint value={review.fingerprint} /></dd></div>
           </dl>
           <label className="block text-xs">
-            {t('login.certificate.paste')}
+            {t(fingerprintRequired ? 'login.certificate.fingerprint' : 'login.certificate.paste')}
             <input type="text" dir="ltr" data-testid="certificate-typed" value={typed} onChange={event => setTyped(event.target.value)}
               autoComplete="off" autoCorrect="off" autoCapitalize="off" spellCheck={false}
-              aria-invalid={mismatch}
+              aria-invalid={mismatch} aria-required={fingerprintRequired}
               className="mt-1 w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-2 py-1.5 font-mono text-xs" />
           </label>
           {mismatch && <p role="alert" className="text-xs">{t('login.certificate.mismatch')}</p>}
-          <p className="text-xs">{t('login.certificate.risk')}</p>
+          {!fingerprintRequired && <p className="text-xs">{t('login.certificate.risk')}</p>}
           <div className="flex flex-wrap gap-2">
-            {/* Cancel is the default: nothing is trusted unless Trust was pressed with an empty or matching field. */}
             <button type="button" autoFocus data-testid="certificate-cancel" onClick={() => { setOpen(false); setTyped('') }}
               className="px-3 py-1.5 rounded-lg bg-fluux-brand text-fluux-text-on-accent text-sm">
               {t('login.certificate.cancel')}
             </button>
-            <button type="button" data-testid="certificate-trust" disabled={mismatch} onClick={trust}
+            <button type="button" data-testid="certificate-trust" disabled={mismatch || (fingerprintRequired && !matches)} onClick={trust}
               className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm disabled:opacity-50">
               {t('login.certificate.trust')}
             </button>

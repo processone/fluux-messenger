@@ -132,6 +132,12 @@ pub fn run() {
             xmpp_proxy::commands::start_xmpp_proxy,
             xmpp_proxy::commands::get_xmpp_tls_status,
             xmpp_proxy::commands::get_xmpp_minimum_levels,
+            xmpp_proxy::commands::get_trusted_certificate,
+            xmpp_proxy::commands::requires_native_certificate_tls,
+            xmpp_proxy::commands::get_certificate_review,
+            xmpp_proxy::commands::trust_certificate,
+            xmpp_proxy::commands::withdraw_certificate_review,
+            xmpp_proxy::commands::forget_trusted_certificate,
             xmpp_proxy::commands::stop_xmpp_proxy,
             credentials::commands::save_credentials,
             credentials::commands::get_credentials,
@@ -146,6 +152,7 @@ pub fn run() {
             openpgp::openpgp_encrypt,
             openpgp::openpgp_decrypt,
             ios_notification_previews::ios_notification_preview_policy,
+            ios_notification_previews::ios_notification_preview_publish,
             ios_notification_previews::ios_notification_preview_material,
             ios_notification_previews::ios_notification_preview_provision,
             ios_notification_previews::ios_notification_preview_invalidate,
@@ -170,6 +177,12 @@ pub fn run() {
         xmpp_proxy::commands::start_xmpp_proxy,
         xmpp_proxy::commands::get_xmpp_tls_status,
         xmpp_proxy::commands::get_xmpp_minimum_levels,
+        xmpp_proxy::commands::get_trusted_certificate,
+        xmpp_proxy::commands::requires_native_certificate_tls,
+        xmpp_proxy::commands::get_certificate_review,
+        xmpp_proxy::commands::trust_certificate,
+        xmpp_proxy::commands::withdraw_certificate_review,
+        xmpp_proxy::commands::forget_trusted_certificate,
         xmpp_proxy::commands::stop_xmpp_proxy
     ]);
     builder

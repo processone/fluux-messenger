@@ -1,56 +1,4 @@
-//! How one upstream handshake treats the account's trusted certificate.
-//!
-//! Desktop builds ask the account's record and any approval before connecting, and report
-//! afterwards. Mobile builds compile a plan that never trusts anything, so phones keep
-//! today's checks.
-
-#[cfg(any(target_os = "ios", target_os = "android"))]
-mod mobile {
-    pub(in crate::xmpp_proxy) struct Trust;
-    pub(in crate::xmpp_proxy) struct TrustPlan;
-
-    impl Trust {
-        pub(in crate::xmpp_proxy) fn none() -> Self {
-            Trust
-        }
-        pub(in crate::xmpp_proxy) fn new(
-            _account: Option<String>,
-            _window: String,
-        ) -> Self {
-            Trust
-        }
-    }
-
-    impl TrustPlan {
-        pub(in crate::xmpp_proxy) fn disabled() -> Self {
-            TrustPlan
-        }
-        pub(in crate::xmpp_proxy) fn for_endpoint(
-            _trust: &Trust,
-            _domain: &str,
-            _host: &str,
-            _port: u16,
-            _mode: crate::xmpp_proxy::ConnectionMode,
-        ) -> Result<Self, String> {
-            Ok(TrustPlan)
-        }
-        pub(in crate::xmpp_proxy) fn pinned(&self) -> bool {
-            false
-        }
-        pub(in crate::xmpp_proxy) fn refused(&self) {}
-        pub(in crate::xmpp_proxy) fn succeeded(
-            &self,
-            _leaf: Option<&rustls::pki_types::CertificateDer<'_>>,
-        ) -> Result<(), String> {
-            Ok(())
-        }
-    }
-}
-#[cfg(any(target_os = "ios", target_os = "android"))]
-pub(super) use mobile::{Trust, TrustPlan};
-
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-mod desktop {
+mod native {
     use super::super::pinned::{
         fingerprint, CapturingVerifier, PinnedVerifier, Presented, PresentedSlot,
     };
@@ -65,6 +13,10 @@ mod desktop {
     pub(in crate::xmpp_proxy) struct Trust {
         pub account: Option<String>,
         pub window: String,
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        enrolling: bool,
+        #[cfg(target_os = "ios")]
+        app: Option<tauri::AppHandle>,
     }
 
     impl Trust {
@@ -72,14 +24,38 @@ mod desktop {
             Trust {
                 account: None,
                 window: String::new(),
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                enrolling: false,
+                #[cfg(target_os = "ios")]
+                app: None,
             }
         }
 
-        pub(in crate::xmpp_proxy) fn new(
-            account: Option<String>,
-            window: String,
-        ) -> Self {
-            Trust { account, window }
+        pub(in crate::xmpp_proxy) fn new(account: Option<String>, window: String) -> Self {
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            let enrolling = account
+                .as_deref()
+                .is_some_and(|account| trusted::has_approval(account, &window));
+            Trust {
+                account,
+                window,
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                enrolling,
+                #[cfg(target_os = "ios")]
+                app: None,
+            }
+        }
+        #[cfg(any(target_os = "ios", target_os = "android"))]
+        pub(in crate::xmpp_proxy) fn requires_service_identity(&self) -> Result<bool, String> {
+            match self.account.as_deref() {
+                Some(account) => Ok(self.enrolling || trusted::get(account)?.is_some()),
+                None => Ok(false),
+            }
+        }
+        #[cfg(target_os = "ios")]
+        pub(in crate::xmpp_proxy) fn with_app(mut self, app: Option<tauri::AppHandle>) -> Self {
+            self.app = app;
+            self
         }
     }
 
@@ -144,8 +120,22 @@ mod desktop {
             {
                 Kind::Enrolling(approval.fingerprint)
             } else {
+                #[cfg(any(target_os = "ios", target_os = "android"))]
+                if trust.enrolling {
+                    return Err(
+                        "The endpoint does not match the approved certificate review".to_owned(),
+                    );
+                }
                 match trusted::get(account)? {
-                    Some(saved) if trusted::same_domain(&saved.domain, domain) => Kind::Pinned(saved),
+                    Some(saved) if trusted::same_domain(&saved.domain, domain) => {
+                        Kind::Pinned(saved)
+                    }
+                    #[cfg(any(target_os = "ios", target_os = "android"))]
+                    Some(_) => {
+                        return Err(
+                            "The trusted certificate belongs to a different XMPP domain".into()
+                        )
+                    }
                     _ => Kind::Normal,
                 }
             };
@@ -178,25 +168,41 @@ mod desktop {
             &self,
             inner: Arc<dyn ServerCertVerifier>,
         ) -> Option<Arc<dyn ServerCertVerifier>> {
-            matches!(self.kind, Kind::Normal)
-                .then(|| Arc::new(CapturingVerifier::new(inner, self.presented.clone())) as _)
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            if !self
+                .trust
+                .account
+                .as_deref()
+                .and_then(|jid| jid.rsplit_once('@'))
+                .is_some_and(|(_, domain)| trusted::same_domain(domain, &self.domain))
+            {
+                return None;
+            }
+            matches!(self.kind, Kind::Normal).then(|| {
+                let verifier = CapturingVerifier::new(inner, self.presented.clone());
+                #[cfg(target_os = "ios")]
+                let verifier =
+                    verifier.with_issuer_check(super::super::apple_trust_refusal::missing_anchor);
+                Arc::new(verifier) as _
+            })
         }
 
-        /// Records a reviewable refusal after a failed handshake, if this one earned it.
-        pub(in crate::xmpp_proxy) fn refused(&self) {
+        /// Records the refusal and reports whether the verifier diagnosed a missing issuer.
+        pub(in crate::xmpp_proxy) fn refused(&self) -> bool {
             let Some(account) = self.trust.account.as_deref() else {
-                return;
+                return false;
             };
             let presented: Option<Presented> = self.presented.lock().unwrap().take();
             let Some(presented) = presented else {
-                return;
+                return false;
             };
             let (kind, saved_fingerprint) = match &self.kind {
                 Kind::Normal => (ReviewKind::UnknownIssuer, None),
                 Kind::Pinned(saved) => (ReviewKind::Changed, Some(saved.fingerprint.clone())),
                 Kind::Enrolling(_) => (ReviewKind::UnknownIssuer, None),
-                Kind::Disabled => return,
+                Kind::Disabled => return false,
             };
+            let missing_issuer = matches!(self.kind, Kind::Normal);
             let validity = presented.validity;
             trusted::record_refusal(
                 account,
@@ -215,14 +221,16 @@ mod desktop {
                     reviewable: validity.is_some(),
                 },
             );
+            missing_issuer
         }
 
         /// Saves the certificate only after a fresh handshake succeeded and the floor was met.
-        pub(in crate::xmpp_proxy) fn succeeded(
+        pub(in crate::xmpp_proxy) async fn succeeded(
             &self,
             leaf: Option<&rustls::pki_types::CertificateDer<'_>>,
         ) -> Result<(), String> {
-            let (Kind::Enrolling(approved), Some(account)) = (&self.kind, self.trust.account.as_deref())
+            let (Kind::Enrolling(approved), Some(account)) =
+                (&self.kind, self.trust.account.as_deref())
             else {
                 return Ok(());
             };
@@ -231,20 +239,29 @@ mod desktop {
             if &fingerprint(leaf) != approved {
                 return Err("The certificate changed before it could be saved".to_owned());
             }
-            trusted::save(
+            let certificate = TrustedCertificate {
+                domain: self.domain.clone(),
+                fingerprint: approved.clone(),
+                host: self.host.clone(),
+                port: self.port,
+                route: self.route,
+                saved_at: trusted::now_secs(),
+            };
+            let save = || trusted::save(account, &certificate);
+            #[cfg(target_os = "ios")]
+            let result = crate::ios_notification_previews::change_certificate(
+                self.trust
+                    .app
+                    .as_ref()
+                    .ok_or("Notification preview state unavailable")?,
                 account,
-                &TrustedCertificate {
-                    domain: self.domain.clone(),
-                    fingerprint: approved.clone(),
-                    host: self.host.clone(),
-                    port: self.port,
-                    route: self.route,
-                    saved_at: trusted::now_secs(),
-                },
+                save,
             )
-            .inspect_err(|error| warn!(error, "Could not save the trusted certificate"))
+            .await;
+            #[cfg(not(target_os = "ios"))]
+            let result = save();
+            result.inspect_err(|error| warn!(error, "Could not save the trusted certificate"))
         }
     }
 }
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
-pub(super) use desktop::{Trust, TrustPlan};
+pub(super) use native::{Trust, TrustPlan};

@@ -17,7 +17,6 @@ pub(crate) async fn start_xmpp_proxy(
     minimum_level: Option<u8>,
     account: Option<String>,
 ) -> Result<xmpp_proxy::ProxyStartResult, String> {
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     super::trusted::ensure_open(&app);
     tokio::time::timeout(
         START_XMPP_PROXY_COMMAND_TIMEOUT,
@@ -71,7 +70,6 @@ pub(crate) fn get_xmpp_minimum_levels() -> Vec<u8> {
 }
 
 /// What the refusal panel and Account settings show about a certificate.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CertificateReview {
@@ -89,7 +87,6 @@ pub(crate) struct CertificateReview {
     reviewable: bool,
 }
 
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TrustedCertificateInfo {
@@ -102,25 +99,38 @@ pub(crate) struct TrustedCertificateInfo {
 }
 
 /// The account's saved certificate, if any. An unreadable record is an error, never "none".
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
 pub(crate) fn get_trusted_certificate(
     app: tauri::AppHandle,
     account: String,
 ) -> Result<Option<TrustedCertificateInfo>, String> {
     super::trusted::ensure_open(&app);
-    Ok(super::trusted::get(&account)?.map(|saved| TrustedCertificateInfo {
-        domain: saved.domain,
-        fingerprint: saved.fingerprint,
-        host: saved.host,
-        port: saved.port,
-        route: saved.route,
-        saved_at: saved.saved_at,
-    }))
+    Ok(
+        super::trusted::get(&account)?.map(|saved| TrustedCertificateInfo {
+            domain: saved.domain,
+            fingerprint: saved.fingerprint,
+            host: saved.host,
+            port: saved.port,
+            route: saved.route,
+            saved_at: saved.saved_at,
+        }),
+    )
+}
+
+/// A phone retry must reach the native handshake even before enrollment has saved the pin.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+#[tauri::command]
+pub(crate) fn requires_native_certificate_tls(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    account: String,
+) -> Result<bool, String> {
+    super::trusted::ensure_open(&app);
+    Ok(super::trusted::get(&account)?.is_some()
+        || super::trusted::has_approval(&account, window.label()))
 }
 
 /// The newest certificate this window's refused attempt for the account presented.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
 pub(crate) fn get_certificate_review(
     window: tauri::WebviewWindow,
@@ -144,7 +154,6 @@ pub(crate) fn get_certificate_review(
 
 /// Approves the refused certificate once, only when the fingerprint, shown or typed, matches. Nothing
 /// is saved here: the next handshake must prove the certificate first.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
 pub(crate) fn trust_certificate(
     window: tauri::WebviewWindow,
@@ -156,16 +165,21 @@ pub(crate) fn trust_certificate(
 }
 
 /// Cancel, an edit or a new attempt withdraws the review.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
 pub(crate) fn withdraw_certificate_review(account: String, challenge: String) {
     super::trusted::withdraw(&account, &challenge);
 }
 
 /// Returns the account to normal certificate checks.
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 #[tauri::command]
-pub(crate) fn forget_trusted_certificate(app: tauri::AppHandle, account: String) -> Result<(), String> {
+pub(crate) async fn forget_trusted_certificate(
+    app: tauri::AppHandle,
+    account: String,
+) -> Result<(), String> {
     super::trusted::ensure_open(&app);
-    super::trusted::forget(&account)
+    let forget = || super::trusted::forget(&account);
+    #[cfg(target_os = "ios")]
+    return crate::ios_notification_previews::change_certificate(&app, &account, forget).await;
+    #[cfg(not(target_os = "ios"))]
+    forget()
 }

@@ -241,6 +241,32 @@ mod platform {
             .map_err(|e| e.to_string())
     }
 
+    /// Publishes or revokes the capability from the native connection policy owner.
+    pub async fn write_preview<R: Runtime>(
+        app: &tauri::AppHandle<R>,
+        snapshot: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value, String> {
+        if snapshot
+            .as_ref()
+            .is_some_and(|s| s.to_string().len() > 512 * 1024)
+        {
+            return Err("Notification snapshot too large".into());
+        }
+        let operation = if snapshot.is_some() {
+            "publish"
+        } else {
+            "revoke"
+        };
+        app.state::<Push<R>>()
+            .0
+            .run_mobile_plugin_async(
+                "setNotificationPreview",
+                serde_json::json!({"snapshot": snapshot, "operation": operation}),
+            )
+            .await
+            .map_err(|error| error.to_string())
+    }
+
     #[tauri::command]
     async fn set_notification_preview<R: Runtime>(
         app: tauri::AppHandle<R>,
@@ -251,11 +277,10 @@ mod platform {
         account: Option<String>,
         fast_token: Option<serde_json::Value>,
     ) -> Result<serde_json::Value, String> {
-        if snapshot
-            .as_ref()
-            .is_some_and(|s| s.to_string().len() > 512 * 1024)
-        {
-            return Err("Notification snapshot too large".into());
+        if snapshot.is_some() || operation.as_deref() == Some("publish") {
+            return Err(
+                "Notification previews must be published under a native connection policy".into(),
+            );
         }
         if deltas
             .as_ref()
@@ -298,4 +323,4 @@ mod platform {
 }
 
 #[cfg(target_os = "ios")]
-pub use platform::init;
+pub use platform::{init, write_preview};

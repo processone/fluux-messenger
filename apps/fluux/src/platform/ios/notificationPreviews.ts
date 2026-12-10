@@ -219,7 +219,14 @@ export function resetIOSPolicyRetirementForTesting(): void {
 async function write(snapshot: Record<string, unknown> | null, purge = false): Promise<void> {
   const { invoke } = await import('@tauri-apps/api/core')
   if (purge) clearPreviewLedgerSession()
-  const session = await invoke<{ account?: string; epoch?: string; released?: ExtensionToken }>('plugin:push|set_notification_preview', { snapshot, operation: purge ? 'purge' : snapshot ? 'publish' : 'revoke' })
+  type Session = { account?: string; epoch?: string; released?: ExtensionToken }
+  let session: Session | undefined
+  if (snapshot) {
+    const { policyGeneration, ...material } = snapshot
+    session = await invoke<Session>('ios_notification_preview_publish', { snapshot: material, policyGeneration })
+  } else {
+    session = await invoke<Session>('plugin:push|set_notification_preview', { snapshot, operation: purge ? 'purge' : 'revoke' })
+  }
   if (snapshot && session?.account && session.epoch) setPreviewLedgerSession({ account: session.account, epoch: session.epoch })
   // Best effort: an unreachable server keeps the token until it expires unused.
   const released = session?.released
@@ -289,7 +296,7 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
       }),
       live,
     })
-    return { ...material, password, words: i18n.getResourceBundle(i18n.resolvedLanguage || 'en', 'translation')?.notificationPreview }
+    return { ...material, policyGeneration, password, words: i18n.getResourceBundle(i18n.resolvedLanguage || 'en', 'translation')?.notificationPreview }
   } })
   let latest = 0
   const refresh = () => {
@@ -320,9 +327,20 @@ export function startIOSNotificationPreviews(client: XMPPClient): () => void {
   const unsubscribes = [connectionStore.subscribe(updateAccount),
     useEncryptionSettingsStore.subscribe(schedule), subscribeOpenPGPKeyChanges(schedule)]
   installIOSPolicyRetirement()
+  let listening = true
+  let stopCertificateListener: (() => void) | undefined
+  void import('@tauri-apps/api/event').then(({ listen }) => listen<string>('notification-preview-certificate-changed', ({ payload }) => {
+    const account = state().account
+    if (account && canonicalAccount(account) === payload) {
+      invalidateActive?.()
+      schedule()
+    }
+  })).then(stop => { if (listening) stopCertificateListener = stop; else stop() }).catch(() => {})
   i18n.on('languageChanged', schedule)
   schedule()
   return () => {
+    listening = false
+    stopCertificateListener?.()
     i18n.off('languageChanged', schedule)
     stopReadLedger()
     unsubscribes.forEach(unsubscribe => unsubscribe())

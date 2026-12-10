@@ -248,20 +248,19 @@ is refused like any other untrusted certificate, under every minimum. The number
 not change and no level accepts such a certificate: a level still ranks only the measured
 encryption, and a certificate nobody vouched for stays outside the levels.
 
-On macOS, Windows and Linux the sign-in refusal panel instead offers **Review certificate**,
+On macOS, Windows, Linux, iPhone and Android the sign-in refusal panel instead offers **Review certificate**,
 with Advanced mode on or off, when the only fault is an unknown issuer. The panel shows the
 64-digit SHA-256 fingerprint of the certificate the server presented. The person may check
 it against the one the server's administrator gave them by typing or pasting it (case,
 colons and spaces are ignored): **Trust and retry** is then enabled only on an exact match.
-Leaving the field empty is allowed and trusts the certificate shown, on the person's own
+On iPhone and Android the fingerprint is required. On desktop, leaving the field empty is allowed and trusts the certificate shown, on the person's own
 answer; a filled field that differs keeps Trust off. A sentence above the buttons names that
 risk, and Cancel is the default.
 
 - **Native decision.** The refusal creates a single-use challenge in the native proxy. The
   newest refusal for an account replaces the earlier challenge and withdraws its approval,
   except a refusal from another endpoint of the same retry (a domain whose SRV lists direct
-  TLS and STARTTLS refuses at the first before the approved one is tried). Trusting, with a matching or empty
-  field, approves the challenge for that window, XMPP domain, address, port and route
+  TLS and STARTTLS refuses at the first before the approved one is tried). Trusting, with a matching field (or an empty one on desktop), approves the challenge for that window, XMPP domain, address, port and route
   (direct TLS or STARTTLS); the next matching handshake consumes the approval, and it
   expires after two minutes. Cancel only closes the form, and nothing is trusted until the
   fresh handshake succeeds.
@@ -288,8 +287,14 @@ trusted certificate meets the numbered minimums its encryption reaches, whether 
 person checked its fingerprint against the administrator's. The
 developer flag `--dangerous-insecure-tls` remains a bypass that meets no minimum.
 
+On iPhone, the protected notification snapshot carries the saved fingerprint for its account.
+The helper checks the same exact leaf, name, dates and handshake signature before sign-in.
+A certificate change retires the shared snapshot before the app replaces or removes the pin.
+A preview without a pin still uses the helper’s bundled roots; unpinned app sign-in still uses
+Apple trust on iPhone and the bundled public roots on Android.
+
 The web cannot do this, because the browser owns TLS; wss:// in the built-in browser,
-phones, the iOS preview helper, uploads and link previews are unchanged.
+uploads and link previews are unchanged.
 
 ## Checks
 

@@ -1,3 +1,5 @@
+#[cfg(target_os = "ios")]
+mod apple_trust_refusal;
 pub(crate) mod commands;
 pub(crate) mod dns;
 mod framing;
@@ -8,15 +10,13 @@ pub(crate) mod trust;
 /// Tests that start, retire or stop the process-wide proxy take this lock first.
 #[cfg(test)]
 pub(crate) static PROXY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
 mod pinned;
-mod trust_plan;
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 #[path = "pinned_fixtures.rs"]
 mod pinned_fixtures;
 #[cfg(all(test, not(any(target_os = "ios", target_os = "android"))))]
 mod trust_flow_tests;
-#[cfg(not(any(target_os = "ios", target_os = "android")))]
+mod trust_plan;
 pub(crate) mod trusted;
 use trust_plan::{Trust, TrustPlan};
 
@@ -348,78 +348,56 @@ fn create_tls_connector(minimum: Minimum, plan: &TrustPlan) -> Result<TlsConnect
         return Ok(TlsConnector::from(Arc::new(config)));
     }
 
-    #[cfg(target_os = "ios")]
-    let config = {
-        // iOS does not expose a Unix CA bundle. Validate against Apple's trust
-        // policy, including the reference name already selected by the proxy.
-        use rustls_platform_verifier::BuilderVerifierExt;
-        builder
-            .with_platform_verifier()
-            .map_err(|e| format!("Failed to initialize iOS TLS verifier: {e}"))?
-            .with_no_client_auth()
+    let provider = builder.crypto_provider().clone();
+    let verifier = if let Some(pinned) = plan.pinned_verifier(provider.clone()) {
+        pinned
+    } else {
+        let normal = platform_certificate_verifier(provider)?;
+        plan.capturing(normal.clone()).unwrap_or(normal)
     };
-    #[cfg(target_os = "android")]
-    let config = {
-        // No Unix CA bundle or Java verifier initialization is required. Private
-        // roots installed on the device are not included in this trust policy.
-        let root_store = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        builder
-            .with_root_certificates(root_store)
-            .with_no_client_auth()
-    };
-    #[cfg(not(any(target_os = "ios", target_os = "android")))]
-    let config = {
-        let provider = rustls::crypto::CryptoProvider::get_default()
-            .expect("TLS provider must be initialized before creating a connector")
-            .clone();
-        // A certificate the account trusts is the only one accepted for it: no system roots,
-        // no chain. Its handshake never resumes, so the check cannot be skipped.
-        if let Some(verifier) = plan.pinned_verifier(provider.clone()) {
-            let mut config = builder
-                .dangerous()
-                .with_custom_certificate_verifier(verifier)
-                .with_no_client_auth();
-            config.enable_early_data = false;
-            config.resumption = rustls::client::Resumption::disabled();
-            return Ok(TlsConnector::from(Arc::new(config)));
-        }
-        let mut root_store = RootCertStore::empty();
-        let native_certs = rustls_native_certs::load_native_certs();
-        if native_certs.certs.is_empty() {
-            return Err(
-                "No system root certificates found. TLS connections will fail. \
-                Ensure CA certificates are installed (e.g., ca-certificates package on Linux)."
-                    .to_string(),
-            );
-        }
-        for cert in native_certs.certs {
-            root_store
-                .add(cert)
-                .map_err(|e| format!("Failed to add cert: {}", e))?;
-        }
-
-        let roots = Arc::new(root_store);
-        let normal = rustls::client::WebPkiServerVerifier::builder_with_provider(roots, provider)
-            .build()
-            .map_err(|e| format!("Failed to build the certificate verifier: {e}"))?;
-        match plan.capturing(normal.clone()) {
-            Some(capturing) => builder
-                .dangerous()
-                .with_custom_certificate_verifier(capturing)
-                .with_no_client_auth(),
-            None => builder
-                .dangerous()
-                .with_custom_certificate_verifier(normal)
-                .with_no_client_auth(),
-        }
-    };
-
-    let mut config = config;
-    if minimum != Minimum::None {
+    let mut config = builder
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_no_client_auth();
+    if minimum != Minimum::None || plan.pinned() {
         config.enable_early_data = false;
         config.resumption = rustls::client::Resumption::disabled();
     }
     Ok(TlsConnector::from(Arc::new(config)))
+}
+
+fn platform_certificate_verifier(
+    provider: Arc<rustls::crypto::CryptoProvider>,
+) -> Result<Arc<dyn rustls::client::danger::ServerCertVerifier>, String> {
+    #[cfg(target_os = "ios")]
+    {
+        rustls_platform_verifier::Verifier::new(provider)
+            .map(|verifier| Arc::new(verifier) as _)
+            .map_err(|error| format!("Failed to initialize iOS TLS verifier: {error}"))
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        #[cfg(target_os = "android")]
+        let roots = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        #[cfg(not(target_os = "android"))]
+        let roots = {
+            let mut roots = RootCertStore::empty();
+            let native_certs = rustls_native_certs::load_native_certs();
+            if native_certs.certs.is_empty() {
+                return Err("No system root certificates found. TLS connections will fail. Ensure CA certificates are installed (e.g., ca-certificates package on Linux).".into());
+            }
+            for cert in native_certs.certs {
+                roots
+                    .add(cert)
+                    .map_err(|error| format!("Failed to add cert: {error}"))?;
+            }
+            roots
+        };
+        rustls::client::WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
+            .build()
+            .map(|verifier| verifier as _)
+            .map_err(|error| format!("Failed to build the certificate verifier: {error}"))
+    }
 }
 
 /// Numbered minimums require a verified name and measured protection before releasing buffered XMPP frames.
@@ -440,8 +418,12 @@ async fn upgrade_to_tls(
         .connect(server_name, tcp_stream)
         .await
         .map_err(|e| {
-            plan.refused();
-            let class = minimum::handshake_error_class(&e, minimum);
+            let missing_issuer = plan.refused();
+            let class = if cfg!(target_os = "ios") && missing_issuer {
+                "certificate-untrusted"
+            } else {
+                minimum::handshake_error_class(&e, minimum)
+            };
             error!(host, error = %e, error_class = class, "TLS handshake failed");
             // Embed a stable `tls-error: <class>` marker so the connection
             // handler can recover the class for the WebSocket close reason.
@@ -454,7 +436,14 @@ async fn upgrade_to_tls(
     // No XMPP frame, including a buffered resume request, can cross this gate.
     minimum::enforce(stream.get_ref().1, minimum, plan.pinned())?;
     // The certificate is saved only now: a fresh handshake succeeded and the floor was met.
-    plan.succeeded(stream.get_ref().1.peer_certificates().and_then(|chain| chain.first()))?;
+    plan.succeeded(
+        stream
+            .get_ref()
+            .1
+            .peer_certificates()
+            .and_then(|chain| chain.first()),
+    )
+    .await?;
     Ok(stream)
 }
 
@@ -581,8 +570,7 @@ impl XmppProxy {
 
         self.local_addr = Some(local_addr);
         // Numbered starts bind their URLs to a listener epoch, not just a reusable port.
-        let listener_id =
-            (self.minimum != Minimum::None).then(|| uuid::Uuid::new_v4().to_string());
+        let listener_id = (self.minimum != Minimum::None).then(|| uuid::Uuid::new_v4().to_string());
         let ws_url = match listener_id.as_deref() {
             Some(id) => format!(
                 "ws://{}:{}/?fluux-listener={id}",
@@ -738,8 +726,11 @@ async fn handle_connection(
         send_close_with_reason(
             &mut ws,
             format_bridge_close_reason("tls-error minimum-level", None),
-        ).await;
-        return Err("Minimum connection level belongs to a different listener or policy".to_owned());
+        )
+        .await;
+        return Err(
+            "Minimum connection level belongs to a different listener or policy".to_owned(),
+        );
     }
 
     // Wait for the initial client stanza before doing expensive network work.
@@ -774,6 +765,8 @@ async fn handle_connection(
 
     let upstream_connect_started = Instant::now();
     let trust_ctx = Trust::new(account, window);
+    #[cfg(target_os = "ios")]
+    let trust_ctx = trust_ctx.with_app(app_handle.clone());
     let connect_future =
         connect_upstream_tls(server_input, client_domain.as_deref(), minimum, &trust_ctx);
     tokio::pin!(connect_future);
@@ -1104,7 +1097,14 @@ async fn connect_upstream_tls(
     client_domain: Option<&str>,
     minimum: Minimum,
     trust: &Trust,
-) -> Result<(tokio_rustls::client::TlsStream<TcpStream>, ConnectionMode, bool), String> {
+) -> Result<
+    (
+        tokio_rustls::client::TlsStream<TcpStream>,
+        ConnectionMode,
+        bool,
+    ),
+    String,
+> {
     // Resolve DNS/SRV per connection (fresh resolution handles DNS changes after sleep)
     let resolve_started = Instant::now();
     let parsed = parse_server_input(server_input);
@@ -1127,7 +1127,10 @@ async fn connect_upstream_tls(
             .map_err(|e| format!("Failed to resolve XMPP server: {}", e))?,
     };
 
-    if minimum != Minimum::None {
+    let bind_identity = minimum != Minimum::None;
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let bind_identity = bind_identity || trust.requires_service_identity()?;
+    if bind_identity {
         minimum::bind_service_identity(&mut endpoints, client_domain, explicit_identity)?;
     }
     let dns_resolve_ms = resolve_started.elapsed().as_millis() as u64;
@@ -1698,7 +1701,9 @@ pub(crate) async fn start_proxy(
         let retired = old_proxy.stop().await;
         if minimum != Minimum::None {
             retired.map_err(|error| {
-                format!("Minimum connection level could not retire the previous connection: {error}")
+                format!(
+                    "Minimum connection level could not retire the previous connection: {error}"
+                )
             })?;
         }
     }

@@ -2188,6 +2188,11 @@ dependencies = [
 [[package]]
 name = "tls-trust-policy"
 version = "0.1.0"
+dependencies = [
+ "rustls",
+ "rustls-webpki",
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "twofish"

@@ -46,7 +46,15 @@ pub(crate) struct TrustedCertificate {
 /// Account addresses are keyed by their bare, lower-cased form.
 pub(crate) fn account_key(account: &str) -> String {
     let bare = account.split('/').next().unwrap_or(account);
-    bare.trim().to_lowercase()
+    let bare = bare.trim();
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    if let Some((local, domain)) = bare.split_once('@') {
+        if let Ok(domain) = super::to_ascii_host(domain.trim_end_matches('.')) {
+            let normalizer = icu_normalizer::ComposingNormalizerBorrowed::new_nfc();
+            return format!("{}@{domain}", normalizer.normalize(local).to_lowercase());
+        }
+    }
+    bare.to_lowercase()
 }
 
 pub(crate) fn same_domain(a: &str, b: &str) -> bool {
@@ -123,6 +131,7 @@ type Store = Mutex<Option<Result<Arc<Records>, String>>>;
 static STORE: LazyLock<Store> = LazyLock::new(|| Mutex::new(None));
 
 /// Opens (or replaces) the record file.
+#[cfg(test)]
 pub(crate) fn open(path: std::path::PathBuf) {
     *STORE.lock().unwrap() = Some(Records::open(path).map(Arc::new));
 }
@@ -130,15 +139,16 @@ pub(crate) fn open(path: std::path::PathBuf) {
 /// Opens the record file in the app data folder the first time it is needed.
 pub(crate) fn ensure_open(app: &tauri::AppHandle) {
     use tauri::Manager;
-    if STORE.lock().unwrap().is_some() {
+    let mut store = STORE.lock().unwrap();
+    if store.is_some() {
         return;
     }
-    match app.path().app_data_dir() {
-        Ok(dir) => open(dir.join(FILE_NAME)),
-        Err(error) => {
-            *STORE.lock().unwrap() = Some(Err(format!("No app data folder for trusted certificates ({error})")))
-        }
-    }
+    *store = Some(match app.path().app_data_dir() {
+        Ok(dir) => Records::open(dir.join(FILE_NAME)).map(Arc::new),
+        Err(error) => Err(format!(
+            "No app data folder for trusted certificates ({error})"
+        )),
+    });
 }
 
 fn store() -> Result<Arc<Records>, String> {
@@ -318,6 +328,18 @@ pub(crate) fn approve(
     Ok(())
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(crate) fn has_approval(account: &str, window: &str) -> bool {
+    STATE
+        .lock()
+        .unwrap()
+        .approvals
+        .get(&account_key(account))
+        .is_some_and(|approval| {
+            approval.window == window && approval.created.elapsed() <= APPROVAL_TTL
+        })
+}
+
 /// Takes the account's approval when this handshake is the one it was given for. An
 /// approval that names another window, endpoint or domain stays untouched.
 pub(crate) fn consume_approval(
@@ -391,7 +413,13 @@ mod tests {
 
         let wrong = "cd".repeat(32);
         assert!(approve("me@chat.example.test", "main", &issued.challenge, &wrong).is_err());
-        assert!(approve("me@chat.example.test", "other", &issued.challenge, &fingerprint).is_err());
+        assert!(approve(
+            "me@chat.example.test",
+            "other",
+            &issued.challenge,
+            &fingerprint
+        )
+        .is_err());
         assert!(approve("me@chat.example.test", "main", "forged", &fingerprint).is_err());
         assert!(approve("me@chat.example.test", "main", &issued.challenge, "abc").is_err());
 
@@ -405,11 +433,24 @@ mod tests {
             .join(":");
         approve("me@chat.example.test", "main", &issued.challenge, &pasted).unwrap();
         // The same challenge cannot approve a second time.
-        assert!(approve("me@chat.example.test", "main", &issued.challenge, &fingerprint).is_err());
+        assert!(approve(
+            "me@chat.example.test",
+            "main",
+            &issued.challenge,
+            &fingerprint
+        )
+        .is_err());
 
         // Another window, endpoint, port or route cannot use it; the right handshake can, once.
         let take = |window, host, port, route| {
-            consume_approval("me@chat.example.test", window, "chat.example.test", host, port, route)
+            consume_approval(
+                "me@chat.example.test",
+                window,
+                "chat.example.test",
+                host,
+                port,
+                route,
+            )
         };
         assert!(take("other", "xmpp.example.test", 5223, Route::DirectTls).is_none());
         assert!(take("main", "evil.example.test", 5223, Route::DirectTls).is_none());
@@ -435,7 +476,9 @@ mod tests {
         approve(account, "main", &review.challenge, &fingerprint).unwrap();
         // The retry meets the direct TLS endpoint first, and is refused there.
         record_refusal(account, refusal("main", &fingerprint));
-        let take = |host, port, route| consume_approval(account, "main", "chat.example.test", host, port, route);
+        let take = |host, port, route| {
+            consume_approval(account, "main", "chat.example.test", host, port, route)
+        };
         assert!(take("xmpp.example.test", 5223, Route::DirectTls).is_none());
         assert!(take("xmpp.example.test", 5222, Route::Starttls).is_some());
     }
@@ -450,7 +493,15 @@ mod tests {
         let review = record_refusal(account, refusal("main", &fingerprint));
         approve(account, "main", &review.challenge, &fingerprint).unwrap();
         record_refusal(account, refusal("main", &fingerprint));
-        assert!(consume_approval(account, "main", "chat.example.test", "xmpp.example.test", 5223, Route::DirectTls).is_none());
+        assert!(consume_approval(
+            account,
+            "main",
+            "chat.example.test",
+            "xmpp.example.test",
+            5223,
+            Route::DirectTls
+        )
+        .is_none());
     }
 
     // A new refusal, a withdrawal and Cancel all take the approval away.
@@ -460,7 +511,13 @@ mod tests {
         reset_for_tests(scratch("withdraw"));
         let fingerprint = "12".repeat(32);
         let first = record_refusal("me@chat.example.test", refusal("main", &fingerprint));
-        approve("me@chat.example.test", "main", &first.challenge, &fingerprint).unwrap();
+        approve(
+            "me@chat.example.test",
+            "main",
+            &first.challenge,
+            &fingerprint,
+        )
+        .unwrap();
         let second = record_refusal("me@chat.example.test", refusal("main", &fingerprint));
         assert_ne!(first.challenge, second.challenge);
         assert!(consume_approval(
@@ -474,7 +531,13 @@ mod tests {
         .is_none());
 
         withdraw("me@chat.example.test", &second.challenge);
-        assert!(approve("me@chat.example.test", "main", &second.challenge, &fingerprint).is_err());
+        assert!(approve(
+            "me@chat.example.test",
+            "main",
+            &second.challenge,
+            &fingerprint
+        )
+        .is_err());
     }
 
     // Each account keeps at most one record, keyed by its bare address.
@@ -495,11 +558,17 @@ mod tests {
         assert_eq!(get("me@chat.example.test").unwrap(), None);
         save("Me@Chat.Example.Test/laptop", &record("aa")).unwrap();
         save("me@chat.example.test", &record("bb")).unwrap();
-        assert_eq!(get("me@chat.example.test").unwrap().unwrap().fingerprint, "bb");
+        assert_eq!(
+            get("me@chat.example.test").unwrap().unwrap().fingerprint,
+            "bb"
+        );
         assert_eq!(get("other@chat.example.test").unwrap(), None);
         // The record survives a restart.
         open(path.clone());
-        assert_eq!(get("me@chat.example.test").unwrap().unwrap().fingerprint, "bb");
+        assert_eq!(
+            get("me@chat.example.test").unwrap().unwrap().fingerprint,
+            "bb"
+        );
         forget("me@chat.example.test").unwrap();
         assert_eq!(get("me@chat.example.test").unwrap(), None);
         let _ = std::fs::remove_file(path);

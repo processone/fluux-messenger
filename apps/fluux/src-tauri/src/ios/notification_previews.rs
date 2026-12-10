@@ -16,7 +16,7 @@ use std::{
     sync::{Mutex, OnceLock, RwLock},
 };
 #[cfg(target_os = "ios")]
-use tauri::State;
+use tauri::{Emitter, State};
 
 /// The app process's record of each account's connection policy. Material preparation,
 /// provisioning and invalidation read their floor from here and retire against its
@@ -107,14 +107,80 @@ fn held(account: &str, generation: u64) -> Result<Policy, String> {
         .ok_or_else(|| POLICY_CHANGED.to_string())
 }
 
+/// Serializes protected publication with changes to the native policy or certificate record.
+#[cfg(target_os = "ios")]
+static SNAPSHOT_WRITE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[cfg(target_os = "ios")]
+pub(crate) async fn change_certificate(
+    app: &tauri::AppHandle,
+    account: &str,
+    edit: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let _writing = SNAPSHOT_WRITE.lock().await;
+    let account = crate::xmpp_proxy::trusted::account_key(account);
+    // The extension's credential gate reads the shared snapshot, not this process's policy.
+    let revoked = tauri_plugin_push::write_preview(app, None).await;
+    drop_policy(&account)?;
+    revoked?;
+    edit()?;
+    let _ = app.emit("notification-preview-certificate-changed", account);
+    Ok(())
+}
+
+#[cfg(target_os = "ios")]
+fn certificate_fingerprint(account: &str, domain: &str) -> Result<Option<String>, String> {
+    use crate::xmpp_proxy::trusted;
+    trusted::get(account)?
+        .map(|record| {
+            if !trusted::same_domain(&record.domain, domain) {
+                return Err(CERTIFICATE_UNTRUSTED.to_string());
+            }
+            Ok(record.fingerprint)
+        })
+        .transpose()
+}
+
+#[cfg(target_os = "ios")]
+#[tauri::command]
+pub async fn ios_notification_preview_publish(
+    app: tauri::AppHandle,
+    mut snapshot: serde_json::Value,
+    policy_generation: u64,
+) -> Result<serde_json::Value, String> {
+    let _writing = SNAPSHOT_WRITE.lock().await;
+    let values = snapshot
+        .as_object_mut()
+        .ok_or("Invalid notification snapshot")?;
+    let jid = values
+        .get("account")
+        .and_then(|v| v.as_str())
+        .ok_or("Invalid account")?;
+    let domain = account_domain(jid)?;
+    let policy = held(
+        &crate::xmpp_proxy::trusted::account_key(jid),
+        policy_generation,
+    )?;
+    if values.get("minimum").and_then(|v| v.as_u64()) != Some(u64::from(policy.level)) {
+        return Err(POLICY_CHANGED.to_string());
+    }
+    let pin = certificate_fingerprint(jid, &domain)?;
+    values.insert("domain".into(), serde_json::Value::String(domain));
+    values.insert("trusted_fingerprint".into(), serde_json::json!(pin));
+    tauri_plugin_push::write_preview(&app, Some(snapshot)).await
+}
+
 /// Reports the saved floor before any notification attempt for the account starts, and answers
 /// with the generation that attempt must name.
 #[cfg(target_os = "ios")]
 #[tauri::command]
-pub fn ios_notification_preview_policy(
+pub async fn ios_notification_preview_policy(
+    app: tauri::AppHandle,
     account_jid: String,
     minimum_level: Option<u8>,
 ) -> Result<Option<u64>, String> {
+    let _writing = SNAPSHOT_WRITE.lock().await;
+    crate::xmpp_proxy::trusted::ensure_open(&app);
     match minimum_level {
         Some(level) => set_policy(&account_jid, level).map(|policy| Some(policy.generation)),
         // The app could not read or decode the saved floor: nothing may assume the previous one.
@@ -173,7 +239,8 @@ pub async fn ios_notification_preview_material(
         .map_err(|_| KEY_UNAVAILABLE.to_string())?;
     // Fails closed unless the app has reported the saved floor, so no snapshot assumes none.
     let policy = policy_of(&policy_account)?;
-    let endpoints = resolve_endpoints(&domain, &server, policy.level).await?;
+    let pinned = certificate_fingerprint(&account_jid, &domain)?.is_some();
+    let endpoints = resolve_endpoints(&domain, &server, policy.level, pinned).await?;
     // A floor change during resolution makes this material stale before it exists.
     if !still_current(&policy_account, policy) {
         return Err(POLICY_CHANGED.to_string());
@@ -247,7 +314,8 @@ async fn engine_request(
 ) -> Result<fluux_nse_openpgp::Request, String> {
     let policy = held(policy_account, policy_generation)?;
     let domain = account_domain(account_jid)?;
-    let endpoints = resolve_endpoints(&domain, server, policy.level).await?;
+    let pin = certificate_fingerprint(account_jid, &domain)?;
+    let endpoints = resolve_endpoints(&domain, server, policy.level, pin.is_some()).await?;
     let mut request: fluux_nse_openpgp::Request = serde_json::from_value(serde_json::json!({
         "account": account_jid,
         "domain": domain,
@@ -256,6 +324,7 @@ async fn engine_request(
         "fast_token": fast_token,
         "endpoints": endpoints,
         "minimum": policy.level,
+        "trusted_fingerprint": pin,
     }))
     .map_err(|_| "Invalid notification preview request".to_string())?;
     // Asked after each socket's TLS result and before every credential write, so a change
@@ -296,6 +365,7 @@ async fn resolve_endpoints(
     domain: &str,
     server: &str,
     minimum_level: u8,
+    pinned: bool,
 ) -> Result<Vec<Endpoint>, String> {
     // Asked before any lookup, so a floor this device cannot offer is never reported as DNS.
     fluux_nse_openpgp::supports_minimum(minimum_level)
@@ -307,7 +377,8 @@ async fn resolve_endpoints(
             } else {
                 server
             };
-        let candidates = preview_candidates(input, domain, minimum_level).await?;
+        let candidates =
+            preview_candidates_with_identity(input, domain, minimum_level, pinned).await?;
         let mut endpoints = Vec::new();
         for endpoint in candidates.into_iter().take(4) {
             let host = to_ascii_host(&endpoint.host)?;
@@ -340,12 +411,22 @@ async fn resolve_endpoints(
         })
 }
 
-/// A numbered floor verifies the account's own XMPP identity: a routing override or SRV
-/// target cannot supply the verification name, as in the foreground connector.
+#[cfg(test)]
 async fn preview_candidates(
     input: &str,
     account_domain: &str,
     minimum_level: u8,
+) -> Result<Vec<XmppEndpoint>, String> {
+    preview_candidates_with_identity(input, account_domain, minimum_level, false).await
+}
+
+/// A numbered floor or a saved pin verifies the account's own XMPP identity: a routing override or SRV
+/// target cannot supply the verification name, as in the foreground connector.
+async fn preview_candidates_with_identity(
+    input: &str,
+    account_domain: &str,
+    minimum_level: u8,
+    pinned: bool,
 ) -> Result<Vec<XmppEndpoint>, String> {
     let floor = minimum::parse(minimum_level)?;
     let parsed = parse_server_input(input);
@@ -359,7 +440,7 @@ async fn preview_candidates(
             domain: domain.or_else(|| Some(account_domain.to_owned())),
         }],
     };
-    if floor != tls_trust_policy::Minimum::None {
+    if pinned || floor != tls_trust_policy::Minimum::None {
         minimum::bind_service_identity(&mut endpoints, Some(account_domain), explicit_identity)
             .map_err(|_| POLICY_REFUSED.to_string())?;
     }
@@ -445,9 +526,15 @@ mod tests {
         let first = set_policy(account, 1).unwrap();
         assert_eq!(held(account, first.generation), Ok(first));
         drop_policy(account).unwrap();
-        assert_eq!(held(account, first.generation), Err(POLICY_CHANGED.to_string()));
+        assert_eq!(
+            held(account, first.generation),
+            Err(POLICY_CHANGED.to_string())
+        );
         let again = set_policy(account, 1).unwrap();
-        assert_eq!(held(account, first.generation), Err(POLICY_CHANGED.to_string()));
+        assert_eq!(
+            held(account, first.generation),
+            Err(POLICY_CHANGED.to_string())
+        );
         assert_eq!(held(account, again.generation), Ok(again));
     }
 

@@ -1977,6 +1977,7 @@ dependencies = [
  "fluux-nse-openpgp",
  "futures-util",
  "hickory-resolver",
+ "icu_normalizer",
  "idna",
  "keyring",
  "notify-rust",
@@ -1998,7 +1999,6 @@ dependencies = [
  "sequoia-openpgp",
  "serde",
  "serde_json",
- "sha2 0.10.9",
  "tao",
  "tauri",
  "tauri-build",
@@ -7147,6 +7147,11 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 [[package]]
 name = "tls-trust-policy"
 version = "0.1.0"
+dependencies = [
+ "rustls",
+ "rustls-webpki",
+ "sha2 0.10.9",
+]
 
 [[package]]
 name = "tokio"

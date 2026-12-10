@@ -12,17 +12,17 @@ export function TrustedCertificateRow() {
   const { jid } = useConnection()
   const [saved, setSaved] = useState<TrustedCertificate | null>(null)
   const [error, setError] = useState('')
-  const desktop = platform().shell === 'desktop'
+  const supported = platform().nativeXmppProxy
 
   useEffect(() => {
-    if (!desktop || !jid) return
+    if (!supported || !jid) return
     let live = true
     setSaved(null)
     getTrustedCertificate(jid).then(found => { if (live) setSaved(found) }, () => undefined)
     return () => { live = false }
-  }, [desktop, jid])
+  }, [supported, jid])
 
-  if (!desktop || !jid || !saved) return null
+  if (!supported || !jid || !saved) return null
   const forget = async () => {
     try {
       await forgetTrustedCertificate(jid)

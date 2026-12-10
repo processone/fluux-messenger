@@ -13,7 +13,7 @@ const api = vi.hoisted(() => ({
 }))
 const shell = vi.hoisted(() => ({ current: 'desktop' }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (k: string) => k, i18n: { language: 'en' } }) }))
-vi.mock('@/platform', () => ({ platform: () => ({ shell: shell.current }) }))
+vi.mock('@/platform', () => ({ platform: () => ({ shell: shell.current, nativeXmppProxy: shell.current !== 'web' }) }))
 vi.mock('@/utils/certificateTrust', async (original) => ({ ...(await original<object>()), ...api }))
 
 const review = (over = {}) => ({
@@ -44,6 +44,25 @@ describe('CertificateReview', () => {
     fireEvent.click(trust)
     await waitFor(() => expect(onRetry).toHaveBeenCalled())
     expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT.toUpperCase().match(/.{2}/g)!.join(':'))
+  })
+
+  // The approved phone build requires the administrator's fingerprint; the desktop choice is unchanged.
+  it('requires all 64 matching digits before a phone retries', async () => {
+    shell.current = 'mobile'
+    api.getCertificateReview.mockResolvedValue(review())
+    const onRetry = vi.fn()
+    render(<CertificateReview account="me@example.org" rawError="e" onRetry={onRetry} />)
+    fireEvent.click(await screen.findByText('login.certificate.review'))
+    const trust = screen.getByText('login.certificate.trust') as HTMLButtonElement
+    const field = screen.getByRole('textbox')
+    expect(trust.disabled).toBe(true)
+    fireEvent.change(field, { target: { value: `f${FINGERPRINT.slice(1)}` } })
+    expect(trust.disabled).toBe(true)
+    fireEvent.change(field, { target: { value: FINGERPRINT } })
+    expect(trust.disabled).toBe(false)
+    fireEvent.click(trust)
+    await waitFor(() => expect(onRetry).toHaveBeenCalledOnce())
+    expect(api.trustCertificate).toHaveBeenCalledWith('me@example.org', 'c1', FINGERPRINT)
   })
 
   it('trusts the shown certificate when the field is left empty', async () => {
@@ -93,7 +112,7 @@ describe('CertificateReview', () => {
     await waitFor(() => expect(api.withdrawCertificateReview).toHaveBeenCalledWith('me@example.org', 'c1'))
   })
 
-  it('renders nothing and asks nothing off desktop', () => {
+  it('renders nothing and asks nothing on the web', () => {
     shell.current = 'web'
     const { container } = render(<CertificateReview account="me@example.org" rawError="e" onRetry={vi.fn()} />)
     expect(container.innerHTML).toBe('')
