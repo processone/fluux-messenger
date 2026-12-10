@@ -11,7 +11,7 @@ import { generateUUID, generateStableMessageId } from '../../utils/uuid'
 import { toCodePointOffset } from '../../utils/xep0426'
 import { roomMessageLinkReferences } from '../../utils/roomMessageLink'
 import { forwardedCopyQuoteRange } from '../../utils/forwardedCopyQuote'
-import { composeForward, composeForwardWithCopy, forwardQuote, forwardRequiresEncryption } from '../../utils/forwardMessage'
+import { composeForward, composeForwardWithCopy, forwardQuote, forwardRequiresEncryption, isReadableSource } from '../../utils/forwardMessage'
 import { quoteAuthor } from '../../utils/quoteAuthor'
 import { isEncryptedSource } from '../../utils/encryptedSource'
 import {
@@ -1096,9 +1096,9 @@ export class Chat extends BaseModule {
         : undefined
 
     // Never let a quote decrypted from an encrypted message ride in a
-    // cleartext body. Only relevant for 1:1 chat (MUC has no E2EE) and only
-    // when the send actually went out unencrypted (no security context).
-    if (type === 'chat' && !outgoingSecurityContext && quoted && isEncryptedSource(quoted)) {
+    // cleartext body, whether it goes to a chat or a room. Only a one-to-one
+    // source is encrypted; rooms have no E2EE.
+    if (!outgoingSecurityContext && quoted?.type === 'chat' && isEncryptedSource(quoted)) {
       this.stripEncryptedReplyQuoteFromCleartext(children, {
         fullBody,
         fallbackEnd,
@@ -1158,13 +1158,15 @@ export class Chat extends BaseModule {
    * The sent body is the comment, a quote of the source under the name its author published, and
    * the room link when given; the quote and link are marked as XEP-0428 fallback. A one-to-one
    * chat also gets a structured copy (XEP-0297) the quote stands in for; a room gets the quote
-   * alone. A source that cannot be read, or has nothing to quote, goes out as the link only.
+   * alone. A source that cannot be read, or has nothing to quote, goes out as the link only, and
+   * an unreadable source's file is not sent.
    *
    * @param to - Recipient JID (user for chat, room for groupchat)
    * @param source - The message being forwarded
    * @param options - Comment, room link and file. See {@link ForwardMessageOptions}.
    * @returns The message ID
-   * @throws If a message from an encrypted chat is forwarded to a room, or would leave unencrypted
+   * @throws For a whisper or a failed message, when there is neither a quote nor a link, and for a
+   * message from an encrypted chat that is forwarded to a room or would leave unencrypted
    *
    * @example
    * ```typescript
@@ -1172,15 +1174,20 @@ export class Chat extends BaseModule {
    * ```
    */
   async forwardMessage(to: string, source: BaseMessage, { comment = '', link, attachment }: ForwardMessageOptions = {}): Promise<string> {
-    const type = this.conversationKind(to)
-    if (type === 'groupchat' && forwardRequiresEncryption(source)) {
-      throw new Error('A message from an encrypted chat cannot be forwarded to a room')
+    if (source.deliveryError || ('isPrivate' in source && source.isPrivate)) {
+      throw new Error('A whisper or a failed message cannot be forwarded')
     }
-    const quote = forwardQuote(source, attachment, this.deps.stores?.connection.getOwnNickname())
+    const file = isReadableSource(source) ? attachment : undefined
+    const quote = forwardQuote(source, file, this.deps.stores?.connection.getOwnNickname())
+    if (!quote && !link) throw new Error('There is nothing to forward')
     // A chat gets one stanza for every reader, quote and copy together; no device is asked.
-    const { body, references, forwarded } = (type === 'chat' ? composeForwardWithCopy(comment, link, quote) : null)
-      ?? { ...composeForward(comment, link, quote), forwarded: undefined }
-    return this.sendMessage(to, body, { references, ...(forwarded && { forwarded }), ...(attachment && { attachment }) })
+    const copied = this.conversationKind(to) === 'chat' ? composeForwardWithCopy(comment, link, quote) : null
+    // Only a marked copy makes sendMessage refuse an unencrypted send; a room takes none.
+    if (forwardRequiresEncryption(source) && !copied) {
+      throw new Error('A message from an encrypted chat can only be forwarded into an encrypted chat')
+    }
+    const { body, references, forwarded } = copied ?? { ...composeForward(comment, link, quote), forwarded: undefined }
+    return this.sendMessage(to, body, { references, ...(forwarded && { forwarded }), ...(file && { attachment: file }) })
   }
 
   /**

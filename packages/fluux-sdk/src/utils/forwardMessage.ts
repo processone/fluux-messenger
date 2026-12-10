@@ -163,6 +163,11 @@ export function forwardRequiresEncryption(source: Pick<BaseMessage, 'type' | 'se
   return source.type === 'chat' && !!source.securityContext
 }
 
+/** A retracted or undecryptable message has no content to forward: neither text nor file. */
+export function isReadableSource(source: Pick<BaseMessage, 'isRetracted' | 'encryptedPayload' | 'unsupportedEncryption'>): boolean {
+  return !source.isRetracted && !source.encryptedPayload && !source.unsupportedEncryption
+}
+
 /**
  * What a forward of this message would quote: its text, with a copy it holds flattened into it so
  * forwards do not nest, or else its file's name, so the forward still names its sender. Empty when
@@ -172,7 +177,7 @@ export function forwardQuoteText(
   source: Pick<BaseMessage, 'body' | 'references' | 'forwarded' | 'isRetracted' | 'encryptedPayload' | 'unsupportedEncryption'>,
   attachment?: FileAttachment,
 ): string {
-  if (source.isRetracted || source.encryptedPayload || source.unsupportedEncryption) return ''
+  if (!isReadableSource(source)) return ''
   const text = source.forwarded
     ? forwardableText(withoutForwardFallback(source, undefined, true).body, source.forwarded)
     : source.body

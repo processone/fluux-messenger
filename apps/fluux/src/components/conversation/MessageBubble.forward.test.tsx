@@ -1,9 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import type { BaseMessage, FileAttachment } from '@fluux/sdk'
+import { forwardQuoteText, forwardRequiresEncryption, type BaseMessage, type FileAttachment } from '@fluux/sdk'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
-// What a row passes to the dialog is read through the SDK's own quote, as the send reads it.
-import { composeForward, forwardQuote } from '../../../../../packages/fluux-sdk/src/utils/forwardMessage'
+import { composeForward } from '../../../../../packages/fluux-sdk/src/utils/forwardMessage'
 import { ForwardMessageProvider } from './forwardMessageContext'
 
 vi.mock('react-i18next', () => ({
@@ -25,7 +24,10 @@ vi.mock('./RoomMessageLinkPreview', () => ({
 
 // The picker itself is covered by ForwardMessageModal.test; here it only reports what the row asked to forward.
 const modal = vi.hoisted(() => ({ props: undefined as undefined | { link?: string; source: BaseMessage; attachment?: FileAttachment } }))
-const quoted = () => modal.props && forwardQuote(modal.props.source, modal.props.attachment, 'Alice')
+// What the SDK would quote of the row handed to the dialog, and whether it may leave encryption. The
+// name it is quoted under is written at send time (Chat.quote.test.ts).
+const quotedText = () => modal.props && forwardQuoteText(modal.props.source, modal.props.attachment)
+const isProtected = () => modal.props && forwardRequiresEncryption(modal.props.source)
 vi.mock('../ForwardMessageModal', () => ({
   ForwardMessageModal: (props: NonNullable<typeof modal.props>) => { modal.props = props; return null },
 }))
@@ -127,31 +129,32 @@ describe('forward on a one-to-one message', () => {
   }
 
   // FLM-336 finding 5: the quote names the sender by address, never by the private contact-list name.
-  it('offers Forward and passes the content, the bare author address and no link', () => {
+  it('offers Forward and passes the message and no link', () => {
     renderDirect({ from: 'alice@example.com/phone' })
     fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
     expect(modal.props?.link).toBeUndefined()
-    expect(quoted()).toEqual({ author: 'alice@example.com', text: 'Ship it', from: 'alice@example.com', type: 'chat', id: 'fwd', timestamp: Date.parse('2026-05-01T10:00:00Z') })
+    expect(modal.props?.source).toMatchObject({ type: 'chat', id: 'fwd', from: 'alice@example.com/phone', timestamp: new Date('2026-05-01T10:00:00Z') })
+    expect(quotedText()).toBe('Ship it')
   })
 
-  it('keeps your own published name on a message you sent', () => {
+  it('passes a message you sent as your own', () => {
     renderDirect({ from: 'me@example.com/laptop', isOutgoing: true })
     fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-    expect(quoted()?.author).toBe('Alice')
+    expect(modal.props?.source).toMatchObject({ from: 'me@example.com/laptop', isOutgoing: true })
   })
 
-  it('quotes a room message by its occupant nick, never by the displayed contact-list name', () => {
+  it('passes a room message under its occupant address, never the displayed contact-list name', () => {
     modal.props = undefined as typeof modal.props
     render(<ForwardMessageProvider conversationId="room@conference.example.com">
       <MessageBubble {...bubble({ type: 'groupchat', from: 'room@conference.example.com/Alicia', body: 'Ship it', references: undefined, stanzaId: '1731490000123456', roomJid: 'room@conference.example.com' } as Partial<BaseMessage>)} supportsMAM /></ForwardMessageProvider>)
     fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-    expect(quoted()?.author).toBe('Alicia')
+    expect(modal.props?.source).toMatchObject({ type: 'groupchat', from: 'room@conference.example.com/Alicia' })
   })
 
   it('marks a message from an encrypted chat so it can only go into an encrypted chat', () => {
     renderDirect({ securityContext: { protocolId: 'openpgp', trust: 'verified' } })
     fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-    expect(quoted()?.fromEncrypted).toBe(true)
+    expect(isProtected()).toBe(true)
   })
 
   // The captain's ruling: a message holding a copy forwards its comment and the copied text as one quote, with no nested copy.
@@ -160,20 +163,19 @@ describe('forward on a one-to-one message', () => {
     it('forwards the displayed comment and the attributed copied text, without the hidden quote', () => {
       renderDirect({ body: 'Look\n> Carol wrote:\n> Ship it', forwarded })
       fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-      expect(quoted()).toMatchObject({ author: 'alice@example.com', text: 'Look\nCarol wrote:\nShip it\nTonight', from: 'alice@example.com' })
-      expect(quoted()).not.toHaveProperty('forwarded')
+      expect(quotedText()).toBe('Look\nCarol wrote:\nShip it\nTonight')
     })
 
     it('offers Forward on a copy-only message and forwards the attributed copied text', () => {
       renderDirect({ body: '', forwarded: { author: 'Carol', text: 'Ship it' } })
       fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-      expect(quoted()).toMatchObject({ author: 'alice@example.com', text: 'Carol wrote:\nShip it' })
+      expect(quotedText()).toBe('Carol wrote:\nShip it')
     })
 
     it('keeps the protection flag of an encrypted copy-only message', () => {
       renderDirect({ body: '', forwarded: { author: 'Carol', text: 'Ship it' }, securityContext: { protocolId: 'openpgp', trust: 'verified' } })
       fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
-      expect(quoted()?.fromEncrypted).toBe(true)
+      expect(isProtected()).toBe(true)
     })
   })
 
@@ -186,26 +188,26 @@ describe('forward on a one-to-one message', () => {
       renderDirect({ body: '', attachment })
       open()
       expect(modal.props?.attachment).toEqual(attachment)
-      expect(quoted()).toMatchObject({ author: 'alice@example.com', text: 'p.png', from: 'alice@example.com' })
+      expect(quotedText()).toBe('p.png')
     })
 
     it('passes the caption as the quote beside the file', () => {
       renderDirect({ body: 'Look at this', attachment })
       open()
       expect(modal.props?.attachment).toEqual(attachment)
-      expect(quoted()).toMatchObject({ text: 'Look at this' })
+      expect(quotedText()).toBe('Look at this')
     })
 
     it('quotes the last part of the address when the file has no name', () => {
       renderDirect({ body: '', attachment: { url: 'https://upload.example/a/b.pdf?x=1' } })
       open()
-      expect(quoted()).toMatchObject({ text: 'b.pdf' })
+      expect(quotedText()).toBe('b.pdf')
     })
 
     it('marks an encrypted file even without a caption', () => {
       renderDirect({ body: '', attachment, securityContext: { protocolId: 'openpgp', trust: 'verified' } })
       open()
-      expect(quoted()?.fromEncrypted).toBe(true)
+      expect(isProtected()).toBe(true)
     })
 
     it.each([
