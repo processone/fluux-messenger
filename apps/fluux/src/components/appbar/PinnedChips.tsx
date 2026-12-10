@@ -33,23 +33,26 @@ interface PinEntry extends PinnedConversation {
  * which changes nothing here renders nothing.
  */
 
-const subscribePinStores = (onChange: () => void) => {
-  const unsubscribes = [chatStore.subscribe(onChange), roomStore.subscribe(onChange), rosterStore.subscribe(onChange)]
+const subscribeToAll = (...stores: Array<{ subscribe: (listener: () => void) => () => void }>) => (onChange: () => void) => {
+  const unsubscribes = stores.map((store) => store.subscribe(onChange))
   return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
 }
+const subscribeConversationStores = subscribeToAll(chatStore, roomStore)
+// Only names read the roster, so presence batches never rescan the folded pins.
+const subscribeNameStores = subscribeToAll(chatStore, roomStore, rosterStore)
 
 /**
  * One drawn value that depends on several stores. Separate subscriptions would render for a
  * change in one input that another already covers.
  */
-function usePinStores<T extends string | boolean>(read: () => T): T {
-  return useSyncExternalStore(subscribePinStores, read)
+function usePinStores<T extends string | boolean>(subscribe: (onChange: () => void) => () => void, read: () => T): T {
+  return useSyncExternalStore(subscribe, read)
 }
 
 /** The inputs to sizing: each pin's name, from the stores the sidebar reads. */
 function usePinNames(pins: PinnedConversation[]): string[] {
   // One string, because a snapshot has to be equal from one read to the next; XML text cannot hold the separator.
-  const names = usePinStores(() => pins.map((p) => (
+  const names = usePinStores(subscribeNameStores, () => pins.map((p) => (
     (p.kind === 'room'
       ? roomStore.getState().rooms.get(p.jid)?.name
       : rosterStore.getState().contacts.get(p.jid)?.name || chatStore.getState().conversations.get(p.jid)?.name)
@@ -67,12 +70,12 @@ function useOpenPin(drawn: PinnedConversation[]): (pin: PinnedConversation) => b
 
 /** The two cues of the +N button: whether any folded pin has a red count, and whether one is open. */
 function useFoldedCues(folded: PinnedConversation[]) {
-  const attention = usePinStores(() => folded.some((p) => {
+  const attention = usePinStores(subscribeConversationStores, () => folded.some((p) => {
     if (p.kind === 'chat') return (chatStore.getState().conversations.get(p.jid)?.unreadCount ?? 0) > 0
     const room = roomStore.getState().rooms.get(p.jid)
     return !!room && roomActivityTone(room) === 'accent'
   }))
-  const open = usePinStores(() => folded.some((p) => (
+  const open = usePinStores(subscribeConversationStores, () => folded.some((p) => (
     p.kind === 'room' ? roomStore.getState().activeRoomJid === p.jid : chatStore.getState().activeConversationId === p.jid
   )))
   return { attention, open }
