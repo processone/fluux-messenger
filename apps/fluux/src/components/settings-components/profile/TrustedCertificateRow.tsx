@@ -37,7 +37,8 @@ export function TrustedCertificateRow() {
     <SettingsRow
       label={t('profile.trustedCertificate')}
       description={error || <>{before}<CertificateFingerprint value={saved.fingerprint} />{after}</>}
-      className="[&_p]:break-words"
+      // The button drops below the text rather than squeezing a fingerprint into a few characters a line.
+      className="flex-wrap [&>div:first-child]:basis-48 [&>div:first-child]:grow [&_p]:break-words"
     >
       <button type="button" data-testid="trusted-certificate-forget" onClick={forget}
         className="px-3 py-1.5 rounded-lg border border-fluux-muted/40 text-sm">
