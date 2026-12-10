@@ -90,7 +90,7 @@
  *   gaps key and nothing re-writes it, so a formation for the same room after a
  *   re-login would otherwise look like a no-op.)
  * - Both stores flush pending writes before clearing these baselines on
- *   account switch. A retry retains its original storage key.
+ *   account switch. A delayed retry keeps its timer and original storage key.
  *
  * @module Stores/Shared/DurableMapPersist
  */
@@ -258,7 +258,8 @@ function hasCoverageRemoval(
  * `flushKey` (rather than a second serialization) is the same mechanism
  * `recordPendingRetraction` uses: the thunk `schedule` just registered is
  * either already on disk from its leading edge — in which case the flush writes
- * nothing — or sitting in the pending slot, in which case it lands now.
+ * nothing — or queued and eligible to write now unless this exact snapshot
+ * already failed and is waiting for its retry.
  */
 export function scheduleDurableMaps(key: string, maps: DurableMaps, produce: () => string, onSaved?: () => void): void {
   const baseline = baselines.get(key)

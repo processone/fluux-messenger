@@ -13,7 +13,7 @@ import {
   _clearAllViewportEvidenceForTesting,
   type EvidenceKey,
 } from './shared/viewportEvidence'
-import { _resetForTesting, flush as flushThrottledStorage } from './shared/throttledStorage'
+import { _resetForTesting, flushKey, flush as flushThrottledStorage } from './shared/throttledStorage'
 
 // Mock localStorage
 const localStorageMock = (() => {
@@ -341,6 +341,39 @@ describe('chatStore', () => {
       chatStore.getState().mergeMAMMessages(cid, [], {}, true, 'forward', { extras: { walkOriginTs: 1000 } })
 
       expect(chatStore.getState().conversationGaps.has(cid)).toBe(false)
+    })
+
+    it.each(['recovered', 'still failing'] as const)('flushes a newly formed gap during a queued retry when storage is %s', storage => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const account = 'alice@example.com'
+        const key = `xmpp-chat-storage:${account}`
+        const conversation = 'bob@example.com'
+        const gap = { start: 1700000000000, end: 1700000120000, startId: 'last-message-before-gap' }
+        const disk = () => JSON.parse(localStorage.getItem(key)!).state
+        setStorageScopeJid(account)
+        chatStore.getState().addConversation(createConversation(conversation))
+        flushKey(key)
+        localStorageMock.setItem.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+        chatStore.getState().setDraft(conversation, 'Meet at the station')
+        vi.advanceTimersByTime(250)
+        if (storage === 'still failing') {
+          localStorageMock.setItem.mockImplementationOnce(() => { throw new Error('Storage still unavailable') })
+        }
+        chatStore.setState({ conversationGaps: new Map([[conversation, [gap]]]) })
+        if (storage === 'still failing') {
+          flushKey(key)
+          expect(new Map(disk().conversationGaps).has(conversation)).toBe(false)
+          vi.advanceTimersByTime(749)
+          expect(new Map(disk().conversationGaps).has(conversation)).toBe(false)
+          vi.advanceTimersByTime(1)
+        }
+        expect(new Map(disk().conversationGaps).get(conversation)).toEqual([gap])
+        expect(new Map(disk().drafts).get(conversation)).toBe('Meet at the station')
+      } finally {
+        _resetForTesting()
+        vi.useRealTimers()
+      }
     })
 
     it('persists conversationGaps to the account-scoped chat storage (survives reload, no cross-account leak)', async () => {
@@ -2487,6 +2520,37 @@ describe('chatStore', () => {
   })
 
   describe('switchAccount', () => {
+    it('restores a newer queued draft during a rapid account round trip before the retry writes', () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const first = 'alice@example.com'
+        const second = 'carol@example.com'
+        const conversation = 'bob@example.com'
+        const key = `xmpp-chat-storage:${first}`
+        const draftOnDisk = () => new Map(JSON.parse(localStorage.getItem(key)!).state.drafts).get(conversation)
+        setStorageScopeJid(first)
+        chatStore.getState().switchAccount(first)
+        chatStore.getState().setDraft(conversation, 'Meet at the station')
+        flushKey(key)
+        localStorageMock.setItem.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+        chatStore.getState().setDraft(conversation, 'Meet at the front entrance')
+
+        setStorageScopeJid(second)
+        chatStore.getState().switchAccount(second)
+        expect(chatStore.getState().getDraft(conversation)).toBe('')
+        chatStore.getState().setDraft(conversation, 'Bring the printed tickets')
+        setStorageScopeJid(first)
+        chatStore.getState().switchAccount(first)
+        expect(draftOnDisk()).toBe('Meet at the station')
+        expect(chatStore.getState().getDraft(conversation)).toBe('Meet at the front entrance')
+        vi.advanceTimersByTime(1000)
+        expect(draftOnDisk()).toBe('Meet at the front entrance')
+      } finally {
+        _resetForTesting()
+        vi.useRealTimers()
+      }
+    })
+
     it('should load account-scoped conversations and drafts', () => {
       const aliceState = JSON.stringify({
         state: {

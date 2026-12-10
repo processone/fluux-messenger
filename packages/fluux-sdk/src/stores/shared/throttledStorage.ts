@@ -38,7 +38,8 @@ interface Entry {
   timer: ReturnType<typeof setTimeout>
   /** Latest snapshot received while the window was open; undefined = window idle. */
   pending?: Snapshot
-  retrying?: boolean
+  /** A flush must not repeat this exact failed write before its timer. */
+  failed?: Snapshot
 }
 
 /** Open windows, keyed by storage key. Absence of a key means no open window. */
@@ -75,7 +76,7 @@ function write(key: string, { produce, onSaved }: Snapshot): boolean {
 function retryOrClose(key: string, snapshot: Snapshot, retrying = false): void {
   // Only a recovery-bearing write can leave a stream position waiting.
   if (snapshot.onSaved && !retrying) {
-    entries.set(key, { timer: setTimeout(() => onTimer(key), WINDOW_MS), pending: snapshot, retrying: true })
+    entries.set(key, { timer: setTimeout(() => onTimer(key), WINDOW_MS), pending: snapshot, failed: snapshot })
   } else {
     entries.delete(key)
   }
@@ -96,10 +97,10 @@ function onTimer(key: string): void {
   // armed to be retried forever.
   entry.pending = undefined
   if (!write(key, pending)) {
-    retryOrClose(key, pending, entry.retrying)
+    retryOrClose(key, pending, entry.failed !== undefined)
     return
   }
-  entry.retrying = false
+  entry.failed = undefined
   // Open a fresh window rather than closing. This is what makes a sustained
   // burst write at a steady rate instead of going silent after two writes.
   entry.timer = setTimeout(() => onTimer(key), WINDOW_MS)
@@ -157,11 +158,44 @@ export function schedule(key: string, produce: () => string, onSaved?: () => voi
  */
 export function flushKey(key: string): void {
   const entry = entries.get(key)
-  // A second flush in the same turn must not spend the delayed retry.
-  if (!entry || entry.retrying) return
-  clearTimeout(entry.timer)
-  entries.delete(key)
-  if (entry.pending && !write(key, entry.pending)) retryOrClose(key, entry.pending)
+  if (!entry) return
+  const pending = entry.pending
+  if (entry.failed && pending) {
+    if (pending === entry.failed) return
+    // A new structural write may be urgent, but its failure keeps the original timer.
+    entries.delete(key)
+    if (write(key, pending)) {
+      clearTimeout(entry.timer)
+    } else {
+      entry.failed = pending
+      entries.set(key, entry)
+    }
+    return
+  }
+  cancel(key)
+  if (pending && !write(key, pending)) retryOrClose(key, pending)
+}
+
+/** Reload from storage unless an armed retry still holds newer state. */
+export function readSnapshotForReload(key: string): string | null {
+  const entry = entries.get(key)
+  return (entry?.failed ? entry.pending?.produce() : undefined) ?? localStorage.getItem(key)
+}
+
+/** Apply a retired-account edit to the blob the next read or write will use. */
+export function editLatestSnapshot(key: string, edit: (current: string) => string): void {
+  const entry = entries.get(key)
+  const pending = entry?.pending
+  const current = pending ? pending.produce() : localStorage.getItem(key)
+  if (current === null) return
+  const next = edit(current)
+  if (next === current) return
+  if (entry && pending) {
+    entry.pending = { produce: () => next, onSaved: pending.onSaved }
+    flushKey(key)
+  } else {
+    localStorage.setItem(key, next)
+  }
 }
 
 /**

@@ -66,7 +66,7 @@ import { logUnreadRaises } from './shared/unreadLog'
 import { resolveCoverageBottom } from './shared/mamCoverage'
 import { createArchiveMerge, type ArchiveMergeOptions } from './archiveMerge'
 import { createReadTracker, readFieldsOf, withDivider, type ReadStateView } from './readTracker'
-import { flushKey, flush as flushThrottledStorage } from './shared/throttledStorage'
+import { editLatestSnapshot, flushKey, flush as flushThrottledStorage, readSnapshotForReload } from './shared/throttledStorage'
 import { ensureRetractionLedgerForArrival, isRetractionLedgerReady } from '../utils/retractedIdentities'
 import { scheduleDurableMaps, cancelDurableMaps, forgetAllDurableMapBaselines, noteCoverageTransition } from './shared/durableMapPersist'
 // Sliding-window bound (messages kept resident per conversation; rest live in IndexedDB + MAM).
@@ -1775,32 +1775,28 @@ function migrateLegacyConversationListsToScoped(jid: string | null): Pick<ChatSt
  * Remove a settled pending retraction from a persisted blob that is NOT the live
  * state: the probe that settled it outlived an account switch.
  *
- * `switchAccount` flushes the outgoing blob and nothing writes that key again
- * before a switch back re-reads it, and this runs synchronously, so it cannot
- * interleave with a throttled write or a hydration of the same key. The flush
- * first closes the one residual: a trailing write still armed for the key.
+ * A queued retry can be newer than disk. Edit the same snapshot that a reload
+ * or retry will use so neither can bring the settled record back.
  */
 function removePersistedPendingRetraction(
   storageKey: string,
   conversationId: string,
   record: PendingRetraction
 ): void {
-  flushKey(storageKey)
   try {
-    const str = localStorage.getItem(storageKey)
-    if (!str) return
-    const parsed = JSON.parse(str) as { state?: PersistedState }
-    const entries = parsed.state?.pendingRetractions
-    if (!entries) return
-    const index = entries.findIndex(([id]) => id === conversationId)
-    if (index === -1) return
-    const remaining = removePendingRetraction(entries[index][1], record)
-    if (remaining === entries[index][1]) return
-    const next = [...entries]
-    if (remaining.length === 0) next.splice(index, 1)
-    else next[index] = [conversationId, remaining]
-    parsed.state!.pendingRetractions = next
-    localStorage.setItem(storageKey, JSON.stringify(parsed))
+    editLatestSnapshot(storageKey, current => {
+      const parsed = JSON.parse(current) as { state?: PersistedState }
+      const state = parsed.state
+      const entries = state?.pendingRetractions
+      if (!entries) return current
+      const index = entries.findIndex(([id]) => id === conversationId)
+      if (index === -1) return current
+      const remaining = removePendingRetraction(entries[index][1], record)
+      if (remaining === entries[index][1]) return current
+      if (remaining.length === 0) entries.splice(index, 1)
+      else entries[index] = [conversationId, remaining]
+      return JSON.stringify(parsed)
+    })
   } catch {
     // Storage errors are absorbed, as on every other persistence path here.
   }
@@ -1811,7 +1807,7 @@ function loadScopedChatState(jid: string | null): Pick<ChatState, 'conversationE
   const scopedStorageKey = getScopedStorageKey(jid)
 
   try {
-    const str = localStorage.getItem(scopedStorageKey)
+    const str = readSnapshotForReload(scopedStorageKey)
     if (!str) {
       const migrated = migrateLegacyConversationListsToScoped(jid)
       return migrated ?? baseState
@@ -3283,10 +3279,8 @@ export const chatStore = createStore<ChatState>()(
 
       switchAccount: (jid) => {
         clearMessageIngressVersions('chat')
-        // The outgoing account's pending blob must land before we load the
-        // incoming one: a fast A -> B -> A would otherwise reload A from a
-        // blob that predates its last mutations, and that stale load becomes
-        // the live state.
+        // Flush what can land now. A rapid return reads a still-queued retry
+        // before disk so the restored state cannot overwrite the newer draft or unread count.
         flushThrottledStorage()
         // The account switch must not reuse another account's structural baseline.
         forgetAllDurableMapBaselines()
@@ -3339,7 +3333,7 @@ export const chatStore = createStore<ChatState>()(
         getItem: () => {
           const scopedStorageKey = getScopedStorageKey()
           try {
-            const str = localStorage.getItem(scopedStorageKey)
+            const str = readSnapshotForReload(scopedStorageKey)
             if (!str) return null
             const parsed = JSON.parse(str)
             return { state: deserializeState(parsed.state, scopedStorageKey) }

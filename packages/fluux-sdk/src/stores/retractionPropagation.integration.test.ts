@@ -1594,6 +1594,50 @@ describe('retraction propagates to the cache and the search index', () => {
       expect((await messageCache.getMessage('chat', CHAT, message.id))?.isRetracted).toBe(true)
     })
 
+    it.each(['recovered', 'still failing'] as const)('does not restore a settled retraction from a retired snapshot when storage is %s', async storage => {
+      const stanzaId = 'outdated-station-directions'
+      const message = chatMessage({ id: 'station-directions', stanzaId })
+      await messageCache.saveMessage('chat', message)
+      const key = `xmpp-chat-storage:${SCOPE}`
+      const draft = 'Meet at the front entrance'
+      const draftOnDisk = () => new Map(JSON.parse(localStorage.getItem(key)!).state.drafts).get(CHAT)
+      chatStore.getState().clearDraft(CHAT)
+      let release!: () => void
+      let reached!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const updating = new Promise<void>(resolve => { reached = resolve })
+      const updateMessage = forward(messageCache.updateMessageWithResult)
+      vi.spyOn(messageCache, 'updateMessageWithResult').mockImplementationOnce(async (...args) => {
+        reached()
+        await held
+        return updateMessage(...args)
+      })
+      try {
+        chatStore.getState().recordPendingRetraction(CHAT, stanzaId, message.from)
+        await updating
+        expect(persistedChatPending(SCOPE).get(CHAT)).toMatchObject([{ targetId: stanzaId }])
+        const save = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+        chatStore.getState().setDraft(CHAT, draft)
+        expect(draftOnDisk()).toBeUndefined()
+        setStorageScopeJid(OTHER_SCOPE)
+        chatStore.getState().switchAccount(OTHER_SCOPE)
+        if (storage === 'still failing') {
+          save.mockImplementationOnce(() => { throw new Error('Storage still unavailable') })
+        }
+        release()
+
+        await vi.waitFor(() => expect(draftOnDisk()).toBe(draft), { timeout: 3500 })
+        expect(persistedChatPending(SCOPE).has(CHAT)).toBe(false)
+        expect(chatStore.getState().getDraft(CHAT)).toBe('')
+        setStorageScopeJid(SCOPE)
+        chatStore.getState().switchAccount(SCOPE)
+        expect(chatStore.getState().pendingRetractions.has(CHAT)).toBe(false)
+        expect((await messageCache.getMessage('chat', CHAT, message.id))?.isRetracted).toBe(true)
+      } finally {
+        release()
+      }
+    })
+
     it('keeps chat and room reaction writes in their starting account scope', async () => {
       const chat = chatMessage({ id: 'reaction-chat' })
       const roomTarget = roomMessage({ id: 'reaction-room', occupantId: 'occ-alice' })
