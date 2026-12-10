@@ -13,22 +13,23 @@ export function ShortcutHelp({ shortcuts, onClose }: ShortcutHelpProps) {
   const { t } = useTranslation()
   // Note: Escape to close is handled by the global escape hierarchy in useKeyboardShortcuts
 
-  // Group shortcuts by category
   const groupedShortcuts = shortcuts.filter((shortcut) => !shortcut.hidden).reduce((acc, shortcut) => {
-    if (!acc[shortcut.category]) {
-      acc[shortcut.category] = []
+    const section = shortcut.helpSection ?? shortcut.category
+    if (!acc[section]) {
+      acc[section] = []
     }
-    acc[shortcut.category].push(shortcut)
+    acc[section].push(shortcut)
     return acc
   }, {} as Record<string, ShortcutDefinition[]>)
 
   const categoryTitles: Record<string, string> = {
     general: t('shortcuts.general'),
+    pins: t('pins.group'),
     navigation: t('shortcuts.navigation'),
     actions: t('shortcuts.actions'),
   }
 
-  const categoryOrder = ['general', 'navigation', 'actions']
+  const categoryOrder = ['general', 'pins', 'navigation', 'actions']
 
   return (
     // Escape closes this dialog through the overlay's own handler, so it joins the overlay

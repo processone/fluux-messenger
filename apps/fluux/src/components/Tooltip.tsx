@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useId, type ReactNode } from 'react'
+import { useState, useRef, useEffect, useCallback, useId, type KeyboardEvent, type ReactNode } from 'react'
 import { getFloatingViewport, limitFloatingHeight } from '@/hooks/floatingViewport'
 import { createPortal } from 'react-dom'
 import { useIsMobileWeb } from '../hooks/useIsMobileWeb'
@@ -26,6 +26,10 @@ interface TooltipProps {
   /** Trigger mode: 'hover' shows on hover/focus (default), 'click' shows on click/tap (works on mobile) */
   triggerMode?: 'hover' | 'click'
   triggerLabel?: string
+  /** A change remeasures the visible tooltip when its anchor moves without a window resize. */
+  anchorLayoutKey?: string
+  /** A visible hover tooltip may take precedence over other Escape actions at its trigger. */
+  dismissOnEscape?: boolean
 }
 
 /**
@@ -59,6 +63,8 @@ export function Tooltip({
   showOnMobile = false,
   triggerMode = 'hover',
   triggerLabel,
+  anchorLayoutKey,
+  dismissOnEscape = false,
 }: TooltipProps) {
   const contentId = useId()
   const isMobile = useIsMobileWeb()
@@ -95,6 +101,17 @@ export function Tooltip({
     const opening = !isVisible
     dismissAllTooltips()
     setIsVisible(opening)
+  }
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape' && isVisible) {
+      event.preventDefault()
+      event.stopPropagation()
+      hideTooltip()
+    } else if (triggerMode === 'click' && (event.key === 'Enter' || event.key === ' ')) {
+      event.preventDefault()
+      toggleTooltip()
+    }
   }
 
   // Dismiss on the global tooltip-bus signal (fired when a modal such as the
@@ -146,9 +163,8 @@ export function Tooltip({
 
   // Calculate position when tooltip becomes visible
   useEffect(() => {
-    if (!isVisible || !triggerRef.current) return
+    if (!isVisible) return
 
-    const trigger = triggerRef.current.getBoundingClientRect()
     const gap = 8 // Gap between trigger and tooltip
 
     // Calculate initial position
@@ -160,40 +176,42 @@ export function Tooltip({
     let restoreHeight = () => {}
     const frame = requestAnimationFrame(() => {
       const tooltip = tooltipRef.current
-      if (!tooltip) return
+      const trigger = triggerRef.current?.getBoundingClientRect()
+      if (!tooltip || !trigger) return
 
       const viewport = getFloatingViewport()
       restoreHeight = limitFloatingHeight(tooltip, viewport)
-      const tooltipRect = tooltip.getBoundingClientRect()
+      // The entrance animation scales the tooltip; use its untransformed size to anchor its final position.
+      const { offsetWidth: tooltipWidth, offsetHeight: tooltipHeight } = tooltip
       const viewportWidth = viewport.width
       const viewportHeight = viewport.height
 
       // Calculate positions for each direction
       const positions = {
         top: {
-          x: trigger.left + trigger.width / 2 - tooltipRect.width / 2,
-          y: trigger.top - tooltipRect.height - gap,
+          x: trigger.left + trigger.width / 2 - tooltipWidth / 2,
+          y: trigger.top - tooltipHeight - gap,
         },
         bottom: {
-          x: trigger.left + trigger.width / 2 - tooltipRect.width / 2,
+          x: trigger.left + trigger.width / 2 - tooltipWidth / 2,
           y: trigger.bottom + gap,
         },
         left: {
-          x: trigger.left - tooltipRect.width - gap,
-          y: trigger.top + trigger.height / 2 - tooltipRect.height / 2,
+          x: trigger.left - tooltipWidth - gap,
+          y: trigger.top + trigger.height / 2 - tooltipHeight / 2,
         },
         right: {
           x: trigger.right + gap,
-          y: trigger.top + trigger.height / 2 - tooltipRect.height / 2,
+          y: trigger.top + trigger.height / 2 - tooltipHeight / 2,
         },
       }
 
       // Check if preferred position fits in viewport
       const fits = {
         top: positions.top.y > (viewport.top ?? 0),
-        bottom: positions.bottom.y + tooltipRect.height < viewportHeight,
+        bottom: positions.bottom.y + tooltipHeight < viewportHeight,
         left: positions.left.x > 0,
-        right: positions.right.x + tooltipRect.width < viewportWidth,
+        right: positions.right.x + tooltipWidth < viewportWidth,
       }
 
       // Determine best position (prefer the specified position if it fits)
@@ -214,8 +232,8 @@ export function Tooltip({
 
       // Clamp to viewport edges with padding
       const padding = 8
-      x = Math.max(padding, Math.min(x, viewportWidth - tooltipRect.width - padding))
-      y = Math.max((viewport.top ?? 0) + padding, Math.min(y, viewportHeight - tooltipRect.height - padding))
+      x = Math.max(padding, Math.min(x, viewportWidth - tooltipWidth - padding))
+      y = Math.max((viewport.top ?? 0) + padding, Math.min(y, viewportHeight - tooltipHeight - padding))
 
       setCoords({ x, y })
       setActualPosition(finalPosition)
@@ -224,7 +242,7 @@ export function Tooltip({
       cancelAnimationFrame(frame)
       restoreHeight()
     }
-  }, [isVisible, position])
+  }, [isVisible, position, anchorLayoutKey])
 
   // Hide tooltip when disabled becomes true
   useEffect(() => {
@@ -262,6 +280,7 @@ export function Tooltip({
         onMouseLeave={triggerMode === 'hover' ? hideTooltip : undefined}
         onFocus={triggerMode === 'hover' ? showTooltip : undefined}
         onBlur={triggerMode === 'hover' ? hideTooltip : undefined}
+        onKeyDown={triggerMode === 'click' || dismissOnEscape ? handleKeyDown : undefined}
         {...(triggerMode === 'click'
           ? {
               role: 'button' as const,
@@ -271,16 +290,6 @@ export function Tooltip({
               'aria-controls': isVisible ? contentId : undefined,
               'aria-describedby': isVisible ? contentId : undefined,
               onClick: toggleTooltip,
-              onKeyDown: (e: import('react').KeyboardEvent) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  toggleTooltip()
-                } else if (e.key === 'Escape' && isVisible) {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  hideTooltip()
-                }
-              },
               onPointerDown: (e: import('react').PointerEvent) => e.stopPropagation(),
             }
           : {})}
