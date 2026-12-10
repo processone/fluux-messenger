@@ -138,6 +138,33 @@ describe('vCard cache through avatar dispatchers', () => {
     },
   )
 
+  it('restores the cached own picture while the reopened Profile page waits for its vCard', async () => {
+    // FLM-1320: the new page has the saved bytes and mapping, but no live avatar state.
+    const picture = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><circle cx="32" cy="32" r="30" fill="navy"/></svg>')
+    const hash = createHash('sha1').update(picture).digest('hex')
+    await cache.cacheAvatar(hash, picture.toString('base64'), 'image/svg+xml')
+    await cache.saveAvatarHash(OWN, hash, 'contact')
+    const { invalidateAllAvatarVersions } = await import('../../utils/avatarState')
+    await invalidateAllAvatarVersions()
+    cache.revokeAllBlobUrls()
+
+    let reply!: (result: Element) => void
+    const vCard = new Promise<Element>(resolve => { reply = resolve })
+    sendIQ.mockReturnValueOnce(vCard)
+    const ownAvatar = vi.fn()
+    client.subscribe('connection:own-avatar', ownAvatar)
+
+    const restore = client.profile.refreshAllAvatarBlobUrls()
+    const details = client.profile.fetchOwnProfileDetails()
+    try {
+      await restore
+      expect(ownAvatar).toHaveBeenCalledWith({ avatar: expect.stringMatching(/^blob:/), hash })
+    } finally {
+      reply(namedCard('Morgan'))
+      await details
+    }
+  })
+
   it.each(['contact', 'own'])(
     'applies explicit %s removal after null-generation PHOTO evidence', async route => {
       sendIQ.mockResolvedValue(xml('iq', { type: 'result' }))

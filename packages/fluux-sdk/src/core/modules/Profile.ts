@@ -1124,6 +1124,11 @@ export class Profile extends BaseModule {
    * Re-creates fresh blob URLs from IndexedDB and updates stores.
    */
   async refreshAllAvatarBlobUrls(): Promise<void> {
+    const currentJid = this.deps.getCurrentJid()
+    const ownBareJid = currentJid ? getBareJid(currentJid) : null
+    // Opening Profile can create the first hashless version while the cache is read.
+    // Register it before the snapshot so that read is not mistaken for an avatar change.
+    if (ownBareJid) this.avatarState.capture(ownBareJid)
     const snapshot = this.avatarState.snapshot()
     try {
       const freshUrls = await refreshAllBlobUrls()
@@ -1131,9 +1136,6 @@ export class Profile extends BaseModule {
         this.repointRoomAvatars(freshUrls, snapshot)
         return
       }
-
-      const currentJid = this.deps.getCurrentJid()
-      const ownBareJid = currentJid ? getBareJid(currentJid) : null
 
       const hashMappings = await tryGetAllAvatarHashes()
       const occupantMappingsByRoom =
