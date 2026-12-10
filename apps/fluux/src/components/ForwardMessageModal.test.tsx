@@ -6,7 +6,7 @@ import { formatShortcutKey } from '@/hooks/useKeyboardShortcuts'
 import { setPlatformForTesting } from '@/platform'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 import { ForwardMessageProvider, useForwardMessage } from './conversation/forwardMessageContext'
-import type { BaseMessage } from '@fluux/sdk'
+import type { Message, QuotedMessage, RoomMessage } from '@fluux/sdk'
 
 const fixture = vi.hoisted(() => ({
   forward: vi.fn(),
@@ -42,11 +42,11 @@ vi.mock('@fluux/sdk/react', () => ({
 const link = 'xmpp:design@conference.fluux.chat?join;msg=1731490000123456'
 const roomJid = 'design@conference.fluux.chat'
 const row = { stanzaId: undefined, originId: undefined, timestamp: new Date(1731490000000), isOutgoing: false }
-const fromBobInRoom = (body: string): BaseMessage => ({ ...row, type: 'groupchat', id: 'g1', from: `${roomJid}/Bob`, body })
-const fromBob = (body: string): BaseMessage => ({ ...row, type: 'chat', id: 'c1', from: 'bob@example.org', body })
-const encrypted = (message: BaseMessage): BaseMessage => ({ ...message, securityContext: { protocolId: 'openpgp', trust: 'verified' } })
+const fromBobInRoom = (body: string): RoomMessage => ({ ...row, type: 'groupchat', roomJid, nick: 'Bob', occupantId: undefined, id: 'g1', from: `${roomJid}/Bob`, body })
+const fromBob = (body: string): Message => ({ ...row, type: 'chat', conversationId: 'bob@example.org', id: 'c1', from: 'bob@example.org', body })
+const encrypted = (message: QuotedMessage): QuotedMessage => ({ ...message, securityContext: { protocolId: 'openpgp', trust: 'verified' } })
 // A source that cannot be read is forwarded as its link alone.
-const unreadable: BaseMessage = { ...fromBobInRoom(''), encryptedPayload: '<encrypted/>' }
+const unreadable: QuotedMessage = { ...fromBobInRoom(''), encryptedPayload: '<encrypted/>' }
 /** What the dialog hands the SDK; the link, comment and file are absent unless the case has them. */
 const sent = (options: { comment?: string; link?: string; attachment?: object } = {}) =>
   ({ comment: '', link: undefined, attachment: undefined, ...options })
@@ -155,7 +155,7 @@ describe('ForwardMessageModal', () => {
   })
 
   describe('a room source', () => {
-    const forwardTo = async (query: string, source: BaseMessage = fromBobInRoom('Ship it')) => {
+    const forwardTo = async (query: string, source: QuotedMessage = fromBobInRoom('Ship it')) => {
       render(<ForwardMessageModal link={link} source={source} onClose={vi.fn()} />)
       fireEvent.change(picker(), { target: { value: query } })
       fireEvent.keyDown(picker(), { key: 'Enter' })

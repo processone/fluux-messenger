@@ -41,7 +41,7 @@ const forward = composeForward('Please review', link, { author: 'Bob', text: 'Sh
 function bubble(message: Partial<BaseMessage> = {}): MessageBubbleProps {
   return {
     message: { stanzaId: undefined, originId: undefined, type: 'chat', id: 'fwd', from: 'alice@example.com',
-      body: forward.body, references: forward.references, timestamp: new Date('2026-05-01T10:00:00Z'), isOutgoing: false, ...message },
+      body: forward.body, references: forward.references, timestamp: new Date('2026-05-01T10:00:00Z'), isOutgoing: false, ...message } as MessageBubbleProps['message'],
     showAvatar: true, isLastOutgoing: false, senderName: 'Alice', senderColor: 'rgb(1,1,1)',
     avatarIdentifier: 'alice@example.com', myReactions: [], onReaction: vi.fn(), getReactorName: vi.fn(id => id),
     onReply: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn().mockResolvedValue(undefined), formatTime: () => '14:30', timeFormat: '24h',
@@ -230,6 +230,24 @@ describe('forward on a one-to-one message', () => {
     fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
     expect(modal.props?.link).toContain(';msg=1731490000123456')
     expect(modal.props?.attachment).toBeUndefined()
+  })
+
+  // A decryption can fail or succeed while the row is on screen.
+  const attachment = { url: 'https://upload.example/p.png', name: 'p.png', mediaType: 'image/png' }
+  const failed = { state: 'failed' as const, reason: 'unreadable' as const }
+  it.each([
+    ['takes the file back once a mounted room row turns unreadable', undefined, failed, undefined],
+    ['hands over the file once a mounted room row becomes readable', failed, undefined, attachment],
+  ])('%s', (_, before, after, expected) => {
+    modal.props = undefined as typeof modal.props
+    const props = bubble({ type: 'groupchat', from: 'room@conference.example.com/Alicia', body: '', references: undefined, attachment, contentAvailability: before, stanzaId: '1731490000123456', roomJid: 'room@conference.example.com' } as Partial<BaseMessage>)
+    const row = (message: MessageBubbleProps['message']) => <ForwardMessageProvider conversationId="room@conference.example.com">
+      <MessageBubble {...props} message={message} supportsMAM /></ForwardMessageProvider>
+    const view = render(row(props.message))
+    view.rerender(row({ ...props.message, contentAvailability: after }))
+    fireEvent.click(screen.getAllByRole('button', { name: 'chat.forwardMessageLink' })[0])
+    expect(modal.props?.link).toContain(';msg=1731490000123456')
+    expect(modal.props?.attachment).toEqual(expected)
   })
 
   it.each([

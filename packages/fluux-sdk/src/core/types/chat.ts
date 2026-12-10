@@ -77,44 +77,6 @@ export interface DataReference {
 export type MessageReference = MentionReference | DataReference
 
 /**
- * What the SDK reads from a message to quote it in a reply.
- *
- * @category Chat
- */
-export type QuotedMessage = Pick<
-  BaseMessage,
-  'type' | 'id' | 'from' | 'body' | 'isOutgoing' | 'stanzaId' | 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption'
->
-
-/**
- * The message an outgoing one replies to (XEP-0461).
- *
- * Distinct from {@link ReplyInfo}, which records a reply that already exists:
- * this is what the SDK needs in order to build one.
- *
- * @category Chat
- */
-export type ReplyTarget =
-  | {
-    /**
-     * The message being replied to. For clients that cannot render a reply, the
-     * SDK quotes it above the body, under the name its author published, and
-     * marks the range per XEP-0428 so that clients that can render the reply
-     * strip the quote instead of showing it twice.
-     */
-    message: QuotedMessage
-  }
-  | {
-    message?: never
-    /** Selected room row's archive ID; overrides ID lookup for groupchat replies only. */
-    stanzaId?: string
-    /** Client ID of the message being replied to, even when `stanzaId` is supplied. */
-    id: string
-    /** Author of that message, when the reply has to address them (MUC). */
-    to?: string
-  }
-
-/**
  * Everything optional about a forward.
  *
  * @category Chat
@@ -126,26 +88,6 @@ export interface ForwardMessageOptions {
   link?: string
   /** The source's file, sent again as a file. */
   attachment?: FileAttachment
-}
-
-/**
- * Everything optional about an outgoing message.
- *
- * @category Chat
- */
-export interface SendMessageOptions {
-  /** Reply to an earlier message (XEP-0461). */
-  replyTo?: ReplyTarget
-  /** Mention or resource references (XEP-0372); pasted room links are added automatically. */
-  references?: MessageReference[]
-  /** File to attach (XEP-0066, XEP-0363). */
-  attachment?: FileAttachment
-  /**
-   * Send a structured forwarded copy (XEP-0297) of one message beside the body. Only for a
-   * 1:1 chat; a room gets the quoted body alone. No device is asked: a reader that cannot show
-   * the copy shows the body, and `fallback` marks the part of it a copy-reader may hide.
-   */
-  forwarded?: ForwardedCopyInput
 }
 
 /** What a forward names about the message it copies. */

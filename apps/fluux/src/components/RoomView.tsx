@@ -2119,8 +2119,11 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
     if (getStorageScopeJid() !== sendingAccount) return false
     const sendReply = replyingTo ? await resolveRoomMessageSnapshot(replyingTo) : undefined
     const sendReplyIsSpam = !!sendReply && isSpamModerated(sendReply)
-    // The reference comes from the stored row; the quote repeats the text that was replied to.
-    const replyTo = sendReply && !sendReplyIsSpam ? { message: { ...sendReply, body: replyingTo!.body } } : undefined
+    // The quoted text and its protection stay those of the row that was replied to: a later
+    // cleartext revision must not unmark older protected text. The stored row supplies the reference.
+    const replyTo = sendReply && !sendReplyIsSpam
+      ? { message: { ...replyingTo!, id: sendReply.id, stanzaId: sendReply.stanzaId, from: sendReply.from } }
+      : undefined
 
     // The body is the file URL if no text was entered, otherwise the user's text
     const body = sendText || attachment?.url || ''

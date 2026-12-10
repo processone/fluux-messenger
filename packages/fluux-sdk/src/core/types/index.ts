@@ -21,10 +21,7 @@ export type { BaseMessage, ForwardedCopy, MessageSecurityContext, UnsupportedEnc
 export type {
   ChatStateNotification,
   ReplyInfo,
-  ReplyTarget,
-  QuotedMessage,
   ForwardMessageOptions,
-  SendMessageOptions,
   ForwardedCopyInput,
   MentionReference,
   DataReference,
@@ -35,6 +32,7 @@ export type {
   ConversationMetadata,
   Conversation,
 } from './chat'
+export type { ReplyTarget, QuotedMessage, SendMessageOptions } from './outgoing'
 
 // Roster types
 export type {

@@ -67,7 +67,7 @@ import type {
   FileAttachment,
   SendMessageOptions,
   ForwardMessageOptions,
-  BaseMessage,
+  QuotedMessage,
   ChatStateNotification,
   HistoryQueryOptions,
   HistoryResult,
@@ -1178,7 +1178,7 @@ export class Chat extends BaseModule {
    * await client.messages.forwardMessage('user@example.com', original, { comment: 'See this' })
    * ```
    */
-  async forwardMessage(to: string, source: BaseMessage, { comment = '', link, attachment }: ForwardMessageOptions = {}): Promise<string> {
+  async forwardMessage(to: string, source: QuotedMessage, { comment = '', link, attachment }: ForwardMessageOptions = {}): Promise<string> {
     if (source.deliveryError || ('isPrivate' in source && source.isPrivate)) {
       throw new Error('A whisper or a failed message cannot be forwarded')
     }

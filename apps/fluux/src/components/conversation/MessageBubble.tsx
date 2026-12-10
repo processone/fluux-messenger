@@ -8,7 +8,7 @@ import { iosHaptic } from '@/platform/ios/haptics'
 import { useState, useMemo, useCallback, useRef, useEffect, useLayoutEffect, useContext, memo, type CSSProperties, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Bookmark, CornerUpRight, AlertCircle, RefreshCw, Shield, ShieldCheck, ShieldX, ShieldAlert, Ear, UserX } from 'lucide-react'
-import { formatXMPPError, forwardFallbackRange, forwardQuoteText, forwardedCopyQuoteRange, forwardedFileName, isReadableSource, withoutForwardFallback, getBareJid, type BaseMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
+import { formatXMPPError, forwardFallbackRange, forwardQuoteText, forwardedCopyQuoteRange, forwardedFileName, isReadableSource, withoutForwardFallback, getBareJid, type BaseMessage, type Message, type RoomMessage, type MentionReference, type Contact, type ContactIdentity, type RoomRole, type RoomAffiliation } from '@fluux/sdk'
 import { useKeyDecisions } from '@/e2ee/openpgpTrustView'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { Avatar } from '../Avatar'
@@ -65,8 +65,8 @@ function replyQuoteCardStyle(senderColor: string): ReplyQuoteCardStyle {
 }
 
 export interface MessageBubbleProps {
-  // Core message data (using BaseMessage interface)
-  message: BaseMessage
+  // Core message data, a chat or a room row
+  message: Message | RoomMessage
 
   // Display state
   showAvatar: boolean
@@ -226,6 +226,8 @@ function arePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): bool
   if (prev.message.isRetracted !== next.message.isRetracted) return false
   if (prev.message.isOutgoing !== next.message.isOutgoing) return false
   if (prev.message.deliveryError !== next.message.deliveryError) return false
+  // Forward captures the row, so a change in whether it can be read must replace the action.
+  if (isReadableSource(prev.message) !== isReadableSource(next.message)) return false
 
   // Reactions - compare stringified since object reference will differ
   const prevReactions = JSON.stringify(prev.message.reactions ?? {})

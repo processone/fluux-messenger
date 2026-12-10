@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ForwardMessageModal } from '../ForwardMessageModal'
-import type { BaseMessage, FileAttachment } from '@fluux/sdk'
+import type { FileAttachment, QuotedMessage } from '@fluux/sdk'
 
 /** What a forward carries: the source message, its room link, and the file itself when it has one. */
 export interface ForwardTarget {
-  source: BaseMessage
+  source: QuotedMessage
   link?: string
   attachment?: FileAttachment
 }

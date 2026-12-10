@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { Chat } from './Chat'
 import { MAM } from './MAM'
 import type { ModuleDependencies } from './BaseModule'
-import type { Message, Room, RoomMessage } from '../types'
+import type { Message, Room, RoomMessage, SendMessageOptions } from '../types'
 import { createMockPresenceReader, createMockStores } from '../test-utils'
 
 const NS_FORWARD = 'urn:xmpp:forward:0'
@@ -148,6 +148,18 @@ describe('quotes written for a source message', () => {
     const { chat, sendStanza } = harness()
     await expect(chat.sendMessage(room, 'Done', { replyTo: { message: whisper } })).rejects.toThrow()
     expect(sendStanza).not.toHaveBeenCalled()
+  })
+
+  // Only a whole row says whether it is a whisper, so neither send takes a projection of one. The
+  // type check enforces this.
+  it('accepts whole message rows as a source, never a projection of one', () => {
+    type Replied = Extract<NonNullable<SendMessageOptions['replyTo']>, { message: unknown }>['message']
+    type Forwarded = Parameters<Chat['forwardMessage']>[1]
+    const projected = { type: 'groupchat' as const, id: 'g1', stanzaId: undefined, from: `${room}/Bob`, body: 'Ship it', isOutgoing: false }
+    expectTypeOf(roomSource).toExtend<Replied>()
+    expectTypeOf(roomSource).toExtend<Forwarded>()
+    expectTypeOf(projected).not.toExtend<Replied>()
+    expectTypeOf(projected).not.toExtend<Forwarded>()
   })
 
   it('quotes a cleartext room message in a room reply', async () => {

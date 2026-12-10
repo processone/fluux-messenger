@@ -10,16 +10,18 @@ import { Chat } from '../../../../packages/fluux-sdk/src/core/modules/Chat'
 import { MAM } from '../../../../packages/fluux-sdk/src/core/modules/MAM'
 import { createMockPresenceReader, createMockStores } from '../../../../packages/fluux-sdk/src/core/test-utils'
 import { MessageInput } from './ChatView'
+import { RoomMessageInput } from './RoomView'
 import { MessageBubble, type MessageBubbleProps } from './conversation/MessageBubble'
 import { ForwardMessageProvider } from './conversation/forwardMessageContext'
 
-// What leaves the app when it replies to or forwards a message, from the composer or the Forward
+// What leaves the app when it replies to or forwards a message, from the composers or the Forward
 // dialog through the real Chat module. Clients that cannot render a reply or a copy show this text,
 // so the body and the XEP-0428 ranges are typed here and must not move when their writer does.
 
 const session = vi.hoisted(() => ({
   chat: undefined as unknown,
   composer: undefined as undefined | { onSend: (text: string) => Promise<boolean> },
+  stored: undefined as unknown,
 }))
 const send = (to: string, body: string, options?: unknown) => (session.chat as Chat).sendMessage(to, body, options as never)
 
@@ -43,6 +45,10 @@ vi.mock('@fluux/sdk', async importOriginal => ({
   useXMPP: () => ({ client: { profile: { fetchProfileDetails: vi.fn().mockResolvedValue(null) } } }),
   useChatActions: () => ({ sendMessage: send }),
   useRoomActions: () => ({ sendMessage: send }),
+  useRoomModeration: () => ({}),
+  useRoomManagement: () => ({}),
+  // The row as storage holds it when Send is pressed.
+  resolveRoomMessageSnapshot: async () => session.stored,
   useXMPPContext: () => ({ client: { messages: { forwardMessage: (...args: Parameters<Chat['forwardMessage']>) => (session.chat as Chat).forwardMessage(...args) } } }),
   chatStore: { subscribe: () => () => {}, getState: () => ({ conversations: new Map() }) },
   roomStore: { getState: () => ({ rooms: new Map([['ops@conference.fluux.chat', { joined: true }]]) }) },
@@ -59,7 +65,7 @@ beforeEach(() => {
     sendStanza, sendIQ: vi.fn(), emit: vi.fn(), emitSDK: vi.fn() } as never
   session.chat = new Chat(deps, new MAM(deps))
   const rooms = new Map([['ops@conference.fluux.chat', { jid: 'ops@conference.fluux.chat', name: 'Ops', joined: true }]])
-  vi.mocked(useRoomStore).mockImplementation(((selector: (state: unknown) => unknown) => selector({ rooms })) as typeof useRoomStore)
+  vi.mocked(useRoomStore).mockImplementation(((selector: (state: unknown) => unknown) => selector({ rooms, roomRuntime: new Map() })) as typeof useRoomStore)
 })
 
 const source = { stanzaId: undefined, originId: undefined, timestamp: new Date('2026-05-01T10:00:00Z'), isOutgoing: false }
@@ -106,6 +112,34 @@ describe('quotes on the wire', () => {
       body: '> bob@example.org wrote:\n> Ship it 🚀\n> Tonight\nOn it',
       fallback: ['<fallback xmlns="urn:xmpp:fallback:0" for="urn:xmpp:reply:0"><body start="0" end="47"/></fallback>'],
       reply: ['<reply xmlns="urn:xmpp:reply:0" id="c1" to="bob@example.org/phone"/>'],
+      reference: [],
+      forwarded: [],
+    })
+  })
+
+  // The captain's goal: the SDK writes all quoted text. A quote keeps the protection of the text it
+  // repeats, though a later revision was stored before Send.
+  it.each([
+    ['protected', { protocolId: 'openpgp', trust: 'verified' as const }, 'On it', []],
+    ['ordinary', undefined, '> Bob wrote:\n> The code is 4471\nOn it',
+      ['<fallback xmlns="urn:xmpp:fallback:0" for="urn:xmpp:reply:0"><body start="0" end="32"/></fallback>']],
+  ])('replies to %s room text as it was staged', async (_, securityContext, body, fallback) => {
+    const replied: RoomMessage = { ...source, type: 'groupchat', id: 'g1', roomJid, nick: 'Bob', occupantId: undefined,
+      from: `${roomJid}/Bob`, body: 'The code is 4471', securityContext }
+    session.stored = { ...replied, body: 'Never mind', securityContext: undefined, isEdited: true, stanzaId: '1731490000123456' }
+    const props = {
+      roomJid, sendMessage: send, replyingTo: replied, onCancelReply: vi.fn(), editingMessage: null, onCancelEdit: vi.fn(),
+      sendCorrection: vi.fn(), retractMessage: vi.fn(), sendChatState: vi.fn(async () => {}), sendWhisperChatState: vi.fn(),
+      sendEasterEgg: vi.fn(), sendPoll: vi.fn(), isConnected: true, sendWhisper: vi.fn(), whisperTarget: null,
+    } as unknown as ComponentProps<typeof RoomMessageInput>
+    render(<RoomMessageInput {...props} />)
+    await session.composer!.onSend('On it')
+
+    expect(await sent()).toEqual({
+      to: roomJid,
+      body,
+      fallback,
+      reply: [`<reply xmlns="urn:xmpp:reply:0" id="1731490000123456" to="${roomJid}/Bob"/>`],
       reference: [],
       forwarded: [],
     })

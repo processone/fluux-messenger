@@ -52,7 +52,7 @@ describe('Forward destination address spelling', () => {
     const onClose = vi.fn()
     const link = 'xmpp:design@conference.fluux.chat?join;msg=1731490000123456'
     const source = { type: 'groupchat' as const, id: 'g1', stanzaId: undefined, originId: undefined, from: 'design@conference.fluux.chat/Bob',
-      body: 'Ship it', timestamp: new Date(1731490000000), isOutgoing: false }
+      roomJid: 'design@conference.fluux.chat', nick: 'Bob', occupantId: undefined, body: 'Ship it', timestamp: new Date(1731490000000), isOutgoing: false }
     render(<ForwardMessageModal link={link} source={source} onClose={onClose} />)
     const input = screen.getByLabelText('chat.forwardDestination')
     fireEvent.focus(input)

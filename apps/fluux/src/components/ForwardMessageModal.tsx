@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import type { BaseMessage, FileAttachment } from '@fluux/sdk'
+import type { FileAttachment, QuotedMessage } from '@fluux/sdk'
 import { useXMPPContext, useRoster, roomStore, forwardQuoteText, forwardRequiresEncryption } from '@fluux/sdk'
 import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { encryptionSendErrorKey, isKeysAwaitingDecision } from '@/e2ee/encryptionSendError'
@@ -16,7 +16,7 @@ interface ForwardMessageModalProps {
   /** The room message link; left out for a one-to-one message, which has none. */
   link?: string
   /** The message being forwarded; the SDK decides what of it is quoted. */
-  source: BaseMessage
+  source: QuotedMessage
   /** The source's file, sent again as a file rather than only as a link or caption. */
   attachment?: FileAttachment
   onClose: () => void

@@ -292,7 +292,7 @@ describe('Chat E2EE wiring', () => {
     it('preserves <fallback for="urn:xmpp:reply:0"> when OOB fallback is removed', async () => {
       // Removing the OOB fallback must be surgical — unrelated fallbacks (e.g. reply
       // quote for legacy clients) must not be collateral damage.
-      await chat.sendMessage('bob@example.com', 'Nice photo!', { replyTo: { message: { type: 'chat', id: 'orig-msg-id', stanzaId: undefined, from: 'bob@example.com', body: 'seen this?', isOutgoing: false } }, attachment: {
+      await chat.sendMessage('bob@example.com', 'Nice photo!', { replyTo: { message: { type: 'chat', id: 'orig-msg-id', stanzaId: undefined, originId: undefined, conversationId: 'bob@example.com', timestamp: new Date(0), from: 'bob@example.com', body: 'seen this?', isOutgoing: false } }, attachment: {
           url: 'https://upload.example.com/reply.bin',
           name: 'reply.jpg',
           mediaType: 'image/jpeg',
@@ -2063,7 +2063,7 @@ describe('Chat E2EE wiring', () => {
 
   describe('reply-quote leak protection (cleartext reply to an encrypted message)', () => {
     const encryptedReply = {
-      message: { type: 'chat' as const, id: 'orig', stanzaId: undefined, from: 'bob@example.com', body: 'the code is 4471', isOutgoing: false,
+      message: { type: 'chat' as const, id: 'orig', stanzaId: undefined, originId: undefined, conversationId: 'bob@example.com', timestamp: new Date(0), from: 'bob@example.com', body: 'the code is 4471', isOutgoing: false,
         securityContext: { protocolId: 'openpgp', trust: 'verified' as const } },
     }
 
@@ -2139,7 +2139,7 @@ describe('Chat E2EE wiring', () => {
 
       await plainChat.sendMessage('bob@example.com', 'sure thing', {
         // No securityContext: the quoted message arrived in the clear.
-        replyTo: { message: { type: 'chat', id: 'orig', stanzaId: undefined, from: 'bob@example.com', body: 'hello there', isOutgoing: false } },
+        replyTo: { message: { type: 'chat', id: 'orig', stanzaId: undefined, originId: undefined, conversationId: 'bob@example.com', timestamp: new Date(0), from: 'bob@example.com', body: 'hello there', isOutgoing: false } },
       })
 
       const sent = captured[0]
@@ -2183,7 +2183,7 @@ describe('Chat E2EE wiring', () => {
       const plainChat = new Chat(deps, new MAM(deps))
 
       const attachmentUrl = 'https://upload.example.com/file.bin'
-      await plainChat.sendMessage('bob@example.com', 'sure thing', { replyTo: { message: { type: 'chat', id: 'orig', stanzaId: undefined, from: 'bob@example.com', body: 'the code is 4471', isOutgoing: false, securityContext: { protocolId: 'openpgp', trust: 'verified' } } }, attachment: { url: attachmentUrl, name: 'file.bin', mediaType: 'application/octet-stream' } })
+      await plainChat.sendMessage('bob@example.com', 'sure thing', { replyTo: { message: { type: 'chat', id: 'orig', stanzaId: undefined, originId: undefined, conversationId: 'bob@example.com', timestamp: new Date(0), from: 'bob@example.com', body: 'the code is 4471', isOutgoing: false, securityContext: { protocolId: 'openpgp', trust: 'verified' } } }, attachment: { url: attachmentUrl, name: 'file.bin', mediaType: 'application/octet-stream' } })
 
       const sent = captured[0]
       const body = sent.getChild('body')?.text() ?? ''
