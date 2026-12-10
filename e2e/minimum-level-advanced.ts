@@ -27,7 +27,7 @@ async function boot(page: Page, shell: 'desktop' | 'web', levels: number[], loca
   // Installed after boot: a native bridge present at load would send the demo down the desktop startup path.
   await page.evaluate(async ([shell, levels]) => {
     const w = window as unknown as W & { __demoClient: { stopAnimation(): void }; __TAURI_INTERNALS__: unknown }
-    w.__TAURI_INTERNALS__ = { invoke: async () => levels }
+    w.__TAURI_INTERNALS__ = { invoke: async (command: string) => command === 'get_xmpp_minimum_levels' ? levels : null }
     w.__demoClient.stopAnimation()
     w.__setPlatformForTesting(shell === 'web' ? { shell: 'web' } : { shell: 'desktop', os: 'linux' })
     await w.__loadNativeMinimumLevels()
