@@ -199,6 +199,44 @@ describe('StateSnapshot', () => {
       expect(restored.get('mobile')?.lastInteraction).toBeUndefined()
     })
 
+    // Intent: a reload keeps when you last talked to and saw each contact and their devices.
+    it('writes roster dates that a reload reads back as dates', async () => {
+      const lastInteraction = new Date('2026-04-21T08:00:00Z')
+      const lastSeen = new Date('2026-04-20T18:00:00Z')
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+      rosterStore.getState().setContacts([makeContact('alice@example.com', {
+        lastInteraction,
+        lastSeen,
+        resources: new Map([['laptop', { show: null, priority: 10, lastInteraction }]]),
+      })])
+      await stored.flush()
+      rosterStore.getState().reset()
+      rosterStore.getState().switchAccount('user@example.com')
+
+      await stored.hydrate('user@example.com')
+
+      const contact = rosterStore.getState().contacts.get('alice@example.com')
+      expect(contact?.lastInteraction).toEqual(lastInteraction)
+      expect(contact?.lastSeen).toEqual(lastSeen)
+      expect(contact?.resources?.get('laptop')?.lastInteraction).toEqual(lastInteraction)
+      sessionStorage.clear()
+    })
+
+    // Intent: a device that has disconnected is not listed again after a page reload.
+    it('forgets the last other device once it has gone', async () => {
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+      connectionStore.getState().updateOwnResource('mobile', null, 10)
+      await stored.flush()
+      connectionStore.getState().removeOwnResource('mobile')
+      await stored.flush()
+      connectionStore.getState().reset()
+
+      await stored.hydrate('user@example.com')
+
+      expect(connectionStore.getState().ownResources.size).toBe(0)
+      sessionStorage.clear()
+    })
+
     // Intent: a corrupt saved snapshot does not stop the reload or lose the readable ones.
     it('skips a corrupt saved roster and restores the rest', async () => {
       sessionStorage.setItem('fluux:roster:user@example.com', 'invalid json{')
@@ -401,7 +439,7 @@ describe('StateSnapshot', () => {
       expect(connectionStore.getState().httpUploadService).toEqual(uploadService)
     })
 
-    // Intent: missing or unreadable device data leaves that part unknown and does not
+    // Intent: missing or unreadable saved data leaves that part unknown and does not
     // cost the reload the rest.
     it.each([
       ['absent', null],

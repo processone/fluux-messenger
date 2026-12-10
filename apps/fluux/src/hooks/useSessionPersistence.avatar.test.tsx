@@ -40,7 +40,7 @@ const HASH = createHash('sha1').update('image').digest('hex')
 // so the SDK takes the resume path that rebuilds every cached picture.
 describe('cached own avatar during session reload', () => {
   let finishTransport: () => void
-  let releaseCache: () => void
+  let releaseMappings: (() => void) | undefined
   let onConnectionSuccess: Parameters<XMPPClient['connection']['setConnectionSuccessHandler']>[0]
   let client: XMPPClient
   let cachedUrl: string
@@ -52,6 +52,7 @@ describe('cached own avatar during session reload', () => {
   afterAll(() => { vi.unstubAllGlobals() })
 
   beforeEach(async () => {
+    releaseMappings = undefined
     localStorage.clear()
     sessionStorage.clear()
     connectionStore.getState().reset()
@@ -84,19 +85,6 @@ describe('cached own avatar during session reload', () => {
     vi.spyOn(client.admin, 'discoverAdminCommands').mockResolvedValue(undefined)
     vi.spyOn(client.profile, 'refreshAllAvatarBlobUrls')
     vi.spyOn(client.profile, 'fetchOwnProfile')
-    releaseCache = undefined as unknown as () => void
-    const getAll = IDBObjectStore.prototype.getAll
-    vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(function (this: IDBObjectStore, query, count) {
-      const request = getAll.call(this, query, count)
-      if (this.name === 'avatars') {
-        request.addEventListener('success', event => {
-          const complete = request.onsuccess
-          request.onsuccess = null
-          releaseCache = () => { complete?.call(request, event) }
-        })
-      }
-      return request
-    })
     saveSession(OWN, 'password', 'wss://example.com/ws')
     await sessionStorageAdapter.setProfile!(OWN, { avatarHash: HASH, nickname: 'Me' })
     localStorage.setItem(`fluux:cache-marker:${OWN}`, 'present')
@@ -104,7 +92,7 @@ describe('cached own avatar during session reload', () => {
 
   afterEach(() => {
     cleanup()
-    releaseCache?.()
+    releaseMappings?.()
     finishTransport?.()
     client?.destroy()
     vi.restoreAllMocks()
@@ -122,22 +110,34 @@ describe('cached own avatar during session reload', () => {
       await onConnectionSuccess(true)
       finishTransport()
     })
-    await waitFor(() => expect(releaseCache).toBeTypeOf('function'))
     expect(client.profile.fetchOwnProfile).not.toHaveBeenCalled()
-    expect(connectionStore.getState().ownAvatar).toBeNull()
   }
 
-  async function finishCachedRestore() {
-    await act(async () => {
-      releaseCache()
-      await vi.mocked(client.profile.refreshAllAvatarBlobUrls).mock.results[0].value
+  async function finishPictureRebuild() {
+    await act(async () => { await vi.mocked(client.profile.refreshAllAvatarBlobUrls).mock.results[0]?.value })
+  }
+
+  // The SDK reads the hash mappings after it has taken the account the rebuild belongs to, so a
+  // switch made while that read is held is one the rebuild has to notice.
+  function holdHashMappingRead() {
+    const getAll = IDBObjectStore.prototype.getAll
+    vi.spyOn(IDBObjectStore.prototype, 'getAll').mockImplementation(function (this: IDBObjectStore, query, count) {
+      const request = getAll.call(this, query, count)
+      if (this.name === 'avatar-hashes' && !releaseMappings) {
+        request.addEventListener('success', event => {
+          const complete = request.onsuccess
+          request.onsuccess = null
+          releaseMappings = () => { complete?.call(request, event) }
+        })
+      }
+      return request
     })
   }
 
   it.each(['native reload', 'claim granted', 'claim failure'])(
     'restores the saved avatar when a reload resumes the session through %s', async path => {
       await resume(path)
-      await finishCachedRestore()
+      await finishPictureRebuild()
       expect(connectionStore.getState().jid).toBe(OWN)
       expect(connectionStore.getState().ownAvatar).toBe(cachedUrl)
       expect(connectionStore.getState().ownAvatarHash).toBe(HASH)
@@ -145,12 +145,15 @@ describe('cached own avatar during session reload', () => {
   )
 
   it('rejects the delayed saved avatar after a real account switch', async () => {
+    holdHashMappingRead()
     await resume('native reload')
+    await waitFor(() => expect(releaseMappings).toBeTypeOf('function'))
     await act(async () => {
       await client.connect({ jid: 'next@example.com', password: 'password', server: 'wss://example.com/ws' })
       connectionStore.getState().setOwnAvatar('blob:next-account', 'next-hash')
     })
-    await finishCachedRestore()
+    releaseMappings!()
+    await finishPictureRebuild()
     expect(connectionStore.getState().jid).toBe('next@example.com')
     expect(connectionStore.getState().ownAvatar).toBe('blob:next-account')
     expect(connectionStore.getState().ownAvatarHash).toBe('next-hash')
