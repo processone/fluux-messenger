@@ -13,7 +13,11 @@ final class DiagnosticUITests: XCTestCase {
 
         export.tap()
         let shareCaption = app.otherElements["LP.CaptionBar.TopCaption"]
-        XCTAssertTrue(shareCaption.waitForExistence(timeout: 10))
+        // LinkPresentation can display the filename without its extension.
+        let titles = ["fluux-notification-diagnostic.json", "fluux-notification-diagnostic"]
+        let showsFilename = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label IN %@", titles), object: shareCaption)
+        XCTAssertEqual(XCTWaiter.wait(for: [showsFilename], timeout: 10), .completed,
+                       "Expected the diagnostic filename; share caption reported \(shareCaption.exists ? shareCaption.label : "no caption")")
         attachScreenshot("Native diagnostic share sheet", from: app)
 
         app.otherElements["PopoverDismissRegion"].tap()
