@@ -142,7 +142,7 @@ def inspect(tools, apk, tag):
     lines = [line.rstrip() for line in badging.splitlines()]
     expected = (
         f"package: name='{PACKAGE}' versionCode='{code}' versionName='{name}'",
-        f"sdkVersion:'{MIN_SDK}'",
+        f"minSdkVersion:'{MIN_SDK}'",
         f"application-label:'{LABEL}'",
         "native-code: 'arm64-v8a'",
     )
