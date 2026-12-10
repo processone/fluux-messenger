@@ -14,6 +14,8 @@ import { ignoreStore, type IgnoredUser } from '../stores/ignoreStore'
 import { roomStore } from '../stores/roomStore'
 import { setStorageScopeJid, _resetStorageScopeForTesting } from '../utils/storageScope'
 import type { IgnoreSideEffectHost } from './sideEffectHost'
+import { Ignore } from './modules/Ignore'
+import type { ModuleDependencies } from './modules/BaseModule'
 
 const ROOM = 'room@conference.example.com'
 const OTHER_ROOM = 'other@conference.example.com'
@@ -296,16 +298,17 @@ describe('setupIgnoreSideEffects', () => {
   })
 
   // Intent: "discard work from an earlier session": a terminal error ends it.
-  it('discards a read and its edits after a terminal error', async () => {
-    const fetch = deferred<Read>()
-    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+  it('keeps no read and no unsent edit after a terminal error', async () => {
     await open(ROOM)
+    setStatus('reconnecting')
+    ignoreUser(spammer)
 
     setStatus('error')
-    fetch.resolve(listed(spammer))
+    ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(troll))
+    await connect()
     await debounce()
 
-    expect(ignored()).toEqual([])
+    expect(ignored()).toEqual([troll])
     expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
   })
 
@@ -516,5 +519,97 @@ describe('setupIgnoreSideEffects', () => {
     await connect()
 
     expect(ignored()).toEqual(kept)
+  })
+
+  // Intent: "keep the local list as baseline when the fetch fails": the server's condition says whether it did.
+  it('does not replay an earlier edit over a refused read whose text names an absent item', async () => {
+    await open(ROOM)
+    setStatus('reconnecting')
+    ignoreUser(spammer)
+    const real = new Ignore({
+      sendIQ: () => Promise.reject(stanzaError('forbidden', 'forbidden - item-not-found')),
+      getCurrentJid: () => 'me@example.com/laptop',
+    } as unknown as ModuleDependencies)
+    ignore.readIgnoredUsersForRoom.mockImplementation((roomJid) => real.readIgnoredUsersForRoom(roomJid))
+
+    await connect()
+    await debounce()
+
+    expect(ignored()).toEqual([spammer])
+    expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+  })
+
+  // Intent: "fetch a room's list lazily": a read the old connection can no longer answer is made again.
+  it('reads again on resumption a room whose read was still pending', async () => {
+    const pending = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(pending.promise).mockResolvedValue(listed(spammer))
+    await open(ROOM)
+
+    setStatus('reconnecting')
+    await connect('resumed')
+    expect(ignored()).toEqual([spammer])
+
+    // The old request times out afterwards and settles nothing.
+    pending.resolve(unanswered)
+    await debounce()
+    expect(ignored()).toEqual([spammer])
+    expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+  })
+
+  // Intent: "debounce publishes": rebinding is not an edit.
+  it('keeps a pending debounce when the client is rebound', async () => {
+    await open(ROOM)
+    ignoreUser(spammer)
+    await vi.advanceTimersByTimeAsync(500)
+
+    cleanup()
+    cleanup = setupIgnoreSideEffects(client)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+
+    await debounce()
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
+  })
+
+  // Intent: "retry rules of pinnedConversationsSideEffects": rebinding grants no further retry.
+  it('does not retry an exhausted publish when the client is rebound', async () => {
+    ignore.setIgnoredUsers.mockRejectedValue(new Error('timeout'))
+    await open(ROOM)
+    ignoreUser(spammer)
+    await debounce()
+    await vi.advanceTimersByTimeAsync(300_000)
+
+    cleanup()
+    cleanup = setupIgnoreSideEffects(client)
+    await vi.advanceTimersByTimeAsync(300_000)
+
+    expect(ignore.setIgnoredUsers).toHaveBeenCalledTimes(4)
+  })
+
+  // Intent: "discard work from an earlier session": a reply already on its way reaches no torn-down client.
+  it('applies no reply queued before the client was torn down', async () => {
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+    await open(ROOM)
+
+    fetch.resolve(listed(spammer))
+    cleanup()
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(ignored()).toEqual([])
+  })
+
+  // Intent: "discard work from an earlier session": set up again after a teardown, the client starts over.
+  it('leaves no timer behind a torn-down client, and starts over if set up again', async () => {
+    await open(ROOM)
+    ignoreUser(spammer)
+
+    cleanup()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
+
+    cleanup = setupIgnoreSideEffects(client)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(ignore.readIgnoredUsersForRoom).toHaveBeenCalledTimes(2)
   })
 })

@@ -55,8 +55,6 @@ interface IgnoreSync {
   /** The session has been announced and not lost since. The status turns online first. */
   live: boolean
   attached: boolean
-  /** Bumped when work in progress no longer applies: its answer is discarded. */
-  epoch: number
 }
 
 // Kept per client: a rebind must not repeat a read or a request still in flight.
@@ -72,13 +70,15 @@ export function setupIgnoreSideEffects(
     // A client that is already online has announced its session.
     live: connectionStore.getState().status === 'online',
     attached: true,
-    epoch: 0,
   }
   syncs.set(client.internal, sync)
   sync.attached = true
   const { rooms, carried } = sync
   const listOf = (roomJid: string) => ignoreStore.getState().getIgnoredForRoom(roomJid)
   const serialize = (roomJid: string) => JSON.stringify(listOf(roomJid))
+
+  // An answer for a record no longer held belongs to work that was given up.
+  const current = (roomJid: string, room: RoomSync) => sync.attached && rooms.get(roomJid) === room
 
   function clearTimer(room: RoomSync): void {
     if (room.timer) clearTimeout(room.timer)
@@ -87,7 +87,7 @@ export function setupIgnoreSideEffects(
 
   function schedule(roomJid: string, delayMs = PUBLISH_DEBOUNCE_MS): void {
     const room = rooms.get(roomJid)
-    if (!room || !sync.attached) return
+    if (!room) return
     clearTimer(room)
     room.timer = setTimeout(() => {
       room.timer = undefined
@@ -97,11 +97,10 @@ export function setupIgnoreSideEffects(
 
   async function publish(roomJid: string): Promise<void> {
     const room = rooms.get(roomJid)
-    if (!room?.read || room.publishing || !sync.live) return
+    if (!room?.read || room.publishing || !sync.live || !sync.attached) return
     const users = listOf(roomJid)
     const sent = JSON.stringify(users)
     if (sent === room.baseline || sent === room.refused) return
-    const mine = sync.epoch
     const previous = room.baseline
     room.publishing = true
     // Until the server answers, it may hold either list.
@@ -113,11 +112,11 @@ export function setupIgnoreSideEffects(
         // The condition alone: an error that only mentions it is another answer.
         if ((error as { condition?: string }).condition !== 'item-not-found') throw error
       })
-      if (mine !== sync.epoch) return
+      if (!current(roomJid, room)) return
       room.failures = 0
       room.baseline = sent
     } catch (error) {
-      if (mine !== sync.epoch) return
+      if (!current(roomJid, room)) return
       logWarn(`IgnoredUsers: publish failed: ${error instanceof Error ? error.message : String(error)}`)
       if (isDefinitiveRejection(error)) {
         room.baseline = previous
@@ -126,7 +125,7 @@ export function setupIgnoreSideEffects(
         schedule(roomJid, PUBLISH_RETRY_MS)
       }
     } finally {
-      if (mine === sync.epoch) {
+      if (current(roomJid, room)) {
         room.publishing = false
         // An edit made while this publish was in flight needs its own.
         if (!room.timer && serialize(roomJid) !== sent) schedule(roomJid)
@@ -141,13 +140,10 @@ export function setupIgnoreSideEffects(
     // A carried edit counts as one made during this read.
     const room: RoomSync = { baseline: atRead, ...kept, read: false, publishing: false, failures: 0 }
     rooms.set(roomJid, room)
-    const mine = sync.epoch
     const result = await client.ignore.readIgnoredUsersForRoom(roomJid)
-    if (mine !== sync.epoch) return
+    if (!current(roomJid, room)) return
     if (result.status === 'refused' || result.status === 'unavailable') {
       logWarn(`IgnoredUsers: read ${result.status}`)
-      // Cut off by the connection: the next session reads it again.
-      if (!sync.live) return carry(roomJid, room)
       // Only a change made from here on may be written over a list nobody read.
       room.baseline = atRead
       room.read = true
@@ -175,15 +171,17 @@ export function setupIgnoreSideEffects(
     for (const roomJid of rooms.keys()) schedule(roomJid, 0)
   }
 
-  /** Forgets a room's read and writes, keeping an edit the server may not have. */
+  /**
+   * Forgets a room's read and writes, keeping an edit the server may not have.
+   * An unsettled read is kept too, so an edit made before the next one counts.
+   */
   function carry(roomJid: string, room: RoomSync): void {
     clearTimer(room)
-    if (serialize(roomJid) !== room.baseline) carried.set(roomJid, { baseline: room.baseline, refused: room.refused })
+    if (!room.read || serialize(roomJid) !== room.baseline) carried.set(roomJid, { baseline: room.baseline, refused: room.refused })
     rooms.delete(roomJid)
   }
 
   function endSession(): void {
-    sync.epoch += 1
     sync.live = false
     rooms.forEach(clearTimer)
     rooms.clear()
@@ -200,7 +198,6 @@ export function setupIgnoreSideEffects(
   const unsubscribePhase = client.internal.on('sessionPhase', (phase) => {
     sync.live = true
     if (phase.kind === 'fresh') {
-      sync.epoch += 1
       for (const [roomJid, room] of rooms) carry(roomJid, room)
       loadActiveRoom()
     } else {
@@ -230,7 +227,11 @@ export function setupIgnoreSideEffects(
     if (status === 'disconnected' || status === 'error') endSession()
     else if (status !== 'online') {
       sync.live = false
-      rooms.forEach(clearTimer)
+      for (const [roomJid, room] of rooms) {
+        // A new transport never answers a request made on the old one.
+        if (!room.read) carry(roomJid, room)
+        else clearTimer(room)
+      }
     }
   })
 
@@ -238,13 +239,12 @@ export function setupIgnoreSideEffects(
   followAccount(connectionStore.getState().jid)
   if (status === 'disconnected' || status === 'error') endSession()
   else if (status !== 'online') sync.live = false
-  else if (sync.live) carryOn()
+  else loadActiveRoom()
 
   return () => {
     sync.attached = false
-    rooms.forEach(clearTimer)
     unsubscribePhase(); unsubscribeRoom(); unsubscribeStore(); unsubscribeConnection()
-    // A rebind attaches again at once and keeps its requests; a teardown ends the session.
+    // A rebind attaches again at once and keeps its requests and timers; a teardown ends the session.
     queueMicrotask(() => {
       if (sync.attached) return
       endSession()
