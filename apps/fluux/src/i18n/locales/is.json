@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Sláðu inn SHA-256-fingrafarið frá stjórnanda þjónsins, ekki það sem birtist hér.",
+            "administratorFingerprint": "Fingrafar frá stjórnanda þjónsins",
             "review": "Fara yfir skírteini",
             "intro": "Fluux gat ekki athugað hver gaf út þetta skírteini. Ef kerfisstjóri þjónsins gaf þér SHA-256 fingrafar þess geturðu athugað það hér að neðan. Lykilorðið er aðeins sent eftir að þú treystir skírteininu og tengingin hefur verið athuguð.",
             "account": "Reikningur",

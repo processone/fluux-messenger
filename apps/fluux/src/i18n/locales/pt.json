@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Introduza a impressão digital SHA-256 que recebeu do administrador do servidor, não a que é apresentada aqui.",
+            "administratorFingerprint": "Impressão digital do administrador do servidor",
             "review": "Rever certificado",
             "intro": "O Fluux não conseguiu verificar quem emitiu este certificado. Se o administrador do servidor lhe deu a impressão digital SHA-256, pode verificá-la abaixo. A sua palavra-passe só é enviada depois de confiar no certificado e de a ligação ser verificada.",
             "account": "Conta",

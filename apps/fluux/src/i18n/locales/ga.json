@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Cuir isteach an méarlorg SHA-256 a fuair tú ó riarthóir an fhreastalaí, ní an ceann a thaispeántar anseo.",
+            "administratorFingerprint": "Méarlorg ó riarthóir an fhreastalaí",
             "review": "Athbhreithnigh an deimhniú",
             "intro": "Níorbh fhéidir le Fluux a sheiceáil cé a d'eisigh an deimhniú seo. Má thug riarthóir do fhreastalaí a mhéarlorg SHA-256 duit, is féidir leat é a sheiceáil thíos. Ní sheoltar do phasfhocal ach amháin tar éis duit muinín a chur sa deimhniú agus an nasc a sheiceáil.",
             "account": "Cuntas",

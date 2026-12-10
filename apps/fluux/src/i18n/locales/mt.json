@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Daħħal il-marka tas-swaba’ SHA-256 li tak l-amministratur tas-server, mhux dik murija hawn.",
+            "administratorFingerprint": "Marka tas-swaba’ mill-amministratur tas-server",
             "review": "Irrevedi ċ-ċertifikat",
             "intro": "Fluux ma setax jiċċekkja min ħareġ dan iċ-ċertifikat. Jekk l-amministratur tas-server tak il-marka tas-swaba' SHA-256 tiegħu, tista' tiċċekkjaha hawn taħt. Il-password tintbagħat biss wara li tafda ċ-ċertifikat u l-konnessjoni tkun ġiet iċċekkjata.",
             "account": "Kont",

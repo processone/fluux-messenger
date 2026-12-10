@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Syötä palvelimen ylläpitäjältä saamasi SHA-256-sormenjälki, älä tässä näkyvää.",
+            "administratorFingerprint": "Palvelimen ylläpitäjältä saatu sormenjälki",
             "review": "Tarkista sertifikaatti",
             "intro": "Fluux ei voinut tarkistaa, kuka tämän sertifikaatin on myöntänyt. Jos palvelimen ylläpitäjä antoi sinulle sen SHA-256-sormenjäljen, voit tarkistaa sen alla. Salasana lähetetään vasta, kun olet luottanut sertifikaattiin ja yhteys on tarkistettu.",
             "account": "Tili",

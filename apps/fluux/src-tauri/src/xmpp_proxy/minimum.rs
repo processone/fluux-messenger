@@ -142,11 +142,17 @@ pub(crate) fn bind_service_identity(
     explicit_identity: bool,
 ) -> Result<(), String> {
     let identity = domain.ok_or("Minimum connection level requires an XMPP service identity")?;
-    let identity_ascii = super::to_ascii_host(identity)?;
+    let to_name = |domain: &str| {
+        let encoded = super::to_ascii_host(domain)?;
+        tls_trust_policy::certificate_pin::certificate_name(&encoded)
+            .map(str::to_owned)
+            .ok_or_else(|| "Invalid XMPP certificate domain".to_owned())
+    };
+    let identity_ascii = to_name(identity)?;
     for endpoint in endpoints {
         if explicit_identity
             && endpoint.domain.as_ref().is_some_and(|domain| {
-                super::to_ascii_host(domain).ok().as_ref() != Some(&identity_ascii)
+                to_name(domain).ok().as_ref() != Some(&identity_ascii)
             })
         {
             return Err("Minimum connection level forbids changing the XMPP service identity (tls-error: minimum-level)".into());
@@ -316,6 +322,9 @@ mod tests {
         assert_eq!(endpoints[0].tls_name(), "xmpp.fixture.test");
         endpoints[0].domain = Some("localhost".into());
         assert!(bind_service_identity(&mut endpoints, Some("xmpp.fixture.test"), true).is_err());
+        endpoints[0].domain = Some("xn--bcher-kva.example".into());
+        bind_service_identity(&mut endpoints, Some("BÜCHER.example。"), true).unwrap();
+        assert_eq!(endpoints[0].tls_name(), "BÜCHER.example。");
         assert!(bind_service_identity(&mut endpoints, None, false).is_err());
     }
 

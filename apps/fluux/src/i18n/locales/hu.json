@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "A kiszolgáló rendszergazdájától kapott SHA-256-ujjlenyomatot adja meg, ne az itt láthatót.",
+            "administratorFingerprint": "A kiszolgáló rendszergazdájától kapott ujjlenyomat",
             "review": "Tanúsítvány áttekintése",
             "intro": "A Fluux nem tudta ellenőrizni, ki állította ki ezt a tanúsítványt. Ha a szerver adminisztrátora megadta az SHA-256 ujjlenyomatát, ellenőrizheti lentebb. A jelszó csak azután kerül elküldésre, hogy megbízik a tanúsítványban, és a kapcsolat ellenőrzése megtörtént.",
             "account": "Fiók",

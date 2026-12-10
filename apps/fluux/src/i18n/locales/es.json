@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Introduce la huella SHA-256 que te dio el administrador del servidor, no la que se muestra aquí.",
+            "administratorFingerprint": "Huella del administrador del servidor",
             "review": "Revisar certificado",
             "intro": "Fluux no pudo comprobar quién emitió este certificado. Si el administrador del servidor te dio su huella SHA-256, puedes comprobarla a continuación. Tu contraseña se envía solo después de que confíes en el certificado y se compruebe la conexión.",
             "account": "Cuenta",

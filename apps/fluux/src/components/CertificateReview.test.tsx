@@ -54,7 +54,9 @@ describe('CertificateReview', () => {
     render(<CertificateReview account="me@example.org" rawError="e" onRetry={onRetry} />)
     fireEvent.click(await screen.findByText('login.certificate.review'))
     const trust = screen.getByText('login.certificate.trust') as HTMLButtonElement
-    const field = screen.getByRole('textbox')
+    expect(screen.getByText('login.certificate.mobileIntro')).toBeTruthy()
+    expect(screen.getByText('login.certificate.fingerprint')).toBeTruthy()
+    const field = screen.getByLabelText('login.certificate.administratorFingerprint')
     expect(trust.disabled).toBe(true)
     fireEvent.change(field, { target: { value: `f${FINGERPRINT.slice(1)}` } })
     expect(trust.disabled).toBe(true)

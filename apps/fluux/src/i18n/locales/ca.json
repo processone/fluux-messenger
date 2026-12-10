@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Introduïu l’empremta SHA-256 que us ha donat l’administrador del servidor, no la que es mostra aquí.",
+            "administratorFingerprint": "Empremta de l’administrador del servidor",
             "review": "Revisa el certificat",
             "intro": "Fluux no ha pogut comprovar qui ha emès aquest certificat. Si l'administrador del servidor us ha donat la seva empremta SHA-256, podeu comprovar-la a continuació. La contrasenya només s'envia després que confieu en el certificat i es comprovi la connexió.",
             "account": "Compte",

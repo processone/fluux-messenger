@@ -288,6 +288,13 @@ fn offer(floor: Minimum) -> Result<Offer> {
     }
     Ok((provider, versions))
 }
+fn preview_certificate_name(domain: &str) -> Result<String> {
+    let encoded = idna::domain_to_ascii(domain)?;
+    tls_trust_policy::certificate_pin::certificate_name(&encoded)
+        .map(str::to_owned)
+        .context("invalid preview certificate name")
+}
+
 fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
@@ -315,13 +322,13 @@ fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
             .account
             .rsplit_once('@')
             .context("invalid pinned account")?;
-        let account_name = idna::domain_to_ascii(account_domain)?;
+        let account_name = preview_certificate_name(account_domain)?;
         ensure!(
             normalize_fingerprint(pin).as_ref() == Some(pin)
-                && idna::domain_to_ascii(&r.domain)?.eq_ignore_ascii_case(&account_name)
+                && preview_certificate_name(&r.domain)? == account_name
                 && r.endpoints
                     .iter()
-                    .all(|endpoint| endpoint.tls_name.eq_ignore_ascii_case(&account_name)),
+                    .all(|endpoint| preview_certificate_name(&endpoint.tls_name).is_ok_and(|name| name == account_name)),
             "certificate pin does not match preview account identity"
         );
         builder
@@ -571,9 +578,13 @@ fn on_endpoint<T>(
     let Transport::Plain(socket) = x.transport else {
         unreachable!()
     };
+    let name = match r.trusted_fingerprint {
+        Some(_) => preview_certificate_name(&endpoint.tls_name)?,
+        None => endpoint.tls_name.clone(),
+    };
     let connection = rustls::ClientConnection::new(
         tls.clone(),
-        rustls::pki_types::ServerName::try_from(endpoint.tls_name.clone())?,
+        rustls::pki_types::ServerName::try_from(name)?,
     )?;
     let mut tls = rustls::StreamOwned::new(connection, socket);
     enforce(&mut tls, floor, r.trusted_fingerprint.is_some())?;
@@ -1215,16 +1226,21 @@ mod tests {
         let leaf = "afb87d3a58a70a240fb1c6d94893aa8fb76ecfd426cd9907f7676b1fa1b7ad09";
         let issuer = "97812e45ade5ce13331aa3c0a0d84a6423998411b2f82b11d605fe32f8a24722";
         for (pin, permits_stream) in [(leaf, true), (issuer, false)] {
-            let (address, server) = serve_fixture(&rustls::version::TLS13);
-            let request = Request {
+            let mut request = Request {
                 trusted_fingerprint: Some(pin.into()),
+                account: "bob@NSE.invalid。".into(),
+                domain: "NSE.invalid。".into(),
                 endpoints: vec![Endpoint {
-                    address: address.to_string(),
+                    address: "127.0.0.1:0".into(),
                     tls_name: "nse.invalid".into(),
                     direct_tls: true,
                 }],
                 ..with_minimum(0)
             };
+            // Reject invalid identity configuration before creating a listener that must see a socket.
+            config(&request, Minimum::None).expect("the routed preview must accept the normalized account name");
+            let (address, server) = serve_fixture(&rustls::version::TLS13);
+            request.endpoints[0].address = address.to_string();
             let error = each_endpoint(
                 &request,
                 Instant::now() + Duration::from_secs(3),

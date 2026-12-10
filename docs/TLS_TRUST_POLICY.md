@@ -259,8 +259,9 @@ risk, and Cancel is the default.
 
 - **Native decision.** The refusal creates a single-use challenge in the native proxy. The
   newest refusal for an account replaces the earlier challenge and withdraws its approval,
-  except a refusal from another endpoint of the same retry (a domain whose SRV lists direct
-  TLS and STARTTLS refuses at the first before the approved one is tried). Trusting, with a matching field (or an empty one on desktop), approves the challenge for that window, XMPP domain, address, port and route
+  except on desktop, where a refusal from another endpoint of the same sign-in leaves
+  the approval available for its matching endpoint. Trusting, with a matching field (or an
+  empty one on desktop), approves the challenge for that window, XMPP domain, address, port and route
   (direct TLS or STARTTLS). On iPhone and Android, only the explicit retry can claim the
   approval; it fails if the approval was withdrawn, has expired, or names another endpoint.
   On desktop the next matching handshake consumes it. The approval expires after two minutes,

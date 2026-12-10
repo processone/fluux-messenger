@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Inserisci l’impronta SHA-256 fornita dall’amministratore del server, non quella mostrata qui.",
+            "administratorFingerprint": "Impronta fornita dall’amministratore del server",
             "review": "Esamina il certificato",
             "intro": "Fluux non ha potuto verificare chi ha emesso questo certificato. Se l’amministratore del server ti ha dato la sua impronta SHA-256, puoi verificarla qui sotto. La password viene inviata solo dopo che hai considerato attendibile il certificato e la connessione è stata verificata.",
             "account": "Account",

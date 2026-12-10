@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Introduceți amprenta SHA-256 primită de la administratorul serverului, nu pe cea afișată aici.",
+            "administratorFingerprint": "Amprentă de la administratorul serverului",
             "review": "Examinează certificatul",
             "intro": "Fluux nu a putut verifica cine a emis acest certificat. Dacă administratorul serverului ți-a dat amprenta SHA-256, o poți verifica mai jos. Parola este trimisă doar după ce ai avut încredere în certificat și conexiunea a fost verificată.",
             "account": "Cont",

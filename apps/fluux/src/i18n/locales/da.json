@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Indtast SHA-256-fingeraftrykket fra serveradministratoren, ikke det viste.",
+            "administratorFingerprint": "Fingeraftryk fra serveradministratoren",
             "review": "Gennemgå certifikat",
             "intro": "Fluux kunne ikke kontrollere, hvem der har udstedt dette certifikat. Hvis din serveradministrator har givet dig dets SHA-256-fingeraftryk, kan du kontrollere det nedenfor. Din adgangskode sendes først, når du har valgt at stole på certifikatet, og forbindelsen er kontrolleret.",
             "account": "Konto",

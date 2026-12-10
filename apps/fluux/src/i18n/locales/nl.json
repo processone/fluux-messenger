@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Voer de SHA-256-vingerafdruk in die je van de serverbeheerder hebt gekregen, niet de vingerafdruk die hier staat.",
+            "administratorFingerprint": "Vingerafdruk van de serverbeheerder",
             "review": "Certificaat bekijken",
             "intro": "Fluux kon niet controleren wie dit certificaat heeft uitgegeven. Als je serverbeheerder je de SHA-256-vingerafdruk heeft gegeven, kun je die hieronder controleren. Je wachtwoord wordt pas verstuurd nadat je het certificaat vertrouwt en de verbinding is gecontroleerd.",
             "account": "Account",

@@ -140,7 +140,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
       )}
       {open && (
         <div className="space-y-2" role="group" aria-label={t('login.certificate.review')}>
-          <p className="text-xs">{t('login.certificate.intro')}</p>
+          <p className="text-xs">{t(fingerprintRequired ? 'login.certificate.mobileIntro' : 'login.certificate.intro')}</p>
           <dl className="space-y-1 text-xs">
             <div><dt className="text-fluux-muted">{t('login.certificate.account')}</dt><dd className="break-all">{review.account}</dd></div>
             <div><dt className="text-fluux-muted">{t('login.certificate.domain')}</dt><dd className="break-all">{review.domain}</dd></div>
@@ -151,7 +151,7 @@ export function CertificateReview({ account, rawError, onRetry }: CertificateRev
               <dd className="font-mono select-all" data-testid="certificate-fingerprint"><CertificateFingerprint value={review.fingerprint} /></dd></div>
           </dl>
           <label className="block text-xs">
-            {t(fingerprintRequired ? 'login.certificate.fingerprint' : 'login.certificate.paste')}
+            {t(fingerprintRequired ? 'login.certificate.administratorFingerprint' : 'login.certificate.paste')}
             <input type="text" dir="ltr" data-testid="certificate-typed" value={typed} onChange={event => {
               if (fingerprintRequired && submitted.current === review.challenge) cancel()
               else setTyped(event.target.value)

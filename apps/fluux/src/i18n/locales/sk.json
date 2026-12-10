@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Zadajte odtlačok SHA-256 od správcu servera, nie odtlačok zobrazený tu.",
+            "administratorFingerprint": "Odtlačok od správcu servera",
             "review": "Skontrolovať certifikát",
             "intro": "Fluux nemohol overiť, kto tento certifikát vydal. Ak vám správca servera dal jeho odtlačok SHA-256, môžete ho skontrolovať nižšie. Heslo sa odošle až potom, čo certifikátu dôverujete a spojenie sa overí.",
             "account": "Účet",

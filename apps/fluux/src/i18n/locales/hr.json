@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Unesite SHA-256 otisak koji ste dobili od administratora poslužitelja, a ne onaj prikazan ovdje.",
+            "administratorFingerprint": "Otisak od administratora poslužitelja",
             "review": "Pregledaj certifikat",
             "intro": "Fluux nije mogao provjeriti tko je izdao ovaj certifikat. Ako vam je administrator poslužitelja dao njegov SHA-256 otisak, možete ga provjeriti u nastavku. Lozinka se šalje tek nakon što certifikatu date povjerenje i veza se provjeri.",
             "account": "Račun",

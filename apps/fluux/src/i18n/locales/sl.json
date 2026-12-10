@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Vnesite prstni odtis SHA-256, ki ste ga prejeli od skrbnika strežnika, ne tistega, ki je prikazan tukaj.",
+            "administratorFingerprint": "Prstni odtis od skrbnika strežnika",
             "review": "Preglej potrdilo",
             "intro": "Fluux ni mogel preveriti, kdo je izdal to potrdilo. Če vam je skrbnik strežnika dal njegov prstni odtis SHA-256, ga lahko preverite spodaj. Geslo se pošlje šele, ko potrdilu zaupate in je povezava preverjena.",
             "account": "Račun",

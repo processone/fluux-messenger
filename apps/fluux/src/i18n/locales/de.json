@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Gib den SHA-256-Fingerabdruck von deinem Serveradministrator ein, nicht den hier angezeigten.",
+            "administratorFingerprint": "Fingerabdruck vom Serveradministrator",
             "review": "Zertifikat prüfen",
             "intro": "Fluux konnte nicht prüfen, wer dieses Zertifikat ausgestellt hat. Wenn dir dein Serveradministrator den SHA-256-Fingerabdruck genannt hat, kannst du ihn unten prüfen. Dein Passwort wird erst gesendet, nachdem du dem Zertifikat vertraut hast und die Verbindung geprüft wurde.",
             "account": "Konto",

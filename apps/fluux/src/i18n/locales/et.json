@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Sisesta serveri haldurilt saadud SHA-256 sõrmejälg, mitte siin kuvatud sõrmejälg.",
+            "administratorFingerprint": "Serveri haldurilt saadud sõrmejälg",
             "review": "Vaata sertifikaat üle",
             "intro": "Fluux ei suutnud kontrollida, kes selle sertifikaadi välja andis. Kui serveri administraator andis sulle selle SHA-256 sõrmejälje, saad seda allpool kontrollida. Parool saadetakse alles pärast seda, kui oled sertifikaati usaldanud ja ühendus on kontrollitud.",
             "account": "Konto",

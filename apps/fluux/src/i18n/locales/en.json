@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Enter the SHA-256 fingerprint your server administrator gave you. Do not copy the fingerprint shown here.",
+            "administratorFingerprint": "Fingerprint from your server administrator",
             "review": "Review certificate",
             "intro": "Fluux could not check who issued this certificate. If your server administrator gave you its SHA-256 fingerprint, you can check it below. Your password is sent only after you trust the certificate and the connection is checked.",
             "account": "Account",

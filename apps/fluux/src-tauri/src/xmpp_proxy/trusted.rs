@@ -68,16 +68,9 @@ pub(crate) fn mobile_account_key(bare: &str) -> String {
 #[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(crate) fn mobile_domain(domain: &str) -> Result<String, String> {
     let encoded = super::to_ascii_host(domain)?;
-    if encoded.parse::<std::net::IpAddr>().is_ok() {
-        return Ok(encoded);
-    }
-    let host = encoded.strip_suffix('.').unwrap_or(&encoded);
-    if host.is_empty() || host.split('.').any(|label| label.is_empty())
-        || host.bytes().any(|byte| !byte.is_ascii_alphanumeric() && !matches!(byte, b'-' | b'.' | b'_'))
-    {
-        return Err("Invalid XMPP certificate domain".into());
-    }
-    Ok(host.to_owned())
+    tls_trust_policy::certificate_pin::certificate_name(&encoded)
+        .map(str::to_owned)
+        .ok_or_else(|| "Invalid XMPP certificate domain".into())
 }
 
 pub(crate) fn same_domain(a: &str, b: &str) -> bool {
@@ -265,9 +258,8 @@ struct State {
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::default()));
 
-/// The newest refusal for an account replaces any earlier one. It withdraws the approval
-/// unless it comes from another endpoint of the same sign-in: a domain whose SRV lists
-/// direct TLS and STARTTLS refuses at the first endpoint before the approved one is tried.
+/// The newest refusal replaces the account's earlier challenge and approval. Only desktop
+/// keeps an approval while SRV tries another endpoint before the one the person approved.
 pub(crate) fn record_refusal(account: &str, mut refusal: Refusal) -> Refusal {
     refusal.challenge = uuid::Uuid::new_v4().to_string();
     let mut state = STATE.lock().unwrap();

@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "请输入服务器管理员提供的 SHA-256 指纹，不要复制此处显示的指纹。",
+            "administratorFingerprint": "服务器管理员提供的指纹",
             "review": "查看证书",
             "intro": "Fluux 无法检查此证书的颁发者。如果服务器管理员给了您它的 SHA-256 指纹，您可以在下方核对。只有在您信任该证书并且连接已通过检查后，才会发送您的密码。",
             "account": "账户",

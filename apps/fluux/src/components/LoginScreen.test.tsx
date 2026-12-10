@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import type { ConnectionErrorKind, DiscoveryFailure } from '@fluux/sdk'
 import { LoginScreen } from './LoginScreen'
 import { useLoginPrefillStore } from '@/stores/loginPrefillStore'
@@ -7,6 +7,10 @@ import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useToastStore } from '@/stores/toastStore'
 
 const mockConnect = vi.fn()
+const reviewNative = vi.hoisted(() => ({
+    getCertificateReview: vi.fn(), trustCertificate: vi.fn(), withdrawCertificateReview: vi.fn(),
+}))
+vi.mock('@/utils/certificateTrust', async (original) => ({ ...(await original<object>()), ...reviewNative }))
 
 // Mock the SDK hooks
 const mockUseConnection = vi.fn<() => {
@@ -179,6 +183,36 @@ describe('LoginScreen', () => {
         })
         // Reset advanced mode so tests don't leak into each other
         useAdvancedModeStore.setState({ advancedMode: false })
+    })
+
+    // FLM-1215: an edit withdraws a phone review before the retry can send the previous password.
+    it.each(['approval IPC', 'sign-in preflight'])('does not retry after editing the password during %s', async (stage) => {
+        usePlatform('mobile', 'ios')
+        mockUseConnection.mockReturnValue({ status: 'error', error: 'tls-error: certificate-untrusted', connect: mockConnect })
+        const fingerprint = 'ab01'.repeat(16)
+        reviewNative.getCertificateReview.mockResolvedValue({
+            challenge: 'fixture-review', kind: 'unknown-issuer', account: 'alex@xmpp.fixture.test',
+            domain: 'xmpp.fixture.test', host: 'xmpp.fixture.test', port: 5223, route: 'direct-tls',
+            fingerprint, notBefore: 1_700_000_000, notAfter: 1_800_000_000, reviewable: true,
+        })
+        reviewNative.withdrawCertificateReview.mockResolvedValue(undefined)
+        let release!: () => void
+        const held = new Promise<void>(resolve => { release = resolve })
+        reviewNative.trustCertificate.mockImplementation(async () => { if (stage === 'approval IPC') await held })
+        const claimConnection = vi.fn(async () => { if (stage === 'sign-in preflight') await held; return true })
+        render(<LoginScreen claimConnection={claimConnection} />)
+        fireEvent.change(screen.getByLabelText('login.jidLabel'), { target: { value: 'alex@xmpp.fixture.test' } })
+        const password = screen.getByLabelText('login.passwordLabel')
+        fireEvent.change(password, { target: { value: 'fixture-old-password' } })
+        fireEvent.click(await screen.findByText('login.certificate.review'))
+        fireEvent.change(screen.getByLabelText('login.certificate.administratorFingerprint'), { target: { value: fingerprint } })
+        fireEvent.click(screen.getByText('login.certificate.trust'))
+        if (stage === 'sign-in preflight') await waitFor(() => expect(claimConnection).toHaveBeenCalled())
+        else expect(reviewNative.trustCertificate).toHaveBeenCalled()
+        fireEvent.change(password, { target: { value: 'fixture-new-password' } })
+        await act(async () => { release(); await held })
+        expect(reviewNative.withdrawCertificateReview).toHaveBeenCalledWith('alex@xmpp.fixture.test', 'fixture-review')
+        expect(mockConnect).not.toHaveBeenCalled()
     })
 
     it('restores a native proxy endpoint on iOS without accessing the keychain', async () => {

@@ -12,6 +12,18 @@ use rustls::{CertificateError, DigitallySignedStruct, Error, SignatureScheme};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
+/// Canonical TLS identity after IDNA conversion; routing hosts and JID storage are separate.
+pub fn certificate_name(encoded: &str) -> Option<&str> {
+    if encoded.parse::<std::net::IpAddr>().is_ok() {
+        return Some(encoded);
+    }
+    let host = encoded.strip_suffix('.').unwrap_or(encoded);
+    (!host.is_empty()
+        && host.split('.').all(|label| !label.is_empty())
+        && host.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_')))
+        .then_some(host)
+}
+
 /// What the person is shown and compares: the server certificate's own SHA-256.
 pub fn fingerprint(der: &[u8]) -> String {
     Sha256::digest(der)

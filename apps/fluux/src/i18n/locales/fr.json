@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Saisissez l’empreinte SHA-256 fournie par votre administrateur de serveur, pas celle affichée ici.",
+            "administratorFingerprint": "Empreinte fournie par votre administrateur de serveur",
             "review": "Examiner le certificat",
             "intro": "Fluux n’a pas pu vérifier qui a émis ce certificat. Si votre administrateur de serveur vous a donné son empreinte SHA-256, vous pouvez la vérifier ci-dessous. Votre mot de passe n’est envoyé qu’après que vous avez fait confiance au certificat et que la connexion a été vérifiée.",
             "account": "Compte",

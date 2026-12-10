@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Ievadiet no servera administratora saņemto SHA-256 pirkstu nospiedumu, nevis šeit redzamo.",
+            "administratorFingerprint": "No servera administratora saņemtais pirkstu nospiedums",
             "review": "Pārskatīt sertifikātu",
             "intro": "Fluux nevarēja pārbaudīt, kas izsniedzis šo sertifikātu. Ja servera administrators sniedza Jums tā SHA-256 pirkstu nospiedumu, varat to pārbaudīt zemāk. Parole tiek nosūtīta tikai pēc tam, kad esat uzticējies sertifikātam un savienojums ir pārbaudīts.",
             "account": "Konts",

@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Wpisz odcisk SHA-256 otrzymany od administratora serwera, a nie odcisk widoczny tutaj.",
+            "administratorFingerprint": "Odcisk od administratora serwera",
             "review": "Sprawdź certyfikat",
             "intro": "Fluux nie mógł sprawdzić, kto wystawił ten certyfikat. Jeśli administrator serwera podał ci jego odcisk SHA-256, możesz go sprawdzić poniżej. Hasło zostanie wysłane dopiero po tym, jak zaufasz certyfikatowi i połączenie zostanie sprawdzone.",
             "account": "Konto",

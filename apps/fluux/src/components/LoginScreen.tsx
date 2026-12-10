@@ -535,7 +535,14 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
                 autoCorrect="off"
                 spellCheck={false}
                 value={password}
-                onChange={(e) => { setPassword(e.target.value); setCredentialsModified(true) }}
+                onChange={(e) => {
+                  if (platform().shell === 'mobile') {
+                    setReviewAttempt(value => value + 1)
+                    void withdrawInFlight().catch(() => undefined)
+                  }
+                  setPassword(e.target.value)
+                  setCredentialsModified(true)
+                }}
                 required
                 disabled={isLoading}
                 className="w-full px-3 py-2.5 pe-10 bg-fluux-bg text-fluux-text rounded-lg

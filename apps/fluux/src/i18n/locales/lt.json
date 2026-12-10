@@ -24,6 +24,8 @@
     },
     "login": {
         "certificate": {
+            "mobileIntro": "Įveskite iš serverio administratoriaus gautą SHA-256 atspaudą, o ne čia rodomą.",
+            "administratorFingerprint": "Serverio administratoriaus pateiktas atspaudas",
             "review": "Peržiūrėti sertifikatą",
             "intro": "Fluux nepavyko patikrinti, kas išdavė šį sertifikatą. Jei serverio administratorius davė jums jo SHA-256 kontrolinį kodą, galite jį patikrinti žemiau. Slaptažodis siunčiamas tik jums įsitikinus sertifikatu ir patikrinus ryšį.",
             "account": "Paskyra",
