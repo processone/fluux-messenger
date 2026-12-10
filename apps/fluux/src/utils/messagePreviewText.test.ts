@@ -176,10 +176,14 @@ describe('conversation-list content availability', () => {
     expect(formatLocalizedPreview({ ...encrypted, contentAvailability: { state: 'verification' } }, t, { ...available, decrypting: true }))
       .toBe('chat.encryption.previewVerification')
   })
-  it.each(['key-unavailable', 'signature-invalid', 'unreadable'] as const)('preserves completed %s failures with or without retained ciphertext', reason => {
+  it.each([
+    ['key-unavailable', 'chat.encryption.couldNotDecryptKeyUnavailable'],
+    ['signature-invalid', 'chat.encryption.couldNotDecryptSignature'],
+    ['unreadable', 'chat.encryption.couldNotDecryptUnreadable'],
+  ] as const)('preserves completed %s failures with or without retained ciphertext', (reason, expected) => {
     const failed = { ...encrypted, contentAvailability: { state: 'failed' as const, reason },
       securityContext: { protocolId: 'openpgp', trust: 'untrusted' as const, failureReason: reason } }
-    const expected = formatLocalizedPreview(failed, t)
+    expect(formatLocalizedPreview(failed, t)).toBe(expected)
     expect(formatLocalizedPreview(failed, t, available)).toBe(expected)
     expect(formatLocalizedPreview({ ...failed, encryptedPayload: undefined }, t, available)).toBe(expected)
     expect(formatLocalizedPreview(failed, t, { ...available, decrypting: true })).toBe('chat.encryption.previewDecrypting')

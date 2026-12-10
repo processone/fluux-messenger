@@ -97,6 +97,14 @@
       "ios": {"body": "Look", "expected": {"title": "Alice", "body": "Look"}, "preview": true, "events": [{"uid": "one", "id": "one", "kind": "newMessage", "body": "Look"}]}
     },
     {
+      "id": "attachment-unnamed",
+      "app": {"language": "de", "message": {"body": "", "attachment": {"url": "https://files.example.test/blob", "mediaType": "application/octet-stream"}}, "expected": {"title": "Alice", "body": "📎 Datei"}, "web": {"title": "Alice", "body": "📎 Datei"}}
+    },
+    {
+      "id": "closed-poll",
+      "app": {"language": "fr", "room": true, "systemTitle": "Team — Alice", "message": {"body": "", "pollClosed": {"title": "Lunch?", "pollMessageId": "poll-1", "results": []}}, "expected": {"title": "Alice @ Team", "body": "📊 Sondage clôturé : Lunch?"}, "web": {"title": "Alice @ Team", "body": "📊 Sondage clôturé : Lunch?"}}
+    },
+    {
       "id": "styling",
       "app": {"message": {"body": "*Hello* _there_"}, "expected": {"title": "Alice", "body": "Hello there"}, "web": {"title": "Alice", "body": "Hello there"}},
       "push": {"payload": {"body": "*Hello* _there_", "title": "Alice"}, "expected": {"title": "Alice", "body": "*Hello* _there_"}},

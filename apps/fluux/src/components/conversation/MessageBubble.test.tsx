@@ -24,7 +24,8 @@ vi.mock('@/platform/ios/haptics', () => ({ iosHaptic: haptic }))
 // Mock i18next
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({
-    t: (key: string) => key,
+    // A closed poll's title is a parameter of its sentence, and copy metadata must carry it.
+    t: (key: string, options?: Record<string, unknown>) => key === 'preview.pollClosed' ? `${key}:${options?.title}` : key,
     i18n: { language: 'en' },
   }),
 }))
@@ -1043,7 +1044,7 @@ describe('MessageBubble', () => {
       const { container, rerender } = render(<MessageBubble {...props} />)
 
       const messageDiv = container.firstChild as HTMLElement
-      expect(messageDiv.getAttribute('data-message-body')).toBe('📊 preview.pollClosed')
+      expect(messageDiv.getAttribute('data-message-body')).toBe('📊 preview.pollClosed:Lunch where?')
 
       rerender(
         <MessageBubble

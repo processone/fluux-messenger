@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import type { Conversation, Message, Room, RoomMessage } from '@fluux/sdk'
 import fixtures from '../../../../tests/fixtures/notification-content.json'
+import de from '@/i18n/locales/de.json'
 import en from '@/i18n/locales/en.json'
+import fr from '@/i18n/locales/fr.json'
 import { buildLocalMessageNotification, systemMessageNotificationTitle } from './localMessageNotification'
 import { buildPushNotification, type PushPayloadData } from './pushNotificationCoalesce'
 
-function translate(key: string, options?: Record<string, unknown>): string {
-  let value: unknown = en
+const locales: Record<string, unknown> = { de, en, fr }
+
+const translator = (language: string) => (key: string, options?: Record<string, unknown>): string => {
+  let value: unknown = locales[language]
   for (const part of key.split('.')) value = (value as Record<string, unknown>)[part]
   if (typeof value !== 'string') throw new Error(`Missing fixture translation: ${key}`)
   return value.replace(/{{(\w+)}}/g, (_, name: string) => String(options?.[name] ?? ''))
@@ -30,7 +34,8 @@ describe('shared notification content contract v1', () => {
             message: { ...common, type: 'groupchat', roomJid: 'team@conference.example.test', nick: 'Alice' } as RoomMessage }
           : { kind: 'chat' as const, entity: { id: 'alice@example.test', name, unreadCount } as Conversation,
             message: { ...common, type: 'chat', conversationId: 'alice@example.test' } as Message }
-        const built = buildLocalMessageNotification(target, translate, 'en', web)
+        const language = 'language' in input ? input.language as string : 'en'
+        const built = buildLocalMessageNotification(target, translator(language), language, web)
         const expected = web ? input.web : input.expected
         expect(built ? { title: built.title, body: built.body } : null).toEqual(expected)
         // FLM-431: ordinary iOS/macOS titles change, never the shared web/other-native policy.
