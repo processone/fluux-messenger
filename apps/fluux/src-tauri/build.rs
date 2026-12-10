@@ -1,3 +1,5 @@
+mod build_git_commit;
+
 fn main() {
     // Native recovery waits longer than the SDK's bounded disconnect cleanup,
     // including a small IPC/scheduling margin. Derive the shared value at build
@@ -23,17 +25,11 @@ fn main() {
         format!("pub const SDK_DISCONNECT_CLEANUP_MS: u64 = {sdk_cleanup_ms};\n"),
     )
     .expect("write derived startup cleanup timeout");
-    // Expose git short hash as GIT_HASH env var for compile-time embedding
-    let output = std::process::Command::new("git")
-        .args(["rev-parse", "--short", "HEAD"])
-        .output();
-    let git_hash = output
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| "unknown".to_string());
-    println!("cargo:rustc-env=GIT_HASH={}", git_hash);
+    let desktop = matches!(
+        std::env::var("CARGO_CFG_TARGET_OS").as_deref(),
+        Ok("linux" | "macos" | "windows")
+    );
+    build_git_commit::emit(desktop);
 
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         // Small public-AppKit/WebKit adapter; no Swift runtime or signing access.
