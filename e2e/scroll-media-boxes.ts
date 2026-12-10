@@ -137,14 +137,23 @@ async function installRecorder(page: Page) {
 async function wheelPass(page: Page, phase: string, direction: -1 | 1, isWebKit: boolean) {
   await page.evaluate(p => { const r = (window as any).__mediaScroll; r.phase = p; r.on = true }, phase)
   // Playwright's WebKit wheel command already waits for an animation frame.
-  // Keep the 40px steps to avoid jumping across several virtual rows in one frame.
-  const steps = isWebKit ? 120 : 150
+  // Give the cold pass more 40px reading steps so image loads overlap with scrolling.
+  const steps = !isWebKit ? 150 : phase === 'up-cold' ? 120 : 100
+  let wheelMs = 0
+  let stepWaitMs = 0
   for (let i = 0; i < steps; i++) {
+    const wheelStarted = performance.now()
     await page.mouse.wheel(0, direction * 40)
-    if (!isWebKit) await page.waitForTimeout(16)
+    wheelMs += performance.now() - wheelStarted
+    if (!isWebKit) {
+      const waitStarted = performance.now()
+      await page.waitForTimeout(16)
+      stepWaitMs += performance.now() - waitStarted
+    }
   }
   await page.waitForTimeout(400)
   await page.evaluate(() => { (window as any).__mediaScroll.on = false })
+  return { wheelCalls: steps, wheelMs, stepWaitCalls: isWebKit ? 0 : steps, stepWaitMs }
 }
 
 interface Jump { writes: string[]; st: number[]; phase: string; frame: number; jump: number; tracked: string; resized: string[] }
@@ -219,16 +228,18 @@ for (const mode of ['images-with-size', 'images-without-size', 'text-only'] as M
     await installRecorder(page)
     await page.locator('[data-message-list]').first().hover()
     const isWebKit = browserName === 'webkit'
-    // 1: first pass up — images fetched from the server while the reader scrolls.
-    await wheelPass(page, 'up-cold', -1, isWebKit)
-    // 2: back down, then 3: up again over images already fetched (remount from the cache).
-    await wheelPass(page, 'down-warm', 1, isWebKit)
-    await wheelPass(page, 'up-warm', -1, isWebKit)
+    const inputTiming = {
+      // Cold: images are fetched from the server while the reader scrolls.
+      'up-cold': await wheelPass(page, 'up-cold', -1, isWebKit),
+      // Warm: revisit rows and remount images from the cache.
+      'down-warm': await wheelPass(page, 'down-warm', 1, isWebKit),
+      'up-warm': await wheelPass(page, 'up-warm', -1, isWebKit),
+    }
     const data = await page.evaluate(() => { const r = (window as any).__mediaScroll; return { frames: r.frames, writes: r.writes, wheel: r.wheel } })
     const { summary, jumps } = analyse(data.frames)
     const wheelPx = Object.fromEntries(['up-cold', 'down-warm', 'up-warm'].map(p =>
       [p, Math.round(data.wheel.filter((w: any) => w.phase === p).reduce((s: number, w: any) => s + Math.abs(w.dy), 0))]))
-    const report = { browserName, mode, summary, wheelPx, writes: data.writes.length, jumps: jumps.slice(0, 80) }
+    const report = { browserName, mode, summary, wheelPx, inputTiming, writes: data.writes.length, jumps: jumps.slice(0, 80) }
     await testInfo.attach('media-report', { body: JSON.stringify(report, null, 1), contentType: 'application/json' })
     // The list must actually have moved and been tracked, or a still page would pass.
     for (const phase of ['up-cold', 'down-warm', 'up-warm']) {
