@@ -957,7 +957,8 @@ export class Chat extends BaseModule {
    * @param body - Message text content
    * @param options - Reply, mentions and attachment. See {@link SendMessageOptions}.
    * @returns The message ID
-   * @throws When the replied-to message is a whisper, which only the private room route may answer
+   * @throws When the replied-to room message is a whisper, which only the private room route may
+   * answer, or does not say whether it is one
    *
    * @example Simple message
    * ```typescript
@@ -979,9 +980,10 @@ export class Chat extends BaseModule {
   async sendMessage(to: string, body: string, options?: SendMessageOptions): Promise<string> {
     const { replyTo, attachment } = options ?? {}
     const quoted = replyTo?.message
-    if (quoted && 'isPrivate' in quoted && quoted.isPrivate) {
-      // A public quote and reply reference would show the room what was said to one occupant.
-      throw new Error('A whisper cannot be quoted in a public message')
+    if (quoted?.type === 'groupchat' && quoted.isPrivate !== false) {
+      // A public quote and reply reference would show the room what was said to one occupant, so
+      // a room row that does not say it is public is not taken for one.
+      throw new Error('Only a room message marked as public can be quoted in a public message')
     }
     const reply = replyTo?.message ? { id: replyTo.message.id, to: replyTo.message.from, stanzaId: replyTo.message.stanzaId } : replyTo
     const references = [...(options?.references ?? [])]
@@ -1113,7 +1115,7 @@ export class Chat extends BaseModule {
       })
     }
 
-    // Guard: a forward whose source came from an encrypted chat carries that plaintext in its
+    // Guard: a forward whose source arrived encrypted carries that plaintext in its
     // body and copy; it never leaves unencrypted, whatever made the encryption step skip.
     if (options?.forwarded?.fromEncrypted && !outgoingSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
@@ -1170,7 +1172,7 @@ export class Chat extends BaseModule {
    * @param source - The message being forwarded
    * @param options - Comment, room link and file. See {@link ForwardMessageOptions}.
    * @returns The message ID
-   * @throws For a whisper or a failed message, when there is neither a quote nor a link, and when
+   * @throws For a whisper, a room message that does not say it is public or a failed message, when there is neither a quote nor a link, and when
    * the quote or file of content that arrived encrypted would go to a room or leave unencrypted
    *
    * @example
@@ -1179,8 +1181,8 @@ export class Chat extends BaseModule {
    * ```
    */
   async forwardMessage(to: string, source: QuotedMessage, { comment = '', link, attachment }: ForwardMessageOptions = {}): Promise<string> {
-    if (source.deliveryError || ('isPrivate' in source && source.isPrivate)) {
-      throw new Error('A whisper or a failed message cannot be forwarded')
+    if (source.deliveryError || (source.type === 'groupchat' && source.isPrivate !== false)) {
+      throw new Error('A whisper, a room message not marked as public or a failed message cannot be forwarded')
     }
     const file = isReadableSource(source) ? attachment : undefined
     const quote = forwardQuote(source, file, this.deps.stores?.connection.getOwnNickname())
@@ -1190,7 +1192,7 @@ export class Chat extends BaseModule {
     // Only a marked copy makes sendMessage refuse an unencrypted send; a room takes none.
     // A link alone repeats nothing of the source, so it may go anywhere.
     if (forwardRequiresEncryption(source) && !copied && (quote || file)) {
-      throw new Error('A message from an encrypted chat can only be forwarded into an encrypted chat')
+      throw new Error('An encrypted message can only be forwarded into an encrypted chat')
     }
     const { body, references, forwarded } = copied ?? { ...composeForward(comment, link, quote), forwarded: undefined }
     return this.sendMessage(to, body, { references, ...(forwarded && { forwarded }), ...(file && { attachment: file }) })
@@ -1317,7 +1319,7 @@ export class Chat extends BaseModule {
       children,
       Chat.E2EE_PROTECTED_CHILD_KEYS,
     )
-    // A forward read from an encrypted chat is never retried unencrypted, even if encryption was turned off since.
+    // A forward of an encrypted source is never retried unencrypted, even if encryption was turned off since.
     if (storedForwarded?.fromEncrypted && !resendSecurityContext) {
       throw new E2EEEncryptionRequiredError({ kind: 'direct', peer: recipient })
     }

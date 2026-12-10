@@ -414,7 +414,7 @@ message when one is known, and the message id otherwise — per XEP-0461, only g
 use a stanza-id. `sendRetraction`, `sendReaction` and replies in `sendMessage` use this wire rule.
 A reply to a selected room row passes that row as `ReplyTarget.message`, and its `stanzaId` is
 used; a bare reference can supply `ReplyTarget.stanzaId`. See the API comments in
-`core/types/chat.ts` for the precedence over lookup by client ID.
+`core/types/outgoing.ts` for the precedence over lookup by client ID.
 MUC whispers are the exception: they are `<no-store>`, so the reference is the `originId`
 (see `resolveWhisperRouting`).
 

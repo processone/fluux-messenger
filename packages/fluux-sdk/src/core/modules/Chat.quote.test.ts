@@ -1,8 +1,8 @@
-import { describe, expect, expectTypeOf, it, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Chat } from './Chat'
 import { MAM } from './MAM'
 import type { ModuleDependencies } from './BaseModule'
-import type { Message, Room, RoomMessage, SendMessageOptions } from '../types'
+import type { Message, QuotedMessage, Room, RoomMessage } from '../types'
 import { createMockPresenceReader, createMockStores } from '../test-utils'
 
 const NS_FORWARD = 'urn:xmpp:forward:0'
@@ -24,7 +24,7 @@ function harness() {
 const own: Message = { type: 'chat', conversationId: 'bob@example.org', id: 'm1', originId: 'm1', stanzaId: undefined,
   from: 'alice@example.org', body: 'Ship it', timestamp: new Date(1731490000000), isOutgoing: true }
 
-const roomSource: RoomMessage = { type: 'groupchat', roomJid: room, id: 'g1', originId: undefined, stanzaId: undefined, occupantId: undefined,
+const roomSource: Extract<QuotedMessage, { type: 'groupchat' }> = { type: 'groupchat', roomJid: room, id: 'g1', originId: undefined, stanzaId: undefined, occupantId: undefined, isPrivate: false,
   from: `${room}/Bob`, nick: 'Bob', body: 'Ship it', timestamp: new Date(1731490000000), isOutgoing: false }
 
 describe('quotes written for a source message', () => {
@@ -117,8 +117,8 @@ describe('quotes written for a source message', () => {
 
   // docs/URL_SCHEMES.md: no Forward for a whisper or a failed message; one without content or link has none either.
   const secret: Message = { ...own, securityContext: { protocolId: 'openpgp', trust: 'verified' } }
-  const secretRoom: RoomMessage = { ...roomSource, securityContext: { protocolId: 'openpgp', trust: 'verified' } }
-  const whisper: RoomMessage = { ...roomSource, isPrivate: true }
+  const secretRoom = { ...roomSource, securityContext: { protocolId: 'openpgp', trust: 'verified' as const } }
+  const whisper = { ...roomSource, isPrivate: true }
   it.each([
     ['a whisper', whisper, 'carol@example.org'],
     ['a failed message', { ...own, deliveryError: { type: 'cancel' as const, condition: 'service-unavailable' } }, 'carol@example.org'],
@@ -150,16 +150,15 @@ describe('quotes written for a source message', () => {
     expect(sendStanza).not.toHaveBeenCalled()
   })
 
-  // Only a whole row says whether it is a whisper, so neither send takes a projection of one. The
-  // type check enforces this.
-  it('accepts whole message rows as a source, never a projection of one', () => {
-    type Replied = Extract<NonNullable<SendMessageOptions['replyTo']>, { message: unknown }>['message']
-    type Forwarded = Parameters<Chat['forwardMessage']>[1]
-    const projected = { type: 'groupchat' as const, id: 'g1', stanzaId: undefined, from: `${room}/Bob`, body: 'Ship it', isOutgoing: false }
-    expectTypeOf(roomSource).toExtend<Replied>()
-    expectTypeOf(roomSource).toExtend<Forwarded>()
-    expectTypeOf(projected).not.toExtend<Replied>()
-    expectTypeOf(projected).not.toExtend<Forwarded>()
+  // A row that dropped the mark could be a whisper: the type check rejects it, and so does the send.
+  it('refuses a room source that does not say whether it is a whisper, sending nothing', async () => {
+    const { chat, sendStanza } = harness()
+    const unmarked: RoomMessage = { ...roomSource, isPrivate: undefined }
+    // @ts-expect-error a room source says whether it is a whisper
+    await expect(chat.sendMessage(room, 'Done', { replyTo: { message: unmarked } })).rejects.toThrow()
+    // @ts-expect-error a room source says whether it is a whisper
+    await expect(chat.forwardMessage(room, unmarked)).rejects.toThrow()
+    expect(sendStanza).not.toHaveBeenCalled()
   })
 
   it('quotes a cleartext room message in a room reply', async () => {

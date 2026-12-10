@@ -1352,7 +1352,7 @@ describe('XMPPClient Message', () => {
       const typed = 'yes @bob'
       const begin = typed.indexOf('@bob')
 
-      await xmppClient.messages.sendMessage('room@conference.example.com', typed, { replyTo: { message: { type: 'groupchat', id: 'orig-2', stanzaId: undefined, originId: undefined, roomJid: 'room@conference.example.com', nick: 'Emma', occupantId: undefined, timestamp: new Date(0), from: 'room@conference.example.com/Emma', body: QUOTED, isOutgoing: false } }, references: [{ begin, end: begin + '@bob'.length, type: 'mention', uri: 'xmpp:room@conference.example.com/bob' }] })
+      await xmppClient.messages.sendMessage('room@conference.example.com', typed, { replyTo: { message: { type: 'groupchat', id: 'orig-2', stanzaId: undefined, originId: undefined, roomJid: 'room@conference.example.com', nick: 'Emma', occupantId: undefined, isPrivate: false, timestamp: new Date(0), from: 'room@conference.example.com/Emma', body: QUOTED, isOutgoing: false } }, references: [{ begin, end: begin + '@bob'.length, type: 'mention', uri: 'xmpp:room@conference.example.com/bob' }] })
 
       const sentStanza = mockXmppClientInstance.send.mock.calls[0][0]
       const refEl = sentStanza.children.find((c: any) => c.name === 'reference')

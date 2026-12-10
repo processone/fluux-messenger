@@ -48,7 +48,7 @@ export function ForwardMessageModal({ link, source, attachment, onClose }: Forwa
       chats.set(conversation.id, conversation.name || conversation.id)
     }
   }
-  // A message read from an encrypted chat never goes to a room: rooms have no encryption.
+  // An encrypted message never goes to a room: rooms have no encryption.
   const encryptedSource = forwardRequiresEncryption(source) && !!forwardQuoteText(source, attachment).trim()
   const joinedRooms = encryptedSource ? [] : Array.from(rooms.values()).filter(item => item.joined && item.selfOccupant?.role !== 'visitor')
   const validDestination = destination.startsWith('room:')

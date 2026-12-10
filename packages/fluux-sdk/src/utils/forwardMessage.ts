@@ -12,7 +12,7 @@ export interface ForwardQuote {
   from?: string
   /** When the source was sent (ms since epoch). */
   timestamp?: number
-  /** The source was read from an end-to-end encrypted chat; it may only go into an encrypted chat. */
+  /** The source arrived end-to-end encrypted; it may only go into an encrypted chat. */
   fromEncrypted?: boolean
   /** The source message's type, kept on the copy. */
   type?: 'chat' | 'groupchat'

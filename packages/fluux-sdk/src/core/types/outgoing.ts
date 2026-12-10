@@ -11,12 +11,16 @@ import type { RoomMessage } from './room'
 import type { FileAttachment } from './upload'
 
 /**
- * A message the SDK quotes in a reply or a forward: a chat or room message row as the SDK returned
- * it. A projection of one is not accepted, since it would lose what marks a room whisper private.
+ * A message the SDK quotes in a reply or a forward: a chat or room message row.
+ *
+ * A room row also says whether it is a whisper, and one that does not is refused: a projection
+ * that dropped the mark would otherwise pass as public. Rows the SDK returns set
+ * `isPrivate: true` on a whisper and leave it unset otherwise, so pass
+ * `{ ...row, isPrivate: row.isPrivate === true }`.
  *
  * @category Chat
  */
-export type QuotedMessage = Message | RoomMessage
+export type QuotedMessage = Message | (RoomMessage & { isPrivate: boolean })
 
 /**
  * The message an outgoing one replies to (XEP-0461).

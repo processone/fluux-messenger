@@ -6,7 +6,7 @@ import { formatShortcutKey } from '@/hooks/useKeyboardShortcuts'
 import { setPlatformForTesting } from '@/platform'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 import { ForwardMessageProvider, useForwardMessage } from './conversation/forwardMessageContext'
-import type { Message, QuotedMessage, RoomMessage } from '@fluux/sdk'
+import type { Message, QuotedMessage } from '@fluux/sdk'
 
 const fixture = vi.hoisted(() => ({
   forward: vi.fn(),
@@ -42,7 +42,7 @@ vi.mock('@fluux/sdk/react', () => ({
 const link = 'xmpp:design@conference.fluux.chat?join;msg=1731490000123456'
 const roomJid = 'design@conference.fluux.chat'
 const row = { stanzaId: undefined, originId: undefined, timestamp: new Date(1731490000000), isOutgoing: false }
-const fromBobInRoom = (body: string): RoomMessage => ({ ...row, type: 'groupchat', roomJid, nick: 'Bob', occupantId: undefined, id: 'g1', from: `${roomJid}/Bob`, body })
+const fromBobInRoom = (body: string): Extract<QuotedMessage, { type: 'groupchat' }> => ({ ...row, type: 'groupchat', roomJid, nick: 'Bob', occupantId: undefined, isPrivate: false, id: 'g1', from: `${roomJid}/Bob`, body })
 const fromBob = (body: string): Message => ({ ...row, type: 'chat', conversationId: 'bob@example.org', id: 'c1', from: 'bob@example.org', body })
 const encrypted = (message: QuotedMessage): QuotedMessage => ({ ...message, securityContext: { protocolId: 'openpgp', trust: 'verified' } })
 // A source that cannot be read is forwarded as its link alone.

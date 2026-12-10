@@ -1676,7 +1676,7 @@ describe('same-occupant client ID reuse', () => {
   })
 
   it('sends the selected archive reference without resolving a reused client ID', async () => {
-    const second = { ...original, stanzaId: 'second-archive', body: 'Legitimate quote' }
+    const second = { ...original, isPrivate: false, stanzaId: 'second-archive', body: 'Legitimate quote' }
 
     roomStore.getState().addRoom(room, [original, second])
     const h = harness([])

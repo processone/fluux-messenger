@@ -99,7 +99,7 @@ export interface ForwardedCopyInput {
   /** Original timestamp (ms since epoch). */
   timestamp?: number
   /**
-   * The source was read from an end-to-end encrypted chat. Such a copy may only leave
+   * The source arrived end-to-end encrypted, in a chat or a room. Such a copy may only leave
    * inside encrypted protection: a send that would go out unencrypted is refused.
    */
   fromEncrypted?: boolean

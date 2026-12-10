@@ -44,7 +44,7 @@ function script() {
 }
 
 const forwardTo = (comment: string) => {
-  const source = { type: 'groupchat' as const, id: 'g1', stanzaId: undefined, originId: undefined, from: `${roomJid}/Bob`, roomJid, nick: 'Bob', occupantId: undefined,
+  const source = { type: 'groupchat' as const, id: 'g1', stanzaId: undefined, originId: undefined, from: `${roomJid}/Bob`, roomJid, nick: 'Bob', occupantId: undefined, isPrivate: false,
     body: 'Ship it', timestamp: new Date(1731490000000), isOutgoing: false }
   render(<ForwardMessageModal link={link} source={source} onClose={vi.fn()} />)
   fireEvent.change(screen.getByLabelText('chat.forwardDestination'), { target: { value: 'em' } })

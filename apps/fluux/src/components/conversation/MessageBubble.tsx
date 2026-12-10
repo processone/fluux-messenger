@@ -598,7 +598,7 @@ export const MessageBubble = memo(function MessageBubble({
   const directForward = message.type === 'chat' && !message.deliveryError && !!forwardQuoteText(message, forwardAttachment).trim()
   // A photo or file goes along as the file itself, whether the source is a room or a one-to-one chat.
   const onForward = forwardMessage && (messageLink || directForward) ? () => forwardMessage({
-    source: message,
+    source: message.type === 'groupchat' ? { ...message, isPrivate: message.isPrivate === true } : message,
     ...(messageLink && { link: messageLink }),
     ...(forwardAttachment && { attachment: forwardAttachment }),
   }) : undefined
