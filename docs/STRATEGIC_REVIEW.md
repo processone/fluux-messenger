@@ -145,7 +145,9 @@ Design spec: [2026-06-09-invitation-flow-design.md](2026-06-09-invitation-flow-d
 **Communities, in order:**
 1. The same invitation flow.
 2. Pinned messages (communities use pins as their knowledge base: rules, FAQ, absent today).
-3. Voice/video (roadmap #3; the 1:1 Jingle → LiveKit SFU sequencing is right).
+3. Voice/video (roadmap #3). The original Jingle-first recommendation has been superseded
+   for the first experiment by the [internal LiveKit calling pilot](LIVEKIT_CALLING_PILOT.md).
+   This does not decide the protocol for public or interoperable calls.
 4. Mobile (roadmap #2; Tauri 2 + FCM-first is coherent).
 
 ---
