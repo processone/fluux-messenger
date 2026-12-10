@@ -21,10 +21,12 @@ content never controls notification presentation. Automatic cleanup samples
 the current time after acquiring the transaction, so waiting writers do not
 mistake newer concurrent entries for a clock rollback. Logout/account changes
 clear it and rotate its random session marker once the new account names are
-published, so a finishing old extension cannot restore it. Each session also belongs
-to a random identifier, published with those names, that changes with the account.
-A session opened under earlier names records and exports nothing, even if clearing it
-failed; the app's next cleanup deletes its entries and opens a new one.
+published, so a finishing old extension cannot restore it. A session records and
+exports only while the app has confirmed the published owner, with a random identifier
+that changes with the account. The confirmation is withdrawn before the names change
+and written after they are published, so a failed publication or a journal that could
+not be cleared records and exports nothing. After updating from a version without the
+confirmation, nothing is recorded until the app has published the names once.
 An export also removes expired entries. Notification processing and the running
 app perform automatic cleanup; iOS does not guarantee any code execution while an
 app is suspended or the phone is off. Expired entries are removed on the next

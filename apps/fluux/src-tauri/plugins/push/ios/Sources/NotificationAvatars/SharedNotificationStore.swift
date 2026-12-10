@@ -61,9 +61,6 @@ struct SharedNames: Codable {
     var conversations: [ShortcutConversation] = []
     var account: String?
     var preserveIfEmpty = false
-    /// A random id that changes with the account and is never derived from it. A diagnostic
-    /// journal session belongs to the one it was opened under.
-    var publication: UUID?
 
     init(contacts: [String: String] = [:], rooms: [String: String] = [:],
          avatars: [String: String] = [:], account: String? = nil) {
@@ -73,7 +70,7 @@ struct SharedNames: Codable {
         self.account = account
     }
 
-    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, conversations, account, preserveIfEmpty, publication }
+    enum CodingKeys: String, CodingKey { case contacts, rooms, avatars, roomParticipants, conversations, account, preserveIfEmpty }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -84,7 +81,6 @@ struct SharedNames: Codable {
         roomParticipants = try values.decodeIfPresent([String: SharedRoomParticipants].self, forKey: .roomParticipants) ?? [:]
         account = try values.decodeIfPresent(String.self, forKey: .account)
         preserveIfEmpty = try values.decodeIfPresent(Bool.self, forKey: .preserveIfEmpty) ?? false
-        publication = try values.decodeIfPresent(UUID.self, forKey: .publication)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -95,7 +91,6 @@ struct SharedNames: Codable {
         try values.encode(avatars, forKey: .avatars)
         try values.encode(roomParticipants, forKey: .roomParticipants)
         try values.encodeIfPresent(account, forKey: .account)
-        try values.encodeIfPresent(publication, forKey: .publication)
     }
 
     @available(macOS 14.0, *)
@@ -141,8 +136,19 @@ enum NotificationMirror {
         let files = FileManager.default
         let directory = root.appendingPathComponent("Avatars", isDirectory: true)
         let old = SharedNames.load(root: root)
+        // The diagnostic journal records and shares only while this file confirms the published owner.
+        // It is withdrawn before an account change, so a publication that fails leaves the journal closed.
+        // Its id changes with the account and is never derived from it.
+        let owner = root.appendingPathComponent("NotificationOwner")
+        if old.account != input.account { try? files.removeItem(at: owner) }
+        func confirm() {
+            guard old.account != input.account || !files.fileExists(atPath: owner.path) else { return }
+            // An empty id keeps the journal an earlier build recorded for this same account.
+            try? Data((old.account == input.account ? "" : UUID().uuidString).utf8)
+                .write(to: owner, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        }
         if input.preserveIfEmpty, input.account != nil, old.account == input.account,
-           input.contacts.isEmpty, input.rooms.isEmpty, input.avatars.isEmpty { return }
+           input.contacts.isEmpty, input.rooms.isEmpty, input.avatars.isEmpty { return confirm() }
         var names = input
         names.preserveIfEmpty = false
         if names.account == nil {
@@ -157,11 +163,8 @@ enum NotificationMirror {
             names.roomParticipants = previous.merging(input.roomParticipants) { _, current in current }
                 .filter { input.rooms[$0.key] != nil }
         }
-        names.publication = names.account != nil && old.account == names.account ? old.publication : UUID()
         if old.account != names.account || names.account == nil {
-            var cleared = SharedNames()
-            cleared.publication = names.publication
-            try JSONEncoder().encode(cleared).write(to: root.appendingPathComponent("NotificationNames.json"),
+            try JSONEncoder().encode(SharedNames()).write(to: root.appendingPathComponent("NotificationNames.json"),
                                                         options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             if files.fileExists(atPath: directory.path) { try files.removeItem(at: directory) }
         }
@@ -171,6 +174,7 @@ enum NotificationMirror {
         for url in (try? files.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
             if !retained.contains(url.lastPathComponent) { try files.removeItem(at: url) }
         }
+        confirm()
     }
 
     @discardableResult

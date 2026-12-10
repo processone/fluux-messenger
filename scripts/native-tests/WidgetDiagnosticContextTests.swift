@@ -10,6 +10,8 @@ import Foundation
             try JSONSerialization.data(withJSONObject: value).write(to: root.appendingPathComponent(file))
         }
         try write("NotificationNames.json", ["account": account])
+        // What the app writes once the names are published.
+        try Data(UUID().uuidString.utf8).write(to: root.appendingPathComponent("NotificationOwner"))
         try write("NotificationBadge.json", ["account": account, "unread": ["private-sender@example.test"]])
         try write("UnreadWidget.json", ["account": account, "rows": [["name": "Private fixture body"]]])
         let store = try NotificationDiagnostic(root: root)

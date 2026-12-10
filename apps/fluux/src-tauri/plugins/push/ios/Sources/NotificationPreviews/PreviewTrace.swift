@@ -69,13 +69,11 @@ final class NotificationDiagnostic {
         do { let result = try work(); try sql("COMMIT"); return result }
         catch { try? sql("ROLLBACK"); throw error }
     }
-    private struct Published: Decodable { let publication: UUID? }
-    /// The id published with the current account names, empty before any; nil if they cannot be read.
-    private func publication() -> String? {
-        let url = root.appendingPathComponent("NotificationNames.json")
-        guard FileManager.default.fileExists(atPath: url.path) else { return "" }
-        guard let data = try? Data(contentsOf: url), let names = try? JSONDecoder().decode(Published.self, from: data) else { return nil }
-        return names.publication?.uuidString ?? ""
+    /// The names writer's confirmation of the published owner. Names without one, after a failed
+    /// publication, close the journal; before any names there is no owner to confuse.
+    private func owner() -> String? {
+        if let data = try? Data(contentsOf: root.appendingPathComponent("NotificationOwner")) { return String(decoding: data, as: UTF8.self) }
+        return FileManager.default.fileExists(atPath: root.appendingPathComponent("NotificationNames.json").path) ? nil : ""
     }
     /// A session opened under earlier names is no session: nothing records into it or exports it,
     /// even when the account change could not clear it.
@@ -85,12 +83,13 @@ final class NotificationDiagnostic {
         guard sqlite3_prepare_v2(db, "SELECT marker FROM session WHERE id=1", -1, &statement, nil) == SQLITE_OK else { throw Failure.unavailable }
         guard sqlite3_step(statement) == SQLITE_ROW, let text = sqlite3_column_text(statement, 0) else { return nil }
         let parts = String(cString: text).split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let current = publication(), (parts.count > 1 ? String(parts[1]) : "") == current else { return nil }
+        guard let current = owner(), (parts.count > 1 ? String(parts[1]) : "") == current else { return nil }
         return UUID(uuidString: String(parts[0]))
     }
     private func openSession() throws {
-        guard let publication = publication() else { return }
-        try sql("INSERT INTO session VALUES(1, '\(UUID().uuidString)/\(publication)')")
+        // The id is the writer's own UUID or empty; anything else never reaches the statement.
+        guard let owner = owner(), owner.isEmpty || UUID(uuidString: owner) != nil else { return }
+        try sql("INSERT INTO session VALUES(1, '\(UUID().uuidString)/\(owner)')")
     }
     /// Rotate on logout/account changes so in-flight extension work cannot restore old entries.
     func reset(active: Bool) throws {
@@ -101,7 +100,8 @@ final class NotificationDiagnostic {
     }
     func activate() throws {
         try transaction {
-            if try session() == nil {
+            // Entries stay while the owner is unconfirmed; only a confirmed one replaces them.
+            if try session() == nil, owner() != nil {
                 try sql("DELETE FROM entries; DELETE FROM session")
                 try openSession()
             }
