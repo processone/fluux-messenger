@@ -41,7 +41,7 @@ export function MessageReactorsSheet({ reactions, initialEmoji, getReactorName, 
   return (
     <BottomSheet open onClose={onClose} ariaLabel={t('chat.reactions')} initialFocusRef={initialFocusRef}>
       <div className="flex items-center justify-between px-4 pb-2">
-        <h2 ref={entries.length ? undefined : node => { initialFocusRef.current = node }} tabIndex={-1} className="text-base font-semibold text-fluux-text">{t('chat.reactions')}</h2>
+        <h2 ref={entries.length ? undefined : node => { initialFocusRef.current = node }} tabIndex={-1} className="no-focus-ring text-base font-semibold text-fluux-text">{t('chat.reactions')}</h2>
         <button type="button" onClick={onClose} aria-label={t('common.close')} className="flex size-11 items-center justify-center rounded-lg text-fluux-muted hover:bg-fluux-hover">
           <X className="size-5" />
         </button>

@@ -236,13 +236,17 @@ page in a fresh Chromium context. The app must activate its own worker, then
 open a fresh offline document through that worker. The test is skipped in
 dev-server mode, which does not serve the built worker.
 
-`npx playwright test --config e2e/playwright.modal-opening.config.ts` runs the
-opening-focus and keyboard-dismissal contract for bespoke dialogs, avatar previews
-and Reactions in Chromium and WebKit. Build the SDK first. The dev-server fixture
-uses demo data and real application components, not real accounts. It also checks
-unchanged form and confirmation defaults, nested Escape and opener restoration.
-`MODAL_FOCUS_CAPTURE` names an external screenshot directory; native VoiceOver and
-real-phone assistive-technology checks remain separate evidence.
+`npx playwright test --config e2e/playwright.modal-keyboard.config.ts` runs the
+standalone keyboard journeys in Chromium and WebKit: Join and Members viewport
+reachability, plus opening focus and keyboard dismissal for bespoke dialogs,
+avatar previews and Reactions. The advisory branch pilot discovers and selects
+these tests through this configuration; they are not part of the invariant suite
+below. Build the SDK first. The dev-server fixtures use demo data and real
+application components, not real accounts. The opening-focus cases also check
+unchanged form and confirmation defaults, nested Escape, opener restoration and
+the static-target ring policy on keyboard entry. `MODAL_FOCUS_CAPTURE` names an
+external screenshot directory; native VoiceOver and real-phone assistive-technology
+checks remain separate evidence.
 
 `npm run test:scroll` runs the scroll suites on Chromium and WebKit:
 

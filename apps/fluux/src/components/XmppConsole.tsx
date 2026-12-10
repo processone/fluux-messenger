@@ -752,7 +752,7 @@ export function XmppConsole() {
             <div className="flex items-center justify-between px-4 py-3 border-b border-fluux-bg">
               <div className="flex items-center gap-2">
                 <Server className="size-5 text-fluux-brand" />
-                <h2 ref={serverInfoHeadingRef} id={serverInfoHeadingId} tabIndex={-1} className="text-lg font-semibold text-fluux-text">{t('console.serverInformation')}</h2>
+                <h2 ref={serverInfoHeadingRef} id={serverInfoHeadingId} tabIndex={-1} className="no-focus-ring text-lg font-semibold text-fluux-text">{t('console.serverInformation')}</h2>
               </div>
               <button
                 type="button"

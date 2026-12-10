@@ -3,7 +3,7 @@ import { bootDemo } from './harness/demoBoot'
 
 const fixtureUrl = '/src/demo/ModalOpeningFixture.tsx'
 const capture = process.env.MODAL_FOCUS_CAPTURE
-const before = process.env.MODAL_FOCUS_BEFORE === '1'
+test.use({ viewport: { width: 1280, height: 800 }, hasTouch: false })
 
 async function boot(page: Page) {
   await page.addInitScript(() => localStorage.setItem('fluux-advanced-mode', 'true'))
@@ -49,13 +49,14 @@ for (const [view, role, name] of cases) {
     await boot(page)
     const opener = page.getByRole('button', { name: `Open ${view}`, exact: true })
     await opener.focus()
-    await opener.click()
+    await opener.press('Enter')
     const overlay = page.locator('[data-modal="true"]').last()
     await expect(overlay).toBeVisible()
     const target = overlay.getByRole(role, { name, exact: true })
-    await shot(page, view)
-    if (before) return
     await expect(target).toBeFocused()
+    if (role === 'tab') await expect(target).not.toHaveCSS('outline-style', 'none')
+    else await expect(target).toHaveCSS('outline-style', 'none')
+    await shot(page, view)
     const dialog = page.getByRole('dialog').last()
     await expect(dialog).toHaveAccessibleName(view === 'preview' || view === 'fallback' ? 'Alice' : view === 'reactions' || view === 'empty' ? 'Reactions' : name)
     if (view === 'busy') {
@@ -71,6 +72,7 @@ for (const [view, role, name] of cases) {
     await trapped(page, dialog)
     const close = dialog.getByRole('button', { name: 'Close', exact: true }).first()
     await close.focus()
+    await expect(close).not.toHaveCSS('outline-style', 'none')
     await page.evaluate(() => (document.getElementById('rerender-fixture') as HTMLElement).click())
     await expect(close).toBeFocused()
     await page.keyboard.press('Tab')
@@ -124,13 +126,14 @@ test('Server Information opens on its heading and keeps both Close controls', as
   await page.evaluate(async url => (await import(/* @vite-ignore */ url)).openServerConsole(), fixtureUrl)
   const opener = page.getByRole('button', { name: 'Server info', exact: true })
   await opener.focus()
-  await opener.click()
+  await opener.press('Enter')
   const overlay = page.locator('[data-modal="true"]').last()
   await expect(overlay).toBeVisible()
-  await shot(page, 'server')
-  if (before) return
   const dialog = page.getByRole('dialog', { name: 'Server Information', exact: true })
-  await expect(dialog.getByRole('heading', { name: 'Server Information', exact: true })).toBeFocused()
+  const heading = dialog.getByRole('heading', { name: 'Server Information', exact: true })
+  await expect(heading).toBeFocused()
+  await expect(heading).toHaveCSS('outline-style', 'none')
+  await shot(page, 'server')
   await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toHaveCount(2)
   await trapped(page, dialog)
   await dialog.getByRole('button', { name: 'Close', exact: true }).last().click()

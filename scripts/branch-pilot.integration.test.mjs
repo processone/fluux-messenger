@@ -99,10 +99,13 @@ test('a changed project filter condition selects all invariant projects', () => 
   assert.deepEqual(configurationImpact(current, edited), { allBrowsers: true, suites: [], projects: [] })
 })
 
+// docs/BRANCH_PILOT.md requires new browser files to have a configured owner.
 test('standalone keyboard inputs select their actual configured engines', async () => {
+  const configured = discoverProjects()
   // The keyboard inputs in docs/BRANCH_PILOT.md each affect the journey on their own.
   for (const file of [
     'e2e/modal-keyboard.ts',
+    'e2e/modal-opening.ts',
     'e2e/playwright.modal-keyboard.config.ts',
     'apps/fluux/src/hooks/useModalViewport.ts',
     'apps/fluux/src/components/ModalShell.tsx',
@@ -110,7 +113,7 @@ test('standalone keyboard inputs select their actual configured engines', async 
     'apps/fluux/src/components/UpdateModal.tsx',
     'apps/fluux/src/index.css',
   ]) {
-    assert.deepEqual(await selectProjects([file], projects), ['modal-keyboard-chromium', 'modal-keyboard-webkit'], file)
+    assert.deepEqual(await selectProjects([file], configured), ['modal-keyboard-chromium', 'modal-keyboard-webkit'], file)
   }
 })
 

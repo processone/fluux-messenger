@@ -58,7 +58,7 @@ export function AvatarLightbox({ avatarUrl, identifier, name, fallbackColor, onC
         <X className="size-6" />
       </button>
 
-      <div ref={previewRef} role="img" aria-label={name || identifier} tabIndex={-1} className="relative z-10">
+      <div ref={previewRef} role="img" aria-label={name || identifier} tabIndex={-1} className="no-focus-ring relative z-10">
         {avatarUrl ? (
           <img
             src={avatarUrl}

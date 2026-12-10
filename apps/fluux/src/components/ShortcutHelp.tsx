@@ -48,7 +48,7 @@ export function ShortcutHelp({ shortcuts, onClose }: ShortcutHelpProps) {
         <>
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-fluux-border">
-          <h2 ref={headingRef} id={headingId} tabIndex={-1} className="text-lg font-semibold text-fluux-text">{t('shortcuts.title')}</h2>
+          <h2 ref={headingRef} id={headingId} tabIndex={-1} className="no-focus-ring text-lg font-semibold text-fluux-text">{t('shortcuts.title')}</h2>
           <Tooltip content={t('common.close')} position="left">
             <button
               type="button"

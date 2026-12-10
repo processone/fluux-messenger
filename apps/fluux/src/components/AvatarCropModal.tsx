@@ -388,7 +388,7 @@ export function AvatarCropModal({ isOpen, onClose, onSave }: AvatarCropModalProp
         <>
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-fluux-bg">
-          <h2 ref={headingRef} id={headingId} tabIndex={-1} className="text-lg font-semibold text-fluux-text">{t('avatar.uploadTitle')}</h2>
+          <h2 ref={headingRef} id={headingId} tabIndex={-1} className="no-focus-ring text-lg font-semibold text-fluux-text">{t('avatar.uploadTitle')}</h2>
           <Tooltip content={t('common.close')}>
             <button
               type="button"
