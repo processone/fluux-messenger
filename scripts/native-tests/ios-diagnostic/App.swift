@@ -1,16 +1,20 @@
 import UIKit
 
 // FLM-31: isolated native runtime for the production export helper; no account or signing.
-@main final class App: UIResponder, UIApplicationDelegate {
+@main final class App: UIResponder, UIApplicationDelegate {}
+
+final class DiagnosticSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        let window = UIWindow(frame: UIScreen.main.bounds)
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
         window.rootViewController = DiagnosticController()
-        window.makeKeyAndVisible()
         self.window = window
-        return true
+        window.makeKeyAndVisible()
     }
 }
+
 final class DiagnosticController: UIViewController {
     let status = UILabel()
     override func viewDidLoad() {
@@ -39,9 +43,17 @@ final class DiagnosticController: UIViewController {
             let entries = try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: data)
             precondition(entries.count == 2 && entries[0].correlation == entries[1].correlation)
             precondition(entries[0].version.contains(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as! String))
+            let directory = NotificationDiagnosticShare.directory
+            let copy = directory.appendingPathComponent("fluux-notification-diagnostic.json")
+            var copyWasCreated = false
             try NotificationDiagnosticShare.present(data: data, from: self) {
-                self.status.text = FileManager.default.fileExists(atPath: NotificationDiagnosticShare.directory.path) ? "Fichier restant" : "Copie supprimée"
+                guard copyWasCreated else {
+                    self.status.text = "Copie jamais créée"
+                    return
+                }
+                self.status.text = FileManager.default.fileExists(atPath: directory.path) ? "Fichier restant" : "Copie supprimée"
             }
+            copyWasCreated = FileManager.default.fileExists(atPath: copy.path)
         } catch { status.text = "Échec" }
     }
 }
