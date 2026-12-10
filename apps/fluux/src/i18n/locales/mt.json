@@ -2153,5 +2153,22 @@
                 "body": "Dan l-indirizz tal-kont ma jistax jintuża biex tidħol, għalhekk ma ntbagħtet ebda data tad-dħul. Daħħlu bħala name@example.com, mingħajr port jew path, imbagħad ikkonnettja."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "Dwar il-livelli TLS",
+        "minimumTitle": "Dwar il-livelli minimi",
+        "rule": "Jekk tissettja minimu, Fluux jimblokka d-dħul meta l-konnessjoni ma tissodisfahx.",
+        "scope": "Dawn il-livelli jiddeskrivu TLS bejn Fluux u s-server tiegħek, mhux il-kriptaġġ minn tarf sa tarf tal-messaġġi jew il-konnessjonijiet bejn is-servers.",
+        "requirements": "Il-livelli 1–3 jeħtieġu identità tas-server ivverifikata, sett ta’ ċifri approvat u metodu ta’ skambju taċ-ċwievet approvat.",
+        "level": "Livell {{level}}",
+        "level1": "TLS 1.2 bi skambju klassiku taċ-ċwievet.",
+        "level2": "TLS 1.3 bi skambju klassiku taċ-ċwievet.",
+        "level3": "TLS 1.3 bi skambju ibridu postkwantistiku taċ-ċwievet (klassiku u ML-KEM).",
+        "level0": "Il-livell 0 iwissi dwar algoritmu obsolet; ma jistax jintgħażel bħala minimu.",
+        "none": "Iżomm in-negozjar normali mingħajr ma jżid rekwiżit ta’ livell TLS.",
+        "accept1": "Jaċċetta l-livelli 1, 2 u 3.",
+        "accept2": "Jaċċetta l-livelli 2 u 3.",
+        "accept3": "Jaċċetta biss il-livell 3.",
+        "availability": "L-għażliet il-ġodda jiddependu fuq dak li din il-verżjoni tal-app tista’ tinforza, mhux fuq il-livell tal-konnessjoni attwali."
     }
 }

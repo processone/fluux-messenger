@@ -7,6 +7,8 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
+import en from '../apps/fluux/src/i18n/locales/en.json' with { type: 'json' }
+import fr from '../apps/fluux/src/i18n/locales/fr.json' with { type: 'json' }
 
 const SHOTS = process.env.MINIMUM_LEVEL_SHOTS
 const ACCOUNT = 'alex@xmpp.fixture.test'
@@ -19,7 +21,8 @@ type W = Window & {
   __connectionStore: { getState(): { setStatus(status: string): void } }
 }
 
-async function boot(page: Page, shell: 'desktop' | 'web', levels: number[]) {
+async function boot(page: Page, shell: 'desktop' | 'web', levels: number[], locale: 'en' | 'fr' = 'en') {
+  await page.addInitScript(locale => localStorage.setItem('i18nextLng', locale), locale)
   await bootDemo(page, '/demo.html?tutorial=false')
   // Installed after boot: a native bridge present at load would send the demo down the desktop startup path.
   await page.evaluate(async ([shell, levels]) => {
@@ -48,9 +51,7 @@ async function openSignIn(page: Page) {
 }
 
 async function shot(page: Page, name: string, testInfo: { project: { name: string } }) {
-  // Let the switch finish its slide before the picture.
-  if (SHOTS) await page.waitForTimeout(500)
-  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${testInfo.project.name}-${name}.png` })
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${testInfo.project.name}-${name}.png`, animations: 'disabled' })
 }
 
 const selector = (page: Page) => page.getByLabel(LABEL)
@@ -131,6 +132,88 @@ test.describe('Minimum connection level in Advanced mode', () => {
     await expect(page.getByText(/minimum connection level appears/)).toHaveCount(0)
     await openSignIn(page)
     await expect(selector(page)).toHaveCount(0)
+    await expect(page.getByText('About minimum levels', { exact: true })).toHaveCount(0)
     await shot(page, 'web-signin', info)
   })
+})
+
+// The accepted inline guide is reference material, not another way to change or save the floor.
+test.describe('minimum level inline guide', () => {
+  test.use({ hasTouch: true })
+  for (const locale of ['en', 'fr'] as const) for (const [width, height] of [[1280, 800], [390, 800], [800, 320]]) for (const surface of ['account', 'signin']) {
+    test(`${locale} ${surface} guide preserves choices without Level 3 at ${width}×${height}`, async ({ page }, info) => {
+      const copy = locale === 'fr' ? fr : en
+      await page.setViewportSize({ width, height })
+      await boot(page, 'desktop', [1, 2], locale)
+      await setAdvanced(page, true)
+      if (surface === 'account') {
+        await page.getByRole('button', { name: locale === 'fr' ? 'Paramètres' : 'Settings', exact: true }).click()
+        await page.getByRole('button', { name: locale === 'fr' ? 'Profil' : 'Profile', exact: true }).click()
+      } else {
+        await openSignIn(page)
+      }
+      const select = page.getByRole('combobox', { name: copy.connectionMinimum.label })
+      await expect(select).toHaveValue('0')
+      expect(await select.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value))).toEqual(['0', '1', '2'])
+      const summary = page.locator('summary').filter({ hasText: copy.tlsHelp.minimumTitle })
+      const guide = page.locator('details').filter({ has: summary })
+      await expect(guide).not.toHaveAttribute('open')
+      expect(await guide.evaluate(element => element.previousElementSibling?.textContent)).toBe(copy.connectionMinimum.description)
+      await expect(guide.getByText(copy.tlsHelp.rule, { exact: true })).not.toBeVisible()
+      const persistedBefore = await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('fluux:tls-minimum:')))
+      const save = page.getByRole('button', { name: copy.connectionMinimum.saveReconnect, exact: true })
+      if (surface === 'account') await expect(save).toBeDisabled()
+      await summary.focus()
+      await page.keyboard.press('Enter')
+      await expect(summary).toMatchAriaSnapshot(`- button "${copy.tlsHelp.minimumTitle}" [expanded]`)
+      await expect(summary).toHaveCSS('outline-width', '2px')
+      expect(await guide.locator('summary + div > :first-child').textContent()).toBe(copy.tlsHelp.rule)
+      await shot(page, `guide-${locale}-${surface}-${width}-start`, info)
+      for (const text of [copy.tlsHelp.none, copy.tlsHelp.accept1, copy.tlsHelp.accept2, copy.tlsHelp.accept3, copy.tlsHelp.availability, copy.tlsHelp.scope, copy.tlsHelp.requirements, copy.tlsHelp.level1, copy.tlsHelp.level2, copy.tlsHelp.level3, copy.profile.tls.hybridNote]) {
+        const line = guide.getByText(text, { exact: true })
+        await line.scrollIntoViewIfNeeded()
+        await expect(line).toBeInViewport()
+        expect(await line.evaluate(element => {
+          const range = document.createRange()
+          range.selectNodeContents(element)
+          return Array.from(range.getClientRects()).every(rect => rect.left >= 0 && rect.right <= innerWidth)
+        })).toBe(true)
+      }
+      await expect(guide.getByText(copy.tlsHelp.level0, { exact: true })).toHaveCount(0)
+      await shot(page, `guide-${locale}-${surface}-${width}-end`, info)
+      if (surface === 'account') await expect(save).toBeDisabled()
+      await expect(select).toHaveValue('0')
+      expect(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('fluux:tls-minimum:')))).toEqual(persistedBefore)
+      await summary.focus()
+      await page.keyboard.press('Space')
+      await expect(guide).not.toHaveAttribute('open')
+      await expect(summary).toBeFocused()
+      await summary.click()
+      await expect(guide).toHaveAttribute('open')
+      await expect(summary).toHaveCSS('outline-style', 'none')
+      await summary.click()
+      await expect(guide).not.toHaveAttribute('open')
+      if (surface === 'signin') {
+        await page.locator('#jid').fill('alex@')
+        await expect(select).toBeDisabled()
+      } else {
+        await select.selectOption('2')
+        await expect(save).toBeEnabled()
+      }
+      const valueBefore = await select.inputValue()
+      await summary.tap()
+      await expect(guide).toHaveAttribute('open')
+      await summary.tap()
+      await expect(guide).not.toHaveAttribute('open')
+      await expect(select).toHaveValue(valueBefore)
+      if (surface === 'account') {
+        await expect(save).toBeEnabled()
+        expect(await guide.evaluate((element, label) => {
+          const button = Array.from(element.parentElement!.parentElement!.querySelectorAll('button')).find(button => button.textContent === label)!
+          return Boolean(element.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING)
+        }, copy.connectionMinimum.saveReconnect)).toBe(true)
+      }
+      expect(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => key.startsWith('fluux:tls-minimum:')))).toEqual(persistedBefore)
+    })
+  }
 })

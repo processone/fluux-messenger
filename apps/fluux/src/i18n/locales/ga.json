@@ -2147,5 +2147,22 @@
                 "body": "Ní féidir an seoladh cuntais seo a úsáid chun síniú isteach, mar sin níor seoladh sonraí sínithe isteach. Cuir isteach é mar name@example.com, gan port ná cosán, ansin ceangail."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "Faoi leibhéil TLS",
+        "minimumTitle": "Faoi íosleibhéil",
+        "rule": "Má shocraíonn tú íosleibhéal, cuireann Fluux bac ar shíniú isteach mura gcomhlíonann an nasc é.",
+        "scope": "Déanann na leibhéil seo cur síos ar TLS idir Fluux agus do fhreastalaí, ní ar chriptiú teachtaireachtaí ó cheann ceann ná ar naisc idir freastalaithe.",
+        "requirements": "Éilíonn leibhéil 1–3 aitheantas freastalaí fíoraithe, sraith sifir cheadaithe agus modh malartaithe eochracha ceadaithe.",
+        "level": "Leibhéal {{level}}",
+        "level1": "TLS 1.2 le malartú eochracha clasaiceach.",
+        "level2": "TLS 1.3 le malartú eochracha clasaiceach.",
+        "level3": "TLS 1.3 le malartú eochracha hibrideach iar-chandamach (clasaiceach agus ML-KEM).",
+        "level0": "Tugann leibhéal 0 rabhadh faoi algartam as feidhm; ní féidir é a roghnú mar íosleibhéal.",
+        "none": "Coinníonn sé an ghnáth-idirbheartaíocht gan riachtanas leibhéil TLS a chur leis.",
+        "accept1": "Glacann sé le leibhéil 1, 2 agus 3.",
+        "accept2": "Glacann sé le leibhéil 2 agus 3.",
+        "accept3": "Ní ghlacann sé ach le leibhéal 3.",
+        "availability": "Braitheann roghanna nua ar an méid is féidir leis an leagan seo den aip a fhorfheidhmiú, ní ar leibhéal an naisc reatha."
     }
 }

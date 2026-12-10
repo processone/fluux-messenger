@@ -21,7 +21,20 @@ another address. On sign-in it sits after the server field, under the Advanced m
 switch. After sign-in it is in Profile > Account, under Connection, and Settings >
 Advanced says where to find it. The web build never shows it. The live
 level remains separate from that chosen requirement. Neither describes message
-encryption or server-to-server connections. The browser remains reporting-only for
+encryption or server-to-server connections.
+
+On native apps, About TLS levels opens an inline reference immediately below the
+Connection row without replacing its technical dialog. About minimum levels follows
+the minimum picker's account/device note on sign-in and in Account. Both start
+collapsed and can be opened by keyboard or touch, even when the visible picker is
+disabled. The minimum guide starts with the sign-in refusal rule, explains what each
+choice accepts, and includes all three levels even when a build cannot offer one.
+Its choices still depend on the build's enforcement capability, not the current
+connection. The shared glossary requires verified server identity, an approved suite
+and an approved key exchange, and distinguishes hybrid key exchange from server
+authentication. The live guide also explains that Level 0 is not a selectable minimum.
+Opening either guide changes no selection or saved preference. Neither guide appears
+on the web. The browser remains reporting-only for
 minimum enforcement. Mobile builds enforce the same gate but list a level only when
 the build reports it (see Mobile enforcement below).
 

@@ -2149,5 +2149,22 @@
                 "body": "Tega naslova računa ni mogoče uporabiti za prijavo, zato podatki za prijavo niso bili poslani. Vnesite ga v obliki name@example.com, brez vrat ali poti, in se nato povežite."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "O ravneh TLS",
+        "minimumTitle": "O najnižjih ravneh",
+        "rule": "Če nastavite najnižjo raven, Fluux prepreči prijavo, kadar je povezava ne dosega.",
+        "scope": "Te ravni opisujejo TLS med Fluux in vašim strežnikom, ne šifriranja sporočil od konca do konca ali povezav med strežniki.",
+        "requirements": "Ravni 1–3 zahtevajo preverjeno identiteto strežnika, odobreno šifrirno zbirko in odobreno metodo izmenjave ključev.",
+        "level": "Raven {{level}}",
+        "level1": "TLS 1.2 s klasično izmenjavo ključev.",
+        "level2": "TLS 1.3 s klasično izmenjavo ključev.",
+        "level3": "TLS 1.3 s hibridno postkvantno izmenjavo ključev (klasično in ML-KEM).",
+        "level0": "Raven 0 opozarja na zastarel algoritem; ni je mogoče izbrati kot najnižjo raven.",
+        "none": "Ohrani običajno pogajanje brez dodatne zahteve po ravni TLS.",
+        "accept1": "Sprejema ravni 1, 2 in 3.",
+        "accept2": "Sprejema ravni 2 in 3.",
+        "accept3": "Sprejema samo raven 3.",
+        "availability": "Nove možnosti so odvisne od tega, kaj lahko ta različica aplikacije uveljavi, ne od ravni trenutne povezave."
     }
 }

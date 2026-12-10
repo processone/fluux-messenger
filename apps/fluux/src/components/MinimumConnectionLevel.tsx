@@ -6,6 +6,7 @@ import { useAdvancedModeStore } from '@/stores/advancedModeStore'
 import { useAvailableMinimumLevels, useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
 import { canonicalAccount, commitConnectionMinimum, connectionMinimumForDisplay, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 import { minimumRefusal } from '@/utils/minimumRefusal'
+import { TlsLevelHelp } from './TlsLevelHelp'
 
 function useSavedMinimum(jid: string): number {
   return useSyncExternalStore(subscribeConnectionMinimum, () => connectionMinimumForDisplay(jid))
@@ -28,6 +29,7 @@ export function MinimumLevelSelect({ value, onChange, disabled = false }: {
         {[0, 1, 2, 3].filter(level => level === 0 || level === value || available.includes(level)).map(level => <option key={level} value={level}>{level === 0 ? t('connectionMinimum.none') : level === 3 ? t('connectionMinimum.only') : t('connectionMinimum.atLeast', { level })}</option>)}
       </select>
       <p className="text-xs text-fluux-muted">{t('connectionMinimum.description')}</p>
+      <TlsLevelHelp minimum />
     </div>
   )
 }

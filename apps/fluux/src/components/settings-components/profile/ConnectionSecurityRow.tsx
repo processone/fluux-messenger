@@ -5,6 +5,7 @@ import { useConnection, type TlsAlgorithm } from '@fluux/sdk'
 import { ModalShell } from '@/components/ModalShell'
 import { SettingsRow } from '@/components/ui/SettingsRow'
 import { platform } from '@/platform'
+import { TlsLevelHelp } from '@/components/TlsLevelHelp'
 
 export function ConnectionSecurityRow() {
   const { t } = useTranslation()
@@ -50,6 +51,7 @@ export function ConnectionSecurityRow() {
           <ChevronRight className="size-4 rtl-mirror" aria-hidden />
         </div>
       </SettingsRow>
+      <div className="px-4 py-1"><TlsLevelHelp /></div>
       {detailsOpen && (
         <ModalShell title={t('profile.tls.details')} dialogLabel={t('profile.tls.details')} onClose={() => setDetailsOpen(false)} width="max-w-lg" panelClassName="max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden" initialFocus="panel">
           <div role="region" aria-label={t('profile.tls.details')} tabIndex={0} className="min-h-0 px-4 py-4 space-y-4 overflow-y-auto">

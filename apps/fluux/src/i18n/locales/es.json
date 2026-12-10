@@ -2143,5 +2143,22 @@
                 "body": "Esta dirección de cuenta no se puede usar para iniciar sesión, así que no se enviaron datos de inicio de sesión. Escríbela como name@example.com, sin puerto ni ruta, y luego conecta."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "Acerca de los niveles TLS",
+        "minimumTitle": "Acerca de los niveles mínimos",
+        "rule": "Si estableces un mínimo, Fluux bloquea el inicio de sesión si la conexión no lo cumple.",
+        "scope": "Estos niveles describen TLS entre Fluux y tu servidor, no el cifrado de extremo a extremo de los mensajes ni las conexiones entre servidores.",
+        "requirements": "Los niveles 1–3 requieren una identidad de servidor verificada, un conjunto de cifrado aprobado y un método de intercambio de claves aprobado.",
+        "level": "Nivel {{level}}",
+        "level1": "TLS 1.2 con intercambio de claves clásico.",
+        "level2": "TLS 1.3 con intercambio de claves clásico.",
+        "level3": "TLS 1.3 con intercambio de claves híbrido poscuántico (clásico y ML-KEM).",
+        "level0": "El nivel 0 advierte de un algoritmo obsoleto; no se puede elegir como mínimo.",
+        "none": "Mantiene la negociación normal sin añadir un requisito de nivel TLS.",
+        "accept1": "Acepta los niveles 1, 2 y 3.",
+        "accept2": "Acepta los niveles 2 y 3.",
+        "accept3": "Acepta solo el nivel 3.",
+        "availability": "Las nuevas opciones dependen de lo que esta versión de la aplicación pueda exigir, no del nivel de la conexión actual."
     }
 }

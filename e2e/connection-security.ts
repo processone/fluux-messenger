@@ -1,6 +1,8 @@
 import { test, expect, type Page } from '@playwright/test'
 import type { ConnectionSecurity } from '../packages/fluux-sdk/src/core/types/proxy'
 import { bootDemo } from './harness/demoBoot'
+import en from '../apps/fluux/src/i18n/locales/en.json' with { type: 'json' }
+import fr from '../apps/fluux/src/i18n/locales/fr.json' with { type: 'json' }
 
 // The approved Profile reporting design requires readable narrow layouts and keyboard-accessible details.
 // TLS negotiation is proved by the native fixture journey, not by this demo's injected reading.
@@ -14,16 +16,17 @@ type Host = { shell: 'desktop' | 'mobile'; os: 'linux' | 'android' }
 
 // The demo runs in a browser, so it is the web unless a journey presents it as an app that reads
 // the native TLS report.
-async function boot(page: Page, host: Host | 'web' = { shell: 'desktop', os: 'linux' }) {
+async function boot(page: Page, host: Host | 'web' = { shell: 'desktop', os: 'linux' }, locale: 'en' | 'fr' = 'en') {
+  await page.addInitScript(locale => localStorage.setItem('i18nextLng', locale), locale)
   await bootDemo(page, '/demo.html?tutorial=false')
   await page.evaluate(host => {
     const w = window as unknown as { __demoClient: { stopAnimation(): void }; __setPlatformForTesting(host: Host): void }
     w.__demoClient.stopAnimation()
     if (host !== 'web') w.__setPlatformForTesting(host)
   }, host)
-  await page.getByRole('button', { name: 'Settings', exact: true }).click()
-  await page.getByRole('button', { name: 'Profile', exact: true }).click()
-  await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor()
+  await page.getByRole('button', { name: locale === 'fr' ? 'Paramètres' : 'Settings', exact: true }).click()
+  await page.getByRole('button', { name: locale === 'fr' ? 'Profil' : 'Profile', exact: true }).click()
+  await page.getByRole('heading', { name: locale === 'fr' ? 'Profil' : 'Profile', exact: true }).waitFor()
 }
 
 async function nativeReading(page: Page) {
@@ -35,7 +38,7 @@ async function nativeReading(page: Page) {
 }
 
 async function capture(page: Page, name: string) {
-  if (process.env.CONNECTION_SECURITY_SHOTS) await page.screenshot({ path: `${process.env.CONNECTION_SECURITY_SHOTS}/${name}.png` })
+  if (process.env.CONNECTION_SECURITY_SHOTS) await page.screenshot({ path: `${process.env.CONNECTION_SECURITY_SHOTS}/${test.info().project.name}-${name}.png`, animations: 'disabled' })
 }
 
 for (const [width, height] of [[1280, 800], [390, 800], [800, 320]]) {
@@ -132,6 +135,8 @@ test('the web shows the WebSocket transport without a security level or details'
   await expect(account.getByText(/level unknown|Not available|Not encrypted/)).toHaveCount(0)
   await expect(account.getByRole('button', { name: /^Connection/ })).toHaveCount(0)
   await expect(account.getByLabel('Minimum connection level')).toHaveCount(0)
+  await expect(page.getByText('About TLS levels', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('About minimum levels', { exact: true })).toHaveCount(0)
   await capture(page, 'web-account')
   await account.getByText('Connection', { exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Connection security' })).toHaveCount(0)
@@ -161,4 +166,78 @@ test('the web says a WebSocket is not encrypted, then checking, without offering
   await capture(page, 'web-account-checking')
   await account.getByText('Connection', { exact: true }).click()
   await expect(page.getByRole('dialog', { name: 'Connection security' })).toHaveCount(0)
+})
+
+// The approved inline reference must remain independent of the live report and technical dialog.
+test.describe('inline TLS level guide', () => {
+  test.use({ hasTouch: true })
+  for (const locale of ['en', 'fr'] as const) for (const [width, height] of [[1280, 800], [390, 800], [800, 320]]) {
+    test(`${locale} guide opens in place by keyboard and touch at ${width}×${height}`, async ({ page }) => {
+      const copy = locale === 'fr' ? fr : en
+      await page.setViewportSize({ width, height })
+      await boot(page, { shell: 'desktop', os: 'linux' }, locale)
+      await nativeReading(page)
+      const summary = page.locator('summary').filter({ hasText: copy.tlsHelp.liveTitle })
+      const guide = page.locator('details').filter({ has: summary })
+      const row = page.getByRole('button', { name: new RegExp(`^${copy.profile.connection} ${copy.profile.tls.level3}`) })
+      await expect(guide).not.toHaveAttribute('open')
+      expect(await row.evaluate((element, title) => element.nextElementSibling?.querySelector('summary')?.textContent === title, copy.tlsHelp.liveTitle)).toBe(true)
+      await summary.focus()
+      await page.keyboard.press('Enter')
+      await expect(summary).toMatchAriaSnapshot(`- button "${copy.tlsHelp.liveTitle}" [expanded]`)
+      await expect(summary).toHaveCSS('outline-width', '2px')
+      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await capture(page, `guide-${locale}-${width}-start`)
+      await expect(guide.getByText(copy.tlsHelp.scope, { exact: true })).toBeVisible()
+      await expect(guide.getByText(copy.tlsHelp.requirements, { exact: true })).toBeVisible()
+      for (const text of [copy.tlsHelp.level1, copy.tlsHelp.level2, copy.tlsHelp.level3, copy.profile.tls.hybridNote, copy.tlsHelp.level0]) {
+        const line = guide.getByText(text, { exact: true })
+        await line.scrollIntoViewIfNeeded()
+        await expect(line).toBeInViewport()
+        expect(await line.evaluate(element => {
+          const range = document.createRange()
+          range.selectNodeContents(element)
+          return Array.from(range.getClientRects()).every(rect => rect.left >= 0 && rect.right <= innerWidth)
+        })).toBe(true)
+      }
+      await capture(page, `guide-${locale}-${width}-end`)
+      await expect(row).toContainText(copy.profile.tls.level3)
+      await summary.focus()
+      await page.keyboard.press('Space')
+      await expect(guide).not.toHaveAttribute('open')
+      await expect(summary).toBeFocused()
+      await summary.click()
+      await expect(guide).toHaveAttribute('open')
+      await expect(summary).toHaveCSS('outline-style', 'none')
+      await summary.click()
+      await expect(guide).not.toHaveAttribute('open')
+      await summary.tap()
+      await expect(guide).toHaveAttribute('open')
+      await summary.tap()
+      await expect(guide).not.toHaveAttribute('open')
+      await row.click()
+      const dialog = page.getByRole('dialog', { name: copy.profile.tls.details })
+      await expect(dialog.getByText('X25519MLKEM768 (0x11EC)', { exact: true })).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(row).toBeFocused()
+      await expect(guide).not.toHaveAttribute('open')
+    })
+  }
+
+  test('an unranked live reading does not mark a glossary category as measured', async ({ page }) => {
+    await boot(page)
+    const summary = page.locator('summary').filter({ hasText: 'About TLS levels' })
+    await summary.click()
+    const guide = page.locator('details').filter({ has: summary })
+    const reports: (ConnectionSecurity | null)[] = [
+      null,
+      { status: 'unknown', route: 'websocket', identity: 'browser', version: null, group: null, suite: null, obsolete: [] },
+      { ...reading, status: 'outside-defined-levels', group: { id: 0x0100, name: 'ffdhe2048' } },
+    ]
+    for (const report of reports) {
+      await page.evaluate(report => (window as unknown as { __connectionStore: { getState(): { setConnectionSecurity(report: ConnectionSecurity | null): void } } }).__connectionStore.getState().setConnectionSecurity(report), report)
+      await expect(guide.getByRole('term')).toHaveText(['Level 1', 'Level 2', 'Level 3'])
+      await expect(guide.getByRole('status')).toHaveCount(0)
+    }
+  })
 })

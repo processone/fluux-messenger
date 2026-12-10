@@ -2139,5 +2139,22 @@
                 "body": "This account address can't be used to sign in, so no sign-in data was sent. Enter it as name@example.com, without a port or path, then connect."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "About TLS levels",
+        "minimumTitle": "About minimum levels",
+        "rule": "If you set a minimum, Fluux blocks sign-in when the connection doesn’t meet it.",
+        "scope": "These levels describe TLS between Fluux and your server, not end-to-end message encryption or connections between servers.",
+        "requirements": "Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method.",
+        "level": "Level {{level}}",
+        "level1": "TLS 1.2 with classical key exchange.",
+        "level2": "TLS 1.3 with classical key exchange.",
+        "level3": "TLS 1.3 with hybrid post-quantum key exchange (classical and ML-KEM).",
+        "level0": "Level 0 warns about an obsolete algorithm; it isn’t a minimum you can choose.",
+        "none": "Keeps normal negotiation without adding a TLS level requirement.",
+        "accept1": "Accepts levels 1, 2 and 3.",
+        "accept2": "Accepts levels 2 and 3.",
+        "accept3": "Accepts only level 3.",
+        "availability": "New choices depend on what this app build can enforce, not the current connection level."
     }
 }

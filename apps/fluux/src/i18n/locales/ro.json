@@ -2145,5 +2145,22 @@
                 "body": "Această adresă de cont nu poate fi folosită pentru autentificare, așa că nu au fost trimise date de autentificare. Introdu-o sub forma name@example.com, fără port sau cale, apoi conectează-te."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "Despre nivelurile TLS",
+        "minimumTitle": "Despre nivelurile minime",
+        "rule": "Dacă stabilești un minim, Fluux blochează autentificarea când conexiunea nu îl îndeplinește.",
+        "scope": "Aceste niveluri descriu TLS între Fluux și serverul tău, nu criptarea integrală a mesajelor sau conexiunile dintre servere.",
+        "requirements": "Nivelurile 1–3 necesită o identitate verificată a serverului, o suită criptografică aprobată și o metodă aprobată de schimb de chei.",
+        "level": "Nivelul {{level}}",
+        "level1": "TLS 1.2 cu schimb clasic de chei.",
+        "level2": "TLS 1.3 cu schimb clasic de chei.",
+        "level3": "TLS 1.3 cu schimb hibrid post-cuantic de chei (clasic și ML-KEM).",
+        "level0": "Nivelul 0 avertizează despre un algoritm învechit; nu poate fi ales ca minim.",
+        "none": "Păstrează negocierea normală fără a adăuga o cerință de nivel TLS.",
+        "accept1": "Acceptă nivelurile 1, 2 și 3.",
+        "accept2": "Acceptă nivelurile 2 și 3.",
+        "accept3": "Acceptă doar nivelul 3.",
+        "availability": "Noile opțiuni depind de ce poate impune această versiune a aplicației, nu de nivelul conexiunii actuale."
     }
 }

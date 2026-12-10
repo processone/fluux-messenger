@@ -2139,5 +2139,22 @@
                 "body": "Tällä tilin osoitteella ei voi kirjautua, joten kirjautumistietoja ei lähetetty. Kirjoita se muodossa name@example.com ilman porttia tai polkua ja yhdistä sitten."
             }
         }
+    },
+    "tlsHelp": {
+        "liveTitle": "Tietoja TLS-tasoista",
+        "minimumTitle": "Tietoja vähimmäistasoista",
+        "rule": "Jos asetat vähimmäistason, Fluux estää kirjautumisen, kun yhteys ei täytä sitä.",
+        "scope": "Nämä tasot kuvaavat TLS-yhteyttä Fluuxin ja palvelimesi välillä, eivät viestien päästä päähän -salausta tai palvelinten välisiä yhteyksiä.",
+        "requirements": "Tasot 1–3 edellyttävät varmennettua palvelimen identiteettiä, hyväksyttyä salausmenetelmäyhdistelmää ja hyväksyttyä avaintenvaihtomenetelmää.",
+        "level": "Taso {{level}}",
+        "level1": "TLS 1.2 klassisella avaintenvaihdolla.",
+        "level2": "TLS 1.3 klassisella avaintenvaihdolla.",
+        "level3": "TLS 1.3 hybridillä kvanttiturvallisella avaintenvaihdolla (klassinen ja ML-KEM).",
+        "level0": "Taso 0 varoittaa vanhentuneesta algoritmista; sitä ei voi valita vähimmäistasoksi.",
+        "none": "Säilyttää normaalin neuvottelun lisäämättä TLS-tasovaatimusta.",
+        "accept1": "Hyväksyy tasot 1, 2 ja 3.",
+        "accept2": "Hyväksyy tasot 2 ja 3.",
+        "accept3": "Hyväksyy vain tason 3.",
+        "availability": "Uudet valinnat riippuvat siitä, mitä tämä sovellusversio voi vaatia, eivät nykyisen yhteyden tasosta."
     }
 }
