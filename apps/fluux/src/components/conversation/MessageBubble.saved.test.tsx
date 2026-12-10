@@ -2,7 +2,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MessageBubble, type MessageBubbleProps } from './MessageBubble'
-import { buildSavedMessage, savedStore, type BaseMessage, type Message } from '@fluux/sdk'
+import { buildSavedMessage, savedStore, type Message } from '@fluux/sdk'
 import { useSavedStore } from '@fluux/sdk/react'
 import { useStore } from 'zustand'
 
@@ -23,7 +23,7 @@ const message = (extra: Partial<Message> = {}): Message => ({
   isOutgoing: false, stanzaId: 'archive-msg-1', originId: undefined, ...extra,
 })
 const save = () => savedStore.getState().save({ ...buildSavedMessage(message(), '', 1000), id: 'saved-entry' })
-const props = (m: BaseMessage): MessageBubbleProps => ({
+const props = (m: MessageBubbleProps['message']): MessageBubbleProps => ({
   message: m, showAvatar: true, isLastOutgoing: false, senderName: 'Alice',
   senderColor: 'rgb(1,1,1)', avatarIdentifier: 'alice@example.com', myReactions: [], onReaction: vi.fn(),
   getReactorName: vi.fn((id) => id), onReply: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn(), formatTime: () => '14:30', timeFormat: '24h',

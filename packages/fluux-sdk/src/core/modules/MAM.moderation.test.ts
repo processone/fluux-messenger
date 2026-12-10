@@ -1676,12 +1676,11 @@ describe('same-occupant client ID reuse', () => {
   })
 
   it('sends the selected archive reference without resolving a reused client ID', async () => {
-    const second = { ...original, stanzaId: 'second-archive', body: 'Legitimate quote' }
+    const second = { ...original, isPrivate: false, stanzaId: 'second-archive', body: 'Legitimate quote' }
 
     roomStore.getState().addRoom(room, [original, second])
     const h = harness([])
-    await h.chat.sendMessage(ROOM, 'My draft', { replyTo: { id: second.id, stanzaId: second.stanzaId,
-      to: second.from, fallback: { author: second.nick, body: second.body } } })
+    await h.chat.sendMessage(ROOM, 'My draft', { replyTo: { message: second } })
     const sent = vi.mocked(h.deps.sendStanza).mock.calls[0][0]
     expect(sent.getChild('reply', 'urn:xmpp:reply:0')?.attrs.id).toBe(second.stanzaId)
     expect(sent.getChildText('body')).toContain(second.body)

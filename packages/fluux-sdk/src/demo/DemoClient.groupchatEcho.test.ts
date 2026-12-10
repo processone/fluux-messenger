@@ -45,7 +45,7 @@ describe('DemoClient groupchat echo', () => {
     const link = `xmpp:${roomJid}?join;msg=1731490000123456`
     const quote = '> Bob wrote:\n> Ship it\n'
     const body = `Look\n${quote}${link}`
-    await client.messages.sendMessage(roomJid, body, { replyTo: { id: 'earlier', to: `${roomJid}/Carol`, fallback: { author: 'Carol', body: 'Question?' } },
+    await client.messages.sendMessage(roomJid, body, { replyTo: { message: { type: 'groupchat', id: 'earlier', stanzaId: undefined, originId: undefined, roomJid: `${roomJid}`, nick: 'Carol', occupantId: undefined, isPrivate: false, timestamp: new Date(0), from: `${roomJid}/Carol`, body: 'Question?', isOutgoing: false } },
       references: [{ type: 'data', uri: link, begin: 5 + quote.length, end: body.length, forwardFallback: { begin: 5, end: body.length } }] })
     const [echoed] = roomStore.getState().messages.get(roomJid) ?? []
     expect(echoed.body).toBe(body)

@@ -1,12 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react'
 import { ForwardMessageModal } from '../ForwardMessageModal'
-import type { FileAttachment } from '@fluux/sdk'
-import type { ForwardQuote } from '@/utils/forwardMessage'
+import type { FileAttachment, QuotedMessage } from '@fluux/sdk'
 
-/** What a forward carries: the room link, the readable source, and the file itself when the source has one. */
+/** What a forward carries: the source message, its room link, and the file itself when it has one. */
 export interface ForwardTarget {
+  source: QuotedMessage
   link?: string
-  quote?: ForwardQuote
   attachment?: FileAttachment
 }
 
@@ -21,7 +20,7 @@ export function ForwardMessageProvider({ conversationId, children }: { conversat
     <ForwardMessageContext.Provider value={open}>
       {children}
       {target?.conversationId === conversationId && (
-        <ForwardMessageModal key={`${conversationId}:${target.link ?? target.quote?.timestamp ?? target.attachment?.url}:${target.quote?.from ?? ''}`} link={target.link} quote={target.quote} attachment={target.attachment} onClose={() => setTarget(null)} />
+        <ForwardMessageModal key={`${conversationId}:${target.source.id}:${target.source.from}`} link={target.link} source={target.source} attachment={target.attachment} onClose={() => setTarget(null)} />
       )}
     </ForwardMessageContext.Provider>
   )
