@@ -33,13 +33,15 @@ interface PinEntry extends PinnedConversation {
  * which changes nothing here renders nothing.
  */
 
-const subscribeToAll = (...stores: Array<{ subscribe: (listener: () => void) => () => void }>) => (onChange: () => void) => {
+type Subscribable = { subscribe: (listener: () => void) => () => void }
+function subscribeToAll(stores: Subscribable[], onChange: () => void): () => void {
   const unsubscribes = stores.map((store) => store.subscribe(onChange))
   return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
 }
-const subscribeConversationStores = subscribeToAll(chatStore, roomStore)
+// The stores are read on subscribe, so importing this module needs none of them.
+const subscribeConversationStores = (onChange: () => void) => subscribeToAll([chatStore, roomStore], onChange)
 // Only names read the roster, so presence batches never rescan the folded pins.
-const subscribeNameStores = subscribeToAll(chatStore, roomStore, rosterStore)
+const subscribeNameStores = (onChange: () => void) => subscribeToAll([chatStore, roomStore, rosterStore], onChange)
 
 /**
  * One drawn value that depends on several stores. Separate subscriptions would render for a
