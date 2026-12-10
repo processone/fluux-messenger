@@ -296,12 +296,10 @@ jobs:
 
           ERRORS=0
 
-          # Pattern 1: Closure-returning selectors (arrow function inside selector)
-          if grep -rn --include='*.ts' --include='*.tsx' \
-            -E 'use\w+Store\(\(s\) => \(' \
-            packages/ apps/ \
-            | grep -v 'node_modules' | grep -v '.test.' | grep -v '// '; then
-            echo "::error::Found closure-returning Zustand selector(s). These create a new function on every store update, causing infinite re-render loops."
+          node --test scripts/check-zustand-closures.test.mjs
+
+          if ! node scripts/check-zustand-closures.mjs; then
+            echo "::error::Found closure-returning Zustand selector(s), or the closure check could not run."
             ERRORS=1
           fi
 
