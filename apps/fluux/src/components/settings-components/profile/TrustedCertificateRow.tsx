@@ -3,7 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { useConnection } from '@fluux/sdk'
 import { SettingsRow } from '@/components/ui/SettingsRow'
 import { platform } from '@/platform'
-import { forgetTrustedCertificate, formatFingerprint, getTrustedCertificate, type TrustedCertificate } from '@/utils/certificateTrust'
+import { CertificateFingerprint } from '@/components/CertificateFingerprint'
+import { forgetTrustedCertificate, getTrustedCertificate, type TrustedCertificate } from '@/utils/certificateTrust'
 
 /** Shows the one certificate this account trusts, with Forget certificate. Desktop only. */
 export function TrustedCertificateRow() {
@@ -30,10 +31,12 @@ export function TrustedCertificateRow() {
       setError(t('login.certificate.failed', { error: String(failure) }))
     }
   }
+  // The translation places the fingerprint; this marker is where its element goes.
+  const [before, after] = t('profile.trustedCertificateDescription', { domain: saved.domain, fingerprint: '\uFFFC' }).split('\uFFFC')
   return (
     <SettingsRow
       label={t('profile.trustedCertificate')}
-      description={error || t('profile.trustedCertificateDescription', { domain: saved.domain, fingerprint: formatFingerprint(saved.fingerprint) })}
+      description={error || <>{before}<CertificateFingerprint value={saved.fingerprint} />{after}</>}
       className="[&_p]:break-words"
     >
       <button type="button" data-testid="trusted-certificate-forget" onClick={forget}

@@ -2,7 +2,7 @@ import type { MouseEventHandler, ReactNode } from 'react'
 
 interface SettingsRowProps {
   label: string
-  description?: string
+  description?: ReactNode
   htmlFor?: string
   /**
    * When provided, the whole row becomes a full-width clickable button so the

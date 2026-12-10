@@ -74,7 +74,10 @@ function run(argv) {
   }
   // Each state is kept as the window's accessibility text, not a picture: capturing another app's window would need Screen Recording access.
   const shot = name => write(`${evidence}/${name}.txt`, texts().join('\n'))
-  const shown = () => { const t = texts().find(text => norm(text).length === 64 && /^[0-9A-Fa-f: \n]+$/.test(text.trim())); return t ? norm(t) : null }
+  // A fingerprint can wrap between any two bytes, so the window may expose it as several neighbouring texts.
+  // Every byte but the last needs its colon, which and starts it, which keeps the "256:" of "SHA-256:" out.
+  const fingerprintIn = text => { const found = text.match(/(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}:\s*){31}[0-9A-Fa-f]{2}/); return found ? norm(found[0]) : null }
+  const shown = () => fingerprintIn(texts().join(' '))
 
   const REFUSAL = /Connection error:|handshake failed/
   const T = {
@@ -193,7 +196,7 @@ function run(argv) {
   // Connection details and the Account settings row of the signed-in account.
   function profile(picture) {
     press(T.settings); press(T.profile)
-    const row = waitFor('Trusted certificate row', () => texts().find(text => has(text, T.savedRow) && norm(text).length >= 64), 20)
+    const row = waitFor('Trusted certificate row', () => { const text = texts().join(' '); return has(text, T.savedRow) && fingerprintIn(text) }, 20)
     shot(`${picture}-account`)
     press(T.connection)
     const identity = waitFor('identity line', () => texts().find(text => has(text, T.trusted)), 20)
@@ -211,7 +214,6 @@ function run(argv) {
     shot(`${label}-refused`); log(label, result)
   }
   const url = (route, port) => `${route}://127.0.0.1:${port}`
-  const fingerprintOf = text => norm(text).slice(-64)
 
   // 1. Direct TLS and STARTTLS, typed and empty field: refused, reviewed, trusted, signed in as a pinned certificate, then forgotten.
   for (const [name, route, mode] of [['self', 'tls', 'typed'], ['self', 'tcp', 'typed'], ['self', 'tls', 'empty'], ['self', 'tcp', 'empty'], ['private', 'tcp', 'typed']]) {
@@ -221,7 +223,7 @@ function run(argv) {
     trust(name, mode, step)
     must(record(account) !== 'null', 'The certificate was not saved after the fresh handshake')
     const seen = profile(step)
-    must(fingerprintOf(seen.row) === data.fingerprints[name], 'Account settings show another certificate')
+    must(seen.row === data.fingerprints[name], 'Account settings show another certificate')
     log(`${step}-trusted`, { identity: seen.identity })
     forgetInProfile(step)
     must(record(account) === 'null', 'Forget certificate left the record')
@@ -241,12 +243,12 @@ function run(argv) {
   must(record(account) === first && record(other) === 'null', 'A refused second account changed the records')
   trust('private', 'empty', 'other-account')
   must(record(account) === first && record(other) !== 'null', 'Trusting for the second account changed the first account record')
-  must(fingerprintOf(profile('other-account').row) === data.fingerprints.private, 'The second account\'s settings show another certificate')
+  must(profile('other-account').row === data.fingerprints.private, 'The second account\'s settings show another certificate')
   const kept = record(other)
   // The first account still signs in with no new review.
   must(signIn(account, privateAddress).signedIn, 'The first account must still be trusted')
   countSignIn('private')
-  must(fingerprintOf(profile('first-account').row) === data.fingerprints.private, 'The first account\'s settings show another certificate')
+  must(profile('first-account').row === data.fingerprints.private, 'The first account\'s settings show another certificate')
   must(record(account) === first, 'The first account record changed')
   log('other-account-trusted-separately')
 

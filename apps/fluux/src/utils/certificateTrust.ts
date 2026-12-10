@@ -59,7 +59,7 @@ export function normalizeFingerprint(input: string): string | null {
   return /^[0-9a-f]{64}$/.test(digits) ? digits : null
 }
 
-/** Groups of two digits, so a long fingerprint can be read and compared. The space after every eight is where a line wraps. */
+/** Groups of two digits, so a long fingerprint can be read and compared. A space follows every eight. */
 export function formatFingerprint(fingerprint: string): string {
   return fingerprint.toUpperCase().match(/.{2}/g)?.join(':').replace(/(?:..:){8}/g, '$& ') ?? fingerprint
 }
