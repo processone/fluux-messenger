@@ -498,6 +498,7 @@ describe('PinnedChips', () => {
       setPins(bob, team)
       const commitsFor = mount()
       expect(commitsFor(() => connectionStore.getState().setStatus('reconnecting'))).toBe(0)
+      expect(commitsFor(() => connectionStore.getState().setStatus('verifying'))).toBe(0)
       expect(commitsFor(() => connectionStore.getState().setStatus('disconnected'))).toBe(0)
       expect(commitsFor(() => connectionStore.getState().setStatus('online'))).toBe(0)
     })
@@ -507,6 +508,7 @@ describe('PinnedChips', () => {
       const commitsFor = mount()
       expect(commitsFor(() => connectionStore.getState().setStatus('reconnecting'))).toBeGreaterThan(0)
       expect(screen.getByTestId('avatar')).toHaveAttribute('data-app-offline', 'true')
+      expect(commitsFor(() => connectionStore.getState().setStatus('verifying'))).toBe(0)
       expect(commitsFor(() => connectionStore.getState().setStatus('disconnected'))).toBe(0)
     })
 
@@ -563,6 +565,82 @@ describe('PinnedChips', () => {
       expect(more.querySelector('[data-pin-more-dot]')).not.toBeNull()
       act(() => chatStore.setState({ activeConversationId: bob.jid }))
       expect(more.className.split(' ')).toContain('bg-fluux-hover')
+    })
+  })
+
+  // Intent: as above, for the +N button, which draws one dot and one highlight for all the folded pins.
+  describe('rendering the +N button only when its cues change', () => {
+    const rooms = ['design@conference.example.com', 'ops@conference.example.com']
+    const folded = [alice, bob, ...rooms.map((jid) => ({ jid, kind: 'room' as const }))]
+    let commits = 0
+
+    const commitsFor = (change: () => void) => {
+      const before = commits
+      act(change)
+      return commits - before
+    }
+    const unread = (jid: string, unreadCount: number) => () => chatStore.setState({
+      conversations: new Map(chatStore.getState().conversations).set(jid, conversation(jid, unreadCount) as never),
+    })
+    const mention = (jid: string, mentionsCount: number) => () =>
+      roomStore.getState().updateRoom(jid, { unreadCount: mentionsCount, mentionsCount })
+    const openChat = (jid: string | null) => () => chatStore.setState({ activeConversationId: jid })
+    const openRoom = (jid: string | null) => () => roomStore.setState({ activeRoomJid: jid })
+    const more = () => document.querySelector('[data-pin-more]') as HTMLElement
+    const dot = () => more().querySelector('[data-pin-more-dot]')
+    const lit = () => more().className.split(' ').includes('bg-fluux-hover')
+
+    beforeEach(() => {
+      commits = 0
+      chatStore.setState({ conversations: new Map([alice.jid, bob.jid].map((jid) => [jid, conversation(jid)])) as never })
+      roomStore.setState({ rooms: new Map(rooms.map((jid) => [jid, room(jid, { occupants: new Map() })])) as never })
+      setPins(...folded)
+      render(
+        <Profiler id="strip" onRender={() => { commits++ }}>
+          <PinnedChips availableWidth={MORE_BUTTON_WIDTH + 1} onOpen={open} />
+        </Profiler>,
+      )
+    })
+
+    it('stays quiet while the dot another folded pin lit stays', () => {
+      expect(commitsFor(mention(rooms[0], 1))).toBeGreaterThan(0)
+      expect(commitsFor(unread(alice.jid, 1))).toBe(0)
+      expect(commitsFor(mention(rooms[0], 0))).toBe(0)
+      expect(dot()).not.toBeNull()
+      expect(commitsFor(mention(rooms[1], 1))).toBe(0)
+      expect(commitsFor(unread(alice.jid, 0))).toBe(0)
+      expect(commitsFor(mention(rooms[1], 0))).toBeGreaterThan(0)
+      expect(dot()).toBeNull()
+    })
+
+    it('stays quiet while the open conversation moves between folded pins', () => {
+      expect(commitsFor(openChat(alice.jid))).toBeGreaterThan(0)
+      expect(commitsFor(openChat(bob.jid))).toBe(0)
+      expect(commitsFor(() => { openRoom(rooms[0])(); openChat(null)() })).toBe(0)
+      expect(commitsFor(openRoom(rooms[1]))).toBe(0)
+      expect(lit()).toBe(true)
+      expect(commitsFor(openRoom(null))).toBeGreaterThan(0)
+      expect(lit()).toBe(false)
+    })
+
+    it('moves the highlight between the rows of the open menu', () => {
+      openChat(alice.jid)()
+      fireEvent.click(more())
+      const row = (jid: string) => document.querySelector(`[data-pin-jid="${jid}"]`) as HTMLElement
+      const highlighted = (jid: string) => row(jid).className.split(' ').includes('bg-fluux-hover')
+      expect(highlighted(alice.jid)).toBe(true)
+      act(openChat(bob.jid))
+      expect([highlighted(alice.jid), highlighted(bob.jid)]).toEqual([false, true])
+      act(() => { openChat(null)(); openRoom(rooms[0])() })
+      expect([highlighted(bob.jid), highlighted(rooms[0])]).toEqual([false, true])
+      act(openRoom(rooms[1]))
+      expect([highlighted(rooms[0]), highlighted(rooms[1])]).toEqual([false, true])
+    })
+
+    it('commits nothing when a record arrives with the name the address already gave', () => {
+      act(() => { chatStore.setState({ conversations: new Map() }); roomStore.setState({ rooms: new Map() }) })
+      expect(commitsFor(unread(alice.jid, 0))).toBe(0)
+      expect(commitsFor(() => roomStore.setState({ rooms: new Map([[rooms[0], room(rooms[0], { name: 'design' })]]) as never }))).toBe(0)
     })
   })
 

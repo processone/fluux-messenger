@@ -1,9 +1,8 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ArrowLeft, ArrowRight, PinOff } from 'lucide-react'
-import { getLocalPart, pinnedStore, roomActivityTone, type PinnedConversation } from '@fluux/sdk'
+import { chatStore, getLocalPart, pinnedStore, roomActivityTone, roomStore, rosterStore, type PinnedConversation } from '@fluux/sdk'
 import { useChatStore, useConnectionStore, usePinnedStore, useRoomStore, useRosterStore } from '@fluux/sdk/react'
-import { useShallow } from 'zustand/react/shallow'
 import { Avatar } from '../Avatar'
 import { RoomAvatar } from '../RoomAvatar'
 import { AvatarUnreadBadge } from '../sidebar-components/AvatarUnreadBadge'
@@ -34,31 +33,49 @@ interface PinEntry extends PinnedConversation {
  * which changes nothing here renders nothing.
  */
 
+const subscribePinStores = (onChange: () => void) => {
+  const unsubscribes = [chatStore.subscribe(onChange), roomStore.subscribe(onChange), rosterStore.subscribe(onChange)]
+  return () => unsubscribes.forEach((unsubscribe) => unsubscribe())
+}
+
+/**
+ * One drawn value that depends on several stores. Separate subscriptions would render for a
+ * change in one input that another already covers.
+ */
+function usePinStores<T extends string | boolean>(read: () => T): T {
+  return useSyncExternalStore(subscribePinStores, read)
+}
+
 /** The inputs to sizing: each pin's name, from the stores the sidebar reads. */
 function usePinNames(pins: PinnedConversation[]): string[] {
-  const contactNames = useRosterStore(useShallow((s) => pins.map((p) => (p.kind === 'chat' ? s.contacts.get(p.jid)?.name : undefined))))
-  const chatNames = useChatStore(useShallow((s) => pins.map((p, i) => (p.kind === 'chat' && !contactNames[i] ? s.conversations.get(p.jid)?.name : undefined))))
-  const roomNames = useRoomStore(useShallow((s) => pins.map((p) => (p.kind === 'room' ? s.rooms.get(p.jid)?.name : undefined))))
-  return pins.map((p, i) => contactNames[i] || chatNames[i] || roomNames[i] || getLocalPart(p.jid))
+  // One string, because a snapshot has to be equal from one read to the next; XML text cannot hold the separator.
+  const names = usePinStores(() => pins.map((p) => (
+    (p.kind === 'room'
+      ? roomStore.getState().rooms.get(p.jid)?.name
+      : rosterStore.getState().contacts.get(p.jid)?.name || chatStore.getState().conversations.get(p.jid)?.name)
+    || getLocalPart(p.jid)
+  )).join('\u0000'))
+  return names.split('\u0000')
 }
 
-/** The names, plus which pin is on screen. */
-function usePinEntries(pins: PinnedConversation[]): PinEntry[] {
-  const names = usePinNames(pins)
-  // Null unless a pin is open, so that switching between unpinned conversations changes nothing.
-  const openChat = useChatStore((s) => (pins.some((p) => p.kind === 'chat' && p.jid === s.activeConversationId) ? s.activeConversationId : null))
-  const openRoom = useRoomStore((s) => (pins.some((p) => p.kind === 'room' && p.jid === s.activeRoomJid) ? s.activeRoomJid : null))
-  return pins.map((p, i) => ({ ...p, name: names[i], open: (p.kind === 'room' ? openRoom : openChat) === p.jid }))
+/** The open pin among those given, so that switching between any other conversations changes nothing. */
+function useOpenPin(drawn: PinnedConversation[]): (pin: PinnedConversation) => boolean {
+  const chat = useChatStore((s) => (drawn.some((p) => p.kind === 'chat' && p.jid === s.activeConversationId) ? s.activeConversationId : null))
+  const room = useRoomStore((s) => (drawn.some((p) => p.kind === 'room' && p.jid === s.activeRoomJid) ? s.activeRoomJid : null))
+  return (pin) => (pin.kind === 'room' ? room : chat) === pin.jid
 }
 
-/** Whether a pin folded into +N has a red count. */
-function useHiddenAttention(hidden: PinnedConversation[]): boolean {
-  const chat = useChatStore((s) => hidden.some((p) => p.kind === 'chat' && (s.conversations.get(p.jid)?.unreadCount ?? 0) > 0))
-  const room = useRoomStore((s) => hidden.some((p) => {
-    const found = p.kind === 'room' ? s.rooms.get(p.jid) : undefined
-    return !!found && roomActivityTone(found) === 'accent'
+/** The two cues of the +N button: whether any folded pin has a red count, and whether one is open. */
+function useFoldedCues(folded: PinnedConversation[]) {
+  const attention = usePinStores(() => folded.some((p) => {
+    if (p.kind === 'chat') return (chatStore.getState().conversations.get(p.jid)?.unreadCount ?? 0) > 0
+    const room = roomStore.getState().rooms.get(p.jid)
+    return !!room && roomActivityTone(room) === 'accent'
   }))
-  return chat || room
+  const open = usePinStores(() => folded.some((p) => (
+    p.kind === 'room' ? roomStore.getState().activeRoomJid === p.jid : chatStore.getState().activeConversationId === p.jid
+  )))
+  return { attention, open }
 }
 
 interface PinFaceProps {
@@ -153,7 +170,7 @@ interface PinnedChipsProps {
 export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }: PinnedChipsProps) {
   const { t } = useTranslation()
   const pins = usePinnedStore((s) => s.pins)
-  const entries = usePinEntries(pins)
+  const names = usePinNames(pins)
   const [drag, setDrag] = useState<{ jid: string; dx: number } | null>(null)
   const dragRef = useRef<{ jid: string; startX: number; pointerId: number; moved: boolean } | null>(null)
   const suppressClick = useRef(false)
@@ -166,9 +183,9 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
 
   // The estimate can run short of what the browser lays out; each measured overflow folds one more chip.
   const [extraFold, setExtraFold] = useState(0)
-  const estimatedCount = visiblePinCount(entries.map((p) => estimateChipWidth(p.name)), availableWidth)
+  const estimatedCount = visiblePinCount(names.map((name) => estimateChipWidth(name)), availableWidth)
   const visibleCount = Math.max(0, estimatedCount - extraFold)
-  const layoutKey = `${availableWidth}|${entries.map((p) => p.name).join('\u0000')}`
+  const layoutKey = `${availableWidth}|${names.join('\u0000')}`
   useLayoutEffect(() => { setExtraFold(0) }, [layoutKey])
   // Measured when the row's size changes, not on every render.
   const [rowEl, setRowEl] = useState<HTMLDivElement | null>(null)
@@ -182,9 +199,12 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
     observer.observe(rowEl)
     return () => observer.disconnect()
   }, [rowEl, availableWidth, visibleCount])
+  // A folded pin's own open state is drawn only in the open +N menu; closed, the button's cue covers them all.
+  const isOpen = useOpenPin(moreMenu.isOpen ? pins : pins.slice(0, visibleCount))
+  const folded = useFoldedCues(pins.slice(visibleCount))
+  const entries: PinEntry[] = pins.map((pin, i) => ({ ...pin, name: names[i], open: isOpen(pin) }))
   const visible = entries.slice(0, visibleCount)
   const hidden = entries.slice(visibleCount)
-  const hiddenAttention = useHiddenAttention(hidden)
   if (entries.length === 0) return null
 
   const view = (pin: PinnedConversation): PinView => (pin.kind === 'room' ? 'rooms' : 'messages')
@@ -254,7 +274,6 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
     return menuIndex >= 0 && target >= 0 && target < visible.length
   }
 
-  const hiddenOpen = hidden.some((p) => p.open)
   const hasPinShortcuts = platform().shell === 'desktop'
 
   return (
@@ -321,11 +340,11 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
             event.currentTarget.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: rect.left, clientY: rect.bottom + 4 }))
           }}
           className={`relative flex items-center justify-center h-7 min-w-8 px-1.5 rounded-md text-xs font-medium text-fluux-muted transition-colors ${
-            hiddenOpen || moreMenu.isOpen ? 'bg-fluux-hover text-fluux-text' : 'hover:bg-fluux-bg/60 hover:text-fluux-text'
+            folded.open || moreMenu.isOpen ? 'bg-fluux-hover text-fluux-text' : 'hover:bg-fluux-bg/60 hover:text-fluux-text'
           }`}
         >
           +{hidden.length}
-          {hiddenAttention && <span aria-hidden="true" data-pin-more-dot className="absolute top-0.5 end-0.5 size-2 rounded-full bg-fluux-badge-strong" />}
+          {folded.attention && <span aria-hidden="true" data-pin-more-dot className="absolute top-0.5 end-0.5 size-2 rounded-full bg-fluux-badge-strong" />}
         </button>
       )}
 
