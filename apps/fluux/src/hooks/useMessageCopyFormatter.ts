@@ -31,6 +31,7 @@ interface UseMessageCopyFormatterOptions<T extends { id: string }> {
   containerRef: React.RefObject<HTMLElement | null>
   /** Locale for date formatting */
   locale?: string
+  enabled?: boolean
   /**
    * In-memory ordered message array. Supplying this (with `formatForCopy`) enables
    * store-backed reconstruction for selections that span unmounted virtualized rows.
@@ -52,8 +53,8 @@ function rowIdAtBoundary(node: Node): string | null {
 
 /** Collect copy metadata from the mounted rows the selection intersects (DOM path). */
 function collectDomSelection(container: HTMLElement, range: Range): CopyMessageMeta[] {
-  // Only the actual MessageBubble carries data-message-from (not the wrapper div).
-  const elements = container.querySelectorAll('[data-message-from]')
+  // The list wrapper also carries the sender and id, but only the bubble has copy text.
+  const elements = container.querySelectorAll('[data-message-id][data-message-body]')
   const meta: CopyMessageMeta[] = []
   const seen = new Set<string>()
 
@@ -67,15 +68,14 @@ function collectDomSelection(container: HTMLElement, range: Range): CopyMessageM
     const time = el.getAttribute('data-message-time') || ''
     const body = el.getAttribute('data-message-body') || ''
 
-    // Date from the parent group's date separator.
-    // Structure: <div group> > <div data-date-separator> + <div wrapper> > <bubble>
-    let groupDiv = el.parentElement?.parentElement
-    let dateEl = groupDiv?.querySelector('[data-date-separator]')
-    if (!dateEl && groupDiv?.parentElement) {
-      groupDiv = groupDiv.parentElement
-      dateEl = groupDiv?.querySelector('[data-date-separator]')
+    // Virtualized date separators are separate rows and may not be mounted.
+    let date = el.getAttribute('data-message-date') || ''
+    if (!date) {
+      const group = el.parentElement?.parentElement
+      const separator = group?.querySelector('[data-date-separator]')
+        ?? group?.parentElement?.querySelector('[data-date-separator]')
+      date = separator?.getAttribute('data-date-separator') || ''
     }
-    const date = dateEl?.getAttribute('data-date-separator') || ''
 
     meta.push({ id, from, time, body, date })
   })
@@ -89,6 +89,7 @@ function collectDomSelection(container: HTMLElement, range: Range): CopyMessageM
 export function useMessageCopyFormatter<T extends { id: string } = { id: string }>({
   containerRef,
   locale = 'en',
+  enabled = true,
   messages,
   formatForCopy,
 }: UseMessageCopyFormatterOptions<T>): void {
@@ -110,7 +111,7 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
   }, [containerRef, container])
 
   useEffect(() => {
-    if (!container) return
+    if (!container || !enabled) return
 
     const handleCopy = (e: ClipboardEvent) => {
       const selection = window.getSelection()
@@ -162,5 +163,5 @@ export function useMessageCopyFormatter<T extends { id: string } = { id: string 
 
     container.addEventListener('copy', handleCopy)
     return () => container.removeEventListener('copy', handleCopy)
-  }, [container, locale])
+  }, [container, enabled, locale])
 }
