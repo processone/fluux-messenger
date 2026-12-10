@@ -2172,7 +2172,7 @@
         "minimumTitle": "Om minimumsnivåer",
         "rule": "Hvis du angir et minimum, blokkerer Fluux innlogging når forbindelsen ikke oppfyller det.",
         "scope": "Disse nivåene beskriver TLS mellom Fluux og serveren din, ikke ende-til-ende-kryptering av meldinger eller forbindelser mellom servere.",
-        "requirements": "Nivå 1–3 krever en bekreftet serveridentitet, en godkjent chifferpakke og en godkjent metode for nøkkelutveksling.",
+        "requirements": "Nivå 1–3 krever en bekreftet serveridentitet, en godkjent chifferpakke og en godkjent metode for nøkkelutveksling. I skrivebordsappen teller også et sertifikat du har stolt på for kontoen, selv om du ikke sammenlignet fingeravtrykket.",
         "level": "Nivå {{level}}",
         "level1": "TLS 1.2 med klassisk nøkkelutveksling.",
         "level2": "TLS 1.3 med klassisk nøkkelutveksling.",

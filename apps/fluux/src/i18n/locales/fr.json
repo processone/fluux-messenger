@@ -2175,7 +2175,7 @@
         "minimumTitle": "À propos des niveaux minimaux",
         "rule": "Si vous fixez un niveau minimal, Fluux refuse la connexion si le niveau requis n’est pas atteint.",
         "scope": "Ces niveaux décrivent la liaison TLS entre Fluux et votre serveur, pas le chiffrement de bout en bout des messages ni les connexions entre serveurs.",
-        "requirements": "Les niveaux 1 à 3 exigent une identité de serveur vérifiée ainsi qu’une suite cryptographique et une méthode d’échange de clés autorisées.",
+        "requirements": "Les niveaux 1 à 3 exigent une identité de serveur vérifiée ainsi qu’une suite cryptographique et une méthode d’échange de clés autorisées. Dans l’application de bureau, un certificat que vous avez approuvé pour le compte compte aussi, même si vous n’avez pas comparé son empreinte.",
         "level": "Niveau {{level}}",
         "level1": "TLS 1.2 avec échange de clés classique.",
         "level2": "TLS 1.3 avec échange de clés classique.",

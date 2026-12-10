@@ -2180,7 +2180,7 @@
         "minimumTitle": "Faoi íosleibhéil",
         "rule": "Má shocraíonn tú íosleibhéal, cuireann Fluux bac ar shíniú isteach mura gcomhlíonann an nasc é.",
         "scope": "Déanann na leibhéil seo cur síos ar TLS idir Fluux agus do fhreastalaí, ní ar chriptiú teachtaireachtaí ó cheann ceann ná ar naisc idir freastalaithe.",
-        "requirements": "Éilíonn leibhéil 1–3 aitheantas freastalaí fíoraithe, sraith sifir cheadaithe agus modh malartaithe eochracha ceadaithe.",
+        "requirements": "Éilíonn leibhéil 1–3 aitheantas freastalaí fíoraithe, sraith sifir cheadaithe agus modh malartaithe eochracha ceadaithe. San aip deisce, áirítear freisin deimhniú ar chuir tú muinín ann don chuntas, fiú mura ndearna tú comparáid lena mhéarlorg.",
         "level": "Leibhéal {{level}}",
         "level1": "TLS 1.2 le malartú eochracha clasaiceach.",
         "level2": "TLS 1.3 le malartú eochracha clasaiceach.",

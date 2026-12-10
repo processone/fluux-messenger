@@ -2172,7 +2172,7 @@
         "minimumTitle": "About minimum levels",
         "rule": "If you set a minimum, Fluux blocks sign-in when the connection doesn’t meet it.",
         "scope": "These levels describe TLS between Fluux and your server, not end-to-end message encryption or connections between servers.",
-        "requirements": "Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method.",
+        "requirements": "Levels 1–3 require verified server identity, an approved cipher suite and an approved key exchange method. In the desktop app, a certificate you trusted for the account counts too, even if you did not compare its fingerprint.",
         "level": "Level {{level}}",
         "level1": "TLS 1.2 with classical key exchange.",
         "level2": "TLS 1.3 with classical key exchange.",

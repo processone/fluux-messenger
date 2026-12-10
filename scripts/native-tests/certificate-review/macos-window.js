@@ -120,7 +120,7 @@ function run(argv) {
   // A new instance is the macOS counterpart of the journey's fresh login screen.
   function launch() {
     quit()
-    const pid = shell(`HOME=${quoted(home)} FLUUX_STARTUP_LAB_HOME=${quoted(home)} ${quoted(binary)} >>${quoted(`${evidence}/app-stdout.log`)} 2>&1 & echo $!`)
+    const pid = shell(`HOME=${quoted(home)} CFFIXED_USER_HOME=${quoted(home)} FLUUX_STARTUP_LAB_HOME=${quoted(home)} ${quoted(binary)} >>${quoted(`${evidence}/app-stdout.log`)} 2>&1 & echo $!`)
     instance = { pid, reloads: reloads(), server: null, started: Date.now() }
     waitFor('login form', () => hasButton(T.connect), 60)
   }

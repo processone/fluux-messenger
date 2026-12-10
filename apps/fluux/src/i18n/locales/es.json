@@ -2176,7 +2176,7 @@
         "minimumTitle": "Acerca de los niveles mínimos",
         "rule": "Si estableces un mínimo, Fluux bloquea el inicio de sesión si la conexión no lo cumple.",
         "scope": "Estos niveles describen TLS entre Fluux y tu servidor, no el cifrado de extremo a extremo de los mensajes ni las conexiones entre servidores.",
-        "requirements": "Los niveles 1–3 requieren una identidad de servidor verificada, un conjunto de cifrado aprobado y un método de intercambio de claves aprobado.",
+        "requirements": "Los niveles 1–3 requieren una identidad de servidor verificada, un conjunto de cifrado aprobado y un método de intercambio de claves aprobado. En la aplicación de escritorio, también vale un certificado en el que confiaste para la cuenta, aunque no hayas comparado su huella.",
         "level": "Nivel {{level}}",
         "level1": "TLS 1.2 con intercambio de claves clásico.",
         "level2": "TLS 1.3 con intercambio de claves clásico.",

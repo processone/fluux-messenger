@@ -32,7 +32,9 @@ choice accepts, and includes all three levels even when a build cannot offer one
 Its choices still depend on the build's enforcement capability, not the current
 connection. The shared glossary requires verified server identity, an approved suite
 and an approved key exchange, and distinguishes hybrid key exchange from server
-authentication. The live guide also explains that Level 0 is not a selectable minimum.
+authentication. It says that in the desktop app a certificate trusted for the account
+counts too, whether or not its fingerprint was compared (see the `pinned` identity
+below). The live guide also explains that Level 0 is not a selectable minimum.
 Opening either guide changes no selection or saved preference. Neither guide appears
 on the web. The browser remains reporting-only for
 minimum enforcement. Mobile builds enforce the same gate but list a level only when

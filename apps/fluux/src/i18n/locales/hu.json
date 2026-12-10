@@ -2172,7 +2172,7 @@
         "minimumTitle": "A minimumszintekről",
         "rule": "Ha minimumot állít be, a Fluux blokkolja a bejelentkezést, ha a kapcsolat nem teljesíti azt.",
         "scope": "Ezek a szintek a Fluux és a kiszolgáló közötti TLS-t írják le, nem az üzenetek végpontok közötti titkosítását vagy a kiszolgálók közötti kapcsolatokat.",
-        "requirements": "Az 1–3. szint ellenőrzött kiszolgálóazonosságot, jóváhagyott titkosítási csomagot és jóváhagyott kulcscseremódszert igényel.",
+        "requirements": "Az 1–3. szint ellenőrzött kiszolgálóazonosságot, jóváhagyott titkosítási csomagot és jóváhagyott kulcscseremódszert igényel. Az asztali alkalmazásban a fiókhoz megbízhatónak elfogadott tanúsítvány is számít, akkor is, ha az ujjlenyomatát nem hasonlította össze.",
         "level": "{{level}}. szint",
         "level1": "TLS 1.2 klasszikus kulcscserével.",
         "level2": "TLS 1.3 klasszikus kulcscserével.",
