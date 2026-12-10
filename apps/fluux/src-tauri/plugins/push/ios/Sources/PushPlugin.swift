@@ -49,7 +49,7 @@ class PushPlugin: Plugin {
             do {
                 guard let root = NotificationMirror.root else { throw PushError.sharedContainerUnavailable }
                 let arguments = try invoke.parseArgs(WidgetDiagnostic.Arguments.self)
-                let data = try WidgetDiagnostic.export(root: root, publisher: arguments.publisher, badgeWrites: self.widgetBadgeWrites)
+                let data = try WidgetDiagnostic.export(root: root, account: arguments.account, publisher: arguments.publisher, badgeWrites: self.widgetBadgeWrites)
                 DispatchQueue.main.async {
                     do {
                         guard let presenter = self.manager.viewController else { throw NotificationDiagnostic.Failure.unavailable }

@@ -69,9 +69,9 @@ final class NotificationDiagnostic {
         do { let result = try work(); try sql("COMMIT"); return result }
         catch { try? sql("ROLLBACK"); throw error }
     }
-    /// Whether the latest publication in this app process matched the account the app asked for. Until
-    /// then the files may still confirm an earlier owner, so the app neither opens nor shares the journal.
-    static var ownerConfirmed = false
+    /// The account whose names the latest publication in this app process wrote. While there is none the
+    /// files may still confirm an earlier owner, so the app opens no session; it shares only with this one.
+    static var confirmedAccount: String?
     private struct Published: Decodable {
         let account: String?
         let publication: String?
@@ -84,16 +84,16 @@ final class NotificationDiagnostic {
     }
     /// The app's journal step after publishing the names of `account`.
     static func published(root: URL, account: String?, changed: Bool) {
-        ownerConfirmed = Published(root: root)?.account == account
+        confirmedAccount = Published(root: root)?.account == account ? account : nil
         guard let journal = try? NotificationDiagnostic(root: root) else { return }
-        if changed { try? journal.reset(active: ownerConfirmed && account != nil) }
-        else if ownerConfirmed { try? journal.activate() }
+        if changed { try? journal.reset(active: confirmedAccount != nil) }
+        else if confirmedAccount != nil { try? journal.activate() }
     }
     /// The app's cleanup at launch and every minute after.
     static func clean(root: URL) {
         guard let journal = try? NotificationDiagnostic(root: root) else { return }
         if Published(root: root)?.account == nil { try? journal.reset(active: false) }
-        else if ownerConfirmed { try? journal.activate() }
+        else if confirmedAccount != nil { try? journal.activate() }
         _ = try? journal.export()
     }
     /// The published names' publication, once the writer confirmed it. Anything else closes the journal;

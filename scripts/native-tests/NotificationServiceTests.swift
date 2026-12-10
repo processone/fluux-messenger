@@ -361,7 +361,7 @@ import UniformTypeIdentifiers
         for kind in [Switch.pushBefore, .pushDuring, .locked, .lockedFromEarlierBuild, .lockedSignOut,
                      .unpublished, .unpublishedSignOut, .unpublishedLocked, .stuck, .stuckUnpublished, .stuckLocked, .interrupted] {
             // Each case starts in a fresh app process.
-            NotificationDiagnostic.ownerConfirmed = false
+            NotificationDiagnostic.confirmedAccount = nil
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: root) }
@@ -423,7 +423,7 @@ import UniformTypeIdentifiers
             }
             /// A new app process remembers no publication and cleans up before it publishes.
             func relaunch() {
-                NotificationDiagnostic.ownerConfirmed = false
+                NotificationDiagnostic.confirmedAccount = nil
                 NotificationDiagnostic.clean(root: root)
             }
             /// Everything the journal holds under the session the files still confirm, shared or not.
@@ -480,8 +480,8 @@ import UniformTypeIdentifiers
                 publish(relaunch)
             }
             /// What the share sheet would hand out, without the group of current observations it adds.
-            func shared() throws -> [String] {
-                let data = try WidgetDiagnostic.export(root: root, publisher: nil, badgeWrites: .init())
+            func shared(asking account: String? = next ?? old) throws -> [String] {
+                let data = try WidgetDiagnostic.export(root: root, account: account, publisher: nil, badgeWrites: .init())
                 return try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: data)
                     .filter { !$0.decision.rawValue.hasPrefix("widgetSnapshot") }
                     .map { "\($0.decision.rawValue):\($0.transport?.rawValue ?? "-")" }
@@ -506,6 +506,9 @@ import UniformTypeIdentifiers
                 deliver(to: next, loadNames: current)
                 let recorded = try shared().filter { !$0.hasPrefix("widget") }
                 if recorded != ["received:-", "previewsOff:legacyPlaceholder"] { failures.append("\(kind): the new account recorded \(recorded)") }
+                // A sign-out that timed out leaves one account published while another one asks.
+                let others = try shared(asking: old) + shared(asking: nil)
+                if !others.isEmpty { failures.append("\(kind): the app shared \(others) with another account") }
                 relaunch()
                 let unconfirmed = try shared()
                 publish(SharedNames(account: next))

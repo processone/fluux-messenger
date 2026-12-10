@@ -21,14 +21,21 @@ content never controls notification presentation. Automatic cleanup samples
 the current time after acquiring the transaction, so waiting writers do not
 mistake newer concurrent entries for a clock rollback. Logout/account changes
 clear it and rotate its random session marker once the new account names are
-published, so a finishing old extension cannot restore it. A session records and
-exports only while the app has confirmed the published owner, with a random identifier
-that changes with the account. The confirmation is withdrawn before the names change
-and written after they are published, so a failed publication or a journal that could
-not be cleared records and exports nothing. After updating from a version without the
-confirmation, nothing is recorded until the app has published the names once.
-Each time the app starts, it exports nothing and opens no session until it has
-published the signed-in account's names; a failed publication keeps it that way.
+published, so a finishing old extension cannot restore it.
+
+Recording and sharing have separate checks. A session records only while the app's
+confirmation names the published owner, with a random identifier that changes with
+the account. The confirmation is withdrawn before the names change and written after
+they are published, so a failed publication normally stops recording. If the
+confirmation cannot be removed either and the journal cannot be cleared, the
+extension can keep recording on the phone under the last published account.
+
+The app shares the journal only with the signed-in account, and only after it has
+published that account's names since it started. Otherwise the export is empty, also
+after a failed publication, and the app opens no session. A later successful switch
+to another account discards the earlier account's entries. After updating from a
+version without the confirmation, nothing is recorded until the app has published
+the names once.
 An export also removes expired entries. Notification processing and the running
 app perform automatic cleanup; iOS does not guarantee any code execution while an
 app is suspended or the phone is off. Expired entries are removed on the next

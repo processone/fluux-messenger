@@ -32,7 +32,7 @@ import Foundation
                 from: JSONSerialization.data(withJSONObject: value.merging(extras) { _, new in new }))
         }
         func exported(_ input: WidgetDiagnostic.Publisher?) throws -> (Data, [NotificationDiagnostic.Entry]) {
-            let data = try WidgetDiagnostic.export(root: root, publisher: input, badgeWrites: writes)
+            let data = try WidgetDiagnostic.export(root: root, account: account, publisher: input, badgeWrites: writes)
             return (data, try JSONDecoder().decode([NotificationDiagnostic.Entry].self, from: data))
         }
         let (data, entries) = try exported(publisher())
@@ -97,7 +97,8 @@ import Foundation
             writes.finished(attempt, phase: phase)
             precondition(writes.observed(account: account) == phase)
         }
-        for input in ["{\"account\":\"private\"}", "{\"publisher\":{\"error\":\"private\"}}", "{\"publisher\":{\"badgeCommand\":\"private\"}}"] {
+        // The account rides beside the observations, never inside them.
+        for input in ["{\"owner\":\"private\"}", "{\"publisher\":{\"account\":\"private\"}}", "{\"publisher\":{\"error\":\"private\"}}", "{\"publisher\":{\"badgeCommand\":\"private\"}}"] {
             do {
                 _ = try JSONDecoder().decode(WidgetDiagnostic.Arguments.self, from: Data(input.utf8))
                 preconditionFailure("Unexpected fields and arbitrary states must be rejected")

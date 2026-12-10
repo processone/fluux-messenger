@@ -31,10 +31,14 @@ enum WidgetDiagnostic {
     }
     struct Arguments: Decodable {
         let publisher: Publisher?
-        enum Key: String, CodingKey { case publisher }
+        /// The account the app is signed into as it asks; never written to the export.
+        let account: String?
+        enum Key: String, CodingKey { case publisher, account }
         init(from decoder: Decoder) throws {
-            try closed(decoder, keys: ["publisher"])
-            publisher = try decoder.container(keyedBy: Key.self).decodeIfPresent(Publisher.self, forKey: .publisher)
+            try closed(decoder, keys: ["publisher", "account"])
+            let values = try decoder.container(keyedBy: Key.self)
+            publisher = try values.decodeIfPresent(Publisher.self, forKey: .publisher)
+            account = try values.decodeIfPresent(String.self, forKey: .account)
         }
     }
     private struct AnyKey: CodingKey {
@@ -133,9 +137,10 @@ enum WidgetDiagnostic {
 
     /// The current group exists only in the voluntary share copy, not in another persistent log.
     /// Historical retention is unchanged; the copy reserves room within the same 200-entry ceiling.
-    static func export(root: URL, publisher: Publisher?, badgeWrites: BadgeWrites,
+    static func export(root: URL, account requester: String?, publisher: Publisher?, badgeWrites: BadgeWrites,
                        clock: () -> TimeInterval = { Date().timeIntervalSince1970 }) throws -> Data {
-        guard NotificationDiagnostic.ownerConfirmed else {
+        // A sign-out that timed out can leave one account's names published while the next one asks.
+        guard let requester, requester == NotificationDiagnostic.confirmedAccount else {
             return try JSONEncoder().encode([NotificationDiagnostic.Entry]())
         }
         let store = try NotificationDiagnostic(root: root)
