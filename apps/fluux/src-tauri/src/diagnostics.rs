@@ -1361,17 +1361,21 @@ INFO webview: ua=Mozilla/5.0 Chrome/130.0.0.0 at 12:34:56 in std::fs::read, boun
         );
         // A random token can contain address text, as addr:cfd006b9 did in CI.
         let token = Regex::new(r"\baddr:[0-9a-f]{8}\b").unwrap();
-        let expected = r#"ERROR fluux::xmpp_proxy: Upstream connection failed; closing WebSocket with reason error=TCP connect failed to <address>:5223: all 3 address(es) failed:
-  - [<address>]:5223: Network is unreachable (os error 101)
-  - <address>:5223: Connection refused (os error 111)
-  - <address>: timed out
-ERROR fluux::xmpp_proxy: Upstream connection failed; closing WebSocket with reason error=All 2 endpoint(s) failed:
-  - <address>:5223 (DirectTls): TLS handshake failed with <address> (tls-error: cert): bad certificate
-  - <address>:5222 (Tcp): timed out after 10s
-  - <address>:5222 (Tcp): TCP connect failed to <address>:5222: connection refused
-INFO fluux::xmpp_proxy: Trying endpoint host=<address> tls_name="<address>"
-ERROR fluux::xmpp_proxy: DNS resolution failed for <address>:5222: failed to lookup address information
-INFO webview: ua=Mozilla/5.0 Chrome/130.0.0.0 at 12:34:56 in std::fs::read, bound to [::1]:5222 and 127.0.0.1"#;
+        let expected = [
+            "edge",
+            "2001:db8::7",
+            "192.0.2.44",
+            "2001:db8:0:0:0:0:0:9",
+            "nas",
+            "printer",
+            "fd00::5",
+            "intranet",
+            "mailhub",
+        ]
+        .into_iter()
+        .fold(FAILED_ENDPOINTS.to_owned(), |log, endpoint| {
+            log.replace(endpoint, "<address>")
+        });
         assert!(
             token.split(&out).eq(expected.split("<address>")),
             "unexpected endpoint redaction:\n{out}"
