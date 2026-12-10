@@ -134,13 +134,14 @@ async function installRecorder(page: Page) {
   })
 }
 
-async function wheelPass(page: Page, phase: string, direction: -1 | 1) {
+async function wheelPass(page: Page, phase: string, direction: -1 | 1, isWebKit: boolean) {
   await page.evaluate(p => { const r = (window as any).__mediaScroll; r.phase = p; r.on = true }, phase)
-  // Wheel input is a costly round trip on busy WebKit runners; 60 steps cover 6,000px.
-  // The pauses give images time to finish loading while the reader is still moving.
-  for (let i = 0; i < 60; i++) {
-    await page.mouse.wheel(0, direction * 100)
-    await page.waitForTimeout(32)
+  // Playwright's WebKit wheel command already waits for an animation frame.
+  // Keep the 40px steps to avoid jumping across several virtual rows in one frame.
+  const steps = isWebKit ? 120 : 150
+  for (let i = 0; i < steps; i++) {
+    await page.mouse.wheel(0, direction * 40)
+    if (!isWebKit) await page.waitForTimeout(16)
   }
   await page.waitForTimeout(400)
   await page.evaluate(() => { (window as any).__mediaScroll.on = false })
@@ -217,11 +218,12 @@ for (const mode of ['images-with-size', 'images-without-size', 'text-only'] as M
     await settle(page)
     await installRecorder(page)
     await page.locator('[data-message-list]').first().hover()
+    const isWebKit = browserName === 'webkit'
     // 1: first pass up — images fetched from the server while the reader scrolls.
-    await wheelPass(page, 'up-cold', -1)
+    await wheelPass(page, 'up-cold', -1, isWebKit)
     // 2: back down, then 3: up again over images already fetched (remount from the cache).
-    await wheelPass(page, 'down-warm', 1)
-    await wheelPass(page, 'up-warm', -1)
+    await wheelPass(page, 'down-warm', 1, isWebKit)
+    await wheelPass(page, 'up-warm', -1, isWebKit)
     const data = await page.evaluate(() => { const r = (window as any).__mediaScroll; return { frames: r.frames, writes: r.writes, wheel: r.wheel } })
     const { summary, jumps } = analyse(data.frames)
     const wheelPx = Object.fromEntries(['up-cold', 'down-warm', 'up-warm'].map(p =>
