@@ -46,7 +46,7 @@ describe('useChatActions.sendMessage (options object)', () => {
   it('passes the options object straight through to the SDK', async () => {
     const { result } = renderHook(() => useChatActions(), { wrapper })
 
-    const replyTo = { id: 'm1', to: 'bob@example.com', fallback: { author: 'Bob', body: 'earlier' } }
+    const replyTo = { message: { type: 'chat' as const, id: 'm1', stanzaId: undefined, originId: undefined, conversationId: 'bob@example.com', timestamp: new Date(0), from: 'bob@example.com', body: 'earlier', isOutgoing: false } }
     const attachment = { url: 'https://x/y.png', mediaType: 'image/png' }
     await act(async () => {
       await result.current.sendMessage('bob@example.com', 'see this', { replyTo, attachment })

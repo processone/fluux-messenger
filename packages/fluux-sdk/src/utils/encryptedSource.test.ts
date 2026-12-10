@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isEncryptedSource } from './replyEncryption'
+import { isEncryptedSource } from './encryptedSource'
 
 describe('isEncryptedSource', () => {
   it('is true when the message was decrypted (securityContext present)', () => {

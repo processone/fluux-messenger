@@ -63,7 +63,7 @@ vi.mock('@/stores/settingsStore', () => ({
 }))
 
 // Create a base message for testing
-function createTestMessage(overrides: Partial<BaseMessage> = {}): BaseMessage {
+function createTestMessage(overrides: Partial<BaseMessage> = {}): MessageBubbleProps['message'] {
   return {
     stanzaId: undefined, originId: undefined,
     type: 'chat',
@@ -73,7 +73,7 @@ function createTestMessage(overrides: Partial<BaseMessage> = {}): BaseMessage {
     timestamp: new Date('2024-01-15T14:30:00Z'),
     isOutgoing: false,
     ...overrides,
-  }
+  } as MessageBubbleProps['message']
 }
 
 // Default props for MessageBubble
@@ -301,7 +301,7 @@ describe('MessageBubble', () => {
         fireEvent.touchStart(screen.getByRole('button', { name: '👍1' }))
         act(() => vi.advanceTimersByTime(500))
         expect(screen.getByRole('dialog', { name: 'chat.reactions' })).toBeInTheDocument()
-        const hiddenMessage: BaseMessage = change === 'removed' ? { ...message, reactions: {} }
+        const hiddenMessage: MessageBubbleProps['message'] = change === 'removed' ? { ...message, reactions: {} }
           : change === 'empty' ? { ...message, reactions: { '👍': [] } }
           : change === 'retracted' ? { ...message, isRetracted: true }
           : { ...message, poll: { title: 'Vote', options: [{ emoji: '👍', label: 'Yes' }], settings: { allowMultiple: false, hideResultsBeforeVote: false } } }

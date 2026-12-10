@@ -6,9 +6,10 @@ import { formatShortcutKey } from '@/hooks/useKeyboardShortcuts'
 import { setPlatformForTesting } from '@/platform'
 import { useContactSecurityRequestStore } from '@/stores/contactSecurityRequestStore'
 import { ForwardMessageProvider, useForwardMessage } from './conversation/forwardMessageContext'
+import type { Message, QuotedMessage } from '@fluux/sdk'
 
 const fixture = vi.hoisted(() => ({
-  chatSend: vi.fn(), roomSend: vi.fn(),
+  forward: vi.fn(),
   rooms: new Map(), conversations: new Map(),
 }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -19,8 +20,10 @@ vi.mock('@fluux/sdk', async () => ({
   // The shared picker filters with the SDK's own name/address matcher.
   matchNameOrJid: (await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')).matchNameOrJid,
   useRoster: () => ({ contacts: [{ jid: 'emma@fluux.chat', name: 'Emma' }, { jid: 'james@fluux.chat', name: 'James' }] }),
-  useChatActions: () => ({ sendMessage: fixture.chatSend }),
-  useRoomActions: () => ({ sendMessage: fixture.roomSend }),
+  forwardQuoteText: (await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')).forwardQuoteText,
+  forwardRequiresEncryption: (await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')).forwardRequiresEncryption,
+  // The dialog's whole send; the stanza it becomes is the SDK's (Chat.quote.test.ts, quoteWire.test.tsx).
+  useXMPPContext: () => ({ client: { messages: { forwardMessage: fixture.forward } } }),
   roomStore: { getState: () => ({ rooms: fixture.rooms }) },
   chatStore: { getState: () => ({ conversations: fixture.conversations }) },
 }))
@@ -37,11 +40,16 @@ vi.mock('@fluux/sdk/react', () => ({
 // comment, no source copy; pending/failure/cancel must not produce extra sends.
 // Identities follow the existing demo contact and room fixtures.
 const link = 'xmpp:design@conference.fluux.chat?join;msg=1731490000123456'
-// The link is the whole generated block unless a quote precedes it; both are XEP-0428 fallback.
-const marked = (lead: string, quoteLength = 0) => ({ references: [{ type: 'data', uri: link,
-  begin: lead.length + quoteLength, end: lead.length + quoteLength + link.length,
-  forwardFallback: { begin: lead.length, end: lead.length + quoteLength + link.length } }] })
 const roomJid = 'design@conference.fluux.chat'
+const row = { stanzaId: undefined, originId: undefined, timestamp: new Date(1731490000000), isOutgoing: false }
+const fromBobInRoom = (body: string): Extract<QuotedMessage, { type: 'groupchat' }> => ({ ...row, type: 'groupchat', roomJid, nick: 'Bob', occupantId: undefined, isPrivate: false, id: 'g1', from: `${roomJid}/Bob`, body })
+const fromBob = (body: string): Message => ({ ...row, type: 'chat', conversationId: 'bob@example.org', id: 'c1', from: 'bob@example.org', body })
+const encrypted = (message: QuotedMessage): QuotedMessage => ({ ...message, securityContext: { protocolId: 'openpgp', trust: 'verified' } })
+// A source that cannot be read is forwarded as its link alone.
+const unreadable: QuotedMessage = { ...fromBobInRoom(''), encryptedPayload: '<encrypted/>' }
+/** What the dialog hands the SDK; the link, comment and file are absent unless the case has them. */
+const sent = (options: { comment?: string; link?: string; attachment?: object } = {}) =>
+  ({ comment: '', link: undefined, attachment: undefined, ...options })
 const dan = { id: 'dan@example.org', name: 'Dan', type: 'chat', lastMessage: { timestamp: new Date() } }
 const picker = () => screen.getByLabelText('chat.forwardDestination')
 const suggestions = () => screen.queryByTestId('contact-suggestions')?.querySelectorAll('[role="button"]') ?? []
@@ -54,13 +62,12 @@ const choose = (query: string) => {
 const send = () => fireEvent.click(screen.getByRole('button', { name: 'chat.forwardSend' }))
 function SourceRow() {
   const open = useForwardMessage()
-  return <button type="button" onClick={() => open?.({ link })}>Forward source row</button>
+  return <button type="button" onClick={() => open?.({ source: unreadable, link })}>Forward source row</button>
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
-  fixture.chatSend.mockReset().mockResolvedValue('sent-chat-message')
-  fixture.roomSend.mockReset().mockResolvedValue('sent-room-message')
+  fixture.forward.mockReset().mockResolvedValue('sent-message')
   fixture.rooms = new Map([[roomJid, { jid: roomJid, name: 'Design', joined: true }]])
   fixture.conversations = new Map()
 })
@@ -68,7 +75,7 @@ beforeEach(() => {
 describe('ForwardMessageModal', () => {
   it('narrows the picker as you type, picks with Enter and sends one link with the comment', async () => {
     const onClose = vi.fn()
-    render(<ForwardMessageModal link={link} onClose={onClose} />)
+    render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
     expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled()
     expect(picker()).toHaveFocus()
     expect(Array.from(suggestions(), row => row.textContent)).toEqual([
@@ -85,15 +92,14 @@ describe('ForwardMessageModal', () => {
     fireEvent.change(screen.getByLabelText('chat.forwardComment'), { target: { value: 'Please review' } })
     send()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    expect(fixture.chatSend).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat', `Please review\n${link}`, marked('Please review\n'))
-    expect(fixture.roomSend).not.toHaveBeenCalled()
+    expect(fixture.forward).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat', unreadable, sent({ comment: 'Please review', link }))
   })
 
   // Requested keys: Enter sends and Shift-Enter adds a line, as in the chat composer; Cmd-Enter
   // (Ctrl-Enter off Mac) still sends, and the Send button shows the key that sends.
   it.each([['Enter', {}], ['Cmd-Enter', { metaKey: true }], ['Ctrl-Enter', { ctrlKey: true }]])('sends once with %s from the comment, never with Shift-Enter, a held key, mid-composition or without a destination', async (_, modifier) => {
     const onClose = vi.fn()
-    render(<ForwardMessageModal link={link} onClose={onClose} />)
+    render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
     const comment = screen.getByLabelText('chat.forwardComment')
     fireEvent.keyDown(comment, { key: 'Enter', ...modifier })
     choose('em')
@@ -102,13 +108,13 @@ describe('ForwardMessageModal', () => {
     expect(fireEvent.keyDown(comment, { key: 'Enter', isComposing: true })).toBe(true)
     // The auto-repeat of the Enter that picked the destination lands here: no send, no stray line.
     expect(fireEvent.keyDown(comment, { key: 'Enter', repeat: true, ...modifier })).toBe(false)
-    expect(fixture.chatSend).not.toHaveBeenCalled()
+    expect(fixture.forward).not.toHaveBeenCalled()
     const button = screen.getByRole('button', { name: 'chat.forwardSend' })
     expect(button).toHaveTextContent(formatShortcutKey({ key: 'Enter' }))
     expect(button).toHaveAttribute('aria-keyshortcuts', 'Enter')
     fireEvent.keyDown(comment, { key: 'Enter', ...modifier })
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    expect(fixture.chatSend).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat', `Please review\n${link}`, marked('Please review\n'))
+    expect(fixture.forward).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat', unreadable, sent({ comment: 'Please review', link }))
   })
 
   // As in the chat composer, Enter adds a line on a phone; Cmd-Enter still sends, as the button shows.
@@ -118,149 +124,102 @@ describe('ForwardMessageModal', () => {
     window.innerWidth = 390
     try {
       const onClose = vi.fn()
-      render(<ForwardMessageModal link={link} onClose={onClose} />)
+      render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
       const comment = screen.getByLabelText('chat.forwardComment')
       choose('em')
       fireEvent.change(comment, { target: { value: 'Please review' } })
       expect(fireEvent.keyDown(comment, { key: 'Enter' })).toBe(true)
-      expect(fixture.chatSend).not.toHaveBeenCalled()
+      expect(fixture.forward).not.toHaveBeenCalled()
       const button = screen.getByRole('button', { name: 'chat.forwardSend' })
       expect(button).toHaveTextContent(formatShortcutKey({ key: 'Enter', modifiers: ['meta'] }))
       expect(button).toHaveAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter')
       fireEvent.keyDown(comment, { key: 'Enter', metaKey: true })
       await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-      expect(fixture.chatSend).toHaveBeenCalledOnce()
+      expect(fixture.forward).toHaveBeenCalledOnce()
     } finally {
       restorePlatform()
       window.innerWidth = width
     }
   })
 
-  it('sends the comment, an attributed quote and the link, with the quote and link marked as fallback', async () => {
+  it('hands the SDK the quoted source, the comment and the link', async () => {
     const onClose = vi.fn()
-    render(<ForwardMessageModal link={link} quote={{ author: 'Bob', text: 'Ship it\nTonight' }} onClose={onClose} />)
+    const source = fromBobInRoom('Ship it\nTonight')
+    render(<ForwardMessageModal link={link} source={source} onClose={onClose} />)
     fireEvent.change(picker(), { target: { value: 'em' } })
     fireEvent.keyDown(picker(), { key: 'Enter' })
     fireEvent.change(screen.getByLabelText('chat.forwardComment'), { target: { value: 'Please review' } })
     send()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    const quote = '> Bob wrote:\n> Ship it\n> Tonight\n'
-    expect(fixture.chatSend).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat',
-      `Please review\n${quote}${link}`, marked('Please review\n', quote.length))
+    expect(fixture.forward).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat', source, sent({ comment: 'Please review', link }))
   })
 
-  // Piece 2 of the forward plan: a chat gets one stanza with the quote, the copy and a fallback marker; rooms get the quote.
-  describe('standalone forwarded copy', () => {
-    const source = { author: 'Bob', text: 'Ship it', from: `${roomJid}/Bob`, timestamp: 1731490000000 }
-    const forwardTo = async (query: string, comment = 'Please review') => {
-      render(<ForwardMessageModal link={link} quote={source} onClose={vi.fn()} />)
+  describe('a room source', () => {
+    const forwardTo = async (query: string, source: QuotedMessage = fromBobInRoom('Ship it')) => {
+      render(<ForwardMessageModal link={link} source={source} onClose={vi.fn()} />)
       fireEvent.change(picker(), { target: { value: query } })
       fireEvent.keyDown(picker(), { key: 'Enter' })
-      fireEvent.change(screen.getByLabelText('chat.forwardComment'), { target: { value: comment } })
       send()
-      await waitFor(() => expect(fixture.chatSend.mock.calls.length + fixture.roomSend.mock.calls.length).toBe(1))
+      await waitFor(() => expect(fixture.forward).toHaveBeenCalledOnce())
     }
 
-    it('sends the comment, quote and link with the copy, and marks the quote and link as its fallback', async () => {
-      await forwardTo('em')
-      const lead = 'Please review\n'
-      const quote = '> Bob wrote:\n> Ship it\n'
-      expect(fixture.chatSend).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat', `${lead}${quote}${link}`, {
-        references: [{ type: 'data', uri: link, begin: lead.length + quote.length, end: lead.length + quote.length + link.length }],
-        forwarded: { from: `${roomJid}/Bob`, text: 'Ship it', timestamp: 1731490000000,
-          fallback: { begin: lead.length, end: lead.length + quote.length + link.length } },
-      })
+    it.each([['a chat', 'em', 'emma@fluux.chat'], ['a room', 'design', roomJid]])('goes to %s with its link', async (_, query, jid) => {
+      await forwardTo(query)
+      expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(jid, fromBobInRoom('Ship it'), sent({ link }))
     })
 
-    it('keeps the quoted fallback alone for a room', async () => {
-      await forwardTo('design')
-      expect(fixture.roomSend.mock.calls[0][2]).not.toHaveProperty('forwarded')
-      expect(fixture.roomSend.mock.calls[0][1]).toContain('> Bob wrote:')
-    })
-
-    it('keeps the quoted fallback alone when the source has no author address to attribute', async () => {
-      render(<ForwardMessageModal link={link} quote={{ author: 'Bob', text: 'Ship it' }} onClose={vi.fn()} />)
-      fireEvent.change(picker(), { target: { value: 'em' } })
-      fireEvent.keyDown(picker(), { key: 'Enter' })
-      send()
-      await waitFor(() => expect(fixture.chatSend).toHaveBeenCalledOnce())
-      expect(fixture.chatSend.mock.calls[0][1]).toContain('> Bob wrote:')
-      expect(fixture.chatSend.mock.calls[0][2]).not.toHaveProperty('forwarded')
+    it('is offered when the source cannot be read', async () => {
+      await forwardTo('em', unreadable)
+      expect(fixture.forward).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat', unreadable, sent({ link }))
     })
   })
 
   // FLM-153 piece 3: a one-to-one message has no link; its content is forwarded, protected if it was.
   describe('one-to-one source', () => {
-    const direct = { author: 'Bob', text: 'Ship it', from: 'bob@example.org', timestamp: 1731490000000 }
+    const direct = fromBob('Ship it')
     const pickAndSend = (query: string) => {
       fireEvent.change(picker(), { target: { value: query } })
       fireEvent.keyDown(picker(), { key: 'Enter' })
       send()
     }
 
-    it('sends the quote and a copy with no link, the quote marked as the copy fallback', async () => {
-      render(<ForwardMessageModal quote={direct} onClose={vi.fn()} />)
+    it.each([['a chat', 'em', 'emma@fluux.chat'], ['a room', 'design', roomJid]])('goes to %s with no link', async (_, query, jid) => {
+      render(<ForwardMessageModal source={direct} onClose={vi.fn()} />)
       expect(screen.getByText('chat.forwardQuoteOnly')).toBeInTheDocument()
-      pickAndSend('em')
-      await waitFor(() => expect(fixture.chatSend).toHaveBeenCalledOnce())
-      const quote = '> Bob wrote:\n> Ship it'
-      expect(fixture.chatSend).toHaveBeenCalledWith('emma@fluux.chat', quote, {
-        references: [], forwarded: { from: 'bob@example.org', text: 'Ship it', timestamp: 1731490000000, fallback: { begin: 0, end: quote.length } },
-      })
+      pickAndSend(query)
+      await waitFor(() => expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(jid, direct, sent()))
     })
 
-    it('sends only the quote to a room', async () => {
-      render(<ForwardMessageModal quote={direct} onClose={vi.fn()} />)
-      pickAndSend('design')
-      await waitFor(() => expect(fixture.roomSend).toHaveBeenCalledOnce())
-      expect(fixture.roomSend.mock.calls[0][1]).toBe('> Bob wrote:\n> Ship it')
-    })
-
-    it('marks an encrypted source, offers no room and keeps the chat copy marked for protection', async () => {
-      render(<ForwardMessageModal quote={{ ...direct, fromEncrypted: true }} onClose={vi.fn()} />)
+    it('marks an encrypted source and offers no room', async () => {
+      render(<ForwardMessageModal source={encrypted(direct)} onClose={vi.fn()} />)
       expect(screen.getByText('chat.forwardEncryptedOnly')).toBeInTheDocument()
       fireEvent.focus(picker())
       expect(Array.from(suggestions(), row => row.textContent).join()).not.toContain('Design')
       pickAndSend('em')
-      await waitFor(() => expect(fixture.chatSend).toHaveBeenCalledOnce())
-      expect(fixture.chatSend.mock.calls[0][2].forwarded).toMatchObject({ fromEncrypted: true })
-      expect(fixture.roomSend).not.toHaveBeenCalled()
+      await waitFor(() => expect(fixture.forward).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat', encrypted(direct), sent()))
     })
 
     // FLM-336 finding 4: the file itself goes along, never only its link or caption.
     describe('with a photo or file', () => {
       const attachment = { url: 'https://upload.example/p.png', name: 'p.png', mediaType: 'image/png', size: 10 }
 
-      it('sends a file quoted by its name to a chat, with its copy', async () => {
-        render(<ForwardMessageModal attachment={attachment} quote={{ ...direct, text: 'p.png' }} onClose={vi.fn()} />)
-        pickAndSend('em')
-        await waitFor(() => expect(fixture.chatSend).toHaveBeenCalledOnce())
-        expect(fixture.chatSend.mock.calls[0][1]).toContain('p.png')
-        expect(fixture.chatSend.mock.calls[0][2]).toMatchObject({ attachment, forwarded: { text: 'p.png' } })
+      it.each([
+        ['a file without a caption to a chat', 'em', 'emma@fluux.chat', fromBob('')],
+        ['a file with its caption to a chat', 'em', 'emma@fluux.chat', direct],
+        ['a room file to a room', 'design', roomJid, fromBobInRoom('')],
+      ])('sends %s', async (_, query, jid, source) => {
+        render(<ForwardMessageModal attachment={attachment} source={source} onClose={vi.fn()} />)
+        pickAndSend(query)
+        await waitFor(() => expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(jid, source, sent({ attachment })))
       })
 
-      it('sends the file with the caption copy to a chat', async () => {
-        render(<ForwardMessageModal attachment={attachment} quote={direct} onClose={vi.fn()} />)
-        pickAndSend('em')
-        await waitFor(() => expect(fixture.chatSend).toHaveBeenCalledOnce())
-        expect(fixture.chatSend.mock.calls[0][2]).toMatchObject({ attachment, forwarded: { text: 'Ship it' } })
-      })
-
-      it('sends the file to a room', async () => {
-        render(<ForwardMessageModal attachment={attachment} onClose={vi.fn()} />)
-        pickAndSend('design')
-        await waitFor(() => expect(fixture.roomSend).toHaveBeenCalledOnce())
-        expect(fixture.roomSend.mock.calls[0][2]).toMatchObject({ attachment })
-      })
-
-      it('keeps a file from an encrypted chat out of rooms and marks its copy for protection', async () => {
-        render(<ForwardMessageModal attachment={attachment} quote={{ ...direct, text: 'p.png', fromEncrypted: true }} onClose={vi.fn()} />)
+      it('keeps a file from an encrypted chat out of rooms', async () => {
+        const source = encrypted(fromBob(''))
+        render(<ForwardMessageModal attachment={attachment} source={source} onClose={vi.fn()} />)
         fireEvent.focus(picker())
         expect(Array.from(suggestions(), row => row.textContent).join()).not.toContain('Design')
         pickAndSend('em')
-        await waitFor(() => expect(fixture.chatSend).toHaveBeenCalledOnce())
-        expect(fixture.chatSend.mock.calls[0][2]).toMatchObject({ attachment, forwarded: { fromEncrypted: true } })
-        expect(fixture.roomSend).not.toHaveBeenCalled()
+        await waitFor(() => expect(fixture.forward).toHaveBeenCalledExactlyOnceWith('emma@fluux.chat', source, sent({ attachment })))
       })
     })
 
@@ -268,13 +227,13 @@ describe('ForwardMessageModal', () => {
     // (one send attempt, never plain text) and offers Review keys for that contact.
     it('offers Review keys for the contact when every key waits for a decision', async () => {
       const { E2EEPluginError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
-      fixture.chatSend.mockRejectedValue(new E2EEPluginError('permanent', 'peer-keys-awaiting-decision', 'waiting'))
+      fixture.forward.mockRejectedValue(new E2EEPluginError('permanent', 'peer-keys-awaiting-decision', 'waiting'))
       useContactSecurityRequestStore.getState().clearContactSecurityRequest()
       const onClose = vi.fn()
-      render(<ForwardMessageModal quote={direct} onClose={onClose} />)
+      render(<ForwardMessageModal source={direct} onClose={onClose} />)
       pickAndSend('em')
       await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('chat.encryption.heldKeys.all'))
-      expect(fixture.chatSend).toHaveBeenCalledOnce()
+      expect(fixture.forward).toHaveBeenCalledOnce()
       fireEvent.click(screen.getByRole('button', { name: 'chat.encryption.heldKeys.review' }))
       expect(useContactSecurityRequestStore.getState().jid).toBe('emma@fluux.chat')
       expect(onClose).toHaveBeenCalledOnce()
@@ -282,8 +241,8 @@ describe('ForwardMessageModal', () => {
 
     it('offers no Review keys for another refusal', async () => {
       const { E2EEPluginError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
-      fixture.chatSend.mockRejectedValue(new E2EEPluginError('permanent', 'peer-keys-trust-pending', 'pending'))
-      render(<ForwardMessageModal quote={direct} onClose={vi.fn()} />)
+      fixture.forward.mockRejectedValue(new E2EEPluginError('permanent', 'peer-keys-trust-pending', 'pending'))
+      render(<ForwardMessageModal source={direct} onClose={vi.fn()} />)
       pickAndSend('em')
       expect(await screen.findByRole('alert')).toHaveTextContent('chat.encryption.sendBlockedTrustPending')
       expect(screen.queryByRole('button', { name: 'chat.encryption.heldKeys.review' })).toBeNull()
@@ -291,9 +250,9 @@ describe('ForwardMessageModal', () => {
 
     it('shows the encryption refusal and keeps the dialog when the destination cannot be encrypted', async () => {
       const { E2EEEncryptionRequiredError } = await vi.importActual<typeof import('@fluux/sdk')>('@fluux/sdk')
-      fixture.chatSend.mockRejectedValue(new E2EEEncryptionRequiredError({ kind: 'direct', peer: 'emma@fluux.chat' }))
+      fixture.forward.mockRejectedValue(new E2EEEncryptionRequiredError({ kind: 'direct', peer: 'emma@fluux.chat' }))
       const onClose = vi.fn()
-      render(<ForwardMessageModal quote={{ ...direct, fromEncrypted: true }} onClose={onClose} />)
+      render(<ForwardMessageModal source={encrypted(direct)} onClose={onClose} />)
       pickAndSend('em')
       expect(await screen.findByRole('alert')).toHaveTextContent('chat.encryption.sendBlockedEncryptionRequired')
       expect(onClose).not.toHaveBeenCalled()
@@ -302,7 +261,7 @@ describe('ForwardMessageModal', () => {
 
   it('keeps the highlighted recipient when a message from them arrives before Enter', async () => {
     const onClose = vi.fn()
-    const { rerender } = render(<ForwardMessageModal link={link} onClose={onClose} />)
+    const { rerender } = render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
     fireEvent.change(picker(), { target: { value: 'm' } })
     expect(Array.from(suggestions(), row => row.textContent)).toEqual([
       expect.stringContaining('Emma'), expect.stringContaining('James'),
@@ -312,35 +271,34 @@ describe('ForwardMessageModal', () => {
     fixture.conversations = new Map([['james@fluux.chat', {
       id: 'james@fluux.chat', name: 'James', type: 'chat', lastMessage: { timestamp: new Date() },
     }]])
-    rerender(<ForwardMessageModal link={link} onClose={onClose} />)
+    rerender(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
     fireEvent.keyDown(picker(), { key: 'Enter' })
     send()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    expect(fixture.chatSend).toHaveBeenCalledExactlyOnceWith('james@fluux.chat', link, marked(''))
+    expect(fixture.forward).toHaveBeenCalledExactlyOnceWith('james@fluux.chat', unreadable, sent({ link }))
   })
 
   it('keeps the highlighted destination when a new chat joins the list before Enter', async () => {
     const onClose = vi.fn()
-    const { rerender } = render(<ForwardMessageModal link={link} onClose={onClose} />)
+    const { rerender } = render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
     fireEvent.change(picker(), { target: { value: 'd' } })
     expect(Array.from(suggestions(), row => row.textContent)).toEqual([expect.stringContaining('Design')])
     // A first message from someone outside the roster creates a chat sorted ahead of Design.
     fixture.conversations = new Map([[dan.id, dan]])
-    rerender(<ForwardMessageModal link={link} onClose={onClose} />)
+    rerender(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
     expect(Array.from(suggestions(), row => row.textContent)).toEqual([
       expect.stringContaining('Dan'), expect.stringContaining('Design'),
     ])
     fireEvent.keyDown(picker(), { key: 'Enter' })
     send()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    expect(fixture.roomSend).toHaveBeenCalledExactlyOnceWith(roomJid, link, marked(''))
-    expect(fixture.chatSend).not.toHaveBeenCalled()
+    expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(roomJid, unreadable, sent({ link }))
   })
 
   it('asks for a fresh choice when the highlighted destination leaves the list', () => {
     const diego = { id: 'diego@example.org', name: 'Diego', type: 'chat' }
     fixture.conversations = new Map([[diego.id, diego]])
-    const props = { link, onClose: vi.fn() }
+    const props = { link, source: unreadable, onClose: vi.fn() }
     const { rerender } = render(<ForwardMessageModal {...props} />)
     fireEvent.change(picker(), { target: { value: 'd' } })
     expect(Array.from(suggestions(), row => row.textContent)).toEqual([
@@ -360,7 +318,7 @@ describe('ForwardMessageModal', () => {
 
   it('replaces an earlier pick and sends a link without a comment to a joined room', async () => {
     const onClose = vi.fn()
-    render(<ForwardMessageModal link={link} onClose={onClose} />)
+    render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
     choose('emma')
     choose('des')
     // The chosen destination shows inside the dialog; the suggestion list is portalled outside it.
@@ -369,22 +327,21 @@ describe('ForwardMessageModal', () => {
     expect(dialog.getByText('Design')).toBeInTheDocument()
     send()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    expect(fixture.roomSend).toHaveBeenCalledExactlyOnceWith(roomJid, link, marked(''))
-    expect(fixture.chatSend).not.toHaveBeenCalled()
+    expect(fixture.forward).toHaveBeenCalledExactlyOnceWith(roomJid, unreadable, sent({ link }))
   })
 
   it('keeps failed selections and comments, and prevents duplicate sends while pending', async () => {
     let reject!: (error: Error) => void
-    fixture.chatSend.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+    fixture.forward.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
     const onClose = vi.fn()
-    render(<ForwardMessageModal link={link} onClose={onClose} />)
+    render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
     choose('emma')
     fireEvent.change(screen.getByLabelText('chat.forwardComment'), { target: { value: 'Please review' } })
     send()
     const pending = screen.getByRole('button', { name: 'chat.forwardSending' })
     expect(pending).toBeDisabled()
     fireEvent.click(pending)
-    expect(fixture.chatSend).toHaveBeenCalledOnce()
+    expect(fixture.forward).toHaveBeenCalledOnce()
     const acknowledged = vi.fn(async () => {})
     const settled = sendsSettled(acknowledged)
     expect(acknowledged).not.toHaveBeenCalled()
@@ -399,14 +356,14 @@ describe('ForwardMessageModal', () => {
     expect(screen.getByLabelText('chat.forwardComment')).toHaveValue('Please review')
     send()
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
-    expect(fixture.chatSend).toHaveBeenLastCalledWith('emma@fluux.chat', `Please review\n${link}`, marked('Please review\n'))
+    expect(fixture.forward).toHaveBeenLastCalledWith('emma@fluux.chat', unreadable, sent({ comment: 'Please review', link }))
   })
 
   it('cancels without sending and offers no unjoined room, occupant chat or typed address', () => {
     fixture.rooms.set('engineering@conference.fluux.chat', { jid: 'engineering@conference.fluux.chat', name: 'Engineering', joined: false })
     fixture.conversations.set(`${roomJid}/Alice`, { id: `${roomJid}/Alice`, name: 'Alice', type: 'chat' })
     const onClose = vi.fn()
-    render(<ForwardMessageModal link={link} onClose={onClose} />)
+    render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
     fireEvent.focus(picker())
     expect(suggestions()).toHaveLength(3)
     for (const query of ['Engineering', 'Alice', 'stranger@example.org']) {
@@ -417,12 +374,11 @@ describe('ForwardMessageModal', () => {
     expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'common.cancel' }))
     expect(onClose).toHaveBeenCalledOnce()
-    expect(fixture.chatSend).not.toHaveBeenCalled()
-    expect(fixture.roomSend).not.toHaveBeenCalled()
+    expect(fixture.forward).not.toHaveBeenCalled()
   })
 
   it('does not reinterpret a departed room as a direct-chat destination', () => {
-    const props = { link, onClose: vi.fn() }
+    const props = { link, source: unreadable, onClose: vi.fn() }
     const { rerender } = render(<ForwardMessageModal {...props} />)
     choose('design')
     fixture.rooms = new Map([[roomJid, { jid: roomJid, joined: false }]])
@@ -430,18 +386,17 @@ describe('ForwardMessageModal', () => {
     expect(screen.getByRole('button', { name: 'chat.forwardSend' })).toBeDisabled()
     expect(screen.getByText('chat.forwardUnavailable')).toBeInTheDocument()
     send()
-    expect(fixture.roomSend).not.toHaveBeenCalled()
-    expect(fixture.chatSend).not.toHaveBeenCalled()
+    expect(fixture.forward).not.toHaveBeenCalled()
   })
 
   it('keeps every dismissal from starting an exit while sending, and can dismiss after failure', async () => {
     vi.useFakeTimers()
     document.documentElement.setAttribute('data-motion', 'full')
     let reject!: (error: Error) => void
-    fixture.chatSend.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
+    fixture.forward.mockImplementationOnce(() => new Promise((_, fail) => { reject = fail }))
     const onClose = vi.fn()
     try {
-      const { container } = render(<ForwardMessageModal link={link} onClose={onClose} />)
+      const { container } = render(<ForwardMessageModal link={link} source={unreadable} onClose={onClose} />)
       choose('emma')
       send()
       fireEvent.keyDown(document.body, { key: 'Escape' })
@@ -469,7 +424,7 @@ describe('ForwardMessageModal', () => {
     fixture.conversations.set('engineering@conference.fluux.chat', {
       id: 'engineering@conference.fluux.chat', name: 'Engineering', type: 'chat',
     })
-    render(<ForwardMessageModal link={link} onClose={vi.fn()} />)
+    render(<ForwardMessageModal link={link} source={unreadable} onClose={vi.fn()} />)
     choose('engineering')
     expect(suggestions()).toHaveLength(0)
     choose('design')
@@ -477,8 +432,7 @@ describe('ForwardMessageModal', () => {
     fixture.rooms = new Map([[roomJid, { jid: roomJid, joined: true, selfOccupant: { role: 'visitor' } }]])
     send()
     await screen.findByRole('alert')
-    expect(fixture.roomSend).not.toHaveBeenCalled()
-    expect(fixture.chatSend).not.toHaveBeenCalled()
+    expect(fixture.forward).not.toHaveBeenCalled()
     // The pick is kept, named by its address now that the room is no longer offered.
     expect(screen.getByText(roomJid)).toBeInTheDocument()
     expect(screen.getByText('chat.forwardUnavailable')).toBeInTheDocument()
