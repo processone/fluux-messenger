@@ -2189,6 +2189,7 @@
         "rule": "Jekk tissettja minimu, Fluux jimblokka d-dħul meta l-konnessjoni ma tissodisfahx.",
         "scope": "Dawn il-livelli jiddeskrivu TLS bejn Fluux u s-server tiegħek, mhux il-kriptaġġ minn tarf sa tarf tal-messaġġi jew il-konnessjonijiet bejn is-servers.",
         "requirements": "Il-livelli 1–3 jeħtieġu identità tas-server ivverifikata, sett ta’ ċifri approvat u metodu ta’ skambju taċ-ċwievet approvat. Fl-app tad-desktop, jgħodd ukoll ċertifikat li fdajt għall-kont, anke jekk ma qabbiltx il-marka tas-swaba’ tiegħu.",
+        "requirementsMobile": "Il-livelli 1–3 jeħtieġu identità tas-server ivverifikata, sett ta’ ċifri approvat u metodu ta’ skambju taċ-ċwievet approvat. Ċertifikat li fdajt għal dan il-kont wara li l-marka tas-swaba’ tiegħu qablet ma’ dik mogħtija mill-amministratur tas-server jgħodd bħala identità vverifikata. Il-konnessjoni xorta trid tissodisfa r-rekwiżiti tal-kriptaġġ tal-livell.",
         "level": "Livell {{level}}",
         "level1": "TLS 1.2 bi skambju klassiku taċ-ċwievet.",
         "level2": "TLS 1.3 bi skambju klassiku taċ-ċwievet.",

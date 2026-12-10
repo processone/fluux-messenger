@@ -2180,6 +2180,7 @@
         "rule": "Se definir um mínimo, o Fluux bloqueia o início de sessão quando a ligação não o cumpre.",
         "scope": "Estes níveis descrevem o TLS entre o Fluux e o seu servidor, não a encriptação ponto a ponto das mensagens nem as ligações entre servidores.",
         "requirements": "Os níveis 1–3 exigem uma identidade do servidor verificada, um conjunto de cifras aprovado e um método de troca de chaves aprovado. Na aplicação para computador, um certificado em que confiou para a conta também conta, mesmo que não tenha comparado a impressão digital.",
+        "requirementsMobile": "Os níveis 1–3 exigem uma identidade do servidor verificada, um conjunto de cifras aprovado e um método de troca de chaves aprovado. Um certificado em que confia para esta conta, após confirmar que a impressão digital coincide com a fornecida pelo administrador do servidor, conta como identidade verificada. A ligação continua a ter de cumprir os requisitos de cifragem do nível.",
         "level": "Nível {{level}}",
         "level1": "TLS 1.2 com troca de chaves clássica.",
         "level2": "TLS 1.3 com troca de chaves clássica.",

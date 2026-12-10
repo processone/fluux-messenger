@@ -2175,6 +2175,7 @@
         "rule": "Om du anger ett minimum blockerar Fluux inloggning när anslutningen inte uppfyller det.",
         "scope": "Dessa nivåer beskriver TLS mellan Fluux och din server, inte totalsträckskryptering av meddelanden eller anslutningar mellan servrar.",
         "requirements": "Nivå 1–3 kräver en verifierad serveridentitet, en godkänd chiffersvit och en godkänd metod för nyckelutbyte. I datorappen räknas även ett certifikat som du litade på för kontot, även om du inte jämförde dess fingeravtryck.",
+        "requirementsMobile": "Nivå 1–3 kräver en verifierad serveridentitet, en godkänd chiffersvit och en godkänd metod för nyckelutbyte. Ett certifikat som du litar på för det här kontot efter att dess fingeravtryck matchat det du fick från serveradministratören räknas som verifierad identitet. Anslutningen måste fortfarande uppfylla nivåns krypteringskrav.",
         "level": "Nivå {{level}}",
         "level1": "TLS 1.2 med klassiskt nyckelutbyte.",
         "level2": "TLS 1.3 med klassiskt nyckelutbyte.",

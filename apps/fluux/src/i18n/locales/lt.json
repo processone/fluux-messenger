@@ -2183,6 +2183,7 @@
         "rule": "Jei nustatote minimumą, „Fluux“ neleidžia prisijungti, kai ryšys jo neatitinka.",
         "scope": "Šie lygiai apibūdina TLS tarp „Fluux“ ir jūsų serverio, o ne ištisinį pranešimų šifravimą ar ryšius tarp serverių.",
         "requirements": "1–3 lygiams reikia patvirtintos serverio tapatybės, patvirtinto šifrų rinkinio ir patvirtinto raktų mainų metodo. Kompiuterio programoje tinka ir sertifikatas, kuriuo pasitikėjote šiai paskyrai, net jei nepalyginote jo kontrolinio kodo.",
+        "requirementsMobile": "1–3 lygiams reikia patvirtintos serverio tapatybės, patvirtinto šifrų rinkinio ir patvirtinto raktų mainų metodo. Sertifikatas, kuriuo pasitikite šioje paskyroje, patvirtina serverio tapatybę, jei jo kontrolinis kodas sutapo su gautu iš serverio administratoriaus. Ryšys vis tiek turi atitikti lygio šifravimo reikalavimus.",
         "level": "{{level}} lygis",
         "level1": "TLS 1.2 su klasikiniais raktų mainais.",
         "level2": "TLS 1.3 su klasikiniais raktų mainais.",

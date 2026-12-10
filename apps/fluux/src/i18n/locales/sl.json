@@ -2185,6 +2185,7 @@
         "rule": "Če nastavite najnižjo raven, Fluux prepreči prijavo, kadar je povezava ne dosega.",
         "scope": "Te ravni opisujejo TLS med Fluux in vašim strežnikom, ne šifriranja sporočil od konca do konca ali povezav med strežniki.",
         "requirements": "Ravni 1–3 zahtevajo preverjeno identiteto strežnika, odobreno šifrirno zbirko in odobreno metodo izmenjave ključev. V namizni aplikaciji šteje tudi potrdilo, ki ste mu za ta račun zaupali, tudi če niste primerjali njegovega prstnega odtisa.",
+        "requirementsMobile": "Ravni 1–3 zahtevajo preverjeno identiteto strežnika, odobreno šifrirno zbirko in odobreno metodo izmenjave ključev. Potrdilo, ki mu zaupate za ta račun po preverjanju ujemanja s prstnim odtisom skrbnika strežnika, potrjuje identiteto strežnika. Povezava mora še vedno izpolnjevati zahteve ravni glede šifriranja.",
         "level": "Raven {{level}}",
         "level1": "TLS 1.2 s klasično izmenjavo ključev.",
         "level2": "TLS 1.3 s klasično izmenjavo ključev.",

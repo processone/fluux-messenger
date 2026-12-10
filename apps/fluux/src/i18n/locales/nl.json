@@ -2175,6 +2175,7 @@
         "rule": "Als je een minimum instelt, blokkeert Fluux het aanmelden wanneer de verbinding daar niet aan voldoet.",
         "scope": "Deze niveaus beschrijven TLS tussen Fluux en je server, niet de end-to-endversleuteling van berichten of verbindingen tussen servers.",
         "requirements": "Niveaus 1–3 vereisen een geverifieerde serveridentiteit, een goedgekeurde cipher suite en een goedgekeurde methode voor sleuteluitwisseling. In de desktopapp telt ook een certificaat dat je voor het account vertrouwde mee, zelfs als je de vingerafdruk niet hebt vergeleken.",
+        "requirementsMobile": "Niveaus 1–3 vereisen een geverifieerde serveridentiteit, een goedgekeurde cipher suite en een goedgekeurde methode voor sleuteluitwisseling. Een certificaat dat je voor dit account vertrouwt nadat de vingerafdruk overeenkwam met die van de serverbeheerder, telt als geverifieerde identiteit. De verbinding moet nog steeds voldoen aan de versleutelingsvereisten van het niveau.",
         "level": "Niveau {{level}}",
         "level1": "TLS 1.2 met klassieke sleuteluitwisseling.",
         "level2": "TLS 1.3 met klassieke sleuteluitwisseling.",

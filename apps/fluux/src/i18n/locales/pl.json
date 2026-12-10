@@ -2185,6 +2185,7 @@
         "rule": "Jeśli ustawisz minimum, Fluux blokuje logowanie, gdy połączenie go nie spełnia.",
         "scope": "Te poziomy opisują TLS między Fluux a Twoim serwerem, nie szyfrowanie wiadomości od końca do końca ani połączenia między serwerami.",
         "requirements": "Poziomy 1–3 wymagają zweryfikowanej tożsamości serwera, zatwierdzonego zestawu szyfrów i zatwierdzonej metody wymiany kluczy. W aplikacji na komputer liczy się również certyfikat, któremu zaufano dla tego konta, nawet bez porównania jego odcisku.",
+        "requirementsMobile": "Poziomy 1–3 wymagają zweryfikowanej tożsamości serwera, zatwierdzonego zestawu szyfrów i zatwierdzonej metody wymiany kluczy. Certyfikat zaufany dla tego konta po potwierdzeniu zgodności odcisku z otrzymanym od administratora serwera potwierdza tożsamość serwera. Połączenie nadal musi spełniać wymagania szyfrowania danego poziomu.",
         "level": "Poziom {{level}}",
         "level1": "TLS 1.2 z klasyczną wymianą kluczy.",
         "level2": "TLS 1.3 z klasyczną wymianą kluczy.",

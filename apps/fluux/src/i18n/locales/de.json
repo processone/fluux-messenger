@@ -2178,6 +2178,7 @@
         "rule": "Wenn du eine Mindeststufe festlegst, verhindert Fluux die Anmeldung, wenn die Verbindung sie nicht erreicht.",
         "scope": "Diese Stufen beschreiben TLS zwischen Fluux und deinem Server, nicht die Ende-zu-Ende-Verschlüsselung von Nachrichten oder Verbindungen zwischen Servern.",
         "requirements": "Die Stufen 1–3 erfordern eine verifizierte Serveridentität, eine zugelassene Cipher Suite und ein zugelassenes Schlüsselaustauschverfahren. In der Desktop-App zählt auch ein Zertifikat, dem du für das Konto vertraut hast, selbst wenn du seinen Fingerabdruck nicht verglichen hast.",
+        "requirementsMobile": "Die Stufen 1–3 erfordern eine verifizierte Serveridentität, eine zugelassene Cipher Suite und ein zugelassenes Schlüsselaustauschverfahren. Ein Zertifikat, dem du für dieses Konto vertraust, nachdem sein Fingerabdruck mit dem des Serveradministrators übereinstimmte, gilt als Nachweis der Serveridentität. Die Verbindung muss weiterhin die Verschlüsselungsanforderungen der Stufe erfüllen.",
         "level": "Stufe {{level}}",
         "level1": "TLS 1.2 mit klassischem Schlüsselaustausch.",
         "level2": "TLS 1.3 mit klassischem Schlüsselaustausch.",

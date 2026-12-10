@@ -2185,6 +2185,7 @@
         "rule": "Pokud nastavíte minimum, Fluux zablokuje přihlášení, když jej spojení nesplňuje.",
         "scope": "Tyto úrovně popisují TLS mezi Fluux a vaším serverem, nikoli koncové šifrování zpráv nebo spojení mezi servery.",
         "requirements": "Úrovně 1–3 vyžadují ověřenou identitu serveru, schválenou šifrovací sadu a schválenou metodu výměny klíčů. V aplikaci pro počítač se počítá i certifikát, kterému jste pro tento účet důvěřovali, i když jste jeho otisk neporovnali.",
+        "requirementsMobile": "Úrovně 1–3 vyžadují ověřenou identitu serveru, schválenou šifrovací sadu a schválenou metodu výměny klíčů. Certifikát, kterému pro tento účet důvěřujete po ověření shody s otiskem od správce serveru, potvrzuje identitu serveru. Připojení stále musí splňovat požadavky dané úrovně na šifrování.",
         "level": "Úroveň {{level}}",
         "level1": "TLS 1.2 s klasickou výměnou klíčů.",
         "level2": "TLS 1.3 s klasickou výměnou klíčů.",

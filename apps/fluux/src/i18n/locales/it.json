@@ -2180,6 +2180,7 @@
         "rule": "Se imposti un minimo, Fluux blocca l’accesso quando la connessione non lo soddisfa.",
         "scope": "Questi livelli descrivono TLS tra Fluux e il tuo server, non la crittografia end-to-end dei messaggi o le connessioni tra server.",
         "requirements": "I livelli 1–3 richiedono un’identità del server verificata, una suite crittografica approvata e un metodo di scambio delle chiavi approvato. Nell’app desktop vale anche un certificato che hai considerato attendibile per l’account, anche se non ne hai confrontato l’impronta.",
+        "requirementsMobile": "I livelli 1–3 richiedono un’identità del server verificata, una suite crittografica approvata e un metodo di scambio delle chiavi approvato. Un certificato considerato attendibile per questo account dopo aver verificato che la sua impronta corrisponda a quella fornita dall’amministratore del server vale come identità verificata. La connessione deve comunque soddisfare i requisiti di cifratura del livello.",
         "level": "Livello {{level}}",
         "level1": "TLS 1.2 con scambio di chiavi classico.",
         "level2": "TLS 1.3 con scambio di chiavi classico.",

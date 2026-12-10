@@ -2177,6 +2177,7 @@
         "rule": "Kui määrad miinimumi, blokeerib Fluux sisselogimise, kui ühendus seda ei täida.",
         "scope": "Need tasemed kirjeldavad TLS-i Fluuxi ja sinu serveri vahel, mitte sõnumite läbivat krüptimist ega serveritevahelisi ühendusi.",
         "requirements": "Tasemed 1–3 nõuavad kinnitatud serveri identiteeti, heakskiidetud šifrikomplekti ja heakskiidetud võtmevahetusmeetodit. Arvutirakenduses läheb arvesse ka sertifikaat, mida selle konto jaoks usaldasid, isegi kui sa selle sõrmejälge ei võrrelnud.",
+        "requirementsMobile": "Tasemed 1–3 nõuavad kinnitatud serveri identiteeti, heakskiidetud šifrikomplekti ja heakskiidetud võtmevahetusmeetodit. Selle konto jaoks usaldatud sertifikaat tõendab serveri identiteeti, kui selle sõrmejälg kattus serveri administraatorilt saadud sõrmejäljega. Ühendus peab endiselt täitma taseme krüptimisnõuded.",
         "level": "Tase {{level}}",
         "level1": "TLS 1.2 klassikalise võtmevahetusega.",
         "level2": "TLS 1.3 klassikalise võtmevahetusega.",
