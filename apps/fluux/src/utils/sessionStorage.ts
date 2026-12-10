@@ -1,21 +1,17 @@
 import { connectionStore, getBareJid } from '@fluux/sdk'
-import type { Contact, ServerInfo, HttpUploadService, ResourcePresence } from '@fluux/sdk'
 
 const SESSION_KEY = 'xmpp-session'
-const ROSTER_KEY = 'xmpp-roster'
-const SERVER_INFO_KEY = 'xmpp-server-info'
 const VIEW_STATE_KEY = 'xmpp-view-state'
-const PROFILE_KEY = 'xmpp-profile'
-const OWN_RESOURCES_KEY = 'xmpp-own-resources'
 const ACTIVE_SESSION_JID_KEY = 'xmpp-active-session-jid'
+
+// Nothing reads or writes these any more. A tab that stays open across an update can still
+// hold them, so every wipe removes them too.
+const RETIRED_SESSION_KEYS = ['xmpp-roster', 'xmpp-server-info', 'xmpp-profile', 'xmpp-own-resources']
 
 const SCOPED_SESSION_KEYS = [
   SESSION_KEY,
-  ROSTER_KEY,
-  SERVER_INFO_KEY,
   VIEW_STATE_KEY,
-  PROFILE_KEY,
-  OWN_RESOURCES_KEY,
+  ...RETIRED_SESSION_KEYS,
 ]
 
 function normalizeSessionJid(jid: string | null | undefined): string | null {
@@ -103,11 +99,6 @@ export interface SessionData {
   // Note: SM state is now managed by SDK's storage adapter
 }
 
-interface ProfileData {
-  ownAvatarHash: string | null
-  ownNickname: string | null
-}
-
 /**
  * View state for restoring UI on page reload.
  */
@@ -172,59 +163,6 @@ export function clearSession(options: ClearSessionOptions = {}): void {
 }
 
 /**
- * Gets stored profile data.
- */
-export function getSavedProfile(jid?: string | null): ProfileData | null {
-  try {
-    const stored = getScopedSessionItem(PROFILE_KEY, jid)
-    if (!stored) return null
-    return JSON.parse(stored) as ProfileData
-  } catch {
-    return null
-  }
-}
-
-/**
- * Saves own resources (other connected devices) to sessionStorage.
- * Map is converted to array of entries for JSON serialization.
- */
-export function saveOwnResources(ownResources: Map<string, ResourcePresence>, jid?: string | null): void {
-  // Convert Map to array of entries, and Date to ISO string
-  const serializable = Array.from(ownResources.entries()).map(([key, resource]) => [
-    key,
-    {
-      ...resource,
-      lastInteraction: resource.lastInteraction?.toISOString(),
-    },
-  ])
-  setScopedSessionItem(OWN_RESOURCES_KEY, JSON.stringify(serializable), jid)
-}
-
-/**
- * Gets stored own resources.
- */
-export function getSavedOwnResources(jid?: string | null): Map<string, ResourcePresence> | null {
-  try {
-    const stored = getScopedSessionItem(OWN_RESOURCES_KEY, jid)
-    if (!stored) return null
-
-    const parsed = JSON.parse(stored) as Array<[string, any]>
-    // Convert array back to Map, and ISO strings back to Date
-    return new Map(
-      parsed.map(([key, resource]) => [
-        key,
-        {
-          ...resource,
-          lastInteraction: resource.lastInteraction ? new Date(resource.lastInteraction) : undefined,
-        },
-      ])
-    )
-  } catch {
-    return null
-  }
-}
-
-/**
  * Saves view state to sessionStorage.
  * Called when view state changes to restore UI on page reload.
  */
@@ -251,82 +189,6 @@ export function getSavedViewState(jid?: string | null): ViewStateData | null {
       parsed.sidebarView = 'contacts'
     }
     return parsed as ViewStateData
-  } catch {
-    return null
-  }
-}
-
-/**
- * Saves roster state to sessionStorage.
- * Called when contacts change to preserve presence across page reloads.
- * Note: Map objects need to be converted to arrays for JSON serialization.
- */
-export function saveRoster(contacts: Contact[], jid?: string | null): void {
-  // Convert Map to array of entries for JSON serialization
-  const serializable = contacts.map((contact) => ({
-    ...contact,
-    resources: contact.resources ? Array.from(contact.resources.entries()) : undefined,
-  }))
-  setScopedSessionItem(ROSTER_KEY, JSON.stringify(serializable), jid)
-}
-
-/**
- * Gets stored roster state.
- */
-export function getSavedRoster(jid?: string | null): Contact[] | null {
-  try {
-    const stored = getScopedSessionItem(ROSTER_KEY, jid)
-    if (!stored) return null
-
-    const parsed = JSON.parse(stored) as Array<Contact & { resources?: [string, any][] }>
-    // Convert array of entries back to Map, and ISO strings back to Date objects
-    // Also convert Date objects inside nested resources (for lastInteraction in ResourcePresence)
-    return parsed.map((contact) => ({
-      ...contact,
-      resources: contact.resources
-        ? new Map(
-            contact.resources.map(([key, resource]) => [
-              key,
-              {
-                ...resource,
-                lastInteraction: resource.lastInteraction ? new Date(resource.lastInteraction) : undefined,
-              },
-            ])
-          )
-        : undefined,
-      lastInteraction: contact.lastInteraction ? new Date(contact.lastInteraction) : undefined,
-      lastSeen: contact.lastSeen ? new Date(contact.lastSeen) : undefined,
-    })) as Contact[]
-  } catch {
-    return null
-  }
-}
-
-
-/**
- * Server discovery state for sessionStorage.
- */
-interface ServerDiscoveryData {
-  serverInfo: ServerInfo | null
-  httpUploadService: HttpUploadService | null
-}
-
-/**
- * Saves server discovery state to sessionStorage.
- */
-export function saveServerInfo(serverInfo: ServerInfo | null, httpUploadService: HttpUploadService | null, jid?: string | null): void {
-  const data: ServerDiscoveryData = { serverInfo, httpUploadService }
-  setScopedSessionItem(SERVER_INFO_KEY, JSON.stringify(data), jid)
-}
-
-/**
- * Gets stored server discovery state.
- */
-export function getSavedServerInfo(jid?: string | null): ServerDiscoveryData | null {
-  try {
-    const stored = getScopedSessionItem(SERVER_INFO_KEY, jid)
-    if (!stored) return null
-    return JSON.parse(stored) as ServerDiscoveryData
   } catch {
     return null
   }

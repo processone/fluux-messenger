@@ -231,7 +231,7 @@ export type { CacheMigrationProgress, CacheMigrationState } from './stores/cache
 // issues in some environments (e.g., Tauri WebView).
 
 // Granular selectors for reduced re-renders (use with shallow comparison)
-export { chatSelectors, roomSelectors, rosterSelectors } from './stores'
+export { chatSelectors, connectionSelectors, roomSelectors, rosterSelectors } from './stores'
 
 // Per-room sidebar activity tone (shared by the icon-rail indicator and the room list)
 export { roomActivityTone } from './stores'

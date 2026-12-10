@@ -10,6 +10,7 @@ import { roomStore } from '../../stores/roomStore'
 import { connectionStore } from '../../stores/connectionStore'
 import { makeReadPointer } from '../../stores/shared/readPointer'
 import { StateSnapshot } from './stateSnapshot'
+import { sessionStorageAdapter } from '../../utils/sessionStorageAdapter'
 
 interface MemoryStore {
   roster?: unknown[]
@@ -149,6 +150,12 @@ describe('StateSnapshot', () => {
             ['phone', { show: 'away', priority: 5 }],
           ],
           lastInteraction: lastInteraction.toISOString(),
+          lastSeen: '2026-04-20T18:00:00.000Z',
+        }, {
+          jid: 'bob@example.com',
+          name: 'Bob',
+          presence: 'offline',
+          subscription: 'both',
         }],
       })
 
@@ -164,6 +171,83 @@ describe('StateSnapshot', () => {
       expect(laptop?.lastInteraction).toEqual(lastInteraction)
       const phone = contact?.resources?.get('phone')
       expect(phone?.show).toBe('away')
+      expect(phone?.lastInteraction).toBeUndefined()
+      expect(contact?.lastSeen).toEqual(new Date('2026-04-20T18:00:00Z'))
+
+      const bob = rosterStore.getState().contacts.get('bob@example.com')
+      expect(bob?.name).toBe('Bob')
+      expect(bob?.lastInteraction).toBeUndefined()
+      expect(bob?.lastSeen).toBeUndefined()
+    })
+
+    // Intent: other connected devices are still listed after a page reload.
+    it('round-trips own resources through flush and hydrate', async () => {
+      const lastInteraction = new Date('2026-04-21T08:00:00Z')
+      const conn = connectionStore.getState()
+      conn.updateOwnResource('desktop', 'away', 5, 'Back soon', lastInteraction, 'Fluux Desktop')
+      conn.updateOwnResource('mobile', null, 10, undefined, undefined, 'Conversations')
+      await snapshot.flush()
+      adapterData.store.set('user@example.com', JSON.parse(JSON.stringify(adapterData.store.get('user@example.com'))))
+      connectionStore.getState().reset()
+
+      await snapshot.hydrate('user@example.com')
+
+      const restored = connectionStore.getState().ownResources
+      expect([...restored.keys()]).toEqual(['desktop', 'mobile'])
+      expect(restored.get('desktop')).toMatchObject({ show: 'away', priority: 5, status: 'Back soon', lastInteraction, client: 'Fluux Desktop' })
+      expect(restored.get('mobile')).toMatchObject({ show: null, priority: 10, client: 'Conversations' })
+      expect(restored.get('mobile')?.lastInteraction).toBeUndefined()
+    })
+
+    // Intent: a reload keeps when you last talked to and saw each contact and their devices.
+    it('writes roster dates that a reload reads back as dates', async () => {
+      const lastInteraction = new Date('2026-04-21T08:00:00Z')
+      const lastSeen = new Date('2026-04-20T18:00:00Z')
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+      rosterStore.getState().setContacts([makeContact('alice@example.com', {
+        lastInteraction,
+        lastSeen,
+        resources: new Map([['laptop', { show: null, priority: 10, lastInteraction }]]),
+      })])
+      await stored.flush()
+      rosterStore.getState().reset()
+      rosterStore.getState().switchAccount('user@example.com')
+
+      await stored.hydrate('user@example.com')
+
+      const contact = rosterStore.getState().contacts.get('alice@example.com')
+      expect(contact?.lastInteraction).toEqual(lastInteraction)
+      expect(contact?.lastSeen).toEqual(lastSeen)
+      expect(contact?.resources?.get('laptop')?.lastInteraction).toEqual(lastInteraction)
+      sessionStorage.clear()
+    })
+
+    // Intent: a device that has disconnected is not listed again after a page reload.
+    it('forgets the last other device once it has gone', async () => {
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+      connectionStore.getState().updateOwnResource('mobile', null, 10)
+      await stored.flush()
+      connectionStore.getState().removeOwnResource('mobile')
+      await stored.flush()
+      connectionStore.getState().reset()
+
+      await stored.hydrate('user@example.com')
+
+      expect(connectionStore.getState().ownResources.size).toBe(0)
+      sessionStorage.clear()
+    })
+
+    // Intent: a corrupt saved snapshot does not stop the reload or lose the readable ones.
+    it('skips a corrupt saved roster and restores the rest', async () => {
+      sessionStorage.setItem('fluux:roster:user@example.com', 'invalid json{')
+      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ avatarHash: null, nickname: 'Me' }))
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+
+      await stored.hydrate('user@example.com')
+
+      expect(rosterStore.getState().isLoaded).toBe(false)
+      expect(connectionStore.getState().ownNickname).toBe('Me')
+      sessionStorage.clear()
     })
 
     // The read position rides in the snapshot as a `readPointer` (#1081),
@@ -328,8 +412,63 @@ describe('StateSnapshot', () => {
       expect(conn.httpUploadService?.jid).toBe('upload.example.com')
       expect(conn.ownNickname).toBe('Me')
       expect(conn.ownAvatarHash).toBe('abc123')
-      // Blob URL is per-page — must NOT be persisted/restored
+      // The saved profile holds the hash only: a blob URL dies with its page.
       expect(conn.ownAvatar).toBeNull()
+    })
+
+    // Intent: a reload keeps the discovered server features and upload service, and
+    // forgets one the session no longer had.
+    it.each([
+      ['discovered', { features: ['urn:xmpp:mam:2'], identities: [], domain: 'example.com' }, { jid: 'upload.example.com', maxFileSize: 1_000_000 }],
+      ['unknown', null, null],
+    ])('round-trips %s server settings through flush and hydrate', async (_case, serverInfo, uploadService) => {
+      adapterData.store.set('user@example.com', {
+        serverInfo: {
+          serverInfo: { features: ['urn:xmpp:carbons:2'], identities: [] },
+          httpUploadService: { jid: 'old-upload.example.com' },
+        },
+      })
+      connectionStore.getState().setServerInfo(serverInfo)
+      connectionStore.getState().setHttpUploadService(uploadService)
+      await snapshot.flush()
+      connectionStore.getState().reset()
+
+      await snapshot.hydrate('user@example.com')
+
+      expect(connectionStore.getState().serverInfo).toEqual(serverInfo)
+      expect(connectionStore.getState().httpUploadService).toEqual(uploadService)
+    })
+
+    // Intent: missing or unreadable saved data leaves that part unknown and does not
+    // cost the reload the rest.
+    it.each([
+      ['absent', null],
+      ['corrupt', 'invalid json{'],
+    ])('leaves server settings unknown when %s and still restores the profile', async (_case, raw) => {
+      if (raw !== null) sessionStorage.setItem('fluux:server-info:user@example.com', raw)
+      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ avatarHash: null, nickname: 'Me' }))
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+
+      await stored.hydrate('user@example.com')
+
+      expect(connectionStore.getState().serverInfo).toBeNull()
+      expect(connectionStore.getState().httpUploadService).toBeNull()
+      expect(connectionStore.getState().ownNickname).toBe('Me')
+      sessionStorage.clear()
+    })
+
+    it.each([
+      ['absent', null],
+      ['corrupt', 'invalid json{'],
+    ])('leaves your profile unknown when %s', async (_case, raw) => {
+      if (raw !== null) sessionStorage.setItem('fluux:profile:user@example.com', raw)
+      const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
+
+      await expect(stored.hydrate('user@example.com')).resolves.toBeUndefined()
+
+      expect(connectionStore.getState()).toMatchObject({ ownNickname: null, ownAvatarHash: null })
+      expect(connectionStore.getState().ownResources.size).toBe(0)
+      sessionStorage.clear()
     })
 
     it('is a no-op when storage is empty', async () => {
@@ -340,10 +479,8 @@ describe('StateSnapshot', () => {
     })
 
     it('does NOT overwrite an already-populated store slice', async () => {
-      // Transition guard: during the migration period the legacy app-level
-      // persistence may have already populated stores via its own useEffect
-      // before XMPPClient.connect() runs. Hydrating over live data would risk
-      // reverting fresher state to a stale snapshot.
+      // An in-process reconnect hydrates stores that still hold the session's state, which is
+      // fresher than anything saved.
       rosterStore.getState().setContacts([makeContact('live@example.com', { name: 'Live' })])
       roomStore.getState().addRoom(makeRoom('live@conf.example.com', { name: 'Live Room' }))
       connectionStore.getState().setOwnNickname('LiveNick')

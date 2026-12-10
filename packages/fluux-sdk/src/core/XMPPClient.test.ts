@@ -119,6 +119,31 @@ describe('XMPPClient', () => {
       expect(rosterStore.getState()).toMatchObject({ accountJid: 'new@example.com', isLoaded: false })
     })
 
+    // Intent: after a page reload, stanzas replayed by stream resumption land on the saved roster,
+    // an empty one included, so it is loaded for its account before the transport opens.
+    it('loads the saved empty roster for its account before opening the transport', async () => {
+      const client = new XMPPClient({
+        debug: false,
+        storageAdapter: {
+          getSessionState: async () => null,
+          setSessionState: async () => {},
+          clearSessionState: async () => {},
+          getRoster: async () => [],
+        },
+      })
+      let atTransport: { isLoaded: boolean; accountJid: string | null } | undefined
+      vi.spyOn(client.connection, 'connect').mockImplementation(async () => {
+        const { isLoaded, accountJid } = rosterStore.getState()
+        atTransport = { isLoaded, accountJid }
+      })
+      rosterStore.getState().reset()
+
+      await client.connect({ jid: 'reload@example.com/device', password: 'fixture', server: 'example.com' })
+
+      expect(atTransport).toEqual({ isLoaded: true, accountJid: 'reload@example.com' })
+      client.destroy()
+    })
+
     // Intent: a pin made before the first session phase, such as while starting offline, extends the saved list.
     it('loads the saved pins of the account at connect, before any edit can run', async () => {
       pinnedStore.getState().reset()
