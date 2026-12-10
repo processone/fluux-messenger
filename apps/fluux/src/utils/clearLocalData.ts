@@ -176,6 +176,7 @@ function clearScopedFluuxSessionStorageKeys(jid: string | null): void {
 
   const keys = [
     `fluux:session:${jid}`,
+    `fluux:session-inbound-ack:${jid}`,
     `fluux:roster:${jid}`,
     `fluux:rooms:${jid}`,
     `fluux:server-info:${jid}`,

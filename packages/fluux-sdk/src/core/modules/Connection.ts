@@ -2204,6 +2204,9 @@ export class Connection extends BaseModule {
         state: this.smPatchState,
         requestSeconds: this.smRequestSeconds,
         disableKeepalive: options.disableSmKeepalive,
+        checkpointInboundAck: (id, h) => {
+          if (xmppClient === this.xmpp) this.smPersistence.checkpointInboundAck(jid, id, h)
+        },
         onResumedQueue: (session, h) => this.smPersistence.settleResumed(session, h),
         onFeatures: (features) => {
           if (xmppClient === this.xmpp) this.csi.observeFeatures(features)

@@ -111,7 +111,7 @@ const DEBOUNCE_MS = 250
 /** State for SM ack debounce — stored per Connection instance */
 export interface SmPatchState {
   smAckDebounceTimer: ReturnType<typeof setTimeout> | null
-  originalEntitySend: ((stanza: Element) => Promise<void>) | null
+  sendAck: (() => Promise<void>) | null
   /** Send acks without debouncing; kept across reconnects like the client state. */
   ackImmediately: boolean
 }
@@ -120,18 +120,17 @@ export interface SmPatchState {
 export function createSmPatchState(): SmPatchState {
   return {
     smAckDebounceTimer: null,
-    originalEntitySend: null,
+    sendAck: null,
     ackImmediately: false,
   }
 }
 
-function sendFreshAck(state: SmPatchState, sm: StreamManagement): Promise<void> {
+function sendFreshAck(state: SmPatchState): Promise<void> {
   if (state.smAckDebounceTimer) {
     clearTimeout(state.smAckDebounceTimer)
     state.smAckDebounceTimer = null
   }
-  if (!state.originalEntitySend) return Promise.resolve()
-  return state.originalEntitySend(xml('a', { xmlns: NS_SM, h: String(sm.inbound) }))
+  return state.sendAck?.() ?? Promise.resolve()
 }
 
 /**
@@ -142,7 +141,7 @@ function sendFreshAck(state: SmPatchState, sm: StreamManagement): Promise<void> 
 export function setSmAckImmediate(state: SmPatchState, xmppClient: Client | null, immediate: boolean): void {
   state.ackImmediately = immediate
   const sm = xmppClient?.streamManagement
-  if (immediate && sm?.enabled) sendFreshAck(state, sm).catch(() => {})
+  if (immediate && sm?.enabled) sendFreshAck(state).catch(() => {})
 }
 
 /**
@@ -155,31 +154,37 @@ export function setSmAckImmediate(state: SmPatchState, xmppClient: Client | null
  * Guard: only patches real xmpp.js clients — test mocks (which lack outbound_q)
  * are left untouched.
  */
-export function patchSmAckDebounce(state: SmPatchState, xmppClient: Client): void {
+export function patchSmAckDebounce(
+  state: SmPatchState,
+  xmppClient: Client,
+  checkpoint: (id: string, inbound: number) => void,
+): void {
   const sm = xmppClient.streamManagement
-  // Guard: only patch real xmpp.js clients (not test mocks which lack outbound_q)
   if (!Array.isArray(sm?.outbound_q)) return
 
-  state.originalEntitySend = xmppClient.send.bind(xmppClient)
-  const originalSend = state.originalEntitySend
+  const originalSend = xmppClient.send.bind(xmppClient)
+  const sendAck = () => {
+    const h = sm.inbound
+    // The server can discard these stanzas as soon as it sees the ack. Record
+    // exactly this h before writing to the socket, not when the server asks.
+    if (sm.enabled && sm.id) checkpoint(sm.id, h)
+    return originalSend(xml('a', { xmlns: NS_SM, h: String(h) }))
+  }
+  state.sendAck = sendAck
 
   xmppClient.send = ((stanza: Element): Promise<void> => {
-    // Only debounce SM ack stanzas: <a xmlns="urn:xmpp:sm:3" h="N"/>
     if (stanza.name === 'a' && stanza.attrs?.xmlns === NS_SM) {
-      if (state.ackImmediately) return sendFreshAck(state, sm).catch(() => {})
+      if (state.ackImmediately) return sendFreshAck(state).catch(() => {})
       if (state.smAckDebounceTimer) {
         clearTimeout(state.smAckDebounceTimer)
       }
       return new Promise<void>((resolve) => {
         state.smAckDebounceTimer = setTimeout(() => {
           state.smAckDebounceTimer = null
-          // Send with latest h value (sm.inbound may have advanced since the <r/>)
-          const freshAck = xml('a', { xmlns: NS_SM, h: String(sm.inbound) })
-          originalSend(freshAck).then(resolve, resolve)
+          sendAck().then(resolve, resolve)
         }, DEBOUNCE_MS)
       })
     }
-    // All other stanzas pass through immediately
     return originalSend(stanza)
   }) as Client['send']
 }
@@ -460,18 +465,10 @@ export function patchSmResumeQueue(xmppClient: Client, onResumed?: (session: str
  * Sends the final <a/> with the latest h value using the original send.
  */
 export function flushSmAckDebounce(state: SmPatchState, xmppClient: Client): void {
-  if (state.smAckDebounceTimer) {
-    clearTimeout(state.smAckDebounceTimer)
-    state.smAckDebounceTimer = null
-    if (state.originalEntitySend) {
-      const sm = xmppClient.streamManagement
-      if (sm?.enabled) {
-        const freshAck = xml('a', { xmlns: NS_SM, h: String(sm.inbound) })
-        state.originalEntitySend(freshAck).catch(() => {})
-      }
-    }
+  if (state.smAckDebounceTimer && xmppClient.streamManagement?.enabled) {
+    sendFreshAck(state).catch(() => {})
   }
-  state.originalEntitySend = null
+  clearSmAckDebounce(state)
 }
 
 /**
@@ -482,5 +479,5 @@ export function clearSmAckDebounce(state: SmPatchState): void {
     clearTimeout(state.smAckDebounceTimer)
     state.smAckDebounceTimer = null
   }
-  state.originalEntitySend = null
+  state.sendAck = null
 }

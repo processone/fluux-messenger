@@ -57,6 +57,7 @@ export const changelog: ChangelogEntry[] = [
         'Signing in with a remembered session now stops when the server cannot prove it knows this device\'s sign-in token, or answers that token with an unexpected error; Fluux then forgets that token so the next sign-in uses your password, or says in the error that it could not. After a temporary server failure, Fluux keeps the token for the next sign-in',
         'Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive',
         'Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect',
+        'Web: after a crashed tab reloads and resumes its connection, messages already received no longer come back as unread when that connection later ends',
         'File cards and the notice in replies with no original message now use the language you selected in Fluux',
         'Signing in with a password over SCRAM now checks the server\'s proof that it knows your password. If the proof is wrong or missing, Fluux stops and says so instead of connecting',
         'Previews of closed polls and of attachments without a file name, and a contact\'s idle time, now appear in your language instead of partly in English',

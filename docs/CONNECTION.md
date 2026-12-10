@@ -158,6 +158,16 @@ is refused, or written on a session without Stream Management, keeps its record:
 the next connection or page load marks the message again, and an archived copy
 removes the mark if it did arrive. A manual disconnect marks nothing.
 
+### Receiving after a tab crash
+
+Before sending a Stream Management acknowledgement, Fluux checkpoints that exact
+inbound count in the tab's session storage. If the renderer dies without a chance
+to save on unload, a reload uses the checkpoint only for the matching session
+and only if it is ahead of the session snapshot. This lets the resumed stream
+count from where the server may already have stopped keeping stanzas. Stanzas
+received after the last acknowledgement can still be replayed. The checkpoint
+does not extend the saved resumption window or change the outgoing queue.
+
 ### Stream Management resumption window
 
 The client asks the server to keep a dropped session resumable for

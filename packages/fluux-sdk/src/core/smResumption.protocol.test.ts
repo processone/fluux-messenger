@@ -11,6 +11,7 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { parse } from 'ltx'
 import type { AddressInfo, Socket } from 'node:net'
 import { createHmac } from 'node:crypto'
+import { once } from 'node:events'
 import { XMPPClient, bindStoresForTesting, getInternalSurfaceForTesting } from './XMPPClient'
 import { createMockStores } from './test-utils'
 import type { SessionState, StorageAdapter } from './types'
@@ -19,6 +20,7 @@ import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { createInMemoryFastTokenStorage, saveFastToken } from './fastTokenStorage'
 import { localStorageMock } from './sideEffects.testHelpers'
+import { sessionStorageAdapter } from '../utils/sessionStorageAdapter'
 
 Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock, writable: true })
 
@@ -34,6 +36,9 @@ async function until(cond: () => boolean, ms = 15000) {
 }
 
 interface Seen { name: string; attrs: Record<string, unknown>; ns?: string }
+
+const chatStanza = (id: string, body: string) =>
+  `<message xmlns="jabber:client" from="bob@example.com/phone" to="alice@example.com/web" type="chat" id="${id}"><body>${body}</body></message>`
 
 class ControlledServer {
   wss!: WebSocketServer
@@ -200,6 +205,12 @@ class ControlledServer {
     })
   }
   get port() { return (this.wss.address() as AddressInfo).port }
+  sendChat(id: string, body: string) {
+    for (const socket of this.sockets) {
+      socket.send(chatStanza(id, body))
+      this.sent++
+    }
+  }
   /** Ask the client how many stanzas it has handled. */
   requestAck() { for (const s of this.sockets) s.send(`<r xmlns="${SM}"/>`) }
   drop() { for (const s of this.sockets) s.close(1001) }
@@ -262,6 +273,12 @@ function memoryStorage() {
   } satisfies StorageAdapter
 }
 
+
+const stubSessionStorage = (entries: Map<string, string>) => vi.stubGlobal('sessionStorage', {
+  getItem: (key: string) => entries.get(key) ?? null,
+  setItem: (key: string, value: string) => { entries.set(key, value) },
+  removeItem: (key: string) => { entries.delete(key) },
+})
 
 describe('stream management resumption against a controlled XMPP server', { timeout: 30_000 }, () => {
   let server: ControlledServer
@@ -410,6 +427,49 @@ describe('stream management resumption against a controlled XMPP server', { time
     server.requestAck()
     await until(() => server.count('a') > acks)
     expect(Number(server.last('a')!.attrs.h)).toBe(server.sent)
+  })
+
+  // FLM-1236: a renderer crash can follow an ack without running the SDK's unload save.
+  it.each(['active', 'inactive'] as const)('resumes from the last ack sent by an %s page without an unload save', async (activity) => {
+    stubSessionStorage(new Map())
+    const received: string[] = []
+    const openPage = async () => {
+      client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter, shouldAutoReconnect: () => false })
+      bindStoresForTesting(client, createMockStores())
+      client.onStanza(stanza => {
+        if (stanza.name === 'message') received.push(String(stanza.attrs.id))
+      })
+      await client.connect({
+        jid: 'alice@example.com', password: 'secret', server: `ws://localhost:${server.port}`,
+        skipDiscovery: true, resource: 'web',
+      })
+    }
+    await openPage()
+    await until(() => server.count('enable') === 1 && client.getStreamManagementState() !== null)
+    server.answering = false
+    server.sendChat('before-crash', 'See you at the station')
+    await until(() => received.includes('before-crash'))
+    const before = server.sent
+    const acksBeforeCrash = server.count('a')
+    if (activity === 'inactive') client.setClientState('inactive')
+    else server.requestAck()
+    await until(() => server.count('a') > acksBeforeCrash)
+    expect(server.last('a')?.attrs.h).toBe(String(before))
+
+    const closed = Promise.all([...server.sockets].map(socket => once(socket, 'close')))
+    server.drop()
+    await closed
+    server.held = [chatStanza('while-away', 'I am on platform two')]
+    await openPage()
+    await until(() => received.includes('while-away'))
+    expect(server.count('enable')).toBe(1)
+    expect(server.last('resume')?.attrs.h).toBe(String(before))
+
+    const acksAfterResume = server.count('a')
+    server.requestAck()
+    await until(() => server.count('a') > acksAfterResume)
+    expect(server.last('a')?.attrs.h).toBe(String(before + 1))
+    expect(received).toEqual(['before-crash', 'while-away'])
   })
 
   // Room messages sent while the client was away come back in that resend, stamped by the
@@ -685,11 +745,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       notDelivered.length = 0
       markIsSaved = true
       held.clear()
-      vi.stubGlobal('sessionStorage', {
-        getItem: (key: string) => held.get(key) ?? null,
-        setItem: (key: string, value: string) => { held.set(key, value) },
-        removeItem: (key: string) => { held.delete(key) },
-      })
+      stubSessionStorage(held)
     })
 
     it('is marked when the server refuses the resumption', async () => {

@@ -22,6 +22,7 @@ interface XmppClientAdaptationOptions {
     state: SmPatchState
     requestSeconds: number
     disableKeepalive?: boolean
+    checkpointInboundAck(session: string, h: number): void
     onResumedQueue(session: string, h: number): void
     onFeatures(element: Element): void
     onInlineResumption(): void
@@ -67,7 +68,7 @@ export function installXmppClientAdaptations(
       sm.requestAckInterval = 24 * 60 * 60 * 1000
     }
 
-    patchSmAckDebounce(options.streamManagement.state, xmppClient)
+    patchSmAckDebounce(options.streamManagement.state, xmppClient, options.streamManagement.checkpointInboundAck)
     patchSmAckQueue(sm)
     patchSmInboundCount(xmppClient)
     patchSmOutboundCount(xmppClient)

@@ -82,6 +82,7 @@ export interface SmUnconfirmedMessage {
 }
 
 const unconfirmedStorageKey = (jid: string) => `fluux:session-unconfirmed:${jid}`
+const inboundAckStorageKey = (jid: string) => `fluux:session-inbound-ack:${jid}`
 
 /**
  * The conversation messages among a client's unacknowledged stanzas. A message
@@ -432,6 +433,29 @@ export class SmPersistence {
 
   // ── Storage operations ────────────────────────────────────────────────────
 
+  /** Keep an ack independent of the full snapshot, which an async save can finish writing later. */
+  checkpointInboundAck(jid: string, id: string, inbound: number): void {
+    if (!this.deps.storageAdapter) return
+    try {
+      sessionStorage.setItem(inboundAckStorageKey(jid), JSON.stringify({ id, inbound }))
+    } catch {
+      // A live stream still owes the server an acknowledgement without browser storage.
+    }
+  }
+
+  private readInboundAck(jid: string, id: string): number {
+    try {
+      const ack: unknown = JSON.parse(sessionStorage.getItem(inboundAckStorageKey(jid)) ?? 'null')
+      if (ack && typeof ack === 'object' && 'id' in ack && ack.id === id && 'inbound' in ack &&
+        typeof ack.inbound === 'number' && Number.isSafeInteger(ack.inbound) && ack.inbound >= 0) {
+        return ack.inbound
+      }
+    } catch {
+      // A missing or unreadable checkpoint leaves the session snapshot usable.
+    }
+    return 0
+  }
+
   /**
    * Persist SM state + joined rooms to async storage.
    * Called after SM enabled/resumed events.
@@ -529,7 +553,8 @@ export class SmPersistence {
         const loaded = this.restore({
           id: state.smId,
           boundJid: state.boundJid,
-          inbound: state.smInbound,
+          // A normal unload can capture more than the last ack. Never let a checkpoint rewind it.
+          inbound: Math.max(state.smInbound ?? 0, this.readInboundAck(jid, state.smId)),
           outbound: state.smOutbound,
           timestamp: state.timestamp,
           windowMs: state.smWindowMs,
@@ -546,6 +571,11 @@ export class SmPersistence {
   /** Clear SM state from storage (manual disconnect). */
   async clear(jid: string): Promise<void> {
     this.writeUnconfirmed(jid, [])
+    try {
+      sessionStorage.removeItem(inboundAckStorageKey(jid))
+    } catch {
+      // Clearing the session snapshot still prevents resuming from the checkpoint alone.
+    }
     if (!this.deps.storageAdapter) {
       return
     }
