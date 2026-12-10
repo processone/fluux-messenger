@@ -1226,6 +1226,33 @@ describe('retraction propagates to the cache and the search index', () => {
       }
     })
 
+    it.each(['account switch', 'logout'] as const)('drops a failed room-retraction snapshot when %s retires its recovery scope', async action => {
+      roomStore.getState().addRoom(room(), [])
+      const target = roomMessage({ stanzaId: 'old-station-directions', occupantId: 'occ-alice' })
+      const key = `fluux-room-pending-retractions:${SCOPE}`
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+      const recovery = new InboundRecovery(() => {})
+      try {
+        recovery.deliver('room-session', 1, target, () => {
+          roomStore.getState().recordPendingRetraction(ROOM, target.stanzaId!, target.from, target.occupantId, undefined, target)
+        })
+        expect(roomStore.getState().pendingRetractions.get(ROOM)).toMatchObject([{ targetId: target.stanzaId }])
+        expect(localStorage.getItem(key)).toBeNull()
+        if (action === 'account switch') {
+          setStorageScopeJid(OTHER_SCOPE)
+          roomStore.getState().switchAccount(OTHER_SCOPE)
+        } else roomStore.getState().reset()
+        vi.advanceTimersByTime(1000)
+        expect(localStorage.getItem(key)).toBeNull()
+        expect(localStorage.getItem(`fluux-room-pending-retractions:${OTHER_SCOPE}`)).toBeNull()
+        expect(recovery.through('room-session', 1)).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+      await settle()
+    })
+
     it('finds an earlier room tombstone through a lower identity tier', async () => {
       const early = roomMessage({ occupantId: 'occ-alice' })
       await messageCache.saveMessage('room', early)

@@ -168,9 +168,10 @@ message, including a reply to a locally sent message, needs saved conversation
 metadata that includes the arrival so the app can find the body and recover
 unread state after reload. Saving an outgoing preview is not enough. Chat
 arrivals share the normal throttled metadata snapshot and wait for it to commit.
-A failed snapshot that can release acknowledgements gets one retry in the next
-throttle window; a newer snapshot for the same account takes its place.
-Retractions wait for a durable deletion or a durable pending record. When the
+A failed snapshot that can release acknowledgements gets one delayed retry.
+A newer snapshot for the same account can replace it, but a flush cannot spend
+that retry early. Chat and room retractions wait for a durable deletion or a
+durable pending record. When the
 missing target arrives, the pending record stays on disk until the verified
 ledger entry commits. The chat and room stores apply verified deletions before
 showing replayed messages, even if the cached target did not survive the crash.

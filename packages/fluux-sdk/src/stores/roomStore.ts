@@ -84,7 +84,7 @@ import { buildScopedStorageKey, captureStorageScope, getStorageScopeJid } from '
 import { resolveCoverageBottom } from './shared/mamCoverage'
 import { createArchiveMerge, type ArchiveMergeOptions } from './archiveMerge'
 import { createReadTracker, readFieldsOf, withDivider, type ReadStateView } from './readTracker'
-import { schedule, flush as flushThrottledStorage } from './shared/throttledStorage'
+import { schedule, cancel, flushKey, flush as flushThrottledStorage } from './shared/throttledStorage'
 import { ensureRetractionLedgerForArrival, isRetractionLedgerReady } from '../utils/retractedIdentities'
 import { scheduleDurableMaps, cancelDurableMaps, forgetAllDurableMapBaselines, noteCoverageTransition } from './shared/durableMapPersist'
 // Sliding-window bound (messages kept resident per room; rest live in IndexedDB + MAM). Read via
@@ -388,13 +388,44 @@ function loadPendingRetractionsFromStorage(jid?: string | null): Map<string, Pen
   return new Map()
 }
 
-function savePendingRetractionsToStorage(pending: Map<string, PendingRetraction[]>, jid?: string | null): boolean {
-  try {
-    localStorage.setItem(getRoomPendingRetractionsStorageKey(jid), JSON.stringify([...pending.entries()]))
-    return true
-  } catch {
-    return false
+interface PendingRoomRecovery {
+  scope: string | null
+  roomJid: string
+  record: PendingRetraction
+  onSnapshot: (containsRecord: boolean) => void
+  finish: () => void
+}
+
+const pendingRoomRecoveries = new Set<PendingRoomRecovery>()
+let roomPendingWriteKey: string | undefined
+
+function cancelRoomPendingRecovery(): void {
+  pendingRoomRecoveries.clear()
+  if (roomPendingWriteKey) cancel(roomPendingWriteKey)
+  roomPendingWriteKey = undefined
+}
+
+function coversRoomRetraction(saved: PendingRetraction, requested: PendingRetraction): boolean {
+  return saved.targetId === requested.targetId && saved.actorJid === requested.actorJid
+    && saved.actorOccupantId === requested.actorOccupantId && (!requested.moderation || !!saved.moderation)
+}
+
+function savePendingRetractionsToStorage(pending: Map<string, PendingRetraction[]>, scope = getStorageScopeJid()): void {
+  const key = getRoomPendingRetractionsStorageKey(scope)
+  const produce = () => JSON.stringify([...pending.entries()])
+  // Cleanup of a retired account must not queue a write that can outlive its data.
+  if (scope !== getStorageScopeJid()) {
+    try { localStorage.setItem(key, produce()) } catch { /* Leave the already-saved record. */ }
+    return
   }
+  roomPendingWriteKey = key
+  schedule(key, produce, () => {
+    for (const recovery of pendingRoomRecoveries) {
+      if (recovery.scope !== scope) continue
+      recovery.onSnapshot(pending.get(recovery.roomJid)?.some(record => coversRoomRetraction(record, recovery.record)) ?? false)
+    }
+  })
+  flushKey(key)
 }
 
 // Serializes this store's archive-page writes; see shared/archiveSaveChain.ts.
@@ -859,6 +890,11 @@ function resolveRoomPendingRetractions(
       )).then(results => results.every(Boolean))
   void durability.then(confirmed => {
     if (!confirmed || !isCurrent()) return
+    const retired = [...resolvedRecords]
+    for (const recovery of pendingRoomRecoveries) {
+      if (recovery.scope === accountScope && recovery.roomJid === roomJid
+        && retired.some(record => coversRoomRetraction(record, recovery.record))) recovery.finish()
+    }
     roomStore.setState(current => {
       const existing = current.pendingRetractions.get(roomJid)
       if (!existing) return current
@@ -2207,6 +2243,7 @@ export const roomStore = createStore<RoomState>()(
     // loadRoomReadState(A) against a blob predating A's last mutations, and
     // that stale load becomes the live state.
     flushThrottledStorage()
+    cancelRoomPendingRecovery()
     // The account switch must not reuse another account's structural baseline.
     forgetAllDurableMapBaselines()
     // In-flight archive-save gates belong to the previous account; their
@@ -2232,6 +2269,7 @@ export const roomStore = createStore<RoomState>()(
     roomCacheEpoch++
     roomEntityEpoch.clear()
     roomReadTracker.resetForLogout()
+    cancelRoomPendingRecovery()
     // Note: We don't clear IndexedDB on reset - room messages are valuable cache
     // They will be cleared when rooms are explicitly removed or user logs out
     // (The connection store's reset handles full logout cleanup via clearAllMessages)
@@ -2987,6 +3025,7 @@ export const roomStore = createStore<RoomState>()(
   recordPendingRetraction: (roomJid, targetId, actorJid, actorOccupantId, moderation, arrival) => {
     const recover = arrival && holdInboundRecovery(arrival)
     const storageScopeAtStart = getStorageScopeJid()
+    const isCurrent = captureRoomCacheRead(roomJid)
     const record: PendingRetraction = {
       targetId,
       ...(moderation && { moderation }),
@@ -3022,16 +3061,30 @@ export const roomStore = createStore<RoomState>()(
       } }) ?? state
     })
 
+    const before = get().pendingRetractions
     set((state) => {
       const existing = state.pendingRetractions.get(roomJid) ?? []
       const next = addPendingRetraction(existing, record)
       if (next === existing) return state
-      const nextPending = new Map(state.pendingRetractions)
-      nextPending.set(roomJid, next)
-      if (!recover) savePendingRetractionsToStorage(nextPending)
-      return { pendingRetractions: nextPending }
+      return { pendingRetractions: new Map(state.pendingRetractions).set(roomJid, next) }
     })
-    const pendingSaved = recover && savePendingRetractionsToStorage(get().pendingRetractions, storageScopeAtStart)
+    // A snapshot is sufficient only once the cache probe rules out a saved target.
+    let pendingSaved = false
+    let targetAbsent = false
+    const finish = () => {
+      if (recovery) pendingRoomRecoveries.delete(recovery)
+      if (isCurrent() || isCurrent.discarded()) recover?.()
+    }
+    const recovery: PendingRoomRecovery | undefined = recover ? {
+      scope: storageScopeAtStart, roomJid, record, finish,
+      onSnapshot: containsRecord => {
+        pendingSaved = containsRecord
+        if (pendingSaved && targetAbsent) finish()
+      },
+    } : undefined
+    if (recovery) pendingRoomRecoveries.add(recovery)
+    const pending = get().pendingRetractions
+    if (recover || pending !== before) savePendingRetractionsToStorage(pending, storageScopeAtStart)
 
     // The target is not resident, but it may well be CACHED — and the cache is
     // where its identity is still canonical. Resolve and tombstone it there now,
@@ -3039,10 +3092,11 @@ export const roomStore = createStore<RoomState>()(
     void retractUnresidentRoomTarget(roomJid, record, storageScopeAtStart).then((outcome) => {
       if (outcome === 'unconfirmed') return
       if (outcome === 'pending') {
-        if (pendingSaved) recover?.()
+        targetAbsent = true
+        if (pendingSaved) finish()
         return
       }
-      recover?.()
+      finish()
       if (getStorageScopeJid() !== storageScopeAtStart) {
         // The account switched during the probe, so the live state is another
         // account's. The settled record is removed from the starting account's

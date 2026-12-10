@@ -25,7 +25,7 @@ import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentitie
 import * as searchIndex from '../utils/searchIndex'
 import { openDB } from 'idb'
 import * as chatPersistence from '../stores/shared/throttledStorage'
-import { NS_CHATSTATES, NS_RETRACT } from './namespaces'
+import { NS_CHATSTATES, NS_MESSAGE_MODERATE, NS_RETRACT, NS_STANZA_ID } from './namespaces'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { createInMemoryFastTokenStorage, saveFastToken } from './fastTokenStorage'
@@ -677,18 +677,23 @@ describe('stream management resumption against a controlled XMPP server', { time
 
     const savedChatState = () => JSON.parse(localStorage.getItem(chatKey) ?? 'null')?.state
 
-    function failNextChatMetadataWrite() {
+    function failMetadataWrites(storageKey = chatKey, { held = false } = {}) {
       const failed = deferred()
       const setItem = localStorageMock.setItem.getMockImplementation()!
       let attempts = 0
+      let unavailable = true
       vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
-        if (key === chatKey && ++attempts === 1) {
-          failed.resolve()
-          throw new Error('Chat metadata storage is temporarily unavailable')
+        if (key === storageKey) {
+          attempts++
+          if (unavailable) {
+            unavailable = held
+            failed.resolve()
+            throw new Error('Metadata storage is temporarily unavailable')
+          }
         }
         setItem(key, value)
       })
-      return { failed: failed.promise, attempts: () => attempts }
+      return { failed: failed.promise, attempts: () => attempts, restoreWrites: () => { unavailable = false } }
     }
 
     it.each([
@@ -775,7 +780,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       const before = server.sent
       expect(await readAck()).toBe(before)
       chatStore.setState({ activeConversationId: carol })
-      const { failed, attempts } = failNextChatMetadataWrite()
+      const { failed, attempts } = failMetadataWrites()
       const id = 'last-station-update'
       const body = 'The front entrance is open'
       server.sendChat(id, body)
@@ -817,18 +822,85 @@ describe('stream management resumption against a controlled XMPP server', { time
 
     const retract = (target: string) => server.sendStanza(`<message xmlns="jabber:client" from="${bob}/phone" to="${alice}/web" type="chat" id="retract-${target}"><retract xmlns="${NS_RETRACT}" id="${target}"/></message>`)
 
-    it('acknowledges a pending retraction only after its failed snapshot is saved on retry', async () => {
+    it.each(['idle', 'active'] as const)('acknowledges a pending chat retraction after its failed snapshot retries from an %s window', async window => {
       const before = server.sent
       expect(await readAck()).toBe(before)
-      chatStore.setState({ activeConversationId: carol })
-      const { failed } = failNextChatMetadataWrite()
+      if (window === 'active') chatStore.setState({ activeConversationId: carol })
+      const { failed, attempts, restoreWrites } = failMetadataWrites(chatKey, { held: true })
       const id = 'station-directions-awaiting-delivery'
       retract(id)
       await failed
       expect(await readAck({ flushMetadata: false })).toBe(before)
+      expect(attempts()).toBe(1)
       expect(new Map(savedChatState()?.pendingRetractions).has(bob)).toBe(false)
+      restoreWrites()
       await until(() => Number(server.last('a')?.attrs.h) === before + 1, 4000)
       expect(new Map(savedChatState()?.pendingRetractions).get(bob)).toMatchObject([{ targetId: id }])
+      expect(attempts()).toBe(2)
+    })
+
+    const room = 'travel-team@conference.example.com'
+    const roomPendingKey = `fluux-room-pending-retractions:${alice}`
+    const pendingRoomSnapshot = () => new Map(JSON.parse(localStorage.getItem(roomPendingKey) ?? '[]'))
+    const retractInRoom = (id: string, moderation: boolean) => server.sendStanza(
+      `<message xmlns="jabber:client" from="${room}${moderation ? '' : '/bob'}" to="${alice}/web" type="groupchat" id="retract-${id}">` +
+      `<retract xmlns="${NS_RETRACT}" id="${id}">` +
+      (moderation ? `<moderated xmlns="${NS_MESSAGE_MODERATE}" by="${room}/admin"/>` : '') +
+      '</retract></message>',
+    )
+
+    async function joinReviewRoom() {
+      roomStore.getState().reset()
+      localStorage.removeItem(roomPendingKey)
+      server.answering = true
+      await client.rooms.joinRoom(room, 'alice')
+      await until(() => roomStore.getState().rooms.get(room)?.joined === true)
+      server.answering = false
+    }
+
+    it.each(['participant retraction', 'room-service moderation'] as const)('acknowledges a pending %s only after the account snapshot retry', async kind => {
+      await joinReviewRoom()
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const { failed, attempts, restoreWrites } = failMetadataWrites(roomPendingKey, { held: true })
+      const id = 'room-directions-not-yet-delivered'
+      const moderation = kind === 'room-service moderation'
+      try {
+        retractInRoom(id, moderation)
+        await failed
+        expect(await readAck({ flushMetadata: false })).toBe(before)
+        expect(attempts()).toBe(1)
+        expect(pendingRoomSnapshot().has(room)).toBe(false)
+        restoreWrites()
+        await until(() => Number(server.last('a')?.attrs.h) === before + 1, 4000)
+        expect(pendingRoomSnapshot().get(room)).toMatchObject([{ targetId: id,
+          ...(moderation ? { actorJid: room, moderation: { isModerated: true } } : { actorJid: `${room}/bob` }),
+        }])
+        expect(attempts()).toBe(2)
+      } finally {
+        roomStore.getState().reset()
+        localStorage.removeItem(roomPendingKey)
+      }
+    })
+
+    it('acknowledges a pending room retraction when a durable replacement wins the snapshot retry', async () => {
+      await joinReviewRoom()
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const { failed } = failMetadataWrites(roomPendingKey, { held: true })
+      const id = 'room-directions-replaced-before-save'
+      try {
+        retractInRoom(id, false)
+        await failed
+        expect(await readAck({ flushMetadata: false })).toBe(before)
+        server.sendStanza(`<message xmlns="jabber:client" from="${room}/bob" to="${alice}/web" type="groupchat" id="${id}"><body>Use the old station entrance</body><stanza-id xmlns="${NS_STANZA_ID}" by="${room}" id="${id}"/></message>`)
+        await vi.waitFor(async () => expect((await messageCache.getMessage('room', room, id))?.isRetracted).toBe(true))
+        expect(await readAck({ flushMetadata: false })).toBe(before + 2)
+        expect(pendingRoomSnapshot().has(room)).toBe(false)
+      } finally {
+        roomStore.getState().reset()
+        localStorage.removeItem(roomPendingKey)
+      }
     })
 
     it('keeps an acknowledged pending retraction on disk while the target and verified ledger writes are held', async () => {

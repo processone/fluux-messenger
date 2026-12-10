@@ -147,6 +147,22 @@ describe('throttledStorage', () => {
     },
   )
 
+  it('leaves a failed leading write for its delayed retry when explicit and lifecycle flushes follow', () => {
+    const snapshot = JSON.stringify({ pendingRetractions: [{ targetId: 'old-station-directions' }] })
+    const saved = vi.fn()
+    localStorageMock.setItem.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+    schedule(KEY, () => snapshot, saved)
+    flushKey(KEY)
+    flush()
+    expect(writeCount()).toBe(1)
+    expect(localStorage.getItem(KEY)).toBeNull()
+    expect(saved).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1000)
+    expect(writeCount()).toBe(2)
+    expect(localStorage.getItem(KEY)).toBe(snapshot)
+    expect(saved).toHaveBeenCalledOnce()
+  })
+
   it('stops retrying a recovery-bearing snapshot after the second failure', () => {
     const saved = vi.fn()
     localStorageMock.setItem

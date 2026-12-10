@@ -157,10 +157,11 @@ export function schedule(key: string, produce: () => string, onSaved?: () => voi
  */
 export function flushKey(key: string): void {
   const entry = entries.get(key)
-  if (!entry) return
+  // A second flush in the same turn must not spend the delayed retry.
+  if (!entry || entry.retrying) return
   clearTimeout(entry.timer)
   entries.delete(key)
-  if (entry.pending && !write(key, entry.pending)) retryOrClose(key, entry.pending, entry.retrying)
+  if (entry.pending && !write(key, entry.pending)) retryOrClose(key, entry.pending)
 }
 
 /**
