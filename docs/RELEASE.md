@@ -7,6 +7,10 @@ and run `npm run platform:qualify -- <evidence.json> <full-commit-sha>` against 
 release candidate. Report missing platform evidence explicitly; green build jobs
 alone do not establish application or physical-device behavior.
 
+For the separate Windows MSIX distribution, see the [Microsoft Store release
+brief](store/MICROSOFT_STORE.md) for listing, certification and Stable update
+checks. GitHub installers retain their own update path.
+
 ## macOS communication profile and update check
 
 macOS releases alone pass `src-tauri/tauri.release-macos.conf.json`, retaining
