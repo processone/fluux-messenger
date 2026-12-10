@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 
@@ -31,7 +31,9 @@ for arg do
   esac
   set -- "$@" "$arg"
 done
-exec /usr/sbin/lsof "$@"
+# Skip this shim but keep the caller's search path, including any addition from run.sh.
+export PATH="\${PATH#*:}"
+exec lsof "$@"
 `, { mode: 0o755 })
   writeFileSync(join(bin, 'ps'), '#!/bin/sh\n/bin/ps "$@" | grep -F -- "$LAB_TEST_ROOT/"\n', { mode: 0o755 })
   writeFileSync(join(bin, 'open'), '#!/bin/sh\n: >"$LAB_TEST_OPENED"\nexit 1\n', { mode: 0o755 })
@@ -90,13 +92,13 @@ test('run.sh refuses another lab executable before it owns the socket', onMac, a
   const { root, socket, assertRefused } = checkout(t)
   const binary = join(root, 'another worktree/Fluux Startup Lab.app/Contents/MacOS/fluux')
   mkdirSync(dirname(binary), { recursive: true })
-  execFileSync('/usr/bin/cc', ['-x', 'c', '-', '-o', binary], {
-    input: '#include <stdio.h>\nint main(void) { puts("ready"); fflush(stdout); getchar(); return 0; }\n',
-    timeout: 10000,
-  })
-  const otherCopy = spawn(binary, [], { stdio: ['pipe', 'pipe', 'inherit'] })
+  // Darwin reports the invoked path; copying a system binary can make macOS refuse execution.
+  symlinkSync('/bin/cat', binary)
+  const otherCopy = spawn(binary, ['-u'], { stdio: ['pipe', 'pipe', 'inherit'] })
   const stopped = stopAfterTest(t, otherCopy)
-  const [ready] = await once(otherCopy.stdout, 'data')
+  const echo = once(otherCopy.stdout, 'data')
+  otherCopy.stdin.write('ready\n')
+  const [ready] = await echo
   assert.equal(ready.toString(), 'ready\n')
   assert.equal(existsSync(socket), false)
   assertRefused()
