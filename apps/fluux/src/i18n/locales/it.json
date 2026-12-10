@@ -108,6 +108,7 @@
         "yesterday": "ieri",
         "daysAgo": "{{count}} giorni fa",
         "weeksAgo": "{{count}} settimane fa",
+        "weeksAgo_one": "{{count}} settimana fa",
         "changeStatus": "Cambia stato",
         "localTime": "Ora locale del contatto",
         "monthsAgo": "{{count}} mesi fa",
