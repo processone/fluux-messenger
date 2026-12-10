@@ -46,7 +46,7 @@ struct FileAccessRegression {
             }
             func check(_ name: String, _ config: String, _ expectedStage: String?, _ operation: String,
                        _ metadata: String, _ matches: String) throws {
-                // The expected numeric code is a separate actual Foundation reading, not the writer's output.
+                // Independent Foundation attempts own the expected domains and codes, not the formatter.
                 let original = try nativeFailure {
                     if operation == "stage-open" {
                         let handle = try FileHandle(forWritingTo: URL(fileURLWithPath: config + ".stages"))
@@ -65,6 +65,11 @@ struct FileAccessRegression {
                 else if original.domain == NSCocoaErrorDomain { try require(failure.fields[1] == "cocoa") }
                 else { throw CheckFailure.prerequisite }
                 if let underlying = original.userInfo[NSUnderlyingErrorKey] as? NSError {
+                    switch underlying.domain {
+                    case NSPOSIXErrorDomain: try require(failure.fields[3] == "posix")
+                    case NSCocoaErrorDomain: try require(failure.fields[3] == "cocoa")
+                    default: try require(failure.fields[3] == "other")
+                    }
                     try require(failure.fields[4] == String(underlying.code))
                 } else { try require(failure.fields[3] == "none" && failure.fields[4] == "unknown") }
                 try require(failure.fields[5] == metadata && failure.fields[9] == matches)
