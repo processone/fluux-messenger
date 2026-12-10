@@ -23,6 +23,27 @@
         "dismiss": "Warrab"
     },
     "login": {
+        "certificate": {
+            "review": "Irrevedi ċ-ċertifikat",
+            "intro": "Fluux ma setax jiċċekkja min ħareġ dan iċ-ċertifikat. Jekk l-amministratur tas-server tak il-marka tas-swaba' SHA-256 tiegħu, tista' tiċċekkjaha hawn taħt. Il-password tintbagħat biss wara li tafda ċ-ċertifikat u l-konnessjoni tkun ġiet iċċekkjata.",
+            "account": "Kont",
+            "domain": "Server",
+            "address": "Indirizz",
+            "validity": "Validu minn {{from}} sa {{to}}",
+            "fingerprint": "Marka tas-swaba' SHA-256",
+            "paste": "Marka tas-swaba' mingħand l-amministratur tas-server (mhux obbligatorju)",
+            "risk": "Jekk titliha vojta, int tafda ċ-ċertifikat murni mingħajr ma tiċċekkjah. Kull min kapaċi jintercetta din il-konnessjoni jista' jippreżenta ċertifikat differenti.",
+            "mismatch": "Il-marka tas-swaba' ma taqbilx.",
+            "trust": "Afda u erġa' pprova",
+            "cancel": "Ikkanċella",
+            "changedTitle": "Iċ-ċertifikat inbidel",
+            "trusted": "Ċertifikat li fdajt",
+            "sent": "Ċertifikat li bagħat is-server",
+            "forget": "Insa ċ-ċertifikat",
+            "forgotten": "Iċ-ċertifikat ġie minsi. L-aċċess li jmiss se juża l-kontrolli tas-soltu taċ-ċertifikati.",
+            "notReviewable": "Dan iċ-ċertifikat skada jew inħareġ għal isem ieħor, għalhekk ma jistax jiġi fdat.",
+            "failed": "Ma kienx possibbli titlesta din il-pass: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Ikkonnettja mas-server XMPP tiegħek",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Iċ-ċertifikat tal-server skada. Ikkuntattja l-amministratur tal-server. Jekk l-indirizz huwa żbaljat, editja l-qasam tal-server hawn taħt.",
                 "nameMismatch": "Iċ-ċertifikat tal-server inħareġ għal isem host differenti. Iċċekkja l-indirizz tal-server hawn taħt jew ikkuntattja l-amministratur tal-server.",
                 "untrusted": "Iċ-ċertifikat tal-server huwa ffirmat waħdu jew maħruġ minn awtorità mhux magħrufa, għalhekk ma jistax jiġi fdat. Iċċekkja l-indirizz tal-server jew ikkuntattja l-amministratur tal-server.",
-                "generic": "Ma setax jiġi vverifikat iċ-ċertifikat tas-sigurtà tal-server. Iċċekkja l-indirizz tal-server hawn taħt jew ikkuntattja l-amministratur tal-server."
+                "generic": "Ma setax jiġi vverifikat iċ-ċertifikat tas-sigurtà tal-server. Iċċekkja l-indirizz tal-server hawn taħt jew ikkuntattja l-amministratur tal-server.",
+                "changed": "Is-server bagħat ċertifikat differenti minn dak li fdajt għal dan il-kont, għalhekk il-bidu tas-sessjoni twaqqaf. Iċċekkja mal-amministratur tas-server qabel tafda dak il-ġdid."
             }
         },
         "advancedMode": "Modalità avvanzata"
@@ -1443,6 +1465,8 @@
         "copyVersionInfo": "Ikkopja informazzjoni tal-verżjoni"
     },
     "profile": {
+        "trustedCertificate": "Ċertifikat fdat",
+        "trustedCertificateDescription": "Fdajt dan iċ-ċertifikat tas-server għal {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Awtentikazzjoni",
         "deviceDetails": "Dettalji tal-apparati",
         "sessionId": "ID tas-sessjoni",
@@ -1493,7 +1517,8 @@
             "version": "Verżjoni TLS",
             "suite": "Sett ta’ ċifri",
             "group": "Grupp ta’ skambju taċ-ċwievet",
-            "identity": "Verifika tal-identità tas-server",
+            "identity": "Identità tas-server",
+            "identity_pinned": "Ċertifikat li fdajt",
             "identity_verified": "Ivverifikata",
             "identity_bypassed": "Inqabżet",
             "identity_unknown": "Mhux disponibbli",

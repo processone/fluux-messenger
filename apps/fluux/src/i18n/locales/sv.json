@@ -23,6 +23,27 @@
         "dismiss": "Avfärda"
     },
     "login": {
+        "certificate": {
+            "review": "Granska certifikatet",
+            "intro": "Fluux kunde inte kontrollera vem som har utfärdat certifikatet. Om serveradministratören gav dig dess SHA-256-fingeravtryck kan du kontrollera det nedan. Ditt lösenord skickas först när du har valt att lita på certifikatet och anslutningen har kontrollerats.",
+            "account": "Konto",
+            "domain": "Server",
+            "address": "Adress",
+            "validity": "Giltigt från {{from}} till {{to}}",
+            "fingerprint": "SHA-256-fingeravtryck",
+            "paste": "Fingeravtryck från serveradministratören (valfritt)",
+            "risk": "Om du lämnar fältet tomt litar du på det visade certifikatet utan att kontrollera det. Den som kan avlyssna den här anslutningen skulle kunna visa ett annat certifikat.",
+            "mismatch": "Fingeravtrycket stämmer inte.",
+            "trust": "Lita på det och försök igen",
+            "cancel": "Avbryt",
+            "changedTitle": "Certifikatet har ändrats",
+            "trusted": "Certifikat du litade på",
+            "sent": "Certifikat som servern skickade",
+            "forget": "Glöm certifikatet",
+            "forgotten": "Certifikatet är glömt. Nästa inloggning använder de vanliga certifikatkontrollerna.",
+            "notReviewable": "Certifikatet har gått ut eller utfärdats för ett annat namn, så det kan inte betraktas som tillförlitligt.",
+            "failed": "Det gick inte att slutföra det här steget: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Anslut till din XMPP-server",
         "jidLabel": "JID (Jabber-ID)",
@@ -59,7 +80,8 @@
                 "expired": "Serverns certifikat har löpt ut. Kontakta serveradministratören. Om adressen är fel, redigera serverfältet nedan.",
                 "nameMismatch": "Serverns certifikat har utfärdats för ett annat värdnamn. Kontrollera serveradressen nedan eller kontakta serveradministratören.",
                 "untrusted": "Serverns certifikat är självsignerat eller utfärdat av en okänd instans, så det kan inte betraktas som tillförlitligt. Kontrollera serveradressen eller kontakta serveradministratören.",
-                "generic": "Det gick inte att verifiera serverns säkerhetscertifikat. Kontrollera serveradressen nedan eller kontakta serveradministratören."
+                "generic": "Det gick inte att verifiera serverns säkerhetscertifikat. Kontrollera serveradressen nedan eller kontakta serveradministratören.",
+                "changed": "Servern skickade ett annat certifikat än det du litade på för det här kontot, så inloggningen stoppades. Kontrollera med serveradministratören innan du litar på det nya."
             }
         },
         "advancedMode": "Avancerat läge"
@@ -1435,6 +1457,8 @@
         "copyVersionInfo": "Kopiera versionsinformation"
     },
     "profile": {
+        "trustedCertificate": "Betrott certifikat",
+        "trustedCertificateDescription": "Du litade på det här servercertifikatet för {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autentisering",
         "deviceDetails": "Enhetsinformation",
         "sessionId": "Sessions-ID",
@@ -1485,7 +1509,8 @@
             "version": "TLS-version",
             "suite": "Krypteringssvit",
             "group": "Nyckelutbytesgrupp",
-            "identity": "Verifiering av serverns identitet",
+            "identity": "Serverns identitet",
+            "identity_pinned": "Certifikat du litade på",
             "identity_verified": "Verifierad",
             "identity_bypassed": "Kringgången",
             "identity_unknown": "Inte tillgängligt",

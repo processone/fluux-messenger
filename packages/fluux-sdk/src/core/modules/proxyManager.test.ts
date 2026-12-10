@@ -164,6 +164,63 @@ describe('ProxyManager', () => {
     })
   })
 
+  // Source: FLM-1215: a trusted certificate is honored only by native TLS, so such an account never
+  // reaches a WebSocket, and a failing native start is never recovered by one.
+  describe('trusted certificate', () => {
+    const withTrust = (trusted: boolean) => {
+      proxyAdapter.hasTrustedCertificate = vi.fn().mockResolvedValue(trusted)
+      return new ProxyManager(deps)
+    }
+
+    it('passes the account to the native start and marks the attempt native only', async () => {
+      vi.mocked(proxyAdapter.startProxy).mockResolvedValue(PROXY_RESULT)
+      const pm = withTrust(true)
+      expect(await pm.refreshTrustedCertificate('me@example.com')).toBe(true)
+      await pm.ensureProxy('example.com', 'example.com')
+      expect(proxyAdapter.startProxy).toHaveBeenCalledWith('example.com', undefined, { account: 'me@example.com' })
+      expect(pm.isNativeOnly()).toBe(true)
+    })
+
+    it('refuses a WebSocket target', async () => {
+      const pm = withTrust(true)
+      await pm.refreshTrustedCertificate('me@example.com')
+      await expect(pm.ensureProxy('wss://example.com/ws', 'example.com')).rejects.toMatchObject({ kind: 'connection-policy' })
+      expect(proxyAdapter.startProxy).not.toHaveBeenCalled()
+    })
+
+    it('does not fall back to a WebSocket when the native start fails', async () => {
+      vi.mocked(proxyAdapter.startProxy).mockRejectedValue(new Error('boom'))
+      const pm = withTrust(true)
+      await pm.refreshTrustedCertificate('me@example.com')
+      await expect(pm.ensureProxy('example.com', 'example.com')).rejects.toMatchObject({ kind: 'connection-policy' })
+      expect(pm.getProxyUrl()).toBeNull()
+    })
+
+    it('starts with the account and keeps WebSocket recovery when no certificate is trusted', async () => {
+      vi.mocked(proxyAdapter.startProxy).mockResolvedValue(PROXY_RESULT)
+      const pm = withTrust(false)
+      expect(await pm.refreshTrustedCertificate('me@example.com')).toBe(false)
+      await pm.ensureProxy('example.com', 'example.com')
+      expect(proxyAdapter.startProxy).toHaveBeenCalledWith('example.com', undefined, { account: 'me@example.com' })
+      expect(pm.isNativeOnly()).toBe(false)
+    })
+
+    it('does not reuse a listener started for another account', async () => {
+      vi.mocked(proxyAdapter.startProxy).mockResolvedValue(PROXY_RESULT)
+      const pm = withTrust(false)
+      await pm.refreshTrustedCertificate('a@example.com')
+      await pm.ensureProxy('example.com', 'example.com')
+      await pm.refreshTrustedCertificate('b@example.com')
+      await pm.ensureProxy('example.com', 'example.com')
+      expect(proxyAdapter.startProxy).toHaveBeenCalledTimes(2)
+    })
+
+    it('reads no record when the adapter has none to offer', async () => {
+      const pm = new ProxyManager(deps)
+      expect(await pm.refreshTrustedCertificate('me@example.com')).toBe(false)
+    })
+  })
+
   describe('stopProxy', () => {
     it('should stop proxy and clear cached URL', async () => {
       vi.mocked(proxyAdapter.startProxy).mockResolvedValue(PROXY_RESULT)

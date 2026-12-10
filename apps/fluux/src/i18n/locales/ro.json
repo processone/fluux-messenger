@@ -23,6 +23,27 @@
         "dismiss": "Respinge"
     },
     "login": {
+        "certificate": {
+            "review": "Examinează certificatul",
+            "intro": "Fluux nu a putut verifica cine a emis acest certificat. Dacă administratorul serverului ți-a dat amprenta SHA-256, o poți verifica mai jos. Parola este trimisă doar după ce ai avut încredere în certificat și conexiunea a fost verificată.",
+            "account": "Cont",
+            "domain": "Server",
+            "address": "Adresă",
+            "validity": "Valid de la {{from}} până la {{to}}",
+            "fingerprint": "Amprenta SHA-256",
+            "paste": "Amprenta de la administratorul serverului (opțional)",
+            "risk": "Dacă lași câmpul gol, ai încredere în certificatul afișat fără să-l verifici. Oricine poate intercepta această conexiune ar putea prezenta un alt certificat.",
+            "mismatch": "Amprenta nu se potrivește.",
+            "trust": "Acceptă și reîncearcă",
+            "cancel": "Anulează",
+            "changedTitle": "Certificat modificat",
+            "trusted": "Certificat în care ai avut încredere",
+            "sent": "Certificat trimis de server",
+            "forget": "Uită certificatul",
+            "forgotten": "Certificat uitat. Următoarea autentificare va folosi verificările obișnuite ale certificatelor.",
+            "notReviewable": "Acest certificat a expirat sau a fost emis pentru alt nume, deci nu poate fi de încredere.",
+            "failed": "Acest pas nu a putut fi finalizat: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Conectează-te la serverul tău XMPP",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "Certificatul serverului a expirat. Contactați administratorul serverului. Dacă adresa este greșită, editați câmpul serverului de mai jos.",
                 "nameMismatch": "Certificatul serverului a fost emis pentru un alt nume de gazdă. Verificați adresa serverului de mai jos sau contactați administratorul serverului.",
                 "untrusted": "Certificatul serverului este auto-semnat sau emis de o autoritate necunoscută, deci nu poate fi de încredere. Verificați adresa serverului sau contactați administratorul serverului.",
-                "generic": "Nu s-a putut verifica certificatul de securitate al serverului. Verificați adresa serverului de mai jos sau contactați administratorul serverului."
+                "generic": "Nu s-a putut verifica certificatul de securitate al serverului. Verificați adresa serverului de mai jos sau contactați administratorul serverului.",
+                "changed": "Serverul a trimis un certificat diferit de cel în care ai avut încredere pentru acest cont, așa că autentificarea a fost oprită. Verifică cu administratorul serverului înainte de a avea încredere în cel nou."
             }
         },
         "advancedMode": "Mod avansat"
@@ -1439,6 +1461,8 @@
         "copyVersionInfo": "Copiază informațiile despre versiune"
     },
     "profile": {
+        "trustedCertificate": "Certificat de încredere",
+        "trustedCertificateDescription": "Ai avut încredere în acest certificat de server pentru {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autentificare",
         "deviceDetails": "Detaliile dispozitivelor",
         "sessionId": "Identificatorul sesiunii",
@@ -1489,7 +1513,8 @@
             "version": "Versiune TLS",
             "suite": "Suită criptografică",
             "group": "Grup de schimb de chei",
-            "identity": "Verificarea identității serverului",
+            "identity": "Identitatea serverului",
+            "identity_pinned": "Certificat în care ai avut încredere",
             "identity_verified": "Verificată",
             "identity_bypassed": "Ocolită",
             "identity_unknown": "Indisponibil",

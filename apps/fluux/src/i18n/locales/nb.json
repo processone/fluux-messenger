@@ -23,6 +23,27 @@
         "dismiss": "Avvis"
     },
     "login": {
+        "certificate": {
+            "review": "Se gjennom sertifikatet",
+            "intro": "Fluux kunne ikke kontrollere hvem som har utstedt dette sertifikatet. Hvis serveradministratoren ga deg SHA-256-fingeravtrykket, kan du kontrollere det nedenfor. Passordet sendes først etter at du har valgt å stole på sertifikatet og tilkoblingen er kontrollert.",
+            "account": "Konto",
+            "domain": "Server",
+            "address": "Adresse",
+            "validity": "Gyldig fra {{from}} til {{to}}",
+            "fingerprint": "SHA-256-fingeravtrykk",
+            "paste": "Fingeravtrykk fra serveradministratoren (valgfritt)",
+            "risk": "Hvis du lar feltet stå tomt, stoler du på sertifikatet som vises uten å kontrollere det. Alle som kan avskjære denne tilkoblingen, kan presentere et annet sertifikat.",
+            "mismatch": "Fingeravtrykket samsvarer ikke.",
+            "trust": "Stol på det og prøv igjen",
+            "cancel": "Avbryt",
+            "changedTitle": "Sertifikatet er endret",
+            "trusted": "Sertifikat du stolte på",
+            "sent": "Sertifikat serveren sendte",
+            "forget": "Glem sertifikatet",
+            "forgotten": "Sertifikatet er glemt. Neste pålogging bruker de vanlige sertifikatkontrollene.",
+            "notReviewable": "Dette sertifikatet er utløpt eller utstedt til et annet navn, så det kan ikke stoles på.",
+            "failed": "Dette trinnet kunne ikke fullføres: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Koble til XMPP-serveren din",
         "jidLabel": "JID (Jabber-ID)",
@@ -59,7 +80,8 @@
                 "expired": "Serverens sertifikat er utløpt. Kontakt serveradministratoren. Hvis adressen er feil, rediger serverfeltet nedenfor.",
                 "nameMismatch": "Serverens sertifikat ble utstedt for et annet vertsnavn. Sjekk serveradressen nedenfor eller kontakt serveradministratoren.",
                 "untrusted": "Serverens sertifikat er selvsignert eller utstedt av en ukjent myndighet, så det kan ikke stoles på. Sjekk serveradressen eller kontakt serveradministratoren.",
-                "generic": "Serverens sikkerhetssertifikat kunne ikke bekreftes. Sjekk serveradressen nedenfor eller kontakt serveradministratoren."
+                "generic": "Serverens sikkerhetssertifikat kunne ikke bekreftes. Sjekk serveradressen nedenfor eller kontakt serveradministratoren.",
+                "changed": "Serveren sendte et annet sertifikat enn det du stolte på for denne kontoen, så påloggingen ble stoppet. Sjekk med serveradministratoren før du stoler på det nye."
             }
         },
         "advancedMode": "Avansert modus"
@@ -1435,6 +1457,8 @@
         "copyVersionInfo": "Kopier versjonsinformasjon"
     },
     "profile": {
+        "trustedCertificate": "Klarert sertifikat",
+        "trustedCertificateDescription": "Du stolte på dette serversertifikatet for {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Autentisering",
         "deviceDetails": "Enhetsdetaljer",
         "sessionId": "Økt-ID",
@@ -1485,7 +1509,8 @@
             "version": "TLS-versjon",
             "suite": "Krypteringspakke",
             "group": "Nøkkelutvekslingsgruppe",
-            "identity": "Bekreftelse av serverens identitet",
+            "identity": "Serverens identitet",
+            "identity_pinned": "Sertifikat du stolte på",
             "identity_verified": "Bekreftet",
             "identity_bypassed": "Omgått",
             "identity_unknown": "Ikke tilgjengelig",

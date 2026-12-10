@@ -2,7 +2,7 @@ import type { MouseEventHandler, ReactNode } from 'react'
 
 interface SettingsRowProps {
   label: string
-  description?: string
+  description?: ReactNode
   htmlFor?: string
   /**
    * When provided, the whole row becomes a full-width clickable button so the
@@ -17,6 +17,8 @@ interface SettingsRowProps {
   disabled?: boolean
   children?: ReactNode
   className?: string
+  /** Test hook for the row's own element. */
+  testId?: string
 }
 
 export function SettingsRow({
@@ -28,6 +30,7 @@ export function SettingsRow({
   disabled = false,
   children,
   className = '',
+  testId,
 }: SettingsRowProps) {
   const inner = (
     <>
@@ -45,6 +48,7 @@ export function SettingsRow({
     return (
       <button
         type="button"
+        data-testid={testId}
         onClick={onClick}
         disabled={disabled}
         className={`w-full text-start flex items-center justify-between gap-4 px-4 py-3 fluux-card-row-hover transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${className}`}
@@ -55,7 +59,7 @@ export function SettingsRow({
   }
 
   return (
-    <div className={`flex items-center justify-between gap-4 px-4 py-3 ${className}`}>
+    <div data-testid={testId} className={`flex items-center justify-between gap-4 px-4 py-3 ${className}`}>
       {inner}
     </div>
   )

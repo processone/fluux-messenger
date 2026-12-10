@@ -23,6 +23,27 @@
         "dismiss": "关闭"
     },
     "login": {
+        "certificate": {
+            "review": "查看证书",
+            "intro": "Fluux 无法检查此证书的颁发者。如果服务器管理员给了您它的 SHA-256 指纹，您可以在下方核对。只有在您信任该证书并且连接已通过检查后，才会发送您的密码。",
+            "account": "账户",
+            "domain": "服务器",
+            "address": "地址",
+            "validity": "有效期自 {{from}} 至 {{to}}",
+            "fingerprint": "SHA-256 指纹",
+            "paste": "服务器管理员提供的指纹（可选）",
+            "risk": "如果留空，您将在未经核对的情况下信任所显示的证书。任何能够拦截此连接的人都可能出示另一份证书。",
+            "mismatch": "指纹不匹配。",
+            "trust": "信任并重试",
+            "cancel": "取消",
+            "changedTitle": "证书已更改",
+            "trusted": "您信任的证书",
+            "sent": "服务器发送的证书",
+            "forget": "忘记证书",
+            "forgotten": "证书已忘记。下次登录将使用常规证书检查。",
+            "notReviewable": "此证书已过期或是为其他名称颁发的，因此无法信任。",
+            "failed": "无法完成此步骤：{{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "连接到您的 XMPP 服务器",
         "jidLabel": "JID (Jabber ID)",
@@ -59,7 +80,8 @@
                 "expired": "服务器证书已过期。请联系服务器管理员。如果地址有误，请在下方编辑服务器字段。",
                 "nameMismatch": "服务器证书是为其他主机名颁发的。请检查下方的服务器地址，或联系服务器管理员。",
                 "untrusted": "服务器证书是自签名的，或由未知机构颁发，因此无法信任。请检查服务器地址，或联系服务器管理员。",
-                "generic": "无法验证服务器的安全证书。请检查下方的服务器地址，或联系服务器管理员。"
+                "generic": "无法验证服务器的安全证书。请检查下方的服务器地址，或联系服务器管理员。",
+                "changed": "服务器发送的证书与您为此账户信任的证书不同，因此登录已停止。在信任新证书之前，请先咨询服务器管理员。"
             }
         },
         "advancedMode": "高级模式"
@@ -1435,6 +1457,8 @@
         "copyVersionInfo": "复制版本信息"
     },
     "profile": {
+        "trustedCertificate": "受信任的证书",
+        "trustedCertificateDescription": "您已信任 {{domain}} 的此服务器证书。SHA-256：{{fingerprint}}",
         "authentication": "身份验证",
         "deviceDetails": "设备详情",
         "sessionId": "会话 ID",
@@ -1485,7 +1509,8 @@
             "version": "TLS 版本",
             "suite": "密码套件",
             "group": "密钥交换组",
-            "identity": "服务器身份验证",
+            "identity": "服务器身份",
+            "identity_pinned": "您信任的证书",
             "identity_verified": "已验证",
             "identity_bypassed": "已绕过",
             "identity_unknown": "不可用",

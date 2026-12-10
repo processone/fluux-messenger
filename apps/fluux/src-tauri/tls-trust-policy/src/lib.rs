@@ -19,6 +19,9 @@ pub const RC4_SUITES: &[u16] = &[
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Identity {
     Verified,
+    /// The person trusted this exact server certificate as shown to them, whether or not they checked its fingerprint.
+    /// It ranks like `Verified`; the caller proves the pin match, name, dates and signature.
+    Pinned,
     Bypassed,
     Unknown,
 }
@@ -95,7 +98,7 @@ pub fn classify(evidence: Evidence) -> Classification {
         Status::IdentityUnverified
     } else if !obsolete.is_empty() {
         Status::Obsolete
-    } else if evidence.identity != Identity::Verified {
+    } else if !matches!(evidence.identity, Identity::Verified | Identity::Pinned) {
         Status::Unknown
     } else if let (Some(version), Some(group), Some(suite)) =
         (evidence.version, evidence.group, evidence.suite)
@@ -236,6 +239,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    // The approved identity-line answer: a certificate the person trusted ranks exactly like a
+    // verified one, so every level and minimum row matches; only a bypass stays unranked.
+    #[test]
+    fn a_pinned_identity_ranks_like_a_verified_one() {
+        let combos = [
+            (0x0303, 0x001d, 0xc02f),
+            (0x0304, 0x0017, 0x1302),
+            (0x0304, 0x11ec, 0x1301),
+            (0x0304, 0x001d, 0x1304),
+            (0x0304, 0x6399, 0x1301),
+        ];
+        for (version, group, suite) in combos {
+            let verified = observed(Some(version), Some(group), Some(suite));
+            let pinned = Evidence {
+                identity: Identity::Pinned,
+                ..verified
+            };
+            assert_eq!(classify(pinned), classify(verified));
+        }
+        let level2 = classify(Evidence {
+            identity: Identity::Pinned,
+            ..observed(Some(0x0304), Some(0x001d), Some(0x1301))
+        });
+        assert_eq!(level2.status, Status::Ranked(Level::ClassicalTls13));
+        assert!(Minimum::Level2.accepts(level2.status));
+        assert!(!Minimum::Level3.accepts(level2.status));
+        let bypass = Evidence {
+            identity: Identity::Bypassed,
+            ..observed(Some(0x0304), Some(0x001d), Some(0x1301))
+        };
+        assert_eq!(classify(bypass).status, Status::IdentityUnverified);
     }
 
     // The approved distinction between unknown, outside-defined, and obsolete owns these negatives.

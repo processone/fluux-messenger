@@ -56,6 +56,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
   const { t, i18n } = useTranslation()
   const { status, error, errorKind, discoveryFailure } = useConnectionStatus()
   const { connect } = useConnectionActions()
+  const loginFormRef = useRef<HTMLFormElement>(null)
   const { client } = useXMPPContext()
   const { dragRegionProps } = useWindowDrag()
 
@@ -462,7 +463,7 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
         </div>
 
         {/* Login Form */}
-        <form onSubmit={handleSubmit} name="login" className="bg-fluux-sidebar rounded-xl p-7 space-y-4 border border-[color:var(--fluux-surface-divider)] shadow-[var(--fluux-shadow-overlay)]">
+        <form ref={loginFormRef} onSubmit={handleSubmit} name="login" className="bg-fluux-sidebar rounded-xl p-7 space-y-4 border border-[color:var(--fluux-surface-divider)] shadow-[var(--fluux-shadow-overlay)]">
           {/* JID Field */}
           <div>
             <label htmlFor="jid" className="block text-sm font-medium text-fluux-text mb-1.5">
@@ -635,7 +636,8 @@ export function LoginScreen({ claimConnection }: LoginScreenProps) {
 
           {/* Error Message */}
           {error && (
-            <LoginErrorPanel kind={errorKind ?? classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure} />
+            <LoginErrorPanel kind={errorKind ?? classifyConnectionError(error)} rawError={error} discoveryFailure={discoveryFailure}
+              account={jidValidation.valid ? jid.trim() : undefined} onRetry={() => loginFormRef.current?.requestSubmit()} />
           )}
 
           {/* Submit Button */}

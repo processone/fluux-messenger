@@ -8,6 +8,7 @@ import { SettingsSection } from '@/components/ui/SettingsSection'
 import { SettingsGroup } from '@/components/ui/SettingsGroup'
 import { SettingsRow } from '@/components/ui/SettingsRow'
 import { ConnectionSecurityRow } from './ConnectionSecurityRow'
+import { TrustedCertificateRow } from './TrustedCertificateRow'
 
 interface AccountSectionProps {
   onChangePassword: () => void
@@ -31,6 +32,7 @@ export function AccountSection({ onChangePassword }: AccountSectionProps) {
         <SettingsGroup>
           <ConnectionSecurityRow />
           <AccountMinimumConnectionLevel />
+          <TrustedCertificateRow />
           {authMechanism && (
             <SettingsRow
               label={t('profile.authentication')}

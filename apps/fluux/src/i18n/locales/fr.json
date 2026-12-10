@@ -23,6 +23,27 @@
         "dismiss": "Rejeter"
     },
     "login": {
+        "certificate": {
+            "review": "Examiner le certificat",
+            "intro": "Fluux n’a pas pu vérifier qui a émis ce certificat. Si votre administrateur de serveur vous a donné son empreinte SHA-256, vous pouvez la vérifier ci-dessous. Votre mot de passe n’est envoyé qu’après que vous avez fait confiance au certificat et que la connexion a été vérifiée.",
+            "account": "Compte",
+            "domain": "Serveur",
+            "address": "Adresse",
+            "validity": "Valide du {{from}} au {{to}}",
+            "fingerprint": "Empreinte SHA-256",
+            "paste": "Empreinte de votre administrateur de serveur (facultatif)",
+            "risk": "Si vous laissez ce champ vide, vous faites confiance au certificat affiché sans le vérifier. Toute personne capable d’intercepter cette connexion pourrait présenter un autre certificat.",
+            "mismatch": "L’empreinte ne correspond pas.",
+            "trust": "Faire confiance et réessayer",
+            "cancel": "Annuler",
+            "changedTitle": "Certificat modifié",
+            "trusted": "Certificat auquel vous avez fait confiance",
+            "sent": "Certificat envoyé par le serveur",
+            "forget": "Oublier le certificat",
+            "forgotten": "Certificat oublié. La prochaine connexion utilisera les vérifications de certificat habituelles.",
+            "notReviewable": "Ce certificat a expiré ou a été émis pour un autre nom, il ne peut donc pas être approuvé.",
+            "failed": "Impossible de terminer cette étape : {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Connectez-vous à votre serveur XMPP",
         "jidLabel": "JID (Jabber ID)",
@@ -60,7 +81,8 @@
                 "expired": "Le certificat du serveur a expiré. Contactez l'administrateur du serveur. Si l'adresse est incorrecte, modifiez le champ serveur ci-dessous.",
                 "nameMismatch": "Le certificat du serveur a été émis pour un nom d'hôte différent. Vérifiez l'adresse du serveur ci-dessous ou contactez l'administrateur du serveur.",
                 "untrusted": "Le certificat du serveur est auto-signé ou émis par une autorité inconnue, il ne peut donc pas être approuvé. Vérifiez l'adresse du serveur ou contactez l'administrateur du serveur.",
-                "generic": "Le certificat de sécurité du serveur n'a pas pu être vérifié. Vérifiez l'adresse du serveur ci-dessous ou contactez l'administrateur du serveur."
+                "generic": "Le certificat de sécurité du serveur n'a pas pu être vérifié. Vérifiez l'adresse du serveur ci-dessous ou contactez l'administrateur du serveur.",
+                "changed": "Le serveur a envoyé un certificat différent de celui auquel vous aviez fait confiance pour ce compte, la connexion a donc été interrompue. Renseignez-vous auprès de l'administrateur du serveur avant de faire confiance au nouveau."
             }
         }
     },
@@ -1438,6 +1460,8 @@
         "copyVersionInfo": "Copier les infos de version"
     },
     "profile": {
+        "trustedCertificate": "Certificat approuvé",
+        "trustedCertificateDescription": "Vous avez approuvé ce certificat de serveur pour {{domain}}. SHA-256 : {{fingerprint}}",
         "authentication": "Authentification",
         "deviceDetails": "Détails des appareils",
         "sessionId": "Identifiant de session",
@@ -1488,7 +1512,8 @@
             "version": "Version TLS",
             "suite": "Suite cryptographique",
             "group": "Groupe d’échange de clés",
-            "identity": "Vérification de l’identité du serveur",
+            "identity": "Identité du serveur",
+            "identity_pinned": "Certificat que vous avez approuvé",
             "identity_verified": "Vérifiée",
             "identity_bypassed": "Contournée",
             "identity_unknown": "Indisponible",

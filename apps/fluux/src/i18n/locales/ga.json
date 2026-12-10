@@ -23,6 +23,27 @@
         "dismiss": "Diúltaigh"
     },
     "login": {
+        "certificate": {
+            "review": "Athbhreithnigh an deimhniú",
+            "intro": "Níorbh fhéidir le Fluux a sheiceáil cé a d'eisigh an deimhniú seo. Má thug riarthóir do fhreastalaí a mhéarlorg SHA-256 duit, is féidir leat é a sheiceáil thíos. Ní sheoltar do phasfhocal ach amháin tar éis duit muinín a chur sa deimhniú agus an nasc a sheiceáil.",
+            "account": "Cuntas",
+            "domain": "Freastalaí",
+            "address": "Seoladh",
+            "validity": "Bailí ó {{from}} go {{to}}",
+            "fingerprint": "Méarlorg SHA-256",
+            "paste": "Méarlorg ó riarthóir do fhreastalaí (roghnach)",
+            "risk": "Má fhágann tú seo folamh, cuireann tú muinín sa deimhniú a thaispeántar gan é a sheiceáil. D'fhéadfadh aon duine atá in ann an nasc seo a idircheapadh deimhniú difriúil a chur i láthair.",
+            "mismatch": "Ní hionann an méarlorg.",
+            "trust": "Cuir muinín ann agus bain triail eile as",
+            "cancel": "Cealaigh",
+            "changedTitle": "Athraíodh an deimhniú",
+            "trusted": "Deimhniú ar chuir tú muinín ann",
+            "sent": "Deimhniú a sheol an freastalaí",
+            "forget": "Déan dearmad ar an deimhniú",
+            "forgotten": "Rinneadh dearmad ar an deimhniú. Úsáidfidh an chéad logáil isteach eile na seiceálacha deimhnithe is gnách.",
+            "notReviewable": "Tá an deimhniú seo imithe in éag nó eisíodh é d'ainm eile, mar sin ní féidir muinín a chur ann.",
+            "failed": "Níorbh fhéidir an chéim seo a chur i gcrích: {{error}}"
+        },
         "title": "Fluux Messenger",
         "subtitle": "Ceangail le do fhreastalaí XMPP",
         "jidLabel": "JID (Aitheantas Jabber)",
@@ -59,7 +80,8 @@
                 "expired": "Tá deimhniú an fhreastalaí imithe in éag. Déan teagmháil le riarachán an fhreastalaí. Má tá an seoladh mícheart, cuir an réimse freastalaí in eagar thíos.",
                 "nameMismatch": "Eisíodh deimhniú an fhreastalaí d'ainm óstaigh difriúil. Seiceáil seoladh an fhreastalaí thíos nó déan teagmháil le riarachán an fhreastalaí.",
                 "untrusted": "Tá deimhniú an fhreastalaí féin-shínithe nó eisíodh é ag údarás anaithnid, mar sin ní féidir muinín a chur ann. Seiceáil seoladh an fhreastalaí nó déan teagmháil le riarachán an fhreastalaí.",
-                "generic": "Níorbh fhéidir deimhniú slándála an fhreastalaí a fhíorú. Seiceáil seoladh an fhreastalaí thíos nó déan teagmháil le riarachán an fhreastalaí."
+                "generic": "Níorbh fhéidir deimhniú slándála an fhreastalaí a fhíorú. Seiceáil seoladh an fhreastalaí thíos nó déan teagmháil le riarachán an fhreastalaí.",
+                "changed": "Sheol an freastalaí deimhniú difriúil leis an gceann ar chuir tú muinín ann don chuntas seo, mar sin stopadh an logáil isteach. Seiceáil le riarthóir an fhreastalaí sula gcuireann tú muinín sa cheann nua."
             }
         },
         "advancedMode": "Mód ardleibhéil"
@@ -1441,6 +1463,8 @@
         "copyVersionInfo": "Cóipeáil faisnéis leagain"
     },
     "profile": {
+        "trustedCertificate": "Deimhniú iontaofa",
+        "trustedCertificateDescription": "Chuir tú muinín sa deimhniú freastalaí seo do {{domain}}. SHA-256: {{fingerprint}}",
         "authentication": "Fíordheimhniú",
         "deviceDetails": "Sonraí gléasanna",
         "sessionId": "Aitheantas seisiúin",
@@ -1491,7 +1515,8 @@
             "version": "Leagan TLS",
             "suite": "Sraith sifear",
             "group": "Grúpa malartaithe eochracha",
-            "identity": "Fíorú céannachta an fhreastalaí",
+            "identity": "Céannacht an fhreastalaí",
+            "identity_pinned": "Deimhniú ar chuir tú muinín ann",
             "identity_verified": "Fíoraithe",
             "identity_bypassed": "Seachanta",
             "identity_unknown": "Níl ar fáil",
