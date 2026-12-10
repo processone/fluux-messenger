@@ -674,7 +674,12 @@ export function formatShortcutKey(shortcut: Pick<ShortcutDefinition, 'key' | 'mo
   return parts.join(isMac ? ' ' : '+')
 }
 
-export function formatPinnedConversationShortcut(index: number): string | undefined {
+export function getPinnedConversationShortcut(index: number): { label: string; ariaKeyShortcuts: string } | undefined {
   const shortcut = PIN_SHORTCUTS[index]
-  return shortcut && formatShortcutKey(shortcut)
+  if (!shortcut) return undefined
+  return {
+    label: formatShortcutKey(shortcut),
+    // The dispatcher accepts either modifier even though the hint shows the platform convention.
+    ariaKeyShortcuts: `Meta+${shortcut.key} Control+${shortcut.key}`,
+  }
 }

@@ -142,9 +142,34 @@ for (const { os, navigatorPlatform, modifier, firstKey, range, toggle } of [
     await emma.hover()
     const tooltip = page.getByRole('tooltip').filter({ has: page.getByText('Emma Wilson', { exact: true }) })
     await expect(tooltip.locator('kbd')).toHaveText(firstKey)
+    await expect(emma).toHaveAttribute('aria-keyshortcuts', 'Meta+1 Control+1')
     await expect(emma).not.toHaveAttribute('aria-current')
     await page.keyboard.press(`${modifier}+Digit1`)
     await expect(emma).toHaveAttribute('aria-current', 'true')
+
+    await page.locator('[data-nav="rooms"]').click()
+    await page.getByRole('complementary').getByText('Design Review', { exact: true }).click({ button: 'right' })
+    await page.getByRole('button', { name: 'Pin to top bar', exact: true }).click()
+    await page.keyboard.press(`${modifier}+Digit1`)
+    await expect(emma).toHaveAttribute('aria-current', 'true')
+    const design = chips(page).filter({ hasText: 'Design Review' })
+    await design.focus()
+    const designHint = page.getByRole('tooltip').filter({ has: page.getByText('Design Review', { exact: true }) })
+    await expect(designHint).toBeVisible()
+    await expect(design).toHaveAttribute('aria-keyshortcuts', 'Meta+2 Control+2')
+    const centerError = async () => {
+      const [tab, hint] = await Promise.all([design.boundingBox(), designHint.boundingBox()])
+      return tab && hint ? Math.abs(tab.x + tab.width / 2 - hint.x - hint.width / 2) : Infinity
+    }
+    await expect.poll(centerError).toBeLessThan(2)
+
+    // Keyboard unpinning leaves the room button focused while the chat before it disappears.
+    await page.keyboard.press('Alt+KeyP')
+    await expect(emma).toHaveCount(0)
+    await expect(design).toBeFocused()
+    await expect(designHint.locator('kbd')).toHaveText(firstKey)
+    await expect(design).toHaveAttribute('aria-keyshortcuts', 'Meta+1 Control+1')
+    await expect.poll(centerError, { message: 'the open hint follows the pin after unpinning the preceding chip' }).toBeLessThan(2)
   })
 }
 
@@ -161,7 +186,9 @@ test('shows only the available pinning shortcut in wide web help', async ({ page
 
   await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
   await page.getByRole('button', { name: 'Pin to top bar', exact: true }).click()
-  await chips(page).filter({ hasText: 'Emma Wilson' }).hover()
+  const emma = chips(page).filter({ hasText: 'Emma Wilson' })
+  await expect(emma).not.toHaveAttribute('aria-keyshortcuts')
+  await emma.hover()
   const tooltip = page.getByRole('tooltip').filter({ has: page.getByText('Emma Wilson', { exact: true }) })
   await expect(tooltip).toHaveText('Emma Wilson')
   await expect(tooltip.locator('kbd')).toHaveCount(0)

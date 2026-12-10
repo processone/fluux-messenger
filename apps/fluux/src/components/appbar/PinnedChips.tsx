@@ -10,7 +10,7 @@ import { MenuButton } from '../sidebar-components/SidebarListMenu'
 import { SidebarMenuPortal } from '../sidebar-components/SidebarMenuPortal'
 import { Tooltip } from '../Tooltip'
 import { useContextMenu } from '@/hooks/useContextMenu'
-import { formatPinnedConversationShortcut } from '@/hooks/useKeyboardShortcuts'
+import { getPinnedConversationShortcut } from '@/hooks/useKeyboardShortcuts'
 import { platform } from '@/platform'
 import { estimateChipWidth, visiblePinCount } from '@/utils/pinnedBar'
 import { formatUnreadCount } from '@/utils/formatUnreadCount'
@@ -224,16 +224,18 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
     <div ref={attachRow} role="group" aria-label={t('pins.group')} data-testid="pinned-chips" className="flex items-center gap-1 min-w-0 flex-shrink-0">
       {visible.map((pin, index) => {
         const dragging = drag?.jid === pin.jid
-        const shortcut = hasPinShortcuts ? formatPinnedConversationShortcut(index) : undefined
+        const shortcut = hasPinShortcuts ? getPinnedConversationShortcut(index) : undefined
         return (
           <Tooltip
             key={pin.jid}
             position="bottom"
+            anchorLayoutKey={`${layoutKey}|${index}`}
+            dismissOnEscape
             disabled={drag !== null || chipMenu.isOpen || moreMenu.isOpen}
             content={
               <span className="flex items-baseline gap-2">
                 <bdi className="min-w-0 [overflow-wrap:anywhere]">{pin.name}</bdi>
-                {shortcut && <kbd dir="ltr" className="shrink-0 whitespace-nowrap font-sans text-xs text-fluux-muted">{shortcut}</kbd>}
+                {shortcut && <kbd dir="ltr" className="shrink-0 whitespace-nowrap font-sans text-xs text-fluux-muted">{shortcut.label}</kbd>}
               </span>
             }
           >
@@ -242,6 +244,7 @@ export const PinnedChips = memo(function PinnedChips({ availableWidth, onOpen }:
               type="button"
               data-pin-jid={pin.jid}
               aria-current={pin.open ? 'true' : undefined}
+              aria-keyshortcuts={shortcut?.ariaKeyShortcuts}
               onClick={() => {
                 if (suppressClick.current) { suppressClick.current = false; return }
                 onOpen(view(pin), pin.jid)

@@ -123,10 +123,35 @@ describe('PinnedChips', () => {
       expect(within(tooltip).getByText('Ctrl+9', { selector: 'kbd' })).toBeVisible()
       fireEvent.mouseLeave(ninth)
 
-      fireEvent.mouseEnter(screen.getByRole('button', { name: /Team Chat/ }))
+      const tenth = screen.getByRole('button', { name: /Team Chat/ })
+      fireEvent.mouseEnter(tenth)
       expect(await screen.findByRole('tooltip')).toHaveTextContent(/^Team Chat$/)
+      expect(tenth).not.toHaveAttribute('aria-keyshortcuts')
     } finally {
       restore()
+    }
+  })
+
+  // Intent: dismissing the focused pin hint must not also invoke conversation Escape.
+  it('lets Escape through only when the focused pin has no visible tooltip', async () => {
+    setPins(alice)
+    render(<PinnedChips availableWidth={WIDE} onOpen={open} />)
+    const chip = screen.getByRole('button', { name: /alice/ })
+    const outerKeyDown = vi.fn()
+    window.addEventListener('keydown', outerKeyDown)
+    try {
+      act(() => chip.focus())
+      expect(await screen.findByRole('tooltip')).toBeVisible()
+
+      fireEvent.keyDown(chip, { key: 'Escape' })
+      expect(screen.queryByRole('tooltip')).not.toBeInTheDocument()
+      expect(chip).toHaveFocus()
+      expect(outerKeyDown).not.toHaveBeenCalled()
+
+      fireEvent.keyDown(chip, { key: 'Escape' })
+      expect(outerKeyDown).toHaveBeenCalledTimes(1)
+    } finally {
+      window.removeEventListener('keydown', outerKeyDown)
     }
   })
 
