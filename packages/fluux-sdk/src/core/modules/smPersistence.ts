@@ -12,6 +12,7 @@ import type { ResolutionLogger } from './serverResolution'
 import { DEFAULT_SM_MAX_SECONDS, isWithinSmWindow, resolveSmWindowMs } from './smResumptionPolicy'
 import { NS_STANZA_ID } from '../namespaces'
 import { getResource } from '../jid'
+import { clearInboundAckCheckpoint, inboundAckStorageKey } from '../../utils/sessionStorageAdapter'
 
 /**
  * The slice of the live xmpp.js client that SM capture reads.
@@ -82,7 +83,6 @@ export interface SmUnconfirmedMessage {
 }
 
 const unconfirmedStorageKey = (jid: string) => `fluux:session-unconfirmed:${jid}`
-const inboundAckStorageKey = (jid: string) => `fluux:session-inbound-ack:${jid}`
 
 /**
  * The conversation messages among a client's unacknowledged stanzas. A message
@@ -571,11 +571,7 @@ export class SmPersistence {
   /** Clear SM state from storage (manual disconnect). */
   async clear(jid: string): Promise<void> {
     this.writeUnconfirmed(jid, [])
-    try {
-      sessionStorage.removeItem(inboundAckStorageKey(jid))
-    } catch {
-      // Clearing the session snapshot still prevents resuming from the checkpoint alone.
-    }
+    clearInboundAckCheckpoint(jid)
     if (!this.deps.storageAdapter) {
       return
     }

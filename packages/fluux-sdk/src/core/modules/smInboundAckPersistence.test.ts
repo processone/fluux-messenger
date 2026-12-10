@@ -27,6 +27,17 @@ describe('restoring an inbound acknowledgement checkpoint', () => {
     expect(restored.smState).toMatchObject({ id: 'sm-new', inbound: 0 })
   })
 
+  it.each(['clearSessionState', 'clearAll'] as const)('removes the checkpoint along with the snapshot via %s', async (clear) => {
+    const persistence = createPersistence()
+    persistence.beginSession(session, 0, 300)
+    await persistence.persist(account, 'web')
+    persistence.checkpointInboundAck(account, session, 14)
+
+    await sessionStorageAdapter[clear]!(account)
+
+    expect(sessionStorage.length).toBe(0)
+  })
+
   it('keeps a later unload count and its joined rooms', async () => {
     const persistence = createPersistence()
     persistence.beginSession(session, 0, 300)

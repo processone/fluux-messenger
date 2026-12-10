@@ -451,10 +451,17 @@ describe('stream management resumption against a controlled XMPP server', { time
     await until(() => received.includes('before-crash'))
     const before = server.sent
     const acksBeforeCrash = server.count('a')
-    if (activity === 'inactive') client.setClientState('inactive')
-    else server.requestAck()
+    const duringDebounce = 'during-debounce'
+    if (activity === 'inactive') {
+      client.setClientState('inactive')
+    } else {
+      server.requestAck()
+      server.sendChat(duringDebounce, 'I will wait by the clock')
+      await until(() => received.includes(duringDebounce))
+    }
     await until(() => server.count('a') > acksBeforeCrash)
-    expect(server.last('a')?.attrs.h).toBe(String(before))
+    const acknowledged = before + (activity === 'active' ? 1 : 0)
+    expect(server.last('a')?.attrs.h).toBe(String(acknowledged))
 
     const closed = Promise.all([...server.sockets].map(socket => once(socket, 'close')))
     server.drop()
@@ -463,13 +470,15 @@ describe('stream management resumption against a controlled XMPP server', { time
     await openPage()
     await until(() => received.includes('while-away'))
     expect(server.count('enable')).toBe(1)
-    expect(server.last('resume')?.attrs.h).toBe(String(before))
+    expect(server.last('resume')?.attrs.h).toBe(String(acknowledged))
 
     const acksAfterResume = server.count('a')
     server.requestAck()
     await until(() => server.count('a') > acksAfterResume)
-    expect(server.last('a')?.attrs.h).toBe(String(before + 1))
-    expect(received).toEqual(['before-crash', 'while-away'])
+    expect(server.last('a')?.attrs.h).toBe(String(acknowledged + 1))
+    expect(received).toEqual(activity === 'active'
+      ? ['before-crash', duringDebounce, 'while-away']
+      : ['before-crash', 'while-away'])
   })
 
   // Room messages sent while the client was away come back in that resend, stamped by the
