@@ -61,6 +61,15 @@ describe('quotes written for a source message', () => {
     expect(stanza.getChild('forwarded', NS_FORWARD)?.getChild('message')?.getChildText('body')).toBe('Ship it\nTonight')
   })
 
+  // A copy is attributed to an author address, so a source without one keeps the quoted text alone.
+  it('keeps the quote alone, with no copy, when the source has no author address', async () => {
+    const { chat, sendStanza } = harness()
+    await chat.forwardMessage('carol@example.org', { ...own, from: '', isOutgoing: false }, { link })
+    const stanza = sendStanza.mock.calls[0][0]
+    expect(stanza.getChildText('body')).toContain(`> Ship it\n${link}`)
+    expect(stanza.getChild('forwarded', NS_FORWARD)).toBeUndefined()
+  })
+
   it('writes only the quote to a room, with no copy', async () => {
     const { chat, sendStanza } = harness()
     await chat.forwardMessage(room, { ...own, from: 'bob@example.org', isOutgoing: false })
