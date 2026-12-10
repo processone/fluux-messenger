@@ -31,6 +31,7 @@ import {
   clearRetractionLedger,
   type VerifiedRetraction,
   noteRetractedIdentity,
+  persistRetractionLedger,
   roomRetractionAliases,
 } from '../utils/retractedIdentities'
 import type { PendingRetraction } from './shared/pendingRetractions'
@@ -39,6 +40,7 @@ import { localStorageMock } from '../core/sideEffects.testHelpers'
 import type { Message, Room, RoomMessage } from '../core/types'
 import { xml, type Element } from '@xmpp/client'
 import { MAM } from '../core/modules/MAM'
+import { InboundRecovery } from '../core/modules/inboundRecovery'
 import { XMPPClient } from '../core/XMPPClient'
 import { createMockPresenceReader, createMockStores } from '../core/test-utils'
 import { createStoreBindings, type StoreRefs } from '../bindings/storeBindings'
@@ -1195,6 +1197,23 @@ describe('retraction propagates to the cache and the search index', () => {
 
       expect((await messageCache.getMessage('room', ROOM, message.id))?.isRetracted).toBe(true)
       await expectNoTraceOf(SECRET)
+    })
+
+    it('applies a verified room deletion before accepting a managed replay into the resident window', async () => {
+      const message = roomMessage({ stanzaId: 'archive-1', occupantId: 'occ-alice', body: 'Use the old station entrance' })
+      noteRetractedIdentity({ kind: 'room', entityId: ROOM, accountScope: SCOPE }, roomRetractionAliases(message), message, Date.now())
+      expect(await persistRetractionLedger(SCOPE)).toBe(true)
+      _clearRetractedIdentitiesForTesting()
+      roomStore.getState().addRoom(room(), [])
+
+      const recovery = new InboundRecovery(() => {})
+      recovery.deliver('resumed-session', 1, message, () => {
+        void roomStore.getState().addMessage(ROOM, message)
+      })
+      await vi.waitFor(() => expect(recovery.through('resumed-session', 1)).toBe(1))
+      const resident = roomStore.getState().messages.get(ROOM)?.find(row => row.id === message.id)
+      expect(resident?.isRetracted).toBe(true)
+      expect(resident?.body).not.toContain(message.body)
     })
 
     it('finds an earlier room tombstone through a lower identity tier', async () => {

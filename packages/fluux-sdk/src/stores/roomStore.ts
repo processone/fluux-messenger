@@ -85,6 +85,7 @@ import { resolveCoverageBottom } from './shared/mamCoverage'
 import { createArchiveMerge, type ArchiveMergeOptions } from './archiveMerge'
 import { createReadTracker, readFieldsOf, withDivider, type ReadStateView } from './readTracker'
 import { schedule, flush as flushThrottledStorage } from './shared/throttledStorage'
+import { ensureRetractionLedger, isRetractionLedgerReady } from '../utils/retractedIdentities'
 import { scheduleDurableMaps, cancelDurableMaps, forgetAllDurableMapBaselines, noteCoverageTransition } from './shared/durableMapPersist'
 // Sliding-window bound (messages kept resident per room; rest live in IndexedDB + MAM). Read via
 // getResidentWindowSize() so a DEV/DEMO/TEST caller can shrink it — see shared/residentWindow.ts.
@@ -866,7 +867,7 @@ function resolveRoomPendingRetractions(
       const next = new Map(current.pendingRetractions)
       if (retained.length) next.set(roomJid, retained)
       else next.delete(roomJid)
-    savePendingRetractionsToStorage(next, accountScope)
+      savePendingRetractionsToStorage(next, accountScope)
       return { pendingRetractions: next }
     })
   }, error => logWarn(`Failed to confirm retraction tombstone: ${String(error)}`))
@@ -2277,9 +2278,12 @@ export const roomStore = createStore<RoomState>()(
       : message
 
     const previous = roomMessageArrivals.get(roomJid)
-    const needsCache = incoming.isDelayed && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
+    const readsCache = !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
+    const needsCache = incoming.isDelayed && readsCache
+    const accountScope = getStorageScopeJid()
+    const hydrateLedger = recover && readsCache && !isRetractionLedgerReady(accountScope)
     let heldInArchive = false
-    if (previous || needsCache) {
+    if (previous || needsCache || hydrateLedger) {
       const isCurrent = captureRoomCacheRead(roomJid)
       let finish!: () => void
       const pending = new Promise<void>(resolve => { finish = resolve })
@@ -2290,6 +2294,7 @@ export const roomStore = createStore<RoomState>()(
           if (isCurrent.discarded()) recover?.()
           return
         }
+        if (hydrateLedger) await ensureRetractionLedger(accountScope)
         if (needsCache) incoming = (await get().reconcileHistoryMessages([incoming], { retractionsOnly: true }))[0]
         // A delayed copy of a message the archive already holds was counted, or
         // read, when that copy arrived. The resident window cannot show this once

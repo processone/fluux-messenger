@@ -608,6 +608,12 @@ function enforceRetraction(
   return next.isRetracted ? scrubRetractedContent(next) : next
 }
 
+export function reconcileChatRetraction(message: Message): Message {
+  const row = serializeMessage(message)
+  const reconciled = enforceRetraction(row, chatScopeOf(row))
+  return reconciled === row ? message : deserializeMessage(reconciled)
+}
+
 export function reconcileRoomRetraction(message: RoomMessage): RoomMessage {
   const row = serializeRoomMessage(message)
   const reconciled = enforceRetraction(row, roomScopeOf(row))

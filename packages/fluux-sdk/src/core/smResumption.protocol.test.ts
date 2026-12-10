@@ -20,6 +20,7 @@ import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { rosterStore } from '../stores/rosterStore'
 import * as messageCache from '../utils/messageCache'
+import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
 import * as searchIndex from '../utils/searchIndex'
 import { openDB } from 'idb'
 import * as chatPersistence from '../stores/shared/throttledStorage'
@@ -632,13 +633,19 @@ describe('stream management resumption against a controlled XMPP server', { time
     const bob = 'bob@example.com'
     const carol = 'carol@example.com'
 
+    let mayReconnect: boolean
+    async function openReviewPage() {
+      client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter, shouldAutoReconnect: () => mayReconnect })
+      await client.connect({ jid: alice, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' })
+    }
+
     beforeEach(async () => {
       stubSessionStorage(new Map())
       vi.stubGlobal('indexedDB', new IDBFactory())
       messageCache._resetDBForTesting()
       chatStore.getState().reset()
-      client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter })
-      await client.connect({ jid: alice, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' })
+      mayReconnect = true
+      await openReviewPage()
       await until(() => server.count('enable') === 1 && client.getStreamManagementState() !== null)
       rosterStore.getState().setContacts([
         { jid: bob, name: 'Bob', presence: 'offline', subscription: 'both' },
@@ -662,14 +669,27 @@ describe('stream management resumption against a controlled XMPP server', { time
       return Number(server.last('a')?.attrs.h)
     }
 
-    it.each(['first contact message', 'first reply after a local send'] as const)('restores one unread after acknowledging the saved %s without a trailing metadata write', async arrival => {
+    const savedChatState = () => JSON.parse(localStorage.getItem(`xmpp-chat-storage:${alice}`) ?? 'null')?.state
+
+    it.each([
+      'first contact message',
+      'first reply after a local send',
+      'first reply after a different chat saved the outgoing preview',
+    ] as const)('restores one unread after acknowledging the saved %s without a trailing metadata write', async arrival => {
       chatPersistence.flush()
       const trailing = vi.spyOn(chatPersistence, 'schedule').mockImplementation(() => {})
-      if (arrival === 'first reply after a local send') {
+      if (arrival !== 'first contact message') {
         chatStore.getState().addConversation({ id: bob, name: 'Bob', type: 'chat', unreadCount: 0 })
         const outgoing = await client.messages.sendMessage(bob, 'I have reached the station')
         expect(chatStore.getState().conversations.get(bob)?.lastMessage?.id).toBe(outgoing)
-        expect(JSON.parse(localStorage.getItem(`xmpp-chat-storage:${alice}`) ?? 'null')?.state?.conversationEntities?.some(([jid]: [string]) => jid === bob) ?? false).toBe(false)
+        expect(savedChatState()?.conversationEntities?.some(([jid]: [string]) => jid === bob) ?? false).toBe(false)
+        if (arrival === 'first reply after a different chat saved the outgoing preview') {
+          server.sendStanza(chatStanza('first-message-from-carol', 'I have the tickets', `${carol}/phone`))
+          expect(await readAck()).toBe(server.sent)
+          expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({
+            unreadCount: 0, lastMessage: { id: outgoing },
+          })
+        }
       }
       const id = 'first-message-from-bob'
       const body = 'Are you at the station yet?'
@@ -715,8 +735,7 @@ describe('stream management resumption against a controlled XMPP server', { time
 
     it('keeps an acknowledged pending retraction on disk while the target and verified ledger writes are held', async () => {
       const id = 'late-bob-message'
-      const stateFromDisk = () => JSON.parse(localStorage.getItem(`xmpp-chat-storage:${alice}`) ?? 'null')?.state
-      const pendingFromDisk = () => (stateFromDisk()?.pendingRetractions ?? []).flatMap(([, records]: [string, Array<{ targetId: string }>]) => records.map(record => record.targetId))
+      const pendingFromDisk = () => (savedChatState()?.pendingRetractions ?? []).flatMap(([, records]: [string, Array<{ targetId: string }>]) => records.map(record => record.targetId))
       retract(id)
       await until(() => pendingFromDisk().includes(id))
       const before = server.sent
@@ -741,6 +760,69 @@ describe('stream management resumption against a controlled XMPP server', { time
       } finally {
         await releaseCache()
         await releaseLedger?.()
+      }
+    })
+
+    it('never exposes a replayed target in the chat or sidebar when only the verified ledger survived', async () => {
+      const id = 'station-directions-retracted-before-delivery'
+      const body = 'Use the old station entrance'
+      retract(id)
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const abandonedWrite = deferred()
+      const started = deferred()
+      const save = messageCache.saveMessageWithResult
+      const cache = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (_kind, message) => {
+        if (message.id !== id) return 'conversationId' in message ? save('chat', message) : save('room', message)
+        started.resolve()
+        await abandonedWrite.promise
+        return false
+      })
+      try {
+        server.sendChat(id, body)
+        await started.promise
+        await until(() => !chatStore.getState().pendingRetractions.has(bob))
+        chatPersistence.flush()
+        expect(new Map(savedChatState()?.pendingRetractions).has(bob)).toBe(false)
+        expect(await messageCache.getMessage('chat', bob, id)).toBeNull()
+        expect(await readAck()).toBe(before)
+
+        mayReconnect = false
+        const closed = Promise.all([...server.sockets].map(socket => once(socket, 'close')))
+        server.drop()
+        await closed
+        cache.mockRestore()
+        const releaseLedgerRead = await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
+        _clearRetractedIdentitiesForTesting()
+        messageCache._resetDBForTesting()
+        chatStore.getState().switchAccount(alice)
+        chatStore.setState({ activeConversationId: bob })
+        const visible: string[] = []
+        const unsubscribe = chatStore.subscribe(state => {
+          for (const message of [...(state.messages.get(bob) ?? []), state.conversations.get(bob)?.lastMessage]) {
+            if (message?.id === id && message.body) visible.push(message.body)
+          }
+        })
+        server.held = [chatStanza(id, body)]
+        const reopened = openReviewPage()
+        try {
+          await until(() => server.held.length === 0)
+          expect(server.last('resume')?.attrs.h).toBe(String(before))
+          expect(await readAck()).toBe(before)
+          await releaseLedgerRead()
+          await reopened
+          await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.isRetracted).toBe(true))
+          expect(visible).not.toContain(body)
+          expect(chatStore.getState().messages.get(bob)?.find(message => message.id === id)?.isRetracted).toBe(true)
+          expect(await readAck()).toBe(before + 1)
+        } finally {
+          unsubscribe()
+          await releaseLedgerRead()
+          await reopened
+        }
+      } finally {
+        abandonedWrite.resolve()
+        cache.mockRestore()
       }
     })
 

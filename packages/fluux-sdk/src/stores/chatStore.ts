@@ -67,6 +67,7 @@ import { resolveCoverageBottom } from './shared/mamCoverage'
 import { createArchiveMerge, type ArchiveMergeOptions } from './archiveMerge'
 import { createReadTracker, readFieldsOf, withDivider, type ReadStateView } from './readTracker'
 import { flushKey, flush as flushThrottledStorage, writeKeyNow } from './shared/throttledStorage'
+import { ensureRetractionLedger, isRetractionLedgerReady } from '../utils/retractedIdentities'
 import { scheduleDurableMaps, cancelDurableMaps, forgetAllDurableMapBaselines, noteCoverageTransition } from './shared/durableMapPersist'
 // Sliding-window bound (messages kept resident per conversation; rest live in IndexedDB + MAM).
 // Read via getResidentWindowSize() so a DEV/DEMO/TEST caller can shrink it — see shared/residentWindow.ts.
@@ -829,11 +830,11 @@ interface ChatState {
 
 // Serializes this store's archive-page writes; see shared/archiveSaveChain.ts.
 const conversationArchiveSaves = createArchiveSaveChain()
-// Per conversation, the arrival still checking the local archive. Later arrivals
-// and message updates wait behind it so they keep their order and find its message.
+// Later arrivals and message updates wait behind the local archive or ledger check
+// so they keep their order and find its message.
 const chatMessageArrivals = new Map<string, Promise<void>>()
-// Only a successful write, not a local send's preview, establishes discovery after reload.
-const recoverableChatMetadata = new Set<string>()
+// A saved snapshot confirms only the metadata revisions it contains, not future replies.
+let confirmedChatMetadata = new WeakSet<ConversationMetadata>()
 
 /**
  * Commits an arrival in the conversation's arrival order: at once when no earlier
@@ -1130,7 +1131,6 @@ function invalidateChatEntity(conversationId: string): void {
   chatEntityEpoch.set(conversationId, currentChatEntityEpoch(conversationId) + 1)
   conversationArchiveSaves.cancel(conversationId)
   chatMessageArrivals.delete(conversationId)
-  recoverableChatMetadata.delete(conversationId)
   chatReadTracker.forgetEntity(conversationId)
 }
 
@@ -2053,8 +2053,16 @@ export const chatStore = createStore<ChatState>()(
         // them, so the archive holding one says nothing about its count.
         const checkArchive = resentAfterResume && !!incoming.isDelayed && !incoming.isOutgoing
           && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
-        commitChatArrivalInOrder(incoming.conversationId, checkArchive
-          ? async () => (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming)).map(copy => copy.message)
+        const accountScope = getStorageScopeJid()
+        const checkLedger = recover && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
+        const hydrateLedger = checkLedger && !isRetractionLedgerReady(accountScope)
+        commitChatArrivalInOrder(incoming.conversationId, checkArchive || hydrateLedger
+          ? async () => {
+              if (hydrateLedger) await ensureRetractionLedger(accountScope)
+              return checkArchive
+                ? (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming, accountScope)).map(copy => copy.message)
+                : []
+            }
           : undefined, (heldCopies) => {
           const conversationId = incoming.conversationId
           const isCurrent = recover && captureChatCacheRead(conversationId)
@@ -2065,7 +2073,7 @@ export const chatStore = createStore<ChatState>()(
           // append so the cache write below persists the tombstone — patching
           // afterwards would race saveMessage.
           const arrival = resolvePendingRetractions(get(), incoming.conversationId, [incoming], { persist: false })
-          const msg = arrival.messages[0]
+          const msg = checkLedger ? messageCache.reconcileChatRetraction(arrival.messages[0]) : arrival.messages[0]
 
           // The read tracker records an arrival the reader has not seen in its transient overlay:
           // until the cache write commits — and for a message never stored locally, for good — the
@@ -2208,13 +2216,16 @@ export const chatStore = createStore<ChatState>()(
             if (write) {
               void write.then(committed => {
                 if (!committed || !isCurrent) return
-                if (isCurrent() && !recoverableChatMetadata.has(conversationId)) {
-                  const key = getScopedStorageKey()
+                if (isCurrent()) {
                   const state = get()
-                  if (!state.conversationEntities.has(conversationId) || !state.conversationMeta.has(conversationId)) return
-                  if (!writeKeyNow(key, () => JSON.stringify({ state: serializeState(state, key) }))) return
-                  for (const id of state.conversationEntities.keys()) {
-                    if (state.conversationMeta.has(id)) recoverableChatMetadata.add(id)
+                  const metadata = state.conversationMeta.get(conversationId)
+                  if (!metadata || !state.conversationEntities.has(conversationId)) return
+                  if (!confirmedChatMetadata.has(metadata)) {
+                    const key = getScopedStorageKey()
+                    if (!writeKeyNow(key, () => JSON.stringify({ state: serializeState(state, key) }))) return
+                    for (const [id, written] of state.conversationMeta) {
+                      if (state.conversationEntities.has(id)) confirmedChatMetadata.add(written)
+                    }
                   }
                 }
                 if (isCurrent() || isCurrent.discarded()) recover()
@@ -3264,7 +3275,7 @@ export const chatStore = createStore<ChatState>()(
         // deferred commits must not land in the new account's maps.
         conversationArchiveSaves.clear()
         chatMessageArrivals.clear()
-        recoverableChatMetadata.clear()
+        confirmedChatMetadata = new WeakSet()
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForAccountSwitch()
@@ -3276,7 +3287,7 @@ export const chatStore = createStore<ChatState>()(
         clearAllTypingTimeouts()
         conversationArchiveSaves.clear()
         chatMessageArrivals.clear()
-        recoverableChatMetadata.clear()
+        confirmedChatMetadata = new WeakSet()
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForLogout()

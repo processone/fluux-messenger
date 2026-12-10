@@ -459,6 +459,10 @@ export function ensureRetractionLedger(accountScope: string | null | undefined):
   return ledger.hydration
 }
 
+export function isRetractionLedgerReady(accountScope: string | null): boolean {
+  return ledgerFor(accountScope).hydrated
+}
+
 /** Confirm the queued deletion records before an acknowledgement can outlive them. */
 export async function persistRetractionLedger(accountScope: string | null): Promise<boolean> {
   const ledger = ledgerFor(accountScope)
