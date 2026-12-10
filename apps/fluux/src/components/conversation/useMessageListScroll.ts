@@ -1330,6 +1330,7 @@ export function useMessageListScroll({
   }
 
   const commitInteractionQuickReaction = () => {
+    if (flow.interactionSpace?.conversationId !== conversationId) return false
     const controller = positioningControllerRef.current
     const desired = controller?.snapshot().active?.request.desired
     if (!controller?.hasInteractionHold() || desired?.kind !== 'anchor' || desired.placement.kind !== 'top-offset') return false

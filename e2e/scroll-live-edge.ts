@@ -2008,7 +2008,7 @@ test.describe('Reaction toolbar at the live edge', () => {
     await page.evaluate(({ jid, id, src, name, size }) => {
       const demo = window as unknown as { __demoClient: DemoClient; __settingsStore: typeof useSettingsStore }
       demo.__settingsStore.getState().setMediaAutoDownload('always')
-      demo.__demoClient.emitSDK('chat:message', { message: { id, from: jid, body: '',
+      demo.__demoClient.emitSDK('chat:message', { message: { id, stanzaId: undefined, originId: undefined, from: jid, body: '',
         type: 'chat', conversationId: jid, isOutgoing: false, timestamp: new Date(),
         attachment: { url: src, name, size, width: 600, height: 800, mediaType: 'image/jpeg' },
       }, isLiveArrival: true })
