@@ -256,6 +256,7 @@ export interface UseMessageListScrollOptions {
 
 export interface UseMessageListScrollResult {
   beginInteractionHold: (rowId: string, control?: HTMLElement) => boolean
+  activateInteractionQuickReaction: (rowId: string, emoji: string) => void
   releaseInteractionHold: (resume: boolean) => void
   setInteractionMenuOpen: (open: boolean) => void
   interactionMenuOpen: boolean
@@ -1273,17 +1274,18 @@ export function useMessageListScroll({
     const tailRect = tail?.getBoundingClientRect()
     const wasAtLatest = windowAtLiveEdge !== false && getDistanceFromBottom(scroller) <= 1
     const bandHeight = typingBandRef?.current?.getBoundingClientRect().height ?? 0
-    // Acquisition clears the bottom ref, so transfers use live geometry. Growth of any held
-    // row whose bottom is visible at the live edge can push the newest content below the fold.
-    const compensateHeldRowGrowth = wasAtLatest &&
-      rowRect.bottom > viewportRect.top && rowRect.bottom <= viewportRect.bottom
+    // Acquisition clears the bottom ref, so transfers must read the unchanged live geometry.
+    // Include the same one-pixel endpoint as the interaction FAB: fractional WebKit layout can
+    // leave a pinned view there. A long row may extend above the scrollport while its bottom fits.
+    const keepTailVisible = windowAtLiveEdge !== false && getDistanceFromBottom(scroller) <= 1 &&
+      row === tail && rowRect.bottom > viewportRect.top && rowRect.bottom <= viewportRect.bottom
     const request = controller.beginInteractionHold({
       conversationId,
       desired: {
         kind: 'anchor', messageId: rowId,
         placement: {
           kind: 'top-offset', offsetPx: pixelOffset(bubble.getBoundingClientRect().top - viewportRect.top),
-          ...(compensateHeldRowGrowth ? { rowHeightPx: pixelOffset(rowRect.height) } : {}),
+          ...(keepTailVisible ? { rowHeightPx: pixelOffset(rowRect.height) } : {}),
           typingClearance: {
             bandHeightPx: bandHeight, currentBandHeightPx: bandHeight,
             controlTopPx: controlRect.top - viewportRect.top,
@@ -1306,6 +1308,23 @@ export function useMessageListScroll({
     // read reporting continues normally; a held viewport cannot pre-read posts below it.
     live.onLiveEdgeMeasured?.(false)
     return true
+  }
+
+  const activateInteractionQuickReaction = (rowId: string, emoji: string) => {
+    const controller = positioningControllerRef.current
+    const desired = controller?.snapshot().active?.request.desired
+    if (!controller?.hasInteractionHold() || desired?.kind !== 'anchor' || desired.messageId !== rowId ||
+      desired.placement.kind !== 'top-offset' || desired.placement.rowHeightPx !== undefined) return
+    const scroller = scrollerRef.current
+    if (!scroller || windowAtLiveEdge === false || getDistanceFromBottom(scroller) > 1) return
+    const row = findMessageRowElement(scroller, rowId)
+    if (!row || row.querySelector('[data-msg-reactions]')) return
+    const bottom = row.getBoundingClientRect().bottom
+    const viewport = scroller.getBoundingClientRect()
+    if (bottom <= viewport.top || bottom > viewport.bottom) return
+    controller.reconcileInteractionHold({
+      conversationId, quickReaction: emoji, executor: createAnchorPreservationExecutor('interaction-anchor'),
+    })
   }
 
   const releaseInteractionHold = useStableCallback((resume: boolean) => {
@@ -2663,6 +2682,7 @@ export function useMessageListScroll({
 
   return {
     beginInteractionHold,
+    activateInteractionQuickReaction,
     releaseInteractionHold,
     setInteractionMenuOpen,
     interactionMenuOpen,

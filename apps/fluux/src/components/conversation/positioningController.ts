@@ -217,6 +217,7 @@ export class PositioningController {
     conversationId: string
     typingBandHeight?: number
     controlBounds?: { topPx: number; bottomPx: number }
+    quickReaction?: string
     executor: AnchorPreservationExecutor
   }): boolean {
     const active = this.model.active
@@ -231,9 +232,10 @@ export class PositioningController {
       const currentBandHeightPx = input.typingBandHeight ?? previous.currentBandHeightPx
       const controlTopPx = input.controlBounds?.topPx ?? previous.controlTopPx
       const controlBottomPx = input.controlBounds?.bottomPx ?? previous.controlBottomPx
-      if (currentBandHeightPx !== previous.currentBandHeightPx || controlTopPx !== previous.controlTopPx || controlBottomPx !== previous.controlBottomPx) {
+      if (input.quickReaction !== undefined || currentBandHeightPx !== previous.currentBandHeightPx || controlTopPx !== previous.controlTopPx || controlBottomPx !== previous.controlBottomPx) {
         request = { ...request, desired: { ...request.desired, placement: {
-          ...placement, typingClearance: { ...previous, currentBandHeightPx, controlTopPx, controlBottomPx },
+          ...placement, ...(input.quickReaction !== undefined ? { quickReaction: input.quickReaction } : {}),
+          typingClearance: { ...previous, currentBandHeightPx, controlTopPx, controlBottomPx },
         } } }
         this.model = { ...this.model, active: { ...active, request } }
       }

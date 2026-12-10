@@ -66,8 +66,10 @@ export type TopOffsetAnchorPosition = {
      */
     kind: 'top-offset'
     offsetPx: PixelOffset
-    /** A hold acquired at the live edge can compensate the held row’s growth, not later arrivals. */
+    /** A bottom-visible tail hold compensates its own growth from this captured row height. */
     rowHeightPx?: PixelOffset
+    /** The first reaction activated by a quick action during the current hold. */
+    quickReaction?: string
     /** Acquisition geometry, not the newest row: arrivals must not move an active action. */
     typingClearance?: {
       bandHeightPx: number

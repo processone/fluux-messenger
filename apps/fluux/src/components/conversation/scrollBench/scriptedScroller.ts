@@ -146,7 +146,8 @@ export class ScriptedScroller {
     const wrapperTop = parseFloat(wrapper.style.top) || 0
     const height = this.rowElementHeight(wrapper)
     const own = element === wrapper || element.hasAttribute('data-message-row-id')
-    return { top: wrapperTop - this.top, left: 0, width: this.width, height: own ? height : 0 }
+    const nestedHeight = element instanceof HTMLElement ? parseFloat(element.style.height) || 0 : 0
+    return { top: wrapperTop - this.top, left: 0, width: this.width, height: own ? height : nestedHeight }
   }
 
   // ---- install ----------------------------------------------------------------------------------

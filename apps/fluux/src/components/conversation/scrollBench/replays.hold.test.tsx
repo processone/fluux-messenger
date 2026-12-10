@@ -3,6 +3,7 @@
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { fireEvent } from '@testing-library/react'
+import type { BaseMessage } from '@fluux/sdk'
 import { mountBench, makeMessages, type Bench } from './mountBench'
 
 vi.mock('react-i18next', () => ({
@@ -62,6 +63,39 @@ it('H1 the last message keeps its bottom in view when its reactions grow it unde
   s.setRowHeight(last, s.rowHeight(last) + 60)
   s.frames(10)
   expect(bench.distanceFromEnd()).toBeLessThan(2)
+})
+
+// FLM-1313 and its review: a quick reaction should use the existing hold, not an extra scroll range.
+it.each([0, 20])('H1a a penultimate quick reaction stays at the real bottom with %i px of spare room', spareRoom => {
+  const messages = makeMessages(7)
+  const target = messages.at(-2)!.id
+  const growth = 26
+  const render = (reacted: boolean) => (message: BaseMessage) => (
+    <div data-message-body="">
+      {message.body}
+      <span data-message-toolbar=""><button type="button" data-message-quick-reaction="👍">React with 👍</button></span>
+      {message.id === target && reacted && <div data-msg-reactions="" style={{ height: growth }}><span data-reaction-emoji="👍">👍1</span></div>}
+    </div>
+  )
+  bench = mountBench({ messages, renderMessage: render(false) })
+  const s = bench.scroller
+  s.settle()
+  if (spareRoom) s.setViewportHeight(s.scrollHeight + spareRoom)
+  s.frames(10)
+  expect(bench.distanceFromEnd()).toBe(0)
+  const start = s.scrollTop
+  const height = s.rowHeight(target)
+  const row = bench.element().querySelector<HTMLElement>(`[data-message-row-id="${target}"]`)!
+  const action = row.querySelector<HTMLButtonElement>('button')!
+  fireEvent.mouseDown(action, { button: 0, buttons: 1 })
+  fireEvent.click(action, { detail: 1 })
+  s.setRowHeight(target, height + growth)
+  bench.update({ renderMessage: render(true) })
+  s.frames(1)
+  expect(bench.element()).toHaveAttribute('data-message-interaction', target)
+  expect(bench.distanceFromEnd()).toBeLessThanOrEqual(1)
+  expect(s.scrollTop - start).toBe(growth - spareRoom)
+  expect(parseFloat(bench.element().style.paddingBottom) || 0).toBe(0)
 })
 
 it('H2 an ongoing text selection keeps its row while crossing jump-to-latest (fd9af96b)', () => {

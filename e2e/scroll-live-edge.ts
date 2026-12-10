@@ -2,9 +2,9 @@ import { test, expect, type Page } from '@playwright/test'
 import { statSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { DemoClient } from '@fluux/sdk/demo'
-import type { chatStore, roomStore } from '@fluux/sdk/stores'
+import type { roomStore } from '@fluux/sdk/stores'
 import type { useSettingsStore } from '../apps/fluux/src/stores/settingsStore'
-import { keepJson, waitForActions } from './harness/messageInteraction'
+import { arrive, keepJson, waitForActions } from './harness/messageInteraction'
 import { TYPING_TIMEOUT_MS } from '../packages/fluux-sdk/src/stores/typingTimeout'
 import { armPinBurst, finishPinBurst } from './harness/pinBurst'
 import { withPinWindow, type PinGrowthStep } from './harness/pinWindow'
@@ -2018,13 +2018,7 @@ test.describe('Reaction toolbar at the live edge', () => {
     const chip = row.locator('[data-reaction-emoji="👍"]')
     await expect.poll(() => row.locator('img').evaluateAll(imgs =>
       imgs.some(img => (img as HTMLImageElement).naturalWidth === 600))).toBe(true)
-    await page.evaluate(({ jid, tailId }) => {
-      const demo = window as unknown as { __demoClient: DemoClient; __chatStore: typeof chatStore }
-      const text = demo.__chatStore.getState().messages.get(jid)?.find(message => message.id === 'demo-emma-9')
-      if (!text?.body) throw new Error('Missing plain text from the demo conversation')
-      demo.__demoClient.emitSDK('chat:message', { message: { id: tailId, type: 'chat', conversationId: jid,
-        from: text.from, body: text.body, isOutgoing: false, timestamp: new Date() }, isLiveArrival: true })
-    }, { jid, tailId })
+    await arrive(page, 'chat', [tailId], false, 'Can we do a quick sync at 4?')
     const tail = list.locator('.message-row').last()
     await expect(tail).toHaveAttribute('data-message-id', tailId)
     await enableScrollTrace(page)

@@ -117,11 +117,19 @@ export class AnchorPreservationBrowserAdapter {
       const bubble = row?.querySelector<HTMLElement>('[data-message-body]') ?? row
       if (!scroller || !row || !bubble) return { kind: 'unavailable' }
       const viewportRect = scroller.getBoundingClientRect()
-      const { offsetPx, rowHeightPx, typingClearance } = request.desired.placement
+      const { offsetPx, rowHeightPx, quickReaction, typingClearance } = request.desired.placement
       const topTarget = scroller.scrollTop + bubble.getBoundingClientRect().top - viewportRect.top - offsetPx
-      // Compensate only growth of the held row, not a smaller viewport or newly arriving rows.
-      // Historical reading has no growth baseline; only control clearance can move its anchor.
-      const rowGrowth = rowHeightPx === undefined ? 0 : Math.max(0, row.getBoundingClientRect().height - rowHeightPx)
+      const padding = parseFloat(getComputedStyle(scroller).paddingBottom) || 0
+      const naturalHeight = scroller.scrollHeight - padding
+      const reactionStrip = quickReaction === undefined ? null : row.querySelector('[data-msg-reactions]')
+      const reactionLanded = reactionStrip && Array.from(reactionStrip.querySelectorAll<HTMLElement>('[data-reaction-emoji]'))
+        .some(chip => chip.dataset.reactionEmoji === quickReaction)
+      // A quick reaction follows its visible strip only as far as the measured content permits.
+      // Padding can preserve an action offset during resize, but must not create reaction overflow.
+      const reactionGrowth = reactionLanded && reactionStrip
+        ? Math.min(reactionStrip.getBoundingClientRect().height, Math.max(0, naturalHeight - scroller.clientHeight - topTarget))
+        : 0
+      const rowGrowth = rowHeightPx === undefined ? reactionGrowth : Math.max(0, row.getBoundingClientRect().height - rowHeightPx)
       let clearance = 0
       if (typingClearance && (typingClearance.currentBandHeightPx > 0 || typingClearance.currentBandHeightPx !== typingClearance.bandHeightPx)) {
         const { controlTopPx, controlBottomPx, tailRowKey, tailOccurrence } = typingClearance
@@ -149,8 +157,6 @@ export class AnchorPreservationBrowserAdapter {
       const target = clearance > 0 ? Math.ceil(desiredTarget) : desiredTarget
       // A growing viewport can clamp away the held offset (for example when typing stops).
       // Reserve only the missing scroll range, under this same positioning lease.
-      const padding = parseFloat(getComputedStyle(scroller).paddingBottom) || 0
-      const naturalHeight = scroller.scrollHeight - padding
       scroller.style.paddingBottom = `${Math.max(0, target + scroller.clientHeight - naturalHeight)}px`
       if (Math.abs(scroller.scrollTop - target) > 0.5) {
         const virtualizer = this.options.getVirtualizer()
