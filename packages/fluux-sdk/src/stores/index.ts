@@ -40,6 +40,7 @@
 
 export { connectionStore } from './connectionStore'
 export type { ConnectionState } from './connectionStore'
+export { connectionSelectors } from './connectionSelectors'
 
 export { cacheMigrationStore } from './cacheMigrationStore'
 export type { CacheMigrationProgress, CacheMigrationState } from './cacheMigrationStore'

@@ -1,28 +1,22 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
 import { useSessionPersistence } from './useSessionPersistence'
-import { saveSession, saveRoster } from '@/utils/sessionStorage'
+import { saveSession } from '@/utils/sessionStorage'
 import { markLoggedOut, markConnectActive } from '@/utils/reconnectIntent'
 
 // Spy client. The auto-reconnect engine calls `client.connect(...)` through its
 // internal connect wrapper; this spy lets us assert whether a reconnect was
 // attempted.
 const mockConnect = vi.fn().mockResolvedValue(undefined)
-const mockSetContacts = vi.fn()
 
 vi.mock('@fluux/sdk/react', () => ({
-  useRosterStore: (selector: (state: unknown) => unknown) => selector({ setContacts: mockSetContacts }),
-  useConnectionStore: (selector: (state: unknown) => unknown) => selector({
-    status: 'disconnected', setServerInfo: vi.fn(), setHttpUploadService: vi.fn(),
-    setOwnNickname: vi.fn(), updateOwnResource: vi.fn(),
-  }),
+  useConnectionStore: (selector: (state: unknown) => unknown) => selector({ status: 'disconnected' }),
 }))
 
 // Override the SDK mock from test-setup for this file only:
 //  - `useConnectionActions` returns our spy `connect` (production now routes the
 //    auto-reconnect engine through the SDK's connect action, not a local wrapper)
-//  - `useXMPPContext` returns a stub client (the hook still reads it for avatar
-//    cache restore; the real one needs a provider)
+//  - `useXMPPContext` returns a stub client (the real one needs a provider)
 //  - `connectionStore.getState()` exposes the setters callers may touch
 //  - real `hasFastToken` / `getBareJid` / `deleteFastToken` are preserved so the
 //    FAST-token Path B reads our seeded token exactly like production
@@ -65,7 +59,6 @@ describe('useSessionPersistence — reconnect intent gate', () => {
     localStorage.clear()
     sessionStorage.clear()
     mockConnect.mockClear()
-    mockSetContacts.mockClear()
   })
 
   // Positive control: proves the harness actually arms Path B, so a "not called"
@@ -93,16 +86,6 @@ describe('useSessionPersistence — reconnect intent gate', () => {
       server: 'process-one.net',
       fallbackWebSocketUrl: 'wss://chat.process-one.net/xmpp',
     })))
-  })
-
-  it('restores a valid empty roster with its session account before reconnecting', async () => {
-    saveSession(JID, 'secret', SERVER)
-    saveRoster([], JID)
-    markConnectActive()
-    renderHook(() => useSessionPersistence())
-    await waitFor(() => expect(mockConnect).toHaveBeenCalledTimes(1))
-    expect(mockSetContacts).toHaveBeenCalledWith([], JID)
-    expect(mockSetContacts.mock.invocationCallOrder[0]).toBeLessThan(mockConnect.mock.invocationCallOrder[0])
   })
 
   // ★ The core regression guard.

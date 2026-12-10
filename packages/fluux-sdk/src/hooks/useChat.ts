@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useChatStore, useConnectionStore } from '../react/storeHooks'
 import type { HistoryQueryState, Message } from '../core'
-import { NS_MAM } from '../core/namespaces'
+import { connectionSelectors } from '../stores/connectionSelectors'
 import { useChatActions } from './useChatActions'
 
 /**
@@ -150,9 +150,7 @@ export function useChat() {
   const activeAnimation = useChatStore((s) => s.activeAnimation)
 
   // XEP-0313: MAM support
-  const supportsMAM = useConnectionStore((s) => {
-    return s.serverInfo?.features?.includes(NS_MAM) ?? false
-  })
+  const supportsMAM = useConnectionStore(connectionSelectors.archiveSupport) ?? false
 
   // Get MAM query state for active conversation
   // Select individual fields to avoid re-renders when other conversations' MAM states change
