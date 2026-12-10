@@ -1,0 +1,43 @@
+name: Build the Fluux Android release APK
+description: Build and verify one unsigned ARM64 APK from the checked-out release commit.
+inputs:
+  tag:
+    description: Exact release tag, present in the checkout.
+    required: true
+  commit:
+    description: Full commit SHA shared with the other release assets.
+    required: true
+outputs:
+  apk:
+    description: Absolute path to the verified unsigned APK.
+    value: ${{ steps.collect.outputs.apk }}
+runs:
+  using: composite
+  steps:
+    - name: Configure the exact release checkout
+      id: configure
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.tag }}
+        RELEASE_COMMIT: ${{ inputs.commit }}
+      run: |
+        directory=$(mktemp -d "$RUNNER_TEMP/fluux-android.XXXXXXXX")
+        python3 -B scripts/android-release.py configure "$RELEASE_TAG" "$RELEASE_COMMIT" "$directory/tauri.conf.json"
+        echo "directory=$directory" >> "$GITHUB_OUTPUT"
+    - uses: ./.github/actions/setup-android
+      with:
+        config: ${{ steps.configure.outputs.directory }}/tauri.conf.json
+    - name: Build the non-debug ARM64 APK
+      shell: bash
+      env:
+        TAURI_ANDROID_CONFIG: ${{ steps.configure.outputs.directory }}/tauri.conf.json
+      run: npm run tauri:android:build -- --target aarch64 --config "$TAURI_ANDROID_CONFIG"
+    - name: Verify the unsigned release APK
+      id: collect
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.tag }}
+        APK: ${{ steps.configure.outputs.directory }}/unsigned.apk
+      run: |
+        python3 -B scripts/android-release.py collect "$ANDROID_HOME/build-tools/36.0.0" "$RELEASE_TAG" "$APK"
+        echo "apk=$APK" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,71 @@
+name: Set up Fluux Android
+description: Set up the ARM64 toolchain and generate the Tauri Android project.
+inputs:
+  config:
+    description: Optional absolute path to the Tauri configuration overlay.
+  save-rust-cache:
+    description: Allow saving the Rust cache.
+    default: 'false'
+  exact-gradle-cache:
+    description: Disable fallback when restoring the Gradle dependency cache.
+    default: 'false'
+  npm-cache:
+    description: Set to npm to enable setup-node's npm cache.
+    default: ''
+outputs:
+  gradle-cache-hit:
+    description: Whether the exact Gradle key was restored.
+    value: ${{ steps.gradle-cache.outputs.cache-hit }}
+  gradle-cache-primary-key:
+    description: Exact key for saving Gradle dependencies on main.
+    value: ${{ steps.gradle-cache.outputs.cache-primary-key }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: '26'
+        cache: ${{ inputs.npm-cache }}
+        package-manager-cache: false
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: '25'
+    - uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: aarch64-linux-android
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: apps/fluux/src-tauri
+        key: android
+        save-if: ${{ inputs.save-rust-cache }}
+    - name: Install Android SDK and NDK
+      shell: bash
+      run: |
+        sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        packages=('platforms;android-37.0' 'ndk;27.2.12479018' 'build-tools;36.0.0')
+        "$sdkmanager" "${packages[@]}" || "$sdkmanager" "${packages[@]}"
+        echo "NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+    - run: npm ci
+      shell: bash
+    - run: npm run test:android
+      shell: bash
+    - name: Generate and prepare the Android project
+      env:
+        TAURI_ANDROID_CONFIG: ${{ inputs.config }}
+      shell: bash
+      run: |
+        if [[ -n "$TAURI_ANDROID_CONFIG" ]]; then
+          npm run tauri:android:init -w @xmpp/fluux -- --config "$TAURI_ANDROID_CONFIG"
+        else
+          npm run tauri:android:init
+        fi
+    # Build inputs for this key do not exist until Tauri generates the project.
+    - name: Restore Gradle dependencies
+      id: gradle-cache
+      uses: actions/cache/restore@v6
+      with:
+        path: ~/.gradle/caches/modules-2
+        key: android-gradle-${{ runner.os }}-${{ hashFiles('apps/fluux/src-tauri/gen/android/**/*.gradle*', 'apps/fluux/src-tauri/gen/android/**/gradle-wrapper.properties', 'apps/fluux/src-tauri/gen/android/**/*.versions.toml', 'apps/fluux/src-tauri/plugins/*/android/**/*.gradle*', 'apps/fluux/src-tauri/Cargo.lock') }}
+        restore-keys: ${{ inputs.exact-gradle-cache != 'true' && format('android-gradle-{0}-', runner.os) || '' }}
