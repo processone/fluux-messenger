@@ -149,7 +149,7 @@ const retiring = new Set<string>()
  */
 async function syncPolicy(spelling: string): Promise<number> {
   const { invoke } = await import('@tauri-apps/api/core')
-  let account = spelling
+  let account: string
   let minimumLevel: number
   try {
     account = canonicalAccount(spelling)
