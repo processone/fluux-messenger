@@ -491,6 +491,11 @@ export class DemoClient extends XMPPClient {
     this.emitTransportStanza(this.mockElementToElement(response as unknown as MockElement))
   }
 
+  override handleKeepaliveTick(_displayActive?: boolean, _sleptMs?: number): void {
+    // The demo seeds the store without opening an XMPP connection. The real
+    // keepalive would let the idle connection actor replace that online state.
+  }
+
   /**
    * Synchronously populate all stores with demo data.
    *
