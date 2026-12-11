@@ -11,6 +11,18 @@ For the separate Windows MSIX distribution, see the [Microsoft Store release
 brief](store/MICROSOFT_STORE.md) for listing, certification and Stable update
 checks. GitHub installers retain their own update path.
 
+## Windows production signing
+
+Public release jobs require Windows code signing unconditionally. The release
+workflow sets `WINDOWS_CODE_SIGNING_REQUIRED=true`; a repository variable cannot
+turn this gate off. Missing signing credentials, an unavailable signing service,
+unsigned artifacts, invalid signatures or missing timestamps must fail the job
+before upload. Verify the application and both MSI and NSIS installers.
+
+Authenticode trust is separate from the full-version Tauri updater signatures;
+both are required. The separate unsigned Windows Test Build workflow is not a
+production release or evidence of trusted signing.
+
 ## macOS communication profile and update check
 
 macOS releases alone pass `src-tauri/tauri.release-macos.conf.json`, retaining
@@ -34,8 +46,9 @@ certificate membership before release. Do not replace it with an iOS, developmen
 Dev-identity or communication-prototype profile; do not create a new certificate
 or alter keychain sharing as part of renewal.
 
-After the existing signing/notarization action, each macOS job downloads its exact
-uploaded `.app.tar.gz` and runs `scripts/verify-macos-release.mjs`. This verifies
+After the build-only signing/notarization action, each macOS job binds the full
+release version into its local `.app.tar.gz` signature and runs
+`scripts/verify-macos-release.mjs` before staging any upload. This verifies
 strict signatures, communication/application/team entitlements covered by the
 embedded profile, signing-certificate membership, the unchanged 0.18.1 designated
 requirement, stapled notarization and `INSendMessageIntent`. The widget and Share
@@ -48,14 +61,15 @@ uses disposable extraction/home folders and never installs the app. Its `--launc
 option is enabled only in the disposable release runner. Local archive-only
 verification omits that option: a scratch HOME does not isolate personal keychains. A failure
 fails the macOS job; `rename-assets` cannot update `latest.json` because it needs
-all build jobs to succeed. Uploaded downloads can already exist before this check;
-this gate protects updater metadata, not release-page visibility.
+all build jobs to succeed. The final writer uploads assets only after every
+producer passes; failures can leave only the creator's empty private draft.
 
 The bundler notarizes the app but only signs the `.dmg` around it. Each macOS job
-then downloads its uploaded disk image, notarizes it with `notarytool` using the
-same `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` secrets, staples the ticket,
-checks it with `stapler validate` and Gatekeeper (`spctl`), and re-uploads it in place.
-A rejected submission fails the job before the image is replaced.
+then notarizes its local disk image with `notarytool` using the same `APPLE_ID`,
+`APPLE_PASSWORD` and `APPLE_TEAM_ID` secrets, staples the ticket, and checks it
+with `stapler validate` and Gatekeeper (`spctl`). A rejected submission fails the
+job before staging. The disk image is uploaded only after finalization; there is
+no replace-after-upload cycle.
 
 The feature is marked **Unreleased** until the next release is cut. Perform the
 local signed test before tagging the first release that carries the communication
@@ -368,7 +382,7 @@ git push origin --delete release/0.9.0
 ## What Happens After Tagging
 
 1. **GitHub Actions** builds the app for macOS, Windows, and Linux
-2. Each build reads `RELEASE_NOTES.md` and uses it as the GitHub Release body
+2. The receipted draft creator reads `RELEASE_NOTES.md` as the GitHub Release body
 3. Binaries are signed with the Tauri signing key while the release remains a draft
 4. `rename-release-assets.js` verifies all updater pairs and creates Stable `latest.json` with:
    - Version number
@@ -777,6 +791,69 @@ We follow [Semantic Versioning](https://semver.org/):
 - **PATCH** (0.0.X): Bug fixes, backwards compatible
 
 Pre-release versions: `0.9.0-beta.1`, `0.9.0-rc.1`
+
+## Release write ownership and recovery
+
+The release workflow uses the project-owned `release-production.mjs` client and
+`release-write-transport.mjs` writer for release creation, asset uploads and
+renames, publication, and update-metadata writes. Build-only Tauri invocations
+receive no release ID or tag input. Platform jobs have read-only repository
+contents permission; only the creator and final publisher can write contents.
+There is no Softprops upload, `gh --clobber`, or asset-replacement path.
+
+Each producer stages finalized files and a SHA-256 manifest identifying the
+repository, checked-out source, workflow, run, attempt and producer partition.
+The GitHub Actions artifacts contain only those files and manifests, with
+seven-day retention. The final job validates every partition against successful
+producer-job evidence before sequential release uploads. A failed producer
+blocks all asset uploads and publication; it may leave the creator's empty draft.
+On a partial workflow rerun, only the latest successful attempt for each producer
+is eligible. Missing, ambiguous, changed or untrusted inputs stop the job.
+Artifact manifests are provenance checks within the reviewed workflow, not an
+independent attestation of the build or signing environment.
+
+### Pre-existing protected GitHub record
+
+`DESKTOP_RELEASE_LEDGER` must contain the reviewed enrollment JSON for the
+pre-existing `desktop-release-ledger` branch: repository and numeric identity,
+actor identity, exact protection digest, capacity, enrollment nonce, root object
+ID and checkpoint head. It contains no token. The writer neither creates nor
+resets this branch. Missing, unreadable, inconsistent or detectably divergent
+history stops release writes. Root setup, effective protection, bypass rights
+and actual workflow-token compatibility must be qualified before release use;
+local Git/HTTPS fixtures do not establish any of them.
+
+The writer validates the protected append-only history and conditionally appends
+using the expected head. Each operation reserves capacity for three records:
+a reservation, a claim, and its completion receipt. Only verified claim readback
+issues an in-process, exact-request, single-use transmission grant. The sender
+and journal share the same credential binding. A successful response must supply
+an identity-checked result and provider request ID before completion is recorded.
+
+An unknown reservation, claim, transmission or completion stops that invocation.
+A visible incomplete reservation or claim holds later operations, including in
+new processes. Do not replay an unknown write, delete a claim, recreate the root,
+or infer ownership from matching names, bytes, object IDs, listings or a 404.
+Recovery requires reconciliation and separately reviewed authority, not a retry.
+An acknowledged immutable asset or Git object can be reused only through its
+completion receipt and readback. Asset-name conflicts stop without deletion.
+Published releases cannot receive replacement assets.
+
+### GitHub-only limits
+
+This provides at-most-once transmission under intact effectively protected
+history and use of the reviewed writer, not exactly-once publication. There is
+no independent freshness authority. A fresh process cannot detect every rollback
+to an older valid prefix beyond its configured checkpoint. If an initial
+reservation never becomes visible, a fresh reader cannot infer the attempt.
+GitHub administrators or authorized direct writers can also bypass this
+application protocol. Do not describe the record as unconditional cross-run
+no-replay protection after history loss, rollback or bypass.
+
+Real workflow-token reads, disposable conditional appends, protection/root setup,
+and the actual-writer publishing rehearsal require their own reviewed execution
+scope. Local tests are not substitutes for hosted privacy, recovery, signing,
+platform, exact-candidate or publication gates.
 
 ## Related Documentation
 

@@ -1,0 +1,166 @@
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { devNull } from 'node:os'
+import { ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
+import { workflowRepository, repositoryUrl, releaseIdentity } from './update-channel-contract.mjs'
+
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+const oid = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
+const id = value => Number.isSafeInteger(value) && value > 0
+const fail = message => { throw new Error(message) }
+
+export function checkedReleaseSource(env = process.env) {
+  try {
+    const source = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+      env: { PATH: env.PATH, ...(env.SystemRoot ? { SystemRoot: env.SystemRoot } : {}),
+        GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_OPTIONAL_LOCKS: '0' } }).trim()
+    if (!oid(source)) fail('Release source unavailable')
+    return source
+  } catch { fail('Release source unavailable') }
+}
+
+export function productionClient(producer, env = process.env, source = checkedReleaseSource(env)) {
+  const repository = workflowRepository(env.GITHUB_REPOSITORY)
+  const tag = env.RELEASE_TAG
+  releaseIdentity(tag)
+  let enrollment
+  try { enrollment = JSON.parse(env.DESKTOP_RELEASE_LEDGER) } catch { fail('Release ledger configuration required') }
+  if (!enrollment || typeof enrollment !== 'object' || enrollment.repository !== repository || String(enrollment.repositoryId) !== env.GITHUB_REPOSITORY_ID
+      || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT || '')) fail('Release ledger context mismatch')
+  const scope = { repositoryId: enrollment.repositoryId, tag, source, runId: env.GITHUB_RUN_ID,
+    runAttempt: Number(env.GITHUB_RUN_ATTEMPT), producer }
+  const workflow = { ref: env.GITHUB_WORKFLOW_REF, sha: env.GITHUB_WORKFLOW_SHA, job: env.GITHUB_JOB }
+  const journal = new ProtectedReleaseLedger({ enrollment, scope, workflow, token: env.GITHUB_TOKEN })
+  return githubClient(env.GITHUB_TOKEN, repository, { journal, scope })
+}
+
+export function githubClient(token, repository = workflowRepository(), { journal, scope } = {}) {
+  repository = workflowRepository(repository)
+  async function read(url, binary, optional) {
+    const headers = { Authorization: `Bearer ${token}`, Accept: binary ? 'application/octet-stream' : 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' }
+    let response = await fetch(url, { headers, redirect: 'manual', signal: AbortSignal.timeout(60_000) })
+    if (binary && response.status === 302) {
+      const target = new URL(response.headers.get('location'))
+      if (target.protocol !== 'https:' || target.username || target.password
+          || !['release-assets.githubusercontent.com', 'objects.githubusercontent.com'].includes(target.hostname)) fail('Asset redirect refused')
+      // A signed download URL is not given the repository credential and is never retained as a receipt.
+      response = await fetch(target, { redirect: 'error', signal: AbortSignal.timeout(60_000) })
+    }
+    if (response.status === 404 && optional) return null
+    if (!response.ok) fail(`Release read failed: ${response.status}`)
+    if (binary) return Buffer.from(await response.arrayBuffer())
+    return response.json()
+  }
+  const client = async (path, method = 'GET', body, binary = false, optional = false) => {
+    const url = path.startsWith('https://') ? path : `https://api.github.com/repos/${repository}${path}`
+    repositoryUrl(url, repository, url.startsWith('https://uploads.github.com/') ? 'uploads.github.com' : 'api.github.com')
+    if (method === 'GET') return read(url, binary, optional)
+    if (!journal || !scope) fail('Journal-backed release writer required')
+    const bytes = Buffer.isBuffer(body) ? body : body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
+    const target = new URL(url)
+    const route = target.pathname.slice(`/repos/${repository}/`.length)
+    const verifyResponse = ({ status, body: value }) => {
+        if (status !== (method === 'POST' ? 201 : method === 'DELETE' ? 204 : 200)) fail('Release write status mismatch')
+        const targetId = /^releases\/(?:assets\/)?([1-9][0-9]*)$/.exec(route)?.[1]
+        if (method === 'DELETE') return { kind: 'asset-delete', id: Number(targetId) }
+        if (route.startsWith('releases')) {
+          if (!id(value?.id) || targetId && value.id !== Number(targetId)) fail('Release write identity mismatch')
+          if (route === 'releases' || /^releases\/[1-9][0-9]*$/.test(route)) {
+            if (value.tag_name !== scope.tag || value.draft !== body.draft || value.prerelease !== body.prerelease) fail('Release write fields mismatch')
+            return { kind: 'release', id: value.id }
+          }
+          if (method === 'POST' && (value.name !== target.searchParams.get('name') || value.size !== bytes.length || value.state !== 'uploaded')
+              || method === 'PATCH' && value.name !== body.name) fail('Asset write fields mismatch')
+          return { kind: 'asset', id: value.id }
+        }
+        if (route === 'git/blobs') {
+          const content = Buffer.from(body.content, body.encoding === 'base64' ? 'base64' : 'utf8')
+          const expected = createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex')
+          if (value?.sha !== expected) fail('Metadata blob mismatch')
+          return { kind: 'blob', sha: value.sha }
+        }
+        if (route === 'git/trees') {
+          if (!oid(value?.sha) || !Array.isArray(value.tree) || value.truncated === true) fail('Metadata tree response missing')
+          for (const entry of body.tree) {
+            const written = value.tree.find(item => item.path === entry.path)
+            const content = Buffer.from(entry.content)
+            const expected = createHash('sha1').update(`blob ${content.length}\0`).update(content).digest('hex')
+            if (!written || written.sha !== expected || written.mode !== entry.mode || written.type !== entry.type) fail('Metadata tree content mismatch')
+          }
+          return { kind: 'tree', sha: value.sha }
+        }
+        if (route === 'git/commits') {
+          if (!oid(value?.sha) || value.tree?.sha !== body.tree || value.message !== body.message
+              || JSON.stringify(value.parents?.map(parent => parent.sha)) !== JSON.stringify(body.parents)) fail('Metadata commit mismatch')
+          return { kind: 'commit', sha: value.sha }
+        }
+        if (route.startsWith('git/refs')) {
+          if (value?.ref !== 'refs/heads/desktop-update-metadata' || value.object?.type !== 'commit' || value.object.sha !== body.sha) fail('Metadata reference mismatch')
+          return { kind: 'ref', sha: value.object.sha }
+        }
+        fail('Release write route unsupported')
+    }
+    if (method === 'POST' && ['git/blobs', 'git/trees', 'git/commits'].includes(route)) {
+      const intent = releaseWriteIntent({ repository, url, method, body: bytes })
+      const known = (await client.records()).find(claim => claim.record.request.digest === intent.digest)
+      if (known) {
+        // A saved completion receipt owns the immutable object; matching remote bytes alone cannot authorize recovery.
+        const value = await client(`/${route}/${known.receipt.sha}`)
+        verifyResponse({ status: 201, body: value })
+        if (value.sha !== known.receipt.sha) fail('Owned metadata object mismatch')
+        return value
+      }
+    }
+    const result = await sendReleaseWrite({ repository, url, method, body: bytes, token, journal,
+      contentType: Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json',
+      verifyResponse })
+    return result.body
+  }
+  client.repository = repository
+  client.scope = scope && Object.freeze({ ...scope })
+  client.records = async () => {
+    if (!journal || !scope) fail('Journal-backed release writer required')
+    const state = await journal.inspect()
+    if (state.claims.some(claim => !claim.receipt)) fail('Release journal has an unresolved operation')
+    const records = state.claims.filter(claim => claim.record.scope.tag === scope.tag)
+    if (records.some(claim => claim.record.scope.source !== scope.source)) fail('Release source changed')
+    return records
+  }
+  client.ownedRelease = async () => {
+    const records = await client.records()
+    const creator = records.find(claim => claim.record.request.path === `/repos/${repository}/releases` && claim.record.request.method === 'POST')
+    if (!creator) return null
+    const release = await client(`/releases/${creator.receipt.id}`)
+    if (release.id !== creator.receipt.id || release.tag_name !== scope.tag || !Array.isArray(release.assets)) fail('Owned release mismatch')
+    if (!release.draft && !records.some(claim => claim.record.request.method === 'PATCH'
+        && claim.record.request.path === `/repos/${repository}/releases/${release.id}` && claim.receipt.id === release.id)) fail('Publication receipt missing')
+    repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
+    if (new URL(release.upload_url.replace('{?name,label}', '')).pathname !== `/repos/${repository}/releases/${release.id}/assets`) fail('Owned release upload URL mismatch')
+    for (const asset of release.assets) {
+      if (asset.url !== `https://api.github.com/repos/${repository}/releases/assets/${asset.id}`) fail('Owned asset URL mismatch')
+      const upload = records.find(claim => claim.record.request.host === 'uploads.github.com' && claim.receipt.id === asset.id)
+      if (!upload || upload.record.request.bytes !== asset.size || asset.state !== 'uploaded') fail('Unowned release asset')
+      const original = new URL(`https://${upload.record.request.host}${upload.record.request.path}`).searchParams.get('name')
+      if (asset.name !== original && !records.some(claim => claim.receipt.id === asset.id
+          && claim.record.request.method === 'PATCH' && claim.record.request.path === `/repos/${repository}/releases/assets/${asset.id}`
+          && claim.record.request.bodySha256 === sha256(Buffer.from(JSON.stringify({ name: asset.name }))))) fail('Asset rename receipt missing')
+    }
+    return release
+  }
+  client.uploadOwned = async (name, bytes) => {
+    const release = await client.ownedRelease()
+    if (!release || !Buffer.isBuffer(bytes)) fail('Owned release and bytes required')
+    const records = await client.records()
+    const known = records.find(claim => claim.record.request.host === 'uploads.github.com'
+      && new URL(`https://${claim.record.request.host}${claim.record.request.path}`).searchParams.get('name') === name)
+    if (known) {
+      if (known.record.request.bytes !== bytes.length || known.record.request.bodySha256 !== sha256(bytes)) fail('Owned asset bytes changed')
+      const asset = release.assets.find(item => item.id === known.receipt.id)
+      if (!asset || !(await client(asset.url, 'GET', undefined, true)).equals(bytes)) fail('Owned asset readback mismatch')
+      return asset
+    }
+    if (!release.draft || release.assets.some(asset => asset.name === name)) fail('Asset is immutable or unowned')
+    return client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
+  }
+  return client
+}

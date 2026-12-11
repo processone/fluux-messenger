@@ -1,13 +1,28 @@
 import { appendFileSync, readFileSync } from 'node:fs'
-import { githubClient, findRelease } from './rename-release-assets.js'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { findRelease } from './rename-release-assets.js'
+import { productionClient } from './release-production.mjs'
 import { releaseIdentity } from './update-channel-contract.mjs'
 
-const tag = process.env.RELEASE_TAG
-const identity = releaseIdentity(tag)
-const client = githubClient(process.env.GITHUB_TOKEN)
-const release = await findRelease(client, tag)
-if (!release) await client('/releases', 'POST', {
-  tag_name: tag, name: `Fluux Messenger ${tag}`, body: readFileSync('RELEASE_NOTES.md', 'utf8'),
-  draft: true, prerelease: identity.kind !== 'stable', make_latest: 'false',
-})
-appendFileSync(process.env.GITHUB_OUTPUT, `is_prerelease=${identity.kind !== 'stable'}\nalready_published=${Boolean(release && !release.draft)}\n`)
+export async function createReleaseDraft(client, tag, notes) {
+  const identity = releaseIdentity(tag)
+  const payload = { tag_name: tag, name: `Fluux Messenger ${tag}`, body: notes,
+    draft: true, prerelease: identity.kind !== 'stable', make_latest: 'false' }
+  let release = await client.ownedRelease()
+  if (!release) {
+    // Discovery can block an unsafe second creator; it can never supply ownership.
+    if (await findRelease(client, tag)) throw new Error('Existing release has no journal ownership')
+    release = await client('/releases', 'POST', payload)
+  } else if (release.name !== payload.name || release.body !== notes || release.prerelease !== payload.prerelease) {
+    throw new Error('Owned release content changed')
+  }
+  return { releaseId: release.id, prerelease: payload.prerelease, alreadyPublished: !release.draft }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    const result = await createReleaseDraft(productionClient('creator'), process.env.RELEASE_TAG, readFileSync('RELEASE_NOTES.md', 'utf8'))
+    appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${result.releaseId}\nis_prerelease=${result.prerelease}\nalready_published=${result.alreadyPublished}\n`)
+  } catch (error) { console.error(error.message); process.exitCode = 1 }
+}

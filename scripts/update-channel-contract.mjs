@@ -36,6 +36,23 @@ export function releaseIdentity(tag) {
     order: [major, minor, patch, {alpha: 0, beta: 1, rc: 2, stable: 3}[kind], sequence] }
 }
 
+export function releaseAssets(producer, tag) {
+  const { version, base, windows } = releaseIdentity(tag)
+  const pair = (name, finalName = name) => ({ name, finalName })
+  if (producer === 'creator') return [pair(`fluux-messenger-${version}-source.tar.gz`, `Fluux-Messenger_${version}_source.tar.gz`)]
+  if (producer === 'publisher') return [pair('SHA512SUMS'), ...(releaseIdentity(tag).kind === 'stable' ? [pair('latest.json')] : [])]
+  if (producer === 'windows') return ['x64-setup.exe', 'x64-setup.exe.sig', 'x64_en-US.msi', 'x64_en-US.msi.sig'].map(suffix =>
+    pair(`Fluux.Messenger_${windows}_${suffix}`, `Fluux-Messenger_${version}_Windows_${suffix.replace('_en-US', '')}`))
+  for (const [arch, suffix] of [['aarch64', 'arm64'], ['x86_64', 'x64']]) {
+    if (producer === `macos-${arch}`) return ['dmg', 'app.tar.gz', 'app.tar.gz.sig'].map(extension =>
+      pair(`Fluux.Messenger_${base}_${arch === 'aarch64' ? 'aarch64' : 'x64'}.${extension}`, `Fluux-Messenger_${version}_macOS_${suffix}.${extension}`))
+    if (producer === `linux-${arch}`) return ['tar.gz', 'deb', 'flatpak'].map(extension => pair(`Fluux-Messenger_${version}_Linux_${suffix}.${extension}`))
+    if (producer === `rpm-${arch}`) return [pair(`Fluux-Messenger_${version}_Linux_${suffix}.rpm`)]
+  }
+  if (producer === 'web') return [pair(`fluux-messenger-${version}-web.zip`)]
+  throw new Error('Unknown release producer')
+}
+
 export function compareVersions(a, b) {
   const left = releaseIdentity(`v${a}`).order
   const right = releaseIdentity(`v${b}`).order

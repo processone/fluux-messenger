@@ -1,0 +1,284 @@
+import assert from 'node:assert/strict'
+import { createHash, randomBytes } from 'node:crypto'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import https from 'node:https'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ProtectedReleaseLedger, releaseLedgerRootManifest } from '../release-write-transport.mjs'
+
+function canonical(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`
+  return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
+}
+
+// The conditional ref update and all object/tree readings use actual isolated Git.
+// GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
+export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
+  const scratch = mkdtempSync(join(process.env.RELEASE_LEDGER_TEST_ROOT || tmpdir(), 'release-ledger-'))
+  let childrenCleared = true
+  t.after(() => {
+    if (!childrenCleared) throw new Error('Fixture child clearance unknown; scratch retained for controller cleanup')
+    rmSync(scratch, { recursive: true, force: true })
+  })
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0' }
+  for (const key of Object.keys(env)) if (key.startsWith('GIT_') && !['GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_TERMINAL_PROMPT'].includes(key)) delete env[key]
+  const git = (args, input) => {
+    try { return execFileSync('git', ['--no-replace-objects', '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false', '-c', 'commit.gpgSign=false', '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', ...args], {
+    cwd: scratch, env, input, stdio: ['pipe', 'pipe', 'pipe'], timeout: 5000, maxBuffer: 8 * 1024 * 1024,
+    }) } catch (error) { if (error.signal) childrenCleared = false; throw error }
+  }
+  git(['init', '--template=', '-q'])
+  const actorNodeId = 'MDQ6VXNlcjE='
+  const allowance = { totalCount: 0, pageInfo: { hasNextPage: false }, nodes: [] }
+  const policy = { id: 'BPR_release_fixture', allowsForcePushes: false, allowsDeletions: false, isAdminEnforced: true,
+    requiresLinearHistory: true, restrictsPushes: true,
+    pushAllowances: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [{ actor: { __typename: 'App', id: 'A_release_fixture' } }] },
+    bypassForcePushAllowances: structuredClone(allowance), bypassPullRequestAllowances: structuredClone(allowance) }
+  const enrollment = { repository: 'processone/fluux-messenger', repositoryId: 1, branch: 'desktop-release-ledger', actorNodeId, capacity,
+    protectionDigest: createHash('sha256').update(canonical(policy)).digest('hex'), nonce: randomBytes(32).toString('hex') }
+  const ref = `refs/heads/${enrollment.branch}`
+  const commit = (tree, parent, message) => {
+    // Raw fixture objects avoid invoking user identity, hooks, signing or a real repository's commit machinery.
+    const bytes = Buffer.from(`tree ${tree}\n${parent ? `parent ${parent}\n` : ''}author Release Fixture <release-fixture@example.invalid> 1 +0000\ncommitter Release Fixture <release-fixture@example.invalid> 1 +0000\n\n${message}\n`)
+    return git(['hash-object', '-t', 'commit', '-w', '--stdin'], bytes).toString().trim()
+  }
+  writeFileSync(join(scratch, 'ledger-root.json'), releaseLedgerRootManifest(enrollment))
+  git(['add', '--', 'ledger-root.json'])
+  enrollment.rootOid = commit(git(['write-tree']).toString().trim(), null, 'Enrolled isolated ledger fixture')
+  enrollment.checkpointHeadOid = enrollment.rootOid
+  git(['update-ref', ref, enrollment.rootOid])
+  // The actual fixture source/tag is distinct from the ledger's orphan root.
+  const source = commit(git(['write-tree']).toString().trim(), null, 'Isolated release source fixture')
+  git(['update-ref', 'refs/tags/v0.19.1', source])
+  git(['update-ref', 'HEAD', source])
+  const scope = { repositoryId: enrollment.repositoryId, tag: 'v0.19.1', source, runId: '1', runAttempt: 1, producer: 'creator' }
+  const runs = new Map()
+  const argumentsFor = (overrides = {}, enrollmentOverrides = {}) => {
+    const actualScope = { ...scope, ...overrides }
+    const workflow = { ref: `${enrollment.repository}/.github/workflows/release.yml@refs/tags/${scope.tag}`,
+      sha: actualScope.source, job: actualScope.producer === 'creator' ? 'create-release' : 'rename-assets' }
+    runs.set(actualScope.runId, { id: Number(actualScope.runId), run_attempt: Math.max(actualScope.runAttempt, runs.get(actualScope.runId)?.run_attempt ?? 0),
+      repository: { id: enrollment.repositoryId, full_name: enrollment.repository }, head_sha: workflow.sha,
+      path: '.github/workflows/release.yml', head_branch: scope.tag, event: 'push' })
+    return { enrollment: { ...enrollment, ...enrollmentOverrides }, scope: actualScope,
+      token: 'disposable-local-test-token', workflow }
+  }
+  const observed = { ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+  let mode = 'success'
+  let received
+  let requestReceived = new Promise(resolve => { received = resolve })
+  const head = () => git(['rev-parse', '--verify', ref]).toString().trim()
+  const node = oid => {
+    const raw = git(['cat-file', 'commit', oid]).toString()
+    const split = raw.indexOf('\n\n')
+    const headers = raw.slice(0, split).split('\n')
+    const parents = headers.filter(line => line.startsWith('parent ')).map(line => ({ oid: line.slice(7) }))
+    return { oid, tree: { oid: headers.find(line => line.startsWith('tree ')).slice(5) }, message: raw.slice(split + 2),
+      parents: { totalCount: parents.length, nodes: parents }, author: { user: mode === 'nullable-author' ? null : { id: actorNodeId } },
+      committer: { user: { id: mode === 'different-committer' ? 'different-web-committer' : actorNodeId } },
+      signature: { isValid: mode !== 'invalid-signature', wasSignedByGitHub: mode !== 'unsupported-signature' } }
+  }
+  const certificates = new URL('../../apps/fluux/src-tauri/nse-openpgp/tests/fixtures/', import.meta.url)
+  const server = https.createServer({ key: readFileSync(new URL('server.key', certificates)), cert: readFileSync(new URL('server.pem', certificates)) }, (request, response) => {
+    const handle = async () => {
+      const chunks = []
+      for await (const chunk of request) chunks.push(chunk)
+      const bytes = Buffer.concat(chunks)
+      const isMutation = request.method !== 'GET' && (request.url !== '/graphql' || JSON.parse(bytes.toString()).query.startsWith('mutation '))
+      if (isMutation) observed.writeAttempts.push({ method: request.method, path: request.url, bodyDigest: createHash('sha256').update(bytes).digest('hex') })
+      const requestId = randomBytes(16).toString('hex')
+      observed.requestIds.push(requestId)
+      response.setHeader('X-GitHub-Request-Id', requestId)
+      const json = (value, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)) }
+      if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/branches/${enrollment.branch}`) {
+        if (mode === 'missing-ledger') return json({ message: 'Not Found' }, 404)
+        return json({ name: enrollment.branch, protected: true, commit: { sha: head() } })
+      }
+      if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/git/ref/tags/${scope.tag}`) {
+        return json({ ref: `refs/tags/${scope.tag}`, object: { type: 'commit', sha: git(['rev-parse', `refs/tags/${scope.tag}`]).toString().trim() } })
+      }
+      if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/`) && /^\d+$/.test(request.url.split('/').at(-1))) {
+        const run = structuredClone(runs.get(request.url.split('/').at(-1)))
+        if (!run) return json({ message: 'Not Found' }, 404)
+        if (mode === 'workflow-source-drift') run.head_sha = '0000000000000000000000000000000000000000'
+        if (mode === 'workflow-path-drift') run.path = '.github/workflows/unrelated.yml'
+        if (mode === 'workflow-attempt-drift') run.run_attempt++
+        return json(run)
+      }
+      if (request.method === 'POST' && request.url === '/graphql') {
+        const { query, variables } = JSON.parse(bytes.toString())
+        if (query.startsWith('query ReleaseLedgerSnapshot')) {
+          const ids = git(['rev-list', '--first-parent', variables.head]).toString().trim().split('\n')
+          const offset = variables.after ? Number(variables.after) : 0
+          const slice = ids.slice(offset, offset + 50)
+          const hasNextPage = ids.length > offset + slice.length
+          const history = { nodes: slice.map(node), pageInfo: { hasNextPage, endCursor: String(offset + slice.length) } }
+          const currentPolicy = structuredClone(policy)
+          if (mode === 'protection-drift') currentPolicy.allowsForcePushes = true
+          return json({ data: { viewer: { id: mode === 'identity-drift' ? 'different-actor' : actorNodeId }, repository: { databaseId: enrollment.repositoryId,
+            ref: { target: { oid: head() }, branchProtectionRule: mode === 'protection-unreadable' ? null : currentPolicy }, object: { history } } } })
+        }
+        if (query.startsWith('mutation AppendReleaseLedger')) {
+          const input = variables.input
+          assert.equal(input.branch.repositoryNameWithOwner, enrollment.repository)
+          assert.equal(input.branch.branchName, enrollment.branch)
+          assert.equal(input.fileChanges.additions.length, 1)
+          assert.equal(input.fileChanges.deletions, undefined)
+          const addition = input.fileChanges.additions[0]
+          assert.match(addition.path, /^entries\/[0-9]{16}\.json$/)
+          if (input.expectedHeadOid !== head() || mode === 'cas-conflict') return json({ errors: [{ type: 'STALE_DATA', message: 'Expected head does not match' }] })
+          const text = Buffer.from(addition.contents, 'base64')
+          const record = JSON.parse(text)
+          if (mode === 'lost-claim-before-commit' && record.type === 'claim'
+              || mode === 'lost-reservation-before-commit' && record.type === 'reservation') { request.socket.destroy(); return }
+          if (mode === 'receipt-failure' && record.type === 'receipt') return json({ message: 'Internal Server Error' }, 500)
+          git(['read-tree', head()])
+          mkdirSync(dirname(join(scratch, addition.path)), { recursive: true })
+          writeFileSync(join(scratch, addition.path), text)
+          git(['add', '--', addition.path])
+          const expectedTree = git(['write-tree']).toString().trim()
+          if (mode === 'unrecorded-tree-change' && record.type === 'claim') {
+            writeFileSync(join(scratch, 'ledger-root.json'), 'unrecorded root replacement\n')
+            git(['add', '--', 'ledger-root.json'])
+          }
+          const oid = commit(git(['write-tree']).toString().trim(), input.expectedHeadOid, input.message.headline + '\n\n' + input.message.body)
+          git(['update-ref', ref, oid, input.expectedHeadOid])
+          observed.ledgerAppends.push({ oid, record })
+          if (mode === 'lost-claim-response' && record.type === 'claim' || mode === 'lost-receipt-response' && record.type === 'receipt') {
+            request.socket.destroy()
+            return
+          }
+          const result = { clientMutationId: input.clientMutationId, commit: node(oid) }
+          if (mode === 'unrecorded-tree-change' && record.type === 'claim') result.commit.tree.oid = expectedTree
+          if (mode === 'partial-append-response' && record.type === 'claim') return json({ data: { createCommitOnBranch: result }, errors: [{ type: 'INTERNAL', message: 'Incomplete response' }] })
+          return json({ data: { createCommitOnBranch: result } })
+        }
+      }
+      if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/1/jobs?`)) return json({ jobs: new URL(`https://api.github.com${request.url}`).searchParams.get('page') === '1' ? observed.jobs : [] })
+      if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/releases?`)) return json(observed.release ? [observed.release] : [])
+      if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/releases/${observed.release?.id}`) return json(observed.release)
+      if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/releases/latest`) return observed.release && !observed.release.draft && !observed.release.prerelease ? json(observed.release) : json({},404)
+      const assetId = /^\/repos\/[^/]+\/[^/]+\/releases\/assets\/([0-9]+)$/.exec(request.url)?.[1]
+      if (assetId && observed.assets.has(Number(assetId))) {
+        const asset = observed.release.assets.find(item => item.id === Number(assetId))
+        if (request.method === 'GET') {
+          response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+          response.end(observed.assets.get(Number(assetId)))
+          return
+        }
+        if (request.method === 'PATCH') {
+          const payload = JSON.parse(bytes.toString())
+          observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
+          Object.assign(asset,payload)
+          return json(asset)
+        }
+      }
+      if (request.method === 'POST' && request.url.startsWith(`/repos/${enrollment.repository}/releases/${observed.release?.id}/assets?`)) {
+        const name = new URL(`https://uploads.github.com${request.url}`).searchParams.get('name')
+        const asset = { id: 813817235 + observed.assets.size, name, size: bytes.length, state:'uploaded',
+          url:`https://api.github.com/repos/${enrollment.repository}/releases/assets/${813817235 + observed.assets.size}` }
+        observed.assets.set(asset.id,bytes)
+        observed.release.assets.push(asset)
+        observed.releaseRequests.push({ method: request.method, path: request.url, bodyDigest:createHash('sha256').update(bytes).digest('hex') })
+        return json(asset,201)
+      }
+      if (request.method === 'POST' && request.url === `/repos/${enrollment.repository}/releases`) {
+        const payload = JSON.parse(bytes.toString())
+        observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
+        // The release shape uses the observed public release ID; this is only an isolated provider namespace.
+        observed.release = { id: 463729693, tag_name: payload.tag_name, draft: payload.draft, name: payload.name,
+          body: payload.body || '', prerelease: payload.prerelease, assets: [], created_at: '2026-12-02T00:00:00Z',
+          upload_url: `https://uploads.github.com/repos/${enrollment.repository}/releases/463729693/assets{?name,label}` }
+        received()
+        if (mode === 'lost-release-response') { request.socket.destroy(); return }
+        if (mode === 'hang') return
+        if (mode === 'redirect') { response.writeHead(307, { Location: `https://api.github.com${request.url}` }); response.end(); return }
+        if (mode === 'provider-error') return json({ message: 'Internal Server Error' }, 500)
+        if (mode === 'invalid-response') { response.writeHead(201); response.end('{'); return }
+        if (mode === 'missing-request-id') response.removeHeader('X-GitHub-Request-Id')
+        return json(observed.release, 201)
+      }
+      if (request.method === 'PATCH' && request.url === `/repos/${enrollment.repository}/releases/${observed.release?.id}`) {
+        const payload = JSON.parse(bytes.toString())
+        observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
+        observed.release = { ...observed.release, ...payload }
+        return json(observed.release)
+      }
+      json({ message: 'Not Found' }, 404)
+    }
+    handle().catch(error => { observed.fixtureError = error; response.destroy() })
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()))
+    assert.equal(observed.fixtureError, undefined)
+  })
+  const request = https.request.bind(https)
+  t.mock.method(https, 'request', (target, options, callback) => {
+    const original = new URL(target)
+    assert.equal(original.protocol, 'https:')
+    assert.ok(['api.github.com', 'uploads.github.com'].includes(original.hostname))
+    const local = new URL(`https://nse.invalid:${server.address().port}${original.pathname}${original.search}`)
+    return request(local, { ...options, ca: readFileSync(new URL('ca.pem', certificates)),
+      lookup: (_hostname, options, done) => options.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4) }, callback)
+  })
+  t.mock.method(globalThis, 'fetch', (target, options = {}) => new Promise((resolve, reject) => {
+    const request = https.request(target, { method: options.method || 'GET', headers: options.headers }, response => {
+      const chunks = []
+      let size = 0
+      response.on('data', chunk => { size += chunk.length; if (size > 8 * 1024 * 1024) response.destroy(new Error('Fixture read too large')); else chunks.push(chunk) })
+      response.on('error', reject)
+      response.on('end', () => resolve(new Response(Buffer.concat(chunks), { status:response.statusCode, headers:response.headers })))
+    })
+    request.on('error',reject)
+    request.setTimeout(5000, () => request.destroy(new Error('Fixture read deadline')))
+    request.end(options.body)
+  }))
+  return {
+    enrollment, scope, policy, observed, scratch,
+    argumentsFor,
+    journal(overrides = {}, enrollmentOverrides = {}) { return new ProtectedReleaseLedger(argumentsFor(overrides, enrollmentOverrides)) },
+    mode(value) { mode = value; requestReceived = new Promise(resolve => { received = resolve }) },
+    get requestReceived() { return requestReceived },
+    head,
+    async invoke(body, overrides = {}) {
+      const config = join(scratch, `invocation-${randomBytes(8).toString('hex')}.json`)
+      writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64') }), { flag: 'wx' })
+      const child = spawn(process.execPath, [fileURLToPath(new URL('./release-ledger-invocation.mjs', import.meta.url)), config], {
+        env: { PATH: process.env.PATH, RELEASE_LEDGER_FIXTURE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      const chunks = []
+      let size = 0
+      let launchError
+      child.once('error', error => { launchError = error })
+      for (const stream of [child.stdout, child.stderr]) stream.on('data', bytes => {
+        size += bytes.length
+        if (size > 64 * 1024) child.kill('SIGKILL')
+        else if (stream === child.stdout) chunks.push(bytes)
+      })
+      const timer = setTimeout(() => { childrenCleared = false; child.kill('SIGKILL') }, 15_000)
+      const [code, signal] = await new Promise(resolve => child.once('close', (...result) => resolve(result)))
+      clearTimeout(timer)
+      assert.equal(launchError, undefined)
+      if (signal || launchError) childrenCleared = false
+      assert.equal(signal, null)
+      assert.ok(size <= 64 * 1024)
+      return { exitCode: code, result: JSON.parse(Buffer.concat(chunks).toString()) }
+    },
+    rewriteRoot() { git(['update-ref', ref, enrollment.rootOid]) },
+    rewriteRecord() {
+      const current = node(head())
+      git(['read-tree', head()])
+      writeFileSync(join(scratch, 'ledger-root.json'), 'rewritten root\n')
+      git(['add', '--', 'ledger-root.json'])
+      const oid = commit(git(['write-tree']).toString().trim(), current.parents.nodes[0].oid, current.message.trimEnd())
+      git(['update-ref', ref, oid])
+    },
+  }
+}

@@ -234,44 +234,36 @@ const workflow = parse(readFileSync('.github/workflows/release.yml', 'utf8'))
 const expression = (value, matrix) => typeof value === 'string' && value.startsWith('${{')
   ? Function('matrix', `return (${value.slice(3, -2)})`)(matrix) : value
 
-test('#1386 actual release steps reject archive ambiguity and isolate the download token', () => {
+// Intent: local finalization must reject missing/ambiguous archives and keep the launch gate mandatory.
+// update-channel-contract.test.mjs owns the positive signer/verifier argument wiring.
+test('#1386 local release recipe rejects archive ambiguity without a release credential', () => {
   const job = workflow.jobs['build-macos']
   const buildIndex = job.steps.findIndex(step => step.uses?.startsWith('tauri-apps/tauri-action@'))
-  const downloadIndex = job.steps.findIndex(step => step.name === 'Download signed macOS update archive')
-  const verificationIndex = job.steps.findIndex(step => step.name === 'Verify signed macOS update archive')
-  assert.ok(downloadIndex > buildIndex && verificationIndex > downloadIndex)
-  const download = job.steps[downloadIndex], verification = job.steps[verificationIndex]
+  const verificationIndex = job.steps.findIndex(step => step.name === 'Bind and verify the local macOS update archive')
+  assert.ok(verificationIndex > buildIndex)
+  const verification = job.steps[verificationIndex]
   assert.notEqual(verification['continue-on-error'], true)
   assert.equal(verification.env.GH_TOKEN, undefined)
-  assert.ok(download.env.GH_TOKEN)
+  assert.equal(job.permissions.contents, 'read')
   assert.ok(workflow.jobs['rename-assets'].needs.includes('build-macos'))
   assert.ok(workflow.jobs['rename-assets'].needs.includes('build-windows'))
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-release-workflow-'))
   try {
-    // Published 0.18.1 asset names before renaming; the second match follows the same real release naming convention.
-    const assets = { aarch64: 'Fluux.Messenger_0.18.1_aarch64.app.tar.gz', x86_64: 'Fluux.Messenger_0.18.1_x64.app.tar.gz' }
-    const recorder = join(scratch, 'verification.json')
-    writeFileSync(join(scratch, 'gh'), `#!${process.execPath}\nconst fs=require('node:fs'),path=require('node:path'); const a=process.argv.slice(2); if(a.slice(0,2).join(' ')!=='release download'||!process.env.GH_TOKEN) process.exit(8); const pattern=a[a.indexOf('--pattern')+1]; for(const name of JSON.parse(process.env.ASSET_NAMES)) { if(!name.endsWith(pattern.slice(1))) process.exit(9); fs.writeFileSync(path.join(a[a.indexOf('--dir')+1],name),'archive fixture'); }`, { mode: 0o755 })
-    writeFileSync(join(scratch, 'node'), `#!${process.execPath}\nif(process.env.GH_TOKEN) process.exit(10); require('node:fs').writeFileSync(process.env.RECORDED,JSON.stringify(process.argv.slice(2))); process.exit(Number(process.env.VERIFIER_STATUS));`, { mode: 0o755 })
+    const recorder = join(scratch, 'verification.jsonl')
+    writeFileSync(join(scratch, 'node'), `#!${process.execPath}\nconst fs=require('node:fs');if(process.env.GH_TOKEN)process.exit(10);const args=process.argv.slice(2);fs.readFileSync(args[1]);fs.appendFileSync(process.env.RECORDED,JSON.stringify(args)+'\\n');if(args[0]==='scripts/verify-macos-release.mjs')process.exit(Number(process.env.VERIFIER_STATUS));`, { mode: 0o755 })
     const { spawnSync } = require('node:child_process')
     for (const matrix of job.strategy.matrix.include) {
       for (const [count, status] of [[1, 0], [1, 1], [0, 0], [2, 0]]) {
         const directory = join(scratch, `${matrix.arch}-${count}-${status}`)
-        const names = [assets[matrix.arch], assets[matrix.arch].replace('0.18.1', '0.18.0')].slice(0, count)
-        const env = { PATH: `${scratch}:/usr/bin:/bin`, RELEASE_TAG: 'v0.18.1', DOWNLOAD_DIR: directory, ASSET_NAMES: JSON.stringify(names), RECORDED: recorder, VERIFIER_STATUS: String(status) }
-        const downloaded = spawnSync('/bin/bash', ['-e', '-c', download.run], { env: { ...env, ASSET_ARCH: expression(download.env.ASSET_ARCH, matrix), GH_TOKEN: 'fixture-token' }, encoding: 'utf8' })
-        assert.equal(downloaded.status, 0, downloaded.stderr)
+        mkdirSync(directory)
+        const names = ['Fluux Messenger.app.tar.gz', 'Fluux Messenger previous.app.tar.gz'].slice(0, count)
+        for (const name of names) writeFileSync(join(directory, name), readFileSync('RELEASE_NOTES.md'))
+        const env = { PATH: `${scratch}:/usr/bin:/bin`, UPDATE_DIR: directory, RECORDED: recorder, VERIFIER_STATUS: String(status) }
         rmSync(recorder, { force: true })
         const checked = spawnSync('/bin/bash', ['-e', '-c', verification.run], { env: { ...env, MACH_ARCH: expression(verification.env.MACH_ARCH, matrix) }, encoding: 'utf8' })
         assert.equal(checked.status, count === 1 ? status : 1, checked.stderr)
-        if (count !== 1) assert.equal(require('node:fs').existsSync(recorder), false, 'ambiguous/missing archive must not reach verifier')
-        else {
-          const args = JSON.parse(readFileSync(recorder))
-          assert.equal(args[0], 'scripts/verify-macos-release.mjs')
-          assert.equal(args[2], matrix.arch === 'aarch64' ? 'arm64' : 'x86_64')
-          assert.equal(args[3], '--launch')
-        }
-        console.log(`Actual release shells: ${matrix.arch}, archives ${count}, verifier status ${status} => job status ${checked.status}`)
+        if (count !== 1) assert.equal(require('node:fs').existsSync(recorder), false)
+
       }
     }
   } finally { rmSync(scratch, { recursive: true, force: true }) }
@@ -318,68 +310,55 @@ test('public reference archive checksum rejects different bytes before extractio
   } finally { rmSync(scratch, { recursive: true, force: true }) }
 })
 
-test('release notarizes, staples and re-uploads each macOS disk image with isolated credentials', () => {
+// Intent: finish notarization, stapling and Gatekeeper assessment locally before staging any disk image.
+// This executes shell ordering and failure propagation, never Apple's service or a real signing identity.
+test('release finalizes each local disk image before staging and propagates every failure', () => {
   const job = workflow.jobs['build-macos']
   const index = name => job.steps.findIndex(step => step.name === name)
-  const [verification, download, notarization, upload] = ['Verify signed macOS update archive', 'Download macOS disk image',
-    'Notarize and staple macOS disk image', 'Upload notarized macOS disk image'].map(index)
-  assert.ok(verification >= 0 && download > verification && notarization > download && upload > notarization)
-  const [downloadStep, notarizeStep, uploadStep] = [download, notarization, upload].map(i => job.steps[i])
-  const apple = ['APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID']
+  const [verification, notarization, staging] = ['Bind and verify the local macOS update archive',
+    'Notarize and staple the local macOS disk image', 'Stage verified release artifacts'].map(index)
+  assert.ok(verification >= 0 && notarization > verification && staging > notarization)
+  const notarizeStep = job.steps[notarization]
   assert.equal(notarizeStep.env.GH_TOKEN, undefined)
-  for (const step of [downloadStep, uploadStep]) {
-    assert.ok(step.env.GH_TOKEN)
-    for (const key of apple) assert.equal(step.env[key], undefined)
-  }
-  for (const key of apple) assert.equal(notarizeStep.env[key], `\${{ secrets.${key} }}`)
-  for (const step of [downloadStep, notarizeStep, uploadStep]) assert.notEqual(step['continue-on-error'], true)
+  for (const key of ['APPLE_ID', 'APPLE_PASSWORD', 'APPLE_TEAM_ID']) assert.equal(notarizeStep.env[key], `\${{ secrets.${key} }}`)
+  assert.notEqual(notarizeStep['continue-on-error'], true)
   assert.ok(workflow.jobs['rename-assets'].needs.includes('build-macos'))
-
   const scratch = mkdtempSync(join(tmpdir(), 'fluux-dmg-notarization-'))
   try {
     const log = join(scratch, 'calls.log')
-    // Stand-ins record each call; they model the tools' observable results, not Apple's service.
-    writeFileSync(join(scratch, 'gh'), `#!${process.execPath}\nconst fs=require('node:fs'),path=require('node:path');const a=process.argv.slice(2);fs.appendFileSync(process.env.LOG,JSON.stringify(['gh',...a])+'\\n');if(!process.env.GH_TOKEN||process.env.APPLE_PASSWORD)process.exit(8);if(a[1]==='download'){for(const n of JSON.parse(process.env.IMAGES))fs.writeFileSync(path.join(a[a.indexOf('--dir')+1],n),'dmg fixture')}`, { mode: 0o755 })
     writeFileSync(join(scratch, 'xcrun'), `#!${process.execPath}\nconst fs=require('node:fs');const a=process.argv.slice(2);fs.appendFileSync(process.env.LOG,JSON.stringify(['xcrun',...a])+'\\n');if(process.env.GH_TOKEN)process.exit(8);if(a[0]==='notarytool'){if(a[a.indexOf('--apple-id')+1]!==process.env.APPLE_ID)process.exit(9);process.stdout.write(JSON.stringify({id:'fixture',status:process.env.NOTARY_STATUS}))}if(a[0]==='stapler'&&process.env.STAPLE_STATUS)process.exit(Number(process.env.STAPLE_STATUS))`, { mode: 0o755 })
     writeFileSync(join(scratch, 'spctl'), `#!${process.execPath}\nrequire('node:fs').appendFileSync(process.env.LOG,JSON.stringify(['spctl',...process.argv.slice(2)])+'\\n');process.exit(Number(process.env.SPCTL_STATUS||0))`, { mode: 0o755 })
     const { spawnSync } = require('node:child_process')
-    const matrix = { arch: 'aarch64' }
-    const image = 'Fluux.Messenger_0.18.4_aarch64.dmg'
-    for (const [label, images, notary, staple, spctl, expected] of [
-      ['accepted', [image], 'Accepted', '', '0', 'uploaded'],
-      ['rejected by notary service', [image], 'Invalid', '', '0', 'notarization'],
-      ['staple fails', [image], 'Accepted', '65', '0', 'notarization'],
-      ['Gatekeeper rejects', [image], 'Accepted', '', '3', 'notarization'],
-      ['no disk image', [], 'Accepted', '', '0', 'notarization'],
-      ['two disk images', [image, image.replace('0.18.4', '0.18.3')], 'Accepted', '', '0', 'notarization'],
+    const image = 'Fluux Messenger_0.18.4_aarch64.dmg'
+    for (const [label, images, notary, staple, spctl, accepted] of [
+      ['accepted', [image], 'Accepted', '', '0', true],
+      ['rejected by notary service', [image], 'Invalid', '', '0', false],
+      ['staple fails', [image], 'Accepted', '65', '0', false],
+      ['Gatekeeper rejects', [image], 'Accepted', '', '3', false],
+      ['no disk image', [], 'Accepted', '', '0', false],
+      ['two disk images', [image, image.replace('0.18.4', '0.18.3')], 'Accepted', '', '0', false],
     ]) {
-      const dir = join(scratch, label.replaceAll(' ', '-'))
+      const directory = join(scratch, label.replaceAll(' ', '-'))
+      mkdirSync(directory)
+      for (const name of images) writeFileSync(join(directory,name), readFileSync('RELEASE_NOTES.md'))
       rmSync(log, { force: true })
-      const env = { PATH: `${scratch}:/usr/bin:/bin`, RELEASE_TAG: 'v0.18.4', LOG: log, IMAGES: JSON.stringify(images),
-        NOTARY_STATUS: notary, STAPLE_STATUS: staple, SPCTL_STATUS: spctl, DMG_DIR: dir }
-      const shell = (step, extra) => spawnSync('/bin/bash', ['-e', '-c', step.run], { env: { ...env, ...extra }, encoding: 'utf8' })
-      const fetched = shell(downloadStep, { GH_TOKEN: 'fixture-token', ASSET_ARCH: expression(downloadStep.env.ASSET_ARCH, matrix) })
-      assert.equal(fetched.status, 0, fetched.stderr)
-      const notarized = shell(notarizeStep, { APPLE_ID: 'fixture@example.com', APPLE_PASSWORD: 'fixture-password', APPLE_TEAM_ID: '8L55BDM864' })
-      const calls = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
-      assert.ok(calls.some(call => call[0] === 'gh' && call.includes('--pattern') && call.includes('*_aarch64.dmg')), label)
-      if (expected === 'notarization') {
-        assert.notEqual(notarized.status, 0, `${label} must fail the job`)
-        if (images.length !== 1) assert.ok(!calls.some(call => call[1] === 'notarytool'), `${label} must not reach notarization`)
-        if (notary !== 'Accepted') assert.ok(!calls.some(call => call[1] === 'stapler'), `${label} must not staple`)
-        console.log(`Actual disk image shells: ${label} => notarization step status ${notarized.status}`)
+      const result = spawnSync('/bin/bash', ['-e', '-c', notarizeStep.run], { env: {
+        PATH: `${scratch}:/usr/bin:/bin`, LOG: log, NOTARY_STATUS: notary, STAPLE_STATUS: staple,
+        SPCTL_STATUS: spctl, DMG_DIR: directory, APPLE_ID: 'fixture@example.com',
+        APPLE_PASSWORD: 'fixture-password', APPLE_TEAM_ID: '8L55BDM864',
+      }, encoding:'utf8' })
+      const calls = require('node:fs').existsSync(log) ? readFileSync(log,'utf8').trim().split('\n').map(line => JSON.parse(line)) : []
+      if (!accepted) {
+        assert.notEqual(result.status,0,label)
+        if (images.length !== 1) assert.deepEqual(calls,[])
+        if (notary !== 'Accepted') assert.ok(!calls.some(call => call[1] === 'stapler'))
         continue
       }
-      assert.equal(notarized.status, 0, notarized.stderr)
-      const uploaded = shell(uploadStep, { GH_TOKEN: 'fixture-token' })
-      assert.equal(uploaded.status, 0, uploaded.stderr)
-      const all = readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line))
-      const order = all.map(call => call[0] === 'xcrun' ? `${call[1]} ${call[2]}` : call[0] === 'gh' ? `gh ${call[2]}` : call[0])
-      assert.deepEqual(order, ['gh download', 'notarytool submit', 'stapler staple', 'stapler validate', 'spctl', 'gh upload'])
-      const upload = all.at(-1)
-      assert.ok(upload.includes('--clobber') && upload.includes(join(dir, image)))
-      assert.ok(all.find(call => call[0] === 'spctl').includes('context:primary-signature'))
-      console.log(`Actual disk image shells: ${label} => ${order.join(' -> ')}`)
+      assert.equal(result.status,0,result.stderr)
+      assert.deepEqual(calls.map(call => call[0] === 'xcrun' ? `${call[1]} ${call[2]}` : call[0]),
+        ['notarytool submit', 'stapler staple', 'stapler validate', 'spctl'])
+      assert.ok(calls.at(-1).includes(join(directory,image)))
+      assert.ok(calls.at(-1).includes('context:primary-signature'))
     }
   } finally { rmSync(scratch, { recursive: true, force: true }) }
 })

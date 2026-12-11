@@ -1,0 +1,32 @@
+import https from 'node:https'
+import { readFileSync } from 'node:fs'
+import { ProtectedReleaseLedger, ReleaseWriteError, sendReleaseWrite } from '../release-write-transport.mjs'
+
+if (process.env.RELEASE_LEDGER_FIXTURE !== '1') throw new Error('Isolated ledger fixture invocation required')
+const config = JSON.parse(readFileSync(process.argv[2], 'utf8'))
+if (!Number.isInteger(config.port) || config.port < 1 || config.port > 65535) throw new Error('Fixture port required')
+const certificates = new URL('../../apps/fluux/src-tauri/nse-openpgp/tests/fixtures/', import.meta.url)
+const request = https.request.bind(https)
+// This child can contact only the parent's loopback provider, never the named public API.
+https.request = (target, options, callback) => {
+  const original = new URL(target)
+  if (original.protocol !== 'https:' || original.hostname !== 'api.github.com') throw new Error('Fixture destination refused')
+  const local = new URL(`https://nse.invalid:${config.port}${original.pathname}${original.search}`)
+  return request(local, { ...options, ca: readFileSync(new URL('ca.pem', certificates)),
+    lookup: (_hostname, options, done) => options.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4) }, callback)
+}
+try {
+  const journal = new ProtectedReleaseLedger({ enrollment: config.enrollment, scope: config.scope, token: 'disposable-local-test-token',
+    workflow: config.workflow })
+  await sendReleaseWrite({ repository: config.enrollment.repository,
+    url: `https://api.github.com/repos/${config.enrollment.repository}/releases`, method: 'POST',
+    body: Buffer.from(config.body, 'base64'), token: 'disposable-local-test-token', journal,
+    verifyResponse({ status, body }) {
+      if (status !== 201 || body?.tag_name !== config.scope.tag || body.draft !== true) throw new ReleaseWriteError('fixture-release-response-invalid')
+      return { kind: 'release', id: body.id }
+    } })
+  console.log(JSON.stringify({ complete: true }))
+} catch (error) {
+  console.log(JSON.stringify({ complete: false, code: error instanceof ReleaseWriteError ? error.code : 'fixture-invocation-failed' }))
+  process.exitCode = 1
+}
