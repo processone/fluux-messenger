@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
-import type { connectionStore, roomStore } from '@fluux/sdk/stores'
+import type { chatStore, connectionStore, roomStore } from '@fluux/sdk/stores'
 import { BOARD_ROOM_JID, DESIGN_ROOM_JID, ROOM_JID } from '../apps/fluux/src/demo/constants'
 import { bootDemo } from './harness/demoBoot'
 
@@ -488,6 +488,89 @@ test('a pinned chat highlights a file drop and stages it in the right thread', a
   await expect(emma).not.toHaveClass(/ring-fluux-brand/)
   await expect(pinnedMarker(emma)).toHaveCount(1)
 })
+
+// FLM-1426: the pin stays at the end of the name line without hiding the file-drop recipient.
+for (const list of ['Messages', 'Archive'] as const) {
+  test(`a pinned ${list} row keeps its name, timestamp and pin at the drop width boundary`, async ({ page }, info) => {
+    await boot(page, 1280)
+    const recipient = 'Emma Wilson-Santos'
+    await page.evaluate(name => {
+      const { __connectionStore, __chatStore } = window as unknown as {
+        __connectionStore: typeof connectionStore
+        __chatStore: typeof chatStore
+      }
+      __connectionStore.getState().setHttpUploadService({ jid: 'upload.fluux.chat', maxFileSize: 10_000_000 })
+      __chatStore.getState().updateConversationName('emma@fluux.chat', name)
+    }, recipient)
+    await page.locator('[data-nav="messages"]').click()
+    const row = panelRow(chatRows(page), page, recipient)
+    await row.click({ button: 'right' })
+    await pinMenuAction(page, 'Pin chat').click()
+    if (list === 'Archive') {
+      await row.click({ button: 'right' })
+      await pinMenuAction(page, 'Archive').click()
+      await page.getByRole('button', { name: 'Show archived conversations' }).click()
+    }
+    const name = row.getByText(recipient, { exact: true })
+    const pin = pinnedMarker(row)
+    const clip = row.locator('svg.lucide-paperclip')
+    const stamp = row.locator('.sidebar-row-time')
+    const resizeBy = async (delta: number) => {
+      const { x, y, width } = (await page.locator('[role="separator"][aria-orientation="vertical"]').boundingBox())!
+      await page.mouse.move(x + width / 2, y + 100)
+      await page.mouse.down()
+      await page.mouse.move(x + width / 2 + delta, y + 100)
+      await page.mouse.up()
+    }
+    const geometry = () => name.evaluate(element => {
+      const label = element.closest('p')!
+      const line = label.parentElement!
+      return { text: element.getBoundingClientRect().width, line: line.clientWidth, gap: parseFloat(getComputedStyle(line).columnGap), fits: label.scrollWidth <= label.clientWidth + 1, bottom: label.getBoundingClientRect().bottom }
+    })
+    const transfer = await page.evaluateHandle(() => {
+      const data = new DataTransfer()
+      data.items.add(new File(['Review the launch schedule on Friday.'], 'notes.txt', { type: 'text/plain' }))
+      return data
+    })
+    const hover = () => row.dispatchEvent('dragenter', { dataTransfer: transfer })
+    const leave = () => row.dispatchEvent('dragleave', { dataTransfer: transfer })
+    const initial = await geometry()
+    await resizeBy(110)
+    await expect.poll(async () => (await geometry()).line).toBeGreaterThan(initial.line + 70)
+    const widePin = (await pin.boundingBox())!
+    await hover()
+    await expect(clip).toBeVisible()
+    const wide = await geometry()
+    const clipBox = (await clip.boundingBox())!
+    expect(clipBox.y).toBeLessThan(wide.bottom)
+    expect(clipBox.x + clipBox.width).toBeLessThan(widePin.x)
+    expect((await pin.boundingBox())!.x).toBeCloseTo(widePin.x, 0)
+    await leave()
+
+    const withoutPin = wide.text + clipBox.width + wide.gap
+    const withPin = withoutPin + widePin.width + wide.gap
+    await resizeBy(Math.round((withoutPin + withPin) / 2 - wide.line))
+    const narrow = await geometry()
+    expect(narrow.fits).toBe(true)
+    expect(narrow.line).toBeGreaterThan(withoutPin)
+    expect(narrow.line).toBeLessThan(withPin)
+    const narrowPin = (await pin.boundingBox())!
+    const timestamp = await stamp.innerText()
+    expect(timestamp.trim()).not.toBe('')
+    await hover()
+    await expect(clip).toBeVisible()
+    await expect.poll(async () => (await clip.boundingBox())!.y).toBeGreaterThanOrEqual(narrow.bottom)
+    await expect(row.getByText('Attach file', { exact: true })).toBeHidden()
+    expect((await geometry()).fits).toBe(true)
+    expect((await pin.boundingBox())!.x).toBeCloseTo(narrowPin.x, 0)
+    await expect(stamp).toHaveText(timestamp)
+    const timeBox = (await stamp.boundingBox())!
+    expect(timeBox.x + timeBox.width).toBeLessThanOrEqual((await clip.boundingBox())!.x)
+    if (info.repeatEachIndex === 0) await row.screenshot({ path: info.outputPath('pinned-drop-width-boundary.png') })
+    await leave()
+    await transfer.dispose()
+  })
+}
 
 // FLM-1426: a portaled row menu acts before the compact-landscape sidebar closes.
 test.describe('compact slide-over row menu', () => {

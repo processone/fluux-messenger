@@ -331,7 +331,7 @@ export const ConversationItem = memo(function ConversationItem({
     ? densityMode === 'compact' ? 'min-h-[calc(2rem_-_1lh)]' : 'min-h-[calc(2.5rem_-_1lh)]'
     : ''
   const dropCue = showDropCue && (
-    <span ref={cueRef} aria-hidden="true" className={`pointer-events-none relative ms-auto flex shrink-0 items-center gap-1 text-xs text-fluux-brand ${cueInPreview ? 'h-0' : ''}`}>
+    <span ref={cueRef} aria-hidden="true" className={`pointer-events-none relative flex shrink-0 items-center gap-1 text-xs text-fluux-brand ${cueInPreview ? 'ms-auto h-0' : ''}`}>
       <Paperclip className="size-3.5 shrink-0" />
       <span ref={cueLabelRef} className={`whitespace-nowrap ${cuePlacement === 'label' ? '' : 'invisible absolute end-0'}`}>{attachLabel}</span>
     </span>
@@ -438,8 +438,12 @@ export const ConversationItem = memo(function ConversationItem({
         <div className="sidebar-row-content flex-1 min-w-0">
           <div ref={nameLineRef} className="flex items-center gap-2">
             <p dir="auto" className={`min-w-0 truncate ${compactTimestampOnly ? 'leading-5' : ''} ${conversation.unreadCount > 0 ? 'font-semibold text-fluux-text' : 'font-medium'}`}><span ref={nameTextRef}>{conversation.name}</span></p>
-            {pinned && <span ref={pinMarkerRef} className="ms-auto flex shrink-0"><SidebarPinMarker /></span>}
-            {!cueInPreview && dropCue}
+            {(pinned || (showDropCue && !cueInPreview)) && (
+              <div className="ms-auto flex shrink-0 items-center gap-2">
+                {!cueInPreview && dropCue}
+                {pinned && <span ref={pinMarkerRef} className="flex shrink-0"><SidebarPinMarker grouped /></span>}
+              </div>
+            )}
           </div>
           <div className={`flex items-center justify-end gap-2 ${emptyPreviewSpace}`}>
             <div className="flex-1 min-w-0">
