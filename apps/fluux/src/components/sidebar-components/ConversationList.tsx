@@ -278,7 +278,7 @@ export const ConversationItem = memo(function ConversationItem({
   const nameTextRef = useRef<HTMLSpanElement>(null)
   const cueRef = useRef<HTMLSpanElement>(null)
   const cueLabelRef = useRef<HTMLSpanElement>(null)
-  const [cueLabelFits, setCueLabelFits] = useState(false)
+  const [cuePlacement, setCuePlacement] = useState<'label' | 'name' | 'preview'>('name')
 
   useLayoutEffect(() => {
     if (!showDropCue) return
@@ -289,9 +289,10 @@ export const ConversationItem = memo(function ConversationItem({
     const icon = cue.firstElementChild!
     const measure = () => {
       // Measure the full label even when it is hidden and out of the flex flow.
-      const gap = parseFloat(getComputedStyle(line).columnGap) + parseFloat(getComputedStyle(cue).columnGap)
-      const requiredWidth = [name, icon, label].reduce((width, part) => width + part.getBoundingClientRect().width, gap)
-      setCueLabelFits(requiredWidth <= line.getBoundingClientRect().width)
+      const widthWithIcon = name.getBoundingClientRect().width + icon.getBoundingClientRect().width + parseFloat(getComputedStyle(line).columnGap)
+      const widthWithLabel = widthWithIcon + label.getBoundingClientRect().width + parseFloat(getComputedStyle(cue).columnGap)
+      const availableWidth = line.getBoundingClientRect().width
+      setCuePlacement(widthWithLabel <= availableWidth ? 'label' : widthWithIcon <= availableWidth ? 'name' : 'preview')
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -299,7 +300,7 @@ export const ConversationItem = memo(function ConversationItem({
     observer.observe(label)
     observer.observe(icon)
     return () => observer.disconnect()
-  }, [showDropCue, attachLabel, conversation?.name, conversation?.unreadCount])
+  }, [showDropCue, cuePlacement, attachLabel, conversation?.name, conversation?.unreadCount])
 
   if (!conversation) return null
   const isGroupChat = conversation.type === 'groupchat'
@@ -307,6 +308,17 @@ export const ConversationItem = memo(function ConversationItem({
   const hasPreview = !!conversation.lastMessage && isPreviewableMessage(conversation.lastMessage)
   // Fit the name and empty preview's time within the existing compact avatar height.
   const compactTimestampOnly = densityMode === 'compact' && !!conversation.lastMessage && !draft && !hasPreview
+  const cueInPreview = showDropCue && cuePlacement === 'preview'
+  // An empty preview can use the space beneath the name inside the avatar's height.
+  const emptyPreviewSpace = cueInPreview && !draft && !hasPreview
+    ? densityMode === 'compact' ? 'min-h-[calc(2rem_-_1lh)]' : 'min-h-[calc(2.5rem_-_1lh)]'
+    : ''
+  const dropCue = showDropCue && (
+    <span ref={cueRef} aria-hidden="true" className={`pointer-events-none relative ms-auto flex shrink-0 items-center gap-1 text-xs text-fluux-brand ${cueInPreview ? 'h-0' : ''}`}>
+      <Paperclip className="size-3.5 shrink-0" />
+      <span ref={cueLabelRef} className={`whitespace-nowrap ${cuePlacement === 'label' ? '' : 'invisible absolute end-0'}`}>{attachLabel}</span>
+    </span>
+  )
   const menuProps = getItemMenuProps(conversation)
   // While the long-press / context menu is open, highlight the targeted cell so
   // the user can clearly see which conversation the action will apply to.
@@ -408,14 +420,9 @@ export const ConversationItem = memo(function ConversationItem({
         <div className="sidebar-row-content flex-1 min-w-0">
           <div ref={nameLineRef} className="flex items-center gap-2">
             <p dir="auto" className={`min-w-0 truncate ${compactTimestampOnly ? 'leading-5' : ''} ${conversation.unreadCount > 0 ? 'font-semibold text-fluux-text' : 'font-medium'}`}><span ref={nameTextRef}>{conversation.name}</span></p>
-            {showDropCue && (
-              <span ref={cueRef} aria-hidden="true" className="pointer-events-none relative ms-auto flex shrink-0 items-center gap-1 text-xs text-fluux-brand">
-                <Paperclip className="size-3.5 shrink-0" />
-                <span ref={cueLabelRef} className={`whitespace-nowrap ${cueLabelFits ? '' : 'invisible absolute end-0'}`}>{attachLabel}</span>
-              </span>
-            )}
+            {!cueInPreview && dropCue}
           </div>
-          <div className="flex items-center justify-end gap-2">
+          <div className={`flex items-center justify-end gap-2 ${emptyPreviewSpace}`}>
             <div className="flex-1 min-w-0">
               {draft ? (
                 <p className="truncate text-xs opacity-75 italic">
@@ -436,6 +443,7 @@ export const ConversationItem = memo(function ConversationItem({
                 {formatConversationTime(conversation.lastMessage.timestamp, t, currentLang, timeFormat)}
               </span>
             )}
+            {cueInPreview && dropCue}
           </div>
         </div>
       </div>

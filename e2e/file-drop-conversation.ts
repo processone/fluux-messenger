@@ -121,6 +121,48 @@ test('the external file marker follows rows, then gives way to the pane prompt',
   await transfer.dispose()
 })
 
+test('at minimum width with larger text the paperclip gives the recipient its name line', async ({ page }) => {
+  await boot(page)
+  const baseFont = await page.locator('html').evaluate(element => parseFloat(getComputedStyle(element).fontSize))
+  const textScalePercent = 110
+  await page.evaluate(({ jid, size }) => {
+    const w = window as any
+    w.__chatStore.getState().updateConversationName(jid, 'Ava')
+    w.__settingsStore.getState().setFontSize(size)
+  }, { jid: TARGET, size: textScalePercent })
+  await expect.poll(() => page.locator('html').evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeCloseTo(baseFont * textScalePercent / 100, 1)
+  await resizeSidebar(page, -250)
+  await expect(page.locator('aside')).toHaveCSS('width', '200px')
+  const ava = row(page, TARGET)
+  const transfer = await fileDrag(page)
+
+  for (const list of ['Conversations', 'Archive']) {
+    if (list === 'Archive') {
+      await ava.click({ button: 'right' })
+      await page.getByRole('button', { name: 'Archive', exact: true }).click()
+      await page.getByRole('button', { name: 'Show archived conversations' }).click()
+    }
+    const name = ava.getByText('Ava', { exact: true })
+    await expect(name).toBeVisible()
+    const nameWidth = () => name.evaluate(element => {
+      const p = element.closest('p')!
+      return { visible: p.clientWidth, full: p.scrollWidth, bottom: p.getBoundingClientRect().bottom }
+    })
+    const before = await nameWidth()
+    expect(before.visible, `${list}: the recipient name fits before hover`).toBe(before.full)
+    const height = (await ava.boundingBox())!.height
+    await hover(ava, transfer)
+    await expect(paperclip(ava)).toBeVisible()
+    await expect(ava.getByText('Attach file', { exact: true })).toBeHidden()
+    const after = await nameWidth()
+    expect(after.visible).toBe(before.visible)
+    expect((await paperclip(ava).boundingBox())!.y).toBeGreaterThanOrEqual(after.bottom)
+    expect((await ava.boundingBox())!.height).toBe(height)
+    await ava.dispatchEvent('dragleave', { dataTransfer: transfer })
+  }
+  await transfer.dispose()
+})
+
 test('an archived conversation gives the same row feedback without selecting it', async ({ page }) => {
   await boot(page)
   await row(page, TARGET).click({ button: 'right' })
