@@ -301,8 +301,10 @@ test('keeps a member profile open and lets the composer or list close beside the
 
   await page.keyboard.press('F12')
   await expect(page.getByRole('heading', { name: 'XMPP Console' })).toBeVisible()
+  await expect(page.locator('.xmpp-console-log')).toBeFocused()
   const filter = page.getByPlaceholder('Filter...', { exact: true })
   await filter.fill('meeting')
+  await expect(filter).toBeFocused()
   await page.keyboard.press('Control+KeyW')
   await expect(page).toHaveURL(url => url.hash === detailRoute(target))
   await expect(filter).toBeFocused()
