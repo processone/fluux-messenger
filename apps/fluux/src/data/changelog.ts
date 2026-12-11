@@ -65,6 +65,7 @@ export const changelog: ChangelogEntry[] = [
         'Android: the navigation handle no longer overlaps the message box after the keyboard closes',
         'Linux desktop: search results no longer wait on the app redrawing its panel shadow while the search runs',
         'When you copy several messages, the date headings use the language and date format you use in Fluux',
+        'Web: Fluux now prepares offline access on the first online visit in a fresh Chromium profile',
       ],
     }],
   },

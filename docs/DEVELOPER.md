@@ -205,6 +205,8 @@ npm run test:run -w @fluux/sdk -- --maxWorkers=1
 
 ### Browser invariant suites
 
+`npm run test:e2e -- --project=pwa-startup-chromium` checks the built app's root page in a fresh Chromium context. The app must activate its own worker, then open a fresh offline document through that worker. The project is not available in dev-server mode, which does not serve the built worker.
+
 `npm run test:scroll` runs the scroll suites on Chromium and WebKit:
 
 - `scroll-reading`: reading anchors, history loading, conversation re-entry, and
