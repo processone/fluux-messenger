@@ -1,0 +1,30 @@
+.birthday-confetti-piece {
+  position: absolute;
+  top: -12px;
+  width: 5px;
+  height: 8px;
+  border-radius: 1px;
+  opacity: 0;
+  animation: birthday-confetti-fall linear both;
+  --birthday-confetti-drift: 22px;
+  --birthday-confetti-turn: 250deg;
+}
+
+.birthday-confetti-piece:nth-child(even) {
+  --birthday-confetti-drift: -22px;
+  --birthday-confetti-turn: -250deg;
+}
+
+.birthday-confetti-piece:nth-child(3n) {
+  width: 4px;
+  height: 5px;
+}
+
+@keyframes birthday-confetti-fall {
+  0% { opacity: 0; }
+  12%, 74% { opacity: 0.8; }
+  100% {
+    opacity: 0;
+    transform: translate(var(--birthday-confetti-drift), calc(100dvh + 24px)) rotate(var(--birthday-confetti-turn));
+  }
+}

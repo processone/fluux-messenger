@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
+import './BirthdayAnimation.css'
 
 const CONFETTI = ['#fbbf24', '#f9a8d4', '#a5b4fc', '#5eead4', '#fdba74']
 const DURATION_MS = 6000
+const SHOWER_PIECES = 24
 const BURST = [
   [-19, -20], [-14, -40], [-7, -53], [3, -37], [12, -55],
   [24, -45], [31, -27], [28, -10], [35, 3],
@@ -22,7 +24,21 @@ export function BirthdayAnimation({ onComplete, senderName }: { onComplete: () =
       className="fixed inset-0 z-50 grid place-items-center overflow-hidden bg-slate-900/50"
       onClick={onComplete}
     >
-      <svg viewBox="0 0 240 160" aria-label="Birthday cake" className="w-60 max-w-full drop-shadow-xl">
+      <div data-birthday-shower className="pointer-events-none absolute inset-0 [[data-motion=reduced]_&]:hidden">
+        {Array.from({ length: SHOWER_PIECES }, (_, i) => (
+          <span
+            key={i}
+            className="birthday-confetti-piece"
+            style={{
+              left: `${((i + 0.5) / SHOWER_PIECES) * 100}%`,
+              backgroundColor: CONFETTI[i % CONFETTI.length],
+              animationDelay: `${140 + ((i * 197) % 570)}ms`,
+              animationDuration: `${1550 + ((i * 163) % 430)}ms`,
+            }}
+          />
+        ))}
+      </div>
+      <svg viewBox="0 0 240 160" aria-label="Birthday cake" className="relative w-60 max-w-full drop-shadow-xl">
         <g className="[[data-motion=reduced]_&]:hidden">
           {([-1, 1] as const).map(side => (
             <g key={side} transform={`translate(${120 + side * 72} 109)`}>

@@ -144,8 +144,38 @@ for (const preference of ['full', 'reduced'] as const) {
     await field.press('Enter')
     const cake = page.getByLabel('Birthday cake', { exact: true })
     await expect(cake).toBeVisible()
-    const confetti = cake.locator('g').first()
-    if (preference === 'full') await expect(confetti).toBeVisible()
-    else await expect(confetti).toBeHidden()
+    const bursts = cake.locator('g').first()
+    const shower = page.locator('[data-birthday-shower]')
+    if (preference === 'reduced') {
+      await expect(bursts).toBeHidden()
+      await expect(shower).toBeAttached()
+      await expect(shower).toBeHidden()
+      return
+    }
+
+    await expect(bursts).toBeVisible()
+    await expect(shower).toBeVisible()
+    // Seek the real browser animation so refresh rate and test load do not affect the sample.
+    const { upper, lower, cleared } = await shower.evaluate((layer) => {
+      const animations = layer.getAnimations({ subtree: true })
+      const sample = (ms: number) => {
+        for (const animation of animations) {
+          animation.pause()
+          animation.currentTime = ms
+        }
+        return Array.from(layer.children, (piece) => {
+          const box = piece.getBoundingClientRect()
+          return { x: box.x / innerWidth, y: box.y / innerHeight, opacity: Number(getComputedStyle(piece).opacity) }
+        })
+      }
+      return { upper: sample(950), lower: sample(1370), cleared: sample(2900) }
+    })
+    // The approved shower should be sparse but reach both sides and fall well past the cake.
+    const visible = upper.filter(piece => piece.opacity > 0.1)
+    expect(visible.some(piece => piece.x < 0.15 && piece.y < 0.45)).toBe(true)
+    expect(visible.some(piece => piece.x > 0.85 && piece.y < 0.45)).toBe(true)
+    expect(lower.some((piece, i) => piece.opacity > 0.1 && piece.y > upper[i].y + 0.15 && piece.y > 0.65)).toBe(true)
+    expect(cleared.every(piece => piece.opacity === 0)).toBe(true)
+    await expect(cake).toBeVisible()
   })
 }
