@@ -92,6 +92,7 @@ export function EmojiPicker({ onSelect, onClose, dynamicWidth = false, maxHeight
   return <div ref={containerRef} className={dynamicWidth ? 'w-full min-w-0' : undefined}
     onKeyDownCapture={(event) => {
       if (maxHeight === undefined || event.altKey || event.ctrlKey || event.metaKey) return
+      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return
       const input = event.nativeEvent.composedPath()[0]
       if (!(input instanceof HTMLInputElement) || input.type !== 'search') return
       // The widget owns arrow navigation, but its unhandled defaults can scroll the conversation.

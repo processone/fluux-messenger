@@ -1,5 +1,6 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { bootDemo } from './harness/demoBoot'
+import { setupInteraction, TARGET, waitForActions } from './harness/messageInteraction'
 
 const eyes = '👀'
 const editor = (page: Page) => page.locator('textarea.message-input')
@@ -31,6 +32,12 @@ async function selectLanguage(page: Page, locale: string) {
   await page.evaluate(() => { location.hash = '#/settings/language' })
   await page.locator('#language-select').selectOption(locale)
   await expect(page.locator('html')).toHaveAttribute('lang', locale)
+}
+
+function composingKey(input: Locator, key: string) {
+  return input.evaluate((element, key) => element.dispatchEvent(new KeyboardEvent('keydown', {
+    key, isComposing: true, bubbles: true, composed: true, cancelable: true,
+  })), key)
 }
 
 async function holdFrenchPack(page: Page) {
@@ -103,10 +110,7 @@ test('loads only the selected pack and keeps a keyboard selection while it arriv
       await expect(result(page)).toHaveCount(0)
     }
     if (locale === 'zh-CN') {
-      const committed = await search(page).evaluate(input => input.dispatchEvent(new KeyboardEvent('keydown', {
-        key: 'Enter', isComposing: true, bubbles: true, composed: true, cancelable: true,
-      })))
-      expect(committed).toBe(true)
+      expect(await composingKey(search(page), 'Enter')).toBe(true)
       await expect(search(page)).toHaveValue(term)
       await expect(editor(page)).toHaveValue('')
       await search(page).press('Enter')
@@ -132,6 +136,16 @@ test('loads only the selected pack and keeps a keyboard selection while it arriv
   await expect(option).toHaveText(eyes)
 })
 
+// Approved ranking decision: English prefixes must not crowd out exact French keywords.
+test('shows the exact French keyword matches for cou first', async ({ page }) => {
+  await bootFrenchDemo(page)
+  await openComposerPicker(page)
+  await search(page).fill('cou')
+  for (const emoji of ['🦒', '🧣']) {
+    await expect(result(page, emoji)).toHaveAttribute('aria-posinset', /^[12]$/)
+  }
+})
+
 test('ignores a French download that completes after switching to English', async ({ page }) => {
   const release = await holdFrenchPack(page)
   try {
@@ -152,6 +166,40 @@ test('ignores a French download that completes after switching to English', asyn
   } finally {
     release()
   }
+})
+
+// Picker review: reaction overlays must not consume input-method navigation or cancellation.
+test('leaves composing keys to the input method in both desktop reaction pickers', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('i18nextLng', 'fr'))
+  const { row, body, list } = await setupInteraction(page, 'chat')
+  const content = body.locator('[data-msg-text]')
+  await content.hover()
+  await waitForActions(page)
+  const reaction = row.getByRole('button', { name: 'Plus de réactions', exact: true })
+  await reaction.click()
+  await expect(list).toHaveAttribute('data-message-interaction', TARGET)
+  await expect(row.locator('[data-message-panel="reactions"]')).toBeVisible()
+  await expect.poll(() => picker(page).evaluate(el => (el as HTMLElement).style.maxHeight)).toMatch(/px$/)
+  await search(page).fill('yeux')
+  await expect(result(page)).toBeVisible()
+  for (const key of ['Home', 'End', 'ArrowUp', 'ArrowDown', 'PageUp', 'PageDown']) {
+    expect(await composingKey(search(page), key), key).toBe(true)
+  }
+  await search(page).press('Home')
+  expect(await search(page).evaluate(el => (el as HTMLInputElement).selectionStart)).toBe(0)
+  await reaction.click()
+  await expect(picker(page)).toHaveCount(0)
+
+  await content.click({ button: 'right' })
+  const menu = page.getByRole('menu', { name: "Plus d'options" })
+  await menu.getByRole('button', { name: 'Plus de réactions', exact: true }).click()
+  await search(page).fill('yeux')
+  await expect(result(page)).toBeVisible()
+  expect(await composingKey(search(page), 'Escape')).toBe(true)
+  await expect(menu).toBeVisible()
+  await expect(search(page)).toHaveValue('yeux')
+  await search(page).press('Escape')
+  await expect(menu).toBeHidden()
 })
 
 test.describe('touch reactions', () => {

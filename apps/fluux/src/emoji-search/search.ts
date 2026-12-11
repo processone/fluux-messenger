@@ -32,19 +32,21 @@ export function createLocalizedEmojiSearch(pack: EmojiSearchPack): PickerSearch 
     const normalized = normalize(query)
     if (!normalized) return english
     const words = normalized.split(' ')
-    const exact: Emoji[] = []
+    const exactNames: Emoji[] = []
+    const exactKeywords: Emoji[] = []
     const loose: Emoji[] = []
     const visibleIds = new Set(data.categories.flatMap(category => category.emojis))
     for (const { id, name, keywords } of terms) {
       if (!visibleIds.has(id) || !Object.hasOwn(data.emojis, id)) continue
-      if (name === normalized) exact.push(data.emojis[id])
+      if (name === normalized) exactNames.push(data.emojis[id])
+      else if (keywords.includes(normalized)) exactKeywords.push(data.emojis[id])
       else if (words.every(word => name.includes(word) || keywords.some(term => term.includes(word)))) {
         loose.push(data.emojis[id])
       }
     }
-    if (!exact.length && !loose.length) return english
+    if (!exactNames.length && !exactKeywords.length && !loose.length) return english
     const exactEnglish = english?.find(emoji => emoji.id === query.trim().toLowerCase())
-    const ordered = [...(exactEnglish ? [exactEnglish] : []), ...exact, ...(english ?? []), ...loose]
+    const ordered = [...(exactEnglish ? [exactEnglish] : []), ...exactNames, ...exactKeywords, ...(english ?? []), ...loose]
     const results = new Map<string, Emoji>()
     for (const emoji of ordered) {
       results.set(emoji.id, emoji)

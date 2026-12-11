@@ -31,6 +31,15 @@ it('ranks the exact French name above keyword matches without leaking into Engli
   expect(await SearchIndex.search('yeux')).toEqual([])
 })
 
+// Approved ranking decision: a full English prefix list must not hide exact local keywords.
+it('keeps exact French keywords for neck within the result cap', async () => {
+  const french = createLocalizedEmojiSearch(loadPack('fr'))
+  const results = await french('cou')
+  expect(results).toHaveLength(90)
+  expect(results?.map(({ id }) => id)).toEqual(expect.arrayContaining(['giraffe_face', 'scarf']))
+  expect(new Set(results?.map(({ id }) => id)).size).toBe(90)
+})
+
 it('folds Latin accents but retains Arabic combining marks', async () => {
   const french = createLocalizedEmojiSearch(loadPack('fr'))
   expect((await french('visage stupefait'))?.[0]?.id).toBe('astonished')
