@@ -87,9 +87,8 @@ export function ConversationList() {
   const handleFileDrop = useConversationFileDrop(handleConversationClick)
 
   // Keyboard navigation
-  // Alt+Arrow navigation is owned by the global handler in useKeyboardShortcuts
-  // (goToPreviousItem / goToNextItem). The list reacts via `activeItemId` so the
-  // active conversation is scrolled into view regardless of where focus lives.
+  // The global shortcut activates a conversation. The list follows it and moves
+  // row focus only if the list already owns focus.
   const { selectedIndex, isKeyboardNav, getItemProps, getItemAttribute, getContainerProps } = useListKeyboardNav<string>({
     items: conversationIds,
     onSelect: (id) => handleConversationClick(id),

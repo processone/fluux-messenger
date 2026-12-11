@@ -37,8 +37,17 @@ export function useMenuScrollDismiss(
 ): void {
   useEffect(() => {
     if (!isOpen) return
+    const openingAnchor = anchorRef.current
+    const openedAt = openingAnchor?.getBoundingClientRect()
     const handleScroll = (event: Event) => {
-      if (scrollDismissesMenu(event.target, menuRef.current, anchorRef.current)) close()
+      const anchor = anchorRef.current
+      if (!scrollDismissesMenu(event.target, menuRef.current, anchor)) return
+      // WebKit can deliver a scroll that already positioned the row before the menu opened.
+      if (anchor?.isConnected && anchor === openingAnchor && openedAt) {
+        const now = anchor.getBoundingClientRect()
+        if (now.left === openedAt.left && now.top === openedAt.top) return
+      }
+      close()
     }
     document.addEventListener('scroll', handleScroll, { capture: true })
     return () => document.removeEventListener('scroll', handleScroll, { capture: true })

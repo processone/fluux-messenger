@@ -232,9 +232,10 @@ export function useListKeyboardNav<T>({
     // is gated on the active id actually changing.
     if (lastScrolledActiveIdRef.current !== activeItemId) {
       lastScrolledActiveIdRef.current = activeItemId
-      scrollItemIntoView(activeItemId)
+      const listOwnsFocus = (zoneRef?.current ?? listRef.current)?.contains(document.activeElement)
+      scrollItemIntoView(activeItemId, focusRows && !!listOwnsFocus)
     }
-  }, [activeItemId, focusRows, itemsKey, scrollItemIntoView, setSelectedIndex])
+  }, [activeItemId, focusRows, itemsKey, listRef, scrollItemIntoView, setSelectedIndex, zoneRef])
 
   // Keyboard event handler — stored in a ref so the effect listener is stable
   const handleKeyDownRef = useRef<(e: KeyboardEvent) => void>(() => {})

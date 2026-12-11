@@ -25,6 +25,12 @@ const NODE = 'urn:xmpp:fluux:pinned-conversations:0'
 const PUBSUB = 'http://jabber.org/protocol/pubsub'
 const PEERS = ['bob', 'carol', 'dave'] as const
 
+const BOOKMARKS = 'urn:xmpp:bookmarks:1'
+const ROOM = 'release-planning@conference.localhost'
+type Pin = { jid: string; kind: 'chat' | 'room' }
+const chatPin = (name: string): Pin => ({ jid: `${name}@localhost`, kind: 'chat' })
+const roomPin: Pin = { jid: ROOM, kind: 'room' }
+
 async function connect(browser: Browser, touch = false) {
   const { jid, password } = config!.users.alice
   const viewport = touch ? { width: 390, height: 844 } : { width: 1280, height: 800 }
@@ -52,14 +58,19 @@ async function script(name: string) {
   return {
     c,
     say: (to: string, body: string) => c.send(xml('message', { to: `${to}@localhost`, type: 'chat', id: randomUUID() }, xml('body', {}, body))),
-    /** The jids the node's single item lists, in order; undefined when the node does not exist, [] when it holds an empty list. */
-    async pins(): Promise<string[] | undefined> {
+    async bookmarkRoom() {
+      await c.iqCaller.request(xml('iq', { type: 'set' },
+        xml('pubsub', { xmlns: PUBSUB }, xml('publish', { node: BOOKMARKS },
+          xml('item', { id: ROOM }, xml('conference', { xmlns: BOOKMARKS, name: 'Release planning', autojoin: 'false' }))))))
+    },
+    /** Undefined means the node does not exist; an empty list means the item has no pins. */
+    async pins(): Promise<Pin[] | undefined> {
       const reply = await c.iqCaller.request(xml('iq', { type: 'get' }, xml('pubsub', { xmlns: PUBSUB }, xml('items', { node: NODE })))).catch((error: { element?: { getChild(n: string): unknown } }) => {
         if (error.element?.getChild('item-not-found')) return undefined
         throw error
       })
       const item = reply?.getChild('pubsub', PUBSUB)?.getChild('items')?.getChildren('item')[0]
-      return item ? item.getChild('pinned')?.getChildren('pin').map((p: { attrs: { jid: string } }) => p.attrs.jid) ?? [] : undefined
+      return item ? item.getChild('pinned')?.getChildren('pin').map((p: { attrs: { jid: string; type: Pin['kind'] } }) => ({ jid: p.attrs.jid, kind: p.attrs.type })) ?? [] : undefined
     },
     /** Start from a server that has never seen the node, so a rerun on the same lab proves the same thing. */
     async dropNode() {
@@ -73,6 +84,8 @@ const chips = (page: Page) => page.getByTestId('pinned-chips').locator('[data-pi
 const chipJids = (page: Page) => chips(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-pin-jid')))
 const sidebar = (page: Page) => page.getByRole('complementary')
 const chatRow = (page: Page, peer: string) => sidebar(page).locator(`[data-conv-id="${peer}@localhost"]`)
+const roomRow = (page: Page) => sidebar(page).locator(`[data-room-jid="${ROOM}"]`)
+const marker = (row: ReturnType<typeof chatRow>) => row.getByRole('img', { name: 'Pinned', exact: true })
 const sidebarPins = (page: Page) => sidebar(page).locator('[data-conv-id]').filter({
   has: page.getByRole('img', { name: 'Pinned', exact: true }),
 }).evaluateAll((rows) => rows.map((row) => row.getAttribute('data-conv-id')))
@@ -80,16 +93,17 @@ async function shot(page: Page, name: string) {
   if (!evidence || test.info().repeatEachIndex !== 0) return
   await sidebar(page).screenshot({ path: `${evidence}/pinned-live-${name}.png` })
 }
-async function pinFromRow(page: Page, peer: string, touch = false) {
-  const row = chatRow(page, peer)
-  const pin = page.getByRole('button', { name: 'Pin chat', exact: true })
+async function pinFromRow(page: Page, row: ReturnType<typeof chatRow>, kind: Pin['kind'], touch = false) {
+  const pin = page.getByRole('button', { name: `Pin ${kind}`, exact: true })
   if (touch) {
     await expect(row).toBeInViewport()
     const box = (await row.boundingBox())!
     const contact = { identifier: 1, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }
     await row.dispatchEvent('touchstart', { touches: [contact], changedTouches: [contact] })
     await expect(pin).toBeVisible()
-    await row.dispatchEvent('touchend', { touches: [], changedTouches: [contact] })
+    expect(await row.evaluate(el => !el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true })))).toBe(true)
+    await expect(marker(row)).toHaveCount(0)
+    await expect(pin).toBeVisible()
     await pin.tap()
   } else {
     await row.click({ button: 'right' })
@@ -103,19 +117,29 @@ test('a touch client and desktop converge through pin, reorder, activity, reload
   const reader = await script('alice')
   const peers = Object.fromEntries(await Promise.all(PEERS.map(async (n) => [n, await script(n)]))) as Record<typeof PEERS[number], Awaited<ReturnType<typeof script>>>
   await reader.dropNode()
+  await reader.bookmarkRoom()
   const A = await connect(browser)
   const B = await connect(browser, true)
-  const bob = 'bob@localhost'
-  const carol = 'carol@localhost'
-  const state = async (order: string[]) => {
+  const bob = chatPin('bob')
+  const carol = chatPin('carol')
+  const state = async (order: Pin[]) => {
     await expect.poll(() => reader.pins()).toEqual(order)
-    await expect.poll(() => chipJids(A.page)).toEqual(order)
-    await expect.poll(() => sidebarPins(A.page)).toEqual(order)
-    await expect.poll(() => sidebarPins(B.page)).toEqual(order)
+    await expect.poll(() => chipJids(A.page)).toEqual(order.map(pin => pin.jid))
+    const chatOrder = order.filter(pin => pin.kind === 'chat').map(pin => pin.jid)
+    await expect.poll(() => sidebarPins(A.page)).toEqual(chatOrder)
+    await expect.poll(() => sidebarPins(B.page)).toEqual(chatOrder)
     await expect(chips(B.page)).toHaveCount(0)
-    const orderInTouchSidebar = await sidebar(B.page).locator('[data-conv-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-conv-id')))
-    expect(orderInTouchSidebar.slice(0, order.length)).toEqual(order)
-    expect(new Set(orderInTouchSidebar).size).toBe(orderInTouchSidebar.length)
+    const ids = await sidebar(B.page).locator('[data-conv-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-conv-id')))
+    expect(ids.slice(0, chatOrder.length)).toEqual(chatOrder)
+    expect(new Set(ids).size).toBe(ids.length)
+  }
+  const go = (page: Page, view: 'rooms' | 'messages') => page.locator(`[data-nav="${view}"]`).click()
+  const rooms = async (pinned: boolean) => {
+    for (const { page } of [A, B]) {
+      await go(page, 'rooms')
+      await expect(roomRow(page)).toHaveCount(1)
+      await expect(marker(roomRow(page))).toHaveCount(pinned ? 1 : 0)
+    }
   }
   try {
     expect(await reader.pins()).toBeUndefined()
@@ -123,34 +147,65 @@ test('a touch client and desktop converge through pin, reorder, activity, reload
     for (const c of [A, B]) for (const n of PEERS) await expect(chatRow(c.page, n)).toBeVisible({ timeout: 30_000 })
     expect(await reader.pins()).toBeUndefined()
 
-    await pinFromRow(B.page, 'bob', true)
+    await pinFromRow(B.page, chatRow(B.page, 'bob'), 'chat', true)
     await state([bob])
-    await pinFromRow(A.page, 'carol')
-    await state([bob, carol])
+    await rooms(false)
+    await pinFromRow(B.page, roomRow(B.page), 'room', true)
+    await expect.poll(() => reader.pins()).toEqual([bob, roomPin])
+    await rooms(true)
+    for (const { page } of [A, B]) await go(page, 'messages')
+    await state([bob, roomPin])
+    await pinFromRow(A.page, chatRow(A.page, 'carol'), 'chat')
+    await state([bob, roomPin, carol])
 
-    await chips(A.page).first().click({ button: 'right' })
-    await A.page.getByRole('button', { name: 'Move right', exact: true }).click()
-    await state([carol, bob])
+    const carolChip = chips(A.page).and(A.page.locator(`[data-pin-jid="${carol.jid}"]`))
+    for (const _ of [1, 2]) {
+      await carolChip.click({ button: 'right' })
+      await A.page.getByRole('button', { name: 'Move left', exact: true }).click()
+    }
+    await state([carol, bob, roomPin])
 
     await B.page.reload()
     await expect(chatRow(B.page, 'carol')).toBeVisible({ timeout: 30_000 })
-    await state([carol, bob])
+    await state([carol, bob, roomPin])
     const activity = 'The revised release notes are ready to review.'
     await peers.bob.say('alice', activity)
     await expect(chatRow(B.page, 'bob').getByText(activity, { exact: true })).toBeVisible()
-    await state([carol, bob])
+    await state([carol, bob, roomPin])
     await shot(B.page, 'touch-after-reload-and-activity')
     await shot(A.page, 'desktop-matching-order')
+
+    await chatRow(B.page, 'bob').click({ button: 'right' })
+    await B.page.getByRole('button', { name: 'Archive', exact: true }).tap()
+    await expect(chatRow(B.page, 'bob')).toHaveCount(0)
+    await B.page.reload()
+    await expect(chatRow(B.page, 'carol')).toBeVisible({ timeout: 30_000 })
+    await expect(chatRow(B.page, 'bob')).toHaveCount(0)
+    await expect.poll(() => reader.pins()).toEqual([carol, bob, roomPin])
+    await B.page.getByRole('button', { name: 'Show archived conversations' }).tap()
+    await expect(marker(chatRow(B.page, 'bob'))).toHaveCount(1)
+    await chatRow(B.page, 'bob').click({ button: 'right' })
+    await B.page.getByRole('button', { name: 'Unarchive', exact: true }).tap()
+    await B.page.getByRole('button', { name: 'Show active conversations' }).tap()
+    await rooms(true)
+    for (const { page } of [A, B]) await go(page, 'messages')
+    await state([carol, bob, roomPin])
 
     await chatRow(B.page, 'bob').tap()
     await B.page.getByRole('button', { name: 'More actions', exact: true }).tap()
     await B.page.getByRole('menuitem', { name: 'Unpin chat', exact: true }).tap()
     await B.page.getByRole('button', { name: 'Back to conversations', exact: true }).tap()
-    await state([carol])
+    await state([carol, roomPin])
 
     await chatRow(A.page, 'carol').click({ button: 'right' })
     await A.page.getByRole('button', { name: 'Delete', exact: true }).click()
     await A.page.getByRole('button', { name: 'Delete', exact: true }).last().click()
+    await state([roomPin])
+    await rooms(true)
+    await roomRow(B.page).click({ button: 'right' })
+    await B.page.getByRole('button', { name: 'Unpin room', exact: true }).tap()
+    await rooms(false)
+    for (const { page } of [A, B]) await go(page, 'messages')
     await state([])
 
     const nodes = new Set([...A.frames, ...B.frames].flatMap((f) => [...f.matchAll(/node="(urn:xmpp:fluux:pinned[^"]*)"/g)].map((m) => m[1])))
@@ -171,23 +226,23 @@ test('an offline pin merges with what the other client changed meanwhile', async
   try {
     for (const n of PEERS) await peers[n].say('alice', `hello from ${n}`)
     for (const c of [A, B]) for (const n of PEERS) await expect(chatRow(c.page, n)).toBeVisible({ timeout: 30_000 })
-    await pinFromRow(A.page, 'bob')
+    await pinFromRow(A.page, chatRow(A.page, 'bob'), 'chat')
     await expect.poll(() => chipJids(B.page), { timeout: 15_000 }).toEqual(['bob@localhost'])
 
     // A loses its connection and pins dave; meanwhile B pins carol and unpins bob.
     await A.context.setOffline(true)
-    await pinFromRow(A.page, 'dave')
+    await pinFromRow(A.page, chatRow(A.page, 'dave'), 'chat')
     await expect.poll(() => chipJids(A.page)).toEqual(['bob@localhost', 'dave@localhost'])
-    await pinFromRow(B.page, 'carol')
+    await pinFromRow(B.page, chatRow(B.page, 'carol'), 'chat')
     await chips(B.page).first().click({ button: 'right' })
     await B.page.getByRole('button', { name: 'Unpin', exact: true }).click()
-    await expect.poll(() => reader.pins(), { timeout: 15_000 }).toEqual(['carol@localhost'])
+    await expect.poll(() => reader.pins(), { timeout: 15_000 }).toEqual([chatPin('carol')])
     expect(await chipJids(A.page)).toEqual(['bob@localhost', 'dave@localhost'])
     await shot(A.page, 'a-offline-edit')
 
     await A.context.setOffline(false)
     // Both devices' edits survive: carol was added there, bob removed there, dave added here.
-    await expect.poll(() => reader.pins(), { timeout: 90_000 }).toEqual(['carol@localhost', 'dave@localhost'])
+    await expect.poll(() => reader.pins(), { timeout: 90_000 }).toEqual([chatPin('carol'), chatPin('dave')])
     await expect.poll(() => chipJids(A.page), { timeout: 30_000 }).toEqual(['carol@localhost', 'dave@localhost'])
     await expect.poll(() => chipJids(B.page), { timeout: 30_000 }).toEqual(['carol@localhost', 'dave@localhost'])
     await shot(A.page, 'a-merged')

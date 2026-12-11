@@ -237,7 +237,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' && event.key !== 'Tab') return
       // A dialog or menu opened from the list owns both keys.
-      if (document.querySelector('[data-modal="true"], [role="dialog"], [role="menu"]')) return
+      if (document.querySelector('[data-modal="true"], [role="dialog"], [role="menu"], [data-sidebar-row-menu]')) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()

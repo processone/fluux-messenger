@@ -17,7 +17,7 @@ vi.mock('@fluux/sdk/react', async () => {
   }
 })
 
-import { usePinAction, useAppBarShown } from './usePinnedConversations'
+import { toggleConversationPin, usePinAction, useAppBarShown } from './usePinnedConversations'
 
 // FLM-1426: chat and room pin actions work independently of the app bar and use the same account list.
 describe('usePinAction', () => {
@@ -47,6 +47,16 @@ describe('usePinAction', () => {
     const { result: chat } = renderHook(() => usePinAction(room, 'chat'))
     expect(chat.current).toBeNull()
     expect(pinnedStore.getState().pins).toEqual([{ jid: room, kind: 'room' }])
+  })
+
+  it('keeps XMPP service chats pinnable from both the menu and the shared shortcut action', () => {
+    const service = 'conference.fluux.chat'
+    const { result } = renderHook(() => usePinAction(service, 'chat'))
+    expect(result.current?.label).toBe('pins.pinChat')
+    act(() => result.current!.toggle())
+    expect(pinnedStore.getState().pins).toEqual([{ jid: service, kind: 'chat' }])
+    act(() => toggleConversationPin(service, 'chat'))
+    expect(pinnedStore.getState().pins).toEqual([])
   })
 
   it('offers no action without a valid conversation address', () => {

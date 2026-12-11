@@ -332,8 +332,25 @@ test('keyboard pinning follows the chat through reorder and leaves it in Archive
 
   await emmaRow.click()
   await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+  await emmaRow.focus()
   await page.keyboard.press('Control+Alt+ArrowDown')
   await expect(page.getByRole('heading', { name: 'James Chen', exact: true })).toBeVisible()
+  await expect(jamesRow).toBeFocused()
+  await expect(jamesRow).toHaveClass(/bg-fluux-sidebar-item-active\b/)
+  await expect(emmaRow).not.toHaveClass(/bg-fluux-sidebar-item-active\b/)
+  await page.keyboard.press('Shift+F10')
+  await expect(pinMenuAction(page, 'Unpin chat')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(jamesRow).toBeFocused()
+
+  const emmaChip = chips(page).and(page.locator(`[data-pin-jid="${emma}"]`))
+  await emmaChip.focus()
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+  await expect(emmaChip).toBeFocused()
+  await emmaRow.focus()
+  await page.keyboard.press('Control+Alt+ArrowDown')
+  await expect(jamesRow).toBeFocused()
   await sidebar(page).locator('.focus-zone').focus()
   await page.keyboard.press('ArrowUp')
   await expect(emmaRow).toBeFocused()
@@ -389,12 +406,44 @@ test('room pins leave section counts and joined-only keyboard eligibility intact
   await expect(sidebar(page).getByRole('heading', { name: 'Bookmarked — 1', exact: true })).toBeVisible()
 })
 
+// FLM-1426: a portaled row menu acts before the compact-landscape sidebar closes.
+test.describe('compact slide-over row menu', () => {
+  test.use({ hasTouch: true, isMobile: true })
+  test('Tab reaches Pin room and Escape closes only the menu', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    await boot(page, 667, 375)
+    await page.evaluate(jid => {
+      const { __roomStore } = window as unknown as { __roomStore: typeof roomStore }
+      __roomStore.getState().updateRoom(jid, { joined: false, isBookmarked: true })
+    }, BOARD_ROOM_JID)
+    const roomsNav = page.locator('[data-nav="rooms"]')
+    await roomsNav.tap()
+    await panelRow(roomRows(page), page, 'Design Review').tap()
+    await expect(page.getByRole('button', { name: 'Show room info: Design Review' })).toBeVisible()
+    await roomsNav.tap()
+    const backdrop = page.getByTestId('slide-over-backdrop')
+    await expect(backdrop).toBeVisible()
+    const board = roomRows(page).and(page.locator(`[data-room-jid="${BOARD_ROOM_JID}"]`))
+    await board.scrollIntoViewIfNeeded()
+    await board.evaluate(row => (row as HTMLElement).focus({ preventScroll: true }))
+    await expect(board).toBeFocused()
+    await page.keyboard.press('Shift+F10')
+    await expect(pinMenuAction(page, 'Join room')).toBeFocused()
+    await page.keyboard.press('Tab')
+    await expect(pinMenuAction(page, 'Pin room')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(pinMenuAction(page, 'Pin room')).toHaveCount(0)
+    await expect(backdrop).toBeVisible()
+    await expect(board).toBeFocused()
+  })
+})
+
 async function startHold(row: Locator) {
   const box = (await row.boundingBox())!
   const touch = { identifier: 1, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }
   await row.dispatchEvent('touchstart', { touches: [touch], changedTouches: [touch] })
   return {
-    end: () => row.dispatchEvent('touchend', { touches: [], changedTouches: [touch] }),
+    end: () => row.evaluate(el => !el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true }))),
     move: () => {
       const moved = { ...touch, clientY: touch.clientY - 30 }
       return row.dispatchEvent('touchmove', { touches: [moved], changedTouches: [moved] })
@@ -431,13 +480,15 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         await canceled.move()
         await page.clock.fastForward(600)
         await expect(pin).toHaveCount(0)
-        await canceled.end()
+        expect(await canceled.end()).toBe(false)
         await expect(page).toHaveURL(route)
 
         const hold = await startHold(row)
         await expect(pin).toBeVisible()
-        await hold.end()
+        expect(await hold.end()).toBe(true)
         await expect(page).toHaveURL(route)
+        await expect(pinnedMarker(row)).toHaveCount(0)
+        await expect(pin).toBeVisible()
         await pin.tap()
         await expect.poll(() => rowIds(rows, attr)).toEqual([id, ...original.filter(value => value !== id)])
         const banner = sidebar(page).getByRole('heading', { name: view === 'messages' ? /^Message requests/ : /^Invitations/ })
@@ -456,7 +507,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
           const reopened = await startHold(row)
           const unpin = pinMenuAction(page, 'Unpin chat')
           await expect(unpin).toBeVisible()
-          await reopened.end()
+          expect(await reopened.end()).toBe(true)
           await sidebar(page).locator('.sidebar-scroll').evaluate(el => { el.scrollTop = el.scrollHeight })
           await expect(unpin).toHaveCount(0)
           await expect(row).not.toBeInViewport()
