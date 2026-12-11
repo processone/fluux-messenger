@@ -1,5 +1,5 @@
 import { Check, X, Ban } from 'lucide-react'
-import { Tooltip } from '../Tooltip'
+import { SidebarTooltip as Tooltip } from './SidebarTooltip'
 
 interface RequestActionsProps {
   acceptLabel: string

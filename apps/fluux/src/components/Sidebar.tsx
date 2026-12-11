@@ -18,7 +18,7 @@ import { useConnectionStore, useChatStore, useRoomStore, useEventsStore, useAdmi
 import { AdminDashboard } from './AdminDashboard'
 import { BrowseRoomsModal } from './BrowseRoomsModal'
 import { JoinRoomModal } from './JoinRoomModal'
-import { Tooltip } from './Tooltip'
+import { SidebarTooltip as Tooltip } from './sidebar-components/SidebarTooltip'
 import { ConnectionStepSlot } from './ConnectionStep'
 import { AddContactModal } from './AddContactModal'
 import { CreateRoomModal } from './CreateRoomModal'

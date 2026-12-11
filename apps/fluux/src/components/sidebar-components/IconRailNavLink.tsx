@@ -1,6 +1,6 @@
 import React from 'react'
 import { useLocation } from 'react-router'
-import { Tooltip } from '../Tooltip'
+import { SidebarTooltip as Tooltip } from './SidebarTooltip'
 import type { SidebarView } from './types'
 
 interface IconRailNavLinkProps {
@@ -14,7 +14,7 @@ interface IconRailNavLinkProps {
   /** Dot colour when showBadge is true. 'strong' (red) is the attention tier (DMs,
    *  mentions, contact requests); 'neutral' (grey) is ambient unread. Defaults to 'strong'. */
   tone?: 'neutral' | 'strong'
-  /** Overrides the button aria-label (the tooltip still shows `label`). */
+  /** Overrides the accessible name without changing the tooltip text where tooltips are available. */
   badgeLabel?: string
   /** Handler called when clicked - should handle navigation */
   onNavigate: (view: SidebarView) => void

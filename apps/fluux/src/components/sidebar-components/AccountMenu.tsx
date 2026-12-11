@@ -24,7 +24,7 @@ import {
   CircleHelp,
 } from 'lucide-react'
 import { Avatar } from '../Avatar'
-import { Tooltip } from '../Tooltip'
+import { SidebarTooltip as Tooltip } from './SidebarTooltip'
 import { ModalOverlay } from '../ModalOverlay'
 import { AboutModal } from '../AboutModal'
 import { TextInput } from '../ui/TextInput'
