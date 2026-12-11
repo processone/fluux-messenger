@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useCelebrationDismiss } from './useCelebrationDismiss'
 
 interface ChristmasAnimationProps {
   onComplete: () => void
@@ -26,24 +27,7 @@ function generateSnow() {
 export function ChristmasAnimation({ onComplete, duration = 6000, senderName }: ChristmasAnimationProps) {
   const { t } = useTranslation()
   const [flakes] = useState(generateSnow)
-  const [isVisible, setIsVisible] = useState(true)
-
-  // Auto-dismiss after duration
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsVisible(false)
-      // Give time for fade-out animation
-      setTimeout(onComplete, 500)
-    }, duration)
-
-    return () => clearTimeout(timer)
-  }, [duration, onComplete])
-
-  // Click to dismiss early
-  const handleClick = () => {
-    setIsVisible(false)
-    setTimeout(onComplete, 500)
-  }
+  const { dismiss, isVisible } = useCelebrationDismiss(onComplete, duration)
 
   return (
     <div
@@ -51,7 +35,7 @@ export function ChristmasAnimation({ onComplete, duration = 6000, senderName }: 
       className={`fixed inset-0 z-50 pointer-events-none overflow-hidden transition-opacity duration-500 bg-slate-900/50 ${
         isVisible ? 'opacity-100' : 'opacity-0'
       }`}
-      onClick={handleClick}
+      onClick={dismiss}
       style={{ pointerEvents: 'auto' }}
     >
       {flakes.map((flake, i) => (
@@ -64,10 +48,11 @@ export function ChristmasAnimation({ onComplete, duration = 6000, senderName }: 
             width: flake.size,
             height: flake.size,
             animationDuration: `${flake.duration}s`,
+            animationIterationCount: 'infinite',
             animationDelay: `${-flake.phase}s`,
             color: `rgb(240 249 255 / ${flake.opacity})`,
             '--sway': `${flake.sway}px`,
-          } as React.CSSProperties}
+          } as CSSProperties}
         >
           <path
             d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M3.5 10l4.1-1.1L6.5 5M17.5 19l-1.1-3.9 4.1-1.1M6.5 19l1.1-3.9-4.1-1.1M20.5 10l-4.1-1.1L17.5 5"

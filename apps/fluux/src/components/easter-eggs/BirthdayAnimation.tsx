@@ -23,7 +23,7 @@ export function BirthdayAnimation({ onComplete, senderName }: { onComplete: () =
       onClick={onComplete}
     >
       <svg viewBox="0 0 240 160" aria-label="Birthday cake" className="w-60 max-w-full drop-shadow-xl">
-        <g className="motion-reduce:hidden">
+        <g className="[[data-motion=reduced]_&]:hidden">
           {([-1, 1] as const).map(side => (
             <g key={side} transform={`translate(${120 + side * 72} 109)`}>
               {BURST.map(([x, y], i) => (

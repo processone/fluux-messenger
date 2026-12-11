@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useCelebrationDismiss } from './useCelebrationDismiss'
 
 interface FireworksAnimationProps {
   onComplete: () => void
@@ -126,24 +127,7 @@ function burst(sparks: Spark[], rocket: Rocket): void {
 export function FireworksAnimation({ onComplete, duration = 6000, senderName, palette = 'bastille' }: FireworksAnimationProps) {
   const { t } = useTranslation()
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const [isVisible, setIsVisible] = useState(true)
-  // Read inside the rAF loop to stop launching new shells during fade-out,
-  // and to make dismissal idempotent (click + timer must not double-fire).
-  const dismissingRef = useRef(false)
-
-  const dismiss = useCallback(() => {
-    if (dismissingRef.current) return
-    dismissingRef.current = true
-    setIsVisible(false)
-    // Give time for the CSS fade-out before unmounting.
-    setTimeout(onComplete, 500)
-  }, [onComplete])
-
-  // Auto-dismiss after duration
-  useEffect(() => {
-    const timer = setTimeout(dismiss, duration)
-    return () => clearTimeout(timer)
-  }, [duration, dismiss])
+  const { dismiss, dismissingRef, isVisible } = useCelebrationDismiss(onComplete, duration)
 
   // Fireworks simulation: one canvas, one rAF loop.
   useEffect(() => {
@@ -292,7 +276,7 @@ export function FireworksAnimation({ onComplete, duration = 6000, senderName, pa
       cancelAnimationFrame(raf)
       window.removeEventListener('resize', resize)
     }
-  }, [duration, palette])
+  }, [dismissingRef, duration, palette])
 
   return (
     <div

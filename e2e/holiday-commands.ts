@@ -15,7 +15,8 @@ const HIDDEN_NAME = /^\/(?:christmas|bastille|newyear|birthday)\b/
 const CELEBRATION_NS = 'urn:fluux:easter-egg:0'
 
 type Stanza = {
-  getChild(name: string, xmlns: string): unknown
+  name: string
+  getChild(name: string, xmlns?: string): unknown
   toString(): string
 }
 type DemoWindow = {
@@ -23,7 +24,7 @@ type DemoWindow = {
     stopAnimation(): void
     beginStanzaSend(stanza: Stanza, beforeWrite?: () => void): Promise<void>
   }
-  __celebrationStanzas: string[]
+  __sentMessages: string[]
 }
 
 async function openComposer(page: Page, context: 'chat' | 'room') {
@@ -38,18 +39,22 @@ async function openComposer(page: Page, context: 'chat' | 'room') {
   return page.getByPlaceholder('Message Emma Wilson', { exact: true })
 }
 
-async function captureStanzas(page: Page) {
-  await page.evaluate(ns => {
+async function captureStanzas(page: Page, rejectCelebration = false) {
+  await page.evaluate(({ ns, rejectCelebration }) => {
     const win = window as unknown as DemoWindow
     const client = win.__demoClient
     const original = client.beginStanzaSend.bind(client)
-    win.__celebrationStanzas = []
+    win.__sentMessages = []
     // Observe the completed stanza at the demo transport, without bypassing the SDK.
     client.beginStanzaSend = (stanza, beforeWrite) => {
-      if (stanza.getChild('easter-egg', ns)) win.__celebrationStanzas.push(stanza.toString())
+      const celebration = stanza.getChild('easter-egg', ns)
+      if (stanza.name === 'message' && (celebration || stanza.getChild('body'))) {
+        win.__sentMessages.push(stanza.toString())
+      }
+      if (celebration && rejectCelebration) return Promise.reject(new Error('Socket not available'))
       return original(stanza, beforeWrite)
     }
-  }, CELEBRATION_NS)
+  }, { ns: CELEBRATION_NS, rejectCelebration })
 }
 
 for (const context of ['chat', 'room'] as const) {
@@ -59,9 +64,12 @@ for (const context of ['chat', 'room'] as const) {
       await captureStanzas(page)
       await field.pressSequentially(command)
       await field.press('Enter')
-      await expect.poll(() => page.evaluate(() => (window as unknown as DemoWindow).__celebrationStanzas.length)).toBe(1)
-      const wire = await page.evaluate(ns => {
-        const [raw] = (window as unknown as DemoWindow).__celebrationStanzas
+      await expect.poll(() => field.evaluate(node => node instanceof HTMLTextAreaElement ? node.value : node.textContent)).toBe('')
+      // A new draft enables Send only after the previous submission settles. Capture
+      // the entire submission, including any body-bearing copy, before asserting.
+      await field.pressSequentially('Ready for the next message')
+      await expect(field.locator('xpath=ancestor::form').getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+      const stanzas = await page.evaluate(ns => (window as unknown as DemoWindow).__sentMessages.map(raw => {
         const xml = new DOMParser().parseFromString(raw, 'application/xml').documentElement
         return {
           tag: xml.localName,
@@ -69,23 +77,27 @@ for (const context of ['chat', 'room'] as const) {
           type: xml.getAttribute('type'),
           animation: xml.getElementsByTagNameNS(ns, 'easter-egg')[0]?.getAttribute('animation'),
           noStore: xml.getElementsByTagNameNS('urn:xmpp:hints', 'no-store').length,
+          bodies: xml.getElementsByTagName('body').length,
           raw,
         }
-      }, CELEBRATION_NS)
-      expect(wire).toMatchObject({
+      }), CELEBRATION_NS)
+      expect(stanzas).toEqual([expect.objectContaining({
         tag: 'message',
         to: context === 'chat' ? PEER : ROOM_JID,
         type: context === 'chat' ? 'chat' : 'groupchat',
         animation,
         noStore: 1,
-      })
+        bodies: 0,
+      })])
       const overlay = animation === 'christmas'
         ? page.getByText('Merry Christmas!', { exact: true })
         : animation === 'birthday'
           ? page.getByLabel('Birthday cake', { exact: true })
           : page.locator('[aria-hidden="true"]:has-text("Click anywhere to dismiss") > canvas')
       await expect(overlay).toBeVisible()
-      console.log(`${context} ${command}: ${wire.raw}; visible overlay=${animation}`)
+      // The fireworks canvas assertion covers mounting. Played frames and their
+      // actual palettes are checked separately in the visual proof.
+      console.log(`${context} ${command}: ${stanzas[0].raw}; overlay mounted=${animation}`)
     })
   }
 
@@ -108,5 +120,32 @@ for (const context of ['chat', 'room'] as const) {
     await expect(listed).toBeVisible()
     await expect(page.getByRole('listitem').filter({ hasText: HIDDEN_NAME })).toHaveCount(0)
     console.log(`${context}: help listed /help; no celebration suggestions or help entries`)
+  })
+}
+
+// A rejected celebration follows the normal room composer draft recovery path.
+test('room: a rejected birthday send restores the command', async ({ page }) => {
+  const field = await openComposer(page, 'room')
+  await captureStanzas(page, true)
+  await field.pressSequentially('/birthday')
+  await field.press('Enter')
+  await expect(page.getByText('Failed to send message', { exact: true })).toBeVisible()
+  await expect(field).toHaveText('/birthday')
+  await expect(page.getByLabel('Birthday cake', { exact: true })).toHaveCount(0)
+})
+
+for (const preference of ['full', 'reduced'] as const) {
+  test(`birthday follows Fluux ${preference} motion instead of the OS`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: preference === 'full' ? 'reduce' : 'no-preference' })
+    await page.addInitScript(value => localStorage.setItem('fluux-motion', value), preference)
+    const field = await openComposer(page, 'chat')
+    await expect(page.locator('html')).toHaveAttribute('data-motion', preference)
+    await field.pressSequentially('/birthday')
+    await field.press('Enter')
+    const cake = page.getByLabel('Birthday cake', { exact: true })
+    await expect(cake).toBeVisible()
+    const confetti = cake.locator('g').first()
+    if (preference === 'full') await expect(confetti).toBeVisible()
+    else await expect(confetti).toBeHidden()
   })
 }
