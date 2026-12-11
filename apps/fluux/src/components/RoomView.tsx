@@ -1568,6 +1568,7 @@ const RoomMessageBubbleWrapper = memo(function RoomMessageBubbleWrapper({
         }}
         onMediaLoad={onMediaLoad}
         replyContext={replyContext}
+        roomQuotePending={message.replyTo && !message.isRetracted ? replyTarget === null : undefined}
         mentions={message.mentions}
         nickname={myNick}
         knownNicks={knownNicks}
