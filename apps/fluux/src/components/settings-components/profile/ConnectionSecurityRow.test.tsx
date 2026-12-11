@@ -110,7 +110,6 @@ describe('live connection row', () => {
     expect(screen.queryByText('X25519MLKEM768 (0x11EC)')).toBeNull()
   })
 
-  // Profile should hide each unavailable detail, as requested for the iPhone dialog.
   it('keeps the transport and browser-managed identity when all algorithms are unavailable', () => {
     host('mobile', 'ios')
     state.connectionMethod = 'websocket'
