@@ -111,6 +111,7 @@ interface UncheckedChatPreview {
   original: Message
   checking?: Promise<void>
   verified?: Message
+  confirmedDelivery?: Message
   retainedForDelivery?: boolean
 }
 const uncheckedChatPreviews = new WeakMap<Message, UncheckedChatPreview>()
@@ -531,6 +532,87 @@ const chatCacheLoaderAdapter: CacheLoaderAdapter<Message, ChatState> = {
   },
 }
 
+// A saved record proves the retraction arrived, not that its archive lookup succeeded.
+const checkedChatRetractionMisses = new WeakSet<PendingRetraction>()
+const chatRetractionLookups = new WeakMap<PendingRetraction, Promise<boolean>>()
+
+function needsChatRetractionLookup(record: PendingRetraction, slice: Message[]): boolean {
+  if (checkedChatRetractionMisses.has(record) || !messageCache.isMessageCacheAvailable()) return false
+  const match = resolveMessageReference(slice, record.targetId, 'archive-first')
+  return !!match && match.tier !== 'stanzaId'
+}
+
+function removeChatPendingRecord(state: ChatState, id: string, record: PendingRetraction): Partial<ChatState> | ChatState {
+  const existing = state.pendingRetractions.get(id)
+  if (!existing) return state
+  const remaining = removePendingRetraction(existing, record)
+  if (remaining === existing) return state
+  const pendingRetractions = new Map(state.pendingRetractions)
+  if (remaining.length) pendingRetractions.set(id, remaining)
+  else pendingRetractions.delete(id)
+  return { pendingRetractions }
+}
+
+function checkDeferredChatRetractions(
+  state: ChatState, conversationId: string, slice: Message[],
+  stagePageRetraction?: (target: Message, record: PendingRetraction) => boolean,
+): Promise<boolean> | undefined {
+  const records = state.pendingRetractions.get(conversationId)?.filter(record => needsChatRetractionLookup(record, slice))
+  if (!records?.length) return
+  const scope = getStorageScopeJid()
+  const current = captureChatCacheRead(conversationId)
+  const sources = [...slice, ...(state.messages.get(conversationId) ?? []),
+    ...[...state.previewDeliverySources.values()].filter(source => source.conversationId === conversationId)]
+  return Promise.all(records.map(record => {
+    const inFlight = chatRetractionLookups.get(record)
+    if (inFlight) return inFlight
+    const isCurrent = () => current() && !!chatStore.getState().pendingRetractions.get(conversationId)?.includes(record)
+    const resolve = () => retractUnresidentChatTarget(conversationId, record, scope, {
+      sources, isCurrent, onMiss: () => checkedChatRetractionMisses.add(record),
+      deferHeldWrite: target => stagePageRetraction?.(target, record) ?? false,
+      onConfirmed: target => {
+        forgetSettledPreviewDelivery(scope, [{ ...target, isRetracted: true }])
+        if (!isCurrent()) return
+        const reconcile = (message: Message) => matchesCorrectionTarget(message, target)
+          ? messageCache.reconcileVerifiedChatRetraction(message, scope) : message
+        chatStore.setState(latest => {
+          const rows = latest.messages.get(conversationId)
+          const messages = rows?.map(reconcile)
+          const window = messages?.some((row, i) => row !== rows?.[i])
+            ? withChatMessageWindow(latest, conversationId, { messages }) : null
+          const last = latest.conversationMeta.get(conversationId)?.lastMessage
+          const source = previewSource(last)
+          const draft = draftConversationMaps(latest)
+          if (source) {
+            const verified = reconcile(source)
+            if (verified !== source) draft.patchMeta(conversationId, { lastMessage: stageChatPreview(last, verified) })
+          }
+          return window || draft.dirty ? { ...window, ...draft.commit() } : latest
+        })
+      },
+    })
+    const check = resolve().then(async outcome => {
+      if (outcome === 'lookup-unavailable' && isCurrent()) {
+        await new Promise(resolve => setTimeout(resolve, 1000))
+        if (isCurrent()) outcome = await resolve()
+      }
+      if (!isCurrent()) return current()
+      if (outcome === 'lookup-unavailable') return false
+      if (outcome === 'resolved' || outcome === 'consumed') {
+        chatStore.setState(latest => removeChatPendingRecord(latest, conversationId, record))
+      }
+      return true
+    }).catch(error => {
+      logWarn(`Failed to verify a deferred chat retraction: ${String(error)}`)
+      return false
+    }).finally(() => {
+      if (chatRetractionLookups.get(record) === check) chatRetractionLookups.delete(record)
+    })
+    if (!stagePageRetraction) chatRetractionLookups.set(record, check)
+    return check
+  })).then(results => results.every(Boolean))
+}
+
 /**
  * Replay a conversation's pending retractions against a slice of its messages.
  *
@@ -542,10 +624,14 @@ function resolvePendingRetractions(
   state: ChatState,
   conversationId: string,
   slice: Message[],
-  options: { persist?: boolean; records?: readonly PendingRetraction[] } = {}
+  options: { persist?: boolean; records?: readonly PendingRetraction[]; lookup?: boolean } = {}
 ): { messages: Message[]; confirmedRetraction?: Promise<boolean> } {
-  const pending = options.records ?? state.pendingRetractions.get(conversationId)
-  if (!pending || pending.length === 0) return { messages: slice }
+  const records = options.records ?? state.pendingRetractions.get(conversationId)
+  if (!records?.length) return { messages: slice }
+  // Synchronous merges can immediately use a stanza ID, but cannot infer a
+  // confirmed archive miss from a partial slice or a restored pending record.
+  const pending = options.records ?? records.filter(record => !needsChatRetractionLookup(record, slice))
+  if (options.lookup !== false && pending.length !== records.length) void checkDeferredChatRetractions(state, conversationId, slice)
 
   const { messages, resolved, remaining } = applyPendingRetractions(
     slice,
@@ -1973,33 +2059,37 @@ function restoreChatSnapshot(storageKey: string): ReturnType<typeof deserializeS
   }
 }
 
-async function verifyChatPreviews(originals: Message[], jid: string): Promise<Array<Message | undefined>> {
+async function verifyChatPreviews(originals: Message[], jid: string, confirmDelivery: boolean): Promise<Array<{ preview?: Message; confirmedDelivery?: Message }>> {
   const messages = originals.map(message => messageCache.reconcileVerifiedChatRetraction(message, jid))
   const misses = messages.flatMap((message, index) => message.isRetracted ? [] : [{ message, index }])
-  const cache = await messageCache.readCachedRetractions(misses.map(({ message }) => message), jid)
-  const results: Array<Message | undefined> = messages
+  const cache = await messageCache.readCachedRetractions(misses.map(({ message }) => message), jid, confirmDelivery)
+  const results: Array<{ preview?: Message; confirmedDelivery?: Message }> = messages.map(preview => ({ preview }))
   for (const [i, { index, message }] of misses.entries()) {
     const checked = cache.verdicts[i]
       ? messageCache.withholdChatPreview({ ...message, isRetracted: true })
       : messageCache.reconcileVerifiedChatRetraction(message, jid)
-    results[index] = cache.complete || checked.isRetracted ? checked : undefined
+    results[index] = {
+      preview: cache.complete || checked.isRetracted ? checked : undefined,
+      confirmedDelivery: cache.complete ? cache.confirmedDeliveries[i] : undefined,
+    }
   }
   return results
 }
 
 async function verifyPreviewSources(
-  candidates: UncheckedChatPreview[], jid: string, isCurrent: () => boolean,
+  candidates: UncheckedChatPreview[], jid: string, isCurrent: () => boolean, confirmDelivery = false,
 ): Promise<void> {
   let pending = candidates
   while (pending.length && isCurrent()) {
     const sources = pending.map(candidate => candidate.original)
-    const checked = await verifyChatPreviews(sources, jid)
+    const checked = await verifyChatPreviews(sources, jid, confirmDelivery)
     if (!isCurrent()) return
     // Only re-read an identity that changed during the probe; ordinary content edits keep its verdict.
     pending = pending.filter((candidate, index) => {
-      const message = checked[index]
+      const { preview, confirmedDelivery } = checked[index]
       if (!identityFieldsEqual(sources[index], candidate.original)) return true
-      if (message) candidate.verified = message.isRetracted ? message : candidate.original
+      if (preview) candidate.verified = preview.isRetracted ? preview : candidate.original
+      candidate.confirmedDelivery = confirmedDelivery
       return false
     })
   }
@@ -2041,7 +2131,7 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
   const verify = async () => {
     const pending = withheld.filter(needsCheck)
     const retries = restoredRetries.filter(retryNeedsCheck)
-    await verifyPreviewSources([...pending, ...retries].map(({ candidate }) => candidate), jid, isCurrent)
+    await verifyPreviewSources([...pending, ...retries].map(({ candidate }) => candidate), jid, isCurrent, retries.length > 0)
     if (!isCurrent()) return false
     const draft = draftConversationMaps(chatStore.getState())
     for (const item of pending) {
@@ -2050,11 +2140,12 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
       if (isShown(item)) draft.patchMeta(item.id, { lastMessage: message })
     }
     if (draft.dirty) chatStore.setState(draft.commit())
-    // The verified ledger or cache carries the cleanup across a crash, even without the old tab's mark.
-    forgetSettledPreviewDelivery(jid, retries.flatMap(({ key, candidate }) => (
-      candidate.verified?.isRetracted && chatStore.getState().previewDeliverySources.get(key) === candidate.original
-        ? [candidate.verified] : []
-    )))
+    // Durable deletion or a confirmed archive row can settle the copy without the old tab's mark.
+    forgetSettledPreviewDelivery(jid, retries.flatMap(({ key, candidate }) => {
+      if (chatStore.getState().previewDeliverySources.get(key) !== candidate.original) return []
+      const settled = candidate.verified?.isRetracted ? candidate.verified : candidate.confirmedDelivery
+      return settled ? [settled] : []
+    }))
     return hasWork()
   }
   const check = () => {
@@ -2339,10 +2430,18 @@ export const chatStore = createStore<ChatState>()(
         const blocked = recover && !isNoLocalStore(incoming) && unloadedChat?.key === getScopedStorageKey(accountScope)
           ? unloadedChat : undefined
         const fallbackConversation = blocked && get().conversations.get(incoming.conversationId)
-        commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || hydrateLedger
+        const needsRetractionCheck = get().pendingRetractions.get(incoming.conversationId)
+          ?.some(record => needsChatRetractionLookup(record, [incoming]))
+        let checkedRetraction = false
+        commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || hydrateLedger || needsRetractionCheck
           ? async () => {
               if (blocked && !await blocked.ready) return null
               if (hydrateLedger && !await ensureRetractionLedgerForArrival(accountScope)) return null
+              const checking = checkDeferredChatRetractions(get(), incoming.conversationId, [incoming])
+              if (checking) {
+                if (!await checking) return null
+                checkedRetraction = true
+              }
               return checkArchive
                 ? (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming, accountScope)).map(copy => copy.message)
                 : []
@@ -2361,7 +2460,8 @@ export const chatStore = createStore<ChatState>()(
           // append so the cache write below persists the tombstone — patching
           // afterwards would race saveMessage.
           const arrival = resolvePendingRetractions(get(), incoming.conversationId, [incoming], { persist: false })
-          const msg = checkLedger ? messageCache.reconcileChatRetraction(arrival.messages[0]) : arrival.messages[0]
+          const msg = checkLedger || checkedRetraction
+            ? messageCache.reconcileChatRetraction(arrival.messages[0]) : arrival.messages[0]
 
           // The read tracker records an arrival the reader has not seen in its transient overlay:
           // until the cache write commits — and for a message never stored locally, for good — the
@@ -3203,10 +3303,11 @@ export const chatStore = createStore<ChatState>()(
         const sources = [...get().previewDeliverySources.values()].filter(source => source.conversationId === conversationId)
         void retractUnresidentChatTarget(conversationId, record, storageScopeAtStart, {
           sources,
+          onMiss: () => checkedChatRetractionMisses.add(record),
           onConfirmed: target => forgetSettledPreviewDelivery(storageScopeAtStart, [{ ...target, isRetracted: true }]),
         }).then((outcome) => {
           if (outcome === 'unconfirmed') return
-          if (outcome === 'pending') {
+          if (outcome === 'pending' || outcome === 'lookup-unavailable') {
             if (recover) afterChatMetadataSaved(metadataRevision, isCurrent, recover, recover)
             return
           }
@@ -3222,15 +3323,7 @@ export const chatStore = createStore<ChatState>()(
             }
             return
           }
-          set((state) => {
-            const existing = state.pendingRetractions.get(conversationId) ?? []
-            const remaining = removePendingRetraction(existing, record)
-            if (remaining === existing) return state
-            const nextPending = new Map(state.pendingRetractions)
-            if (remaining.length === 0) nextPending.delete(conversationId)
-            else nextPending.set(conversationId, remaining)
-            return { pendingRetractions: nextPending }
-          })
+          set(state => removeChatPendingRecord(state, conversationId, record))
           flushKey(getScopedStorageKey(storageScopeAtStart))
         }, error => logWarn(`Failed to resolve chat retraction: ${String(error)}`))
       },
@@ -3576,11 +3669,24 @@ export const chatStore = createStore<ChatState>()(
           return Array.from(conversations, id => get().messages.get(id) ?? []).flat()
         }, scope.jid)
         scope.assertCurrent()
-        const state = get()
         const reconciledByConversation = new Map<string, Message[]>()
         for (const id of conversations) {
           const page = reconciled.filter(message => message.conversationId === id)
-          reconciledByConversation.set(id, resolvePendingRetractions(state, id, page, { persist: false }).messages)
+          const staged = new Map<Message, number>()
+          const checking = checkDeferredChatRetractions(get(), id, page, (target, record) => {
+            if (!page.includes(target)) return false
+            staged.set(target, Math.min(staged.get(target) ?? Infinity, record.retractedAt))
+            return true
+          })
+          if (checking) await checking
+          scope.assertCurrent()
+          const replay = resolvePendingRetractions(get(), id, page, { persist: false, lookup: !checking }).messages
+          reconciledByConversation.set(id, checking ? replay.map((message, index) => {
+            const retractedAt = staged.get(page[index])
+            return retractedAt !== undefined && !message.isRetracted
+              ? messageCache.withholdChatPreview({ ...message, isRetracted: true, retractedAt: new Date(retractedAt) })
+              : messageCache.reconcileVerifiedChatRetraction(message, scope.jid)
+          }) : replay)
         }
         const offsets = new Map<string, number>()
         return reconciled.map(message => {

@@ -193,14 +193,17 @@ when the archive read fails. When the retry copy is the only selected target,
 a confirmed pending record can cover a failed deletion write without dropping
 the acknowledgement. Recovery does not insert the original while that deletion
 is pending. Durable deletion or confirmed delivery removes the retained source.
-If the deletion commits but cleanup fails, the next restore checks the ledger
-and the cache for the tombstone again, even without the old tab's marker. The
-stream-management marker still stores only the message ID and destination.
+If cleanup fails after a deletion or confirmed delivery, the next restore checks
+for a verified tombstone or a matching confirmed archive row, even without the
+old tab's marker. The stream-management marker still stores only the message ID
+and destination.
 Cleanup for an inactive account also updates the saved copy if its queued
 snapshot cannot serialize or commit, while keeping the edit for the retry.
 Chat and room retractions wait for a durable deletion or a durable pending
-record. When the missing target arrives, the pending record stays on disk until
-the verified ledger entry commits. The chat and room stores apply verified
+record. A partial chat slice cannot settle a lower-tier reference whose archive
+lookup did not complete. A failed replay lookup gets one delayed retry. When the
+missing target arrives, the pending record stays on disk until the verified
+ledger entry commits. The chat and room stores apply verified
 deletions before showing replayed messages, even if the cached target did not
 survive the crash.
 If the ledger cannot be read, queued arrivals share one retry and stay hidden

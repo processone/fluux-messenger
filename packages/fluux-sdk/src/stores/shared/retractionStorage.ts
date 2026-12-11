@@ -213,29 +213,34 @@ export async function retractUnresidentChatTarget(
   conversationId: string,
   record: PendingRetraction,
   storageScope: string | null = getStorageScopeJid(),
-  retained?: { sources: Message[]; onConfirmed: (message: Message) => void },
-): Promise<PendingRetractionOutcome> {
+  held?: {
+    sources: Message[]
+    onConfirmed: (message: Message) => void
+    isCurrent?: () => boolean
+    onMiss?: () => void
+    deferHeldWrite?: (target: Message) => boolean
+  },
+): Promise<PendingRetractionOutcome | 'lookup-unavailable'> {
   const scope: RetractionScope = { kind: 'chat', entityId: conversationId, accountScope: storageScope }
-  // A raw pending alias must not shadow a stronger cache identity while the lookup is unresolved.
-  const checkingRetained = !!retained?.sources.length
-  if (!checkingRetained) notePendingRetractionIdentity(scope, record.targetId, record)
-  const resolution = checkingRetained
-    ? await resolveRetainedChatRetraction(conversationId, record, storageScope, retained.sources)
-    : await messageCache.findRetractionTargets('chat', conversationId, record.targetId, storageScope)
-        .then(cached => ({ target: cached?.candidates.find(row => chatMessageAuthor(row, record)),
-          authoritative: !!cached?.authoritative, retainedOnly: false }))
-  if (resolution === null) return 'pending'
+  const resolution = messageCache.isMessageCacheAvailable()
+    ? await resolveRetainedChatRetraction(conversationId, record, storageScope, held?.sources ?? [])
+    : { target: undefined, authoritative: false, retainedOnly: false }
+  if (!resolution || held?.isCurrent?.() === false) return 'lookup-unavailable'
   const { target, authoritative, retainedOnly } = resolution
   if (!target && authoritative) {
     clearPendingRetractionIdentity(scope, record.targetId)
     return 'consumed'
   }
-  if (checkingRetained && !target) notePendingRetractionIdentity(scope, record.targetId, record)
   if (!target) {
+    // The raw alias may participate in later writes only after the archive check succeeds.
+    notePendingRetractionIdentity(scope, record.targetId, record)
+    held?.onMiss?.()
     await messageCache.scrubChatArchiveSignals(conversationId, [record.targetId], storageScope)
     return 'pending'
   }
 
+  // A read-only page can carry the tombstone into its own later cache write.
+  if (retainedOnly && held?.deferHeldWrite?.(target)) return 'pending'
   const recoverable = await retractChatMessageInStorage(
     conversationId,
     target,
@@ -246,7 +251,7 @@ export async function retractUnresidentChatTarget(
   )
   // When the cache had no selected target, the saved pending record is enough to replay deletion.
   if (!recoverable) return retainedOnly ? 'pending' : 'unconfirmed'
-  retained?.onConfirmed(target)
+  held?.onConfirmed(target)
   consumePendingRetractionIdentity(
     scope,
     record.targetId,

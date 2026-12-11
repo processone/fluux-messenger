@@ -376,7 +376,7 @@ describe('marking a message the server never confirmed', () => {
     }
   })
 
-  it('cleans retry content after a restart when the deletion committed but the snapshot rewrite failed', async () => {
+  it.each(['deletion', 'confirmed archive page'] as const)('cleans retry content after %s commits but the snapshot rewrite fails', async outcome => {
     const message = await leaveDisplacedOutgoingSource()
     const setItem = localStorageMock.setItem.getMockImplementation()!
     let rejectRedaction = true
@@ -390,10 +390,16 @@ describe('marking a message the server never confirmed', () => {
       setItem(key, value)
     })
     try {
-      chatStore.getState().recordPendingRetraction(CHAT, message.id, ACCOUNT)
+      const archived = { ...message, stanzaId: 'confirmed-travel-plan' }
+      if (outcome === 'deletion') chatStore.getState().recordPendingRetraction(CHAT, message.id, ACCOUNT)
+      else chatStore.getState().mergeMAMMessages(CHAT, [archived], {}, true, 'backward')
       await failed
-      expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(1)
-      await vi.waitFor(() => expect(chatStore.getState().pendingRetractions.has(CHAT)).toBe(false))
+      if (outcome === 'deletion') {
+        expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(1)
+        await vi.waitFor(() => expect(chatStore.getState().pendingRetractions.has(CHAT)).toBe(false))
+      } else {
+        expect(await saved()).toMatchObject({ stanzaId: archived.stanzaId, body: message.body, attachment: TRAVEL_ATTACHMENT })
+      }
       expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(message.body)
       expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(TRAVEL_ATTACHMENT.url)
       // Cancel the dead renderer's scheduled write before restoring its saved snapshot.
@@ -404,13 +410,23 @@ describe('marking a message the server never confirmed', () => {
         expect(localStorage.getItem(CHAT_SNAPSHOT)).not.toContain(message.body)
         expect(localStorage.getItem(CHAT_SNAPSHOT)).not.toContain(TRAVEL_ATTACHMENT.url)
       })
-      expect(await saved()).toBeNull()
+      if (outcome === 'deletion') expect(await saved()).toBeNull()
+      else expect(await saved()).toMatchObject({ stanzaId: archived.stanzaId, body: message.body, attachment: TRAVEL_ATTACHMENT })
     } finally {
       writes.mockRestore()
     }
   })
 
-  it.each(['failed read', 'restored mark'] as const)('does not retract a lower-tier outgoing retry match after a %s', async mode => {
+  it('does not settle a restored retry source from a different archived message with the same client ID', async () => {
+    const message = await leaveDisplacedOutgoingSource()
+    await cache.saveMessages('chat', [{ ...message, originId: 'different-trip', stanzaId: 'different-trip-in-archive', body: 'I booked a later train', attachment: undefined }])
+    reopenChatSnapshot()
+    await vi.waitFor(() => expect(chatStore.getState().conversations.get(CHAT)?.lastMessage?.body).toBe('I will wait by the clock'))
+    expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(message.body)
+    expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(TRAVEL_ATTACHMENT.url)
+  })
+
+  it.each(['failed read', 'restored mark', 'partial cache load', 'date page lookup'] as const)('keeps archive precedence when a lower-tier copy returns after a %s', async mode => {
     const message = await leaveDisplacedOutgoingSource()
     const archived = lost({ id: 'alternate-travel-update', originId: 'original-archive-row', stanzaId: message.id,
       timestamp: new Date(1500), body: 'The service is running late' })
@@ -418,8 +434,10 @@ describe('marking a message the server never confirmed', () => {
     const read = IDBDatabase.prototype.transaction
     let rejected!: () => void
     const failed = new Promise<void>(resolve => { rejected = resolve })
-    const transactions = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(function (this: IDBDatabase, ...args) {
-      if (this.name === `fluux-message-cache:${ACCOUNT}` && args[0] === 'messages-canonical') {
+    let rejectLookups = 1
+    const transactions = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
+      if (rejectLookups && this.name === `fluux-message-cache:${ACCOUNT}` && args[0] === 'messages-canonical' && args[1] !== 'readwrite') {
+        rejectLookups--
         rejected()
         throw new Error('Archive target lookup temporarily unavailable')
       }
@@ -432,13 +450,37 @@ describe('marking a message the server never confirmed', () => {
       expect(cache.reconcileVerifiedChatRetraction(message, ACCOUNT).isRetracted).not.toBe(true)
       expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(0)
       expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(TRAVEL_ATTACHMENT.url)
-      if (mode === 'restored mark') {
+      if (mode !== 'failed read') {
         reopenChatSnapshot()
         expect(chatStore.getState().pendingRetractions.get(CHAT)).toMatchObject([{ targetId: message.id }])
+      }
+      if (mode === 'restored mark') {
         await expect(mark()).resolves.toBe(true)
         expect(await saved()).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
         expect(chatStore.getState().pendingRetractions.get(CHAT)).toMatchObject([{ targetId: message.id }])
       }
+      // Neither window contains the authoritative archive row.
+      if (mode === 'partial cache load') {
+        await cache.saveMessages('chat', [{ ...message, timestamp: new Date(1700) }])
+        await chatStore.getState().loadMessagesFromCache(CHAT, { limit: 1 })
+        expect(chatStore.getState().messages.get(CHAT)?.map(row => row.id)).toEqual([message.id])
+      } else if (mode === 'date page lookup') {
+        const page = await chatStore.getState().reconcileHistoryMessages([{ ...message, stanzaId: 'original-trip-in-archive' }])
+        expect(page[0].isRetracted).not.toBe(true)
+        expect(await chatStore.getState().saveDateLookupPage(CHAT, page, false)).toBe(true)
+      } else {
+        if (mode === 'failed read') rejectLookups = 1
+        chatStore.getState().addMessage(message)
+      }
+      await vi.waitFor(async () => {
+        if (mode !== 'date page lookup') {
+          expect(shown()).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+          expect(shown()?.isRetracted).not.toBe(true)
+        }
+        expect(await cache.getMessage('chat', CHAT, archived.id, archived)).toMatchObject({ isRetracted: true, body: '' })
+        expect(chatStore.getState().pendingRetractions.has(CHAT)).toBe(false)
+      }, { timeout: 3000 })
+      expect(await saved()).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
     } finally {
       transactions.mockRestore()
     }

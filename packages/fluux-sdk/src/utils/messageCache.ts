@@ -2912,10 +2912,12 @@ export async function areRetractedInCache(
 /** A failed probe cannot establish that a recovered preview is safe to show. */
 export async function readCachedRetractions(
   messages: readonly (Message | RoomMessage)[],
-  scopeJid: string | null
-): Promise<{ verdicts: boolean[]; complete: boolean }> {
+  scopeJid: string | null,
+  confirmDelivery = false,
+): Promise<{ verdicts: boolean[]; confirmedDeliveries: Array<Message | undefined>; complete: boolean }> {
   const verdicts = new Array<boolean>(messages.length).fill(false)
-  if (messages.length === 0) return { verdicts, complete: true }
+  const confirmedDeliveries: Array<Message | undefined> = new Array(messages.length)
+  if (messages.length === 0) return { verdicts, confirmedDeliveries, complete: true }
 
   try {
     const db = await getDB(scopeJid)
@@ -2936,6 +2938,11 @@ export async function readCachedRetractions(
       } else {
         const rows = await findChatRowsByIdentity(chatRows, message)
         verdicts[i] = rows.some((row) => row.isRetracted === true)
+        const row = rows.length === 1 ? rows[0] : undefined
+        if (confirmDelivery && message.isOutgoing && row?.isOutgoing && row.stanzaId &&
+            chatMessageAuthor(row, { actorJid: message.from }) && sameChatMessage(message, row)) {
+          confirmedDeliveries[i] = deserializeMessage(row)
+        }
       }
     }
     await tx.done
@@ -2943,9 +2950,9 @@ export async function readCachedRetractions(
     if (isIndexedDBAvailable()) {
       console.warn('Failed to read retraction state from cache:', error)
     }
-    return { verdicts, complete: false }
+    return { verdicts, confirmedDeliveries, complete: false }
   }
-  return { verdicts, complete: true }
+  return { verdicts, confirmedDeliveries, complete: true }
 }
 
 /**
