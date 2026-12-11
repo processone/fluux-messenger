@@ -48,7 +48,8 @@ const content = ['Room reading proof: first message', 'Room reading proof: focus
 interface App { page: Page; context: BrowserContext; sent: string[]; received: string[]; name: string; started: number; marks: Record<string, number>; sentObservers: Set<() => void>; quietChecks: { name: string; count: number; durationMs: number }[] }
 const mark = (client: App, name: string) => { client.marks[name] = (Date.now() - client.started) / 1000 }
 type PublicationLog = Pick<App, 'sent' | 'sentObservers' | 'quietChecks'>
-const displayed = (app: Pick<App, 'sent'>) => app.sent.filter(frame => /^<message\b/.test(frame) && frame.includes(MARKERS) && /type=['"]groupchat['"]/.test(frame))
+const isRoomMarker = (frame: string) => /^<message\b/.test(frame) && frame.includes(MARKERS) && /type=['"]groupchat['"]/.test(frame)
+const displayed = (app: Pick<App, 'sent'>) => app.sent.filter(isRoomMarker)
 /** Observe a finite real-stream window; this is a negative check, not a retry. */
 async function noPublication(client: PublicationLog, count: number, name: string) {
   expect(displayed(client)).toHaveLength(count)
@@ -293,23 +294,46 @@ test('two real clients share only opted-in focused reading, keep identity and re
     // The headed runner can lose real focus without changing document visibility.
     // Disable its default focus emulation only for this native focus boundary.
     const focusSession = await alice.context.newCDPSession(alice.page)
-    const focusLog = await alice.page.evaluateHandle(() => {
+    const focusLog = await alice.page.evaluateHandle(markers => {
       const controller = new AbortController()
       const events: ('focus' | 'blur')[] = []
+      let hides = 0, temporaryPageClosed = false
       window.addEventListener('focus', () => events.push('focus'), { signal: controller.signal })
       window.addEventListener('blur', () => events.push('blur'), { signal: controller.signal })
-      return { controller, events }
-    })
-    const readFocus = () => focusLog.evaluate(({ events }) => ({
-      focused: document.hasFocus(), visible: document.visibilityState === 'visible', events,
-    }))
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') hides++
+      }, { signal: controller.signal })
+      const read = () => ({
+        focused: document.hasFocus(), visible: document.visibilityState === 'visible', events: [...events], hides, temporaryPageClosed,
+      })
+      const sends: { frame: string; focus: ReturnType<typeof read> }[] = []
+      // Pair the real wire frame with the renderer state at send, not with a later poll.
+      const send = WebSocket.prototype.send
+      WebSocket.prototype.send = function (frame) {
+        send.call(this, frame)
+        if (typeof frame === 'string' && frame.includes(markers)) sends.push({ frame, focus: read() })
+      }
+      return {
+        read, sends,
+        closed: () => { temporaryPageClosed = true },
+        stop: () => { controller.abort(); WebSocket.prototype.send = send },
+      }
+    }, MARKERS)
+    const readFocus = () => focusLog.evaluate(log => log.read())
+    const waitForFocus = async (focused: boolean) => {
+      const matches = (state: Awaited<ReturnType<typeof readFocus>>) => state.focused === focused && (!focused || state.visible)
+      let first = await readFocus()
+      await expect.poll(async () => {
+        if (!matches(first)) first = await readFocus()
+        return matches(first)
+      }).toBe(true)
+      return first
+    }
     let away: Page | undefined
     try {
       await focusSession.send('Emulation.setFocusEmulationEnabled', { enabled: false })
       away = await alice.context.newPage(); await away.goto('about:blank'); await away.bringToFront()
-      await expect.poll(readFocus).toMatchObject({ focused: false })
-      const unfocused = await readFocus()
-      expect(unfocused).toMatchObject({ focused: false })
+      const unfocused = await waitForFocus(false)
       const held = displayed(alice).length
       await say(bob, content[1])
       await expect.poll(() => alice.received.some(frame => frame.includes(content[1]))).toBe(true)
@@ -318,23 +342,27 @@ test('two real clients share only opted-in focused reading, keep identity and re
       expect(afterQuiet, 'room stays unfocused through the quiet wire window').toMatchObject({ focused: false, events: unfocused.events })
       const afterQuietCount = displayed(alice).length
 
-      // Closing a Chromium window can change activation after bringToFront has returned.
-      await away.close()
-      const temporaryPageClosed = away.isClosed()
-      away = undefined
+      // Leave another window active during close so Chromium cannot refocus the reader mid-close.
+      await bob.page.bringToFront()
+      await away.close(); away = undefined
+      await focusLog.evaluate(log => log.closed())
       await alice.page.bringToFront()
-      await expect.poll(readFocus).toMatchObject({ focused: true, visible: true })
-      const refocused = await readFocus()
-      expect(refocused).toMatchObject({ focused: true, visible: true })
+      const refocused = await waitForFocus(true)
       await expect.poll(() => displayed(alice).length).toBe(held + 1)
-      const afterPublication = await readFocus()
-      expect(afterPublication, 'room stays focused through the new displayed marker').toEqual(refocused)
+      const { state: afterPublication, sends } = await focusLog.evaluate(log => ({ state: log.read(), sends: log.sends }))
+      expect(afterPublication, 'room stays focused and visible through the new displayed marker').toEqual(refocused)
+      const wireMarkers = displayed(alice)
+      expect(wireMarkers, 'exact marker count at the end of the focus assertion').toHaveLength(held + 1)
+      const markerSends = sends.filter(({ frame }) => isRoomMarker(frame))
+      expect(markerSends, 'the wire marker is sent in the same post-close foreground interval').toEqual([
+        { frame: wireMarkers[held], focus: refocused },
+      ])
       if (evidence) writeFileSync(`${evidence}/room-read-native-focus.json`, JSON.stringify({
-        unfocused, held, afterQuiet, afterQuietCount, temporaryPageClosed, refocused,
-        afterPublication, afterPublicationCount: displayed(alice).length,
+        unfocused, held, afterQuiet, afterQuietCount, temporaryPageClosed: refocused.temporaryPageClosed,
+        refocused, markerAtSend: markerSends[0].focus, afterPublication, afterPublicationCount: wireMarkers.length,
       }, null, 2))
     } finally {
-      await focusLog.evaluate(({ controller }) => controller.abort()).catch(() => {})
+      await focusLog.evaluate(log => log.stop()).catch(() => {})
       await focusLog.dispose().catch(() => {})
       await away?.close().catch(() => {})
       await focusSession.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
