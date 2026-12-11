@@ -1646,6 +1646,7 @@
         "archiveView": "Archives",
         "eventsView": "Événements",
         "adminView": "Administration",
+        "closeConversation": "Fermer la conversation",
         "findInConversation": "Rechercher dans la conversation",
         "nextMatch": "Résultat suivant",
         "previousMatch": "Résultat précédent",

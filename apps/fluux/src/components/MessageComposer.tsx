@@ -220,6 +220,8 @@ interface MessageComposerProps {
   attachmentDisabledReason?: string
   /** Pending attachment staged for sending */
   pendingAttachment?: PendingAttachment | null
+  /** Private room drafts cannot be reopened as ordinary drafts. */
+  privateDraft?: boolean
   /** Callback to remove pending attachment */
   onRemovePendingAttachment?: () => void
   /** Choose between a large photo's reduced copy and its original */
@@ -292,6 +294,7 @@ export function MessageComposer({
   attachmentDisabledReason,
   isUploadSupported = false,
   pendingAttachment,
+  privateDraft,
   onRemovePendingAttachment,
   onChoosePhoto,
   disabled = false,
@@ -1022,7 +1025,11 @@ export function MessageComposer({
   const keyChanged = enc?.kind === 'blocked'
 
   return (
-    <form onSubmit={handleSubmit} className={`composer-form px-4 ${platform().os === 'ios' ? 'pb-safe-2' : 'pb-safe'} relative`}>
+    <form
+      onSubmit={handleSubmit}
+      data-block-conversation-close={!!(editingMessage || privateDraft || pendingAttachment || uploadState?.isUploading || showAttachMenu || showEmojiPicker || isEmojiAutocompleteActive || hasExternalOverlay) || undefined}
+      className={`composer-form px-4 ${platform().os === 'ios' ? 'pb-safe-2' : 'pb-safe'} relative`}
+    >
       {/* Custom content above input (e.g., mention autocomplete) */}
       {aboveInput}
 

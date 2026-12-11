@@ -1649,6 +1649,7 @@
         "archiveView": "Archiv",
         "eventsView": "Události",
         "adminView": "Administrace",
+        "closeConversation": "Zavřít konverzaci",
         "findInConversation": "Hledat v konverzaci",
         "nextMatch": "Další shoda",
         "previousMatch": "Předchozí shoda",

@@ -843,11 +843,51 @@ function ChatLayoutContent() {
     return true
   }, [isConversationViewDisplayed, activeRoomJid, activeConversationId, markRoomRead, markChatRead])
 
+  const handleChatBack = () => {
+    hasAutoSelectedRef.current = true
+    void activateConversation(null)
+    navigateToMessages(undefined, { replace: true })
+  }
+
+  const handleRoomBack = () => {
+    hasAutoSelectedRoomRef.current = true
+    void activateRoom(null)
+    navigateToRooms(undefined, { replace: true })
+  }
+
+  const focusListAfterClose = useRef<'messages' | 'rooms' | null>(null)
+  const closeConversation = () => {
+    if (previewJid || consoleOpen || (sidebarView !== 'messages' && sidebarView !== 'rooms')) return
+    const pane = mobileMainRef.current
+    if (pane?.querySelector('[data-block-conversation-close]')) return
+
+    const selected = sidebarView === 'messages'
+      ? activeConversationId || chatActivationPending || activeJid
+      : activeRoomJid || roomActivationPending || activeJid
+    if (!selected) return
+
+    if (pane?.contains(document.activeElement)) focusListAfterClose.current = sidebarView
+    if (sidebarView === 'messages') handleChatBack()
+    else handleRoomBack()
+  }
+
+  useLayoutEffect(() => {
+    const view = focusListAfterClose.current
+    if (!view) return
+    if (view === sidebarView && (hasActiveContent || activeJid)) return
+    focusListAfterClose.current = null
+    // In a narrow window the list is hidden until the detail unmounts.
+    if (view === sidebarView && document.activeElement === document.body) {
+      sidebarListRef.current?.focus({ preventScroll: true })
+    }
+  }, [sidebarView, hasActiveContent, activeJid])
+
   const shortcuts = useKeyboardShortcuts({
     onToggleShortcutHelp: toggleShortcutHelp,
     // The web app leaves Ctrl+1-9 to the browser's tabs.
     onOpenPinned: platform().shell === 'desktop' ? openPinnedByIndex : undefined,
     onTogglePin: appBarShown ? togglePinOfDisplayedConversation : undefined,
+    onCloseConversation: closeConversation,
     onToggleConsole: toggleConsole,
     onOpenSettings: () => handleSidebarViewChange('settings'),
     onQuitApp: handleQuitApp,
@@ -879,23 +919,6 @@ function ChatLayoutContent() {
       onConversationEscape,
     },
   })
-
-  // Note: We intentionally don't disconnect on window close/hide.
-  // On desktop (Tauri), clicking close hides the window but keeps the app running.
-  // The XMPP connection stays active in the background for notifications.
-  // Disconnect only happens via explicit user action (menu) or app quit.
-
-  const handleChatBack = () => {
-    hasAutoSelectedRef.current = true
-    void activateConversation(null)
-    navigateToMessages(undefined, { replace: true })
-  }
-
-  const handleRoomBack = () => {
-    hasAutoSelectedRoomRef.current = true
-    void activateRoom(null)
-    navigateToRooms(undefined, { replace: true })
-  }
 
   // Identity of what the main pane shows: a crash there clears once the user moves elsewhere.
   const mainViewKey = [

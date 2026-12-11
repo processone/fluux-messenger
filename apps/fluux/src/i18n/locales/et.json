@@ -1645,6 +1645,7 @@
         "archiveView": "Arhiiv",
         "eventsView": "Sündmused",
         "adminView": "Haldus",
+        "closeConversation": "Sulge vestlus",
         "findInConversation": "Otsi vestlusest",
         "nextMatch": "Järgmine vaste",
         "previousMatch": "Eelmine vaste",

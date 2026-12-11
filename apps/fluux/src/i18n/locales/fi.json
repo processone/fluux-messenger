@@ -1643,6 +1643,7 @@
         "archiveView": "Arkisto",
         "eventsView": "Tapahtumat",
         "adminView": "Hallinta",
+        "closeConversation": "Sulje keskustelu",
         "findInConversation": "Etsi keskustelusta",
         "nextMatch": "Seuraava osuma",
         "previousMatch": "Edellinen osuma",
