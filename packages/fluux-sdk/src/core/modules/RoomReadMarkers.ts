@@ -1219,7 +1219,7 @@ export class RoomReadMarkers extends BaseModule {
     void this.refreshConsent(roomJid)
     return () => {}
   }
-  sharingState(roomJid: string): { enabled: boolean; saving: boolean; server?: 'on' | 'off' | 'unknown'; error?: 'remote' | 'local' | 'upgrade' } {
+  sharingState(roomJid: string): { enabled: boolean; saving: boolean; foregroundPending?: boolean; error?: 'remote' | 'local' | 'upgrade' } {
     return { enabled: this.isEnabledFor(roomJid), saving: false,
       ...(this.refusedConsent.has(this.account()) ? { error: 'local' as const } : {}),
     }

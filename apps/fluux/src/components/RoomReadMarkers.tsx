@@ -53,7 +53,7 @@ export function RoomReadSharing({ markers, roomJid }: { markers: SharingPort; ro
 export function roomReadMarkerPresentation(markers: Pick<RoomReadMarkers, 'sharingState'>, roomJid: string) {
   const consent = markers.sharingState(roomJid)
   if (consent.enabled) return 'show'
-  return consent.server === 'unknown' && !consent.saving && !consent.error ? 'reserve' : 'hide'
+  return consent.foregroundPending ? 'reserve' : 'hide'
 }
 
 const noReaders: readonly RoomReader[] = []
@@ -63,14 +63,16 @@ export const RoomReadBadge = memo(function RoomReadBadge({ markers, roomJid, row
   markers: Pick<RoomReadMarkers, 'subscribe' | 'readers' | 'sharingState'>; roomJid: string; row: MessageRowRef
 }) {
   const { t, i18n } = useTranslation()
-  const readPresentation = useCallback(() => roomReadMarkerPresentation(markers, roomJid), [markers, roomJid])
-  const presentation = useSyncExternalStore(markers.subscribe, readPresentation)
-  const read = useCallback(() => readPresentation() === 'show' ? markers.readers(roomJid, row) : noReaders, [markers, roomJid, row, readPresentation])
+  const read = useCallback(() => {
+    const presentation = roomReadMarkerPresentation(markers, roomJid)
+    return presentation === 'show' ? markers.readers(roomJid, row) : presentation
+  }, [markers, roomJid, row])
   const reconcileRowLayout = useContext(RowLayoutContext)
-  const snapshot = useSyncExternalStore(markers.subscribe, read)
-  const sharing = presentation === 'show'
+  const view = useSyncExternalStore(markers.subscribe, read)
+  const sharing = typeof view !== 'string'
+  const snapshot = sharing ? view : noReaders
   const [lineHeight, setLineHeight] = useState(0)
-  const reservedHeight = presentation === 'reserve' ? lineHeight : 0
+  const reservedHeight = view === 'reserve' ? lineHeight : 0
   const hasLine = snapshot.length > 0 || reservedHeight > 0
   if (!hasLine && lineHeight) setLineHeight(0)
   const hadLine = useRef(false)

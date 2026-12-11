@@ -13,7 +13,9 @@ import { test, expect, type Browser, type BrowserContext, type ConsoleMessage, t
 // FLUUX_LIVE_APP=http://localhost:5173 FLUUX_LIVE_ACCOUNTS=/path/accounts.json \
 // FLUUX_LIVE_EVIDENCE=/path/evidence npx playwright test --config e2e/playwright.room-read-live.config.ts
 // accounts.json uses the saved-messages.live.ts setup: { ws, users: { alice, bob } }.
-// FLUUX_ROOM_READ_BEFORE=1 captures only the unchanged base application's views.
+// FLUUX_ROOM_READ_BEFORE=1 captures the unchanged base application's views.
+// With --project=refocus-chromium or --project=refocus-webkit, the base run
+// intentionally fails the row-motion check; it still checks remote Off.
 const accountsFile = process.env.FLUUX_LIVE_ACCOUNTS
 const evidence = process.env.FLUUX_LIVE_EVIDENCE
 const videoDir = process.env.FLUUX_LIVE_VIDEO
@@ -45,9 +47,10 @@ const otherTitle = 'Other private room proof'
 const content = ['Room reading proof: first message', 'Room reading proof: focused advance', 'Room reading proof: sharing stopped']
 interface App { page: Page; context: BrowserContext; sent: string[]; received: string[]; name: string; started: number; marks: Record<string, number>; sentObservers: Set<() => void>; quietChecks: { name: string; count: number; durationMs: number }[] }
 const mark = (client: App, name: string) => { client.marks[name] = (Date.now() - client.started) / 1000 }
-const displayed = (app: App) => app.sent.filter(frame => /^<message\b/.test(frame) && frame.includes(MARKERS) && /type=['"]groupchat['"]/.test(frame))
+type PublicationLog = Pick<App, 'sent' | 'sentObservers' | 'quietChecks'>
+const displayed = (app: Pick<App, 'sent'>) => app.sent.filter(frame => /^<message\b/.test(frame) && frame.includes(MARKERS) && /type=['"]groupchat['"]/.test(frame))
 /** Observe a finite real-stream window; this is a negative check, not a retry. */
-async function noPublication(client: App, count: number, name: string) {
+async function noPublication(client: PublicationLog, count: number, name: string) {
   expect(displayed(client)).toHaveLength(count)
   let timer: ReturnType<typeof setTimeout> | undefined
   let observed!: () => void
@@ -489,17 +492,17 @@ test('two real clients share only opted-in focused reading, keep identity and re
 // changes, while one chosen request from a real app session is held on the wire.
 // accounts.json also needs users.carol. FLUUX_ROOM_READ_BEFORE=1 stops after the
 // receiving view that the unchanged application gets wrong.
-interface Wire {
+interface Wire extends PublicationLog {
   prepare: (page: Page) => Promise<void>
-  sent: string[]
   received: string[]
+  delayReply?: (frame: string) => Promise<void> | undefined
   trap?: { name: string; match: (frame: string) => boolean; action: () => Promise<void>; held?: { frame: string; from: number; done: Promise<void> } }
   until: (match: (frame: string) => boolean, from?: number) => Promise<string>
 }
 function wire(): Wire {
   const waiting = new Set<() => void>()
   const self: Wire = {
-    sent: [], received: [],
+    sent: [], received: [], sentObservers: new Set(), quietChecks: [],
     until: (match, from = 0) => new Promise<string>((resolve, reject) => {
       const check = () => {
         const found = self.received.slice(from).find(match)
@@ -523,11 +526,18 @@ function wire(): Wire {
             await done
           }
           self.sent.push(frame); server.send(message)
+          for (const observe of self.sentObservers) observe()
         })
       })
       server.onMessage(message => {
-        self.received.push(String(message)); socket.send(message)
-        for (const check of waiting) check()
+        const frame = String(message)
+        const deliver = () => {
+          self.received.push(frame); socket.send(message)
+          for (const check of waiting) check()
+        }
+        const delay = self.delayReply?.(frame)
+        if (delay) void delay.then(deliver)
+        else deliver()
       })
     }),
   }
@@ -794,7 +804,8 @@ test('room read markers survive presence changes on both sides and still refuse 
 // FLM: switching back to an idle room must not move any message rows, even
 // though consent and peer names are unavailable while the window is away.
 test('idle room refocus keeps rows still and honors remote Off', async ({ browser, browserName }, info) => {
-  const room = `focus-${roomId()}@conference.localhost`
+  // Repeated captures share account credentials, not each other's server choices.
+  const room = `focus-${randomUUID().slice(0, 8)}@conference.localhost`
   const owner = await peer('alice'), member = await peer('bob')
   const clients: App[] = []
   try {
@@ -802,7 +813,8 @@ test('idle room refocus keeps rows still and honors remote Off', async ({ browse
     await bookmark(owner, room, title, 'Alice'); await bookmark(member, room, title, 'Bob')
     const size = (page: Page) => page.setViewportSize({ width: 1270, height: 720 })
     const alice = await app(browser, 'alice', false, size); clients.push(alice)
-    const bob = await app(browser, 'bob', false, size); clients.push(bob)
+    const bobWire = wire()
+    const bob = await app(browser, 'bob', false, async page => { await size(page); await bobWire.prepare(page) }); clients.push(bob)
     const focusDriver = async ({ context, page }: App) => {
       if (browserName === 'chromium') {
         const session = await context.newCDPSession(page)
@@ -892,16 +904,42 @@ test('idle room refocus keeps rows still and honors remote Off', async ({ browse
       raf = requestAnimationFrame(sample)
       return { read, stop: () => { cancelAnimationFrame(raf); window.removeEventListener('focus', onFocus); return { baseline, frames, focusEvents } } }
     }, [fixture[1], fixture[8], fixture[10]])
-    const sentAt = bob.sent.length
-    const markersAt = displayed(bob).length
+    const id = JSON.stringify([room, 'read-position'])
+    const node = `urn:fluux:room-preferences:0:${createHash('sha256').update(id).digest('hex')}`
+    const iqId = (frame: string) => attribute(/^<iq\b[^>]*>/.exec(frame)?.[0] ?? '', 'id')
+    const consentIds = (from: number) => bobWire.sent.slice(from)
+      .filter(frame => consentRead(frame) && frame.includes(node) && frame.includes('<items')).map(iqId)
+    const replyTo = (ids: (string | undefined)[], frame: string) => {
+      const id = iqId(frame)
+      return id !== undefined && ids.includes(id)
+    }
+    const markersAt = displayed(bobWire).length
     mark(bob, 'away')
     await focus(bob, bobFocus, false)
     await expect(names).toHaveCount(0)
     // Wait for the away layout to reach the live edge rather than racing the
     // virtualizer's measurement of the removed line on the unchanged build.
     await expect.poll(async () => Math.abs((await sample.evaluate(probe => probe.read())).distance)).toBeLessThanOrEqual(1)
+    const sentAt = bobWire.sent.length, receivedAt = bobWire.received.length
+    let release!: () => void
+    const pending = new Promise<void>(resolve => { release = resolve })
+    const heldReplies: string[] = []
+    bobWire.delayReply = frame => {
+      if (!replyTo(consentIds(sentAt), frame)) return
+      heldReplies.push(frame)
+      return pending
+    }
     mark(bob, 'return')
-    await focus(bob, bobFocus, true)
+    try {
+      await focus(bob, bobFocus, true)
+      await expect.poll(() => heldReplies.length, { message: 'real post-focus room preference reply held' }).toBeGreaterThan(0)
+      expect(heldReplies[0]).toMatch(/value=["']on["']/)
+      await expect(bob.page.locator('[data-read-marker-names], [data-read-marker-row]')).toHaveCount(0)
+      expect((await sample.evaluate(probe => probe.read())).names).toBe(0)
+      expect(displayed(bobWire)).toHaveLength(markersAt)
+      await shot(bob.page, 'refocus-pending')
+    } finally { bobWire.delayReply = undefined; release() }
+    await bobWire.until(frame => replyTo(consentIds(sentAt), frame) && /value=["']on["']/.test(frame), receivedAt)
     await expect(names).toBeVisible()
     await bob.page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
     const { baseline, frames, focusEvents } = await sample.evaluate(probe => probe.stop())
@@ -912,40 +950,53 @@ test('idle room refocus keeps rows still and honors remote Off', async ({ browse
     expect(baseline.offsets.every(y => y !== null && y >= 0 && y < baseline.height)).toBe(true)
     expect(focused.length).toBeGreaterThan(0)
     const maxDelta = Math.max(...focused.flatMap(frame => frame.offsets.map((y, i) => y === null ? Infinity : Math.abs(y - baseline.offsets[i]!))))
-    const id = JSON.stringify([room, 'read-position'])
-    const node = `urn:fluux:room-preferences:0:${createHash('sha256').update(id).digest('hex')}`
-    const reads = () => bob.sent.slice(sentAt).filter(frame => consentRead(frame) && frame.includes(node) && frame.includes('<items'))
-    expect(reads().length, 'refocus must reread the actual room preference').toBeGreaterThan(0)
-    expect(displayed(bob), 'idle refocus must not publish a new marker').toHaveLength(markersAt)
-    const readings = JSON.stringify({ baseline, frames, maxDelta, consentReads: reads().length })
+    const consentReads = consentIds(sentAt).length
+    expect(displayed(bobWire), 'idle refocus must not publish a new marker').toHaveLength(markersAt)
+    const readings = JSON.stringify({ baseline, frames, maxDelta, consentReads, heldConsentReplies: heldReplies.length })
     await info.attach('refocus-frames', { body: readings, contentType: 'application/json' })
     if (evidence) writeFileSync(`${evidence}/refocus-${before ? 'before' : 'after'}-${browserName}.json`, readings)
-    console.log(`Refocus: ${focused.length} visible frames, largest row shift ${maxDelta} CSS px, ${reads().length} consent reads`)
+    console.log(`Refocus: ${focused.length} visible frames, largest row shift ${maxDelta} CSS px, ${consentReads} consent reads; names absent while the On reply was held`)
     expect.soft(maxDelta, 'every message anchor stays at its pre-blur position during refocus').toBeLessThanOrEqual(1)
 
-    const held = displayed(bob).length
+    const receiveWhileAway = async (body: string) => {
+      const from = bobWire.received.length
+      await focus(alice, aliceFocus, true)
+      await say(alice, body)
+      await focus(alice, aliceFocus, false)
+      const frame = await bobWire.until(frame => frame.startsWith('<message') && frame.includes(body), from)
+      const archive = [...frame.matchAll(/<stanza-id\b[^>]*>/g)].find(([tag]) => attribute(tag, 'by') === room)?.[0]
+      const id = archive && attribute(archive, 'id')
+      if (!id) throw new Error('The incoming message has no room archive id')
+      return { id, row: bob.page.locator(`[data-message-row-id][data-stanza-id="${id}"]`) }
+    }
+    await focus(bob, bobFocus, false)
+    const allowed = await receiveWhileAway('I put the printed attendee list next to the spare badges.')
+    expect(markersOf(bobWire, room, allowed.id)).toHaveLength(0)
+    await focus(bob, bobFocus, true)
+    await expect(allowed.row).toBeInViewport({ ratio: 0.6 })
+    await expect.poll(() => markersOf(bobWire, room, allowed.id).length, { message: 'Bob publishes this eligible read when On' }).toBe(1)
+    await expect(names).toBeVisible()
+
+    const held = displayed(bobWire).length
     await focus(bob, bobFocus, false)
     await expect(names).toHaveCount(0)
     // Bob's second resource publishes a real Off without touching the first
     // window's local storage or replacing a reply in its connection.
     await member.iqCaller.request(xml('iq', { type: 'set' }, xml('pubsub', { xmlns: PUBSUB },
       xml('publish', { node }, xml('item', { id }, xml('setting', { xmlns: 'urn:fluux:room-preferences:0', room, key: 'read-position', value: 'off' }))))))
-    await focus(alice, aliceFocus, true)
-    const whileAway = 'The front desk moved the spare lanyards to the top drawer.'
-    await say(alice, whileAway)
-    await expect.poll(() => bob.received.some(frame => frame.includes(whileAway))).toBe(true)
-    const receivedAt = bob.received.length
+    const denied = await receiveWhileAway('The front desk moved the spare lanyards to the top drawer.')
+    const offSentAt = bobWire.sent.length, offReceivedAt = bobWire.received.length
     await focus(bob, bobFocus, true)
-    await expect.poll(() => bob.received.slice(receivedAt).some(frame => frame.includes(`<items`) && frame.includes(node) && /value=["']off["']/.test(frame))).toBe(true)
-    await expect(bob.page.locator('[data-message-body]').filter({ hasText: whileAway })).toBeInViewport()
+    await bobWire.until(frame => replyTo(consentIds(offSentAt), frame) && /value=["']off["']/.test(frame), offReceivedAt)
+    await expect(denied.row).toBeInViewport({ ratio: 0.6 })
     await expect(bob.page.locator('[data-read-marker-names], [data-read-marker-row]')).toHaveCount(0)
-    await noPublication(bob, held, 'remote Off after refocus')
+    await noPublication(bobWire, held, 'remote Off after refocus')
     await shot(bob.page, 'refocus-remote-off')
     await bob.page.getByTestId('room-info-area').getByRole('button').click()
     await expect(bob.page.getByRole('switch', { name: 'Share my read position', exact: true })).toHaveAttribute('aria-checked', 'false')
     await bob.page.keyboard.press('Escape')
     await expect(bob.page.locator('[data-read-marker-names], [data-read-marker-row]')).toHaveCount(0)
-    console.log(`Remote Off: server returned Off, peer names stayed hidden, ${displayed(bob).length - held} new displayed markers`)
+    console.log(`Remote Off: the On control published once; server returned Off, names stayed hidden, ${displayed(bobWire).length - held} new displayed markers`)
   } finally {
     for (const session of clients) {
       await session.context.close()

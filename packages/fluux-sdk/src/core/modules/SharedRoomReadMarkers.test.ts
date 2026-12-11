@@ -395,6 +395,33 @@ describe('shared marker integration', () => {
   })
 
   // Intent: the fresh-return rule cannot borrow a background read begun after blur.
+  // Intent: reserve reader-line space only for the focus boundary, not a
+  // disconnected timeline. Transport invalidation must release it immediately.
+  it('ends a pending foreground presentation when the transport is invalidated', async () => {
+    const server = isolatedStorageFixture()
+    let hold = false, reached!: () => void, release!: () => void
+    const started = new Promise<void>(resolve => { reached = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    const { markers } = setup('first', async iq => {
+      const response = server.respond(iq)
+      if (hold && iq.getChild('pubsub', PUBSUB)?.getChild('items', PUBSUB)) {
+        reached(); await held
+      }
+      return response
+    })
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    hold = true
+    await markers.suspendViewing()
+    const returning = markers.refreshForegroundConsent()
+    try {
+      await started
+      expect(markers.sharingState(room)).toMatchObject({ enabled: false, foregroundPending: true })
+      await markers.invalidateSession()
+      expect(markers.sharingState(room)).toMatchObject({ enabled: false, server: 'unknown' })
+      expect(markers.sharingState(room)).not.toHaveProperty('foregroundPending')
+    } finally { release(); await returning }
+  })
+
   it.each(['storage', 'reload'] as const)('keeps held %s refresh separate from a real return', async trigger => {
     const server = isolatedStorageFixture()
     let reads = 0, hold = false, reached!: () => void, release!: () => void
