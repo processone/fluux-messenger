@@ -592,7 +592,7 @@ describe('stream management resumption against a controlled XMPP server', { time
   it.each([
     ['stream close', `<close xmlns="${FRAMING}"/>`],
     ['parser error', '<presence></message>'],
-  ])('saves a message parsed between fresh stream enable and %s (FLM-1236)', async (_event, terminalFrame) => {
+  ])('saves a message parsed between fresh stream enable and %s (FLM-1236)', async (event, terminalFrame) => {
     const alice = 'alice@example.com'
     const bob = 'bob@example.com'
     const arrival = 'last-platform-update'
@@ -605,16 +605,28 @@ describe('stream management resumption against a controlled XMPP server', { time
     server.afterEnable = [chatStanza(arrival, body), terminalFrame]
     coalesceEnableBurst(server.afterEnable.length)
     server.withholdingAcks = true
+    let streamCloses = 0
+    let receivedBadFormat = false
     server.wss.on('connection', socket => {
+      client.connection.getClient()?.on('close', () => { streamCloses++ })
       socket.on('message', data => {
+        const frame = data.toString()
         // The peer does not send IQ replies after closing its XML stream.
-        if (data.toString().startsWith('<enable ')) server.answering = false
+        if (frame.startsWith('<enable ')) server.answering = false
+        if (frame.startsWith('<stream:error')) {
+          receivedBadFormat = !!parse(frame).getChild('bad-format', 'urn:ietf:params:xml:ns:xmpp-streams')
+        }
       })
     })
     try {
       client = new XMPPClient({ debug: false, shouldAutoReconnect: () => false })
       await client.connect({ jid: alice, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' })
       await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, arrival))?.body).toBe(body))
+      if (event === 'stream close') {
+        expect(streamCloses, 'The client emits a stream close').toBe(1)
+      } else {
+        await vi.waitFor(() => expect(receivedBadFormat, 'The peer receives a bad-format stream error').toBe(true))
+      }
     } finally {
       await client?.disconnect()
       chatStore.getState().reset()
