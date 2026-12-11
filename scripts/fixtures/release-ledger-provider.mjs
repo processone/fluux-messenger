@@ -15,6 +15,19 @@ function canonical(value) {
   return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`
 }
 
+export const releaseFixtureFetch = (target, options = {}) => new Promise((resolve, reject) => {
+    const request = https.request(target, { method: options.method || 'GET', headers: options.headers }, response => {
+      const chunks = []
+      let size = 0
+      response.on('data', chunk => { size += chunk.length; if (size > 8 * 1024 * 1024) response.destroy(new Error('Fixture read too large')); else chunks.push(chunk) })
+      response.on('error', reject)
+      response.on('end', () => resolve(new Response(Buffer.concat(chunks), { status:response.statusCode, headers:response.headers })))
+    })
+    request.on('error',reject)
+    request.setTimeout(5000, () => request.destroy(new Error('Fixture read deadline')))
+    request.end(options.body)
+  })
+
 // The conditional ref update and all object/tree readings use actual isolated Git.
 // GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
 export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
@@ -285,18 +298,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
     return request(local, { ...options, ca: readFileSync(new URL('ca.pem', certificates)),
       lookup: (_hostname, options, done) => options.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4) }, callback)
   })
-  t.mock.method(globalThis, 'fetch', (target, options = {}) => new Promise((resolve, reject) => {
-    const request = https.request(target, { method: options.method || 'GET', headers: options.headers }, response => {
-      const chunks = []
-      let size = 0
-      response.on('data', chunk => { size += chunk.length; if (size > 8 * 1024 * 1024) response.destroy(new Error('Fixture read too large')); else chunks.push(chunk) })
-      response.on('error', reject)
-      response.on('end', () => resolve(new Response(Buffer.concat(chunks), { status:response.statusCode, headers:response.headers })))
-    })
-    request.on('error',reject)
-    request.setTimeout(5000, () => request.destroy(new Error('Fixture read deadline')))
-    request.end(options.body)
-  }))
+  t.mock.method(globalThis, 'fetch', releaseFixtureFetch)
   return {
     enrollment, scope, policy, observed, scratch,
     argumentsFor,
@@ -321,20 +323,24 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
     mode(value) { mode = value; requestReceived = new Promise(resolve => { received = resolve }) },
     get requestReceived() { return requestReceived },
     head,
-    async invoke(body, overrides = {}, { inspect = false } = {}) {
+    async invoke(body, overrides = {}, { inspect = false, creatorEnv } = {}) {
       const config = join(scratch, `invocation-${randomBytes(8).toString('hex')}.json`)
-      writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64'), inspect }), { flag: 'wx' })
-      const child = spawn(process.execPath, [fileURLToPath(new URL('./release-ledger-invocation.mjs', import.meta.url)), config], {
-        env: { PATH: process.env.PATH, RELEASE_LEDGER_FIXTURE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
+      writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64'), inspect, creatorCommand:!!creatorEnv }), { flag: 'wx' })
+      const invocation = fileURLToPath(new URL('./release-ledger-invocation.mjs', import.meta.url))
+      const args = creatorEnv ? ['--import', invocation, fileURLToPath(new URL('../create-release-draft.mjs', import.meta.url)), config] : [invocation, config]
+      const child = spawn(process.execPath, args, {
+        env: { PATH: process.env.PATH, HOME:process.env.HOME, TMPDIR:process.env.TMPDIR,
+          TMP:process.env.TMP, TEMP:process.env.TEMP, GIT_CONFIG_GLOBAL:'/dev/null',
+          GIT_CONFIG_NOSYSTEM:'1', GIT_TERMINAL_PROMPT:'0', ...creatorEnv, RELEASE_LEDGER_FIXTURE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
       })
-      const chunks = []
+      const chunks = [], errors = []
       let size = 0
       let launchError
       child.once('error', error => { launchError = error })
       for (const stream of [child.stdout, child.stderr]) stream.on('data', bytes => {
         size += bytes.length
         if (size > 64 * 1024) child.kill('SIGKILL')
-        else if (stream === child.stdout) chunks.push(bytes)
+        else (stream === child.stdout ? chunks : errors).push(bytes)
       })
       const timer = setTimeout(() => { childrenCleared = false; child.kill('SIGKILL') }, 15_000)
       const [code, signal] = await new Promise(resolve => child.once('close', (...result) => resolve(result)))
@@ -343,6 +349,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
       if (signal || launchError) childrenCleared = false
       assert.equal(signal, null)
       assert.ok(size <= 64 * 1024)
+      if (creatorEnv) return {exitCode:code,stdout:Buffer.concat(chunks).toString(),stderr:Buffer.concat(errors).toString()}
       return { exitCode: code, result: JSON.parse(Buffer.concat(chunks).toString()) }
     },
     rewriteRoot() { git(['update-ref', ref, enrollment.rootOid]) },

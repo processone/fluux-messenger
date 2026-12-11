@@ -1,4 +1,5 @@
 import https from 'node:https'
+import { releaseFixtureFetch } from './release-ledger-provider.mjs'
 import { readFileSync } from 'node:fs'
 import { ProtectedReleaseLedger, ReleaseWriteError, sendReleaseWrite } from '../release-write-transport.mjs'
 
@@ -15,6 +16,9 @@ https.request = (target, options, callback) => {
   return request(local, { ...options, ca: readFileSync(new URL('ca.pem', certificates)),
     lookup: (_hostname, options, done) => options.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4) }, callback)
 }
+if (config.creatorCommand === true) {
+  globalThis.fetch = releaseFixtureFetch
+} else {
 try {
   const journal = new ProtectedReleaseLedger({ enrollment: config.enrollment, scope: config.scope, token: 'disposable-local-test-token',
     workflow: config.workflow })
@@ -33,4 +37,6 @@ try {
 } catch (error) {
   console.log(JSON.stringify({ complete: false, code: error instanceof ReleaseWriteError ? error.code : 'fixture-invocation-failed' }))
   process.exitCode = 1
+}
+
 }

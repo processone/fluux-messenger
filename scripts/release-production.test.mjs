@@ -3,7 +3,7 @@ import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdirSync, renameSync, appendFileSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, renameSync, appendFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { releaseLedgerProvider } from './fixtures/release-ledger-provider.mjs'
 import { productionClient } from './release-production.mjs'
@@ -359,4 +359,24 @@ test('publication metadata derives only from the receipt-verified package and si
   const manifest = JSON.parse(provider.observed.assets.get(latest.id).toString())
   assert.equal(manifest.platforms['darwin-aarch64'].signature,original.get(signature.id).toString().trim())
   assert.equal(provider.observed.assetReads.length-before,2*(original.size+2))
+})
+
+
+// The workflow enters through this command, not the creator function's Boolean option.
+test('creator command propagates metadata continuation before release or journal mutations', async t => {
+  const provider = await releaseLedgerProvider(t)
+  writeFileSync(join(provider.scratch,'RELEASE_NOTES.md'),notes)
+  for (const draft of [false,true]) {
+    if (draft) await create(provider)
+    const output = join(provider.scratch,`creator-${draft}.output`)
+    const baseline = {all:provider.observed.writeAttempts.length,release:provider.observed.releaseRequests.length,journal:provider.observed.ledgerAppends.length}
+    const result = await provider.invoke(Buffer.alloc(0),{}, {creatorEnv:{...context(provider),
+      RELEASE_SOURCE_DIRECTORY:provider.scratch,GITHUB_OUTPUT:output,DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}})
+    assert.equal(result.exitCode,1)
+    assert.equal(result.stdout,'')
+    assert.equal(result.stderr.trim(),'Metadata continuation requires an owned published release')
+    assert.equal(existsSync(output),false)
+    assert.deepEqual({all:provider.observed.writeAttempts.length,release:provider.observed.releaseRequests.length,journal:provider.observed.ledgerAppends.length},baseline)
+    assert.equal(provider.observed.release?.draft,draft ? true : undefined)
+  }
 })
