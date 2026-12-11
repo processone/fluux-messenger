@@ -183,9 +183,12 @@ ledger and matching cache rows have been checked. A cache tombstone still counts
 when its ledger record has been compacted. A later successful ledger read checks
 any previews still waiting, and a failed cache check gets one delayed retry.
 While the check is pending, older arrivals cannot reorder the sidebar, and an
-archive refresh cannot reveal another copy of the message being checked. If a
-newer preview does take its place, pending outgoing recovery keeps the original
-source until it can save the checked body and attachment.
+archive refresh cannot reveal another copy of the message being checked.
+Accepted corrections and decrypted content update the hidden copy and only
+appear after verification. If a newer preview takes its place, the account
+snapshot retains the pending outgoing source until recovery saves the checked
+body and attachment or confirms that the message no longer needs a retry. The
+stream-management marker still stores only the message ID and destination.
 Cleanup for an inactive account also updates the saved copy if its queued
 snapshot cannot serialize or commit, while keeping the edit for the retry.
 Chat and room retractions wait for a durable deletion or a durable pending

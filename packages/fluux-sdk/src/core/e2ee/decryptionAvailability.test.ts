@@ -11,6 +11,7 @@ import { isMessageDecrypting, subscribeDecryptionActivity } from './decryptionAc
 import { createDefaultStoreBindings } from '../defaultStoreBindings'
 import { chatStore } from '../../stores/chatStore'
 import * as cache from '../../utils/messageCache'
+import { flushKey } from '../../stores/shared/throttledStorage'
 import { setStorageScopeJid } from '../../utils/storageScope'
 import type { Message, RoomMessage, StoreBindings } from '../types'
 import type { StoredMessage } from '../types/message-internal'
@@ -90,6 +91,55 @@ describe('state-aware preview availability', () => {
     expect(chatStore.getState().conversations.get(PEER)?.unreadCount).toBe(2)
     expect(isMessageDecrypting(PEER, preview())).toBe(false)
     if (location === 'cached') expect(await cache.getMessage('chat', PEER, message.id, message)).toMatchObject({ body: 'hello', contentAvailability: { state: 'ready' } })
+  })
+
+  it.each(['cache decryption', 'accepted correction', 'resolved archive copy'])('publishes %s only after the deletion check finishes', async update => {
+    const fromArchive = update === 'resolved archive copy'
+    const message = fromArchive
+      ? { ...pending(), originId: 'journey-plan-origin', timestamp: new Date('2026-01-01T12:01:00Z') }
+      : pending()
+    if (fromArchive) chatStore.getState().updateLastMessagePreview(PEER, message)
+    await cache.saveMessages('chat', [message])
+    flushKey(`xmpp-chat-storage:${SELF}`)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let reached!: () => void
+    const probing = new Promise<void>(resolve => { reached = resolve })
+    const read = cache.readCachedRetractions
+    const held = vi.spyOn(cache, 'readCachedRetractions').mockImplementation(async (...args) => {
+      const checked = await read(...args)
+      reached()
+      await gate
+      return checked
+    })
+    try {
+      await chatStore.persist.rehydrate()
+      await probing
+      expect(preview()).toMatchObject({ id: message.id, body: '' })
+      const body = update === 'accepted correction' ? 'Wait by the north entrance' : 'hello'
+      if (update === 'cache decryption') {
+        await engine.retryPending()
+      } else if (update === 'accepted correction') {
+        chatStore.getState().updateMessage(PEER, message, { body, isEdited: true, encryptedPayload: undefined })
+      } else {
+        chatStore.getState().updateLastMessagePreview(PEER, {
+          ...message, id: 'journey-plan-origin', originId: undefined, stanzaId: 'archive-journey-plan', body, encryptedPayload: undefined,
+        })
+      }
+      if (!fromArchive) {
+        await vi.waitFor(async () => expect(await cache.getMessage('chat', PEER, message.id, message)).toMatchObject({ body, encryptedPayload: undefined }))
+      }
+      expect(preview().body).toBe('')
+      release()
+      await vi.waitFor(() => expect(preview()).toMatchObject({ body, encryptedPayload: undefined }))
+      if (fromArchive) {
+        expect(preview().stanzaId).toBe('archive-journey-plan')
+        expect(held).toHaveBeenCalledTimes(2)
+      }
+    } finally {
+      release()
+      held.mockRestore()
+    }
   })
 
   it('persists settled failure availability with ciphertext and restores it after reopening the cache', async () => {
