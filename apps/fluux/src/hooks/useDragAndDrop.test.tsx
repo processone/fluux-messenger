@@ -43,11 +43,11 @@ describe('useDragAndDrop', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    mockUseTauriFileDrop.mockReturnValue({ isDragging: false, nativeFileDrop: false, resetDragging: vi.fn() })
+    mockUseTauriFileDrop.mockReturnValue({ isDragging: false, nativeFileDrop: false })
   })
 
   it.each([false, true])('refuses a blocked drop before reading a file (native=%s)', async (native) => {
-    mockUseTauriFileDrop.mockReturnValue({ isDragging: true, nativeFileDrop: native, resetDragging: vi.fn() })
+    mockUseTauriFileDrop.mockReturnValue({ isDragging: true, nativeFileDrop: native })
     const refused = vi.fn()
     const { result } = renderHook(() => useDragAndDrop({
       onFileDrop: mockOnFileDrop, isUploadSupported: true, onFileDropRejected: refused,
@@ -64,7 +64,7 @@ describe('useDragAndDrop', () => {
   })
 
   it('rechecks the compose restriction after a native read and restores staging on exit', async () => {
-    mockUseTauriFileDrop.mockReturnValue({ isDragging: false, nativeFileDrop: true, resetDragging: vi.fn() })
+    mockUseTauriFileDrop.mockReturnValue({ isDragging: false, nativeFileDrop: true })
     let resolve!: (bytes: Uint8Array<ArrayBuffer>) => void
     vi.mocked(readFile).mockImplementationOnce(() => new Promise(r => { resolve = r }))
     const refused = vi.fn()
@@ -242,7 +242,7 @@ describe('useDragAndDrop', () => {
 
   describe('Tauri integration', () => {
     it('should use Tauri drag state when in Tauri environment', () => {
-      mockUseTauriFileDrop.mockReturnValue({ isDragging: true, nativeFileDrop: true, resetDragging: vi.fn() })
+      mockUseTauriFileDrop.mockReturnValue({ isDragging: true, nativeFileDrop: true })
 
       const { result } = renderHook(() =>
         useDragAndDrop({ onFileDrop: mockOnFileDrop, isUploadSupported: true })
@@ -252,7 +252,7 @@ describe('useDragAndDrop', () => {
     })
 
     it('should not set HTML dragging state in Tauri environment', () => {
-      mockUseTauriFileDrop.mockReturnValue({ isDragging: false, nativeFileDrop: true, resetDragging: vi.fn() })
+      mockUseTauriFileDrop.mockReturnValue({ isDragging: false, nativeFileDrop: true })
 
       const { result } = renderHook(() =>
         useDragAndDrop({ onFileDrop: mockOnFileDrop, isUploadSupported: true })
@@ -269,7 +269,7 @@ describe('useDragAndDrop', () => {
     })
 
     it('should not call onFileDrop from HTML drop in Tauri environment', () => {
-      mockUseTauriFileDrop.mockReturnValue({ isDragging: false, nativeFileDrop: true, resetDragging: vi.fn() })
+      mockUseTauriFileDrop.mockReturnValue({ isDragging: false, nativeFileDrop: true })
 
       const { result } = renderHook(() =>
         useDragAndDrop({ onFileDrop: mockOnFileDrop, isUploadSupported: true })
