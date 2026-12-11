@@ -142,6 +142,52 @@ describe('state-aware preview availability', () => {
     }
   })
 
+  it.each(['decryption', 'correction'] as const)('uses the learned archive identity for %s while the preview is withheld', async update => {
+    const message = pending()
+    await cache.saveMessages('chat', [message])
+    flushKey(`xmpp-chat-storage:${SELF}`)
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    let reached!: () => void
+    const probing = new Promise<void>(resolve => { reached = resolve })
+    const read = cache.readCachedRetractions
+    const held = vi.spyOn(cache, 'readCachedRetractions').mockImplementation(async (...args) => {
+      const checked = await read(...args)
+      reached()
+      await gate
+      return checked
+    })
+    let releaseWrite!: () => void
+    const writeGate = new Promise<void>(resolve => { releaseWrite = resolve })
+    const write: (...args: Parameters<typeof cache.updateMessage>) => ReturnType<typeof cache.updateMessage> = cache.updateMessage
+    const heldWrite = update === 'correction' ? vi.spyOn(cache, 'updateMessage').mockImplementation(async (...args) => {
+      await writeGate
+      return write(...args)
+    }) : undefined
+    try {
+      await chatStore.persist.rehydrate()
+      await probing
+      const archived = { ...message, stanzaId: 'archived-journey-details' }
+      chatStore.getState().mergeMAMMessages(PEER, [archived], {}, true, 'backward')
+      await vi.waitFor(async () => expect(await cache.getMessage('chat', PEER, message.id, archived)).toMatchObject({ stanzaId: archived.stanzaId }))
+      expect(preview().body).toBe('')
+      expect(preview().stanzaId).toBeUndefined()
+      const body = update === 'decryption' ? 'hello' : 'The bus leaves at quarter past'
+      if (update === 'decryption') await engine.retryPending()
+      else chatStore.getState().updateMessage(PEER, archived, { body, isEdited: true, encryptedPayload: undefined })
+      expect(preview().body).toBe('')
+      release()
+      await vi.waitFor(() => expect(preview()).toMatchObject({ body, stanzaId: archived.stanzaId, encryptedPayload: undefined }))
+      releaseWrite()
+      await vi.waitFor(async () => expect(await cache.getMessage('chat', PEER, message.id, archived)).toMatchObject({ body, encryptedPayload: undefined }))
+    } finally {
+      release()
+      releaseWrite()
+      heldWrite?.mockRestore()
+      held.mockRestore()
+    }
+  })
+
   it('persists settled failure availability with ciphertext and restores it after reopening the cache', async () => {
     const message = pending()
     await cache.saveMessages('chat', [message])

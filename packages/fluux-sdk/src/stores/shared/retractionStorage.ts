@@ -36,7 +36,7 @@ import { redactSavedCopy } from '../savedStore'
 import { connectionStore } from '../connectionStore'
 import { buildSavedMessage } from '../../utils/savedMessageBuilder'
 import { getStorageScopeJid } from '../../utils/storageScope'
-import { canonicalReference, chatMessageAuthor, correctionReferences, roomMessageAuthor } from '../../utils/messageIdentity'
+import { canonicalReference, chatMessageAuthor, correctionReferences, resolveMessageReference, roomMessageAuthor } from '../../utils/messageIdentity'
 import { type PendingRetraction } from './pendingRetractions'
 
 export type PendingRetractionOutcome = 'pending' | 'consumed' | 'resolved' | 'unconfirmed'
@@ -199,6 +199,7 @@ export async function retractUnresidentChatTarget(
   conversationId: string,
   record: PendingRetraction,
   storageScope: string | null = getStorageScopeJid(),
+  retained?: { sources: Message[]; onConfirmed: (message: Message) => void },
 ): Promise<PendingRetractionOutcome> {
   const scope: RetractionScope = { kind: 'chat', entityId: conversationId, accountScope: storageScope }
   notePendingRetractionIdentity(scope, record.targetId, record)
@@ -215,20 +216,25 @@ export async function retractUnresidentChatTarget(
     clearPendingRetractionIdentity(scope, record.targetId)
     return 'consumed'
   }
-  if (targets.length === 0) {
+  const target = targets[0] ?? (retained?.sources.length
+    ? resolveMessageReference(retained.sources, record.targetId, 'archive-first')?.candidates
+        .find(({ message }) => chatMessageAuthor(message, record))?.message
+    : undefined)
+  if (!target) {
     await messageCache.scrubChatArchiveSignals(conversationId, [record.targetId], storageScope)
     return 'pending'
   }
 
   const recoverable = await retractChatMessageInStorage(
     conversationId,
-    targets[0],
+    target,
     { retractedAt: new Date(record.retractedAt) },
     storageScope,
     record.targetId,
     true,
   )
   if (!recoverable) return 'unconfirmed'
+  retained?.onConfirmed(target)
   consumePendingRetractionIdentity(
     scope,
     record.targetId,

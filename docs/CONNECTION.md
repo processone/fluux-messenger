@@ -184,11 +184,14 @@ when its ledger record has been compacted. A later successful ledger read checks
 any previews still waiting, and a failed cache check gets one delayed retry.
 While the check is pending, older arrivals cannot reorder the sidebar, and an
 archive refresh cannot reveal another copy of the message being checked.
-Accepted corrections and decrypted content update the hidden copy and only
-appear after verification. If a newer preview takes its place, the account
-snapshot retains the pending outgoing source until recovery saves the checked
-body and attachment or confirms that the message no longer needs a retry. The
-stream-management marker still stores only the message ID and destination.
+Accepted corrections and decrypted content match the hidden copy, including
+any archive ID it learned while waiting, and only appear after verification.
+If a newer preview takes its place, the account snapshot retains the outgoing
+source until recovery saves the checked body and attachment. An authorized
+pending retraction must become durable instead of letting recovery insert the
+original. Durable deletion or confirmed delivery removes the retained source
+even if the old tab's stream-management marker is gone. That marker still
+stores only the message ID and destination.
 Cleanup for an inactive account also updates the saved copy if its queued
 snapshot cannot serialize or commit, while keeping the edit for the retry.
 Chat and room retractions wait for a durable deletion or a durable pending

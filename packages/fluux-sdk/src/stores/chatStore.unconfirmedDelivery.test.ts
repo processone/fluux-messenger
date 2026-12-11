@@ -36,6 +36,9 @@ vi.mock('../utils/messageCache', async importOriginal => {
 })
 
 const CHAT = 'bob@example.com'
+const ACCOUNT = 'alice@example.com'
+const CHAT_SNAPSHOT = `xmpp-chat-storage:${ACCOUNT}`
+const TRAVEL_ATTACHMENT = { url: 'https://files.example.com/train-tickets.pdf', name: 'Train tickets.pdf', mediaType: 'application/pdf', size: 62314 }
 const lost = (overrides: Partial<Message> = {}): Message => ({
   type: 'chat', id: 'lost-1', stanzaId: undefined, originId: 'lost-1', conversationId: CHAT, from: 'alice@example.com',
   body: 'Private words', timestamp: new Date(1000), isOutgoing: true, ...overrides,
@@ -44,6 +47,35 @@ const serverError = { type: 'cancel' as const, condition: 'service-unavailable' 
 const mark = () => chatStore.getState().markUnconfirmedDelivery(CHAT, 'lost-1')
 const saved = () => cache.getMessage('chat', CHAT, 'lost-1')
 const shown = () => chatStore.getState().messages.get(CHAT)?.find(row => row.id === 'lost-1')
+
+function reopenChatSnapshot() {
+  flushKey(CHAT_SNAPSHOT)
+  setStorageScopeJid('carol@example.com')
+  chatStore.getState().switchAccount('carol@example.com')
+  _clearRetractedIdentitiesForTesting()
+  setStorageScopeJid(ACCOUNT)
+  chatStore.getState().switchAccount(ACCOUNT)
+}
+
+async function leaveDisplacedOutgoingSource() {
+  const message = lost({ body: 'Here are the train tickets', attachment: TRAVEL_ATTACHMENT })
+  chatStore.getState().updateLastMessagePreview(CHAT, message)
+  flushKey(CHAT_SNAPSHOT)
+  chatStore.getState().switchAccount(ACCOUNT)
+  const write = vi.spyOn(cache, 'updateChatMessageIf').mockResolvedValueOnce('failed')
+  const marking = mark()
+  const newer = lost({ id: 'later-plan', originId: 'later-plan', timestamp: new Date(2000), body: 'I will wait by the clock' })
+  chatStore.getState().updateLastMessagePreview(CHAT, newer)
+  try {
+    await expect(marking).resolves.toBe(false)
+  } finally {
+    write.mockRestore()
+  }
+  flushKey(CHAT_SNAPSHOT)
+  expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(message.body)
+  expect(await saved()).toBeNull()
+  return message
+}
 /** Pause the next history read after it took its snapshot, until `release` runs. */
 const pauseHydration = () => {
   let release!: () => void
@@ -62,6 +94,8 @@ beforeEach(() => {
   holdSnapshot = undefined
   globalThis.indexedDB = new IDBFactory()
   cache._resetDBForTesting()
+  _clearRetractedIdentitiesForTesting()
+  ledger._resetRetractionLedgerStoreForTesting()
   _resetStorageScopeForTesting()
   setStorageScopeJid('alice@example.com')
   chatStore.getState().reset()
@@ -272,6 +306,73 @@ describe('marking a message the server never confirmed', () => {
     } finally {
       release()
       await marking
+    }
+  })
+
+  it.each([ACCOUNT, CHAT])('reconciles an outgoing retry with a pending retraction restored for %s', async actorJid => {
+    const message = await leaveDisplacedOutgoingSource()
+    // This is the crash boundary: the snapshot has the pending event, but its ledger replacement did not commit.
+    const persist = vi.spyOn(ledger, 'persistRetractions').mockRejectedValue(new Error('ledger write interrupted'))
+    chatStore.getState().recordPendingRetraction(CHAT, message.id, actorJid)
+    if (actorJid === ACCOUNT) await vi.waitFor(() => expect(persist).toHaveBeenCalled())
+    expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(0)
+    reopenChatSnapshot()
+    persist.mockRestore()
+    expect(chatStore.getState().pendingRetractions.get(CHAT)).toEqual([expect.objectContaining({ targetId: message.id, actorJid })])
+    expect(await saved()).toBeNull()
+    if (actorJid === ACCOUNT) {
+      const put = ledger.persistRetractions
+      let release!: () => void
+      const gate = new Promise<void>(resolve => { release = resolve })
+      let reached!: () => void
+      const waiting = new Promise<void>(resolve => { reached = resolve })
+      vi.spyOn(ledger, 'persistRetractions').mockImplementation(async (...args) => {
+        reached()
+        await gate
+        return put(...args)
+      })
+      const marking = mark()
+      try {
+        await Promise.race([waiting, marking])
+        expect(await saved()).toBeNull()
+        expect(chatStore.getState().pendingRetractions.get(CHAT)).toHaveLength(1)
+        release()
+        await expect(marking).resolves.toBe(true)
+        expect(await saved()).toBeNull()
+        expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(1)
+        expect(chatStore.getState().pendingRetractions.has(CHAT)).toBe(false)
+      } finally {
+        release()
+        await marking
+      }
+    } else {
+      await expect(mark()).resolves.toBe(true)
+      expect(await saved()).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+    }
+  })
+
+  it.each(['archive page', 'archive preview', 'retraction'] as const)('removes the saved retry content on %s without another mark', async outcome => {
+    const message = await leaveDisplacedOutgoingSource()
+    reopenChatSnapshot()
+    expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(TRAVEL_ATTACHMENT.url)
+    if (outcome === 'retraction') {
+      chatStore.getState().recordPendingRetraction(CHAT, message.id, ACCOUNT)
+    } else {
+      const archived = { ...message, stanzaId: 'confirmed-travel-plan' }
+      if (outcome === 'archive page') chatStore.getState().mergeMAMMessages(CHAT, [archived], {}, true, 'backward')
+      else chatStore.getState().updateLastMessagePreview(CHAT, archived)
+    }
+    await vi.waitFor(() => {
+      const snapshot = localStorage.getItem(CHAT_SNAPSHOT)
+      expect(snapshot).not.toContain(message.body)
+      expect(snapshot).not.toContain(TRAVEL_ATTACHMENT.url)
+    })
+    reopenChatSnapshot()
+    expect(chatStore.getState().previewDeliverySources.size).toBe(0)
+    if (outcome === 'archive page') expect(await saved()).toMatchObject({ stanzaId: 'confirmed-travel-plan' })
+    if (outcome === 'retraction') {
+      expect(await saved()).toBeNull()
+      expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(1)
     }
   })
 
