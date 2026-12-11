@@ -78,12 +78,30 @@ describe('Tauri file drag feedback and routing', () => {
       expect(getNativeFileDragTarget()).toEqual({ kind: 'pane' })
       expect(result.current.isDragging).toBe(true)
 
+      event('over', 60 * scale)
+      expect(getNativeFileDragTarget()).toEqual(target(conversations[0]))
+      expect(result.current.isDragging).toBe(false)
+
       event('leave')
       expect(result.current.isDragging).toBe(false)
       event('over', 60 * scale)
       expect(getNativeFileDragTarget()).toEqual({ kind: 'idle' })
     },
   )
+
+  it('ignores link-only Linux hover but marks a drag that contains a local file', () => {
+    native.os = 'linux'
+    const hit = sidebar()
+    const link = 'https://fluux.chat/release-notes'
+
+    event('enter', 60, [link])
+    event('over', 60)
+    expect(getNativeFileDragTarget()).toEqual({ kind: 'idle' })
+    expect(hit).not.toHaveBeenCalled()
+
+    event('enter', 60, [link, path])
+    expect(getNativeFileDragTarget()).toEqual(target(conversations[0]))
+  })
 
   it('clears feedback and routes to the row under the release, not the hovered row', () => {
     native.os = 'windows'

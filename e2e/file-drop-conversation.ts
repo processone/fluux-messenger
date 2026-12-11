@@ -85,7 +85,9 @@ test('the external file marker follows rows, then gives way to the pane prompt',
   await expect(ava).toHaveClass(/ring-inset/)
   await expect(paperclip(ava)).toBeVisible()
   await expect(ava.getByText('Attach file', { exact: true })).toBeVisible()
-  await expect(ava.getByRole('button', { name: 'Attach file' })).toHaveCount(0)
+  const interactive = 'button, a[href], input, select, textarea, [tabindex], [contenteditable]:not([contenteditable="false"])'
+  const cue = paperclip(ava).locator('..')
+  expect(await cue.evaluate((element, selector) => element.matches(selector) || !!element.querySelector(selector), interactive)).toBe(false)
   expect((await ava.boundingBox())!.height).toBe(height)
   await expect(prompt).toHaveCount(0)
   expect(await active(page)).toBe(FIRST)

@@ -1,10 +1,12 @@
-import { useEffect, useState, useRef } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import {
   subscribeToDragState,
   subscribeToFileDrop,
   getNativeFileDragTarget,
   hasNativeFileDrop,
 } from '@/utils/tauriFileDrop'
+
+const isPaneDrag = () => getNativeFileDragTarget().kind === 'pane'
 
 /**
  * Hook for handling file drops in Tauri using the native onDragDropEvent API.
@@ -21,8 +23,7 @@ export function useTauriFileDrop(
   onFileDrop: (paths: string[]) => void,
   enabled: boolean = true
 ) {
-  // Initialize with current global state (may already be dragging)
-  const [isDragging, setIsDragging] = useState(() => getNativeFileDragTarget().kind === 'pane')
+  const isDragging = useSyncExternalStore(subscribeToDragState, isPaneDrag)
   const onFileDropRef = useRef(onFileDrop)
   const nativeFileDrop = hasNativeFileDrop()
 
@@ -31,30 +32,17 @@ export function useTauriFileDrop(
     onFileDropRef.current = onFileDrop
   }, [onFileDrop])
 
-  // Subscribe to global drag state and file drop events
+  // Keep the drop subscription active even when the sidebar owns hover feedback.
   useEffect(() => {
     if (!nativeFileDrop || !enabled) return
 
-    const syncDrag = () => setIsDragging(getNativeFileDragTarget().kind === 'pane')
-    const unsubscribeDrag = subscribeToDragState(syncDrag)
-    syncDrag()
-    const unsubscribeDrop = subscribeToFileDrop((paths) => {
+    return subscribeToFileDrop((paths) => {
       onFileDropRef.current(paths)
     })
-
-    return () => {
-      unsubscribeDrag()
-      unsubscribeDrop()
-    }
   }, [nativeFileDrop, enabled])
-
-  const resetDragging = () => {
-    setIsDragging(false)
-  }
 
   return {
     isDragging: nativeFileDrop && enabled && isDragging,
     nativeFileDrop,
-    resetDragging,
   }
 }

@@ -36,6 +36,11 @@ function setDragTarget(target: NativeFileDragTarget) {
   dragStateListeners.forEach(listener => listener())
 }
 
+function canPreviewPath(path: string) {
+  // GTK strips the file:// prefix but passes other URI schemes through as paths.
+  return platform().os !== 'linux' || !/^[a-z][a-z\d+.-]*:/i.test(path) || /^file:/i.test(path)
+}
+
 function updateDragTarget(position: { x: number; y: number } | undefined) {
   const conversationId = conversationAtPosition(position)
   setDragTarget(conversationId ? { kind: 'conversation', conversationId } : PANE)
@@ -88,7 +93,7 @@ if (isRunningInTauri) {
       }
 
       if (type === 'enter') {
-        if (paths?.length) updateDragTarget(position)
+        if (paths?.some(canPreviewPath)) updateDragTarget(position)
         else setDragTarget(IDLE)
       } else if (type === 'over') {
         // Tauri supplies paths on enter, not on subsequent over events.
