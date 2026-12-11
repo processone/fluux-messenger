@@ -76,7 +76,7 @@ export function sniffImageMimeType(base64: string): string | null {
  * Decode base64 to bytes, returning null on malformed input. Avatars are small,
  * so the whole payload is decoded; whitespace (XML-wrapped base64) is stripped.
  */
-function decodeBase64(base64: string): Uint8Array | null {
+export function decodeBase64(base64: string): Uint8Array | null {
   try {
     const clean = base64.replace(/\s/g, '')
     if (!clean) return null

@@ -1,3 +1,5 @@
+import { sha1 } from '@noble/hashes/legacy.js'
+import { bytesToHex } from '@noble/hashes/utils.js'
 import { occupantAvatarKey, captureOccupantAvatar, snapshotOccupantAvatar, type AvatarVersion, type AvatarStateOwner } from '../../utils/avatarState'
 import { xml } from '@xmpp/client'
 import type { Element } from '@xmpp/client'
@@ -31,7 +33,7 @@ import {
 } from '../../utils/avatarCache'
 import { RequestTimeoutError } from '../errors'
 import { AVATAR_LOOKUP_TIMEOUT_MS, beginUnansweredLookup, clearUnansweredLookup, type UnansweredLookup } from '../../utils/unansweredLookups'
-import { sniffImageMimeType } from '../../utils/imageType'
+import { decodeBase64, sniffImageMimeType } from '../../utils/imageType'
 import {
   NS_NICK,
   NS_APPEARANCE,
@@ -88,6 +90,23 @@ function isDefinitiveVCardError(error: unknown): boolean {
   const condition = (error as { condition?: unknown } | null)?.condition
   return condition === 'service-unavailable' || condition === 'feature-not-implemented'
     || condition === 'item-not-found'
+}
+
+function readProfileDetails(card: Element): ProfileDetails {
+  return {
+    fullName: card.getChildText('FN') || undefined,
+    org: card.getChild('ORG')?.getChildText('ORGNAME') || undefined,
+    email: card.getChild('EMAIL')?.getChildText('USERID') || undefined,
+    country: card.getChild('ADR')?.getChildText('CTRY') || undefined,
+  }
+}
+
+/** Edit the first vCard entry, which is the one exposed by fetchProfileDetails. */
+function replaceVCardChild(children: Element['children'], name: string, replacement?: Element): void {
+  const index = children.findIndex(child => typeof child !== 'string' && child.name === name
+    && (!child.attrs.xmlns || child.attrs.xmlns === NS_VCARD_TEMP))
+  if (index >= 0) children.splice(index, 1, ...(replacement ? [replacement] : []))
+  else if (replacement) children.push(replacement)
 }
 
 interface CachedProfileDetails {
@@ -414,16 +433,9 @@ export class Profile extends BaseModule {
         await this.completeProfileUpdate({ event: 'profile:photo', payload: { jid } }, version)
       }
 
-      const fullName = vcard.getChildText('FN') || undefined
-      const org = vcard.getChild('ORG')?.getChildText('ORGNAME') || undefined
-      const email = vcard.getChild('EMAIL')?.getChildText('USERID') || undefined
-      const adr = vcard.getChild('ADR')
-      const country = adr?.getChildText('CTRY') || undefined
-
-      // Return null if no fields were found
-      if (!fullName && !org && !email && !country) return { details: null, ttlMs: VCARD_ABSENCE_TTL_MS }
-
-      return { details: { fullName, org, email, country }, ttlMs: PROFILE_REFRESH_MS }
+      const details = readProfileDetails(vcard)
+      if (!Object.values(details).some(Boolean)) return { details: null, ttlMs: VCARD_ABSENCE_TTL_MS }
+      return { details, ttlMs: PROFILE_REFRESH_MS }
     } catch (error) {
       return { details: null, ttlMs: isDefinitiveVCardError(error) ? VCARD_ABSENCE_TTL_MS : PROFILE_REFRESH_MS }
     }
@@ -806,6 +818,20 @@ export class Profile extends BaseModule {
     return details
   }
 
+  private async readVCardForUpdate(jid: string): Promise<Element | undefined> {
+    const iq = xml('iq', { type: 'get', to: jid, id: `vcard_get_${generateUUID()}` },
+      xml('vCard', { xmlns: NS_VCARD_TEMP }))
+    try {
+      const result = await this.deps.sendIQ(iq)
+      const card = result.getChild('vCard', NS_VCARD_TEMP)
+      if (!card) throw new Error('Missing vCard in server response')
+      return card
+    } catch (error) {
+      if ((error as { condition?: string } | null)?.condition === 'item-not-found') return undefined
+      throw error
+    }
+  }
+
   /**
    * Publish our own profile details.
    *
@@ -814,61 +840,37 @@ export class Profile extends BaseModule {
    * fields would drop everything else the user has set, the avatar included.
    */
   async publishOwnProfileDetails(info: ProfileDetails): Promise<void> {
-    if (!this.deps.getCurrentJid()) throw new Error('Not connected')
+    const currentJid = this.deps.getCurrentJid()
+    if (!currentJid) throw new Error('Not connected')
 
     // Fetch current vCard to preserve PHOTO and other unmanaged fields
-    const bareJid = getBareJid(this.deps.getCurrentJid()!)
+    const bareJid = getBareJid(currentJid)
     const version = this.avatarState.capture(bareJid)
-    let existingVCardEl: Element | null = null
-    try {
-      const getIq = xml('iq', { type: 'get', to: bareJid, id: `vcard_get_${generateUUID()}` },
-        xml('vCard', { xmlns: NS_VCARD_TEMP })
-      )
-      const result = await this.deps.sendIQ(getIq)
-      existingVCardEl = result.getChild('vCard', NS_VCARD_TEMP) ?? null
-      if (existingVCardEl?.getChild('PHOTO')?.getChildText('BINVAL')) {
-        if (version.positive()) {
-          this.invalidateNegativeProfile(bareJid)
-          await this.clearAvatarNegatives(version)
-        }
-      }
-    } catch {
-      // No existing vCard, we'll create a fresh one
+    const card = await this.readVCardForUpdate(bareJid)
+    const hasPhoto = Boolean(card?.getChild('PHOTO')?.getChildText('BINVAL'))
+    if (hasPhoto && version.positive()) {
+      this.invalidateNegativeProfile(bareJid)
+      await this.clearAvatarNegatives(version)
     }
 
-    // Build new vCard, preserving children we don't manage
-    const managedTags = new Set(['FN', 'ORG', 'EMAIL', 'ADR'])
-    const children: ReturnType<typeof xml>[] = []
-
-    // Preserve unmanaged children (e.g. PHOTO)
-    if (existingVCardEl) {
-      for (const child of existingVCardEl.children) {
-        if (typeof child === 'object' && 'name' in child && !managedTags.has(child.name)) {
-          children.push(child as ReturnType<typeof xml>)
-        }
-      }
+    const children = [...(card?.children ?? [])]
+    replaceVCardChild(children, 'FN', info.fullName ? xml('FN', card?.getChild('FN')?.attrs, info.fullName) : undefined)
+    for (const [group, field, value] of [
+      ['ORG', 'ORGNAME', info.org], ['EMAIL', 'USERID', info.email], ['ADR', 'CTRY', info.country],
+    ] as const) {
+      const entry = card?.getChild(group, NS_VCARD_TEMP)
+      const fields = [...(entry?.children ?? [])]
+      replaceVCardChild(fields, field, value ? xml(field, entry?.getChild(field)?.attrs, value) : undefined)
+      const replacement = fields.length ? xml(group, entry?.attrs, ...fields) : undefined
+      replaceVCardChild(children, group, replacement)
     }
 
-    // Add managed fields
-    if (info.fullName) {
-      children.push(xml('FN', {}, info.fullName))
-    }
-    if (info.org) {
-      children.push(xml('ORG', {}, xml('ORGNAME', {}, info.org)))
-    }
-    if (info.email) {
-      children.push(xml('EMAIL', {}, xml('USERID', {}, info.email)))
-    }
-    if (info.country) {
-      children.push(xml('ADR', {}, xml('CTRY', {}, info.country)))
-    }
-
-    const setIq = xml('iq', { type: 'set', id: `vcard_set_${generateUUID()}` },
-      xml('vCard', { xmlns: NS_VCARD_TEMP }, ...children)
-    )
-    await this.deps.sendIQ(setIq)
-    await this.completeProfileUpdate({ event: 'connection:own-profile', accountJid: bareJid, payload: { details: info }, replaceProfile: true,
-      hasPhoto: Boolean(existingVCardEl?.getChild('PHOTO')?.getChildText('BINVAL')),
+    if (this.deps.getCurrentJid() !== currentJid) throw new Error('Account changed during profile update')
+    const updatedCard = xml('vCard', card?.attrs ?? { xmlns: NS_VCARD_TEMP }, ...children)
+    await this.deps.sendIQ(xml('iq', { type: 'set', id: `vcard_set_${generateUUID()}` }, updatedCard))
+    await this.completeProfileUpdate({ event: 'connection:own-profile', accountJid: bareJid,
+      payload: { details: readProfileDetails(updatedCard) }, replaceProfile: true,
+      hasPhoto,
     }, version)
   }
 
@@ -914,8 +916,12 @@ export class Profile extends BaseModule {
 
     let version = this.avatarState.capture(bareJid)
     const meta = (await this.avatarMetadataNode.getOr([], { maxItems: 1 }))[0]
-    // `null` is a published "no avatar"; either way there is nothing to fetch.
-    if (!meta || !version.current()) return
+    if (!version.current() || meta === undefined) return
+    if (meta === null) {
+      version = this.avatarState.capture(bareJid, null)
+      await this.completeProfileUpdate({ event: 'connection:own-avatar', accountJid: bareJid, payload: { avatar: null, hash: null } }, version)
+      return
+    }
     version = this.avatarState.capture(bareJid, meta.hash)
     await this.completeProfileUpdate({ event: 'avatar:evidence', payload: { jid: bareJid, hash: meta.hash } }, version)
 
@@ -940,7 +946,9 @@ export class Profile extends BaseModule {
     const currentJid = this.deps.getCurrentJid()
     const accountJid = currentJid ? getBareJid(currentJid) : null
     const base64Data = imageData.split(',')[1] || imageData
-    const hash = generateUUID() // Should ideally be SHA-1 of data
+    const bytes = decodeBase64(base64Data)
+    if (!bytes) throw new Error('Invalid avatar image data')
+    const hash = bytesToHex(sha1(bytes))
     const version = this.avatarState.capture(accountJid ?? '', hash)
 
     // Data first: a peer reading the metadata immediately must find the image
@@ -949,7 +957,7 @@ export class Profile extends BaseModule {
     await this.avatarMetadataNode.publish(hash, {
       hash,
       mimeType,
-      bytes: Math.round(base64Data.length * 0.75),
+      bytes: bytes.length,
     })
 
     await this.completeProfileUpdate({ event: 'connection:own-avatar', accountJid, payload: { avatar: imageData, hash } }, version)
@@ -967,18 +975,19 @@ export class Profile extends BaseModule {
     await this.completeProfileUpdate({ event: 'connection:own-avatar', accountJid, payload: { avatar: null, hash: null } }, version)
   }
 
-  async setRoomAvatar(roomJid: string, imageData: string, _mimeType: string): Promise<void> {
+  private async writeRoomPhoto(roomJid: string, photo: Element, version: AvatarVersion): Promise<void> {
+    const card = await this.readVCardForUpdate(roomJid)
+    if (!version.current()) throw new Error('Room avatar update superseded')
+    const children = [...(card?.children ?? [])]
+    replaceVCardChild(children, 'PHOTO', photo)
+    await this.deps.sendIQ(xml('iq', { type: 'set', to: roomJid, id: `room_avatar_${generateUUID()}` },
+      xml('vCard', card?.attrs ?? { xmlns: NS_VCARD_TEMP }, ...children)))
+  }
+
+  async setRoomAvatar(roomJid: string, imageData: string, mimeType: string): Promise<void> {
     const version = this.avatarState.capture(getBareJid(roomJid), generateUUID())
-    // Legacy VCard-based room avatar update
     const base64Data = imageData.split(',')[1] || imageData
-    const iq = xml('iq', { type: 'set', to: roomJid, id: `room_avatar_${generateUUID()}` },
-      xml('vCard', { xmlns: NS_VCARD_TEMP },
-        xml('PHOTO', {},
-          xml('BINVAL', {}, base64Data)
-        )
-      )
-    )
-    await this.deps.sendIQ(iq)
+    await this.writeRoomPhoto(roomJid, xml('PHOTO', {}, xml('TYPE', {}, mimeType), xml('BINVAL', {}, base64Data)), version)
     if (!version.positive()) return
     version.apply(() => this.deps.emitSDK('room:updated', { roomJid, updates: { avatar: imageData } }))
     await deleteAvatarHash(getBareJid(roomJid), version)
@@ -986,12 +995,7 @@ export class Profile extends BaseModule {
 
   async clearRoomAvatar(roomJid: string): Promise<void> {
     const version = this.avatarState.capture(getBareJid(roomJid), null)
-    const iq = xml('iq', { type: 'set', to: roomJid, id: `room_avatar_clear_${generateUUID()}` },
-      xml('vCard', { xmlns: NS_VCARD_TEMP },
-        xml('PHOTO', {})
-      )
-    )
-    await this.deps.sendIQ(iq)
+    await this.writeRoomPhoto(roomJid, xml('PHOTO'), version)
     version.apply(() => this.deps.emitSDK('room:updated', { roomJid, updates: { avatar: undefined } }))
     await deleteAvatarHash(getBareJid(roomJid), version)
   }
