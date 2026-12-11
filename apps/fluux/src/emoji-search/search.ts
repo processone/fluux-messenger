@@ -2,11 +2,9 @@ import catalog, { type Emoji, type EmojiMartData } from '@emoji-mart/data'
 import { SearchIndex } from 'emoji-mart'
 import { supportedLanguages, type SupportedLanguage } from '@/i18n/languages'
 import { platform } from '@/platform'
-import { emojiSearchCacheName, isCacheableEmojiPack } from './cachePolicy'
+import { emojiSearchCacheName, isJsonPackResponse, readEmojiPack, type EmojiSearchPack } from './cachePolicy'
 
 type PickerSearch = (query: string) => Promise<Emoji[] | null | undefined>
-type Entry = [name: string, ...keywords: string[]]
-export type EmojiSearchPack = { locale: SupportedLanguage; entries: Record<string, Entry> }
 
 const urls = import.meta.glob<string>('./packs/emoji-search-*.json', {
   eager: true, import: 'default', query: '?url&no-inline',
@@ -56,19 +54,21 @@ export function createLocalizedEmojiSearch(pack: EmojiSearchPack): PickerSearch 
   }
 }
 
-async function fetchPack(url: string) {
+async function fetchPack(url: string, locale: SupportedLanguage) {
   // The first page may open the picker before Workbox claims it.
   const initialCache = import.meta.env.PROD && platform().shell === 'web'
     && navigator.serviceWorker && !navigator.serviceWorker.controller
     ? await globalThis.caches?.open(emojiSearchCacheName).catch(() => undefined)
     : undefined
   const cached = await initialCache?.match(url).catch(() => undefined)
-  if (cached) return cached
-  const response = await fetch(url)
-  if (initialCache && isCacheableEmojiPack(response)) {
-    void initialCache.put(url, response.clone()).catch(() => undefined)
-  }
-  return response
+  const cachedPack = cached && await readEmojiPack(cached, locale)
+  if (cachedPack) return cachedPack
+  // Reopen against the same asset URL after a failed response without reusing the HTTP cache.
+  const response = await fetch(url, { cache: 'reload' })
+  const cacheable = initialCache && isJsonPackResponse(response) ? response.clone() : undefined
+  const pack = await readEmojiPack(response, locale)
+  if (pack && cacheable) void initialCache?.put(url, cacheable).catch(() => undefined)
+  return pack
 }
 
 export async function loadLocalizedEmojiSearch(locale: SupportedLanguage | undefined): Promise<PickerSearch | undefined> {
@@ -79,10 +79,8 @@ export async function loadLocalizedEmojiSearch(locale: SupportedLanguage | undef
   if (current) return current.catch(() => undefined)
 
   const pending = (async () => {
-    const response = await fetchPack(url)
-    if (!response.ok) throw new Error('Emoji search pack unavailable')
-    const pack: EmojiSearchPack = await response.json()
-    if (pack.locale !== locale) throw new Error('Unexpected emoji search pack locale')
+    const pack = await fetchPack(url, locale)
+    if (!pack) throw new Error('Emoji search pack unavailable')
     return createLocalizedEmojiSearch(pack)
   })()
   localizedSearches.set(locale, pending)

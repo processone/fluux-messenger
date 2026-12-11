@@ -24,7 +24,7 @@ import { registerRoute } from 'workbox-routing'
 import { CacheFirst } from 'workbox-strategies'
 import { ExpirationPlugin } from 'workbox-expiration'
 import { CacheableResponsePlugin } from 'workbox-cacheable-response'
-import { emojiSearchCacheName, isCacheableEmojiPack } from './emoji-search/cachePolicy'
+import { emojiPackLocale, emojiSearchCacheName, isJsonPackResponse, readEmojiPack } from './emoji-search/cachePolicy'
 import { isPushSoundEnabled } from './utils/pushSoundPreference'
 import {
   resolveNotificationTarget,
@@ -50,11 +50,16 @@ precacheAndRoute(self.__WB_MANIFEST)
 const emojiAssetPath = new URL('./assets/', self.location.href).pathname
 registerRoute(
   ({ sameOrigin, url }) => sameOrigin && url.pathname.startsWith(emojiAssetPath)
-    && /^emoji-search-[a-zA-Z-]+-[\w-]+\.json$/.test(url.pathname.slice(emojiAssetPath.length)),
+    && !!emojiPackLocale(url.pathname.slice(emojiAssetPath.length)),
   new CacheFirst({
     cacheName: emojiSearchCacheName,
     plugins: [
-      { cacheWillUpdate: async ({ response }) => isCacheableEmojiPack(response) ? response : null },
+      {
+        cacheWillUpdate: async ({ request, response }) => {
+          const locale = emojiPackLocale(new URL(request.url).pathname.slice(emojiAssetPath.length))
+          return locale && isJsonPackResponse(response) && await readEmojiPack(response.clone(), locale) ? response : null
+        },
+      },
       new ExpirationPlugin({ maxEntries: 40, purgeOnQuotaError: true }),
     ],
   }),

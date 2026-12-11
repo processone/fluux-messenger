@@ -50,7 +50,7 @@ diff --git a/node_modules/emoji-mart/dist/module.js b/node_modules/emoji-mart/di
              if (requiresGridReset) return this.reset(nextState);
 -            this.setState(nextState);
 +            this.setState(nextState, ()=>{
-+                if (refreshSearch && this.refs.searchInput.current?.value) this.handleSearchInput();
++                if (refreshSearch && this.refs.searchInput.current?.value) this.handleSearchInput(true);
 +            });
          });
      }
@@ -156,7 +156,12 @@ diff --git a/node_modules/emoji-mart/dist/module.js b/node_modules/emoji-mart/di
                                  })
                              ]
                          })
-@@ -2768,7 +2776,9 @@
+@@ -2764,14 +2772,22 @@
+                 ]
+             });
+         });
+-        (0, $c770c458706daa72$export$2e2bcd8739ae039)(this, "handleSearchInput", async ()=>{
++        (0, $c770c458706daa72$export$2e2bcd8739ae039)(this, "handleSearchInput", async (refresh)=>{
              const input = this.refs.searchInput.current;
              if (!input) return;
              const { value: value  } = input;
@@ -164,9 +169,50 @@ diff --git a/node_modules/emoji-mart/dist/module.js b/node_modules/emoji-mart/di
 +            const request = this.searchRequest = (this.searchRequest || 0) + 1;
 +            const searchResults = await (this.props.onSearch ? this.props.onSearch(value) : (0, $c4d155af13ad4d4b$export$2e2bcd8739ae039).search(value));
 +            if (request !== this.searchRequest || input.value !== value || this.props.element.disconnected) return;
++            const refreshing = refresh === true;
++            const previousResults = refreshing && this.state.searchResults?.length;
++            const selected = previousResults && this.getEmojiByPos(this.state.pos);
++            let pos = [-1, -1];
              const afterRender = ()=>{
                  if (!this.refs.scroll.current) return;
-                 this.refs.scroll.current.scrollTop = 0;
+-                this.refs.scroll.current.scrollTop = 0;
++                if (refreshing) {
++                    if (selected && pos[0] >= 0 && this.state.keyboard) this.scrollTo({ row: pos[0] });
++                } else this.refs.scroll.current.scrollTop = 0;
+             };
+             if (!searchResults) return this.setState({
+                 searchResults: searchResults,
+@@ -2780,13 +2796,7 @@
+                     -1
+                 ]
+             }, afterRender);
+-            const pos = input.selectionStart == input.value.length ? [
+-                0,
+-                0
+-            ] : [
+-                -1,
+-                -1
+-            ];
++            if (!previousResults && input.selectionStart == input.value.length) pos = [0, 0];
+             const grid = [];
+             grid.setsize = searchResults.length;
+             let row = null;
+@@ -2797,6 +2807,7 @@
+                     row.__index = grid.length;
+                     grid.push(row);
+                 }
++                if (selected && emoji.id === selected.id) pos = [row.__index, row.length];
+                 row.push(emoji);
+             }
+             this.ignoreMouse();
+@@ -2809,6 +2820,7 @@
+             // const specialKey = e.altKey || e.ctrlKey || e.metaKey
+             const input = e.currentTarget;
+             e.stopImmediatePropagation();
++            if (e.isComposing || e.keyCode === 229) return;
+             switch(e.key){
+                 case "ArrowLeft":
+                     // if (specialKey) return
 diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist/main.js
 --- a/node_modules/emoji-mart/dist/main.js
 +++ b/node_modules/emoji-mart/dist/main.js
@@ -187,16 +233,18 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                                  var selected = !_this.props.unfocused && category.id == _this.state.categoryId;
                                  if (selected) selectedCategoryIndex = i;
                                  return /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("button", {
-@@ -3966,7 +3967,7 @@
+@@ -3965,8 +3966,8 @@
+             });
          });
          var _this1 = (0, (/*@__PURE__*/$parcel$interopDefault($5MCow)))(_this);
-         (0, (/*@__PURE__*/$parcel$interopDefault($gntqc)))((0, (/*@__PURE__*/$parcel$interopDefault($5MCow)))(_this), "handleSearchInput", (0, (/*@__PURE__*/$parcel$interopDefault($f653aaea2ce76311$exports)))((0, (/*@__PURE__*/$parcel$interopDefault($f5fc4923ef4118c4$exports))).mark(function _callee() {
+-        (0, (/*@__PURE__*/$parcel$interopDefault($gntqc)))((0, (/*@__PURE__*/$parcel$interopDefault($5MCow)))(_this), "handleSearchInput", (0, (/*@__PURE__*/$parcel$interopDefault($f653aaea2ce76311$exports)))((0, (/*@__PURE__*/$parcel$interopDefault($f5fc4923ef4118c4$exports))).mark(function _callee() {
 -            var input, value, searchResults, afterRender, pos, grid, row, _iteratorNormalCompletion, _didIteratorError, _iteratorError, _iterator, _step, emoji;
-+            var input, value, request, searchResults, afterRender, pos, grid, row, _iteratorNormalCompletion, _didIteratorError, _iteratorError, _iterator, _step, emoji;
++        (0, (/*@__PURE__*/$parcel$interopDefault($gntqc)))((0, (/*@__PURE__*/$parcel$interopDefault($5MCow)))(_this), "handleSearchInput", (0, (/*@__PURE__*/$parcel$interopDefault($f653aaea2ce76311$exports)))((0, (/*@__PURE__*/$parcel$interopDefault($f5fc4923ef4118c4$exports))).mark(function _callee(refresh) {
++            var input, value, request, searchResults, refreshing, previousResults, selected, afterRender, pos, grid, row, _iteratorNormalCompletion, _didIteratorError, _iteratorError, _iterator, _step, emoji;
              return (0, (/*@__PURE__*/$parcel$interopDefault($f5fc4923ef4118c4$exports))).wrap(function _callee$(_ctx) {
                  while(1)switch(_ctx.prev = _ctx.next){
                      case 0:
-@@ -3978,10 +3979,12 @@
+@@ -3978,13 +3979,21 @@
                          return _ctx.abrupt("return");
                      case 3:
                          value = input.value;
@@ -207,10 +255,51 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                      case 6:
                          searchResults = _ctx.sent;
 +                        if (request !== _this1.searchRequest || input.value !== value || _this1.props.element.disconnected) return _ctx.abrupt("return");
++                        refreshing = refresh === true;
++                        previousResults = refreshing && _this1.state.searchResults && _this1.state.searchResults.length;
++                        selected = previousResults && _this1.getEmojiByPos(_this1.state.pos);
++                        pos = [-1, -1];
                          afterRender = function() {
                              if (!_this1.refs.scroll.current) return;
-                             _this1.refs.scroll.current.scrollTop = 0;
-@@ -4188,6 +4191,12 @@
+-                            _this1.refs.scroll.current.scrollTop = 0;
++                            if (refreshing) {
++                                if (selected && pos[0] >= 0 && _this1.state.keyboard) _this1.scrollTo({ row: pos[0] });
++                            } else _this1.refs.scroll.current.scrollTop = 0;
+                         };
+                         if (searchResults) {
+                             _ctx.next = 10;
+@@ -3998,13 +4007,7 @@
+                             ]
+                         }, afterRender));
+                     case 10:
+-                        pos = input.selectionStart == input.value.length ? [
+-                            0,
+-                            0
+-                        ] : [
+-                            -1,
+-                            -1
+-                        ];
++                        if (!previousResults && input.selectionStart == input.value.length) pos = [0, 0];
+                         grid = [];
+                         grid.setsize = searchResults.length;
+                         row = null;
+@@ -4018,6 +4021,7 @@
+                                 row.__index = grid.length;
+                                 grid.push(row);
+                             }
++                            if (selected && emoji.id === selected.id) pos = [row.__index, row.length];
+                             row.push(emoji);
+                         }
+                         _ctx.next = 23;
+@@ -4073,6 +4077,7 @@
+             // const specialKey = e.altKey || e.ctrlKey || e.metaKey
+             var input = e.currentTarget;
+             e.stopImmediatePropagation();
++            if (e.isComposing || e.keyCode === 229) return;
+             switch(e.key){
+                 case "ArrowLeft":
+                     // if (specialKey) return
+@@ -4188,6 +4193,12 @@
      }
      (0, (/*@__PURE__*/$parcel$interopDefault($bf5a3d69977e47ef$exports)))(Picker, [
          {
@@ -223,7 +312,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
              key: "getInitialState",
              value: function getInitialState() {
                  var props = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : this.props;
-@@ -4200,7 +4209,7 @@
+@@ -4200,7 +4211,7 @@
          {
              key: "componentWillMount",
              value: function componentWillMount() {
@@ -232,7 +321,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                  this.refs = {
                      menu: (0, $d5fc6ac583bc94a1$export$7d1e3a5e95ceca43)(),
                      navigation: (0, $d5fc6ac583bc94a1$export$7d1e3a5e95ceca43)(),
-@@ -4241,10 +4250,13 @@
+@@ -4241,10 +4252,13 @@
                          _this.props[k] = _this.nextState[k];
                          if (k === "custom" || k === "categories") requiresGridReset = true;
                      }
@@ -242,12 +331,12 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                      if (requiresGridReset) return _this.reset(nextState);
 -                    _this.setState(nextState);
 +                    _this.setState(nextState, function() {
-+                        if (refreshSearch && _this.refs.searchInput.current && _this.refs.searchInput.current.value) _this.handleSearchInput();
++                        if (refreshSearch && _this.refs.searchInput.current && _this.refs.searchInput.current.value) _this.handleSearchInput(true);
 +                    });
                  });
              }
          },
-@@ -4833,6 +4845,7 @@
+@@ -4833,6 +4847,7 @@
                  return /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)((0, $48caf7705e9bdcb5$export$2e2bcd8739ae039), {
                      ref: this.refs.navigation,
                      icons: this.props.icons,
@@ -255,7 +344,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                      theme: this.state.theme,
                      dir: this.dir,
                      unfocused: !!this.state.searchResults,
-@@ -4878,16 +4891,16 @@
+@@ -4878,16 +4893,16 @@
                                          children: [
                                              /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
                                                  class: "preview-title ellipsis",
@@ -275,7 +364,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                                      })
                                  })
                              ]
-@@ -4980,7 +4993,7 @@
+@@ -4980,7 +4995,7 @@
                                          /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("input", {
                                              type: "search",
                                              ref: this.refs.searchInput,
@@ -284,7 +373,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                                              onClick: this.handleSearchClick,
                                              onInput: this.handleSearchInput,
                                              onKeyDown: this.handleSearchKeyDown,
-@@ -5020,14 +5033,14 @@
+@@ -5020,14 +5035,14 @@
                      children: [
                          /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
                              class: "sticky padding-small align-".concat(this.dir[0]),
@@ -301,7 +390,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                                  })
                              }) : searchResults.map(function(row, i) {
                                  var _this5 = _this;
-@@ -5073,7 +5086,7 @@
+@@ -5073,7 +5088,7 @@
                              children: [
                                  /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
                                      class: "sticky padding-small align-".concat(_this7.dir[0]),
@@ -310,7 +399,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                                  }),
                                  /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
                                      class: "relative",
-@@ -5140,8 +5153,8 @@
+@@ -5140,8 +5155,8 @@
                          ref: this.refs.skinToneButton,
                          class: "skin-tone-button flex flex-auto flex-center flex-middle",
                          "aria-selected": this.state.showSkins ? "" : undefined,
@@ -321,7 +410,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                          onClick: this.openSkins,
                          style: {
                              width: this.props.emojiSize,
-@@ -5185,7 +5198,7 @@
+@@ -5185,7 +5200,7 @@
                      ref: this.refs.menu,
                      role: "radiogroup",
                      dir: this.dir,
@@ -330,7 +419,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                      class: "menu hidden",
                      "data-position": position.top ? "top" : "bottom",
                      style: position,
-@@ -5199,7 +5212,7 @@
+@@ -5199,7 +5214,7 @@
                                      type: "radio",
                                      name: "skin-tone",
                                      value: skin,
@@ -339,7 +428,7 @@ diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist
                                      ref: checked ? _this.refs.skinToneRadio : null,
                                      defaultChecked: checked,
                                      onChange: function() {
-@@ -5231,7 +5244,7 @@
+@@ -5231,7 +5246,7 @@
                                          }),
                                          /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("span", {
                                              class: "margin-small-lr",

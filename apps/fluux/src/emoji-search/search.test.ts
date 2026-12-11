@@ -5,7 +5,8 @@ import catalog, { type EmojiMartData } from '@emoji-mart/data'
 import { init, SearchIndex } from 'emoji-mart'
 import { beforeAll, expect, it } from 'vitest'
 import { supportedLanguages, type SupportedLanguage } from '@/i18n/languages'
-import { createLocalizedEmojiSearch, type EmojiSearchPack } from './search'
+import { readEmojiPack, type EmojiSearchPack } from './cachePolicy'
+import { createLocalizedEmojiSearch } from './search'
 
 const data = catalog as unknown as EmojiMartData
 const packDirectory = new URL('./packs/', import.meta.url)
@@ -43,6 +44,13 @@ it('caps broad results and still finds an English ID missing from the local data
   expect(maltese.entries).not.toHaveProperty('melting_face')
   expect((await createLocalizedEmojiSearch(maltese)('melting_face'))?.[0]?.id).toBe('melting_face')
   expect(await createLocalizedEmojiSearch(loadPack('fr'))('visage')).toHaveLength(90)
+})
+
+it('accepts a matching dictionary but rejects a wrong locale and a truncated response', async () => {
+  const french = JSON.stringify(loadPack('fr'))
+  expect((await readEmojiPack(new Response(french), 'fr'))?.entries.eyes[0]).toBe('yeux')
+  expect(await readEmojiPack(new Response(french), 'ar')).toBeUndefined()
+  expect(await readEmojiPack(new Response(french.slice(0, -1)), 'fr')).toBeUndefined()
 })
 
 it('ships one pack per supported non-English locale with canonical IDs and real derived sequences', () => {
