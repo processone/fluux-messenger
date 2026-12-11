@@ -18,8 +18,7 @@ import { catchUpSeed } from '../stores/shared/messageTimeline'
 import { connectionStore } from '../stores/connectionStore'
 import { NS_MAM } from './namespaces'
 import { logInfo } from './logger'
-import { getDomain } from './jid'
-import { raceDeadline } from '../utils/deadline'
+import { getBareJid, getDomain } from './jid'
 import {
   isConnectionError,
   MAM_CACHE_LOAD_LIMIT,
@@ -58,21 +57,21 @@ export function setupChatSideEffects(
   // can't poison it and silently skip the offline gap (parity with rooms / Bug A).
   let sessionStartTime: number | undefined
 
-  const unregisterReadContextLoader = registerChatReadContextLoader(async (id, marker, isCurrent) => {
-    if (chatStore.getState().conversations.get(id)?.type !== 'chat' || !client.isConnected()) return
+  const ownsReadContext = () => {
     const connection = connectionStore.getState()
-    const loadReadContext = client.internal.mam.loadConversationReadContext?.bind(client.internal.mam)
-    if (!loadReadContext || connection.status !== 'online' || !connection.serverInfo?.features?.includes(NS_MAM)) return
-    let waiting = true
+    const jid = client.getJid?.()
+    return connection.status === 'online' && !!connection.jid && !!jid && client.isConnected() &&
+      getBareJid(jid) === getBareJid(connection.jid) && connection.serverInfo?.features?.includes(NS_MAM) === true
+  }
+  let unregisterReadContextLoader: (() => void) | undefined
+  async function loadReadContext(id: string, marker: string, isCurrent: () => boolean): Promise<void> {
+    if (chatStore.getState().conversations.get(id)?.type !== 'chat') return
     try {
-      // An archive that stops responding must not hold opening the chat until its IQ timeout.
-      await raceDeadline(loadReadContext(id, marker, () => waiting && isCurrent()), 5_000, () => { waiting = false })
+      await client.internal.mam.loadConversationReadContext?.(id, marker, () => ownsReadContext() && isCurrent())
     } catch (error) {
       if (isCurrent() && !isConnectionError(error)) logInfo('Chat: read context unavailable; opening cached history')
-    } finally {
-      waiting = false
     }
-  })
+  }
 
   /**
    * Triggers MAM fetch for the active conversation if needed.
@@ -191,6 +190,8 @@ export function setupChatSideEffects(
   // needs no MAM catch-up: the server replays undelivered stanzas.
   const unsubscribePhase = client.internal.on('sessionPhase', (next) => {
     phase = next
+    unregisterReadContextLoader?.()
+    unregisterReadContextLoader = registerChatReadContextLoader(ownsReadContext, loadReadContext)
     if (next.kind === 'resumed') {
       if (debug) console.log('[SideEffects] Chat: SM resumption — skipping MAM catchup')
 
@@ -267,7 +268,7 @@ export function setupChatSideEffects(
   )
 
   return () => {
-    unregisterReadContextLoader()
+    unregisterReadContextLoader?.()
     unsubscribeConversation()
     unsubscribePhase()
     unsubscribeConnection()

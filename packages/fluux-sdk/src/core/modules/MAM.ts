@@ -121,6 +121,7 @@ import {
 } from '../e2ee/stanzaDecrypt'
 import type { MessageSecurityContext } from '../types'
 import { reactionUpdate } from '../../utils/reactions'
+import { isRenderableStoredMessage } from '../../utils/messageRenderability'
 import { getCorrectionStanzaIds, correctionContent, resolveCorrectionUpdates, withCorrectionStanzaId, sameCorrection, withCorrectionPredecessor, type StoredMessage, type StoredRoomMessage, type CorrectionRevision } from '../types/message-internal'
 import { parseSearchQuery, tokenize } from '../../utils/searchIndex'
 import {
@@ -764,7 +765,7 @@ export class MAM extends BaseModule {
 
           if (isForwardPaginate) {
             // Forward catch-up: accumulate every page, advance via `after` until complete.
-            if (complete || (readContext && collectedMessages.length > 0)) break
+            if (complete || (readContext && collectedMessages.some(row => !row.isOutgoing && isRenderableStoredMessage(row)))) break
             if (pageInfo.last && (!readContext || pageInfo.last !== currentAfter)) {
               currentAfter = pageInfo.last
             } else {

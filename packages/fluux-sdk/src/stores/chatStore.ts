@@ -83,6 +83,8 @@ import { backfillArchiveIds, sortMessagesByTimestamp } from './shared/messageArr
 import { archiveMoment, revivesArchivedConversation } from './shared/archiveRevival'
 import { noteSavedCopyChanged } from './savedStore'
 import { timedActivation } from '../utils/measure'
+import { raceDeadline } from '../utils/deadline'
+import { isMarkerSuperseded } from './shared/purgedMarkers'
 
 const STORAGE_KEY_BASE = 'xmpp-chat-storage'
 const CHAT_STORAGE_UNAVAILABLE = Symbol('chat storage unavailable')
@@ -212,11 +214,58 @@ function conversationIdsByActivity(
 let activationToken = 0
 
 type ReadContextLoader = (conversationId: string, marker: string, isCurrent: () => boolean) => Promise<void>
-let readContextLoader: ReadContextLoader | undefined
+const readContextLoaders = new Set<{ ownsConnection: () => boolean; load: ReadContextLoader }>()
 
-export function registerChatReadContextLoader(load: ReadContextLoader): () => void {
-  readContextLoader = load
-  return () => { if (readContextLoader === load) readContextLoader = undefined }
+export function registerChatReadContextLoader(ownsConnection: () => boolean, load: ReadContextLoader): () => void {
+  const loader = { ownsConnection, load }
+  readContextLoaders.add(loader)
+  return () => { readContextLoaders.delete(loader) }
+}
+
+async function hydrateSyncedChatReadContext(id: string, activationCurrent: () => boolean): Promise<void> {
+  const readMeta = () => chatStore.getState().conversationMeta.get(id)
+  const initial = readMeta()
+  if (!initial?.pendingRemoteDisplayedStanzaId) return
+
+  const markerScope = { kind: 'chat' as const, entityId: id, accountScope: getStorageScopeJid() ?? '' }
+  const target = () => {
+    const meta = readMeta()
+    const pending = meta?.pendingRemoteDisplayedStanzaId
+    if (pending && !isMarkerSuperseded(markerScope, pending)) return pending
+    const pointer = meta?.readPointer
+    // A background exact-ID lookup can resolve the marker before its page is cached.
+    if ((pending || pointer !== initial.readPointer) && pointer?.identity.state === 'addressable') {
+      return pointer.identity.archiveId
+    }
+  }
+  let waiting = true
+  const current = () => waiting && activationCurrent()
+  const hydrate = async () => {
+    const attempted = new Set<string>()
+    while (current()) {
+      const marker = target()
+      if (!marker || attempted.has(marker)) return
+      const cached = readMeta()?.pendingRemoteDisplayedStanzaId === marker
+        ? await chatReadTracker.resolvePendingFromCache(id)
+        : await messageCache.getMessageByStanzaId('chat', id, marker)
+      if (!current()) return
+      if (target() !== marker) continue
+      attempted.add(marker)
+      if (cached) continue
+
+      const loader = [...readContextLoaders].reverse().find(candidate => candidate.ownsConnection())
+      if (!loader) return
+      await loader.load(id, marker, () => current() && target() === marker)
+      if (!current()) return
+      if (target() === marker) await chatReadTracker.resolvePendingFromCache(id, { afterWrite: true })
+    }
+  }
+  try {
+    // One opening budget even if another device publishes while a request is in flight.
+    await raceDeadline(hydrate(), 5_000, () => { waiting = false })
+  } finally {
+    waiting = false
+  }
 }
 
 function getScopedStorageKey(jid?: string | null): string {
@@ -2404,16 +2453,8 @@ export const chatStore = createStore<ChatState>()(
           foldOnce('latest slice')
 
           if (get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId) {
-            await chatReadTracker.resolvePendingFromCache(id)
+            await hydrateSyncedChatReadContext(id, activationCurrent)
             if (activationCancelled()) return
-            const pending = get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId
-            if (pending && readContextLoader) {
-              await readContextLoader(id, pending, () => activationCurrent() &&
-                get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId === pending)
-              if (activationCancelled()) return
-              await chatReadTracker.resolvePendingFromCache(id, { afterWrite: true })
-              if (activationCancelled()) return
-            }
           }
 
           // Resume anchor: if the read pointer is deeper than the latest-100

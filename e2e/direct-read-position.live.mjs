@@ -149,16 +149,31 @@ try {
   if (b) await observe('B received the same marker live', () => b.received.some(frame => hasMarker(frame, 'live', marker)))
   await a.context.close()
   await send(lastRead + 1, total)
+  let coldPrerequisites
   if (b) {
     await observe('B received the remaining messages', () => archiveId(b.received, total))
   } else {
     b = await connect(430)
     await observe('B fetched A’s exact marker from the server', () => b.received.some(frame => hasMarker(frame, 'get', marker)))
+    const newest = await observe('B received the latest message in its initial archive preview', () => archiveId(b.received, total))
+    const markerFrame = b.received.findIndex(frame => hasMarker(frame, 'get', marker))
+    const firstArchiveFrame = b.received.findIndex(frame => frame.getChild('result', mamNode))
+    assert.ok(markerFrame >= 0 && markerFrame < firstArchiveFrame, 'B receives the marker before archive discovery')
+    const cacheModule = `/@fs${fileURLToPath(new URL('../packages/fluux-sdk/src/utils/messageCache.ts', import.meta.url))}`
+    const cached = await b.page.waitForFunction(async ({ cacheModule, bob, newest, marker }) => {
+      const cache = await import(cacheModule)
+      if (!await cache.getMessageByStanzaId('chat', bob, newest)) return false
+      return { cachedMarker: !!await cache.getMessageByStanzaId('chat', bob, marker) }
+    }, { cacheModule, bob, newest, marker })
+    const { cachedMarker } = await cached.jsonValue()
+    await cached.dispose()
+    assert.equal(cachedMarker, false, 'The acknowledged marker is outside B’s initial cache')
+    coldPrerequisites = { markerBeforeArchiveDiscovery: true, cachedMarker }
   }
   assert.equal(await b.page.locator('[data-message-list]').count(), 0, 'B must not auto-open before the tap')
   await open(b.page)
   const view = await openingView(b.page)
-  console.log(JSON.stringify({ browser: browser.version(), trial, total, acknowledged: lastRead, markerReceipt: trial, view }))
+  console.log(JSON.stringify({ browser: browser.version(), trial, total, acknowledged: lastRead, markerReceipt: trial, coldPrerequisites, view }))
   if (process.env.FLUUX_OPENING_PICTURE) await b.page.screenshot({ path: process.env.FLUUX_OPENING_PICTURE })
   assert.equal(view.divider?.before ?? null, lastRead + 1, 'B’s first unread row after A read message 12')
   assert.ok(view.divider.y >= -2 && view.divider.y < view.height, 'B opens with the divider in the viewport')

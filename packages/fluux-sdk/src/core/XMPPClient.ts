@@ -715,6 +715,7 @@ export class XMPPClient {
     return {
       subscribe: this.subscribe.bind(this) as SideEffectHost['subscribe'],
       isConnected: () => this.isConnected(),
+      getJid: () => this.getJid(),
       retryPendingDecrypts: () => this.retryPendingDecrypts(),
       get e2ee() { return getE2EE() },
       get rooms() { return getRooms() },
