@@ -6,7 +6,8 @@ import type { SavedMessage } from '../core/types/saved'
 
 const cached = vi.hoisted(() => ({ room: null as unknown, chat: null as unknown }))
 vi.mock('./messageCache', () => ({
-  getMessageByStanzaId: async (kind: 'chat' | 'room') => kind === 'room' ? cached.room : cached.chat,
+  getMessageByStanzaId: async (kind: 'chat' | 'room') => kind === 'room' ? cached.room : null,
+  getMessagesByForwardedId: async () => cached.chat ? [cached.chat] : [],
   getMessageByReference: async () => null,
 }))
 

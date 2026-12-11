@@ -87,6 +87,16 @@ export function sameSavedMessage(a: SavedIdentity, b: SavedIdentity): boolean {
     : sameChatMessage(left, right)
 }
 
+/** A direct deletion needs an archive ID and its authority, or a shared origin ID from the same author. */
+export function matchesSavedDeletion(entry: SavedIdentity, target: SavedIdentity): boolean {
+  if (!sameSavedMessage(entry, target)) return false
+  if (entry.type === 'groupchat') return true
+  if (entry.stanzaId && entry.stanzaIdBy && target.stanzaId && target.stanzaIdBy) {
+    return entry.stanzaId === target.stanzaId && entry.stanzaIdBy === target.stanzaIdBy
+  }
+  return !!entry.originId && entry.originId === target.originId && sameAuthor(entry, target)
+}
+
 function sameAuthor(a: SavedIdentity, b: SavedIdentity): boolean {
   if (a.occupantId && b.occupantId) return a.occupantId === b.occupantId
   const name = (e: SavedIdentity) => (e.type === 'groupchat' ? e.from ?? '' : getBareJid(e.from ?? ''))

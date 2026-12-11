@@ -91,7 +91,7 @@ export function catchUpSeed<T>(resident: T[], atLiveEdge: boolean, latestCached:
 
 export type AppendLiveResult<T> =
   /** Duplicate carrying nothing new — resident array untouched. */
-  | { kind: 'duplicate-unchanged' }
+  | { kind: 'duplicate-unchanged'; matched: T }
   /**
    * Duplicate that donated its server archive id (XEP-0359) to a resident
    * message that lacked one (outgoing echo/MAM copy). `patched` lists the
@@ -121,7 +121,8 @@ export function appendLive<T extends TimelineMessage>(
 ): AppendLiveResult<T> {
   const candidates = findMessagesSharingIdentity(messages, incoming, config.getKeys)
   const matches = config.getMergeCandidates(incoming, candidates)
-  if (matches.some((resident) => config.sameMessage(resident, incoming))) {
+  const matched = matches.find((resident) => config.sameMessage(resident, incoming))
+  if (matched) {
     const { messages: backfilled, patched } = backfillArchiveIds(
       messages,
       [incoming],
@@ -130,7 +131,7 @@ export function appendLive<T extends TimelineMessage>(
       config.getMergeCandidates,
       config.mergeIdentity,
     )
-    if (patched.length === 0) return { kind: 'duplicate-unchanged' }
+    if (patched.length === 0) return { kind: 'duplicate-unchanged', matched }
     // A backfilled archive id can change a row's same-millisecond position, so restore cache order.
     return { kind: 'duplicate-backfilled', messages: sortMessagesByTimestamp(backfilled, config.kind), patched }
   }

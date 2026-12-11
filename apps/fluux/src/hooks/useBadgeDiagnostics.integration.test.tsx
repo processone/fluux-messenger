@@ -14,7 +14,7 @@ import { connectionStore } from '../../../../packages/fluux-sdk/src/stores/conne
 import { roomStore } from '../../../../packages/fluux-sdk/src/stores/roomStore'
 import { _clearAllViewportEvidenceForTesting, currentViewportGeneration, reportViewport } from '../../../../packages/fluux-sdk/src/stores/shared/viewportEvidence'
 import { _clearAllTransientForTesting } from '../../../../packages/fluux-sdk/src/stores/shared/transientUnread'
-import { _resetStorageScopeForTesting, getStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
+import { _resetStorageScopeForTesting, getStorageScopeJid, setStorageScopeJid } from '../../../../packages/fluux-sdk/src/utils/storageScope'
 import { useNotificationBadge } from './useNotificationBadge'
 import { useWindowVisibility } from './useWindowVisibility'
 import { DummyPlaintextPlugin } from '../../../../packages/fluux-sdk/src/core/e2ee/DummyPlaintextPlugin'
@@ -222,6 +222,7 @@ describe('automatic badge diagnostics through message dispatch and stores', () =
     expect(exportBadgeDiagnostics()).not.toContain('room-private-message')
   })
   it('records synchronized chat read changes separately from receipt', async () => {
+    setStorageScopeJid(SELF)
     await receive()
     await act(async () => { chatStore.getState().applyRemoteDisplayed(PEER, 'fixture-archive') })
     expect(events()).toContainEqual(expect.objectContaining({ phase: 'read-state', entityKind: 'chat', pointerChanged: true }))

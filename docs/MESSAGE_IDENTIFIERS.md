@@ -171,8 +171,12 @@ store; an unscoped key would let the finder merge messages from different rooms.
 carries the same rule: no unscoped `stanzaId`/`originId` index exists, and every such lookup goes
 through the room-scoped alias — `packages/fluux-sdk/src/utils/messageCache.ts`.
 
-The same boundary derives the equivalent unscoped keys for 1:1 chats. Scope is an explicit
-parameter rather than a second ladder implementation.
+The same boundary derives the equivalent unscoped aliases for 1:1 chats. A cached chat row
+with a verified account archive `id` and `by` uses that pair in its conversation-scoped primary
+key. Two different pairs stay separate even if they carry the same generic stanza ID. Copies
+without a pair still use the existing stanza, origin and sender/client-ID ladder. The indexes
+continue to find older rows under their existing keys; a matching write can rekey a row without
+losing its aliases.
 
 Reference resolution has two named policies over this one ladder. `archive-first` ranks an
 explicit XEP-0359 `originId` above the bare client id, while `client-id-first` tries the real id and
@@ -231,12 +235,14 @@ points AT A ROW therefore starts with the row's client id and carries every avai
 - the viewport report that advances the read pointer, and the pointer itself.
 
 `MessageRowRef` (`core/types/messageRow.ts`, re-exported by `utils/messageIdentity.ts`) is that currency:
-a client `id`, the optional occupant-id and `stanzaId`, and an `originId` for a direct-chat row
-without an archive ID. It is deliberately **not** a wire reference. Its `id` is always the row's
-own client ID, never replaced by an archive ID.
-Resolving one (`findMessageRowIndex`) walks no tier ladder: every supplied archive discriminator
-must match the candidate. DOM handles carry that discriminator so distinct archive rows remain
-separate when one author reuses a client ID. Older references retain their selection rule.
+a client `id`, the optional occupant-id and `stanzaId`, the verified `ownArchiveId`/`ownArchiveBy`
+pair for a direct-chat archive row, and an `originId` for a chat row without an archive ID. It is
+deliberately **not** a wire reference. Its `id` is always the row's own client ID, never replaced
+by an archive ID.
+Resolving one (`findMessageRowIndex`) walks no tier ladder. A direct-chat archive pair must match
+both fields; otherwise the supplied legacy discriminators must match. DOM handles, cache windows,
+and Search and Saved jumps retain the pair, so distinct archive rows remain separate even when
+both client and generic stanza IDs are reused. Older references retain their selection rule.
 
 The deprecated `unconfirmed` property remains readable for compatibility with saved references,
 DOM handles and read pointers. Its value does not distinguish messages; `true`, `false` and an
@@ -290,7 +296,8 @@ An older pointer without the final row-order component must still match that occ
 Uncertain addressable pointers and local pointers without confirmation stay unresolved and retryable;
 normal loading or a later verified read can resolve them without fetching history for verification.
 Incoming room markers likewise require a confirmed owner, otherwise they remain pending. Direct-chat
-publication keeps its existing lookup and fallback behavior.
+publication uses the account archive pair when known. A loaded alias cannot replace a verified node
+position that was resolved from the cache or has left the loaded slice (see §6).
 
 In the DOM the ref is encoded as a row handle on `data-message-row-id`
 (`apps/fluux/src/components/conversation/messageRowIdentity.ts`), which is injective over every
@@ -426,15 +433,17 @@ operation's trust requirements.
 A read position names itself through `PointerIdentity`
 (`packages/fluux-sdk/src/core/types/readState.ts`), a two-state discriminated union:
 
-- **`addressable`** — the named message carried an archive id when the pointer was minted.
-  Direct-chat pointers are publishable as-is; room pointers also require confirmed room/account scope.
-- **`local`** — no archive id. Explicitly degraded, not degraded by omission.
+- **`addressable`** — `makeReadPointer` uses the direct chat's `ownArchiveId` and `ownArchiveBy`
+  when both are known, even without `stanzaId`. Publication checks that authority against the
+  active account. A `stanzaId` without a known pair remains a legacy fallback; room publication
+  instead requires the room/account confirmation in §4.
+- **`local`** — the row has no archive name yet. An outgoing 1:1 message may never get one if the
+  server does not echo it back. A client-generated `origin-id` is not publishable; the tracker
+  can use a publishable row at or behind the pointer instead.
 
-`makeReadPointer` (`packages/fluux-sdk/src/stores/shared/readPointer.ts`) mints
-`addressable` exactly when `message.stanzaId` is present; room publication follows §4's confirmation
-rules. `local` arises for a message whose archive id has not arrived yet —
-and, for the user's own 1:1 sends, may never arrive: the server does not echo them back, so their
-only id is the client-generated `origin-id`, which is not publishable (`mdsSideEffects.ts`).
+Direct-chat sync orders positions in the account archive. A verified node position is still
+usable off-window; a legacy alias does not supply competing order evidence. A node marker that
+cannot be ordered stays pending and must not be overwritten on the strength of an alias.
 
 What a caller should do with a missing archive id:
 
@@ -462,7 +471,13 @@ What a caller should do with a missing archive id:
 - **Do not compare archive ids from different archives.** A message can carry several
   `<stanza-id>`; only the one stamped `by` the archive you are addressing is meaningful there
   (`messagingUtils.ts`). Comparing across archives, or across rooms, is what the room
-  scoping exists to prevent (`messageIdentity.ts`, `messageCache.ts`).
+  scoping exists to prevent (`messageIdentity.ts`, `messageCache.ts`). A MAM coverage bound or
+  displayed marker in a direct chat names the account archive. Look up its verified pair first;
+  use the generic stanza ID only for a legacy row without a known archive pair. A resident legacy
+  alias cannot settle a displayed marker until the scoped cache has been checked successfully.
+  Before comparing a legacy publish candidate with a verified node position, check the candidate
+  against the same archive too. Only a verified pair can replace the candidate’s order; a cached
+  legacy hit with the same generic ID may describe a different row.
 - **Do not establish identity from a clock alone.** Archive or occupant disagreement separates
   occurrences. Timestamp equality only corroborates the other evidence required for legacy room
   confirmation (§2); missing proof can keep uncertain rows separate. The delivery-channel clause

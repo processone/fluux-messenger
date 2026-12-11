@@ -21,6 +21,7 @@ import {
   retractRoomMessageInStorage,
 } from './shared/retractionStorage'
 import * as messageCache from '../utils/messageCache'
+import * as retractionLedgerStore from '../utils/retractionLedgerStore'
 import type { StoredMessage, StoredRoomMessage } from '../utils/messageCache'
 import * as searchIndex from '../utils/searchIndex'
 import { CHAT_SCOPE, canonicalKey, identityKeys, roomScope } from '../utils/messageIdentity'
@@ -31,6 +32,7 @@ import {
   clearRetractionLedger,
   type VerifiedRetraction,
   noteRetractedIdentity,
+  persistRetractionLedger,
   roomRetractionAliases,
 } from '../utils/retractedIdentities'
 import type { PendingRetraction } from './shared/pendingRetractions'
@@ -39,6 +41,7 @@ import { localStorageMock } from '../core/sideEffects.testHelpers'
 import type { Message, Room, RoomMessage } from '../core/types'
 import { xml, type Element } from '@xmpp/client'
 import { MAM } from '../core/modules/MAM'
+import { InboundRecovery } from '../core/modules/inboundRecovery'
 import { XMPPClient } from '../core/XMPPClient'
 import { createMockPresenceReader, createMockStores } from '../core/test-utils'
 import { createStoreBindings, type StoreRefs } from '../bindings/storeBindings'
@@ -1142,7 +1145,7 @@ describe('retraction propagates to the cache and the search index', () => {
         (message) => message.id === target.id
       )
       expect(residentTarget?.isRetracted).toBe(true)
-      expect(roomStore.getState().pendingRetractions.get(ROOM) ?? []).toHaveLength(0)
+      await vi.waitFor(() => expect(roomStore.getState().pendingRetractions.get(ROOM)).toBeUndefined())
     })
 
     it('retains an unresolved actor after an unauthorized cache probe', async () => {
@@ -1195,6 +1198,59 @@ describe('retraction propagates to the cache and the search index', () => {
 
       expect((await messageCache.getMessage('room', ROOM, message.id))?.isRetracted).toBe(true)
       await expectNoTraceOf(SECRET)
+    })
+
+    it.each(['successful', 'temporarily rejected'] as const)('applies a verified room deletion after a %s ledger read before showing managed replay', async read => {
+      const message = roomMessage({ stanzaId: 'archive-1', occupantId: 'occ-alice', body: 'Use the old station entrance' })
+      noteRetractedIdentity({ kind: 'room', entityId: ROOM, accountScope: SCOPE }, roomRetractionAliases(message), message, Date.now())
+      expect(await persistRetractionLedger(SCOPE)).toBe(true)
+      _clearRetractedIdentitiesForTesting()
+      roomStore.getState().addRoom(room(), [])
+
+      const failedRead = read === 'temporarily rejected'
+        ? vi.spyOn(retractionLedgerStore, 'loadRetractions').mockRejectedValueOnce(new Error('Retraction ledger is unavailable'))
+        : undefined
+      const recovery = new InboundRecovery(() => {})
+      try {
+        recovery.deliver('resumed-session', 1, message, () => {
+          void roomStore.getState().addMessage(ROOM, message)
+        })
+        expect(recovery.through('resumed-session', 1)).toBe(0)
+        expect(roomStore.getState().messages.get(ROOM) ?? []).toEqual([])
+        await vi.waitFor(() => expect(recovery.through('resumed-session', 1)).toBe(1), { timeout: 4000 })
+        const resident = roomStore.getState().messages.get(ROOM)?.find(row => row.id === message.id)
+        expect(resident?.isRetracted).toBe(true)
+        expect(resident?.body).not.toContain(message.body)
+      } finally {
+        failedRead?.mockRestore()
+      }
+    })
+
+    it.each(['account switch', 'logout'] as const)('drops a failed room-retraction snapshot when %s retires its recovery scope', async action => {
+      roomStore.getState().addRoom(room(), [])
+      const target = roomMessage({ stanzaId: 'old-station-directions', occupantId: 'occ-alice' })
+      const key = `fluux-room-pending-retractions:${SCOPE}`
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+      const recovery = new InboundRecovery(() => {})
+      try {
+        recovery.deliver('room-session', 1, target, () => {
+          roomStore.getState().recordPendingRetraction(ROOM, target.stanzaId!, target.from, target.occupantId, undefined, target)
+        })
+        expect(roomStore.getState().pendingRetractions.get(ROOM)).toMatchObject([{ targetId: target.stanzaId }])
+        expect(localStorage.getItem(key)).toBeNull()
+        if (action === 'account switch') {
+          setStorageScopeJid(OTHER_SCOPE)
+          roomStore.getState().switchAccount(OTHER_SCOPE)
+        } else roomStore.getState().reset()
+        vi.advanceTimersByTime(1000)
+        expect(localStorage.getItem(key)).toBeNull()
+        expect(localStorage.getItem(`fluux-room-pending-retractions:${OTHER_SCOPE}`)).toBeNull()
+        expect(recovery.through('room-session', 1)).toBe(0)
+      } finally {
+        vi.useRealTimers()
+      }
+      await settle()
     })
 
     it('finds an earlier room tombstone through a lower identity tier', async () => {
@@ -1536,6 +1592,81 @@ describe('retraction propagates to the cache and the search index', () => {
       chatStore.getState().switchAccount(SCOPE)
       expect(chatStore.getState().pendingRetractions.get(CHAT) ?? []).toEqual([])
       expect((await messageCache.getMessage('chat', CHAT, message.id))?.isRetracted).toBe(true)
+    })
+
+    it.each(['recovered', 'still failing', 'waiting for serialization', 'quota limited'] as const)('does not restore a settled retraction from a retired snapshot when storage is %s', async storage => {
+      const stanzaId = 'outdated-station-directions'
+      const message = chatMessage({ id: 'station-directions', stanzaId })
+      await messageCache.saveMessage('chat', message)
+      const key = `xmpp-chat-storage:${SCOPE}`
+      const draft = storage === 'quota limited'
+        ? 'Meet at the front entrance at 8:30. Bring the printed tickets and check the departure board. ' +
+          'Call me if the station gate is closed; the side entrance opens at 8:00. ' +
+          'If the train is delayed, I will wait at the café across from the ticket machines.'
+        : 'Meet at the front entrance'
+      const draftOnDisk = () => new Map(JSON.parse(localStorage.getItem(key)!).state.drafts).get(CHAT)
+      chatStore.getState().clearDraft(CHAT)
+      let release!: () => void
+      let reached!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const updating = new Promise<void>(resolve => { reached = resolve })
+      const updateMessage = forward(messageCache.updateMessageWithResult)
+      vi.spyOn(messageCache, 'updateMessageWithResult').mockImplementationOnce(async (...args) => {
+        reached()
+        await held
+        return updateMessage(...args)
+      })
+      try {
+        chatStore.getState().recordPendingRetraction(CHAT, stanzaId, message.from)
+        await updating
+        expect(persistedChatPending(SCOPE).get(CHAT)).toMatchObject([{ targetId: stanzaId }])
+        let canSerialize = storage !== 'waiting for serialization'
+        let quota = storage === 'quota limited' ? localStorage.getItem(key)!.length : Infinity
+        const setItem = localStorageMock.setItem.getMockImplementation()!
+        const save = vi.spyOn(localStorage, 'setItem')
+        if (Number.isFinite(quota)) {
+          save.mockImplementation((item, value) => {
+            if (item === key && value.length > quota) throw new DOMException('Storage quota reached', 'QuotaExceededError')
+            setItem(item, value)
+          })
+        } else if (canSerialize) {
+          save.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+        } else {
+          const preview = chatMessage({ id: 'venue-update', body: 'Use the front entrance' })
+          const lastMessage = {
+            ...preview,
+            toJSON() {
+              if (!canSerialize) throw new Error('Cannot serialize the latest preview')
+              return preview
+            },
+          }
+          chatStore.getState().addConversation({ id: CHAT, name: 'Romeo', type: 'chat', unreadCount: 2, lastMessage })
+        }
+        chatStore.getState().setDraft(CHAT, draft)
+        expect(draftOnDisk()).toBeUndefined()
+        setStorageScopeJid(OTHER_SCOPE)
+        chatStore.getState().switchAccount(OTHER_SCOPE)
+        if (storage === 'still failing') {
+          save.mockImplementationOnce(() => { throw new Error('Storage still unavailable') })
+        }
+        release()
+        if (!canSerialize || Number.isFinite(quota)) {
+          await vi.waitFor(() => expect(persistedChatPending(SCOPE).has(CHAT)).toBe(false))
+          expect(draftOnDisk()).toBeUndefined()
+          canSerialize = true
+          quota = Infinity
+        }
+
+        await vi.waitFor(() => expect(draftOnDisk()).toBe(draft), { timeout: 3500 })
+        expect(persistedChatPending(SCOPE).has(CHAT)).toBe(false)
+        expect(chatStore.getState().getDraft(CHAT)).toBe('')
+        setStorageScopeJid(SCOPE)
+        chatStore.getState().switchAccount(SCOPE)
+        expect(chatStore.getState().pendingRetractions.has(CHAT)).toBe(false)
+        expect((await messageCache.getMessage('chat', CHAT, message.id))?.isRetracted).toBe(true)
+      } finally {
+        release()
+      }
     })
 
     it('keeps chat and room reaction writes in their starting account scope', async () => {

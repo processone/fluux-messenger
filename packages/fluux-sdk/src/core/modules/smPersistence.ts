@@ -12,6 +12,7 @@ import type { ResolutionLogger } from './serverResolution'
 import { DEFAULT_SM_MAX_SECONDS, isWithinSmWindow, resolveSmWindowMs } from './smResumptionPolicy'
 import { NS_STANZA_ID } from '../namespaces'
 import { getResource } from '../jid'
+import { clearInboundAckCheckpoint, inboundAckStorageKey } from '../../utils/sessionStorageAdapter'
 
 /**
  * The slice of the live xmpp.js client that SM capture reads.
@@ -405,7 +406,7 @@ export class SmPersistence {
    *
    * @param xmpp - The xmpp.js client instance (may be null after socket death)
    */
-  getState(xmpp: SmStateSource | null): SmStateCache | null {
+  getState(xmpp: SmStateSource | null, inbound = xmpp?.streamManagement?.inbound ?? 0): SmStateCache | null {
     const sm = xmpp?.streamManagement
     if (sm?.id) {
       // Capture total outbound: already-acked (sm.outbound) + still-pending (outbound_q).
@@ -419,7 +420,7 @@ export class SmPersistence {
       this.cache = {
         id: sm.id,
         ...(boundJid ? { boundJid } : {}),
-        inbound: sm.inbound || 0,
+        inbound,
         outbound: (sm.outbound || 0) + pendingOutbound,
         // A frozen live object read after the interruption is not a fresh capture.
         timestamp: previous?.interruptedAt != null ? previous.timestamp : Date.now(),
@@ -431,6 +432,29 @@ export class SmPersistence {
   }
 
   // ── Storage operations ────────────────────────────────────────────────────
+
+  /** Keep an ack independent of the full snapshot, which an async save can finish writing later. */
+  checkpointInboundAck(jid: string, id: string, inbound: number): void {
+    if (!this.deps.storageAdapter) return
+    try {
+      sessionStorage.setItem(inboundAckStorageKey(jid), JSON.stringify({ id, inbound }))
+    } catch {
+      // A live stream still owes the server an acknowledgement without browser storage.
+    }
+  }
+
+  private readInboundAck(jid: string, id: string): number {
+    try {
+      const ack: unknown = JSON.parse(sessionStorage.getItem(inboundAckStorageKey(jid)) ?? 'null')
+      if (ack && typeof ack === 'object' && 'id' in ack && ack.id === id && 'inbound' in ack &&
+        typeof ack.inbound === 'number' && Number.isSafeInteger(ack.inbound) && ack.inbound >= 0) {
+        return ack.inbound
+      }
+    } catch {
+      // A missing or unreadable checkpoint leaves the session snapshot usable.
+    }
+    return 0
+  }
 
   /**
    * Persist SM state + joined rooms to async storage.
@@ -529,7 +553,8 @@ export class SmPersistence {
         const loaded = this.restore({
           id: state.smId,
           boundJid: state.boundJid,
-          inbound: state.smInbound,
+          // A normal unload can capture more than the last ack. Never let a checkpoint rewind it.
+          inbound: Math.max(state.smInbound ?? 0, this.readInboundAck(jid, state.smId)),
           outbound: state.smOutbound,
           timestamp: state.timestamp,
           windowMs: state.smWindowMs,
@@ -546,6 +571,7 @@ export class SmPersistence {
   /** Clear SM state from storage (manual disconnect). */
   async clear(jid: string): Promise<void> {
     this.writeUnconfirmed(jid, [])
+    clearInboundAckCheckpoint(jid)
     if (!this.deps.storageAdapter) {
       return
     }

@@ -16,8 +16,8 @@ import { isSpamModerated } from '@/utils/spamModeration'
 import { useState, useEffect, useCallback, useMemo, memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  CHAT_SCOPE,
-  archiveIdentityConflict,
+  chatArchivePair,
+  sameChatMessage,
   useSearch,
   useRoomMessageSnapshots,
   useReferencedMessage,
@@ -52,7 +52,9 @@ import { ArrowLeft, ExternalLink, Search } from 'lucide-react'
 /** Number of messages to load on each side of the target */
 const CONTEXT_BATCH_SIZE = 50
 
-export function chatSearchContextRowId(message: Pick<BaseMessage, 'id' | 'from'> & Partial<Pick<BaseMessage, 'stanzaId' | 'originId'>>): string {
+export function chatSearchContextRowId(message: Parameters<typeof messageRowRef>[0] & { from: string }): string {
+  const archive = chatArchivePair(message)
+  if (archive) return JSON.stringify([message.from, 'account-archive', archive.by, archive.id])
   return JSON.stringify([message.from, message.stanzaId ? 'stanza' : message.originId ? 'origin' : 'client',
     message.stanzaId || message.originId || message.id])
 }
@@ -64,12 +66,12 @@ export function mergeContextMessages(
   conversationJid: string,
   isRoom: boolean,
 ): (Message | RoomMessage)[] {
-  const scope = isRoom ? roomScope(conversationJid) : CHAT_SCOPE
+  const scope = roomScope(conversationJid)
   const merged: (Message | RoomMessage)[] = []
   for (const msg of [...before, ...after]) {
-    if (!merged.some(existing => sameLogicalMessage(scope, existing, msg) &&
-      (isRoom || !archiveIdentityConflict(existing, msg)) &&
-      (existing.type !== 'groupchat' || msg.type !== 'groupchat' || roomStanzaIdsMergeable(existing, msg)))) {
+    if (!merged.some(existing => isRoom
+      ? existing.type === 'groupchat' && msg.type === 'groupchat' && roomStanzaIdsMergeable(existing, msg) && sameLogicalMessage(scope, existing, msg)
+      : sameChatMessage(existing, msg))) {
       merged.push(msg)
     }
   }
@@ -111,11 +113,13 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
     const identity = searchResultMessageIdentity(previewResult)
     if (previewResult.isRoom) return identity
     const candidates = messages.filter(message => message.type === 'chat' &&
-      message.conversationId === previewResult.conversationId && message.from === identity.from &&
-      !archiveIdentityConflict(message, identity) && sameLogicalMessage(CHAT_SCOPE, message, identity))
-    const authoritative = candidates.filter(message =>
+      message.conversationId === previewResult.conversationId && message.from === identity.from)
+    const archive = chatArchivePair(identity)
+    if (archive) return candidates.find(message => message.ownArchiveId === archive.id && message.ownArchiveBy === archive.by) ?? identity
+    const compatible = candidates.filter(message => sameChatMessage(message, identity))
+    const authoritative = compatible.filter(message =>
       identity.stanzaId && message.stanzaId === identity.stanzaId || identity.originId && message.originId === identity.originId)
-    const matches = authoritative.length ? authoritative : candidates
+    const matches = authoritative.length ? authoritative : compatible
     return (matches.length === 1 ? matches[0] : matches.find(message => +message.timestamp === previewResult.timestamp)) ?? identity
   }, [messages, previewResult])
   const previewRowId = highlightedMessage
@@ -253,7 +257,7 @@ export function SearchContextView({ onBack }: { onBack?: () => void }) {
     if (previewResult.isRoom) {
       navigateToRoom(previewResult.conversationId, messageRowRef(searchResultMessageIdentity(previewResult)))
     } else {
-      navigateToConversation(previewResult.conversationId, highlightedMessage.id)
+      navigateToConversation(previewResult.conversationId, chatArchivePair(highlightedMessage) ? messageRowRef(highlightedMessage) : highlightedMessage.id)
     }
   }, [previewResult, highlightedMessage, setPreviewResult, navigateToConversation, navigateToRoom])
 

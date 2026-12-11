@@ -328,8 +328,9 @@ test('two real clients share only opted-in focused reading, keep identity and re
     // Remove only protocol resumption state after unload has flushed it, while
     // preserving the tab's sign-in. A fresh stream must replay archived markers.
     await bob.page.addInitScript(() => {
+      const sessionPrefixes = ['fluux:session:', 'fluux:session-unconfirmed:', 'fluux:session-inbound-ack:']
       for (const key of Object.keys(sessionStorage)) {
-        if (key.startsWith('fluux:session:') || key.startsWith('fluux:session-unconfirmed:')) sessionStorage.removeItem(key)
+        if (sessionPrefixes.some(prefix => key.startsWith(prefix))) sessionStorage.removeItem(key)
       }
     })
     const replayStart = bob.sent.length

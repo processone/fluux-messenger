@@ -43,13 +43,15 @@ import {
   conversationIds,
 } from '../stores/conversationLens'
 import { createKeyedCoalescer } from '../utils/keyedCoalescer'
-import { type ReadPointer } from '../stores/shared/readPointer'
+import { isAhead, makeReadPointer, type ReadPointer } from '../stores/shared/readPointer'
 import type { PublishPosition } from '../stores/readTracker'
 import { getRoomModerationId } from '../utils/roomStanzaId'
 import { getBareJid } from './jid'
 import { beginLocallyPublishedDisplayed } from './localMdsPublishes'
 import { logInfo } from './logger'
-import { getStorageScopeJid } from '../utils/storageScope'
+import { captureStorageScope, getStorageScopeJid } from '../utils/storageScope'
+import { selectChatArchiveRow } from '../utils/messageIdentity'
+import { readChatMessageByArchiveId } from '../utils/messageCache'
 
 /** Debounce window for read-position publishes (ms). */
 const PUBLISH_DEBOUNCE_MS = 1_500
@@ -170,12 +172,15 @@ export function setupMdsSideEffects(
     return row.roomJid === jid ? row : undefined
   }
 
-  /** Index of a stanza-id in a conversation's/room's loaded messages, or -1. */
-  function indexOfStanza(jid: string, stanzaId: string | undefined): number {
-    if (!stanzaId) return -1
-    return conversationMessages(jid).findIndex(m => {
+  /** Index of an archive ID in the loaded slice, or -1 if it cannot be ordered there. */
+  function indexOfArchiveId(jid: string, stanzaId: string, allowLegacyChatAlias: boolean): number {
+    const messages = conversationMessages(jid)
+    if (!isRoom(jid)) {
+      const row = selectChatArchiveRow(messages, stanzaId, ownBareJid(), allowLegacyChatAlias)
+      return row ? messages.indexOf(row) : -1
+    }
+    return messages.findIndex(m => {
       if (m.stanzaId !== stanzaId) return false
-      if (!isRoom(jid)) return true
       const row = asRoomRow(m, jid)
       return !!row && getRoomModerationId(row, ownBareJid()) === stanzaId
     })
@@ -191,6 +196,32 @@ export function setupMdsSideEffects(
    */
   function pendingRemoteDisplayed(jid: string): string | undefined {
     return conversationMetadata(jid)?.pendingRemoteDisplayedStanzaId
+  }
+
+  function verifiedChatNode(jid: string, nodeId: string): ReadPointer | undefined {
+    return !isRoom(jid) && pendingRemoteDisplayed(jid) !== nodeId
+      ? chatReadTracker.verifiedChatMarker(jid, nodeId, ownBareJid()) : undefined
+  }
+
+  function hasChatArchiveAuthority(pointer: ReadPointer): boolean {
+    return pointer.identity.state === 'addressable' && pointer.identity.archiveBy === ownBareJid()
+  }
+
+  /** Recheck a legacy candidate before using its order against a verified account position. */
+  function checkLegacyCandidate(jid: string, publish: PublishPosition): Promise<PublishPosition | undefined> | undefined {
+    const nodeId = lastKnownNodeStanzaId.get(jid)
+    if (!nodeId || nodeId === publish.stanzaId || !verifiedChatNode(jid, nodeId) || hasChatArchiveAuthority(publish.readPointer)) return
+    const owner = ownBareJid()
+    const resident = selectChatArchiveRow(conversationMessages(jid), publish.stanzaId, owner, false)
+    const ordered = (row: typeof resident | null): PublishPosition | undefined => {
+      if (row === null) return undefined
+      if (!row || row.ownArchiveId !== publish.stanzaId || row.ownArchiveBy !== owner) return publish
+      const readPointer = makeReadPointer(row, 'chat')
+      // A claim on a legacy row cannot extend reading past that row's order.
+      if (isAhead(readPointer, publish.readPointer)) return undefined
+      return { stanzaId: publish.stanzaId, readPointer }
+    }
+    return resident ? Promise.resolve(ordered(resident)) : readChatMessageByArchiveId(jid, publish.stanzaId).then(ordered)
   }
 
   /**
@@ -213,7 +244,7 @@ export function setupMdsSideEffects(
    * on. A marker it could NOT order is still stashed on the entity, and that is
    * the one value we must never publish over.
    */
-  function publishDecision(jid: string, stanzaId: string): 'publish' | 'skip' | 'retry' {
+  function publishDecision(jid: string, { stanzaId, readPointer }: PublishPosition, checkedLegacy: boolean): 'publish' | 'skip' | 'retry' {
     // A failed fresh-session read makes every prior-session entry unproven.
     // Until an authoritative reconnect or a current-session live update confirms
     // a JID, its position stays unpublished: delay is recoverable, overwriting a
@@ -222,13 +253,20 @@ export function setupMdsSideEffects(
 
     const nodeId = lastKnownNodeStanzaId.get(jid)
     if (!nodeId) return nodeSnapshotAuthoritative ? 'publish' : 'retry'
+    if (stanzaId === nodeId) return 'skip'
 
-    const candidateIdx = indexOfStanza(jid, stanzaId)
-    const nodeIdx = indexOfStanza(jid, nodeId)
+    const stashed = pendingRemoteDisplayed(jid) === nodeId
+    const verifiedNode = verifiedChatNode(jid, nodeId)
+    if (verifiedNode && !checkedLegacy && !hasChatArchiveAuthority(readPointer)) return 'retry'
+    // A resident alias cannot outrank a verified off-window order or a pending cache check.
+    const allowLegacyChatAlias = !verifiedNode && (!stashed || !getStorageScopeJid())
+    const candidateIdx = indexOfArchiveId(jid, stanzaId, allowLegacyChatAlias)
+    const nodeIdx = indexOfArchiveId(jid, nodeId, allowLegacyChatAlias)
     if (candidateIdx !== -1 && nodeIdx !== -1) {
       return candidateIdx > nodeIdx ? 'publish' : 'skip'
     }
-    return pendingRemoteDisplayed(jid) === nodeId ? 'retry' : 'publish'
+    if (verifiedNode) return isAhead(readPointer, verifiedNode) ? 'publish' : 'skip'
+    return stashed ? 'retry' : 'publish'
   }
 
   function readPointer(jid: string): ReadPointer | undefined {
@@ -266,15 +304,21 @@ export function setupMdsSideEffects(
    * instead of retrying the same failing IQ on every metadata change.
    */
   async function doPublish(): Promise<void> {
-    if (!syncEnabled) return
-    if (connectionStore.getState().status !== 'online') return
+    const epoch = sessionEpoch
+    const scope = captureStorageScope()
+    const { jid: owner } = connectionStore.getState()
+    const stillCurrent = () => {
+      const { jid, status } = connectionStore.getState()
+      return !disposed && syncEnabled && sessionEpoch === epoch && status === 'online' && jid === owner && scope.isCurrent()
+    }
+    if (!stillCurrent()) return
 
     const entries = dirty.flush()
     // Reopen the window immediately so advances during the awaits below buffer.
     dirty.open()
 
     for (const { key: jid, value: publish } of entries) {
-      const { stanzaId, readPointer } = publish
+      const { stanzaId } = publish
       // Skip when the node already holds exactly this stanza-id: it is the echo
       // of a remote notify (recorded by the read:displayed-synced subscription
       // below) or a redundant re-enqueue. The local marker is forward-only, so
@@ -301,20 +345,39 @@ export function setupMdsSideEffects(
         lastConsideredPointerIdentity.delete(jid)
         continue
       }
-      const decision = publishDecision(jid, stanzaId)
+      const check = checkLegacyCandidate(jid, publish)
+      let ordered = publish
+      if (check) {
+        const pointer = readPointer(jid)
+        const result = await check
+        if (!stillCurrent()) return
+        if (isRoom(jid) || readPointer(jid) !== pointer) continue
+        if (!result || !archiveIsTrustworthy(jid)) {
+          lastConsideredPointerIdentity.delete(jid)
+          continue
+        }
+        ordered = result
+      }
+      const decision = publishDecision(jid, ordered, check !== undefined)
       if (decision === 'retry') {
         lastConsideredPointerIdentity.delete(jid)
         continue
       }
       if (decision === 'skip') continue
       const accountJid = ownBareJid()
-      const claim = beginLocallyPublishedDisplayed(accountJid, jid, readPointer)
+      const revisionAtPublish = lastKnownNodeRevision.get(jid) ?? 0
+      const claim = beginLocallyPublishedDisplayed(accountJid, jid, ordered.readPointer)
       try {
         await client.internal.mds.publishDisplayed(jid, stanzaId, by)
         claim.settle('published')
+        if (!stillCurrent()) return
+        // The reply confirms our write, not the current node value after a different notification.
+        if ((lastKnownNodeRevision.get(jid) ?? 0) > revisionAtPublish && lastKnownNodeStanzaId.get(jid) !== stanzaId) continue
+        if (!isRoom(jid)) chatReadTracker.noteVerifiedChatMarker(jid, ordered.readPointer)
         recordKnownNodeStanzaId(jid, stanzaId)
       } catch (error) {
         claim.settle(isDefinitivePublishRejection(error) ? 'rejected' : 'ambiguous')
+        if (!stillCurrent()) return
       }
     }
   }
@@ -384,23 +447,14 @@ export function setupMdsSideEffects(
     const owner = ownBareJid()
     const wasRoom = isRoom(jid)
 
+    const stillCurrent = () => !disposed && syncEnabled && sessionEpoch === epoch &&
+      connectionStore.getState().status === 'online' && getStorageScopeJid() === scope && ownBareJid() === owner &&
+      isRoom(jid) === wasRoom && pointerIdentity(readPointer(jid)) === identity && archiveIsTrustworthy(jid)
     const publish = await resolveSeenPosition(jid)
-
-    // Teardown, or a session that ended or restarted (a new seed re-derives the
-    // node state this result was ordered against).
-    if (disposed) return
-    if (!syncEnabled || sessionEpoch !== epoch) return
-    if (connectionStore.getState().status !== 'online') return
-    // Account: the storage scope the cache was read under, and the JID we would
-    // publish as. Either changing means this value belongs to another account.
-    if (getStorageScopeJid() !== scope || ownBareJid() !== owner) return
-    // Classification: a bookmark landing mid-flight moves the entity to the room
-    // stores and changes the XEP-0359 `by` we would publish under.
-    if (isRoom(jid) !== wasRoom) return
-    // The position itself: a newer pointer supersedes this one. The store
-    // subscription that moved it has already asked for another pass.
-    if (pointerIdentity(readPointer(jid)) !== identity) return
-    if (!archiveIsTrustworthy(jid)) return
+    if (!stillCurrent()) return
+    const check = publish && checkLegacyCandidate(jid, publish)
+    const ordered = check ? await check : publish
+    if (check && !stillCurrent()) return
 
     // No resolvable stanza-id: neither the resident slice nor the cache can
     // address the pointer — in 1:1 the permanent state when the whole tail is
@@ -409,12 +463,11 @@ export function setupMdsSideEffects(
     // later call short-circuit on the equality check above, and the position
     // would never be enqueued nor reach the node (#1142). The key means "this
     // position is handled", not "we have seen it".
-    if (!publish) return
-    const { stanzaId } = publish
+    if (!publish || !ordered) return
 
     // No regressive publish: only publish when we can show the position is not
     // behind what we believe is already on the node for this JID.
-    const decision = publishDecision(jid, stanzaId)
+    const decision = publishDecision(jid, ordered, check !== undefined)
     // Unprovable → leave the de-dup key UNCOMMITTED (same contract as the
     // unresolved case above), so the merge or activation fold that resolves the
     // stashed marker re-considers this position instead of silencing it.

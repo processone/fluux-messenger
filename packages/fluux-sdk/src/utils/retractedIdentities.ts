@@ -18,10 +18,10 @@
  *
  * ## The verified ledger
  *
- * One record per retracted message per actor, carrying every alias the target is
- * known under. The in-memory ledger is the source of truth for the session and is
- * read synchronously inside cache write transactions; a sink attached by
- * `messageCache.ts` carries it across restarts (write-behind, one scoped
+ * Records carry the aliases of a retracted message per actor. A qualified account
+ * archive reference has a separate key so a renderer with only the older aliases
+ * cannot replace it. Cache write transactions read the in-memory ledger, and
+ * `messageCache.ts` attaches a sink to carry it across restarts (write-behind, one scoped
  * database per account) and reads the cache to classify records.
  *
  * A record is load-bearing only while no cache tombstone row carries its
@@ -94,7 +94,8 @@ export interface PendingRetractionIdentity {
 export interface VerifiedRetraction {
   /**
    * `{kind}\0{entityId}\0{actorJid}\0{actorOccupantId}\0{anchor}`, where `anchor`
-   * is the first alias the record was created under. Stable across merges.
+   * starts with the first recorded alias, qualified by account archive identity when known.
+   * Stable across merges.
    */
   key: string
   kind: 'chat' | 'room'
@@ -104,9 +105,11 @@ export interface VerifiedRetraction {
   aliases: string[]
   actorJid: string
   actorOccupantId?: string
-  /** The target's archive identity, when known; see {@link PendingRetractionIdentity}. */
+  /** The target's generic stanza ID, which need not be from the account archive. */
   stanzaId?: string
   originId?: string
+  /** A verified chat archive reference, kept separately from the generic stanza ID. */
+  ownArchive?: { id: string; by: string }
   /** Epoch ms; the earliest delivery of the retraction wins. */
   retractedAt: number
   /** Epoch ms on the client's own clock; the rotation order. */
@@ -150,7 +153,9 @@ interface Ledger {
   /** `{kind}\0{entityId}\0{alias}` -> record keys. */
   byAlias: Map<string, Set<string>>
   hydrated: boolean
-  hydration: Promise<void> | null
+  hydration: Promise<boolean> | null
+  arrivalHydration?: Promise<boolean>
+  readyListeners?: Set<() => void>
   pendingPuts: Map<string, VerifiedRetraction>
   pendingDeletes: Set<string>
   drainScheduled: boolean
@@ -247,8 +252,24 @@ function sameModeration(a?: ModerationMetadata, b?: ModerationMetadata): boolean
     a?.moderationReason === b?.moderationReason
 }
 
+/** A Saved deletion can look up an account archive reference outside the cache's raw ID ladder. */
+export function verifiedChatArchiveAlias(id: string, by: string): string {
+  return `archive${SEP}${by}${SEP}${id}`
+}
+
+function indexedAliases(record: VerifiedRetraction): readonly string[] {
+  const archive = record.ownArchive
+  return archive ? [...record.aliases, verifiedChatArchiveAlias(archive.id, archive.by)] : record.aliases
+}
+
+function sameArchiveQualification(left: VerifiedRetraction, right: VerifiedRetraction): boolean {
+  const a = left.ownArchive, b = right.ownArchive
+  // Keep the qualified record under its own key: a stale renderer can still replace or remove the legacy key.
+  return a && b ? a.id === b.id && a.by === b.by : !a && !b
+}
+
 function indexRecord(ledger: Ledger, record: VerifiedRetraction): void {
-  for (const alias of record.aliases) {
+  for (const alias of indexedAliases(record)) {
     const key = aliasKey(record.kind, record.entityId, alias)
     let keys = ledger.byAlias.get(key)
     if (!keys) {
@@ -260,7 +281,7 @@ function indexRecord(ledger: Ledger, record: VerifiedRetraction): void {
 }
 
 function unindexRecord(ledger: Ledger, record: VerifiedRetraction): void {
-  for (const alias of record.aliases) {
+  for (const alias of indexedAliases(record)) {
     const key = aliasKey(record.kind, record.entityId, alias)
     const keys = ledger.byAlias.get(key)
     if (!keys) continue
@@ -303,17 +324,14 @@ function removeRecord(ledger: Ledger, key: string, persist: boolean): void {
 }
 
 /** The records under any of these aliases that are about the same retraction as `incoming`. */
-function matchingRecords(
-  ledger: Ledger,
-  scope: Pick<RetractionScope, 'kind' | 'entityId'>,
-  aliases: readonly string[],
-  incoming: Pick<PendingRetractionIdentity, 'actorJid' | 'actorOccupantId' | 'stanzaId' | 'originId'>
-): VerifiedRetraction[] {
+function matchingRecords(ledger: Ledger, incoming: VerifiedRetraction): VerifiedRetraction[] {
   const matches = new Map<string, VerifiedRetraction>()
-  for (const alias of aliases) {
-    for (const key of ledger.byAlias.get(aliasKey(scope.kind, scope.entityId, alias)) ?? []) {
+  for (const alias of indexedAliases(incoming)) {
+    for (const key of ledger.byAlias.get(aliasKey(incoming.kind, incoming.entityId, alias)) ?? []) {
       const record = ledger.records.get(key)
-      if (record && !matches.has(key) && sameActor(record, incoming)) matches.set(key, record)
+      if (record && !matches.has(key) && sameActor(record, incoming) && sameArchiveQualification(record, incoming)) {
+        matches.set(key, record)
+      }
     }
   }
   return [...matches.values()].sort((a, b) => a.notedAt - b.notedAt)
@@ -321,8 +339,8 @@ function matchingRecords(
 
 /**
  * Fold what a further note or a stored copy says into a record: the union of the
- * aliases, the earliest retraction and note, every archive tier learned, the
- * merged moderation. Returns the record itself when nothing changed.
+ * aliases, the earliest retraction and note times, and moderation. Both records
+ * already agree on the account archive reference.
  */
 function mergeRecord(
   record: VerifiedRetraction,
@@ -400,7 +418,7 @@ function scheduleDrain(ledger: Ledger): void {
 
 async function drain(ledger: Ledger): Promise<void> {
   try {
-    await ensureRetractionLedger(ledger.accountScope)
+    if (!await ensureRetractionLedger(ledger.accountScope)) return
     while (state.sink && isLive(ledger) && (ledger.pendingPuts.size > 0 || ledger.pendingDeletes.size > 0)) {
       const sink = state.sink
       const puts = [...ledger.pendingPuts.values()]
@@ -427,36 +445,64 @@ async function drain(ledger: Ledger): Promise<void> {
   }
 }
 
-async function hydrate(ledger: Ledger): Promise<void> {
-  const sink = state.sink
-  if (sink) {
-    try {
-      const stored = await sink.load(ledger.accountScope)
-      if (isLive(ledger)) {
-        for (const record of stored) {
-          upsertRecord(ledger, record, matchingRecords(ledger, record, record.aliases, record), false)
-        }
-      }
-    } catch (error) {
-      console.warn('Failed to load the retraction ledger:', error)
+async function hydrate(ledger: Ledger): Promise<boolean> {
+  try {
+    const stored = await state.sink?.load(ledger.accountScope)
+    if (!isLive(ledger)) return false
+    for (const record of stored ?? []) {
+      upsertRecord(ledger, record, matchingRecords(ledger, record), false)
     }
+    ledger.hydrated = true
+    const listeners = ledger.readyListeners
+    ledger.readyListeners = undefined
+    listeners?.forEach(listener => queueMicrotask(listener))
+    rotateIfNeeded(ledger)
+    return true
+  } catch (error) {
+    console.warn('Failed to load the retraction ledger:', error)
+    return false
   }
-  ledger.hydrated = true
-  ledger.hydration = null
-  rotateIfNeeded(ledger)
 }
 
-/**
- * Resolve once the account's stored records are in memory. Every cache
- * connection awaits this before serving a write, so no write is judged against
- * an empty ledger after a restart. Never rejects: a ledger that cannot be
- * loaded degrades to this session's notes.
- */
-export function ensureRetractionLedger(accountScope: string | null | undefined): Promise<void> {
+/** False means storage could not be checked, not that it contained no retractions. */
+export function ensureRetractionLedger(accountScope: string | null | undefined): Promise<boolean> {
   const ledger = ledgerFor(resolveAccountScope(accountScope))
-  if (ledger.hydrated) return Promise.resolve()
-  if (!ledger.hydration) ledger.hydration = hydrate(ledger)
-  return ledger.hydration
+  if (ledger.hydrated) return Promise.resolve(true)
+  return ledger.hydration ??= hydrate(ledger).finally(() => { ledger.hydration = null })
+}
+
+export function isRetractionLedgerReady(accountScope: string | null): boolean {
+  return ledgerFor(accountScope).hydrated
+}
+
+/** Observe the next successful read without starting another storage attempt. */
+export function onRetractionLedgerReady(accountScope: string | null, ready: () => void): () => void {
+  const ledger = ledgerFor(accountScope)
+  const listeners = ledger.readyListeners ??= new Set()
+  let cancelled = false
+  const listener = () => { if (!cancelled && isLive(ledger)) ready() }
+  if (ledger.hydrated) queueMicrotask(listener)
+  else listeners.add(listener)
+  return () => { cancelled = true; listeners.delete(listener) }
+}
+
+/** A transient read failure must not discard the arrivals sharing that read. */
+export function ensureRetractionLedgerForArrival(accountScope: string | null): Promise<boolean> {
+  const ledger = ledgerFor(accountScope)
+  return ledger.arrivalHydration ??= ensureRetractionLedger(accountScope).then(async ready => {
+    if (ready) return true
+    // Share one delayed retry per account, not one storage open per replayed stanza.
+    await new Promise(resolve => setTimeout(resolve, 1000))
+    return isLive(ledger) && await ensureRetractionLedger(accountScope)
+  }).finally(() => { ledger.arrivalHydration = undefined })
+}
+
+/** Confirm the queued deletion records before an acknowledgement can outlive them. */
+export async function persistRetractionLedger(accountScope: string | null): Promise<boolean> {
+  const ledger = ledgerFor(accountScope)
+  if (!state.sink) return false
+  await (ledger.draining ??= drain(ledger))
+  return isLive(ledger) && ledger.hydrated && ledger.pendingPuts.size === 0 && ledger.pendingDeletes.size === 0
 }
 
 /** Attach (or detach, with `null`) what carries the ledger across restarts. */
@@ -469,16 +515,27 @@ export async function clearRetractionLedger(accountScope: string | null): Promis
   const ledger = state.ledgers.get(accountScope ?? '')
   if (ledger) {
     if (ledger.draining) await ledger.draining.catch(() => {})
+    await ledger.hydration
+    ledger.hydrated = false
     ledger.records.clear()
     ledger.byAlias.clear()
     ledger.pendingPuts.clear()
     ledger.pendingDeletes.clear()
-    ledger.hydrated = true
   }
-  try {
-    await state.sink?.clear(accountScope)
-  } catch (error) {
-    console.warn('Failed to clear the retraction ledger:', error)
+  const cleared = Promise.resolve().then(async () => {
+    try {
+      await state.sink?.clear(accountScope)
+      return true
+    } catch (error) {
+      console.warn('Failed to clear the retraction ledger:', error)
+      return false
+    }
+  })
+  if (ledger) ledger.hydration = cleared
+  const confirmed = await cleared
+  if (ledger) {
+    ledger.hydrated = confirmed
+    ledger.hydration = null
   }
 }
 
@@ -516,7 +573,7 @@ function retractionLedgerEvictedEvent(
  * whose tombstone write is still in flight is uncarried and cannot be compacted.
  */
 async function rotateOnce(ledger: Ledger): Promise<void> {
-  await ensureRetractionLedger(ledger.accountScope)
+  if (!await ensureRetractionLedger(ledger.accountScope)) return
   if (!isLive(ledger) || ledger.records.size <= RETRACTION_LEDGER_CAP) return
   const ordered = [...ledger.records.values()].sort((a, b) => a.notedAt - b.notedAt)
   let compacted = 0
@@ -572,6 +629,7 @@ function rawAlias(reference: string): string {
 }
 
 export interface PendingRetractionAlias {
+  reference: string
   alias: string
   authoritative: boolean
 }
@@ -587,10 +645,9 @@ function rawAliasesOf(
     ...(m.correctionStanzaIds ?? []).map(id => [id, true] as const),
   ] as const) {
     if (!reference) continue
-    const alias = rawAlias(reference)
-    aliases.set(alias, (aliases.get(alias) ?? false) || authoritative)
+    aliases.set(reference, (aliases.get(reference) ?? false) || authoritative)
   }
-  return [...aliases].map(([alias, authoritative]) => ({ alias, authoritative }))
+  return [...aliases].map(([reference, authoritative]) => ({ reference, alias: rawAlias(reference), authoritative }))
 }
 
 /** Every verified alias a chat message is known under. */
@@ -737,19 +794,20 @@ export function adoptPendingRetraction(
 /**
  * Record that everything reachable through these aliases is retracted. Idempotent;
  * the earliest `retractedAt` wins so a re-delivered retraction cannot move the
- * tombstone forward, and a note through other tiers of the same target joins the
- * existing record rather than opening a second one.
+ * tombstone forward. Only notes with the same archive qualification can share a record.
  */
 export function noteRetractedIdentity(
   scope: RetractionScope,
   aliases: readonly string[],
-  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'>,
+  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'> & { ownArchiveId?: string; ownArchiveBy?: string },
   retractedAt: number,
   moderation?: ModerationMetadata
 ): void {
   if (aliases.length === 0) return
   const ledger = ledgerFor(resolveAccountScope(scope.accountScope))
   const uniqueAliases = [...new Set(aliases)]
+  const ownArchive = scope.kind === 'chat' && actor.ownArchiveId && actor.ownArchiveBy
+    ? { id: actor.ownArchiveId, by: actor.ownArchiveBy } : undefined
   const incoming: VerifiedRetraction = {
     key: '',
     kind: scope.kind,
@@ -759,12 +817,16 @@ export function noteRetractedIdentity(
     ...(actor.occupantId ? { actorOccupantId: actor.occupantId } : {}),
     ...(actor.stanzaId ? { stanzaId: actor.stanzaId } : {}),
     ...(actor.originId ? { originId: actor.originId } : {}),
+    ...(ownArchive ? { ownArchive } : {}),
     retractedAt,
     notedAt: Date.now(),
     ...(moderation ? { moderation } : {}),
   }
-  incoming.key = recordKey(scope, incoming, uniqueAliases[0])
-  upsertRecord(ledger, incoming, matchingRecords(ledger, scope, uniqueAliases, incoming), true)
+  const anchor = ownArchive
+    ? [uniqueAliases[0], verifiedChatArchiveAlias(ownArchive.id, ownArchive.by), actor.originId ?? ''].join(SEP)
+    : uniqueAliases[0]
+  incoming.key = recordKey(scope, incoming, anchor)
+  upsertRecord(ledger, incoming, matchingRecords(ledger, incoming), true)
   rotateIfNeeded(ledger)
 }
 
@@ -776,8 +838,8 @@ export function noteRetractedIdentity(
 export function retractedAtForIdentity(
   scope: RetractionScope,
   aliases: readonly string[],
-  isAuthor: (record: PendingRetractionIdentity) => boolean,
-  onMatch?: (record: PendingRetractionIdentity) => void
+  isAuthor: (record: VerifiedRetraction) => boolean,
+  onMatch?: (record: VerifiedRetraction) => void
 ): number | undefined {
   const ledger = state.ledgers.get(resolveAccountScope(scope.accountScope) ?? '')
   if (!ledger) return undefined
@@ -821,7 +883,7 @@ export async function _settleRetractionLedgerForTesting(): Promise<void> {
   for (let round = 0; round < 100; round++) {
     const ledgers = [...state.ledgers.values()]
     const inFlight = ledgers.flatMap((ledger) => [ledger.hydration, ledger.draining, ledger.rotation])
-      .filter((promise): promise is Promise<void> => promise !== null)
+      .filter(promise => promise !== null)
     const scheduled = ledgers.some((ledger) => ledger.drainScheduled || ledger.rotationDue)
     if (inFlight.length === 0 && !scheduled) return
     await Promise.all(inFlight.map((promise) => promise.catch(() => {})))

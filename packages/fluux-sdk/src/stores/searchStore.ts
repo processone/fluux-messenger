@@ -29,8 +29,9 @@ import { reconcileRoomMessageSnapshots } from '../utils/roomMessageSnapshots'
 import { applyPendingRetractions } from './shared/pendingRetractions'
 import {
   CHAT_SCOPE,
-  archiveIdentityConflict,
   canonicalKey,
+  chatArchivePair,
+  sameChatMessage,
   type RoomIdentityFields,
   chatMessageAuthor,
   identityProbes,
@@ -92,6 +93,9 @@ export interface SearchResult {
    * result projected from an un-archived message has none.
    */
   stanzaId?: string
+  /** The verified account archive pair for a direct-chat result. */
+  ownArchiveId?: string
+  ownArchiveBy?: string
   /** XEP-0359 sender-assigned origin id, when the result carries one. */
   originId?: string
   /** XEP-0421 occupant id (room results only), when the room stamps them. */
@@ -342,6 +346,9 @@ function getConversationName(conversationId: string, isRoom: boolean): string {
 
 function findResidentChatMessage(msg: Message): Message | undefined {
   const residents = chatStore.getState().messages.get(msg.conversationId) ?? []
+  const archive = chatArchivePair(msg)
+  // A sibling's generic alias cannot resolve this result's retraction status.
+  if (archive) return residents.find(row => row.ownArchiveId === archive.id && row.ownArchiveBy === archive.by)
   const probes = identityProbes<Message>(msg, 'archive-first')
   const strongProbes = probes.filter(({ tier }) => tier !== 'fallback')
   for (const probe of strongProbes) {
@@ -464,6 +471,8 @@ function indexResultToCandidate(result: searchIndex.SearchIndexResult): SearchMe
       type: 'chat',
       stanzaId: result.stanzaId,
       originId: result.originId,
+      ownArchiveId: result.ownArchiveId,
+      ownArchiveBy: result.ownArchiveBy,
     },
   }
 }
@@ -473,11 +482,16 @@ function indexResultToCandidate(result: searchIndex.SearchIndexResult): SearchMe
  */
 function messageToSearchResult(msg: Message, query: string, phrases?: string[]): SearchResult | null {
   if (isChatRetracted(msg)) return null
+  const archive = chatArchivePair(msg)
   return {
-    indexId: `mam:chat:${JSON.stringify([msg.conversationId, canonicalKey(CHAT_SCOPE, msg)])}`,
+    indexId: `mam:chat:${JSON.stringify(archive
+      ? [msg.conversationId, 'account-archive', archive.by, archive.id]
+      : [msg.conversationId, canonicalKey(CHAT_SCOPE, msg)])}`,
     messageId: msg.id,
     stanzaId: msg.stanzaId,
     originId: msg.originId,
+    ownArchiveId: msg.ownArchiveId,
+    ownArchiveBy: msg.ownArchiveBy,
     conversationId: msg.conversationId,
     conversationName: getConversationName(msg.conversationId, false),
     isRoom: false,
@@ -573,8 +587,7 @@ export function deduplicateMAMResults(
         })))
     }
     return !candidates?.some(local => !local.isRoom &&
-      !archiveIdentityConflict(local, mam) &&
-      sameLogicalMessage(CHAT_SCOPE, searchResultIdentity(local), searchResultIdentity(mam)))
+      sameChatMessage(searchResultIdentity(local), searchResultIdentity(mam)))
   })
 }
 
@@ -586,6 +599,8 @@ function searchResultIdentity(result: SearchResult) {
     from: result.from,
     stanzaId: result.stanzaId,
     originId: result.originId,
+    ownArchiveId: result.ownArchiveId,
+    ownArchiveBy: result.ownArchiveBy,
     occupantId: result.occupantId,
     isDelayed: result.isDelayed,
     isOutgoing: result.isOutgoing,
@@ -596,8 +611,7 @@ function searchResultIdentity(result: SearchResult) {
 
 function sameChatSearchResultMessage(result: SearchResult, message: Message): boolean {
   return message.conversationId === result.conversationId &&
-    !archiveIdentityConflict(result, message) &&
-    sameLogicalMessage(CHAT_SCOPE, searchResultIdentity(result), message)
+    sameChatMessage(searchResultIdentity(result), message)
 }
 
 function roomContextMessage(message: RoomMessage, roomJid: string): ContextMessage {
@@ -772,6 +786,7 @@ async function executeSearch(rawQuery: string): Promise<void> {
         body: r.body,
         ...(r.stanzaId ? { stanzaId: r.stanzaId } : {}),
         ...(r.originId ? { originId: r.originId } : {}),
+        ...(r.ownArchiveId && r.ownArchiveBy ? { ownArchiveId: r.ownArchiveId, ownArchiveBy: r.ownArchiveBy } : {}),
         ...(r.occupantId ? { occupantId: r.occupantId } : {}),
         ...(r.isDelayed ? { isDelayed: true } : {}),
         ...(r.isOutgoing ? { isOutgoing: true } : {}),

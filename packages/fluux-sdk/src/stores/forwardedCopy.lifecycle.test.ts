@@ -84,10 +84,11 @@ describe('forwarded copy receive lifecycle', () => {
       isOutgoing: false, forwarded: { author: 'Bob', text: 'Ship it' } }
     if (mode === 'replayed') chatStore.getState().recordPendingRetraction(peer, 'gone', peer)
     chatStore.getState().addMessage(base)
-    await messageCache.saveMessages('chat', [base])
-    if (mode !== 'replayed') chatStore.getState().updateMessage(peer, 'gone', { isRetracted: true, retractedAt: new Date(1_700_000_005_000) })
-    expect(resident().find(m => m.id === 'gone')).toMatchObject({ isRetracted: true, forwarded: undefined })
-    await messageCache.saveMessages('chat', resident())
+    if (mode === 'live') {
+      await vi.waitFor(async () => expect((await messageCache.getMessages('chat', peer, {})).find(m => m.id === 'gone')?.forwarded?.text).toBe('Ship it'))
+      chatStore.getState().updateMessage(peer, 'gone', { isRetracted: true, retractedAt: new Date(1_700_000_005_000) })
+    }
+    await vi.waitFor(() => expect(resident().find(m => m.id === 'gone')).toMatchObject({ isRetracted: true, forwarded: undefined }))
     await vi.waitFor(async () => {
       const row = (await messageCache.getMessages('chat', peer, {})).find(m => m.id === 'gone')
       expect(row?.isRetracted).toBe(true)
@@ -95,7 +96,7 @@ describe('forwarded copy receive lifecycle', () => {
     })
     chatStore.setState({ messages: new Map() })
     await chatStore.getState().loadMessagesFromCache(peer, { limit: 50 })
-    expect(resident().find(m => m.id === 'gone')?.forwarded).toBeUndefined()
+    expect(resident().find(m => m.id === 'gone')).toMatchObject({ isRetracted: true, forwarded: undefined })
   })
 })
 

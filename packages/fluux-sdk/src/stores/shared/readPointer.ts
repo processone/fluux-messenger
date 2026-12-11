@@ -36,7 +36,7 @@
  */
 
 import { mayAdvanceTo, exactPosition, roomRowOrderEvidenceMissing } from './readState'
-import { isMessageRow, messageRowRef, type MessageRowRef } from '../../utils/messageIdentity'
+import { chatArchivePair, isMessageRow, messageRowRef, type MessageRowRef } from '../../utils/messageIdentity'
 import { getRoomModerationId } from '../../utils/roomStanzaId'
 import { getStorageScopeJid } from '../../utils/storageScope'
 import type {
@@ -100,7 +100,7 @@ export interface SerializedReadPointer {
 }
 
 /** The minimal message shape a pointer can be built from. */
-export interface PointerSource {
+export interface PointerSource extends Pick<MessageRowRef, 'ownArchiveId' | 'ownArchiveBy'> {
   localRowRef?: MessageRowRef
   roomJid?: string
   unconfirmed?: boolean
@@ -158,7 +158,8 @@ export function hasFloorResolutionEvidence(
 
   if (pointer.identity.state === 'addressable') {
     return Boolean(
-      reportedMessage.stanzaId && pointer.identity.archiveId === reportedMessage.stanzaId
+      pointer.identity.archiveBy ? reportedMessage.ownArchiveId === pointer.identity.archiveId
+        : reportedMessage.stanzaId && pointer.identity.archiveId === reportedMessage.stanzaId
     )
   }
 
@@ -201,11 +202,9 @@ export function resolveRoomReadPointerOrder(
  * {@link CacheOrderKey}) — the caller (chat store vs. room store) always
  * knows which, and must say so.
  *
- * The identity is `addressable` exactly when the message already carries an
- * archive id. That is the free convergence path: every peer message, and every
- * MUC reflection, captures a wire name; room publication retains the current
- * room and account scope. A message with no
- * archive id mints `local`, which is honest rather than degraded-by-omission.
+ * Direct chats prefer the account archive pair to the generic stanza ID.
+ * Room publication also retains the room and account that confirmed the stamp.
+ * A row without an archive name mints a `local` pointer.
  */
 export function makeReadPointer(message: PointerSource, kind: 'chat' | 'room'): ReadPointer {
   const occupant = message.occupantId ? { occupantId: message.occupantId } : {}
@@ -214,10 +213,12 @@ export function makeReadPointer(message: PointerSource, kind: 'chat' | 'room'): 
   const localIdentity = { messageId: message.id, ...occupant, ...(unconfirmed !== undefined ? { unconfirmed } : {}) }
   const roomStanzaId = kind === 'room' && message.roomJid && message.from
     ? getRoomModerationId({ ...message, roomJid: message.roomJid, from: message.from }) : undefined
+  const archive = kind === 'chat' ? chatArchivePair(message) : undefined
+  const archiveId = archive?.id ?? message.stanzaId
   return {
     order: exactPosition(message, kind),
-    identity: message.stanzaId
-      ? { state: 'addressable', ...localIdentity, archiveId: message.stanzaId,
+    identity: archiveId
+      ? { state: 'addressable', ...localIdentity, archiveId, ...(archive ? { archiveBy: archive.by } : {}),
         ...(roomStanzaId ? { archiveScope: { roomJid: message.roomJid!, accountJid: getStorageScopeJid() } } : {}) }
       : { state: 'local', ...localIdentity },
   }
@@ -234,7 +235,9 @@ export function pointerRowRef(pointer: ReadPointer): MessageRowRef {
   return {
     id: pointer.identity.messageId,
     ...(pointer.identity.occupantId ? { occupantId: pointer.identity.occupantId } : {}),
-    ...(pointer.identity.state === 'addressable' ? { stanzaId: pointer.identity.archiveId } : {}),
+    ...(pointer.identity.state === 'addressable' ? pointer.identity.archiveBy
+      ? { ownArchiveId: pointer.identity.archiveId, ownArchiveBy: pointer.identity.archiveBy }
+      : { stanzaId: pointer.identity.archiveId } : {}),
     ...(pointer.identity.unconfirmed !== undefined ? { unconfirmed: pointer.identity.unconfirmed } : {}),
   }
 }
@@ -461,6 +464,7 @@ function hydrateNested(raw: Record<string, unknown>): ReadPointer | undefined {
   if (timestamp === undefined) return undefined
 
   const archiveId = identityFields.archiveId
+  const archiveBy = typeof identityFields.archiveBy === 'string' && identityFields.archiveBy.length ? identityFields.archiveBy : undefined
   const rawScope = identityFields.archiveScope
   const scope = rawScope && typeof rawScope === 'object' ? rawScope as Record<string, unknown> : undefined
   const archiveScope = scope && typeof scope.roomJid === 'string' && scope.roomJid.length > 0 &&
@@ -482,7 +486,7 @@ function hydrateNested(raw: Record<string, unknown>): ReadPointer | undefined {
     identity:
       identityFields.state === 'addressable' && typeof archiveId === 'string' && archiveId.length > 0
         ? { state: 'addressable', messageId, ...occupant, archiveId,
-          ...(archiveScope ? { archiveScope } : {}) }
+          ...(archiveScope ? { archiveScope } : {}), ...(archiveBy ? { archiveBy } : {}) }
         : { state: 'local', messageId, ...occupant },
   }
 }

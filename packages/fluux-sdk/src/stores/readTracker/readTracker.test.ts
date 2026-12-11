@@ -424,8 +424,12 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
     })
 
     describe('applyRemoteDisplayed', () => {
+      const archiveRows = kind === 'room' ? messages : messages.map(row => ({
+        ...row, ownArchiveId: row.stanzaId, ownArchiveBy: ALICE,
+      }))
+
       it('advances a background entity and recounts it from the archive', () => {
-        const { memory, storage } = memoryStorage({ isActive: false })
+        const { memory, storage } = memoryStorage({ messages: archiveRows, isActive: false })
         const tracker = makeTracker(storage)
         tracker.applyRemoteDisplayed(ENTITY, 's2')
         expect(memory.view.readPointer?.identity.messageId).toBe('m2')
@@ -435,7 +439,7 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
       })
 
       it('advances the viewed entity, moves the divider past what was read, and recounts it', () => {
-        const { memory, storage } = memoryStorage()
+        const { memory, storage } = memoryStorage({ messages: archiveRows })
         const tracker = makeTracker(storage)
         tracker.applyRemoteDisplayed(ENTITY, 's2')
         expect(memory.view.readPointer?.identity.messageId).toBe('m2')
@@ -547,7 +551,7 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
 
       it('does not order a resident slice against a floor whose row is merely not resident', () => {
         const floor = { order: { role: 'floor' as const, timestamp: 1000 }, identity: { state: 'local' as const, messageId: 'not-resident' } }
-        const { memory, storage } = memoryStorage({ isActive: false, readPointer: floor })
+        const { memory, storage } = memoryStorage({ messages: archiveRows, isActive: false, readPointer: floor })
         const tracker = makeTracker(storage)
 
         tracker.applyRemoteDisplayed(ENTITY, 's2')
@@ -558,7 +562,7 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
 
       it('releases a stash once the marker turns out to be behind the pointer', () => {
         const { memory, storage } = memoryStorage({
-          isActive: false, readPointer: makeReadPointer(messages[2], kind), pendingRemoteMarker: 's1',
+          messages: archiveRows, isActive: false, readPointer: makeReadPointer(messages[2], kind), pendingRemoteMarker: 's1',
         })
         const tracker = makeTracker(storage)
         tracker.applyRemoteDisplayed(ENTITY, 's1')
@@ -568,7 +572,7 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
       })
 
       it('writes nothing for a marker behind the pointer with nothing stashed', () => {
-        const { memory, storage } = memoryStorage({ isActive: false, readPointer: makeReadPointer(messages[2], kind) })
+        const { memory, storage } = memoryStorage({ messages: archiveRows, isActive: false, readPointer: makeReadPointer(messages[2], kind) })
         const tracker = makeTracker(storage)
         tracker.applyRemoteDisplayed(ENTITY, 's1')
         expect(memory.writes).toBe(0)

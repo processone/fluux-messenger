@@ -392,6 +392,20 @@ describe('verified retraction ledger rotation', () => {
     expect(fake.stored(SCOPE).get(records.find((record) => record.stanzaId === 'stanza-1')!.key)?.retractedAt).toBe(100)
   })
 
+  it('retries a failed read instead of treating it as a loaded empty ledger', async () => {
+    const stored = note(1)
+    await settle()
+    _clearRetractedIdentitiesForTesting()
+    const load = vi.spyOn(fake.sink, 'load').mockRejectedValueOnce(new Error('Retraction ledger is unavailable'))
+    try {
+      expect(await ensureRetractionLedger(SCOPE)).toBe(false)
+      expect(await ensureRetractionLedger(SCOPE)).toBe(true)
+      expect(known(stored)).toBe(true)
+    } finally {
+      load.mockRestore()
+    }
+  })
+
   it('keeps each account scope apart', async () => {
     const m = note(1)
     await settle()

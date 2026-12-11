@@ -60,6 +60,10 @@ const props = (message: Message): MessageBubbleProps => ({
   onReply: vi.fn(), onEdit: vi.fn(), onDelete: vi.fn().mockResolvedValue(undefined), formatTime: () => '14:30', timeFormat: '24h',
 })
 const resident = (id: string) => chatStore.getState().messages.get(peer)?.find(m => m.id === id) as Message
+async function waitForResident(id: string): Promise<Message> {
+  await vi.waitFor(() => expect(resident(id)).toBeDefined())
+  return resident(id)
+}
 const row = async (id: string) => (await messageCache.getMessages('chat', peer, {})).find(m => m.id === id)
 
 beforeEach(() => {
@@ -87,11 +91,36 @@ describe('retracting a message that shows a forwarded copy', () => {
   ])('hides the copy on screen and clears the durable row when it is %s', async (_name, mode) => {
     const chat = wire()
     let id = 'gone'
-    if (mode === 'replayed') chat.handle(retraction(id))
-    if (mode === 'local') id = await chat.sendMessage(peer, 'Look', { forwarded: { from: `${room}/Bob`, text: 'Ship it' } })
-    else chat.handle(original(id))
-    const view = render(<MessageBubble {...props(resident(id))} />)
-    if (mode !== 'replayed') {
+    let initialRow: Message
+    if (mode === 'replayed') {
+      let firstPublished: Message | undefined
+      const unsubscribe = chatStore.subscribe(state => {
+        const candidate = state.messages.get(peer)?.find(message => message.id === id)
+        if (!firstPublished && candidate) {
+          firstPublished = { ...candidate, forwarded: candidate.forwarded && { ...candidate.forwarded } }
+        }
+      })
+      try {
+        chat.handle(retraction(id))
+        chat.handle(original(id))
+        initialRow = await vi.waitFor(() => {
+          if (!firstPublished) throw new Error('The replay did not publish its target row')
+          return firstPublished
+        })
+      } finally {
+        unsubscribe()
+      }
+    } else {
+      if (mode === 'local') id = await chat.sendMessage(peer, 'Look', { forwarded: { from: `${room}/Bob`, text: 'Ship it' } })
+      else chat.handle(original(id))
+      initialRow = await waitForResident(id)
+    }
+    const view = render(<MessageBubble {...props(initialRow)} />)
+    if (mode === 'replayed') {
+      expect(view.container.textContent, 'The first rendered row must not expose the forwarded text').not.toContain('Ship it')
+      expect(initialRow).toMatchObject({ isRetracted: true, forwarded: undefined })
+      expect(view.container.querySelector('[data-forwarded-copy]')).toBeNull()
+    } else {
       expect(view.container.querySelector('[data-forwarded-copy]')?.textContent).toContain('Ship it')
       // The arrival is written to the durable row by the store itself.
       await vi.waitFor(async () => expect((await row(id))?.forwarded).toMatchObject({ text: 'Ship it' }))
@@ -100,7 +129,7 @@ describe('retracting a message that shows a forwarded copy', () => {
     if (mode === 'local') await chat.sendRetraction(peer, id)
     else if (mode === 'received') chat.handle(retraction(id))
 
-    expect(resident(id)).toMatchObject({ isRetracted: true, forwarded: undefined })
+    await vi.waitFor(() => expect(resident(id)).toMatchObject({ isRetracted: true, forwarded: undefined }))
     view.rerender(<MessageBubble {...props(resident(id))} />)
     expect(view.container.querySelector('[data-forwarded-copy]')).toBeNull()
     expect(screen.queryByText(/Ship it/)).toBeNull()
@@ -126,31 +155,33 @@ describe('the quote that stands in for a forwarded copy', () => {
     xml('body', {}, forwardBody),
     ...(withCopy ? [xml('forwarded', { xmlns: NSF }, xml('message', { from: `${room}/Bob` }, xml('body', {}, 'Ship it')))] : []),
     xml('fallback', { xmlns: 'urn:xmpp:fallback:0', for: NSF }, xml('body', { start: '5', end: String(Array.from(forwardBody).length) })))
-  const bubble = (id: string) => render(<MessageBubble {...props(resident(id))} />).container
+  const bubble = async (id: string) => render(<MessageBubble {...props(await waitForResident(id))} />).container
 
-  it('shows the comment and the copy, and not the quote, while the copy is shown', () => {
+  it('shows the comment and the copy, and not the quote, while the copy is shown', async () => {
     const chat = wire()
     chat.handle(forward('with-copy', true))
-    const view = bubble('with-copy')
+    const view = await bubble('with-copy')
     expect(view.querySelector('[data-forwarded-copy]')?.textContent).toContain('Ship it')
     expect(view.textContent).toContain('Look')
     expect(view.textContent).not.toContain('> Bob wrote:')
   })
 
-  it('shows the whole body when the copy is missing, as after an archive that strips extensions', () => {
+  it('shows the whole body when the copy is missing, as after an archive that strips extensions', async () => {
     const chat = wire()
     chat.handle(forward('no-copy', false))
-    const view = bubble('no-copy')
+    const view = await bubble('no-copy')
     expect(view.querySelector('[data-forwarded-copy]')).toBeNull()
     expect(view.textContent).toContain('Bob wrote:')
     expect(view.textContent).toContain('Ship it')
   })
 
-  it('shows no copy and no hidden text once the message is retracted', () => {
+  it('shows no copy and no hidden text once the message is retracted', async () => {
     const chat = wire()
     chat.handle(forward('retracted', true))
+    await waitForResident('retracted')
     chat.handle(retraction('retracted'))
-    const view = bubble('retracted')
+    await vi.waitFor(() => expect(resident('retracted')).toMatchObject({ isRetracted: true }))
+    const view = await bubble('retracted')
     expect(view.querySelector('[data-forwarded-copy]')).toBeNull()
     expect(view.textContent).not.toContain('Ship it')
   })

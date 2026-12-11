@@ -97,6 +97,8 @@ export type PointerIdentity = { readonly unconfirmed?: boolean } & (
       readonly messageId: string
       readonly occupantId?: string
       readonly archiveId: string
+      /** Account authority for the archive ID of a direct-chat row. */
+      readonly archiveBy?: string
       /** Room archive and account that confirmed the ID; absent on older pointers. */
       readonly archiveScope?: { readonly roomJid: string; readonly accountJid: string | null }
     }
