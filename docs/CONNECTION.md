@@ -179,7 +179,10 @@ replay. A successful same-account reload preserves pending stream work and
 applies only the draft edits made while saves were blocked, including clears.
 Managed chat arrivals count against the restored unread state. Restored chat
 previews keep their position but withhold content until the account's retraction
-ledger has been checked.
+ledger and matching cache rows have been checked. A cache tombstone still counts
+when its ledger record has been compacted. A later successful ledger read checks
+any previews still waiting, and a delivery retry uses the checked message, not
+its temporary display placeholder.
 Cleanup for an inactive account also updates the saved copy if its queued
 snapshot cannot serialize or commit, while keeping the edit for the retry.
 Chat and room retractions wait for a durable deletion or a durable pending

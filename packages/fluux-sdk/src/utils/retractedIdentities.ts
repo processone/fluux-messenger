@@ -152,6 +152,7 @@ interface Ledger {
   hydrated: boolean
   hydration: Promise<boolean> | null
   arrivalHydration?: Promise<boolean>
+  readyListeners?: Set<() => void>
   pendingPuts: Map<string, VerifiedRetraction>
   pendingDeletes: Set<string>
   drainScheduled: boolean
@@ -436,6 +437,9 @@ async function hydrate(ledger: Ledger): Promise<boolean> {
       upsertRecord(ledger, record, matchingRecords(ledger, record, record.aliases, record), false)
     }
     ledger.hydrated = true
+    const listeners = ledger.readyListeners
+    ledger.readyListeners = undefined
+    listeners?.forEach(listener => queueMicrotask(listener))
     rotateIfNeeded(ledger)
     return true
   } catch (error) {
@@ -453,6 +457,17 @@ export function ensureRetractionLedger(accountScope: string | null | undefined):
 
 export function isRetractionLedgerReady(accountScope: string | null): boolean {
   return ledgerFor(accountScope).hydrated
+}
+
+/** Observe the next successful read without starting another storage attempt. */
+export function onRetractionLedgerReady(accountScope: string | null, ready: () => void): () => void {
+  const ledger = ledgerFor(accountScope)
+  const listeners = ledger.readyListeners ??= new Set()
+  let cancelled = false
+  const listener = () => { if (!cancelled && isLive(ledger)) ready() }
+  if (ledger.hydrated) queueMicrotask(listener)
+  else listeners.add(listener)
+  return () => { cancelled = true; listeners.delete(listener) }
 }
 
 /** A transient read failure must not discard the arrivals sharing that read. */

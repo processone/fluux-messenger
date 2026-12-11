@@ -2902,12 +2902,21 @@ export async function areRetractedInCache(
   messages: readonly (Message | RoomMessage)[],
   scopeJid: string | null = getStorageScopeJid()
 ): Promise<boolean[]> {
+  return (await readCachedRetractions(messages, scopeJid)).verdicts
+}
+
+/** A failed probe cannot establish that a recovered preview is safe to show. */
+export async function readCachedRetractions(
+  messages: readonly (Message | RoomMessage)[],
+  scopeJid: string | null
+): Promise<{ verdicts: boolean[]; complete: boolean }> {
   const verdicts = new Array<boolean>(messages.length).fill(false)
-  if (messages.length === 0) return verdicts
+  if (messages.length === 0) return { verdicts, complete: true }
 
   try {
     const db = await getDB(scopeJid)
     const tx = db.transaction([MESSAGES_STORE, ROOM_MESSAGES_STORE], 'readonly')
+    void tx.done.catch(() => {})
     const chatRows = tx.objectStore(MESSAGES_STORE)
     const roomRows = tx.objectStore(ROOM_MESSAGES_STORE).index('identityKeys')
     for (let i = 0; i < messages.length; i++) {
@@ -2930,8 +2939,9 @@ export async function areRetractedInCache(
     if (isIndexedDBAvailable()) {
       console.warn('Failed to read retraction state from cache:', error)
     }
+    return { verdicts, complete: false }
   }
-  return verdicts
+  return { verdicts, complete: true }
 }
 
 /**

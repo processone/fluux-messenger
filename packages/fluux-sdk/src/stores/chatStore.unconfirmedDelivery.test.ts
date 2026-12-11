@@ -5,6 +5,9 @@ import { chatStore } from './chatStore'
 import type { Message } from '../core/types'
 import { localStorageMock } from '../core/sideEffects.testHelpers'
 import * as cache from '../utils/messageCache'
+import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
+import * as ledger from '../utils/retractionLedgerStore'
+import { flushKey } from './shared/throttledStorage'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/storageScope'
 import { UNCONFIRMED_DELIVERY_ERROR } from '../utils/xmppError'
 import { createMockClientWithSDKEvents, createMockStoreRefs } from '../core/test-utils'
@@ -213,14 +216,36 @@ describe('marking a message the server never confirmed', () => {
     expect(shown()?.deliveryError).toEqual(UNCONFIRMED_DELIVERY_ERROR)
   })
 
-  it('saves a sidebar preview that is the only copy, with its mark', async () => {
+  it('saves the body and attachment of a preview-only message after checking retractions', async () => {
+    const attachment = { url: 'https://files.example.com/train-tickets.pdf', name: 'Train tickets.pdf', mediaType: 'application/pdf', size: 62314 }
+    const message = lost({ body: 'Here are the train tickets', attachment })
     const meta = new Map(chatStore.getState().conversationMeta)
-    meta.set(CHAT, { ...meta.get(CHAT)!, lastMessage: lost() })
+    meta.set(CHAT, { ...meta.get(CHAT)!, lastMessage: message })
     chatStore.setState({ conversationMeta: meta })
+    flushKey('xmpp-chat-storage:alice@example.com')
+    expect(await saved()).toBeNull()
 
-    await expect(mark()).resolves.toBe(true)
+    _clearRetractedIdentitiesForTesting()
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const load = ledger.loadRetractions
+    vi.spyOn(ledger, 'loadRetractions').mockImplementation(async scope => {
+      await held
+      return load(scope)
+    })
+    chatStore.getState().switchAccount('alice@example.com')
+    expect(chatStore.getState().conversations.get(CHAT)?.lastMessage).toMatchObject({ id: message.id, body: '', attachment: undefined })
 
-    expect((await saved())?.deliveryError).toEqual(UNCONFIRMED_DELIVERY_ERROR)
+    const marking = mark()
+    try {
+      expect(await saved()).toBeNull()
+      release()
+      await expect(marking).resolves.toBe(true)
+      expect(await saved()).toMatchObject({ body: message.body, attachment, deliveryError: UNCONFIRMED_DELIVERY_ERROR })
+    } finally {
+      release()
+      await marking
+    }
   })
 
   it('keeps the record when the only copy cannot be saved, and still shows the mark', async () => {

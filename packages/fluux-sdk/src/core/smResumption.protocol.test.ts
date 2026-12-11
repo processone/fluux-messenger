@@ -21,7 +21,7 @@ import { connectionStore } from '../stores/connectionStore'
 import { rosterStore } from '../stores/rosterStore'
 import * as messageCache from '../utils/messageCache'
 import * as retractionLedgerStore from '../utils/retractionLedgerStore'
-import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
+import { _clearRetractedIdentitiesForTesting, ensureRetractionLedger } from '../utils/retractedIdentities'
 import * as searchIndex from '../utils/searchIndex'
 import { setStorageScopeJid } from '../utils/storageScope'
 import { openDB } from 'idb'
@@ -976,34 +976,80 @@ describe('stream management resumption against a controlled XMPP server', { time
       { restore: 'warm reconnect', cold: false },
       { restore: 'cold reconnect', cold: true },
       { restore: 'cold account load', cold: true },
-    ])('does not republish a retracted preview on $restore', async ({ restore, cold }) => {
+      { restore: 'warm reconnect after ledger compaction', cold: false, compacted: true },
+      { restore: 'cold reconnect after ledger compaction', cold: true, compacted: true },
+      { restore: 'live reload after failed ledger reads', cold: true, failedLoads: true },
+      { restore: 'live reload after a failed cache read', cold: false, compacted: true, failedCache: true },
+    ])('does not republish a retracted preview on $restore', async ({ restore, cold, compacted, failedLoads, failedCache }) => {
       const id = `platform-two-meeting-${restore.replaceAll(' ', '-')}`
       const body = 'Meet on platform two'
       const intact = 'I have the printed tickets'
       server.sendStanza(chatStanza(`carol-tickets-${id}`, intact, `${carol}/phone`))
-      server.sendChat(id, body)
+      const archiveId = `archive-${id}`
+      server.sendStanza(chatStanza(id, body).replace('</message>',
+        `<stanza-id xmlns="${NS_STANZA_ID}" by="${alice}" id="${archiveId}"/></message>`))
       await until(() => chatStore.getState().conversations.get(bob)?.lastMessage?.id === id)
       expect(await readAck()).toBe(server.sent)
-      expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ lastMessage: { body } })
+      expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ lastMessage: { body, stanzaId: archiveId } })
       const restoreReads = blockChatSnapshot()
       expect(chatStore.getState().conversations.has(bob)).toBe(false)
       const { restoreWrites } = failMetadataWrites(chatKey, { held: true })
       retract(id)
       await readAck({ flushMetadata: false })
       await until(() => Number(server.last('a')?.attrs.h) === server.sent)
-      expect(await messageCache.getMessage('chat', bob, id)).toMatchObject({ isRetracted: true, body: '' })
-      const releaseLedger = cold ? await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id) : undefined
+      expect(await messageCache.getMessage('chat', bob, id)).toMatchObject({ stanzaId: archiveId, isRetracted: true, body: '' })
+      if (compacted) {
+        const records = (await retractionLedgerStore.loadRetractions(alice)).filter(record => record.stanzaId === archiveId)
+        expect(records).toHaveLength(1)
+        await retractionLedgerStore.persistRetractions(alice, [], records.map(record => record.key))
+        _clearRetractedIdentitiesForTesting()
+        if (!cold) expect(await ensureRetractionLedger(alice)).toBe(true)
+      }
+      const releaseLedger = cold && !failedLoads
+        ? await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
+        : undefined
+      const rejectedReads = failedLoads
+        ? vi.spyOn(retractionLedgerStore, 'loadRetractions').mockRejectedValue(new Error('Ledger temporarily unavailable'))
+        : undefined
       const previews: string[] = []
       const unsubscribe = chatStore.subscribe(state => {
         const preview = state.conversations.get(bob)?.lastMessage
         if (preview) previews.push(preview.body)
       })
       try {
-        if (releaseLedger) _clearRetractedIdentitiesForTesting()
+        if (cold) _clearRetractedIdentitiesForTesting()
         restoreReads()
         restoreWrites()
         expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ lastMessage: { body } })
-        if (restore === 'cold account load') {
+        if (rejectedReads) {
+          await chatStore.persist.rehydrate()
+          await until(() => rejectedReads.mock.calls.length >= 2)
+          expect(chatStore.getState().conversations.get(carol)?.lastMessage?.body).toBe('')
+          expect(chatStore.getState().conversations.get(bob)?.lastMessage?.body).toBe('')
+          rejectedReads.mockRestore()
+          await searchIndex.search('printed tickets')
+          expect(server.count('resume')).toBe(0)
+        } else if (failedCache) {
+          const probe = vi.spyOn(messageCache, 'readCachedRetractions')
+          const transaction = IDBDatabase.prototype.transaction
+          const faulty = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
+            if (this.name === `fluux-message-cache:${alice}` && Array.isArray(args[0]) && args[0].includes('messages-canonical') && args[1] === 'readonly') {
+              throw new DOMException('Cache read failed', 'InvalidStateError')
+            }
+            return transaction.apply(this, args)
+          })
+          try {
+            await chatStore.persist.rehydrate()
+            await until(() => probe.mock.calls.length > 0)
+            await probe.mock.results[0].value
+            expect(chatStore.getState().conversations.get(carol)?.lastMessage?.body).toBe('')
+            expect(chatStore.getState().conversations.get(bob)?.lastMessage?.body).toBe('')
+          } finally {
+            faulty.mockRestore()
+            probe.mockRestore()
+          }
+          await chatStore.persist.rehydrate()
+        } else if (restore === 'cold account load') {
           setStorageScopeJid(carol)
           chatStore.getState().switchAccount(carol)
           setStorageScopeJid(alice)
@@ -1027,6 +1073,7 @@ describe('stream management resumption against a controlled XMPP server', { time
         chatPersistence.flushKey(chatKey)
         expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ lastMessage: { id, isRetracted: true, body: '' } })
       } finally {
+        rejectedReads?.mockRestore()
         await releaseLedger?.()
         unsubscribe()
       }

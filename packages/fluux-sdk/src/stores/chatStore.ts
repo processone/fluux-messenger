@@ -67,7 +67,7 @@ import { resolveCoverageBottom } from './shared/mamCoverage'
 import { createArchiveMerge, type ArchiveMergeOptions } from './archiveMerge'
 import { createReadTracker, readFieldsOf, withDivider, type ReadStateView } from './readTracker'
 import { editLatestSnapshot, flushKey, flush as flushThrottledStorage, readQueuedRetry } from './shared/throttledStorage'
-import { ensureRetractionLedgerForArrival, isRetractionLedgerReady } from '../utils/retractedIdentities'
+import { ensureRetractionLedgerForArrival, isRetractionLedgerReady, onRetractionLedgerReady } from '../utils/retractedIdentities'
 import { scheduleDurableMaps, cancelDurableMaps, forgetAllDurableMapBaselines, noteCoverageTransition } from './shared/durableMapPersist'
 // Sliding-window bound (messages kept resident per conversation; rest live in IndexedDB + MAM).
 // Read via getResidentWindowSize() so a DEV/DEMO/TEST caller can shrink it — see shared/residentWindow.ts.
@@ -106,7 +106,17 @@ function waitForChatSnapshot(key: string) {
 
 // A placeholder keeps the preview's ordering and identity. Ordinary saves must
 // not turn this temporary display restriction into a permanent blank preview.
-const uncheckedChatPreviews = new WeakMap<Message, Message>()
+interface UncheckedChatPreview {
+  original: Message
+  checking?: Promise<void>
+}
+const uncheckedChatPreviews = new WeakMap<Message, UncheckedChatPreview>()
+let stopWaitingForPreviewLedger: (() => void) | undefined
+
+function cancelPreviewLedgerWait(): void {
+  stopWaitingForPreviewLedger?.()
+  stopWaitingForPreviewLedger = undefined
+}
 
 /**
  * Stable empty array reference to prevent infinite re-renders.
@@ -1221,7 +1231,7 @@ function serializeConversationMeta(
 ): [string, PersistedConversationMetadata][] {
   return Array.from(entries, ([id, meta]) => {
     const carry = meta.readPointer ? undefined : legacy?.get(id)
-    const unchecked = meta.lastMessage && uncheckedChatPreviews.get(meta.lastMessage)
+    const unchecked = meta.lastMessage && uncheckedChatPreviews.get(meta.lastMessage)?.original
     return [id, carry || unchecked ? { ...meta, ...carry, ...(unchecked && { lastMessage: unchecked }) } : meta]
   })
 }
@@ -1840,40 +1850,69 @@ function restoreChatSnapshot(storageKey: string): ReturnType<typeof deserializeS
 }
 
 function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
+  cancelPreviewLedgerWait()
   const scope = captureStorageScope()
   if (!scope.jid || !messageCache.isMessageCacheAvailable()) return state
   const jid = scope.jid
-  const ready = isRetractionLedgerReady(jid)
+  const epoch = chatCacheEpoch
   const maps = draftConversationMaps(state)
-  const withheld = new Map<string, { placeholder: Message; original: Message }>()
+  const withheld: Array<{ id: string; placeholder: Message; candidate: UncheckedChatPreview }> = []
   for (const [id, meta] of state.conversationMeta) {
     const original = meta.lastMessage
     if (!original) continue
-    const preview = ready ? messageCache.reconcileVerifiedChatRetraction(original, jid)
-      : messageCache.withholdChatPreview(original)
-    if (preview === original) continue
-    maps.patchMeta(id, { lastMessage: preview })
-    if (!ready) {
-      withheld.set(id, { placeholder: preview, original })
-      uncheckedChatPreviews.set(preview, original)
+    const preview = messageCache.reconcileVerifiedChatRetraction(original, jid)
+    if (preview.isRetracted) {
+      maps.patchMeta(id, { lastMessage: messageCache.withholdChatPreview(preview) })
+      continue
     }
+    const placeholder = messageCache.withholdChatPreview(original)
+    const candidate = { original }
+    withheld.push({ id, placeholder, candidate })
+    uncheckedChatPreviews.set(placeholder, candidate)
+    maps.patchMeta(id, { lastMessage: placeholder })
   }
-  if (withheld.size) {
-    const epoch = chatCacheEpoch
-    void ensureRetractionLedgerForArrival(jid).then(checked => {
-      if (!checked || !scope.isCurrent() || epoch !== chatCacheEpoch) return
+  const isCurrent = () => scope.isCurrent() && epoch === chatCacheEpoch
+  const isShown = ({ id, placeholder }: typeof withheld[number]) =>
+    chatStore.getState().conversationMeta.get(id)?.lastMessage === placeholder
+  const check = () => {
+    const checking = (async () => {
+      const ready = await ensureRetractionLedgerForArrival(jid)
+      if (!isCurrent() || !withheld.some(isShown)) return
+      if (!ready) {
+        stopWaitingForPreviewLedger = onRetractionLedgerReady(jid, () => {
+          cancelPreviewLedgerWait()
+          check()
+        })
+        return
+      }
+      const results = withheld.filter(isShown).map(item => ({
+        ...item, message: messageCache.reconcileVerifiedChatRetraction(item.candidate.original, jid),
+      }))
+      const misses = results.filter(({ message }) => !message.isRetracted)
+      const cached = await messageCache.readCachedRetractions(misses.map(({ message }) => message), jid)
+      if (!isCurrent()) return
+      for (const [index, result] of misses.entries()) {
+        if (cached.verdicts[index]) {
+          result.message = messageCache.withholdChatPreview({ ...result.message, isRetracted: true })
+        } else {
+          result.message = messageCache.reconcileVerifiedChatRetraction(result.message, jid)
+        }
+      }
       const draft = draftConversationMaps(chatStore.getState())
-      for (const [id, { placeholder, original }] of withheld) {
-        if (draft.getMeta(id)?.lastMessage !== placeholder) continue
-        draft.patchMeta(id, { lastMessage: messageCache.reconcileVerifiedChatRetraction(original, jid) })
+      for (const { id, placeholder, message } of results) {
+        if (!message.isRetracted && !cached.complete) continue
+        if (draft.getMeta(id)?.lastMessage === placeholder) draft.patchMeta(id, { lastMessage: message })
       }
       if (draft.dirty) chatStore.setState(draft.commit())
-    })
+    })()
+    for (const { candidate } of withheld) candidate.checking = checking
   }
+  if (withheld.length) check()
   return maps.dirty ? { ...state, ...maps.commit() } : state
 }
 
 function invalidateChatAccountWork(): void {
+  cancelPreviewLedgerWait()
   clearMessageIngressVersions('chat')
   forgetAllDurableMapBaselines()
   clearAllTypingTimeouts()
@@ -2804,14 +2843,22 @@ export const chatStore = createStore<ChatState>()(
           : queuedDeliveryMarks.get(key) === mark
         const canWrite = (row: DeliveryFacts) => isWanted() && !deliveryAlreadySettled(row)
         let superseded = false
+        let insertDeferred = false
         let copy: Message | undefined
         let outcome: messageCache.GuardedMessageUpdate | undefined
         try {
           await handoffMessageUpdate('chat', conversationId, isCurrent, async () => {
-            const copies = displayed()
+            let copies = displayed()
+            const unchecked = copies[0] && uncheckedChatPreviews.get(copies[0])
+            if (unchecked) {
+              await unchecked.checking
+              copies = displayed()
+            }
             if (copies.some(row => row.stanzaId || row.isRetracted)) { outcome = 'declined'; return null }
-            shownError = copies.find(deliveryAlreadySettled)?.deliveryError
-            copy = copies[0]
+            const usable = copies.filter(row => !uncheckedChatPreviews.has(row))
+            shownError = usable.find(deliveryAlreadySettled)?.deliveryError
+            copy = usable[0]
+            insertDeferred = !copy && (unchecked !== undefined || copies.length > 0)
             return target
           }, async () => {
             // The only remaining copy is saved with its mark, unless it is a message meant to stay out of history.
@@ -2838,7 +2885,8 @@ export const chatStore = createStore<ChatState>()(
         } finally {
           if (queuedDeliveryMarks.get(key) === mark) queuedDeliveryMarks.delete(key)
         }
-        return outcome !== undefined && outcome !== 'failed' && !superseded
+        // A missing row is not settled if the only insertion source is still unverified.
+        return outcome !== undefined && outcome !== 'failed' && !(insertDeferred && outcome === 'missing') && !superseded
       },
 
       clearMessageStanzaId: (conversationId, stanzaId) => {
@@ -3341,6 +3389,7 @@ export const chatStore = createStore<ChatState>()(
       },
 
       reset: () => {
+        cancelPreviewLedgerWait()
         clearMessageIngressVersions('chat')
         clearAllTypingTimeouts()
         conversationArchiveSaves.clear()
