@@ -296,7 +296,8 @@ An older pointer without the final row-order component must still match that occ
 Uncertain addressable pointers and local pointers without confirmation stay unresolved and retryable;
 normal loading or a later verified read can resolve them without fetching history for verification.
 Incoming room markers likewise require a confirmed owner, otherwise they remain pending. Direct-chat
-publication keeps its existing lookup and fallback behavior.
+publication uses the account archive pair when known. A loaded alias cannot replace a verified node
+position that was resolved from the cache or has left the loaded slice (see §6).
 
 In the DOM the ref is encoded as a row handle on `data-message-row-id`
 (`apps/fluux/src/components/conversation/messageRowIdentity.ts`), which is injective over every
@@ -432,15 +433,17 @@ operation's trust requirements.
 A read position names itself through `PointerIdentity`
 (`packages/fluux-sdk/src/core/types/readState.ts`), a two-state discriminated union:
 
-- **`addressable`** — the named message carried an archive id when the pointer was minted.
-  Direct-chat pointers are publishable as-is; room pointers also require confirmed room/account scope.
-- **`local`** — no archive id. Explicitly degraded, not degraded by omission.
+- **`addressable`** — `makeReadPointer` uses the direct chat's `ownArchiveId` and `ownArchiveBy`
+  when both are known, even without `stanzaId`. Publication checks that authority against the
+  active account. A `stanzaId` without a known pair remains a legacy fallback; room publication
+  instead requires the room/account confirmation in §4.
+- **`local`** — the row has no archive name yet. An outgoing 1:1 message may never get one if the
+  server does not echo it back. A client-generated `origin-id` is not publishable; the tracker
+  can use a publishable row at or behind the pointer instead.
 
-`makeReadPointer` (`packages/fluux-sdk/src/stores/shared/readPointer.ts`) mints
-`addressable` exactly when `message.stanzaId` is present; room publication follows §4's confirmation
-rules. `local` arises for a message whose archive id has not arrived yet —
-and, for the user's own 1:1 sends, may never arrive: the server does not echo them back, so their
-only id is the client-generated `origin-id`, which is not publishable (`mdsSideEffects.ts`).
+Direct-chat sync orders positions in the account archive. A verified node position is still
+usable off-window; a legacy alias does not supply competing order evidence. A node marker that
+cannot be ordered stays pending and must not be overwritten on the strength of an alias.
 
 What a caller should do with a missing archive id:
 

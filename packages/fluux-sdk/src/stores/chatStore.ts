@@ -1256,6 +1256,7 @@ function chatReadView(state: ChatState, conversationId: string): ReadStateView |
     divider: state.firstNewMessageMarkers.get(conversationId),
     lastMessage: meta?.lastMessage ?? conv?.lastMessage,
     pendingRemoteMarker: meta?.pendingRemoteDisplayedStanzaId ?? conv?.pendingRemoteDisplayedStanzaId,
+    displacedRemoteMarker: (meta ?? conv)?.displacedRemoteDisplayedStanzaId,
     historyFloor: meta?.historyFloor ?? conv?.historyFloor,
   }
 }
@@ -2425,6 +2426,7 @@ export const chatStore = createStore<ChatState>()(
             type: conv.type,
           }
           const existingMeta = state.conversationMeta.get(conv.id)
+          const pending = existingMeta?.displacedRemoteDisplayedStanzaId !== undefined ? existingMeta : conv
           // Extract metadata fields (frequently-changing)
           const meta: ConversationMetadata = {
             unreadCount: conv.unreadCount,
@@ -2439,7 +2441,8 @@ export const chatStore = createStore<ChatState>()(
             historyFloor: existingMeta?.historyFloor ?? conv.historyFloor ?? new Date(),
             // Archive state is owned by the archive actions, not by the caller.
             ...(existingMeta?.archivedAt ? { archivedAt: existingMeta.archivedAt } : {}),
-            pendingRemoteDisplayedStanzaId: conv.pendingRemoteDisplayedStanzaId,
+            pendingRemoteDisplayedStanzaId: pending.pendingRemoteDisplayedStanzaId,
+            displacedRemoteDisplayedStanzaId: pending.displacedRemoteDisplayedStanzaId,
           }
 
           const draft = draftConversationMaps(state)

@@ -31,7 +31,7 @@ export interface ReadMarkerMeta {
   pendingRemoteDisplayedStanzaId?: string
 }
 
-export type RemoteDisplayedResolution =
+export type RemoteDisplayedResolution = (
   /**
    * The loaded slice cannot yet order the remote marker against the local read
    * pointer — remember the stanza-id as a pending high-water mark for a later
@@ -64,6 +64,7 @@ export type RemoteDisplayedResolution =
    * placement.
    */
   | { kind: 'advanced-active'; readPointer: ReadPointer }
+) & { verifiedMarker?: ReadPointer }
 
 /**
  * Decide whether the remote marker `match` is a forward advance over `current`.
@@ -165,20 +166,17 @@ export function resolveRemoteDisplayed<T extends NotificationMessage & { stanzaI
 
   const outcome = resolveAdvance(meta.readPointer, match, messages, meta, currentFirstNewMessageRow, kind, options.cacheAnswer ?? false)
   if (outcome === 'undecidable') return stash()
+  const evidence = kind === 'chat' && scope && match.ownArchiveId === stanzaId && match.ownArchiveBy === scope
+    ? { verifiedMarker: makeReadPointer(match, kind) } : undefined
   if (outcome === 'no-advance') {
     if (options.isActive && currentFirstNewMessageRow !== undefined) {
-      return { kind: 'resolved-active', markerPointer: makeReadPointer(match, kind) }
+      return { kind: 'resolved-active', markerPointer: evidence?.verifiedMarker ?? makeReadPointer(match, kind), ...evidence }
     }
     return meta.pendingRemoteDisplayedStanzaId === stanzaId
-      ? { kind: 'clear-pending' }
-      : { kind: 'unchanged' }
+      ? { kind: 'clear-pending', ...evidence }
+      : { kind: 'unchanged', ...evidence }
   }
-  const readPointer = outcome
-
-  if (!options.isActive) {
-    return { kind: 'advanced', readPointer }
-  }
-  return { kind: 'advanced-active', readPointer }
+  return { kind: options.isActive ? 'advanced-active' : 'advanced', readPointer: outcome, ...evidence }
 }
 
 /**

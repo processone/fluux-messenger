@@ -169,8 +169,8 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
     expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
   })
 
-  // FLM-1236: an earlier alias for the candidate and a later alias for the node must not reverse the order.
-  it('publishes the true chat advance when generic stanza aliases invert the loaded order', async () => {
+  // FLM-1236: generic aliases cannot reverse the order even after the verified node row leaves the window.
+  it.each(['resident node', 'cached-only node'] as const)('publishes the true chat advance when aliases invert the order: %s', async (location) => {
     const nodeId = 'archive-juliet-5'
     const candidateId = 'archive-juliet-7'
     const olderAlias = { ...chatMessage(EXACT_CHAT, 'message-3', candidateId, 3_000),
@@ -180,9 +180,10 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
     const candidate = { ...chatMessage(EXACT_CHAT, 'message-7', 'peer-stamp-7', 7_000),
       ownArchiveId: candidateId, ownArchiveBy: OWN_BARE }
     const laterAlias = { ...chatMessage(EXACT_CHAT, 'message-9', nodeId, 9_000),
-      ownArchiveId: 'archive-juliet-9', ownArchiveBy: OWN_BARE }
+      ...(location === 'resident node' && { ownArchiveId: 'archive-juliet-9', ownArchiveBy: OWN_BARE }) }
     expect(await messageCache.saveMessages('chat', [olderAlias, node, candidate, laterAlias])).toBe(true)
-    const rows = await messageCache.getMessages('chat', EXACT_CHAT)
+    const rows = (await messageCache.getMessages('chat', EXACT_CHAT))
+      .filter(row => location === 'resident node' || row.id !== node.id)
     const store = chatStore.getState()
     store.addConversation({ id: EXACT_CHAT, name: 'Juliet', type: 'chat', unreadCount: 2 })
     chatStore.setState({ messages: new Map([[EXACT_CHAT, rows]]) })
@@ -194,13 +195,30 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
     const cleanup = setupMdsSideEffects(client as never)
     try {
       client._emit('sessionPhase', sessionPhase.fresh())
-      await vi.waitFor(() => expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.readPointer)
-        .toMatchObject({ identity: { archiveId: nodeId } }))
+      await vi.waitFor(() => {
+        const meta = chatStore.getState().conversationMeta.get(EXACT_CHAT)
+        expect(meta?.readPointer).toMatchObject({ order: { timestamp: 5_000 }, identity: { archiveId: nodeId, archiveBy: OWN_BARE } })
+        expect(meta?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+      })
       chatStore.setState(({ conversationMeta }) => ({ conversationMeta: new Map(conversationMeta).set(EXACT_CHAT, {
         ...conversationMeta.get(EXACT_CHAT)!, readPointer: makeReadPointer(candidate, 'chat'),
       }) }))
       await waitForPublishes(client.internal.mds.publishDisplayed, 1)
       expect(client.internal.mds.publishDisplayed).toHaveBeenCalledWith(EXACT_CHAT, candidateId, OWN_BARE)
+
+      if (location === 'cached-only node') {
+        const next = { ...chatMessage(EXACT_CHAT, 'message-8', undefined, 8_000),
+          ownArchiveId: 'archive-juliet-8', ownArchiveBy: OWN_BARE }
+        const mountedAlias = { ...laterAlias, stanzaId: candidateId }
+        chatStore.setState(({ conversationMeta }) => ({
+          messages: new Map([[EXACT_CHAT, [next, mountedAlias]]]),
+          conversationMeta: new Map(conversationMeta).set(EXACT_CHAT, {
+            ...conversationMeta.get(EXACT_CHAT)!, readPointer: makeReadPointer(next, 'chat'),
+          }),
+        }))
+        await waitForPublishes(client.internal.mds.publishDisplayed, 2)
+        expect(client.internal.mds.publishDisplayed).toHaveBeenLastCalledWith(EXACT_CHAT, next.ownArchiveId, OWN_BARE)
+      }
     } finally {
       cleanup()
     }

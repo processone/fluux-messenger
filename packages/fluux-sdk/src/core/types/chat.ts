@@ -193,6 +193,8 @@ export interface ConversationMetadata {
    * message arrives (see mergeMAMMessages).
    */
   pendingRemoteDisplayedStanzaId?: string
+  /** A pending marker set aside while a newer marker's legacy alias is checked. */
+  displacedRemoteDisplayedStanzaId?: string
 }
 
 /**

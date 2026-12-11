@@ -202,11 +202,9 @@ export function resolveRoomReadPointerOrder(
  * {@link CacheOrderKey}) — the caller (chat store vs. room store) always
  * knows which, and must say so.
  *
- * The identity is `addressable` exactly when the message already carries an
- * archive id. That is the free convergence path: every peer message, and every
- * MUC reflection, captures a wire name; room publication retains the current
- * room and account scope. A message with no
- * archive id mints `local`, which is honest rather than degraded-by-omission.
+ * Direct chats prefer the account archive pair to the generic stanza ID.
+ * Room publication also retains the room and account that confirmed the stamp.
+ * A row without an archive name mints a `local` pointer.
  */
 export function makeReadPointer(message: PointerSource, kind: 'chat' | 'room'): ReadPointer {
   const occupant = message.occupantId ? { occupantId: message.occupantId } : {}

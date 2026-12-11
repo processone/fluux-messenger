@@ -428,21 +428,63 @@ describe('XEP-0490 stashed marker lock', () => {
       cleanup()
     })
 
-    it('resumes the recount once a later marker is ordered, keeping the stash it superseded', async () => {
+    // FLM-1236: checking a later notification's legacy alias must not forget the original pending marker.
+    it.each(['first read', 'cache retry', 'archive merge'] as const)('resumes the recount and keeps the superseded stash: %s', async (resolution) => {
+      const hole = { ...chatRow('c-later', 'peer-later', 8_000), ownArchiveBy: OWN_BARE, ownArchiveId: 'c-s-hole' }
+      const verified = { ...C_U1, ownArchiveBy: OWN_BARE, ownArchiveId: C_U1.stanzaId }
       await messageCache.saveMessages('chat', [C_ANCHOR, C_P0, C_U1, C_U2])
       readChatUpTo(makeReadPointer(C_P0, 'chat'), 9)
       chatStore.setState((state) => ({ messages: new Map(state.messages).set(CID, [C_P0, C_U1, C_U2]) }))
-      const { client, cleanup } = await connectWithNode([{ conversationJid: CID, stanzaId: 'c-s-hole' }])
-      await vi.waitFor(() => expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe('c-s-hole'), WAIT)
+      const store = chatStore.getState()
+      const { client, cleanup } = await connectWithNode([{ conversationJid: CID, stanzaId: hole.ownArchiveId }])
+      try {
+        await store.resolvePendingRemoteDisplayedFromCache(CID)
+        expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(hole.ownArchiveId)
+        if (resolution === 'cache retry') {
+          vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementationOnce(() => {
+            throw new DOMException('Account archive index unavailable', 'UnknownError')
+          })
+          remoteDisplayed(client, CID, C_U1.stanzaId!)
+          expect(await store.resolvePendingRemoteDisplayedFromCache(CID)).toBe(false)
+          expect(chatMeta()?.readPointer?.identity.messageId).toBe(C_P0.id)
+          expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(C_U1.stanzaId)
+          await store.resolvePendingRemoteDisplayedFromCache(CID)
+        } else if (resolution === 'archive merge') {
+          const read = messageCache.readChatMessageByArchiveId
+          let releaseRead!: () => void
+          const hold = new Promise<void>(resolve => { releaseRead = resolve })
+          const fault = vi.spyOn(messageCache, 'readChatMessageByArchiveId').mockImplementationOnce(async (...args) => {
+            await hold
+            return read(...args)
+          })
+          remoteDisplayed(client, CID, C_U1.stanzaId!)
+          try {
+            expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(C_U1.stanzaId)
+            store.mergeMAMMessages(CID, [verified], {}, true, 'forward')
+            await vi.waitFor(() => expect(chatMeta()?.readPointer?.identity).toMatchObject({
+              messageId: C_U1.id, archiveBy: OWN_BARE,
+            }), WAIT)
+            expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(hole.ownArchiveId)
+          } finally {
+            releaseRead()
+            fault.mockRestore()
+          }
+        } else {
+          remoteDisplayed(client, CID, C_U1.stanzaId!)
+        }
 
-      remoteDisplayed(client, CID, C_U1.stanzaId!)
-
-      await vi.waitFor(() => {
-        expect(chatMeta()?.readPointer?.identity.messageId).toBe(C_U1.id)
-        expect(chatMeta()?.unreadCount).toBe(1)
-      }, WAIT)
-      expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe('c-s-hole')
-      cleanup()
+        await vi.waitFor(() => {
+          expect(chatMeta()?.readPointer?.identity.messageId).toBe(C_U1.id)
+          expect(chatMeta()?.unreadCount).toBe(1)
+        }, WAIT)
+        expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(hole.ownArchiveId)
+        expect(await messageCache.saveMessageWithResult('chat', hole)).toBe(true)
+        await store.resolvePendingRemoteDisplayedFromCache(CID)
+        expect(chatMeta()?.readPointer).toMatchObject({ order: { timestamp: 8_000 }, identity: { archiveId: hole.ownArchiveId } })
+        expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+      } finally {
+        cleanup()
+      }
     })
   })
 })

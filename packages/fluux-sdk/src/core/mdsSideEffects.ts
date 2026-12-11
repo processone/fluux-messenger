@@ -43,7 +43,7 @@ import {
   conversationIds,
 } from '../stores/conversationLens'
 import { createKeyedCoalescer } from '../utils/keyedCoalescer'
-import { type ReadPointer } from '../stores/shared/readPointer'
+import { isAhead, type ReadPointer } from '../stores/shared/readPointer'
 import type { PublishPosition } from '../stores/readTracker'
 import { getRoomModerationId } from '../utils/roomStanzaId'
 import { getBareJid } from './jid'
@@ -217,7 +217,7 @@ export function setupMdsSideEffects(
    * on. A marker it could NOT order is still stashed on the entity, and that is
    * the one value we must never publish over.
    */
-  function publishDecision(jid: string, stanzaId: string): 'publish' | 'skip' | 'retry' {
+  function publishDecision(jid: string, { stanzaId, readPointer }: PublishPosition): 'publish' | 'skip' | 'retry' {
     // A failed fresh-session read makes every prior-session entry unproven.
     // Until an authoritative reconnect or a current-session live update confirms
     // a JID, its position stays unpublished: delay is recoverable, overwriting a
@@ -226,15 +226,19 @@ export function setupMdsSideEffects(
 
     const nodeId = lastKnownNodeStanzaId.get(jid)
     if (!nodeId) return nodeSnapshotAuthoritative ? 'publish' : 'retry'
+    if (stanzaId === nodeId) return 'skip'
 
     const stashed = pendingRemoteDisplayed(jid) === nodeId
-    // While the node marker is stashed, a resident alias cannot outrank the account cache check.
-    const allowLegacyChatAlias = !stashed || !getStorageScopeJid()
+    const verifiedNode = !stashed && !isRoom(jid)
+      ? chatReadTracker.verifiedChatMarker(jid, nodeId, ownBareJid()) : undefined
+    // A resident alias cannot outrank a verified off-window order or a pending cache check.
+    const allowLegacyChatAlias = !verifiedNode && (!stashed || !getStorageScopeJid())
     const candidateIdx = indexOfArchiveId(jid, stanzaId, allowLegacyChatAlias)
     const nodeIdx = indexOfArchiveId(jid, nodeId, allowLegacyChatAlias)
     if (candidateIdx !== -1 && nodeIdx !== -1) {
       return candidateIdx > nodeIdx ? 'publish' : 'skip'
     }
+    if (verifiedNode) return isAhead(readPointer, verifiedNode) ? 'publish' : 'skip'
     return stashed ? 'retry' : 'publish'
   }
 
@@ -308,7 +312,7 @@ export function setupMdsSideEffects(
         lastConsideredPointerIdentity.delete(jid)
         continue
       }
-      const decision = publishDecision(jid, stanzaId)
+      const decision = publishDecision(jid, publish)
       if (decision === 'retry') {
         lastConsideredPointerIdentity.delete(jid)
         continue
@@ -319,6 +323,7 @@ export function setupMdsSideEffects(
       try {
         await client.internal.mds.publishDisplayed(jid, stanzaId, by)
         claim.settle('published')
+        if (!isRoom(jid)) chatReadTracker.noteVerifiedChatMarker(jid, readPointer)
         recordKnownNodeStanzaId(jid, stanzaId)
       } catch (error) {
         claim.settle(isDefinitivePublishRejection(error) ? 'rejected' : 'ambiguous')
@@ -417,11 +422,10 @@ export function setupMdsSideEffects(
     // would never be enqueued nor reach the node (#1142). The key means "this
     // position is handled", not "we have seen it".
     if (!publish) return
-    const { stanzaId } = publish
 
     // No regressive publish: only publish when we can show the position is not
     // behind what we believe is already on the node for this JID.
-    const decision = publishDecision(jid, stanzaId)
+    const decision = publishDecision(jid, publish)
     // Unprovable → leave the de-dup key UNCOMMITTED (same contract as the
     // unresolved case above), so the merge or activation fold that resolves the
     // stashed marker re-considers this position instead of silencing it.
