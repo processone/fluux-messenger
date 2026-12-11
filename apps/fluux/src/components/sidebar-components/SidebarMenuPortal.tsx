@@ -34,7 +34,7 @@ export function SidebarMenuPortal({ children, menuRef, position, className = 'mi
   return createPortal(
     <div
       ref={menuRef}
-      data-sidebar-row-menu
+      data-sidebar-row-menu={keyboardAnchor ? 'keyboard' : 'pointer'}
       className={`fixed fluux-popover rounded-lg py-1 z-50 select-none ${className}`}
       style={{ left: position.x, top: position.y }}
     >

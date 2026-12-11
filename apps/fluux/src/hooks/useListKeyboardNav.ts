@@ -280,6 +280,12 @@ export function useListKeyboardNav<T>({
       // Only handle if not in input, or if in our search input
       if (isInInput && !isOurSearchInput) return
 
+      // Hover can highlight another row without taking keyboard focus from this one.
+      const focusedId = focusRows && listRef.current?.contains(activeElement)
+        ? activeElement?.getAttribute(itemAttribute)
+        : null
+      const focusedIndex = focusedId ? itemIdToIndex.get(focusedId) : undefined
+
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         // Determine if we should handle Alt+arrows:
         // - If altKeyItems is provided: Alt navigates the smaller list
@@ -351,7 +357,7 @@ export function useListKeyboardNav<T>({
 
         // Calculate new index based on current state
         const pending = selectionRef.current
-        const previousIndex = pending.id !== null ? itemIdToIndex.get(pending.id) ?? -1 : pending.index
+        const previousIndex = focusedIndex ?? (pending.id !== null ? itemIdToIndex.get(pending.id) ?? -1 : pending.index)
         const { newIndex, bounced } = calculateNewIndex(previousIndex)
 
         // Update state and track selected item ID for preservation across list changes
@@ -371,9 +377,16 @@ export function useListKeyboardNav<T>({
           // Use setTimeout to ensure React has processed the state update
           setTimeout(() => onSelect(items[newIndex], newIndex), 0)
         }
-      } else if (e.key === 'Enter' && selectedIndex >= 0 && selectedIndex < items.length) {
+      } else if (e.key === 'Enter') {
+        const index = focusedIndex ?? selectedIndex
+        if (index < 0 || index >= items.length) return
         e.preventDefault()
-        onSelect(items[selectedIndex], selectedIndex)
+        if (focusedIndex !== undefined) {
+          selectionSourceRef.current = 'keyboard'
+          setIsKeyboardNav(true)
+          setSelectedIndex(index)
+        }
+        onSelect(items[index], index)
       }
     }
 

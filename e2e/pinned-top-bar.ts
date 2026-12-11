@@ -300,6 +300,26 @@ const pinnedMarker = (row: Locator) => row.getByRole('img', { name: 'Pinned', ex
 const pinMenuAction = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 const panelRow = (rows: Locator, page: Page, name: string) => rows.filter({ has: page.getByText(name, { exact: true }) })
 
+// FLM-1426: pointer hover can highlight a different row without changing its keyboard target.
+test('Enter and the keyboard menu act on the focused row despite pointer hover', async ({ page }) => {
+  await boot(page, 1280)
+  await page.locator('[data-nav="messages"]').click()
+  const rows = chatRows(page)
+  const james = panelRow(rows, page, 'James Chen')
+  const emma = panelRow(rows, page, 'Emma Wilson')
+  await james.focus()
+  await page.keyboard.press('Shift+F10')
+  await pinMenuAction(page, 'Pin chat').press('Enter')
+  await expect(james).toBeFocused()
+  await emma.hover()
+  await expect(emma).toHaveClass(/(?:^|\s)bg-fluux-hover(?:\s|$)/)
+  await page.keyboard.press('Enter')
+  await expect(page.getByRole('heading', { name: 'James Chen', exact: true })).toBeVisible()
+  await expect(james).toBeFocused()
+  await page.keyboard.press('Shift+F10')
+  await expect(pinMenuAction(page, 'Unpin chat')).toBeFocused()
+})
+
 // FLM-1426: a keyboard pin action follows the row as it moves; Alt+Arrow uses the new visual order.
 test('keyboard pinning follows the chat through reorder and leaves it in Archive when archived', async ({ page }) => {
   await boot(page, 1280)
@@ -435,6 +455,17 @@ test.describe('compact slide-over row menu', () => {
     await expect(pinMenuAction(page, 'Pin room')).toHaveCount(0)
     await expect(backdrop).toBeVisible()
     await expect(board).toBeFocused()
+
+    await board.click({ button: 'right' })
+    await expect(pinMenuAction(page, 'Pin room')).toBeVisible()
+    const last = sidebar(page).getByRole('button', { name: 'you, Online', exact: true })
+    await last.evaluate(button => (button as HTMLElement).focus({ preventScroll: true }))
+    await page.keyboard.press('Tab')
+    await expect(page.locator('[data-nav="messages"]')).toBeFocused()
+    await expect(pinMenuAction(page, 'Pin room')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(pinMenuAction(page, 'Pin room')).toHaveCount(0)
+    await expect(backdrop).toBeVisible()
   })
 })
 
