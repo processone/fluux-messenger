@@ -94,7 +94,8 @@ export interface PendingRetractionIdentity {
 export interface VerifiedRetraction {
   /**
    * `{kind}\0{entityId}\0{actorJid}\0{actorOccupantId}\0{anchor}`, where `anchor`
-   * is the first alias the record was created under. Stable across merges.
+   * starts with the first recorded alias, qualified by account archive identity when known.
+   * Stable across merges.
    */
   key: string
   kind: 'chat' | 'room'
@@ -104,9 +105,11 @@ export interface VerifiedRetraction {
   aliases: string[]
   actorJid: string
   actorOccupantId?: string
-  /** The target's archive identity, when known; see {@link PendingRetractionIdentity}. */
+  /** The target's generic stanza ID, which need not be from the account archive. */
   stanzaId?: string
   originId?: string
+  /** A verified chat archive reference, kept separately from the generic stanza ID. */
+  ownArchive?: { id: string; by: string }
   /** Epoch ms; the earliest delivery of the retraction wins. */
   retractedAt: number
   /** Epoch ms on the client's own clock; the rotation order. */
@@ -249,8 +252,23 @@ function sameModeration(a?: ModerationMetadata, b?: ModerationMetadata): boolean
     a?.moderationReason === b?.moderationReason
 }
 
+/** A Saved deletion can look up an account archive reference outside the cache's raw ID ladder. */
+export function verifiedChatArchiveAlias(id: string, by: string): string {
+  return `archive${SEP}${by}${SEP}${id}`
+}
+
+function indexedAliases(record: VerifiedRetraction): readonly string[] {
+  const archive = record.ownArchive
+  return archive ? [...record.aliases, verifiedChatArchiveAlias(archive.id, archive.by)] : record.aliases
+}
+
+function ownArchiveConflict(left: VerifiedRetraction, right: VerifiedRetraction): boolean {
+  const a = left.ownArchive, b = right.ownArchive
+  return !!(a && b && (a.id !== b.id || a.by !== b.by))
+}
+
 function indexRecord(ledger: Ledger, record: VerifiedRetraction): void {
-  for (const alias of record.aliases) {
+  for (const alias of indexedAliases(record)) {
     const key = aliasKey(record.kind, record.entityId, alias)
     let keys = ledger.byAlias.get(key)
     if (!keys) {
@@ -262,7 +280,7 @@ function indexRecord(ledger: Ledger, record: VerifiedRetraction): void {
 }
 
 function unindexRecord(ledger: Ledger, record: VerifiedRetraction): void {
-  for (const alias of record.aliases) {
+  for (const alias of indexedAliases(record)) {
     const key = aliasKey(record.kind, record.entityId, alias)
     const keys = ledger.byAlias.get(key)
     if (!keys) continue
@@ -305,17 +323,14 @@ function removeRecord(ledger: Ledger, key: string, persist: boolean): void {
 }
 
 /** The records under any of these aliases that are about the same retraction as `incoming`. */
-function matchingRecords(
-  ledger: Ledger,
-  scope: Pick<RetractionScope, 'kind' | 'entityId'>,
-  aliases: readonly string[],
-  incoming: Pick<PendingRetractionIdentity, 'actorJid' | 'actorOccupantId' | 'stanzaId' | 'originId'>
-): VerifiedRetraction[] {
+function matchingRecords(ledger: Ledger, incoming: VerifiedRetraction): VerifiedRetraction[] {
   const matches = new Map<string, VerifiedRetraction>()
-  for (const alias of aliases) {
-    for (const key of ledger.byAlias.get(aliasKey(scope.kind, scope.entityId, alias)) ?? []) {
+  for (const alias of indexedAliases(incoming)) {
+    for (const key of ledger.byAlias.get(aliasKey(incoming.kind, incoming.entityId, alias)) ?? []) {
       const record = ledger.records.get(key)
-      if (record && !matches.has(key) && sameActor(record, incoming)) matches.set(key, record)
+      if (record && !matches.has(key) && sameActor(record, incoming) && !ownArchiveConflict(record, incoming)) {
+        matches.set(key, record)
+      }
     }
   }
   return [...matches.values()].sort((a, b) => a.notedAt - b.notedAt)
@@ -328,17 +343,19 @@ function matchingRecords(
  */
 function mergeRecord(
   record: VerifiedRetraction,
-  incoming: Pick<VerifiedRetraction, 'aliases' | 'retractedAt' | 'stanzaId' | 'originId' | 'moderation'> & { notedAt?: number }
+  incoming: Pick<VerifiedRetraction, 'aliases' | 'retractedAt' | 'stanzaId' | 'originId' | 'ownArchive' | 'moderation'> & { notedAt?: number }
 ): VerifiedRetraction {
   const aliases = incoming.aliases.filter((alias) => !record.aliases.includes(alias))
   const retractedAt = Math.min(record.retractedAt, incoming.retractedAt)
   const notedAt = incoming.notedAt === undefined ? record.notedAt : Math.min(record.notedAt, incoming.notedAt)
   const stanzaId = record.stanzaId ?? incoming.stanzaId
   const originId = record.originId ?? incoming.originId
+  const ownArchive = record.ownArchive ?? incoming.ownArchive
   const moderation = mergeModerationMetadata(record.moderation, incoming.moderation)
   if (
     aliases.length === 0 && retractedAt === record.retractedAt && notedAt === record.notedAt &&
-    stanzaId === record.stanzaId && originId === record.originId && sameModeration(moderation, record.moderation)
+    stanzaId === record.stanzaId && originId === record.originId && ownArchive === record.ownArchive &&
+    sameModeration(moderation, record.moderation)
   ) return record
   return {
     ...record,
@@ -347,6 +364,7 @@ function mergeRecord(
     notedAt,
     ...(stanzaId ? { stanzaId } : {}),
     ...(originId ? { originId } : {}),
+    ...(ownArchive ? { ownArchive } : {}),
     ...(moderation ? { moderation } : {}),
   }
 }
@@ -365,7 +383,8 @@ function upsertRecord(
     insertRecord(ledger, incoming, persistIncoming)
     return
   }
-  if (matches.some((record, index) => matches.slice(index + 1).some(other => archiveIdentityConflict(record, other)))) {
+  if (matches.some((record, index) => matches.slice(index + 1).some(other =>
+    archiveIdentityConflict(record, other) || ownArchiveConflict(record, other)))) {
     for (const record of matches) {
       const merged = mergeRecord(record, incoming)
       if (merged !== record) replaceRecord(ledger, record, merged)
@@ -434,7 +453,7 @@ async function hydrate(ledger: Ledger): Promise<boolean> {
     const stored = await state.sink?.load(ledger.accountScope)
     if (!isLive(ledger)) return false
     for (const record of stored ?? []) {
-      upsertRecord(ledger, record, matchingRecords(ledger, record, record.aliases, record), false)
+      upsertRecord(ledger, record, matchingRecords(ledger, record), false)
     }
     ledger.hydrated = true
     const listeners = ledger.readyListeners
@@ -784,13 +803,15 @@ export function adoptPendingRetraction(
 export function noteRetractedIdentity(
   scope: RetractionScope,
   aliases: readonly string[],
-  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'>,
+  actor: Pick<IdentityFields, 'from' | 'occupantId' | 'stanzaId' | 'originId'> & { ownArchiveId?: string; ownArchiveBy?: string },
   retractedAt: number,
   moderation?: ModerationMetadata
 ): void {
   if (aliases.length === 0) return
   const ledger = ledgerFor(resolveAccountScope(scope.accountScope))
   const uniqueAliases = [...new Set(aliases)]
+  const ownArchive = scope.kind === 'chat' && actor.ownArchiveId && actor.ownArchiveBy
+    ? { id: actor.ownArchiveId, by: actor.ownArchiveBy } : undefined
   const incoming: VerifiedRetraction = {
     key: '',
     kind: scope.kind,
@@ -800,12 +821,16 @@ export function noteRetractedIdentity(
     ...(actor.occupantId ? { actorOccupantId: actor.occupantId } : {}),
     ...(actor.stanzaId ? { stanzaId: actor.stanzaId } : {}),
     ...(actor.originId ? { originId: actor.originId } : {}),
+    ...(ownArchive ? { ownArchive } : {}),
     retractedAt,
     notedAt: Date.now(),
     ...(moderation ? { moderation } : {}),
   }
-  incoming.key = recordKey(scope, incoming, uniqueAliases[0])
-  upsertRecord(ledger, incoming, matchingRecords(ledger, scope, uniqueAliases, incoming), true)
+  const anchor = ownArchive
+    ? [uniqueAliases[0], verifiedChatArchiveAlias(ownArchive.id, ownArchive.by), actor.originId ?? ''].join(SEP)
+    : uniqueAliases[0]
+  incoming.key = recordKey(scope, incoming, anchor)
+  upsertRecord(ledger, incoming, matchingRecords(ledger, incoming), true)
   rotateIfNeeded(ledger)
 }
 
@@ -817,8 +842,8 @@ export function noteRetractedIdentity(
 export function retractedAtForIdentity(
   scope: RetractionScope,
   aliases: readonly string[],
-  isAuthor: (record: PendingRetractionIdentity) => boolean,
-  onMatch?: (record: PendingRetractionIdentity) => void
+  isAuthor: (record: VerifiedRetraction) => boolean,
+  onMatch?: (record: VerifiedRetraction) => void
 ): number | undefined {
   const ledger = state.ledgers.get(resolveAccountScope(scope.accountScope) ?? '')
   if (!ledger) return undefined

@@ -9,7 +9,8 @@ import { buildSavedMessage } from '../utils/savedMessageBuilder'
 import { cachedDeletions } from '../utils/savedLatestCopy'
 import { localStorageMock } from '../core/sideEffects.testHelpers'
 import * as cache from '../utils/messageCache'
-import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
+import { _clearRetractedIdentitiesForTesting, ensureRetractionLedger, persistRetractionLedger } from '../utils/retractedIdentities'
+import { retractChatMessageInStorage } from './shared/retractionStorage'
 import * as ledger from '../utils/retractionLedgerStore'
 import { cancel as cancelChatSnapshot, flushKey } from './shared/throttledStorage'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/storageScope'
@@ -713,7 +714,7 @@ describe('marking a message the server never confirmed', () => {
     }
   })
 
-  it('keeps an unrelated legacy Saved entry with a reused client ID on arrival and fetch', async () => {
+  it('keeps an unrelated legacy Saved entry with a reused client ID on arrival, fetch, and notification', async () => {
     const target = lost({ stanzaId: 'archive-platform', ownArchiveId: 'archive-platform', ownArchiveBy: ACCOUNT,
       timestamp: new Date('2026-07-16T10:00:00Z'), body: 'Use the old station entrance' })
     const legacy = buildSavedMessage(lost({ originId: undefined, timestamp: new Date('2026-07-14T10:00:00Z'),
@@ -732,9 +733,93 @@ describe('marking a message the server never confirmed', () => {
 
       const deleted = await cachedDeletions([legacy, qualified], ACCOUNT)
       expect([...deleted]).toEqual([qualified.id])
+      const expectOnlyTargetDeleted = () => {
+        expect(savedStore.getState().entries[qualified.id]).toMatchObject({ text: '', deleted: true })
+        expect(savedStore.getState().entries[legacy.id]).toEqual(legacy)
+        expect(savedStore.getState().pending).toEqual({ [qualified.id]: 'publish' })
+      }
       savedStore.getState().reset()
-      savedStore.getState().reconcileFetch([legacy], undefined, deleted)
-      expect(savedStore.getState().entries[legacy.id]).toEqual(legacy)
+      savedStore.getState().reconcileFetch([legacy, qualified], undefined, deleted)
+      expectOnlyTargetDeleted()
+
+      savedStore.getState().reset()
+      savedStore.getState().reconcileFetch([legacy])
+      savedStore.getState().applyNotify({ upserts: [qualified], removedIds: [] }, deleted)
+      expectOnlyTargetDeleted()
+    } finally {
+      clearSavedLocalData(ACCOUNT, false)
+    }
+  })
+
+  it.each(['fetch', 'notification', 'pending queue'])('uses only qualified ledger identity to redact Saved text on %s', async path => {
+    const target = lost({ stanzaId: 'desk-37', ownArchiveId: 'ticket-89', ownArchiveBy: ACCOUNT,
+      originId: undefined, body: 'Use the old station entrance' })
+    const otherTarget = lost({ id: 'station-map', stanzaId: 'desk-37', ownArchiveId: 'ticket-90', ownArchiveBy: ACCOUNT,
+      originId: undefined, body: 'Use the old station map' })
+    const originOnlyTarget = lost({ id: 'meeting-plan', stanzaId: 'desk-38', originId: 'message-meeting-plan',
+      body: 'Use the old meeting point' })
+    const foreignIdCollision = buildSavedMessage(lost({ id: 'timetable', originId: undefined, stanzaId: 'desk-37',
+      ownArchiveId: 'desk-37', ownArchiveBy: ACCOUNT, body: 'Bring the printed timetable' }), ACCOUNT)
+    const unqualifiedIdCollision = buildSavedMessage(lost({ id: 'platform', originId: undefined, stanzaId: 'desk-38',
+      ownArchiveId: 'desk-38', ownArchiveBy: ACCOUNT, body: 'Wait at platform four' }), ACCOUNT)
+    const otherAuthority = buildSavedMessage(lost({ id: 'directions', originId: undefined, ownArchiveId: 'ticket-89',
+      ownArchiveBy: CHAT, body: 'I will wait outside the station' }), ACCOUNT)
+    const otherAuthor = buildSavedMessage({ ...originOnlyTarget, from: CHAT, isOutgoing: false, body: 'Take the earlier train' }, ACCOUNT)
+    const proven = [
+      buildSavedMessage({ ...target, id: 'archived-platform' }, ACCOUNT),
+      buildSavedMessage(otherTarget, ACCOUNT),
+      buildSavedMessage({ ...originOnlyTarget, ownArchiveId: 'meeting-89', ownArchiveBy: ACCOUNT }, ACCOUNT),
+    ]
+    const intact = [foreignIdCollision, unqualifiedIdCollision, otherAuthority, otherAuthor]
+    const items = [...intact, ...proven]
+    clearSavedLocalData(ACCOUNT, false)
+    try {
+      if (path === 'pending queue') {
+        for (const item of items) expect(savedStore.getState().save(item)).toBe(true)
+        savedStore.getState().reset()
+      }
+      await retractChatMessageInStorage(CHAT, { ...target, ownArchiveId: undefined, ownArchiveBy: undefined }, {}, ACCOUNT)
+      await retractChatMessageInStorage(CHAT, target, {}, ACCOUNT)
+      await retractChatMessageInStorage(CHAT, otherTarget, {}, ACCOUNT)
+      await retractChatMessageInStorage(CHAT, originOnlyTarget, {}, ACCOUNT)
+      expect(await persistRetractionLedger(ACCOUNT)).toBe(true)
+      expect(await cache.getMessages('chat', CHAT)).toEqual([])
+
+      savedStore.getState().reset()
+      _clearRetractedIdentitiesForTesting()
+      expect(await ensureRetractionLedger(ACCOUNT)).toBe(true)
+      if (path === 'fetch') savedStore.getState().reconcileFetch(items)
+      else if (path === 'notification') savedStore.getState().applyNotify({ upserts: items, removedIds: [] })
+      else savedStore.getState().hydratePending()
+
+      for (const item of intact) {
+        expect(savedStore.getState().entries[item.id]).toEqual(item)
+        expect(savedStore.getState().pending[item.id]).toBe(path === 'pending queue' ? 'publish' : undefined)
+      }
+      for (const item of proven) {
+        expect(savedStore.getState().entries[item.id]).toMatchObject({ text: '', deleted: true })
+        expect(savedStore.getState().pending[item.id]).toBe('publish')
+      }
+    } finally {
+      clearSavedLocalData(ACCOUNT, false)
+    }
+  })
+
+  it('does not use a raw replay match to certify an account archive deletion in the Saved ledger', async () => {
+    const retired = lost({ stanzaId: 'desk-37', originId: undefined, body: 'Use the old station entrance' })
+    const accountCopy = lost({ id: 'timetable', stanzaId: 'desk-37', originId: undefined,
+      ownArchiveId: 'desk-37', ownArchiveBy: ACCOUNT, body: 'Bring the printed timetable' })
+    const intact = buildSavedMessage(accountCopy, ACCOUNT)
+    clearSavedLocalData(ACCOUNT, false)
+    try {
+      await retractChatMessageInStorage(CHAT, retired, {}, ACCOUNT)
+      await cache.saveMessages('chat', [accountCopy])
+      expect(await persistRetractionLedger(ACCOUNT)).toBe(true)
+      _clearRetractedIdentitiesForTesting()
+      expect(await ensureRetractionLedger(ACCOUNT)).toBe(true)
+
+      savedStore.getState().reconcileFetch([intact])
+      expect(savedStore.getState().entries[intact.id]).toEqual(intact)
       expect(savedStore.getState().pending).toEqual({})
     } finally {
       clearSavedLocalData(ACCOUNT, false)

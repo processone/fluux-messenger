@@ -591,7 +591,11 @@ function enforceRetraction(
     const retainModeration = (record: PendingRetractionIdentity) => {
       if (record.moderation) moderation = { ...moderation, ...record.moderation }
     }
-    const verifiedAt = retractedAtForIdentity(scope, verifiedAliases, isThisMessagesRetraction, retainModeration)
+    let verifiedOrigin = false
+    const verifiedAt = retractedAtForIdentity(scope, verifiedAliases, isThisMessagesRetraction, record => {
+      retainModeration(record)
+      verifiedOrigin ||= !!next.originId && next.originId === record.originId
+    })
     const pendingAt = adoptPendingRetraction(
       scope,
       scope.kind === 'room'
@@ -605,7 +609,10 @@ function enforceRetraction(
     const times = [next.retractedAt, verifiedAt, pendingAt].filter((time): time is number => time !== undefined)
     if (times.length > 0) {
       const retractedAt = Math.min(...times)
-      noteRetractedIdentity(scope, verifiedAliases, next, retractedAt, moderation)
+      // A replay inheriting a bare-ID tombstone cannot certify a new account archive pair.
+      const target = scope.kind === 'chat' && next.ownArchiveId && pendingAt === undefined && !verifiedOrigin
+        ? { ...next, ownArchiveId: undefined, ownArchiveBy: undefined } : next
+      noteRetractedIdentity(scope, verifiedAliases, target, retractedAt, moderation)
       next = { ...next, isRetracted: true, retractedAt, ...moderation }
     }
   }
@@ -665,6 +672,9 @@ function tombstoneCarries(row: StoredMessage | StoredRoomMessage, record: Verifi
   if (entityId !== record.entityId) return false
   const occupantId = 'occupantId' in row ? row.occupantId : undefined
   if (occupantId && record.actorOccupantId && occupantId !== record.actorOccupantId) return false
+  // Saved must still find the qualified tombstone by its archive ID after compaction.
+  const archive = record.ownArchive
+  if (archive && (row.stanzaId !== archive.id || row.ownArchiveId !== archive.id || row.ownArchiveBy !== archive.by)) return false
   return !archiveIdentityConflict(row, record) && record.aliases.every(alias => row.identityKeys.includes(alias))
 }
 
