@@ -13,12 +13,12 @@
 
 import type { SideEffectHost } from './sideEffectHost'
 import type { SessionPhase } from './types'
-import { chatStore } from '../stores/chatStore'
+import { chatStore, registerChatReadContextLoader } from '../stores/chatStore'
 import { catchUpSeed } from '../stores/shared/messageTimeline'
 import { connectionStore } from '../stores/connectionStore'
 import { NS_MAM } from './namespaces'
 import { logInfo } from './logger'
-import { getDomain } from './jid'
+import { getBareJid, getDomain } from './jid'
 import {
   isConnectionError,
   MAM_CACHE_LOAD_LIMIT,
@@ -56,6 +56,22 @@ export function setupChatSideEffects(
   // catch-up cursor excludes messages received this session so a live message
   // can't poison it and silently skip the offline gap (parity with rooms / Bug A).
   let sessionStartTime: number | undefined
+
+  const ownsReadContext = () => {
+    const connection = connectionStore.getState()
+    const jid = client.getJid?.()
+    return connection.status === 'online' && !!connection.jid && !!jid && client.isConnected() &&
+      getBareJid(jid) === getBareJid(connection.jid) && connection.serverInfo?.features?.includes(NS_MAM) === true
+  }
+  let unregisterReadContextLoader: (() => void) | undefined
+  async function loadReadContext(id: string, marker: string, isCurrent: () => boolean): Promise<void> {
+    if (chatStore.getState().conversations.get(id)?.type !== 'chat') return
+    try {
+      await client.internal.mam.loadConversationReadContext?.(id, marker, () => ownsReadContext() && isCurrent())
+    } catch (error) {
+      if (isCurrent() && !isConnectionError(error)) logInfo('Chat: read context unavailable; opening cached history')
+    }
+  }
 
   /**
    * Triggers MAM fetch for the active conversation if needed.
@@ -174,6 +190,8 @@ export function setupChatSideEffects(
   // needs no MAM catch-up: the server replays undelivered stanzas.
   const unsubscribePhase = client.internal.on('sessionPhase', (next) => {
     phase = next
+    unregisterReadContextLoader?.()
+    unregisterReadContextLoader = registerChatReadContextLoader(ownsReadContext, loadReadContext)
     if (next.kind === 'resumed') {
       if (debug) console.log('[SideEffects] Chat: SM resumption — skipping MAM catchup')
 
@@ -250,6 +268,7 @@ export function setupChatSideEffects(
   )
 
   return () => {
+    unregisterReadContextLoader?.()
     unsubscribeConversation()
     unsubscribePhase()
     unsubscribeConnection()

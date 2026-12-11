@@ -359,6 +359,24 @@ results refresh the sidebar previews as they arrive.
 - Runs at **concurrency 2** to be gentle on the server.
 - Errors are silently ignored per conversation (best-effort).
 
+#### Opening a direct chat at a synced read position
+
+A fresh-session XEP-0490 item can arrive before archive discovery creates its
+conversation. The sync side effect retains the item and applies it once the
+conversation exists; a marker alone does not create a conversation.
+
+Direct-chat activation first tries to resolve a pending marker from the local
+cache. On a miss, an online client with MAM locates the marked entry by archive
+ID and reads forward from that exact cursor in the peer's archive. It saves the
+entry and the bounded landing page as detached history, preserving archive gaps
+rather than inferring coverage. A publication that resolves to an earlier row
+does not cancel an unresolved marker's lookup. Activation uses one five-second
+budget and only places the unread divider within the known stretch after the
+synced anchor. If that stretch ends at a gap before any incoming row, the anchor
+is an automatic fallback for this conversation, not a jump that replaces a saved
+position or an explicit target. With no available anchor, activation falls back
+to local history. This does not change room activation.
+
 ### 3. Roster Discovery (new conversations)
 
 Runs after conversation catch-up, subject to an hourly cooldown. A pass with

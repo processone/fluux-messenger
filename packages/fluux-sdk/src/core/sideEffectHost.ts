@@ -58,6 +58,7 @@ export interface MamSideEffectHost {
     messages: ArchivePosition[],
     options?: CatchUpHistoryOptions
   ): Promise<void>
+  loadConversationReadContext?(conversationId: string, marker: string, isCurrent: () => boolean): Promise<void>
   catchUpRoom(roomJid: string, sessionStartTime?: number): Promise<void>
   catchUpRoomHistory(
     roomJid: string,
@@ -140,6 +141,7 @@ export interface E2EEWarmupHost {
  */
 export interface SideEffectHost extends SDKEventSource {
   isConnected(): boolean
+  getJid?(): string | null
   /** Re-runs decryption for payloads stashed while the key was unavailable. */
   retryPendingDecrypts(): Promise<number>
   /** Null until an identity is logged in — every caller must handle that. */

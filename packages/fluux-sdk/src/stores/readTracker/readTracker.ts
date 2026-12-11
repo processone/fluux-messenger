@@ -774,7 +774,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
      * Returns false when the store does not hold the entity, which leaves marking it active to
      * the caller.
      */
-    activate(entityId: string): boolean {
+    activate(entityId: string, dividerThrough?: number): boolean {
       remoteDividerAdvances.clear(entityId)
       // Synchronously, before the write below makes this activation visible to renders: the view
       // only ever reports against the generation this produces.
@@ -798,7 +798,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
             historyFloor: view.historyFloor,
             firstNewMessageRow: view.divider,
           },
-          view.messages,
+          dividerThrough === undefined ? view.messages : view.messages.filter(row => +row.timestamp <= dividerThrough),
           kind,
         )
         unreadCount = activated.unreadCount
