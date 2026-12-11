@@ -64,7 +64,7 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
   const { t } = useTranslation()
   // Use useChatActive instead of useChat to avoid subscribing to the conversation list.
   // This prevents re-renders during background MAM sync of other conversations.
-  const { activeConversation, firstNewMessageRow, firstNewMessageIsProvisional, firstNewMessageCount, readPointerRow, activeMessages, activeMessageIngressVersion, activeTypingUsers, sendMessage, sendReaction, sendCorrection, retractMessage, retryMessage, sendChatState, isArchived, archiveConversation, unarchiveConversation, setDraft, getDraft, clearDraft, activeAnimation, sendEasterEgg, clearAnimation, clearFirstNewMessageId, advanceReadPointer, activeHistoryState, fetchOlderHistory, loadMessagesAround, loadNewer, recenterToLatest, windowAtLiveEdge, continueChatCatchUp, targetMessageId, clearTargetMessageId } = useChatActive()
+  const { activeConversation, firstNewMessageRow, firstNewMessageIsProvisional, firstNewMessageCount, readPointerRow, openingReadAnchor, activeMessages, activeMessageIngressVersion, activeTypingUsers, sendMessage, sendReaction, sendCorrection, retractMessage, retryMessage, sendChatState, isArchived, archiveConversation, unarchiveConversation, setDraft, getDraft, clearDraft, activeAnimation, sendEasterEgg, clearAnimation, clearFirstNewMessageId, advanceReadPointer, activeHistoryState, fetchOlderHistory, loadMessagesAround, loadNewer, recenterToLatest, windowAtLiveEdge, continueChatCatchUp, targetMessageId, clearTargetMessageId } = useChatActive()
   detectRenderLoop('ChatView', activeMessageIngressVersion)
   const interiorPlacementVersion = useChatStore((state) => {
     const id = state.activeConversationId
@@ -336,6 +336,7 @@ export function ChatView({ onBack, onSwitchToMessages, onSearchInConversation, o
           firstNewMessageIsProvisional={firstNewMessageIsProvisional}
           firstNewMessageCount={firstNewMessageCount}
           readPointerRow={readPointerRow}
+          openingReadAnchor={openingReadAnchor}
           unreadCount={activeConversation.unreadCount}
           targetMessageId={targetMessageId}
           clearTargetMessageId={clearTargetMessageId}
@@ -414,6 +415,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   firstNewMessageIsProvisional,
   firstNewMessageCount,
   readPointerRow,
+  openingReadAnchor,
   unreadCount,
   targetMessageId,
   clearTargetMessageId,
@@ -466,6 +468,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   firstNewMessageIsProvisional?: boolean
   firstNewMessageCount?: number
   readPointerRow?: MessageRowRef
+  openingReadAnchor?: { conversationId: string; row: MessageRowRef }
   /** The canonical unread count fed to every numeric surface
    *  MessageList renders (divider, floating pill, FAB badge) via the shared formatUnreadCount. */
   unreadCount?: number
@@ -591,6 +594,7 @@ export const ChatMessageList = memo(function ChatMessageList({
         firstNewIsProvisional: firstNewMessageIsProvisional,
         firstNewCount: firstNewMessageCount,
         readPointerRow,
+        openingReadAnchor,
         unreadCount,
         onSeen: onMessageSeen,
         onClear: clearFirstNewMessageId,

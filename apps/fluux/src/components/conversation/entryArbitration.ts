@@ -29,9 +29,12 @@ export type EntryBranch =
   | 'saved-position'
   | 'unread-marker'
   | 'defer-to-target'
+  | 'synced-anchor'
   | 'live-edge'
 
 export interface EntryArbitrationInput {
+  conversationId: string
+  syncedAnchor?: { conversationId: string; messageId: string }
   persistedAction: PersistedEntryAction
   /** Read pointer the saved position was written against. */
   savedReadPositionId: string | undefined
@@ -64,20 +67,32 @@ export interface EntryArbitration {
   entersAtBottom: boolean
 }
 
+type SyncedTailInput = Pick<EntryArbitrationInput,
+  'conversationId' | 'syncedAnchor' | 'readPointerId' | 'lastMessageId' | 'firstUnreadMessageId'>
+
+function scopedSyncedAnchorId(input: Pick<SyncedTailInput, 'conversationId' | 'syncedAnchor'>): string | undefined {
+  const anchor = input.syncedAnchor
+  return anchor && anchor.conversationId === input.conversationId ? anchor.messageId : undefined
+}
+
+function pointerNamesLiveEdge(input: SyncedTailInput): boolean {
+  return input.firstUnreadMessageId === undefined &&
+    input.readPointerId !== undefined &&
+    input.readPointerId === input.lastMessageId &&
+    // The gap anchor can be the last downloaded row without being the live edge.
+    input.readPointerId !== scopedSyncedAnchorId(input)
+}
+
 /**
  * Does an already-resolved synced read pointer invalidate the saved position?
  *
- * All five conditions matter. Dropping any one of them lets a saved position lose to a pointer that
+ * All conditions matter. Dropping any one of them lets a saved position lose to a pointer that
  * is not actually newer, or lets a genuine unread divider be skipped.
  */
 export function isSyncedLiveEdgeEntry(input: EntryArbitrationInput): boolean {
   return (
     input.persistedAction === 'restore-position' &&
-    // An unread divider is a stronger, more specific signal; never override it here.
-    input.firstUnreadMessageId === undefined &&
-    input.readPointerId !== undefined &&
-    // The pointer must name the newest row we hold, not merely some newer row.
-    input.readPointerId === input.lastMessageId &&
+    pointerNamesLiveEdge(input) &&
     // Equal pointers mean the saved position already reflects this read state.
     input.readPointerId !== input.savedReadPositionId
   )
@@ -94,7 +109,9 @@ export function arbitrateEntry(input: EntryArbitrationInput): EntryArbitration {
       ? 'unread-marker'
       : input.targetMessageId
         ? 'defer-to-target'
-        : 'live-edge'
+        : scopedSyncedAnchorId(input) !== undefined
+          ? 'synced-anchor'
+          : 'live-edge'
 
   return {
     syncedLiveEdgeSupersedes,
@@ -105,16 +122,12 @@ export function arbitrateEntry(input: EntryArbitrationInput): EntryArbitration {
   }
 }
 
-export interface LateSyncedLiveEdgeInput {
+export interface LateSyncedLiveEdgeInput extends SyncedTailInput {
   /** Entry armed the watch for this conversation. */
   armedForConversation: string | undefined
-  conversationId: string
   staticMode: boolean
   /** The reader has taken over, so no automatic correction may follow. */
   hasGenuineInput: boolean
-  firstUnreadMessageId: string | undefined
-  readPointerId: string | undefined
-  lastMessageId: string | undefined
   /** Pointer the armed restore was written against. */
   armedSavedReadPositionId: string | undefined
 }
@@ -129,8 +142,5 @@ export function shouldSupersedeWithLateSyncedLiveEdge(
 ): boolean {
   if (input.armedForConversation !== input.conversationId) return false
   if (input.staticMode || input.hasGenuineInput) return false
-  if (input.firstUnreadMessageId !== undefined) return false
-  if (input.readPointerId === undefined) return false
-  if (input.readPointerId !== input.lastMessageId) return false
-  return input.readPointerId !== input.armedSavedReadPositionId
+  return pointerNamesLiveEdge(input) && input.readPointerId !== input.armedSavedReadPositionId
 }

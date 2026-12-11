@@ -1098,7 +1098,8 @@ export function beginSavedPositionRun(
     conversationId,
     'saved-position-entry-reachability',
     null,
-    () => executor.reachability(request.desired, executor.loadAround ? 'available' : 'unavailable'),
+    () => executor.reachability(request.desired,
+      request.source.reason !== 'synced-anchor' && executor.loadAround ? 'available' : 'unavailable'),
   )
   if (!reachability) return null
   if (!reachabilityMatchesRequest(request, reachability)) return null
@@ -1111,7 +1112,8 @@ export function beginSavedPositionRun(
 
 export function driveSavedPosition(r: Runner, run: SavedRun): void {
   if (!r.isCurrent(run) || run.loop) return
-  const loadAround = r.loadAroundStatus(run)
+  // Synced entry uses only the anchor already hydrated within the opening budget.
+  const loadAround = run.request.source.reason === 'synced-anchor' ? 'unavailable' : r.loadAroundStatus(run)
   const reachability = r.probe<ReachabilityFacts | null>(
     conversationOf(run),
     'saved-position-reachability',

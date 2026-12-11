@@ -23,6 +23,7 @@ import {
   correctionReferences,
   type CorrectionReferences,
   chatArchiveConflict,
+  chatArchivePair,
   sameChatMessage,
   isMessageRow,
   sharesChatRecoveryIdentity,
@@ -83,6 +84,7 @@ import { backfillArchiveIds, sortMessagesByTimestamp } from './shared/messageArr
 import { archiveMoment, revivesArchivedConversation } from './shared/archiveRevival'
 import { noteSavedCopyChanged } from './savedStore'
 import { timedActivation } from '../utils/measure'
+import { raceDeadline } from '../utils/deadline'
 
 const STORAGE_KEY_BASE = 'xmpp-chat-storage'
 const CHAT_STORAGE_UNAVAILABLE = Symbol('chat storage unavailable')
@@ -210,6 +212,70 @@ function conversationIdsByActivity(
 // Monotonic token so a slow cache read from a superseded activateConversation
 // call can't overwrite a newer activation when it finally resolves
 let activationToken = 0
+
+type ReadContextLoader = (conversationId: string, marker: string, isCurrent: () => boolean) => Promise<void>
+const readContextLoaders = new Set<{ ownsConnection: () => boolean; load: ReadContextLoader }>()
+
+export function registerChatReadContextLoader(ownsConnection: () => boolean, load: ReadContextLoader): () => void {
+  const loader = { ownsConnection, load }
+  readContextLoaders.add(loader)
+  return () => { readContextLoaders.delete(loader) }
+}
+
+async function hydrateSyncedChatReadContext(
+  id: string, startingRead: ConversationMetadata | undefined, activationCurrent: () => boolean,
+): Promise<void> {
+  const readMeta = () => chatStore.getState().conversationMeta.get(id)
+  const initial = startingRead?.pendingRemoteDisplayedStanzaId ? startingRead : readMeta()
+
+  const target = () => {
+    const meta = readMeta()
+    // Publication order does not order archive rows. Let the forward-only resolver
+    // decide where the pending marker falls, even if a different marker just resolved.
+    if (meta?.pendingRemoteDisplayedStanzaId) return meta.pendingRemoteDisplayedStanzaId
+    const pointer = meta?.readPointer
+    // A background exact-ID lookup can resolve the marker before its page is cached.
+    if (initial?.pendingRemoteDisplayedStanzaId && pointer !== initial.readPointer && pointer?.identity.state === 'addressable') {
+      return pointer.identity.archiveId
+    }
+  }
+  let waiting = true
+  const current = () => waiting && activationCurrent()
+  const hydrate = async () => {
+    const attempted = new Set<string>()
+    while (current()) {
+      const marker = target()
+      if (!marker) return
+      const meta = readMeta()
+      const pointer = meta?.readPointer?.identity
+      const cached = meta?.pendingRemoteDisplayedStanzaId === marker
+        ? await chatReadTracker.resolvePendingFromCache(id)
+        : pointer?.state === 'addressable' && await messageCache.getChatMessageByArchiveId(id, marker).then(row =>
+          !!row && (pointer.archiveBy
+            ? row.ownArchiveId === marker && row.ownArchiveBy === pointer.archiveBy
+            : !chatArchivePair(row) && row.id === pointer.messageId && row.stanzaId === marker))
+      if (!current()) return
+      if (target() !== marker) continue
+      // A restored marker can use the completed in-flight write, but may not fetch twice.
+      if (cached || attempted.has(marker)) return
+
+      const loader = [...readContextLoaders].reverse().find(candidate => candidate.ownsConnection())
+      if (!loader) return
+      attempted.add(marker)
+      // An earlier legacy alias can temporarily park the farther pending marker.
+      await loader.load(id, marker, () => current() &&
+        (target() === marker || readMeta()?.displacedRemoteDisplayedStanzaId === marker))
+      if (!current()) return
+      if (target() === marker) await chatReadTracker.resolvePendingFromCache(id, { afterWrite: true })
+    }
+  }
+  try {
+    // One opening budget even if another device publishes while a request is in flight.
+    await raceDeadline(hydrate(), 5_000, () => { waiting = false })
+  } finally {
+    waiting = false
+  }
+}
 
 function getScopedStorageKey(jid?: string | null): string {
   return buildScopedStorageKey(STORAGE_KEY_BASE, jid)
@@ -814,6 +880,7 @@ interface ChatState {
   activationPending: boolean
   /** The conversation the newest activateConversation call asked for, set when it starts (null when it asked for none). */
   activationTarget: string | null
+  openingReadAnchor?: { conversationId: string; row: MessageRowRef }
   // Archived conversation IDs - hidden from main list but reappear on new activity
   archivedConversations: Set<string>
   // Typing indicators: conversationId -> Set of JIDs currently typing (ephemeral, not persisted)
@@ -900,7 +967,7 @@ interface ChatState {
   archivedConversationSidebarIds: () => string[]
 
   // Actions
-  setActiveConversation: (id: string | null) => void
+  setActiveConversation: (id: string | null, readContext?: { anchor: MessageRowRef; through: number }) => void
   /**
    * Hydrate the conversation's recent history from the IndexedDB cache, then mark it active.
    *
@@ -2005,7 +2072,7 @@ function stampLegacyArchiveMoments(
   }
 }
 
-function createEmptyChatState(): Pick<ChatState, 'conversationEntities' | 'conversationMeta' | 'conversations' | 'messages' | 'activeConversationId' | 'activationPending' | 'activationTarget' | 'archivedConversations' | 'typingStates' | 'activeAnimation' | 'drafts' | 'mamQueryStates' | 'conversationGaps' | 'conversationCoverage' | 'pendingRetractions' | 'previewDeliverySources' | 'targetMessageId' | 'firstNewMessageMarkers' | 'firstNewMessageCounts' | 'windowAtLiveEdge' | 'lastArrivedMessage' | 'interiorPlacementVersions'> {
+function createEmptyChatState(): Pick<ChatState, 'conversationEntities' | 'conversationMeta' | 'conversations' | 'messages' | 'activeConversationId' | 'activationPending' | 'activationTarget' | 'openingReadAnchor' | 'archivedConversations' | 'typingStates' | 'activeAnimation' | 'drafts' | 'mamQueryStates' | 'conversationGaps' | 'conversationCoverage' | 'pendingRetractions' | 'previewDeliverySources' | 'targetMessageId' | 'firstNewMessageMarkers' | 'firstNewMessageCounts' | 'windowAtLiveEdge' | 'lastArrivedMessage' | 'interiorPlacementVersions'> {
   return {
     conversationEntities: new Map(),
     conversationMeta: new Map(),
@@ -2014,6 +2081,7 @@ function createEmptyChatState(): Pick<ChatState, 'conversationEntities' | 'conve
     activeConversationId: null,
     activationPending: false,
     activationTarget: null,
+    openingReadAnchor: undefined,
     archivedConversations: new Set(),
     typingStates: new Map(),
     activeAnimation: null,
@@ -2324,8 +2392,8 @@ export const chatStore = createStore<ChatState>()(
         return conversationIdsByActivity(conversations, archivedConversations, true)
       },
 
-      setActiveConversation: (id) => {
-  const prevId = get().activeConversationId
+      setActiveConversation: (id, readContext) => {
+        const prevId = get().activeConversationId
         // Skip if already the active conversation (prevents duplicate side effects).
         if (id === prevId) return
         // Only the active conversation keeps its messages resident; the durable copy stays in
@@ -2334,8 +2402,10 @@ export const chatStore = createStore<ChatState>()(
         if (prevId && prevId !== id) {
           set((state) => withChatMessageWindow(state, prevId, { messages: null }) ?? state)
         }
+        // Scope the fallback before publishing the new active id; it must not appear as a later jump.
+        set({ openingReadAnchor: id && readContext ? { conversationId: id, row: readContext.anchor } : undefined })
         // The tracker marks the conversation active with the divider it derives, in one write.
-        if (!id || !chatReadTracker.activate(id)) set({ activeConversationId: id })
+        if (!id || !chatReadTracker.activate(id, readContext?.through)) set({ activeConversationId: id })
         // After the active id has moved, so the recount does not see this conversation as active.
         if (prevId && prevId !== id) chatReadTracker.deactivate(prevId)
       },
@@ -2343,14 +2413,25 @@ export const chatStore = createStore<ChatState>()(
       activateConversation: timedActivation('roomOpen:chat', async (id) => {
         const token = ++activationToken
         set({ activationTarget: id })
+        let readContext: { anchor: MessageRowRef; through: number } | undefined
         if (id) {
+          const currentEntity = captureChatCacheRead(id)
+          const activationCurrent = () => token === activationToken && currentEntity()
+          const activationCancelled = () => {
+            if (activationCurrent()) return false
+            if (token === activationToken && get().activationTarget === id) {
+              set({ activationPending: false, activationTarget: null })
+            }
+            return true
+          }
           // Signal the hydration window so the UI can hold a neutral surface
           // instead of flashing the empty state while the cache read is in flight.
+          const startingRead = get().conversationMeta.get(id)
           set({ activationPending: true })
           await get().loadMessagesFromCache(id, { limit: 100 })
           // A newer activation started while the cache read was in flight: it owns
           // the pending flag now, so bail without clearing it.
-          if (token !== activationToken) return
+          if (activationCancelled()) return
           // XEP-0490: fold any pending remote read position into readPointer
           // BEFORE setActiveConversation derives the new-message divider. The fresh
           // session MDS seed runs before messages load, so the marker is stashed as
@@ -2384,7 +2465,14 @@ export const chatStore = createStore<ChatState>()(
               })
             }
           }
+          const syncedOpening = !!(startingRead?.pendingRemoteDisplayedStanzaId ??
+            get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId)
           foldOnce('latest slice')
+
+          if (syncedOpening) {
+            await hydrateSyncedChatReadContext(id, startingRead, activationCurrent)
+            if (activationCancelled()) return
+          }
 
           // Resume anchor: if the read pointer is deeper than the latest-100
           // slice, reload the window AROUND it (IndexedDB only) so the entry
@@ -2392,29 +2480,35 @@ export const chatStore = createStore<ChatState>()(
           // read sitting above it. The fold above ran first — it may have
           // advanced the pointer to the synced position.
           //
-          // The DIVIDER does not depend on this load. `onActivate` derives it by
-          // cache POSITION — the first renderable incoming message strictly
-          // after the pointer in `(timestamp, tiebreak)` order — so an
-          // off-slice pointer places it exactly as well as a resident one. The
-          // stale-pointer fallback ladder that made an off-slice pointer a
-          // degraded case is gone. What a cache miss costs is CONTEXT: the
-          // latest slice is kept, the divider lands wherever the boundary falls
-          // inside it, and MAM catch-up heals the cache for the next open.
+          // `onActivate` can compare the first renderable incoming row against
+          // an off-slice pointer. Bringing the anchor into the window also
+          // gives a synced opening somewhere to land if a known gap prevents
+          // identifying the first unread row.
           const pointerRow = rowRefOfPointer(get().conversationMeta.get(id)?.readPointer)
           if (pointerRow) {
             const loaded = get().messages.get(id) ?? []
             if (findMessageRowIndex(loaded, pointerRow) === -1) {
               await get().loadMessagesAroundFromCache(id, pointerRow)
-              if (token !== activationToken) return
+              if (activationCancelled()) return
               // Retry against the post-load slice: it may now contain both the
               // local pointer and remote marker needed for archive-index ordering.
               foldOnce('around slice')
             }
           }
+          if (syncedOpening) {
+            const state = get()
+            const pointer = state.conversationMeta.get(id)?.readPointer
+            const anchor = rowRefOfPointer(pointer)
+            if (pointer && anchor && findMessageRowIndex(state.messages.get(id) ?? [], anchor) !== -1) {
+              // A later cached row beyond a known hole cannot identify the first unread row.
+              const gap = getGapList(state.conversationGaps, id).find(gap => (gap.end ?? Infinity) > pointer.order.timestamp)
+              if (gap) readContext = { anchor, through: gap.start }
+            }
+          }
         }
         // Set active and clear pending atomically (same React commit) so the view
         // swaps straight from loading surface to content with no empty-state frame.
-        get().setActiveConversation(id)
+        get().setActiveConversation(id, readContext)
         set({ activationPending: false })
       }),
 

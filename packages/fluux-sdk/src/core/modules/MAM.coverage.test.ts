@@ -11,7 +11,7 @@ import type { SDKEvents } from '../types/sdk-events'
 import type { Message, RoomMessage } from '../types'
 import { createStoreBindings, type StoreRefs } from '../../bindings/storeBindings'
 import { roomStore, _resetRoomReadStateForTesting } from '../../stores/roomStore'
-import { chatStore } from '../../stores/chatStore'
+import { chatStore, registerChatReadContextLoader } from '../../stores/chatStore'
 import { connectionStore } from '../../stores/connectionStore'
 import { ignoreStore } from '../../stores/ignoreStore'
 import { makeReadPointer } from '../../stores/shared/readPointer'
@@ -26,7 +26,7 @@ const ROOM = 'room@conference.example.test'
 const PEER = 'peer@example.test'
 const SELF = 'me@example.test'
 type Kind = 'room' | 'chat'
-type Entry = { id: string; at: number; body?: string; reaction?: boolean }
+type Entry = { id: string; at: number; body?: string; reaction?: boolean; stanzaAlias?: string }
 type Page = { entries: Entry[]; complete?: boolean }
 const first: Entry = { id: 'first', at: 2000, body: 'First message' }
 const latest: Entry = { id: 'latest', at: 3000, body: 'Latest message' }
@@ -89,6 +89,8 @@ function harness(kind: Kind) {
   stores.room.getRoom.mockImplementation(jid => roomStore.getState().getRoom(jid))
   stores.room.getRoomCoverage.mockImplementation(jid => roomStore.getState().getRoomCoverage(jid))
   stores.chat.getConversationCoverage.mockImplementation(jid => chatStore.getState().getConversationCoverage(jid))
+  stores.chat.saveDateLookupPage.mockImplementation((jid, rows, reachesLive) =>
+    chatStore.getState().saveDateLookupPage(jid, rows, reachesLive))
   const collectors = new Map<string, (stanza: Element) => void>()
   let pages: Page[] = []
   const sent: Element[] = []
@@ -112,6 +114,7 @@ function harness(kind: Kind) {
               xml('delay', { xmlns: 'urn:xmpp:delay', stamp: new Date(entry.at).toISOString() }),
               xml('message', { xmlns: 'jabber:client', from: row(entry).from, to: SELF,
                 type: kind === 'room' ? 'groupchat' : 'chat', id: entry.id },
+              ...(entry.stanzaAlias ? [xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: entry.stanzaAlias })] : []),
               ...(entry.body ? [xml('body', {}, entry.body)]
                 : entry.reaction ? [xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: 'archive-latest' }, xml('reaction', {}, '👍'))]
                 : [xml('received', { xmlns: 'urn:xmpp:chat-markers:0', id: 'acknowledged-message' })]))))))
@@ -148,12 +151,31 @@ function harness(kind: Kind) {
       pages = [...nextPages]
       return kind === 'room' ? mam.queryRoomArchive({ roomJid: id, ...options }) : mam.queryArchive({ with: id, ...options })
     },
+    async openAtArchiveMarker(marker: string, nextPages: Page[]) {
+      pages = [...nextPages]
+      chatStore.getState().setActiveConversation(null)
+      chatStore.getState().applyRemoteDisplayed(id, marker)
+      const unregister = registerChatReadContextLoader(() => true, mam.loadConversationReadContext.bind(mam))
+      try {
+        await chatStore.getState().activateConversation(id)
+      } finally {
+        unregister()
+      }
+    },
     async cached(entry: Entry) {
       return kind === 'room' ? cache.getMessageByStanzaId('room', id, `archive-${entry.id}`)
         : cache.getMessageByStanzaId('chat', id, `archive-${entry.id}`)
     },
   }
 }
+
+it('opens after the exact archive entry when its stanza alias differs (FLM-1479)', async () => {
+  const h = harness('chat')
+  const anchor = { ...first, stanzaAlias: 'live-platform-directions' }
+  await h.openAtArchiveMarker('archive-first', [{ entries: [anchor] }, { entries: [latest], complete: true }])
+  expect(chatStore.getState().firstNewMessageMarkers.get(PEER)?.id).toBe('latest')
+  expect(await cache.getChatMessageByArchiveId(PEER, 'archive-first')).toMatchObject({ stanzaId: 'live-platform-directions' })
+})
 
 describe.each(['room', 'chat'] as const)('%s coverage through MAM and durable store bindings', kind => {
   it('clears unread when the first archive entry is a receipt without a cache row', async () => {
