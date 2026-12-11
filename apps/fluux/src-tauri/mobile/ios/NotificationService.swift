@@ -25,7 +25,6 @@ final class NotificationService: UNNotificationServiceExtension {
         let diagnostic: (PreviewDecision, Int?) -> Void = { decision, duration in
             record([.init(decision: decision, time: Date().timeIntervalSince1970, durationMs: duration)])
         }
-        delivery.diagnostic = diagnostic
         diagnostic(.received, nil)
         let tag = String(request.identifier.prefix(8))
         guard NotificationPresentation.belongsToSignedInAccount(request.content, names: names) else {
@@ -94,8 +93,8 @@ final class NotificationService: UNNotificationServiceExtension {
             }
         }
         // Every decision from here on says how this push's own body was handled.
-        delivery.diagnostic = { [transport] decision, duration in
-            record([.init(decision: decision, time: Date().timeIntervalSince1970, durationMs: duration, transport: transport)])
+        delivery.diagnostic = { [transport] decision, duration, lookup in
+            record([.init(decision: decision, time: Date().timeIntervalSince1970, durationMs: duration, transport: transport, lookup: lookup)])
         }
         delivery.begin(content, completion: finish)
         let sender = (content.userInfo["from"] as? String).flatMap(NotificationPresentation.bareJid)

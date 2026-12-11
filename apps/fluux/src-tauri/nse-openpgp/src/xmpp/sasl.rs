@@ -240,9 +240,15 @@ pub(super) fn sign_in(
     if (fast_only || purpose == Purpose::Invalidate) && !fast {
         return Err(FastUnavailable.into());
     }
-    match auth {
+    let result = match auth {
         Some(auth) => sasl2(x, r, auth, fast, purpose, issued),
         None => legacy(x, r, features, opening),
+    };
+    if !fast && r.password.is_empty() && !r.fast_token.is_empty() {
+        // No credential was sent. Keep the existing error for retry and token bookkeeping.
+        result.context(Reason::FastUnavailable)
+    } else {
+        result
     }
 }
 
@@ -300,11 +306,6 @@ mod tests {
         features: Node,
     ) -> (Result<()>, Option<FastToken>, Vec<String>) {
         exchange_for(Purpose::Session, replies, r, features)
-    }
-
-    fn fast_only(r: Request, features: Node) -> (Result<()>, Vec<String>) {
-        let (result, _, sent) = exchange_with((Purpose::Session, true), vec![], r, features);
-        (result, sent)
     }
 
     fn exchange_for(
@@ -514,22 +515,52 @@ mod tests {
         assert!(result.unwrap_err().is::<Refused>());
     }
 
+    fn request_without_credential_write(password: &str) -> Request {
+        let mut r = request("stored-token", password);
+        r.gate = Some(Arc::new(|_| {
+            panic!("a missing mechanism must not reach the credential gate")
+        }));
+        r
+    }
+
     #[test]
     fn an_endpoint_without_fast_is_skipped_while_another_may_offer_it() {
-        let (result, sent) = fast_only(request("stored-token", "synthetic"), features(false));
+        let (result, _, _) = exchange_with(
+            (Purpose::Session, true),
+            vec![],
+            request_without_credential_write("synthetic"),
+            features(false),
+        );
         assert!(result.unwrap_err().is::<FastUnavailable>());
-        assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn token_only_lookup_reports_absent_fast_without_sending_a_credential() {
+        // Missing FAST and an explicit token refusal need different diagnostic reasons.
+        let sasl2_without_fast = xml::parse(format!(
+            "<features xmlns='{STREAM}'><authentication xmlns='{SASL2}'><mechanism>PLAIN</mechanism><inline><bind xmlns='{BIND2}'/></inline></authentication></features>"
+        ).as_bytes()).unwrap();
+        for (offered, refused_before_diagnostics) in
+            [(features(false), false), (sasl2_without_fast, true)]
+        {
+            let (result, _, _) = exchange(vec![], request_without_credential_write(""), offered);
+            let error = result.unwrap_err();
+            assert!(matches!(
+                Reason::failure(&error, false),
+                Reason::FastUnavailable
+            ));
+            assert_eq!(error.is::<Refused>(), refused_before_diagnostics);
+        }
     }
 
     #[test]
     fn invalidation_needs_fast_on_the_endpoint() {
-        let (result, _, sent) = exchange_for(
+        let (result, _, _) = exchange_for(
             Purpose::Invalidate,
             vec![],
-            request("stored-token", ""),
+            request_without_credential_write(""),
             features(false),
         );
         assert!(result.unwrap_err().is::<FastUnavailable>());
-        assert!(sent.is_empty());
     }
 }

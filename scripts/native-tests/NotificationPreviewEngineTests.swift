@@ -70,8 +70,10 @@ private enum Server {
 @_cdecl("fluux_nse_cancel") func fakeCancel(_ handle: UnsafeMutableRawPointer) {}
 @_cdecl("fluux_nse_preview_gated") func fakePreview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
                                              _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int,
+                                             _ lookup: UnsafeMutablePointer<UInt8>, _ lookupCapacity: Int,
                                              _ gate: @convention(c) (UnsafeMutableRawPointer?, @convention(c) (UnsafeMutableRawPointer?) -> Void, UnsafeMutableRawPointer?) -> Bool,
                                              _ context: UnsafeMutableRawPointer?) -> Int {
+    if lookupCapacity > 0 { lookup[0] = 0 }
     Server.requireFileLock()
     // The real engine hands the gate its credential write after a socket's TLS check.
     if Server.retireBeforeAuthentication { Server.capability = false }
