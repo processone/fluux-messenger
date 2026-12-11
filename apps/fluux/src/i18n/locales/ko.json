@@ -1643,6 +1643,7 @@
         "archiveView": "보관 보기",
         "eventsView": "이벤트 보기",
         "adminView": "관리자 보기",
+        "closeConversation": "대화 닫기",
         "findInConversation": "대화에서 찾기",
         "nextMatch": "다음 일치",
         "previousMatch": "이전 일치",

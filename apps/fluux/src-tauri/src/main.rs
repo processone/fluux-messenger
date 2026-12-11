@@ -1976,12 +1976,13 @@ fn main() {
                     .item(&PredefinedMenuItem::fullscreen(app, Some("Toggle Full Screen"))?)
                     .build()?;
 
-                // Window menu
+                // The predefined Close item binds Cmd+W before the webview sees it.
+                let close_window_item = MenuItem::with_id(app, "close_window", "Close", true, None::<&str>)?;
                 let window_menu = SubmenuBuilder::new(app, "Window")
                     .item(&PredefinedMenuItem::minimize(app, None)?)
                     .item(&PredefinedMenuItem::maximize(app, Some("Zoom"))?)
                     .separator()
-                    .item(&PredefinedMenuItem::close_window(app, None)?)
+                    .item(&close_window_item)
                     .build()?;
 
                 // Help menu with GitHub link and log access
@@ -2007,6 +2008,17 @@ fn main() {
                 let log_dir_for_menu = log_dir.clone();
                 app.on_menu_event(move |app_handle, event| {
                     match event.id().as_ref() {
+                        "close_window" => {
+                            let _ = app_handle.run_on_main_thread(|| {
+                                use objc2::{sel, MainThreadMarker};
+                                use objc2_app_kit::NSApplication;
+
+                                let mtm = MainThreadMarker::new().expect("AppKit menu action runs on the main thread");
+                                // Keep the predefined item's responder action, including CloseRequested for the main window.
+                                let app = NSApplication::sharedApplication(mtm);
+                                unsafe { app.sendAction_to_from(sel!(performClose:), None, None) };
+                            });
+                        }
                         "github" => {
                             let _ = app_handle.opener().open_url("https://github.com/processone/fluux-messenger", None::<&str>);
                         }

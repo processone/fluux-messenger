@@ -1643,6 +1643,7 @@
         "archiveView": "Arkiv",
         "eventsView": "Begivenheder",
         "adminView": "Administration",
+        "closeConversation": "Luk samtalen",
         "findInConversation": "Find i samtale",
         "nextMatch": "Næste match",
         "previousMatch": "Forrige match",
