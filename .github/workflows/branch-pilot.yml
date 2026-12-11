@@ -180,7 +180,10 @@ jobs:
       - *controller
       - *candidate
       - *node
-      - *isolation
+      - name: Prepare trusted APT and install process and filesystem isolation
+        run: |
+          scripts/ci-browser-apt.sh
+          sudo apt-get install -y bubblewrap
       - *prepare-inputs
       - *download-inputs
       - run: node scripts/branch-pilot-isolation.mjs run npm ci
