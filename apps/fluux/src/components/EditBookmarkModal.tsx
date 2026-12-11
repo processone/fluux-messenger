@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { type Room } from '@fluux/sdk'
 import { useModalInput } from '@/hooks'
 import { ModalShell } from './ModalShell'
+import { DialogFormActions } from './DialogFormActions'
 
 interface EditBookmarkModalProps {
   room: Room
@@ -107,23 +108,12 @@ export function EditBookmarkModal({
           <p className="text-sm text-fluux-error">{error}</p>
         )}
 
-        {/* Actions */}
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 px-4 py-2 text-fluux-text bg-fluux-bg rounded hover:bg-fluux-hover transition-colors"
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            type="submit"
-            disabled={saving || !nickname.trim()}
-            className="flex-1 px-4 py-2 text-fluux-text-on-accent bg-fluux-brand rounded hover:bg-fluux-brand/80 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            {saving ? t('common.saving') : t('common.save')}
-          </button>
-        </div>
+        <DialogFormActions
+          cancelLabel={t('common.cancel')}
+          submitLabel={saving ? t('common.saving') : t('common.save')}
+          submitDisabled={saving || !nickname.trim()}
+          onCancel={onClose}
+        />
       </form>
     </ModalShell>
   )
