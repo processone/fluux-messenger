@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Plus, Ban } from 'lucide-react'
-import { Tooltip } from '../Tooltip'
+import { SidebarTooltip as Tooltip } from './SidebarTooltip'
 import { OverflowMenu, type OverflowMenuItem } from '../OverflowMenu'
 import { SIDEBAR_HEADER_ICON_BTN } from './types'
 

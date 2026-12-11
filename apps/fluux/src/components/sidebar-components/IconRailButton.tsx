@@ -1,5 +1,5 @@
 import React from 'react'
-import { Tooltip } from '../Tooltip'
+import { SidebarTooltip as Tooltip } from './SidebarTooltip'
 
 interface IconRailButtonProps {
   icon: React.ComponentType<{ className?: string }>

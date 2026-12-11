@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { Archive, Plus } from 'lucide-react'
-import { Tooltip } from '../Tooltip'
+import { SidebarTooltip as Tooltip } from './SidebarTooltip'
 import { SIDEBAR_HEADER_ICON_BTN } from './types'
 
 interface MessagesHeaderActionsProps {
