@@ -19,33 +19,38 @@ vi.mock('@fluux/sdk/react', async () => {
 
 import { usePinAction, useAppBarShown } from './usePinnedConversations'
 
-// Intent: pin and unpin entries show only where the bar shows (desktop shell, or web at desktop width with a mouse).
+// FLM-1426: chat and room pin actions work independently of the app bar and use the same account list.
 describe('usePinAction', () => {
   beforeEach(() => {
     env.shell = 'web'; env.desktop = true; env.hover = true
     pinnedStore.setState({ pins: [] })
   })
 
-  it('offers "Pin to top bar" and then "Unpin from top bar" once toggled', () => {
-    const { result } = renderHook(() => usePinAction('a@x.org', 'chat'))
-    expect(result.current?.label).toBe('pins.pinToTopBar')
+  it('pins a chat by its bare address on narrow web and unpins it from the same action', () => {
+    env.desktop = false
+    const { result } = renderHook(() => usePinAction('emma@fluux.chat/phone', 'chat'))
+    expect(result.current?.label).toBe('pins.pinChat')
     act(() => result.current!.toggle())
-    expect(pinnedStore.getState().pins.map(p => [p.jid, p.kind])).toEqual([['a@x.org', 'chat']])
-    expect(result.current?.label).toBe('pins.unpinFromTopBar')
+    expect(pinnedStore.getState().pins.map(p => [p.jid, p.kind])).toEqual([['emma@fluux.chat', 'chat']])
+    expect(result.current?.label).toBe('pins.unpinChat')
     act(() => result.current!.toggle())
     expect(pinnedStore.getState().pins).toEqual([])
   })
 
-  it('is absent on a narrow web window', () => {
-    env.desktop = false
-    const { result } = renderHook(() => usePinAction('a@x.org', 'chat'))
-    expect(result.current).toBeNull()
+  it('pins a room independently of the hover gate and leaves a different kind alone', () => {
+    env.hover = false
+    const room = 'design@conference.fluux.chat'
+    const { result } = renderHook(() => usePinAction(room, 'room'))
+    expect(result.current?.label).toBe('pins.pinRoom')
+    act(() => result.current!.toggle())
+    expect(result.current?.label).toBe('pins.unpinRoom')
+    const { result: chat } = renderHook(() => usePinAction(room, 'chat'))
+    expect(chat.current).toBeNull()
+    expect(pinnedStore.getState().pins).toEqual([{ jid: room, kind: 'room' }])
   })
 
-  it('is absent on web without a mouse (touch)', () => {
-    env.hover = false
-    const { result } = renderHook(() => usePinAction('a@x.org', 'room'))
-    expect(result.current).toBeNull()
+  it('offers no action without a valid conversation address', () => {
+    expect(renderHook(() => usePinAction('', 'chat')).result.current).toBeNull()
   })
 
   it('is present in the desktop shell even when the window is narrow or touch-like', () => {

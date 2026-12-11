@@ -33,9 +33,8 @@ for navigation and the command palette.
   sidebar's unread signals, with the open conversation highlighted. Contact pins
   also show the sidebar's live presence pill, including in the `+N` menu. Room
   pins do not show presence. A click opens the conversation as the command
-  palette does. Pins are added from the chat/room row menus and header menus
-  ("Pin to top bar"), and live in a synced private PEP node
-  (`docs/XEP-PINNED_CONVERSATIONS.md`) with a local copy. Right-click or
+  palette does. The bar uses the same synced account pins as Messages and Rooms.
+  Right-click or
   Shift+F10 on a chip offers Unpin, Move left and Move right; pointer-event drag
   also reorders (HTML drag and drop is blocked by
   the Tauri window on Windows). Chips that do not fit fold into a `+N` menu so
@@ -47,8 +46,8 @@ for navigation and the command palette.
   screen wherever the bar shows; it matches the physical key and works while typing.
   Ctrl/Cmd+1 to 9 open pins 1 to 9 in the desktop app only. A chip's tooltip shows its
   current shortcut when it has one. The Pinned conversations section of Keyboard
-  Shortcuts lists the available pin commands. The bar, and so pins, are absent on
-  touch and narrow web windows.
+  Shortcuts lists the available pin commands. The bar is absent on touch and
+  narrow web windows, but sidebar pinning still works.
 
 Settings is intentionally **not** in the bar, it already lives in the sidebar
 rail, so duplicating it would be redundant. The account/identity panel likewise
@@ -88,6 +87,19 @@ below the 768px breakpoint and use the single-pane layout. The app bar still
 remains present at every width in the native desktop shell: macOS needs it as
 the surface behind the overlaid traffic lights, Windows needs it as the title
 bar, and Linux retains its desktop navigation and drag region.
+
+## Conversation pins on any screen
+
+Right-click or press and hold a chat or room in its list, or open the current
+conversation's header menu. Choose **Pin chat** or **Pin room**. The same menu
+can unpin it. Pins are stored once per account in a [private synced list](XEP-PINNED_CONVERSATIONS.md),
+with a local copy for offline use and servers without support.
+
+Messages and Rooms mark their pinned rows and put them first, below any request
+or invitation banner. Pins scroll with the other rows. Reordering the app-bar
+chips also changes their order in each list. Archived chats keep their place in
+Archive, and an unjoined room without a bookmark does not get a row until it is
+eligible again.
 
 ## Windows: the bar is the title bar
 

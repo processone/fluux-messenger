@@ -1,16 +1,14 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
+import type { roomStore } from '@fluux/sdk/stores'
+import { BOARD_ROOM_JID, DESIGN_ROOM_JID, ROOM_JID } from '../apps/fluux/src/demo/constants'
 import { bootDemo } from './harness/demoBoot'
-
-// Intent: a person pins a chat and a room from their sidebar rows, sees them as chips in
-// the top bar, reorders them, opens one, and unpins from the keyboard; on a narrow
-// window there is no bar and no pin entry.
 
 const chips = (page: Page) => page.getByTestId('pinned-chips').locator('[data-pin-jid]')
 const names = (page: Page) => chips(page).locator(':scope > span[dir="auto"]').allTextContents()
 
-async function boot(page: Page, width: number) {
-  await page.setViewportSize({ width, height: 844 })
+async function boot(page: Page, width: number, height = 844) {
+  await page.setViewportSize({ width, height })
   await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
   await bootDemo(page, '/demo.html?tutorial=false')
   await page.evaluate(() => (window as unknown as { __demoClient: DemoClient }).__demoClient.stopAnimation())
@@ -22,17 +20,17 @@ test('pins a chat and a room, reorders them, opens one and saves the order', asy
 
   await page.locator('[data-nav="messages"]').click()
   await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
-  await page.getByRole('button', { name: 'Pin to top bar' }).click()
+  await page.getByRole('button', { name: 'Pin chat' }).click()
   await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
 
   await page.locator('[data-nav="rooms"]').click()
   await page.getByRole('complementary').getByText('Design Review', { exact: true }).click({ button: 'right' })
-  await page.getByRole('button', { name: 'Pin to top bar' }).click()
+  await page.getByRole('button', { name: 'Pin room' }).click()
   await expect.poll(() => names(page)).toEqual(['Emma Wilson', 'Design Review'])
 
   // The row menu now offers the opposite action; pinning twice adds nothing.
   await page.getByRole('complementary').getByText('Design Review', { exact: true }).click({ button: 'right' })
-  await expect(page.getByRole('button', { name: 'Unpin from top bar' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Unpin room' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect.poll(() => names(page)).toEqual(['Emma Wilson', 'Design Review'])
 
@@ -67,17 +65,17 @@ test('pins and unpins from the conversation header menu', async ({ page }) => {
   await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
   await page.getByRole('button', { name: 'More actions' }).click()
-  await page.getByRole('menuitem', { name: 'Pin to top bar' }).click()
+  await page.getByRole('menuitem', { name: 'Pin chat' }).click()
   await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
 
   await page.locator('[data-nav="rooms"]').click()
   await page.getByRole('complementary').getByText('Design Review', { exact: true }).click()
   await page.getByRole('button', { name: 'Room actions' }).click()
-  await page.getByRole('menuitem', { name: 'Pin to top bar' }).click()
+  await page.getByRole('menuitem', { name: 'Pin room' }).click()
   await expect.poll(() => names(page)).toEqual(['Emma Wilson', 'Design Review'])
 
   await page.getByRole('button', { name: 'Room actions' }).click()
-  await page.getByRole('menuitem', { name: 'Unpin from top bar' }).click()
+  await page.getByRole('menuitem', { name: 'Unpin room' }).click()
   await expect.poll(() => names(page)).toEqual(['Emma Wilson'])
 })
 
@@ -134,13 +132,13 @@ for (const { os, navigatorPlatform, modifier, firstKey, range, toggle } of [
 
     await page.keyboard.press('Control+?')
     await expect(pinHelp(page).getByText('Open pinned conversation', { exact: true })).toBeVisible()
-    await expect(pinHelp(page).getByText('Pin to top bar / Unpin from top bar', { exact: true })).toBeVisible()
+    await expect(pinHelp(page).getByText('Pin or unpin conversation', { exact: true })).toBeVisible()
     await expect(pinHelp(page).locator('kbd')).toHaveText([range, toggle])
     await page.keyboard.press('Escape')
     await expect(help(page)).toHaveCount(0)
 
     await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
-    await page.getByRole('button', { name: 'Pin to top bar', exact: true }).click()
+    await page.getByRole('button', { name: 'Pin chat', exact: true }).click()
     const emma = chips(page).filter({ hasText: 'Emma Wilson' })
     await emma.hover()
     const tooltip = page.getByRole('tooltip').filter({ has: page.getByText('Emma Wilson', { exact: true }) })
@@ -152,7 +150,7 @@ for (const { os, navigatorPlatform, modifier, firstKey, range, toggle } of [
 
     await page.locator('[data-nav="rooms"]').click()
     await page.getByRole('complementary').getByText('Design Review', { exact: true }).click({ button: 'right' })
-    await page.getByRole('button', { name: 'Pin to top bar', exact: true }).click()
+    await page.getByRole('button', { name: 'Pin room', exact: true }).click()
     await page.keyboard.press(`${modifier}+Digit1`)
     await expect(emma).toHaveAttribute('aria-current', 'true')
     const design = chips(page).filter({ hasText: 'Design Review' })
@@ -181,14 +179,14 @@ test('shows only the available pinning shortcut in wide web help', async ({ page
   await page.addInitScript(() => Object.defineProperty(navigator, 'platform', { value: 'Linux x86_64' }))
   await boot(page, 1280)
   await page.keyboard.press('Control+?')
-  await expect(pinHelp(page).getByText('Pin to top bar / Unpin from top bar', { exact: true })).toBeVisible()
+  await expect(pinHelp(page).getByText('Pin or unpin conversation', { exact: true })).toBeVisible()
   await expect(pinHelp(page).locator('kbd')).toHaveText(['Alt+P'])
   await expect(help(page).getByText('Open pinned conversation', { exact: true })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(help(page)).toHaveCount(0)
 
   await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
-  await page.getByRole('button', { name: 'Pin to top bar', exact: true }).click()
+  await page.getByRole('button', { name: 'Pin chat', exact: true }).click()
   const emma = chips(page).filter({ hasText: 'Emma Wilson' })
   await expect(emma).not.toHaveAttribute('aria-keyshortcuts')
   await emma.hover()
@@ -197,14 +195,21 @@ test('shows only the available pinning shortcut in wide web help', async ({ page
   await expect(tooltip.locator('kbd')).toHaveCount(0)
 })
 
-test('shows no bar and no pin entry on a narrow window', async ({ page }) => {
+test('offers a pin entry without the app bar or Alt+P on a narrow window', async ({ page }) => {
   await boot(page, 390)
   await page.locator('[data-nav="messages"]').click()
   await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click({ button: 'right' })
-  await expect(page.getByRole('button', { name: /top bar/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Pin chat', exact: true })).toBeVisible()
   await expect(page.getByTestId('pinned-chips')).toHaveCount(0)
   await page.keyboard.press('Escape')
-  await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click()
+  await sidebar(page).getByRole('button', { name: /recruiter/i }).click()
+  const preview = page.getByRole('main')
+  await expect(preview.getByText('Message request', { exact: true })).toBeVisible()
+  await expect(preview.getByRole('button', { name: 'More actions', exact: true })).toHaveCount(0)
+  await page.keyboard.press('Alt+KeyP')
+  expect(await page.evaluate(() => localStorage.getItem('fluux:pinned-conversations'))).toBeNull()
+  await preview.getByRole('button', { name: 'Back', exact: true }).click()
+  await sidebar(page).getByText('Emma Wilson', { exact: true }).click()
   await page.keyboard.press('Alt+KeyP')
   await expect(page.getByTestId('pinned-chips')).toHaveCount(0)
   expect(await page.evaluate(() => localStorage.getItem('fluux:pinned-conversations'))).toBeNull()
@@ -219,7 +224,7 @@ test('keeps 160 px of the bar free while pins fold into +N', async ({ page }) =>
   expect(total).toBeGreaterThanOrEqual(6)
   for (let i = 0; i < total; i++) {
     await rows.nth(i).click({ button: 'right' })
-    await page.getByRole('button', { name: 'Pin to top bar' }).click()
+    await page.getByRole('button', { name: 'Pin chat' }).click()
   }
   await expect.poll(async () => (await chips(page).count())).toBeGreaterThan(0)
   const freeWidth = () => page.evaluate(() => {
@@ -254,11 +259,11 @@ test('shows live presence on pinned contacts in the bar and overflow, but never 
   await page.locator('[data-nav="messages"]').click()
   for (const name of ['James Chen', 'Sophia Rodriguez', 'Olivia Park', 'Mia Thompson', 'Liam Brooks', 'Ava Martinez', 'Emma Wilson']) {
     await sidebar.getByText(name, { exact: true }).click({ button: 'right' })
-    await page.getByRole('button', { name: 'Pin to top bar' }).click()
+    await page.getByRole('button', { name: 'Pin chat' }).click()
   }
   await page.locator('[data-nav="rooms"]').click()
   await sidebar.getByText('Design Review', { exact: true }).click({ button: 'right' })
-  await page.getByRole('button', { name: 'Pin to top bar' }).click()
+  await page.getByRole('button', { name: 'Pin room' }).click()
 
   const contactPill = contactPin.locator('.rounded-full.border-2')
   const roomPill = roomPin.locator('.rounded-full.border-2')
@@ -286,3 +291,187 @@ test('shows live presence on pinned contacts in the bar and overflow, but never 
   const menuBackground = await roomPin.locator('..').evaluate(menu => getComputedStyle(menu).backgroundColor)
   await expect(contactPill).toHaveCSS('border-top-color', menuBackground)
 })
+
+const sidebar = (page: Page) => page.getByRole('complementary')
+const chatRows = (page: Page) => sidebar(page).locator('[data-conv-id]')
+const roomRows = (page: Page) => sidebar(page).locator('[data-room-jid]')
+const rowIds = (rows: Locator, attr: string) => rows.evaluateAll((elements, name) => elements.map((row) => row.getAttribute(name)), attr)
+const pinnedMarker = (row: Locator) => row.getByRole('img', { name: 'Pinned', exact: true })
+const pinMenuAction = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+const panelRow = (rows: Locator, page: Page, name: string) => rows.filter({ has: page.getByText(name, { exact: true }) })
+
+// FLM-1426: a keyboard pin action follows the row as it moves; Alt+Arrow uses the new visual order.
+test('keyboard pinning follows the chat through reorder and leaves it in Archive when archived', async ({ page }) => {
+  await boot(page, 1280)
+  await page.locator('[data-nav="messages"]').click()
+  const rows = chatRows(page)
+  const emma = 'emma@fluux.chat'
+  const james = 'james@fluux.chat'
+  const emmaRow = rows.and(page.locator(`[data-conv-id="${emma}"]`))
+  const jamesRow = rows.and(page.locator(`[data-conv-id="${james}"]`))
+  await expect(jamesRow).toBeVisible()
+  const initial = await rowIds(rows, 'data-conv-id')
+  const remaining = initial.filter(id => id !== emma && id !== james)
+
+  await jamesRow.focus()
+  await page.keyboard.press('Shift+F10')
+  await expect(pinMenuAction(page, 'Pin chat')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(jamesRow).toBeFocused()
+  await expect(pinnedMarker(jamesRow)).toHaveCount(1)
+  await expect(jamesRow.getByRole('button')).toHaveCount(0)
+  await emmaRow.click({ button: 'right' })
+  await pinMenuAction(page, 'Pin chat').click()
+  await expect.poll(() => rowIds(rows, 'data-conv-id')).toEqual([james, emma, ...remaining])
+
+  await chips(page).filter({ hasText: 'Emma Wilson' }).click({ button: 'right' })
+  await page.getByRole('button', { name: 'Move left', exact: true }).click()
+  await expect.poll(() => rowIds(rows, 'data-conv-id')).toEqual([emma, james, ...remaining])
+  await expect(sidebar(page).getByRole('heading', { name: /Message requests/ })).toBeVisible()
+  await expect(emmaRow.locator('.sidebar-row-time')).toBeVisible()
+
+  await emmaRow.click()
+  await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+  await page.keyboard.press('Control+Alt+ArrowDown')
+  await expect(page.getByRole('heading', { name: 'James Chen', exact: true })).toBeVisible()
+  await sidebar(page).locator('.focus-zone').focus()
+  await page.keyboard.press('ArrowUp')
+  await expect(emmaRow).toBeFocused()
+
+  await jamesRow.click({ button: 'right' })
+  await pinMenuAction(page, 'Archive').click()
+  await expect(jamesRow).toHaveCount(0)
+  await expect(chips(page).filter({ hasText: 'James Chen' })).toBeVisible()
+  await page.getByRole('button', { name: 'Show archived conversations' }).click()
+  await expect(pinnedMarker(jamesRow)).toHaveCount(1)
+  await jamesRow.click({ button: 'right' })
+  await pinMenuAction(page, 'Unpin chat').click()
+  await expect(pinnedMarker(jamesRow)).toHaveCount(0)
+  await expect(jamesRow).toHaveCount(1)
+})
+
+// FLM-1426: pinned bookmarks use the existing room entry but Alt+Arrow skips them until joined.
+test('room pins leave section counts and joined-only keyboard eligibility intact', async ({ page }) => {
+  await boot(page, 1280)
+  await page.locator('[data-nav="rooms"]').click()
+  await page.evaluate(jid => {
+    const { __roomStore } = window as unknown as { __roomStore: typeof roomStore }
+    __roomStore.getState().updateRoom(jid, { joined: false, isBookmarked: true })
+  }, BOARD_ROOM_JID)
+  const rows = roomRows(page)
+  const board = rows.and(page.locator(`[data-room-jid="${BOARD_ROOM_JID}"]`))
+  const design = rows.and(page.locator(`[data-room-jid="${DESIGN_ROOM_JID}"]`))
+  await expect(sidebar(page).getByRole('heading', { name: 'Bookmarked — 1', exact: true })).toBeVisible()
+  await board.click({ button: 'right' })
+  await pinMenuAction(page, 'Pin room').click()
+  await design.click({ button: 'right' })
+  await pinMenuAction(page, 'Pin room').click()
+  await expect.poll(() => rowIds(rows, 'data-room-jid')).toEqual([BOARD_ROOM_JID, DESIGN_ROOM_JID, ROOM_JID])
+  await expect(pinnedMarker(board)).toHaveCount(1)
+  await expect(sidebar(page).getByRole('heading', { name: 'Joined — 1', exact: true })).toBeVisible()
+  await expect(sidebar(page).getByRole('heading', { name: /Bookmarked/ })).toHaveCount(0)
+
+  await rows.and(page.locator(`[data-room-jid="${ROOM_JID}"]`)).click()
+  await expect(page.getByRole('button', { name: 'Show room info: Team Chat' })).toBeVisible()
+  await page.keyboard.press('Control+Alt+ArrowUp')
+  await expect(page.getByRole('button', { name: 'Show room info: Design Review' })).toBeVisible()
+  await page.keyboard.press('Control+Alt+ArrowUp')
+  await expect(page.getByRole('button', { name: 'Show room info: Design Review' })).toBeVisible()
+  await board.click()
+  await expect(page.getByRole('button', { name: 'Join room to participate' })).toBeVisible()
+
+  await board.focus()
+  await page.keyboard.press('Shift+F10')
+  await pinMenuAction(page, 'Unpin room').focus()
+  await page.keyboard.press('Enter')
+  await expect(board).toBeFocused()
+  await expect.poll(() => rowIds(rows, 'data-room-jid')).toEqual([DESIGN_ROOM_JID, ROOM_JID, BOARD_ROOM_JID])
+  await expect(sidebar(page).getByRole('heading', { name: 'Bookmarked — 1', exact: true })).toBeVisible()
+})
+
+async function startHold(row: Locator) {
+  const box = (await row.boundingBox())!
+  const touch = { identifier: 1, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }
+  await row.dispatchEvent('touchstart', { touches: [touch], changedTouches: [touch] })
+  return {
+    end: () => row.dispatchEvent('touchend', { touches: [], changedTouches: [touch] }),
+    move: () => {
+      const moved = { ...touch, clientY: touch.clientY - 30 }
+      return row.dispatchEvent('touchmove', { touches: [moved], changedTouches: [moved] })
+    },
+  }
+}
+
+// FLM-1426: exercise both browser event paths, not a physical handset. A real tap follows the held menu.
+for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }]) {
+  test.describe(`barless touch at ${viewport.width}×${viewport.height}`, () => {
+    test.use({ hasTouch: true, isMobile: true })
+    test('holds to pin in Messages and Rooms, taps to open, and unpins in the header', async ({ page }) => {
+      await boot(page, viewport.width, viewport.height)
+      await page.clock.install()
+      await expect(page.getByRole('button', { name: 'Open command palette' })).toHaveCount(0)
+      for (const [view, name, kind, actions, back] of [
+        ['messages', 'Emma Wilson', 'chat', 'More actions', 'Back to conversations'],
+        ['rooms', 'Design Review', 'room', 'Room actions', 'Back to rooms'],
+      ] as const) {
+        await page.locator(`[data-nav="${view}"]`).tap()
+        const rows = view === 'messages' ? chatRows(page) : roomRows(page)
+        const row = panelRow(rows, page, name)
+        await row.scrollIntoViewIfNeeded()
+        await expect(row).toBeInViewport()
+        const attr = view === 'messages' ? 'data-conv-id' : 'data-room-jid'
+        const original = await rowIds(rows, attr)
+        const id = await row.getAttribute(attr)
+        const signal = row.locator('.sidebar-row-time')
+        await expect(signal).toBeVisible()
+        const time = await signal.textContent()
+        const route = page.url()
+        const pin = pinMenuAction(page, `Pin ${kind}`)
+        const canceled = await startHold(row)
+        await canceled.move()
+        await page.clock.fastForward(600)
+        await expect(pin).toHaveCount(0)
+        await canceled.end()
+        await expect(page).toHaveURL(route)
+
+        const hold = await startHold(row)
+        await expect(pin).toBeVisible()
+        await hold.end()
+        await expect(page).toHaveURL(route)
+        await pin.tap()
+        await expect.poll(() => rowIds(rows, attr)).toEqual([id, ...original.filter(value => value !== id)])
+        const banner = sidebar(page).getByRole('heading', { name: view === 'messages' ? /^Message requests/ : /^Invitations/ })
+        expect(await row.evaluate((element, headingText) => {
+          const headings = element.closest('aside')?.querySelectorAll('h3') ?? []
+          const heading = [...headings].find((candidate) => candidate.textContent === headingText)
+          return !!heading && !!(heading.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)
+        }, await banner.textContent())).toBe(true)
+        await expect(pinnedMarker(row)).toHaveCount(1)
+        await expect(signal).toHaveText(time!)
+        await expect(chips(page)).toHaveCount(0)
+
+        if (view === 'messages') {
+          await page.setViewportSize({ width: viewport.width, height: 390 })
+          await row.scrollIntoViewIfNeeded()
+          const reopened = await startHold(row)
+          const unpin = pinMenuAction(page, 'Unpin chat')
+          await expect(unpin).toBeVisible()
+          await reopened.end()
+          await sidebar(page).locator('.sidebar-scroll').evaluate(el => { el.scrollTop = el.scrollHeight })
+          await expect(unpin).toHaveCount(0)
+          await expect(row).not.toBeInViewport()
+          await page.setViewportSize(viewport)
+        }
+
+        await row.tap()
+        if (kind === 'chat') await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+        else await expect(page.getByRole('button', { name: `Show room info: ${name}`, exact: true })).toBeVisible()
+        await page.getByRole('button', { name: actions, exact: true }).tap()
+        await page.getByRole('menuitem', { name: `Unpin ${kind}`, exact: true }).tap()
+        await expect(page.getByRole('button', { name: actions, exact: true })).toBeVisible()
+        if (viewport.width < 768) await page.getByRole('button', { name: back, exact: true }).tap()
+        await expect(pinnedMarker(row)).toHaveCount(0)
+      }
+    })
+  })
+}

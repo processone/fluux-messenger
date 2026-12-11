@@ -8,12 +8,12 @@
 
 ## 1. Introduction
 
-A user can pin conversations (1:1 chats and group chats) as shortcuts in the
-app bar of the desktop and web clients. This document describes how the ordered
-list of pins is stored as private data, so that every device shows the same pins.
+A user can pin conversations (1:1 chats and group chats) in the sidebar and use
+the same pins as shortcuts where the app bar is shown. This document describes
+how the ordered list is stored as private data so that clients share the same pins.
 
-Pins are shortcuts only. They do not change the conversation list, archive
-state, bookmarks or auto-join, which keep their own nodes.
+Pins affect the display order of existing eligible conversations only. They do
+not change archive state, bookmarks or auto-join, which keep their own nodes.
 
 ## 2. Requirements
 

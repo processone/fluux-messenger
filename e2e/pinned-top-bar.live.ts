@@ -25,9 +25,10 @@ const NODE = 'urn:xmpp:fluux:pinned-conversations:0'
 const PUBSUB = 'http://jabber.org/protocol/pubsub'
 const PEERS = ['bob', 'carol', 'dave'] as const
 
-async function connect(browser: Browser) {
+async function connect(browser: Browser, touch = false) {
   const { jid, password } = config!.users.alice
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
+  const viewport = touch ? { width: 390, height: 844 } : { width: 1280, height: 800 }
+  const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch })
   const page = await context.newPage()
   const frames: string[] = []
   page.on('websocket', ws => ws.on('framesent', f => { if (typeof f.payload === 'string') frames.push(f.payload) }))
@@ -35,7 +36,7 @@ async function connect(browser: Browser) {
   await page.goto('/')
   await page.locator('#jid').fill(jid)
   await page.locator('input[type=password]').first().fill(password)
-  await page.keyboard.press('Control+,')
+  await page.getByRole('switch', { name: 'Advanced mode', exact: true }).click()
   await page.locator('#server').fill(config!.ws)
   await page.getByText('Remember me').click()
   await page.getByRole('button', { name: 'Connect' }).click()
@@ -70,61 +71,88 @@ async function script(name: string) {
 
 const chips = (page: Page) => page.getByTestId('pinned-chips').locator('[data-pin-jid]')
 const chipJids = (page: Page) => chips(page).evaluateAll((els) => els.map((e) => e.getAttribute('data-pin-jid')))
-const shot = async (page: Page, name: string) => { await page.mouse.move(1270, 790); await page.waitForTimeout(500); await page.screenshot({ path: evidence ? `${evidence}/pinned-live-${name}.png` : undefined, clip: { x: 0, y: 0, width: 1280, height: 400 } }) }
-async function pinFromRow(page: Page, peer: string) {
-  await page.getByRole('button', { name: 'Messages' }).first().click()
-  await page.getByRole('complementary').getByText(peer, { exact: true }).first().click({ button: 'right' })
-  await page.getByRole('button', { name: 'Pin to top bar' }).click()
+const sidebar = (page: Page) => page.getByRole('complementary')
+const chatRow = (page: Page, peer: string) => sidebar(page).locator(`[data-conv-id="${peer}@localhost"]`)
+const sidebarPins = (page: Page) => sidebar(page).locator('[data-conv-id]').filter({
+  has: page.getByRole('img', { name: 'Pinned', exact: true }),
+}).evaluateAll((rows) => rows.map((row) => row.getAttribute('data-conv-id')))
+async function shot(page: Page, name: string) {
+  if (!evidence || test.info().repeatEachIndex !== 0) return
+  await sidebar(page).screenshot({ path: `${evidence}/pinned-live-${name}.png` })
+}
+async function pinFromRow(page: Page, peer: string, touch = false) {
+  const row = chatRow(page, peer)
+  const pin = page.getByRole('button', { name: 'Pin chat', exact: true })
+  if (touch) {
+    await expect(row).toBeInViewport()
+    const box = (await row.boundingBox())!
+    const contact = { identifier: 1, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }
+    await row.dispatchEvent('touchstart', { touches: [contact], changedTouches: [contact] })
+    await expect(pin).toBeVisible()
+    await row.dispatchEvent('touchend', { touches: [], changedTouches: [contact] })
+    await pin.tap()
+  } else {
+    await row.click({ button: 'right' })
+    await pin.click()
+  }
 }
 
-test('two clients of one account converge on merged pins, and removals unpin', async ({ browser }) => {
+// FLM-1426: a narrow touch client and a desktop client use the same private account order.
+test('a touch client and desktop converge through pin, reorder, activity, reload and unpin', async ({ browser }) => {
   test.setTimeout(240_000)
   const reader = await script('alice')
   const peers = Object.fromEntries(await Promise.all(PEERS.map(async (n) => [n, await script(n)]))) as Record<typeof PEERS[number], Awaited<ReturnType<typeof script>>>
   await reader.dropNode()
   const A = await connect(browser)
-  const B = await connect(browser)
+  const B = await connect(browser, true)
+  const bob = 'bob@localhost'
+  const carol = 'carol@localhost'
+  const state = async (order: string[]) => {
+    await expect.poll(() => reader.pins()).toEqual(order)
+    await expect.poll(() => chipJids(A.page)).toEqual(order)
+    await expect.poll(() => sidebarPins(A.page)).toEqual(order)
+    await expect.poll(() => sidebarPins(B.page)).toEqual(order)
+    await expect(chips(B.page)).toHaveCount(0)
+    const orderInTouchSidebar = await sidebar(B.page).locator('[data-conv-id]').evaluateAll(rows => rows.map(row => row.getAttribute('data-conv-id')))
+    expect(orderInTouchSidebar.slice(0, order.length)).toEqual(order)
+    expect(new Set(orderInTouchSidebar).size).toBe(orderInTouchSidebar.length)
+  }
   try {
     expect(await reader.pins()).toBeUndefined()
     for (const n of PEERS) await peers[n].say('alice', `hello from ${n}`)
-    for (const c of [A, B]) for (const n of PEERS) await expect(c.page.getByRole('complementary').getByText(n, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
-    // The node is still absent: neither session published after reading it, and no pin exists yet.
+    for (const c of [A, B]) for (const n of PEERS) await expect(chatRow(c.page, n)).toBeVisible({ timeout: 30_000 })
     expect(await reader.pins()).toBeUndefined()
 
-    // A pins bob from the row menu: B shows the chip from the server's push, and the node holds it.
-    await pinFromRow(A.page, 'bob')
-    await expect.poll(() => reader.pins(), { timeout: 15_000 }).toEqual(['bob@localhost'])
-    await expect.poll(() => chipJids(B.page), { timeout: 15_000 }).toEqual(['bob@localhost'])
-    await shot(B.page, 'b-shows-bob')
+    await pinFromRow(B.page, 'bob', true)
+    await state([bob])
+    await pinFromRow(A.page, 'carol')
+    await state([bob, carol])
 
-    // B pins carol: both converge on bob, carol.
-    await pinFromRow(B.page, 'carol')
-    await expect.poll(() => reader.pins(), { timeout: 15_000 }).toEqual(['bob@localhost', 'carol@localhost'])
-    await expect.poll(() => chipJids(A.page), { timeout: 15_000 }).toEqual(['bob@localhost', 'carol@localhost'])
-    await shot(A.page, 'a-converged')
-
-    // Unpin on one device reaches the other and the node.
     await chips(A.page).first().click({ button: 'right' })
-    await A.page.getByRole('button', { name: 'Unpin', exact: true }).click()
-    await expect.poll(() => reader.pins(), { timeout: 15_000 }).toEqual(['carol@localhost'])
-    await expect.poll(() => chipJids(B.page), { timeout: 15_000 }).toEqual(['carol@localhost'])
+    await A.page.getByRole('button', { name: 'Move right', exact: true }).click()
+    await state([carol, bob])
 
-    // Deleting a pinned chat unpins it everywhere.
-    await A.page.getByRole('complementary').getByText('carol', { exact: true }).first().click({ button: 'right' })
+    await B.page.reload()
+    await expect(chatRow(B.page, 'carol')).toBeVisible({ timeout: 30_000 })
+    await state([carol, bob])
+    const activity = 'The revised release notes are ready to review.'
+    await peers.bob.say('alice', activity)
+    await expect(chatRow(B.page, 'bob').getByText(activity, { exact: true })).toBeVisible()
+    await state([carol, bob])
+    await shot(B.page, 'touch-after-reload-and-activity')
+    await shot(A.page, 'desktop-matching-order')
+
+    await chatRow(B.page, 'bob').tap()
+    await B.page.getByRole('button', { name: 'More actions', exact: true }).tap()
+    await B.page.getByRole('menuitem', { name: 'Unpin chat', exact: true }).tap()
+    await B.page.getByRole('button', { name: 'Back to conversations', exact: true }).tap()
+    await state([carol])
+
+    await chatRow(A.page, 'carol').click({ button: 'right' })
     await A.page.getByRole('button', { name: 'Delete', exact: true }).click()
     await A.page.getByRole('button', { name: 'Delete', exact: true }).last().click()
-    await expect.poll(() => reader.pins(), { timeout: 15_000 }).toEqual([])
-    await expect.poll(() => chipJids(B.page), { timeout: 15_000 }).toEqual([])
+    await state([])
 
-    // After a reload the pin shows again once the app has signed in and read the node (the node also holds it).
-    await pinFromRow(A.page, 'dave')
-    await expect.poll(() => reader.pins(), { timeout: 15_000 }).toEqual(['dave@localhost'])
-    await A.page.reload()
-    await expect(chips(A.page)).toHaveCount(1, { timeout: 15_000 })
-    expect(await chipJids(A.page)).toEqual(['dave@localhost'])
-    await shot(A.page, 'a-after-reload')
-
-    // The app published whole lists to the one node only, never a second node.
     const nodes = new Set([...A.frames, ...B.frames].flatMap((f) => [...f.matchAll(/node="(urn:xmpp:fluux:pinned[^"]*)"/g)].map((m) => m[1])))
     expect([...nodes]).toEqual([NODE])
   } finally {
@@ -142,7 +170,7 @@ test('an offline pin merges with what the other client changed meanwhile', async
   const B = await connect(browser)
   try {
     for (const n of PEERS) await peers[n].say('alice', `hello from ${n}`)
-    for (const c of [A, B]) for (const n of PEERS) await expect(c.page.getByRole('complementary').getByText(n, { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+    for (const c of [A, B]) for (const n of PEERS) await expect(chatRow(c.page, n)).toBeVisible({ timeout: 30_000 })
     await pinFromRow(A.page, 'bob')
     await expect.poll(() => chipJids(B.page), { timeout: 15_000 }).toEqual(['bob@localhost'])
 
