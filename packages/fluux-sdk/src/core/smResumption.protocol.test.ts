@@ -82,7 +82,7 @@ class ControlledServer {
   /** With `inline`, also accept this FAST token (XEP-0484), proving the server knows it in each <success>. */
   fastToken: string | undefined = undefined
   /** Archive the server answers MAM queries from; it survives a restart, like a real message archive. */
-  archive: Array<{ id: string; body: string }> = []
+  archive: Array<{ id: string; body: string; archiveId?: string; stamp?: string }> = []
   /** Occupants the server has admitted, per room, for the current process. */
   rooms = new Set<string>()
   /** What each SASL 2 <authenticate/> carried and how the server answered it. */
@@ -221,7 +221,7 @@ class ControlledServer {
             const inner = roomJid.includes('conference')
               ? `<message xmlns="jabber:client" from="${roomJid}/bob" to="alice@example.com" type="groupchat" id="${m.id}"><body>${m.body}</body></message>`
               : `<message xmlns="jabber:client" from="bob@example.com/phone" to="alice@example.com" type="chat" id="${m.id}"><body>${m.body}</body></message>`
-            send(`<message xmlns="jabber:client"${roomJid ? ` from="${roomJid}"` : ''} to="alice@example.com/web"><result xmlns="urn:xmpp:mam:2" queryid="${mam.attrs.queryid}" id="${m.id}"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" stamp="2026-01-01T00:00:0${m.id.slice(1)}Z"/>${inner}</forwarded></result></message>`)
+            send(`<message xmlns="jabber:client"${roomJid ? ` from="${roomJid}"` : ''} to="alice@example.com/web"><result xmlns="urn:xmpp:mam:2" queryid="${mam.attrs.queryid}" id="${m.archiveId ?? m.id}"><forwarded xmlns="urn:xmpp:forward:0"><delay xmlns="urn:xmpp:delay" stamp="${m.stamp ?? `2026-01-01T00:00:0${m.id.slice(1)}Z`}"/>${inner}</forwarded></result></message>`)
           }
           send(`<iq xmlns="jabber:client" type="result" id="${el.attrs.id}"><fin xmlns="urn:xmpp:mam:2" complete="true"><set xmlns="http://jabber.org/protocol/rsm"/></fin></iq>`)
         } else if (el.getChild('query', 'http://jabber.org/protocol/disco#info')) {
@@ -980,7 +980,8 @@ describe('stream management resumption against a controlled XMPP server', { time
       { restore: 'cold reconnect after ledger compaction', cold: true, compacted: true },
       { restore: 'live reload after failed ledger reads', cold: true, failedLoads: true },
       { restore: 'live reload after a failed cache read', cold: false, compacted: true, failedCache: true },
-    ])('does not republish a retracted preview on $restore', async ({ restore, cold, compacted, failedLoads, failedCache }) => {
+      { restore: 'live reload with a delayed arrival and archive refresh', cold: false, compacted: true, checkWhileHeld: true },
+    ])('does not republish a retracted preview on $restore', async ({ restore, cold, compacted, failedLoads, failedCache, checkWhileHeld }) => {
       const id = `platform-two-meeting-${restore.replaceAll(' ', '-')}`
       const body = 'Meet on platform two'
       const intact = 'I have the printed tickets'
@@ -1011,6 +1012,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       const rejectedReads = failedLoads
         ? vi.spyOn(retractionLedgerStore, 'loadRetractions').mockRejectedValue(new Error('Ledger temporarily unavailable'))
         : undefined
+      const releaseCache = checkWhileHeld ? await holdStoreWrites(`fluux-message-cache:${alice}`, 'messages-canonical', id) : undefined
       const previews: string[] = []
       const unsubscribe = chatStore.subscribe(state => {
         const preview = state.conversations.get(bob)?.lastMessage
@@ -1032,8 +1034,10 @@ describe('stream management resumption against a controlled XMPP server', { time
         } else if (failedCache) {
           const probe = vi.spyOn(messageCache, 'readCachedRetractions')
           const transaction = IDBDatabase.prototype.transaction
+          let rejected = false
           const faulty = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
-            if (this.name === `fluux-message-cache:${alice}` && Array.isArray(args[0]) && args[0].includes('messages-canonical') && args[1] === 'readonly') {
+            if (!rejected && this.name === `fluux-message-cache:${alice}` && Array.isArray(args[0]) && args[0].includes('messages-canonical') && args[1] === 'readonly') {
+              rejected = true
               throw new DOMException('Cache read failed', 'InvalidStateError')
             }
             return transaction.apply(this, args)
@@ -1044,11 +1048,37 @@ describe('stream management resumption against a controlled XMPP server', { time
             await probe.mock.results[0].value
             expect(chatStore.getState().conversations.get(carol)?.lastMessage?.body).toBe('')
             expect(chatStore.getState().conversations.get(bob)?.lastMessage?.body).toBe('')
+            await until(() => chatStore.getState().conversations.get(carol)?.lastMessage?.body === intact)
+            expect(probe).toHaveBeenCalledTimes(2)
           } finally {
             faulty.mockRestore()
             probe.mockRestore()
           }
+        } else if (releaseCache) {
           await chatStore.persist.rehydrate()
+          const preview = chatStore.getState().conversations.get(bob)?.lastMessage
+          expect(preview).toMatchObject({ id, body: '' })
+          expect(preview?.timestamp).toBeInstanceOf(Date)
+          const earlier = new Date(preview!.timestamp.getTime() - 60_000).toISOString()
+          const refreshed = new Date(preview!.timestamp.getTime() + 1000).toISOString()
+          chatStore.getState().archiveConversation(bob)
+          server.archive = [{ id, archiveId, body, stamp: refreshed }]
+          server.answering = true
+          try {
+            await getInternalSurfaceForTesting(client).mam.refreshArchivedConversationPreviews()
+          } finally {
+            server.answering = false
+          }
+          expect(server.seen.some(stanza => stanza.ns === 'urn:xmpp:mam:2')).toBe(true)
+          expect(previews).not.toContain(body)
+          expect(chatStore.getState().conversations.get(bob)?.lastMessage).toMatchObject({ id, body: '' })
+          chatStore.getState().refreshLastMessageContent(bob, archiveId, { body })
+          expect(previews).not.toContain(body)
+          server.sendStanza(chatStanza('older-station-plan', 'Meet outside the station').replace('</message>',
+            `<delay xmlns="urn:xmpp:delay" from="example.com" stamp="${earlier}"/></message>`))
+          await until(() => !!chatStore.getState().messages.get(bob)?.some(message => message.id === 'older-station-plan'))
+          expect(chatStore.getState().conversations.get(bob)?.lastMessage).toMatchObject({ id, body: '' })
+          await releaseCache()
         } else if (restore === 'cold account load') {
           setStorageScopeJid(carol)
           chatStore.getState().switchAccount(carol)
@@ -1074,6 +1104,7 @@ describe('stream management resumption against a controlled XMPP server', { time
         expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ lastMessage: { id, isRetracted: true, body: '' } })
       } finally {
         rejectedReads?.mockRestore()
+        await releaseCache?.()
         await releaseLedger?.()
         unsubscribe()
       }

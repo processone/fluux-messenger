@@ -216,7 +216,7 @@ describe('marking a message the server never confirmed', () => {
     expect(shown()?.deliveryError).toEqual(UNCONFIRMED_DELIVERY_ERROR)
   })
 
-  it('saves the body and attachment of a preview-only message after checking retractions', async () => {
+  it.each(['first save', 'retry after a failed save'])('recovers a replaced preview-only message on %s', async mode => {
     const attachment = { url: 'https://files.example.com/train-tickets.pdf', name: 'Train tickets.pdf', mediaType: 'application/pdf', size: 62314 }
     const message = lost({ body: 'Here are the train tickets', attachment })
     const meta = new Map(chatStore.getState().conversationMeta)
@@ -236,12 +236,27 @@ describe('marking a message the server never confirmed', () => {
     chatStore.getState().switchAccount('alice@example.com')
     expect(chatStore.getState().conversations.get(CHAT)?.lastMessage).toMatchObject({ id: message.id, body: '', attachment: undefined })
 
+    const failing = mode === 'retry after a failed save'
+      ? vi.spyOn(cache, 'updateChatMessageIf').mockResolvedValueOnce('failed')
+      : undefined
     const marking = mark()
     try {
+      const newer = lost({ id: 'later-plan', originId: 'later-plan', timestamp: new Date(2000), body: 'I will wait by the clock' })
+      chatStore.getState().addMessage(newer)
+      expect(chatStore.getState().conversations.get(CHAT)?.lastMessage?.id).toBe(newer.id)
       expect(await saved()).toBeNull()
       release()
-      await expect(marking).resolves.toBe(true)
-      expect(await saved()).toMatchObject({ body: message.body, attachment, deliveryError: UNCONFIRMED_DELIVERY_ERROR })
+      await expect(marking).resolves.toBe(!failing)
+      if (failing) {
+        expect(await saved()).toBeNull()
+        flushKey('xmpp-chat-storage:alice@example.com')
+        await chatStore.persist.rehydrate()
+        await expect(mark()).resolves.toBe(true)
+      }
+      chatStore.getState().switchAccount('alice@example.com')
+      await chatStore.getState().loadMessagesFromCache(CHAT)
+      expect(shown()).toMatchObject({ body: message.body, attachment, deliveryError: UNCONFIRMED_DELIVERY_ERROR })
+      expect(chatStore.getState().conversations.get(CHAT)?.lastMessage?.id).toBe(newer.id)
     } finally {
       release()
       await marking

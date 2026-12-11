@@ -181,8 +181,11 @@ Managed chat arrivals count against the restored unread state. Restored chat
 previews keep their position but withhold content until the account's retraction
 ledger and matching cache rows have been checked. A cache tombstone still counts
 when its ledger record has been compacted. A later successful ledger read checks
-any previews still waiting, and a delivery retry uses the checked message, not
-its temporary display placeholder.
+any previews still waiting, and a failed cache check gets one delayed retry.
+While the check is pending, older arrivals cannot reorder the sidebar, and an
+archive refresh cannot reveal another copy of the message being checked. If a
+newer preview does take its place, pending outgoing recovery keeps the original
+source until it can save the checked body and attachment.
 Cleanup for an inactive account also updates the saved copy if its queued
 snapshot cannot serialize or commit, while keeping the edit for the retry.
 Chat and room retractions wait for a durable deletion or a durable pending

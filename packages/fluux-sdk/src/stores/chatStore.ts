@@ -109,13 +109,33 @@ function waitForChatSnapshot(key: string) {
 interface UncheckedChatPreview {
   original: Message
   checking?: Promise<void>
+  verified?: Message
+  retainedForDelivery?: boolean
 }
 const uncheckedChatPreviews = new WeakMap<Message, UncheckedChatPreview>()
+// The unconfirmed-delivery marker can outlive the sidebar slot and a failed cache write.
+const pendingPreviewDeliveries = new Map<string, UncheckedChatPreview>()
 let stopWaitingForPreviewLedger: (() => void) | undefined
 
 function cancelPreviewLedgerWait(): void {
   stopWaitingForPreviewLedger?.()
   stopWaitingForPreviewLedger = undefined
+}
+
+function previewSource(preview: Message | undefined): Message | undefined {
+  return (preview && uncheckedChatPreviews.get(preview)?.original) ?? preview
+}
+
+/** A newer message can take the slot, but a second copy cannot bypass its deletion check. */
+function protectChatPreview(current: Message | undefined, candidate: Message | undefined): Message | undefined {
+  if (!current || !candidate || candidate.isRetracted) return candidate
+  if ((current.isRetracted || uncheckedChatPreviews.has(current)) && matchesCorrectionTarget(current, candidate)) return current
+  return candidate
+}
+
+function deriveChatPreviewAfterMerge(existing: Message | undefined, merged: Message[]): Message | undefined {
+  const next = derivePreviewAfterMerge(previewSource(existing), merged, findLastPreviewableMessage)
+  return next.changed ? protectChatPreview(existing, next.lastMessage) : existing
 }
 
 /**
@@ -169,7 +189,7 @@ function captureChatCacheRead(conversationId: string) {
 }
 
 function backfillChatPreviewIdentity(preview: Message | undefined, messages: readonly Message[]): Message | undefined {
-  if (!preview || preview.stanzaId && preview.originId) return preview
+  if (!preview || uncheckedChatPreviews.has(preview) || preview.stanzaId && preview.originId) return preview
   const matches = messages.filter(message => matchesCorrectionTarget(preview, message))
   if (matches.some((a, index) => matches.slice(index + 1).some(b => chatArchiveConflict(a, b)))) return preview
   const stanzaId = preview.stanzaId ?? matches.find(message => message.stanzaId)?.stanzaId
@@ -299,7 +319,8 @@ function withResidentMessageUpdate(
   const preview = state.conversationMeta.get(conversationId)?.lastMessage
   const draft = draftConversationMaps(state)
   if (preview && matchesCorrectionTarget(preview, updated)) {
-    draft.patchMeta(conversationId, { lastMessage: { ...preview, ...applicable } })
+    const lastMessage = protectChatPreview(preview, { ...preview, ...applicable })
+    if (lastMessage !== preview) draft.patchMeta(conversationId, { lastMessage })
   }
   return { ...window, ...draft.commit() }
 }
@@ -382,8 +403,8 @@ function commitCachedChatMessages(state: ChatState, conversationId: string, merg
   const meta = state.conversationMeta.get(conversationId)
   const previous = meta?.lastMessage
   const reconciled = previous ? reconcileCachedCorrections([previous], trimmed, getStorageScopeJid())[0] : previous
-  const current = backfillChatPreviewIdentity(reconciled, trimmed)
-  const { lastMessage } = derivePreviewAfterMerge(current, trimmed, findLastPreviewableMessage)
+  const current = backfillChatPreviewIdentity(protectChatPreview(previous, reconciled), trimmed)
+  const lastMessage = deriveChatPreviewAfterMerge(current, trimmed)
   const changed = lastMessage !== previous
   if (!changed && trimmed === state.messages.get(conversationId)) return null
   if (changed) {
@@ -1193,6 +1214,9 @@ type PersistedConversation = Conversation & PersistedReadState
 const unmigratedLegacyReadState = new Map<string, Map<string, LegacyReadState>>()
 
 function invalidateChatEntity(conversationId: string): void {
+  for (const [key, { original }] of pendingPreviewDeliveries) {
+    if (original.conversationId === conversationId) pendingPreviewDeliveries.delete(key)
+  }
   chatEntityEpoch.set(conversationId, currentChatEntityEpoch(conversationId) + 1)
   conversationArchiveSaves.cancel(conversationId)
   chatMessageArrivals.delete(conversationId)
@@ -1231,8 +1255,8 @@ function serializeConversationMeta(
 ): [string, PersistedConversationMetadata][] {
   return Array.from(entries, ([id, meta]) => {
     const carry = meta.readPointer ? undefined : legacy?.get(id)
-    const unchecked = meta.lastMessage && uncheckedChatPreviews.get(meta.lastMessage)?.original
-    return [id, carry || unchecked ? { ...meta, ...carry, ...(unchecked && { lastMessage: unchecked }) } : meta]
+    const lastMessage = previewSource(meta.lastMessage)
+    return [id, carry || lastMessage !== meta.lastMessage ? { ...meta, ...carry, lastMessage } : meta]
   })
 }
 
@@ -1849,6 +1873,20 @@ function restoreChatSnapshot(storageKey: string): ReturnType<typeof deserializeS
   }
 }
 
+async function verifyChatPreviews(originals: Message[], jid: string): Promise<Array<Message | undefined>> {
+  const messages = originals.map(message => messageCache.reconcileVerifiedChatRetraction(message, jid))
+  const misses = messages.flatMap((message, index) => message.isRetracted ? [] : [{ message, index }])
+  const cache = await messageCache.readCachedRetractions(misses.map(({ message }) => message), jid)
+  const results: Array<Message | undefined> = messages
+  for (const [i, { index, message }] of misses.entries()) {
+    const checked = cache.verdicts[i]
+      ? messageCache.withholdChatPreview({ ...message, isRetracted: true })
+      : messageCache.reconcileVerifiedChatRetraction(message, jid)
+    results[index] = cache.complete || checked.isRetracted ? checked : undefined
+  }
+  return results
+}
+
 function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
   cancelPreviewLedgerWait()
   const scope = captureStorageScope()
@@ -1856,7 +1894,7 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
   const jid = scope.jid
   const epoch = chatCacheEpoch
   const maps = draftConversationMaps(state)
-  const withheld: Array<{ id: string; placeholder: Message; candidate: UncheckedChatPreview }> = []
+  const withheld: Array<{ id: string; placeholder: Message; candidate: UncheckedChatPreview; current: () => boolean }> = []
   for (const [id, meta] of state.conversationMeta) {
     const original = meta.lastMessage
     if (!original) continue
@@ -1867,17 +1905,34 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
     }
     const placeholder = messageCache.withholdChatPreview(original)
     const candidate = { original }
-    withheld.push({ id, placeholder, candidate })
+    withheld.push({ id, placeholder, candidate, current: captureChatCacheRead(id) })
     uncheckedChatPreviews.set(placeholder, candidate)
     maps.patchMeta(id, { lastMessage: placeholder })
   }
   const isCurrent = () => scope.isCurrent() && epoch === chatCacheEpoch
   const isShown = ({ id, placeholder }: typeof withheld[number]) =>
     chatStore.getState().conversationMeta.get(id)?.lastMessage === placeholder
+  const needsCheck = (item: typeof withheld[number]) => item.current() && !item.candidate.verified && (
+    isShown(item) || item.candidate.retainedForDelivery
+  )
+  const verify = async () => {
+    const pending = withheld.filter(needsCheck)
+    const verified = await verifyChatPreviews(pending.map(({ candidate }) => candidate.original), jid)
+    if (!isCurrent()) return false
+    const draft = draftConversationMaps(chatStore.getState())
+    for (const [index, item] of pending.entries()) {
+      const message = verified[index]
+      if (!message || !item.current()) continue
+      item.candidate.verified = message
+      if (isShown(item)) draft.patchMeta(item.id, { lastMessage: message })
+    }
+    if (draft.dirty) chatStore.setState(draft.commit())
+    return pending.some(needsCheck)
+  }
   const check = () => {
     const checking = (async () => {
       const ready = await ensureRetractionLedgerForArrival(jid)
-      if (!isCurrent() || !withheld.some(isShown)) return
+      if (!isCurrent() || !withheld.some(needsCheck)) return
       if (!ready) {
         stopWaitingForPreviewLedger = onRetractionLedgerReady(jid, () => {
           cancelPreviewLedgerWait()
@@ -1885,26 +1940,15 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
         })
         return
       }
-      const results = withheld.filter(isShown).map(item => ({
-        ...item, message: messageCache.reconcileVerifiedChatRetraction(item.candidate.original, jid),
-      }))
-      const misses = results.filter(({ message }) => !message.isRetracted)
-      const cached = await messageCache.readCachedRetractions(misses.map(({ message }) => message), jid)
-      if (!isCurrent()) return
-      for (const [index, result] of misses.entries()) {
-        if (cached.verdicts[index]) {
-          result.message = messageCache.withholdChatPreview({ ...result.message, isRetracted: true })
-        } else {
-          result.message = messageCache.reconcileVerifiedChatRetraction(result.message, jid)
-        }
+      if (!await verify()) return
+      // Coalesce cache recovery for the batch, without polling on a persistent failure.
+      await new Promise(resolve => setTimeout(resolve, 1000))
+      if (isCurrent() && withheld.some(needsCheck)) await verify()
+    })().finally(() => {
+      for (const { candidate } of withheld) {
+        if (candidate.checking === checking) candidate.checking = undefined
       }
-      const draft = draftConversationMaps(chatStore.getState())
-      for (const { id, placeholder, message } of results) {
-        if (!message.isRetracted && !cached.complete) continue
-        if (draft.getMeta(id)?.lastMessage === placeholder) draft.patchMeta(id, { lastMessage: message })
-      }
-      if (draft.dirty) chatStore.setState(draft.commit())
-    })()
+    })
     for (const { candidate } of withheld) candidate.checking = checking
   }
   if (withheld.length) check()
@@ -1913,6 +1957,7 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
 
 function invalidateChatAccountWork(): void {
   cancelPreviewLedgerWait()
+  pendingPreviewDeliveries.clear()
   clearMessageIngressVersions('chat')
   forgetAllDurableMapBaselines()
   clearAllTypingTimeouts()
@@ -2297,8 +2342,8 @@ export const chatStore = createStore<ChatState>()(
               // 'replace' on ties: arrival order breaks equal timestamps, which
               // second-precision <delay/> stamps make common in a replay burst.
               const previewMessage =
-                isPreviewableMessage(msg) && shouldReplaceLastMessage(meta.lastMessage, msg, 'replace')
-                  ? msg
+                isPreviewableMessage(msg) && shouldReplaceLastMessage(previewSource(meta.lastMessage), msg, 'replace')
+                  ? protectChatPreview(meta.lastMessage, msg)
                   : meta.lastMessage
 
               const draft = draftConversationMaps(state)
@@ -2616,12 +2661,19 @@ export const chatStore = createStore<ChatState>()(
           const updated = reconcileCorrectionHandoff(rows[index], message, scope)
           const draft = draftConversationMaps(current)
           const preview = reconcileChatPreview(current.conversationMeta.get(conversationId)?.lastMessage, message, scope)
-          if (preview) draft.patchMeta(conversationId, { lastMessage: preview })
+          if (preview) {
+            const lastMessage = protectChatPreview(draft.getMeta(conversationId)?.lastMessage, preview)
+            draft.patchMeta(conversationId, { lastMessage })
+          }
           if (!updated) return draft.commit()
           const replay = resolvePendingRetractions(current, conversationId, [updated], { persist: false })
           const completed = replay.messages[0]
           const window = withChatMessageWindow(current, conversationId, { messages: rows.map((row, i) => i === index ? completed : row) })
-          if (preview) draft.patchMeta(conversationId, { lastMessage: reconcileChatPreview(preview, completed, scope) ?? preview })
+          if (preview) {
+            const candidate = reconcileChatPreview(preview, completed, scope) ?? preview
+            const lastMessage = protectChatPreview(draft.getMeta(conversationId)?.lastMessage, candidate)
+            draft.patchMeta(conversationId, { lastMessage })
+          }
           return { ...window, ...draft.commit() }
         })
         const persistCorrection = (pendingUpdates: Partial<StoredMessage>, targetId = messageId) => {
@@ -2810,7 +2862,7 @@ export const chatStore = createStore<ChatState>()(
               : isLastMessage ? updatedMessage : undefined
           if (preview) {
             const draft = draftConversationMaps(state)
-            if (draft.patchMeta(conversationId, { lastMessage: preview })) {
+            if (draft.patchMeta(conversationId, { lastMessage: protectChatPreview(existingPreview, preview) })) {
               return { ...window, ...draft.commit() }
             }
           }
@@ -2836,11 +2888,20 @@ export const chatStore = createStore<ChatState>()(
           const preview = last && findChatMessageIndex([last], target) === 0 ? last : undefined
           return [rows[findChatMessageIndex(rows, target)], preview].flatMap(row => row ? [row] : [])
         }
+        const preview = displayed()[0]
+        const withheld = preview && uncheckedChatPreviews.get(preview)
+        const retained = pendingPreviewDeliveries.get(key)
+          ?? (withheld?.original.isOutgoing && !isNoLocalStore(withheld.original) ? withheld : undefined)
+        if (retained) {
+          retained.retainedForDelivery = true
+          pendingPreviewDeliveries.set(key, retained)
+        }
         // A server's error on a displayed copy may never have been saved, so it is saved here instead of the mark.
         let shownError: Message['deliveryError']
+        const ownsMark = () => queuedDeliveryMarks.get(key) === mark
         const isWanted = () => shownError
-          ? displayed().some(row => row.deliveryError === shownError)
-          : queuedDeliveryMarks.get(key) === mark
+          ? displayed().some(row => row.deliveryError === shownError) || (retained?.verified?.deliveryError === shownError && ownsMark())
+          : ownsMark()
         const canWrite = (row: DeliveryFacts) => isWanted() && !deliveryAlreadySettled(row)
         let superseded = false
         let insertDeferred = false
@@ -2849,16 +2910,22 @@ export const chatStore = createStore<ChatState>()(
         try {
           await handoffMessageUpdate('chat', conversationId, isCurrent, async () => {
             let copies = displayed()
-            const unchecked = copies[0] && uncheckedChatPreviews.get(copies[0])
-            if (unchecked) {
-              await unchecked.checking
+            if (retained && !retained.verified) {
+              if (retained.checking) await retained.checking
+              else if (scope.jid && await ensureRetractionLedgerForArrival(scope.jid) && isCurrent()) {
+                [retained.verified] = await verifyChatPreviews([retained.original], scope.jid)
+              }
+              if (!isCurrent()) return null
               copies = displayed()
             }
-            if (copies.some(row => row.stanzaId || row.isRetracted)) { outcome = 'declined'; return null }
+            if (copies.some(row => row.stanzaId || row.isRetracted) || retained?.verified?.isRetracted) {
+              outcome = 'declined'
+              return null
+            }
             const usable = copies.filter(row => !uncheckedChatPreviews.has(row))
-            shownError = usable.find(deliveryAlreadySettled)?.deliveryError
-            copy = usable[0]
-            insertDeferred = !copy && (unchecked !== undefined || copies.length > 0)
+            copy = usable[0] ?? retained?.verified
+            shownError = (usable.find(deliveryAlreadySettled) ?? retained?.verified)?.deliveryError
+            insertDeferred = !copy && (!!retained || copies.length > 0)
             return target
           }, async () => {
             // The only remaining copy is saved with its mark, unless it is a message meant to stay out of history.
@@ -2886,7 +2953,12 @@ export const chatStore = createStore<ChatState>()(
           if (queuedDeliveryMarks.get(key) === mark) queuedDeliveryMarks.delete(key)
         }
         // A missing row is not settled if the only insertion source is still unverified.
-        return outcome !== undefined && outcome !== 'failed' && !(insertDeferred && outcome === 'missing') && !superseded
+        const settled = outcome !== undefined && outcome !== 'failed' && !(insertDeferred && outcome === 'missing') && !superseded
+        if (settled && retained && pendingPreviewDeliveries.get(key) === retained) {
+          retained.retainedForDelivery = false
+          pendingPreviewDeliveries.delete(key)
+        }
+        return settled
       },
 
       clearMessageStanzaId: (conversationId, stanzaId) => {
@@ -3193,8 +3265,7 @@ export const chatStore = createStore<ChatState>()(
           // supersedes (or heals) the stored preview — deep-history merges must
           // not regress the sidebar.
           const conv = state.conversations.get(conversationId)
-          const preview = derivePreviewAfterMerge(currentPreview, trimmed, findLastPreviewableMessage)
-          const lastMessage = preview.lastMessage
+          const lastMessage = deriveChatPreviewAfterMerge(currentPreview, trimmed)
           const previewUpdate = !!(meta && conv && lastMessage !== meta.lastMessage)
 
           // NON-ACTIVE conversation (background catch-up): the messages are durable
@@ -3283,6 +3354,8 @@ export const chatStore = createStore<ChatState>()(
       },
 
       updateLastMessagePreview: (conversationId, lastMessage) => {
+        const existing = get().conversationMeta.get(conversationId)?.lastMessage
+        if (existing && existing !== lastMessage && protectChatPreview(existing, lastMessage) === existing) return
         set((state) => {
           const meta = state.conversationMeta.get(conversationId)
           const conv = state.conversations.get(conversationId)
@@ -3291,9 +3364,10 @@ export const chatStore = createStore<ChatState>()(
           // Never let a bodiless signal placeholder become the preview
           if (!isPreviewableMessage(lastMessage)) return state
 
+          const current = meta.lastMessage
+          const source = previewSource(current)
           // A resolved copy of the same message may keep its original timestamp.
-          if (!shouldReplaceLastMessage(meta.lastMessage, lastMessage) && !isResolvedSamePreview(meta.lastMessage, lastMessage)) return state
-
+          if (!shouldReplaceLastMessage(source, lastMessage) && !isResolvedSamePreview(source, lastMessage)) return state
           const draft = draftConversationMaps(state)
           draft.patchMeta(conversationId, { lastMessage })
           return draft.commit()
@@ -3359,7 +3433,8 @@ export const chatStore = createStore<ChatState>()(
 
           const applicable = resolveCorrectionUpdates(existing, updates, getStorageScopeJid())
           if (!applicable) return state
-          const updated = { ...existing, ...applicable }
+          const updated = protectChatPreview(existing, { ...existing, ...applicable })
+          if (updated === existing) return state
 
           const draft = draftConversationMaps(state)
           draft.patchMeta(conversationId, { lastMessage: updated })
@@ -3390,6 +3465,7 @@ export const chatStore = createStore<ChatState>()(
 
       reset: () => {
         cancelPreviewLedgerWait()
+        pendingPreviewDeliveries.clear()
         clearMessageIngressVersions('chat')
         clearAllTypingTimeouts()
         conversationArchiveSaves.clear()
