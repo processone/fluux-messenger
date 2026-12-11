@@ -1,7 +1,7 @@
 import { iosHaptic } from '@/platform/ios/haptics'
 import { isSpamModerated } from '@/utils/spamModeration'
 import { SpamModerationOption } from './SpamModerationOption'
-import { RoomReadBadge } from './RoomReadMarkers'
+import { RoomReadBadge, roomReadMarkerPresentation } from './RoomReadMarkers'
 import type { GapInterval, MessageRowRef, RoomReadMarkers } from '@fluux/sdk'
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback, useId, useMemo, useSyncExternalStore, memo, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
@@ -844,8 +844,9 @@ export const RoomMessageList = memo(function RoomMessageList({
   isCatchingUp?: boolean
 }) {
   const loadedMessageCount = suppliedLoadedMessageCount === undefined ? messages.length : suppliedLoadedMessageCount
-  const sharingSnapshot = useCallback(() => peerReadMarkers?.isEnabledFor(room.jid) ?? false, [peerReadMarkers, room.jid])
-  const collectViews = useSyncExternalStore(peerReadMarkers?.subscribe ?? noPeerMarkerSubscription, sharingSnapshot)
+  const sharingSnapshot = useCallback(() => peerReadMarkers ? roomReadMarkerPresentation(peerReadMarkers, room.jid) : 'hide', [peerReadMarkers, room.jid])
+  const readMarkerPresentation = useSyncExternalStore(peerReadMarkers?.subscribe ?? noPeerMarkerSubscription, sharingSnapshot)
+  const collectViews = readMarkerPresentation === 'show'
   useEffect(() => peerReadMarkers?.watchConsent(room.jid), [peerReadMarkers, room.jid])
   const { t } = useTranslation()
   const { formatTime, effectiveTimeFormat } = useTimeFormat()
@@ -1023,7 +1024,7 @@ export const RoomMessageList = memo(function RoomMessageList({
 
     return (
       <RoomMessageBubbleWrapper
-        peerReadMarkers={collectViews ? peerReadMarkers : undefined}
+        peerReadMarkers={readMarkerPresentation === 'hide' ? undefined : peerReadMarkers}
         message={msg}
         rowId={rowId}
         showAvatar={shouldShowAvatar(groupMessages, idx)}

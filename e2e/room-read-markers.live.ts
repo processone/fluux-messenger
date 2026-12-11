@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { generateKey, createMessage, encrypt } from 'openpgp'
 // @ts-expect-error @xmpp/client has no published declarations.
 import { client as xmppClient, xml } from '@xmpp/client'
@@ -787,5 +787,175 @@ test('room read markers survive presence changes on both sides and still refuse 
     await Promise.allSettled([bookmark(owner, room, '', '', true), bookmark(member, room, '', '', true),
       owner.iqCaller.request(xml('iq', { type: 'set', to: room }, xml('query', { xmlns: OWNER }, xml('destroy'))))])
     await Promise.allSettled([owner.stop(), member.stop(), carol.stop()])
+  }
+})
+
+
+// FLM: switching back to an idle room must not move any message rows, even
+// though consent and peer names are unavailable while the window is away.
+test('idle room refocus keeps rows still and honors remote Off', async ({ browser, browserName }, info) => {
+  const room = `focus-${roomId()}@conference.localhost`
+  const owner = await peer('alice'), member = await peer('bob')
+  const clients: App[] = []
+  try {
+    await provision(owner, room, title, false)
+    await bookmark(owner, room, title, 'Alice'); await bookmark(member, room, title, 'Bob')
+    const size = (page: Page) => page.setViewportSize({ width: 1270, height: 720 })
+    const alice = await app(browser, 'alice', false, size); clients.push(alice)
+    const bob = await app(browser, 'bob', false, size); clients.push(bob)
+    const focusDriver = async ({ context, page }: App) => {
+      if (browserName === 'chromium') {
+        const session = await context.newCDPSession(page)
+        await session.send('Emulation.setFocusEmulationEnabled', { enabled: false })
+        const { windowId } = await session.send('Browser.getWindowForTarget')
+        return (active: boolean) => session.send('Browser.setWindowBounds', { windowId, bounds: { windowState: active ? 'normal' : 'minimized' } })
+      }
+      // WebKit's headless page proxy drives real window/visibility events.
+      // Playwright exposes no public API to deactivate a window in this engine.
+      const client = page as unknown as { _connection: { toImpl(page: Page): { delegate: { _pageProxySession: { send(method: string, params: object): Promise<void> } } } } }
+      const proxy = client._connection.toImpl(page).delegate._pageProxySession
+      return (active: boolean) => proxy.send('Emulation.setActiveAndFocused', { active })
+    }
+    const aliceFocus = await focusDriver(alice), bobFocus = await focusDriver(bob)
+    const focus = async (client: App, drive: typeof bobFocus, active: boolean) => {
+      await drive(active)
+      if (active && browserName === 'chromium') await client.page.bringToFront()
+      await expect.poll(() => client.page.evaluate(() => document.hasFocus())).toBe(active)
+    }
+    await focus(alice, aliceFocus, true); await openRoom(alice)
+    await focus(bob, bobFocus, true); await openRoom(bob); await roomConsent(bob, true, 'refocus-sharing')
+    const fixture = [
+      'I posted the draft agenda for Friday. Can you check whether the demo still fits in the first ten minutes?',
+      'The demo is ready. I also made an offline copy of the screenshots in case the venue connection is patchy.',
+      'The venue confirmed we can arrive an hour early to test the projector and the audio before people arrive.',
+      'Thanks. Please leave the presenter notes in the shared folder and tell me if the final slide needs another pass.',
+      'I checked the notes. The final slide is ready, and I updated the link to the release notes.',
+      'The release checklist is now up to date. Please use the revised schedule rather than the copy that went out last week.',
+      'I checked the first three items this morning. The meeting room is available, the guest passes are ready, and the signup link works.',
+      'I can bring the spare adapter and a second microphone. Could someone check whether we need to bring our own extension cable?',
+      'Facilities has a cable available. They asked us to leave the room as it was and return the key to the desk after the meeting.',
+      'The calendar invitation has the new room number. The old room is being used by the training team on Friday morning.',
+      'I have a printed copy of the agenda. I will put one on the registration desk and keep another near the stage.',
+    ]
+    const warmup = [
+      'I reserved the large meeting room and checked that it is also on the office calendar.',
+      'Catering needs the final headcount by Tuesday. Please put dietary notes in the private event form.',
+      'Please send the schedule to reception so they know when visitors will begin to arrive.',
+      'The demo laptop is charging in the equipment cupboard. I marked it with a paper label.',
+      'The presenter has the event link. I am waiting for confirmation from the two panelists.',
+      'The audio recording is optional. Please check with each speaker before we start recording.',
+      'I will collect feedback on the handout instead of asking people to scan another QR code.',
+      'The training session ends at noon, so we will have time to clear their supplies before we set up.',
+      'The hallway signs are printed. I left them at the reception desk and will put them up on Friday.',
+      'Please send me the final photo credit so I can update the handout before it goes to print.',
+      'I tested the guest network from the lobby. The password card at the desk is current.',
+      'I will send the first reminder after lunch, once the calendar invitation has the final agenda.',
+      'Facilities added a note that the north entrance is closed this week. Tell guests to use the main door.',
+      'The registration form is closed. I will print the final names on Thursday afternoon.',
+      'The short caption under the agenda should say that the talk ends before the lunch break.',
+      'Please carry the spare badges back to the front desk when we have finished packing up.',
+    ]
+    for (const body of [...warmup, ...fixture.slice(0, 7)]) await say(bob, body)
+    await focus(alice, aliceFocus, true); await roomConsent(alice, true, 'refocus-peer-sharing')
+    await expect.poll(() => displayed(alice).length).toBeGreaterThan(0)
+    await focus(alice, aliceFocus, false)
+    await focus(bob, bobFocus, true)
+    for (const body of fixture.slice(7)) await say(bob, body)
+    const names = bob.page.locator('[data-read-marker-names]').filter({ hasText: /^Alice$/ })
+    await expect(names).toBeVisible()
+    await bob.page.mouse.move(400, 40)
+    await shot(bob.page, 'refocus-steady')
+    const sample = await bob.page.evaluateHandle(async texts => {
+      const list = document.querySelector<HTMLElement>('[data-message-list]')!
+      await document.fonts.ready
+      // The last send animates its row. Measure focus against stationary rows
+      // whether or not optional screenshots waited for the animation already.
+      await Promise.all(list.getAnimations({ subtree: true })
+        .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().iterations))
+        .map(animation => animation.finished.catch(() => {})))
+      const rows = texts.map(text => list.querySelector(`[data-message-body="${CSS.escape(text)}"]`)?.closest('[data-message-row-id]'))
+      if (rows.some(row => !row)) throw new Error('Expected three rendered message rows')
+      const read = () => ({
+        offsets: rows.map(row => row!.isConnected ? row!.getBoundingClientRect().top - list.getBoundingClientRect().top : null),
+        distance: list.scrollHeight - list.clientHeight - list.scrollTop, height: list.clientHeight,
+        visible: document.visibilityState === 'visible', focused: document.hasFocus(),
+        hasRefocused: focusEvents.includes(true),
+        names: list.querySelectorAll('[data-read-marker-names]').length,
+      })
+      const frames: ReturnType<typeof read>[] = []
+      const focusEvents: boolean[] = []
+      const onFocus = (event: Event) => focusEvents.push(event.isTrusted)
+      window.addEventListener('focus', onFocus)
+      const baseline = read()
+      let raf = 0
+      const sample = () => { frames.push(read()); raf = requestAnimationFrame(sample) }
+      raf = requestAnimationFrame(sample)
+      return { read, stop: () => { cancelAnimationFrame(raf); window.removeEventListener('focus', onFocus); return { baseline, frames, focusEvents } } }
+    }, [fixture[1], fixture[8], fixture[10]])
+    const sentAt = bob.sent.length
+    const markersAt = displayed(bob).length
+    mark(bob, 'away')
+    await focus(bob, bobFocus, false)
+    await expect(names).toHaveCount(0)
+    // Wait for the away layout to reach the live edge rather than racing the
+    // virtualizer's measurement of the removed line on the unchanged build.
+    await expect.poll(async () => Math.abs((await sample.evaluate(probe => probe.read())).distance)).toBeLessThanOrEqual(1)
+    mark(bob, 'return')
+    await focus(bob, bobFocus, true)
+    await expect(names).toBeVisible()
+    await bob.page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+    const { baseline, frames, focusEvents } = await sample.evaluate(probe => probe.stop())
+    await sample.dispose()
+    const focused = frames.filter(frame => frame.hasRefocused && frame.focused && frame.visible)
+    expect(focusEvents).toContain(true)
+    expect(Math.abs(baseline.distance), 'the room was at the live edge before blur').toBeLessThanOrEqual(1)
+    expect(baseline.offsets.every(y => y !== null && y >= 0 && y < baseline.height)).toBe(true)
+    expect(focused.length).toBeGreaterThan(0)
+    const maxDelta = Math.max(...focused.flatMap(frame => frame.offsets.map((y, i) => y === null ? Infinity : Math.abs(y - baseline.offsets[i]!))))
+    const id = JSON.stringify([room, 'read-position'])
+    const node = `urn:fluux:room-preferences:0:${createHash('sha256').update(id).digest('hex')}`
+    const reads = () => bob.sent.slice(sentAt).filter(frame => consentRead(frame) && frame.includes(node) && frame.includes('<items'))
+    expect(reads().length, 'refocus must reread the actual room preference').toBeGreaterThan(0)
+    expect(displayed(bob), 'idle refocus must not publish a new marker').toHaveLength(markersAt)
+    const readings = JSON.stringify({ baseline, frames, maxDelta, consentReads: reads().length })
+    await info.attach('refocus-frames', { body: readings, contentType: 'application/json' })
+    if (evidence) writeFileSync(`${evidence}/refocus-${before ? 'before' : 'after'}-${browserName}.json`, readings)
+    console.log(`Refocus: ${focused.length} visible frames, largest row shift ${maxDelta} CSS px, ${reads().length} consent reads`)
+    expect.soft(maxDelta, 'every message anchor stays at its pre-blur position during refocus').toBeLessThanOrEqual(1)
+
+    const held = displayed(bob).length
+    await focus(bob, bobFocus, false)
+    await expect(names).toHaveCount(0)
+    // Bob's second resource publishes a real Off without touching the first
+    // window's local storage or replacing a reply in its connection.
+    await member.iqCaller.request(xml('iq', { type: 'set' }, xml('pubsub', { xmlns: PUBSUB },
+      xml('publish', { node }, xml('item', { id }, xml('setting', { xmlns: 'urn:fluux:room-preferences:0', room, key: 'read-position', value: 'off' }))))))
+    await focus(alice, aliceFocus, true)
+    const whileAway = 'The front desk moved the spare lanyards to the top drawer.'
+    await say(alice, whileAway)
+    await expect.poll(() => bob.received.some(frame => frame.includes(whileAway))).toBe(true)
+    const receivedAt = bob.received.length
+    await focus(bob, bobFocus, true)
+    await expect.poll(() => bob.received.slice(receivedAt).some(frame => frame.includes(`<items`) && frame.includes(node) && /value=["']off["']/.test(frame))).toBe(true)
+    await expect(bob.page.locator('[data-message-body]').filter({ hasText: whileAway })).toBeInViewport()
+    await expect(bob.page.locator('[data-read-marker-names], [data-read-marker-row]')).toHaveCount(0)
+    await noPublication(bob, held, 'remote Off after refocus')
+    await shot(bob.page, 'refocus-remote-off')
+    await bob.page.getByTestId('room-info-area').getByRole('button').click()
+    await expect(bob.page.getByRole('switch', { name: 'Share my read position', exact: true })).toHaveAttribute('aria-checked', 'false')
+    await bob.page.keyboard.press('Escape')
+    await expect(bob.page.locator('[data-read-marker-names], [data-read-marker-row]')).toHaveCount(0)
+    console.log(`Remote Off: server returned Off, peer names stayed hidden, ${displayed(bob).length - held} new displayed markers`)
+  } finally {
+    for (const session of clients) {
+      await session.context.close()
+      if (videoDir && session.name === 'bob' && session.page.video()) {
+        const path = await session.page.video()!.path()
+        writeFileSync(`${videoDir}/${browserName}-refocus-clip.json`, JSON.stringify({ path, marks: session.marks }))
+      }
+    }
+    await Promise.allSettled([bookmark(owner, room, '', '', true), bookmark(member, room, '', '', true),
+      owner.iqCaller.request(xml('iq', { type: 'set', to: room }, xml('query', { xmlns: OWNER }, xml('destroy'))))])
+    await Promise.allSettled([owner.stop(), member.stop()])
   }
 })
