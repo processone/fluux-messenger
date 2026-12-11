@@ -87,12 +87,16 @@ describe('live connection row', () => {
     expect(screen.getAllByText('Not connected')).toHaveLength(2)
   })
 
-  it('does not claim encryption when native reporting is unavailable', () => {
+  it('reports that no reading is available without showing detail rows or claiming encryption', () => {
     state.connectionSecurity = null
     render(view())
     const row = screen.getByRole('button', { name: /^Connection/ })
     expect(row).toHaveTextContent('Not available')
     expect(row).not.toHaveTextContent('Encrypted')
+    fireEvent.click(row)
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getByRole('status')).toHaveTextContent('Not available')
+    expect(dialog.queryAllByRole('term')).toHaveLength(0)
   })
 
   // Online XMPP can outlive its upstream socket while loopback closure is pending.
@@ -106,14 +110,39 @@ describe('live connection row', () => {
     expect(screen.queryByText('X25519MLKEM768 (0x11EC)')).toBeNull()
   })
 
-  it('shows absent browser algorithm fields explicitly without inferring a level', () => {
+  it('keeps the transport and browser-managed identity when all algorithms are unavailable', () => {
+    host('mobile', 'ios')
     state.connectionMethod = 'websocket'
     state.connectionSecurity = { status: 'unknown', route: 'websocket', identity: 'browser', version: null, group: null, suite: null, obsolete: [] }
     render(view())
     fireEvent.click(screen.getByRole('button', { name: /Encrypted · level unknown/ }))
-    expect(within(screen.getByRole('dialog')).getAllByText('Not available')).toHaveLength(3)
-    expect(screen.getByText('Managed by the browser')).toBeVisible()
-    expect(screen.queryByText(/Classical TLS/)).toBeNull()
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getAllByRole('term').map(term => term.textContent)).toEqual(['Transport', 'Server identity'])
+    expect(dialog.getByText('Browser-managed WebSocket')).toBeVisible()
+    expect(dialog.getByText('Managed by the browser')).toBeVisible()
+    expect(dialog.queryByText(/Classical TLS/)).toBeNull()
+  })
+
+  it.each([
+    ['version', ['Transport', 'Cipher suite', 'Key exchange group', 'Server identity']],
+    ['suite', ['Transport', 'TLS version', 'Key exchange group', 'Server identity']],
+    ['group', ['Transport', 'TLS version', 'Cipher suite', 'Server identity']],
+  ] as const)('omits only the missing %s in a partial reading', (field, terms) => {
+    state.connectionSecurity = { ...measured, status: 'unknown', [field]: null }
+    render(view())
+    fireEvent.click(screen.getByRole('button', { name: /Encrypted · level unknown/ }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getAllByRole('term').map(term => term.textContent)).toEqual(terms)
+  })
+
+  it('omits unknown server identity without hiding the plaintext transport', () => {
+    state.connectionMethod = 'websocket'
+    state.connectionSecurity = { status: 'plaintext', route: 'websocket', identity: 'unknown', version: null, group: null, suite: null, obsolete: [] }
+    render(view())
+    fireEvent.click(screen.getByRole('button', { name: /Not encrypted/ }))
+    const dialog = within(screen.getByRole('dialog'))
+    expect(dialog.getAllByRole('term').map(term => term.textContent)).toEqual(['Transport'])
+    expect(dialog.getByText('Browser-managed WebSocket')).toBeVisible()
   })
 })
 

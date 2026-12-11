@@ -85,7 +85,8 @@ assertion that encryption was observed.
 Direct WebSocket uses the browser's TLS stack, including within a native app.
 The SDK reports WSS as encrypted with an unknown level and unavailable algorithm
 fields, and WS as not encrypted. Desktop and mobile show that reading in Account;
-the web shows Not encrypted for WS and Encrypted for WSS, with no level. Neither a
+the Connection security dialog omits detail rows whose values are unavailable.
+The web shows Not encrypted for WS and Encrypted for WSS, with no level. Neither a
 loopback URL, an offer, a provider default nor a separate probe identifies the
 active upstream key exchange.
 
