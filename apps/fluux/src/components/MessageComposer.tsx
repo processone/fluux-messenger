@@ -452,8 +452,8 @@ export function MessageComposer({
   const pausedTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const composingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Track which message we've already populated for editing
-  const lastEditedRowIdRef = useRef<string | null>(null)
+  const lastEditedRowIdRef = useRef<string | undefined>(undefined)
+  const pendingEditPlacement = useRef<string | undefined>(undefined)
 
   // Expose imperative handle
   useImperativeHandle(ref, () => ({
@@ -508,20 +508,30 @@ export function MessageComposer({
     }
   }, [])
 
-  // Populate input when editing starts (only when a NEW message is being edited)
-  useEffect(() => {
-    if (editingMessage && (editingMessage.rowId ?? editingMessage.id) !== lastEditedRowIdRef.current) {
-      lastEditedRowIdRef.current = editingMessage.rowId ?? editingMessage.id
-      setText(editingMessage.body)
-      setEditAttachmentRemoved(false) // Reset attachment removal state
-      // Focus and move cursor to end
-      restoreTextareaCursor(inputRef, editingMessage.body, editingMessage.body.length)
-    } else if (!editingMessage) {
-      // Reset when editing is cancelled
-      lastEditedRowIdRef.current = null
+  const editBody = editingMessage?.body
+  useLayoutEffect(() => {
+    let placement = pendingEditPlacement.current
+    pendingEditPlacement.current = undefined
+    if (editedRowId !== lastEditedRowIdRef.current) {
+      lastEditedRowIdRef.current = editedRowId
       setEditAttachmentRemoved(false)
+      placement = editBody
+      if (placement !== undefined) {
+        setText(placement)
+        if (placement !== text) {
+          pendingEditPlacement.current = placement
+          return
+        }
+      }
     }
-  }, [editingMessage, setText])
+
+    // The room editor applies the new value in its child layout effect. Place
+    // the caret in that commit, before the browser can deliver newer input.
+    const input = inputRef.current
+    if (placement === undefined || input?.value !== placement) return
+    input.focus()
+    input.setSelectionRange(placement.length, placement.length)
+  }, [editedRowId, editBody, setText, text])
 
   // Auto-resize textarea based on content (1-8 lines).
   // Kept identity-stable (refs for the callback prop) so the width observer

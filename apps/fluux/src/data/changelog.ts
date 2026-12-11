@@ -45,6 +45,7 @@ export const changelog: ChangelogEntry[] = [
     }, {
       type: 'fixed',
       items: [
+        'When you start editing a message, the caret starts at the end and no longer jumps back there after you move it',
         'Dragging a file over a chat in the sidebar highlights that chat without covering the open conversation. When uploads are available, a paperclip marks where dropping will attach the file without sending it',
         'iOS and Android: sidebar tooltips no longer get in the way when you tap sidebar controls',
         'Your picture returns when you reload Fluux on Settings → Profile and the session resumes',
