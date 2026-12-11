@@ -2,11 +2,13 @@ import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { getStorageScopeJid, type RoomMessage } from '@fluux/sdk'
 import { messageRowKey } from './messageRowIdentity'
 
-interface QuoteSize {
+interface QuoteLayout {
   width: number
-  height: number
   rootFontSize: string
+  density?: string
 }
+
+type QuoteSize = QuoteLayout & { height: number }
 
 // Room activation rehydrates fresh message objects. Retain only recent geometry, not quote
 // content: the new account-scoped lookup may resolve differently or suppress a spam quote.
@@ -20,6 +22,29 @@ function rememberSize(key: string, size: QuoteSize) {
     const oldest = previousSizes.keys().next().value
     if (oldest !== undefined) previousSizes.delete(oldest)
   }
+}
+
+function readLayout(list: HTMLElement): QuoteLayout {
+  const root = list.ownerDocument.documentElement
+  return {
+    // The slot's width can grow when its missing height drops the classic scrollbar.
+    width: list.getBoundingClientRect().width,
+    rootFontSize: getComputedStyle(root).fontSize,
+    density: root.dataset.density,
+  }
+}
+
+const commitLayouts = new WeakMap<HTMLElement, QuoteLayout>()
+
+function layoutForReservation(list: HTMLElement): QuoteLayout {
+  const sampled = commitLayouts.get(list)
+  if (sampled) return sampled
+  // One geometry read feeds all pending slots in this commit. Writing during their layout
+  // effects lets the list's own layout effect restore scroll against the reserved heights.
+  const layout = readLayout(list)
+  commitLayouts.set(list, layout)
+  queueMicrotask(() => { commitLayouts.delete(list) })
+  return layout
 }
 
 export function RoomReplyQuoteLayout({ message, pending, children }: {
@@ -39,20 +64,22 @@ export function RoomReplyQuoteLayout({ message, pending, children }: {
       previousSizes.delete(key)
       return
     }
-    const rootFontSize = () => getComputedStyle(node.ownerDocument.documentElement).fontSize
+    const list = node.closest<HTMLElement>('[data-message-list]')
+    if (!list) return
     if (pending) {
       const previous = previousSizes.get(key)
-      if (previous && previous.width === node.getBoundingClientRect().width && previous.rootFontSize === rootFontSize()) {
-        node.style.blockSize = `${previous.height}px`
-        return () => { node.style.blockSize = '' }
-      }
-      return
+      if (!previous) return
+      const layout = layoutForReservation(list)
+      if (layout.width !== previous.width || layout.rootFontSize !== previous.rootFontSize || layout.density !== previous.density) return
+      node.style.blockSize = `${previous.height}px`
+      return () => { node.style.blockSize = '' }
     }
     const remember = () => {
-      const { width, height } = node.getBoundingClientRect()
-      if (width > 0 && height > 0) rememberSize(key, { width, height, rootFontSize: rootFontSize() })
+      const { height } = node.getBoundingClientRect()
+      const layout = readLayout(list)
+      if (layout.width > 0 && height > 0) rememberSize(key, { ...layout, height })
     }
-    remember()
+    // A settled quote has no reservation to validate; take its actual size when leaving it.
     return remember
   }, [key, pending, hasQuote])
 

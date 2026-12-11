@@ -21,14 +21,23 @@ type DemoWindow = Window & {
     start: () => void
     release: () => void
     held: () => boolean
-    stop: () => Frame[]
+    stop: () => (Frame | null)[]
   }
 }
 
-for (const virtualized of [true, false]) {
-  // The reported room-reentry bounce also occurred with virtualization disabled.
-  test(`returning to a room keeps visible rows still (${virtualized ? 'virtualized' : 'flat'})`, async ({ page }) => {
-    await page.setViewportSize({ width: 1270, height: 700 })
+// Chromium's headless default hides classic scrollbar gutters even for overflowing content.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } })
+
+const cases = [
+  { name: 'virtualized', virtualized: true },
+  { name: 'flat', virtualized: false },
+  { name: 'flat at the scrollbar boundary', virtualized: false, threshold: true },
+]
+
+for (const { name, virtualized, threshold } of cases) {
+  test(`returning to a room keeps visible rows still (${name})`, async ({ page }) => {
+    const viewport = { width: 1270, height: 700 }
+    await page.setViewportSize(viewport)
     await bootDemo(page, `/demo.html?tutorial=false&scene=showcase&strict=false&virt=${Number(virtualized)}`)
     await page.evaluate(async () => {
       ;(window as unknown as DemoWindow).__demoClient.stopAnimation()
@@ -37,7 +46,9 @@ for (const virtualized of [true, false]) {
 
     const room = (id: string) => page.locator(`[data-room-jid="${id}"]`).first()
     const launchList = page.locator(`[data-conversation-thread="${LAUNCH_ROOM}"] [data-message-list]`)
-    const quote = launchList.locator('.reply-quote-preview')
+    const replyId = 'showcase-launch-6'
+    const reply = launchList.locator(`.message-row[data-message-id="${replyId}"]`)
+    const quote = reply.locator('.reply-quote-card')
     await page.locator('[data-nav="rooms"]').click()
     await room(LAUNCH_ROOM).click()
     await expect(quote).toContainText('could you say a few opening words?')
@@ -50,6 +61,7 @@ for (const virtualized of [true, false]) {
         const list = document.querySelector<HTMLElement>(`[data-conversation-thread="${roomJid}"]:not([inert]) [data-message-list]`)
         if (!list) return null
         const bounds = list.getBoundingClientRect()
+        if (!bounds.width || !bounds.height) return null
         const rows: Frame['rows'] = {}
         for (const row of list.querySelectorAll<HTMLElement>('.message-row[data-message-id]')) {
           const box = row.getBoundingClientRect()
@@ -57,16 +69,15 @@ for (const virtualized of [true, false]) {
             rows[row.dataset.messageId!] = [box.top, box.bottom]
           }
         }
-        if (!Object.keys(rows).length) return null
         return {
           rows, width: bounds.width, height: bounds.height,
           gap: list.scrollHeight - list.clientHeight - list.scrollTop,
-          quote: list.querySelector('.reply-quote-preview')?.textContent ?? null,
+          quote: list.querySelector(`.message-row[data-message-id="${replyId}"] .reply-quote-card`)?.textContent ?? null,
           history: demo.__roomStore.getState().messages.get(roomJid)?.map(message => message.id) ?? [],
         }
       }
 
-      const frames: Frame[] = []
+      const frames: (Frame | null)[] = []
       let held: (() => void) | undefined
       let sampling = 0
       const getAll = IDBIndex.prototype.getAll
@@ -100,12 +111,12 @@ for (const virtualized of [true, false]) {
           }
           const tick = () => {
             const frame = read()
-            if (frame) frames.push(frame)
+            if (frame || frames.length) frames.push(frame)
             sampling = requestAnimationFrame(tick)
           }
           sampling = requestAnimationFrame(tick)
         },
-        held: () => !!held && frames.some(frame => frame.quote === null),
+        held: () => !!held && frames.some(frame => frame?.quote === null),
         release: () => {
           IDBIndex.prototype.getAll = getAll
           held?.()
@@ -116,9 +127,34 @@ for (const virtualized of [true, false]) {
           return frames
         },
       }
-    }, { roomJid: LAUNCH_ROOM, replyId: 'showcase-launch-6' })
+    }, { roomJid: LAUNCH_ROOM, replyId })
 
-    const baseline = await page.evaluate(() => (window as unknown as DemoWindow).__roomReentry.steady())
+    const steady = () => page.evaluate(() => (window as unknown as DemoWindow).__roomReentry.steady())
+    if (threshold) {
+      await steady()
+      const addHeight = await quote.evaluate(card => {
+        const list = card.closest('[data-message-list]')!
+        return list.scrollHeight - list.clientHeight - Math.floor(card.getBoundingClientRect().height / 2)
+      })
+      await page.setViewportSize({ ...viewport, height: viewport.height + addHeight })
+      const geometry = await quote.evaluate(card => {
+        const list = card.closest('[data-message-list]')!
+        const read = () => ({ overflow: list.scrollHeight - list.clientHeight, width: list.clientWidth })
+        const resolved = read()
+        // Verify the fixture straddles the classic scrollbar boundary without changing the route under test.
+        card.style.display = 'none'
+        const withoutQuote = read()
+        card.style.display = ''
+        list.scrollTop = list.scrollHeight
+        return { resolved, withoutQuote }
+      })
+      expect(geometry.resolved.overflow, 'resolved quote makes the room overflow').toBeGreaterThan(0)
+      expect(geometry.withoutQuote.overflow, 'same room without the quote fits').toBe(0)
+      expect(geometry.withoutQuote.width, 'the classic scrollbar consumes list width').toBeGreaterThan(geometry.resolved.width)
+    }
+    await expect(quote).toBeVisible()
+    await expect(quote).toBeInViewport({ ratio: 1 })
+    const baseline = await steady()
     await room(DESIGN_ROOM).click()
     await expect(page.locator(`[data-conversation-thread="${DESIGN_ROOM}"] [data-message-list]`)).toBeVisible()
     await page.evaluate(() => (window as unknown as DemoWindow).__roomReentry.start())
@@ -126,10 +162,13 @@ for (const virtualized of [true, false]) {
     await page.waitForFunction(() => (window as unknown as DemoWindow).__roomReentry.held())
     await page.evaluate(() => (window as unknown as DemoWindow).__roomReentry.release())
     await expect(quote).toHaveText(baseline.quote!)
-    const final = await page.evaluate(() => (window as unknown as DemoWindow).__roomReentry.steady())
+    await expect(quote).toBeVisible()
+    await expect(quote).toBeInViewport({ ratio: 1 })
+    const final = await steady()
     const frames = await page.evaluate(() => (window as unknown as DemoWindow).__roomReentry.stop())
 
-    const comparisons = frames.map(({ rows, width, height, history }) => ({
+    expect(frames.every(frame => frame !== null), 'the returned timeline stays visible').toBe(true)
+    const comparisons = frames.filter(frame => frame !== null).map(({ rows, width, height, history }) => ({
       missing: Object.keys(baseline.rows).filter(id => !rows[id]),
       maxShift: Math.max(0, ...Object.entries(baseline.rows).flatMap(([id, [top, bottom]]) =>
         rows[id] ? [Math.abs(rows[id][0] - top), Math.abs(rows[id][1] - bottom)] : [])),
