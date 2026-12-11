@@ -80,6 +80,7 @@ export function useChatActive() {
   // --- Active conversation state (focused selectors) ---
 
   const activeConversationId = useChatStore((s) => s.activeConversationId)
+  const openingReadAnchor = useChatStore((s) => s.openingReadAnchor?.conversationId === s.activeConversationId ? s.openingReadAnchor : undefined)
   const activeMessageIngressVersion = useChatStore((s) => getMessageIngressVersion('chat', s.activeConversationId))
 
   // Use focused selectors from separated entity/meta maps to avoid re-renders
@@ -354,6 +355,7 @@ export function useChatActive() {
       firstNewMessageIsProvisional: activeFirstNewMessageIsProvisional,
       firstNewMessageCount: activeFirstNewMessageCount,
       readPointerRow: activeReadPointerRow,
+      openingReadAnchor,
       activeMessages,
       activeMessageIngressVersion,
       activeTypingUsers,
@@ -366,7 +368,7 @@ export function useChatActive() {
     }),
     [
       activeConversationId, activeConversation, activeFirstNewMessageRow, activeFirstNewMessageIsProvisional,
-      activeFirstNewMessageCount, activeReadPointerRow, activeMessages, activeMessageIngressVersion,
+      activeFirstNewMessageCount, activeReadPointerRow, openingReadAnchor, activeMessages, activeMessageIngressVersion,
       activeTypingUsers, activeAnimation, targetMessageId, supportsMAM, activeHistoryState,
       activeWindowAtLiveEdge, actions,
     ]

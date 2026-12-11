@@ -69,6 +69,8 @@ export interface ReadMarkers<T extends BaseMessage = BaseMessage> {
   firstNewCount?: number
   /** Persisted read pointer — the badge counts unread below it. */
   readPointerRow?: MessageRowRef
+  /** Automatic entry fallback when an archive gap hides the first unread row. */
+  openingReadAnchor?: { conversationId: string; row: MessageRowRef }
   /** The canonical unread count; no surface recomputes it from the resident array. */
   unreadCount?: number
   /** Called when the bottom-most visible row changes; receives its row handle. */

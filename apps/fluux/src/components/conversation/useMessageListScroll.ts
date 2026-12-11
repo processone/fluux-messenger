@@ -180,6 +180,7 @@ export interface UseMessageListScrollOptions {
   firstNewMessageId?: string  // Row handle of the first unread message (for new message marker)
   /** Row handle of the furthest read message, including XEP-0490 sync. */
   readPointerId?: string
+  syncedAnchor?: { conversationId: string; messageId: string }
   targetMessageId?: string | MessageRowRef | null  // ID of a message to scroll to (e.g., from activity log click)
   onTargetMessageConsumed?: () => void  // Called after scrolling to target message
   clearFirstNewMessageId?: () => void  // Called when user scrolls past the new message marker
@@ -359,6 +360,7 @@ export function useMessageListScroll({
   residentRowIndex,
   firstNewMessageId,
   readPointerId,
+  syncedAnchor,
   clearFirstNewMessageId,
   targetMessageId: targetMessageReference,
   onTargetMessageConsumed,
@@ -1851,6 +1853,8 @@ export function useMessageListScroll({
       const savedReadPositionId =
         persistenceEntry?.savedReadPositionId
       const arbitration = arbitrateEntry({
+        conversationId,
+        syncedAnchor,
         persistedAction: action,
         savedReadPositionId,
         firstUnreadMessageId: firstNewMessageId,
@@ -1878,14 +1882,16 @@ export function useMessageListScroll({
         firstOpenThisSession,
         scrollHeight: scroller.scrollHeight,
       })
+      const syncedAnchorId = arbitration.branch === 'synced-anchor' ? syncedAnchor?.messageId : undefined
       const entryFacts = runScrollShadowSafely({
         event: 'entry-facts',
         conversationId,
         fallback: null,
         observe: () => deriveEntryPositionFacts({
           syncedLiveEdge,
-          savedAnchor,
-          savedOffsetPx: savedPos,
+          syncedAnchorId,
+          savedAnchor: syncedAnchorId ? null : savedAnchor,
+          savedOffsetPx: syncedAnchorId ? null : savedPos,
           firstUnreadMessageId: firstNewMessageId,
           unreadMarkerAlign: live.virtualizer ? 'start' : 'top-third',
         }),
@@ -1899,14 +1905,15 @@ export function useMessageListScroll({
         fallback: null,
         observe: () => deriveEntryPositionFacts({
           syncedLiveEdge,
+          syncedAnchorId,
           savedAnchor: null,
-          savedOffsetPx: savedPos !== null && Number.isFinite(savedPos) ? savedPos : null,
+          savedOffsetPx: !syncedAnchorId && savedPos !== null && Number.isFinite(savedPos) ? savedPos : null,
           firstUnreadMessageId: firstNewMessageId,
           unreadMarkerAlign: live.virtualizer ? 'start' : 'top-third',
         }),
       })
 
-      if (arbitration.branch === 'saved-position') {
+      if (arbitration.branch === 'saved-position' || arbitration.branch === 'synced-anchor') {
         assumeAwayFromBottom()
         const request = entryExecutionFacts
           ? positioningControllerRef.current?.beginSavedPositionEntry({
@@ -2635,6 +2642,7 @@ export function useMessageListScroll({
     isLoadingNewer,
     firstNewMessageId,
     readPointerId,
+    syncedAnchor,
     targetMessageId,
     staticMode,
     lastMessageIsOutgoing,

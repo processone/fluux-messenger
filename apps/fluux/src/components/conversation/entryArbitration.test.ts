@@ -11,6 +11,7 @@ import {
 const syncedEntry = (
   overrides: Partial<EntryArbitrationInput> = {},
 ): EntryArbitrationInput => ({
+  conversationId: 'carol@example.org',
   persistedAction: 'restore-position',
   savedReadPositionId: 'm-40',
   firstUnreadMessageId: undefined,
@@ -125,6 +126,22 @@ describe('arbitrateEntry: priority table', () => {
         }),
       ).branch,
     ).toBe('unread-marker')
+  })
+
+  it('uses the gap anchor only in its own conversation and only as an entry fallback', () => {
+    const entry = {
+      ...syncedEntry({ persistedAction: 'scroll-to-bottom', readPointerId: 'm-12' }),
+      conversationId: 'carol@example.org',
+      syncedAnchor: { conversationId: 'carol@example.org', messageId: 'm-12' },
+    }
+    expect(arbitrateEntry(entry).branch).toBe('synced-anchor')
+    expect(arbitrateEntry({ ...entry, conversationId: 'alex@example.org' }).branch).toBe('live-edge')
+    const restore = arbitrateEntry({ ...entry, persistedAction: 'restore-position', lastMessageId: 'm-12' })
+    expect(restore.branch).toBe('saved-position')
+    expect(restore.clearSavedPosition).toBe(false)
+    expect(restore.armPendingSyncedLiveEdge).toBe(false)
+    expect(arbitrateEntry({ ...entry, targetMessageId: 'm-32' }).branch).toBe('defer-to-target')
+    expect(arbitrateEntry({ ...entry, firstUnreadMessageId: 'm-13' }).branch).toBe('unread-marker')
   })
 
   it('falls back to the live edge with nothing saved, unread, or targeted', () => {

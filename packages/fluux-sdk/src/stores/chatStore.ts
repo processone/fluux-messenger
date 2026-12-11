@@ -221,10 +221,11 @@ export function registerChatReadContextLoader(ownsConnection: () => boolean, loa
   return () => { readContextLoaders.delete(loader) }
 }
 
-async function hydrateSyncedChatReadContext(id: string, activationCurrent: () => boolean): Promise<void> {
+async function hydrateSyncedChatReadContext(
+  id: string, startingRead: ConversationMetadata | undefined, activationCurrent: () => boolean,
+): Promise<void> {
   const readMeta = () => chatStore.getState().conversationMeta.get(id)
-  const initial = readMeta()
-  if (!initial?.pendingRemoteDisplayedStanzaId) return
+  const initial = startingRead?.pendingRemoteDisplayedStanzaId ? startingRead : readMeta()
 
   const target = () => {
     const meta = readMeta()
@@ -233,7 +234,7 @@ async function hydrateSyncedChatReadContext(id: string, activationCurrent: () =>
     if (meta?.pendingRemoteDisplayedStanzaId) return meta.pendingRemoteDisplayedStanzaId
     const pointer = meta?.readPointer
     // A background exact-ID lookup can resolve the marker before its page is cached.
-    if (pointer !== initial.readPointer && pointer?.identity.state === 'addressable') {
+    if (initial?.pendingRemoteDisplayedStanzaId && pointer !== initial.readPointer && pointer?.identity.state === 'addressable') {
       return pointer.identity.archiveId
     }
   }
@@ -870,6 +871,7 @@ interface ChatState {
   activationPending: boolean
   /** The conversation the newest activateConversation call asked for, set when it starts (null when it asked for none). */
   activationTarget: string | null
+  openingReadAnchor?: { conversationId: string; row: MessageRowRef }
   // Archived conversation IDs - hidden from main list but reappear on new activity
   archivedConversations: Set<string>
   // Typing indicators: conversationId -> Set of JIDs currently typing (ephemeral, not persisted)
@@ -2061,7 +2063,7 @@ function stampLegacyArchiveMoments(
   }
 }
 
-function createEmptyChatState(): Pick<ChatState, 'conversationEntities' | 'conversationMeta' | 'conversations' | 'messages' | 'activeConversationId' | 'activationPending' | 'activationTarget' | 'archivedConversations' | 'typingStates' | 'activeAnimation' | 'drafts' | 'mamQueryStates' | 'conversationGaps' | 'conversationCoverage' | 'pendingRetractions' | 'previewDeliverySources' | 'targetMessageId' | 'firstNewMessageMarkers' | 'firstNewMessageCounts' | 'windowAtLiveEdge' | 'lastArrivedMessage' | 'interiorPlacementVersions'> {
+function createEmptyChatState(): Pick<ChatState, 'conversationEntities' | 'conversationMeta' | 'conversations' | 'messages' | 'activeConversationId' | 'activationPending' | 'activationTarget' | 'openingReadAnchor' | 'archivedConversations' | 'typingStates' | 'activeAnimation' | 'drafts' | 'mamQueryStates' | 'conversationGaps' | 'conversationCoverage' | 'pendingRetractions' | 'previewDeliverySources' | 'targetMessageId' | 'firstNewMessageMarkers' | 'firstNewMessageCounts' | 'windowAtLiveEdge' | 'lastArrivedMessage' | 'interiorPlacementVersions'> {
   return {
     conversationEntities: new Map(),
     conversationMeta: new Map(),
@@ -2070,6 +2072,7 @@ function createEmptyChatState(): Pick<ChatState, 'conversationEntities' | 'conve
     activeConversationId: null,
     activationPending: false,
     activationTarget: null,
+    openingReadAnchor: undefined,
     archivedConversations: new Set(),
     typingStates: new Map(),
     activeAnimation: null,
@@ -2390,11 +2393,10 @@ export const chatStore = createStore<ChatState>()(
         if (prevId && prevId !== id) {
           set((state) => withChatMessageWindow(state, prevId, { messages: null }) ?? state)
         }
+        // Scope the fallback before publishing the new active id; it must not appear as a later jump.
+        set({ openingReadAnchor: id && readContext ? { conversationId: id, row: readContext.anchor } : undefined })
         // The tracker marks the conversation active with the divider it derives, in one write.
         if (!id || !chatReadTracker.activate(id, readContext?.through)) set({ activeConversationId: id })
-        if (id && readContext && !get().firstNewMessageMarkers.has(id) && !get().targetMessageId) {
-          set({ targetMessageId: readContext.anchor })
-        }
         // After the active id has moved, so the recount does not see this conversation as active.
         if (prevId && prevId !== id) chatReadTracker.deactivate(prevId)
       },
@@ -2415,6 +2417,7 @@ export const chatStore = createStore<ChatState>()(
           }
           // Signal the hydration window so the UI can hold a neutral surface
           // instead of flashing the empty state while the cache read is in flight.
+          const startingRead = get().conversationMeta.get(id)
           set({ activationPending: true })
           await get().loadMessagesFromCache(id, { limit: 100 })
           // A newer activation started while the cache read was in flight: it owns
@@ -2453,11 +2456,12 @@ export const chatStore = createStore<ChatState>()(
               })
             }
           }
-          const syncedOpening = !!get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId
+          const syncedOpening = !!(startingRead?.pendingRemoteDisplayedStanzaId ??
+            get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId)
           foldOnce('latest slice')
 
-          if (get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId) {
-            await hydrateSyncedChatReadContext(id, activationCurrent)
+          if (syncedOpening) {
+            await hydrateSyncedChatReadContext(id, startingRead, activationCurrent)
             if (activationCancelled()) return
           }
 

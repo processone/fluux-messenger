@@ -29,9 +29,12 @@ export type EntryBranch =
   | 'saved-position'
   | 'unread-marker'
   | 'defer-to-target'
+  | 'synced-anchor'
   | 'live-edge'
 
 export interface EntryArbitrationInput {
+  conversationId: string
+  syncedAnchor?: { conversationId: string; messageId: string }
   persistedAction: PersistedEntryAction
   /** Read pointer the saved position was written against. */
   savedReadPositionId: string | undefined
@@ -64,15 +67,21 @@ export interface EntryArbitration {
   entersAtBottom: boolean
 }
 
+function hasSyncedAnchor(input: EntryArbitrationInput): boolean {
+  return input.syncedAnchor !== undefined && input.syncedAnchor.conversationId === input.conversationId
+}
+
 /**
  * Does an already-resolved synced read pointer invalidate the saved position?
  *
- * All five conditions matter. Dropping any one of them lets a saved position lose to a pointer that
+ * All conditions matter. Dropping any one of them lets a saved position lose to a pointer that
  * is not actually newer, or lets a genuine unread divider be skipped.
  */
 export function isSyncedLiveEdgeEntry(input: EntryArbitrationInput): boolean {
   return (
     input.persistedAction === 'restore-position' &&
+    // The last resident row is not the live edge if history beyond the anchor is missing.
+    !hasSyncedAnchor(input) &&
     // An unread divider is a stronger, more specific signal; never override it here.
     input.firstUnreadMessageId === undefined &&
     input.readPointerId !== undefined &&
@@ -94,12 +103,14 @@ export function arbitrateEntry(input: EntryArbitrationInput): EntryArbitration {
       ? 'unread-marker'
       : input.targetMessageId
         ? 'defer-to-target'
-        : 'live-edge'
+        : hasSyncedAnchor(input)
+          ? 'synced-anchor'
+          : 'live-edge'
 
   return {
     syncedLiveEdgeSupersedes,
     clearSavedPosition: syncedLiveEdgeSupersedes,
-    armPendingSyncedLiveEdge: restoring,
+    armPendingSyncedLiveEdge: restoring && !hasSyncedAnchor(input),
     branch,
     entersAtBottom: branch === 'live-edge',
   }

@@ -372,9 +372,10 @@ entry and the bounded landing page as detached history, preserving archive gaps
 rather than inferring coverage. A publication that resolves to an earlier row
 does not cancel an unresolved marker's lookup. Activation uses one five-second
 budget and only places the unread divider within the known stretch after the
-synced anchor. If that stretch ends at a gap before any incoming row, it lands on
-the anchor instead. With no available anchor, activation falls back to local
-history. This does not change room activation.
+synced anchor. If that stretch ends at a gap before any incoming row, the anchor
+is an automatic fallback for this conversation, not a jump that replaces a saved
+position or an explicit target. With no available anchor, activation falls back
+to local history. This does not change room activation.
 
 ### 3. Roster Discovery (new conversations)
 

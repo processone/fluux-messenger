@@ -108,7 +108,7 @@ remounts. The generation watermark survives settlement and cancellation; stale a
 
 | Rule | What holds | Owner | Tests |
 | --- | --- | --- | --- |
-| Entry priority | Exactly one provisional request, chosen in order: resolved synced live edge (invalidates stale local state), saved anchor or raw-only offset, first unread message, live edge | `entryArbitration.ts` | entryArbitration.test.ts |
+| Entry priority | Exactly one provisional request, chosen in order: resolved synced live edge (invalidates stale local state), saved anchor or raw-only offset, first unread message, this conversation’s synced anchor when an archive gap hides the first unread row, live edge | `entryArbitration.ts` | entryArbitration.test.ts |
 | Explicit target | Not part of entry priority: a newer request that supersedes the provisional one | controller | positioningController.test.ts |
 | Synced live edge | Remote read pointer equal to the tail clears obsolete saved state synchronously; an empty conversation never discards a saved position | `entryArbitration.ts` | entryArbitration.test.ts |
 | Late MDS | May reposition only the displayed conversation and only while entry is eligible and before takeover, navigation, send or one accepted correction; never issues live edge merely because the pointer reached the tail; a result from the room just left never reactivates | `entryArbitration.ts` | entryArbitration.test.ts, mdsSettleDecision.test.ts |

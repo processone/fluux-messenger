@@ -1,11 +1,13 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
-import { beforeEach, afterEach, describe, expect, it } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import type { Message } from '../core/types'
-import { _resetDBForTesting, saveMessages } from '../utils/messageCache'
+import * as cache from '../utils/messageCache'
 import { _resetStorageScopeForTesting } from '../utils/storageScope'
 import { chatStore, registerChatReadContextLoader } from './chatStore'
 import { _resetForTesting as resetThrottledStorage } from './shared/throttledStorage'
+
+const { _resetDBForTesting, saveMessages } = cache
 
 const peer = 'carol@example.org'
 const account = 'me@example.org'
@@ -68,6 +70,40 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
     }
   })
 
+  it('hydrates a marker that background catch-up resolves during the opening cache read', async () => {
+    const anchor = row('departure', 12, 'I’m leaving now.')
+    const unread = row('arrival', 13, 'I’m outside the station.')
+    const latest = row('entrance', 44, 'The side entrance is open.')
+    await saveMessages('chat', [latest])
+    chatStore.getState().applyRemoteDisplayed(peer, anchor.stanzaId!)
+
+    const started = signal()
+    const cacheReply = signal()
+    const readMessages = cache.getMessages
+    const heldRead = vi.spyOn(cache, 'getMessages').mockImplementationOnce(async (...[kind, id, options]) => {
+      started.send()
+      await cacheReply.received
+      return readMessages(kind, id, options)
+    })
+    const unregister = registerChatReadContextLoader(() => true, async (id, marker, isCurrent) => {
+      if (marker === anchor.stanzaId && isCurrent()) {
+        await chatStore.getState().saveDateLookupPage(id, [anchor, unread], false)
+      }
+    })
+    try {
+      const opening = chatStore.getState().activateConversation(peer)
+      await Promise.race([started.received, opening])
+      await chatStore.getState().placeRemoteDisplayedRow(peer, anchor.stanzaId!, anchor)
+      cacheReply.send()
+      await opening
+      expect(chatStore.getState().firstNewMessageMarkers.get(peer)?.id).toBe('arrival')
+    } finally {
+      cacheReply.send()
+      heldRead.mockRestore()
+      unregister()
+    }
+  })
+
   it('lands on the synced anchor when a bounded archive walk leaves a gap before cached unread history', async () => {
     const anchor = row('departure', 12, 'I’m leaving now.')
     const outgoing = row('directions', 13, 'I’ll meet you at the side entrance.', true)
@@ -86,7 +122,13 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
       const state = chatStore.getState()
       expect(state.conversationMeta.get(peer)?.readPointer?.identity.messageId).toBe('departure')
       expect(state.firstNewMessageMarkers.get(peer)).toBeUndefined()
-      expect(state.targetMessageId).toMatchObject({ id: 'departure' })
+      expect(state.openingReadAnchor).toMatchObject({ conversationId: peer, row: { id: 'departure' } })
+      expect(state.targetMessageId).toBeNull()
+      const next = 'alex@example.org'
+      chatStore.getState().addConversation({ id: next, name: 'Alex', type: 'chat', unreadCount: 0 })
+      await chatStore.getState().activateConversation(next)
+      expect(chatStore.getState().activeConversationId).toBe(next)
+      expect(chatStore.getState().openingReadAnchor).toBeUndefined()
     } finally {
       unregister()
     }
