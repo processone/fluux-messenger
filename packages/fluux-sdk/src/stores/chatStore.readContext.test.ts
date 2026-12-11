@@ -70,7 +70,8 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
     }
   })
 
-  it('hydrates a marker that background catch-up resolves during the opening cache read', async () => {
+  it.each(['missing', 'cached legacy row'] as const)('opens at a marker resolved during the first history read (%s)', async (scenario) => {
+    setStorageScopeJid(account)
     const anchor = row('departure', 12, 'I’m leaving now.')
     const unread = row('arrival', 13, 'I’m outside the station.')
     const latest = row('entrance', 44, 'The side entrance is open.')
@@ -85,18 +86,30 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
       await cacheReply.received
       return readMessages(kind, id, options)
     })
-    const unregister = registerChatReadContextLoader(() => true, async (id, marker, isCurrent) => {
+    const load = vi.fn(async (id: string, marker: string, isCurrent: () => boolean) => {
       if (marker === anchor.stanzaId && isCurrent()) {
         await chatStore.getState().saveDateLookupPage(id, [anchor, unread], false)
       }
     })
+    const unregister = registerChatReadContextLoader(() => true, load)
     try {
       const opening = chatStore.getState().activateConversation(peer)
       await Promise.race([started.received, opening])
-      await chatStore.getState().placeRemoteDisplayedRow(peer, anchor.stanzaId!, anchor)
+      if (scenario === 'cached legacy row') {
+        const store = chatStore.getState()
+        await store.resolvePendingRemoteDisplayedFromCache(peer)
+        await saveMessages('chat', [anchor, unread])
+        await store.resolvePendingRemoteDisplayedFromCache(peer)
+        const identity = chatStore.getState().conversationMeta.get(peer)?.readPointer?.identity
+        expect(identity).toMatchObject({ state: 'addressable', archiveId: anchor.stanzaId })
+        expect(identity).not.toHaveProperty('archiveBy')
+      } else {
+        await chatStore.getState().placeRemoteDisplayedRow(peer, anchor.stanzaId!, anchor)
+      }
       cacheReply.send()
       await opening
       expect(chatStore.getState().firstNewMessageMarkers.get(peer)?.id).toBe('arrival')
+      expect(load).toHaveBeenCalledTimes(scenario === 'cached legacy row' ? 0 : 1)
     } finally {
       cacheReply.send()
       heldRead.mockRestore()

@@ -23,6 +23,7 @@ import {
   correctionReferences,
   type CorrectionReferences,
   chatArchiveConflict,
+  chatArchivePair,
   sameChatMessage,
   isMessageRow,
   sharesChatRecoveryIdentity,
@@ -250,7 +251,9 @@ async function hydrateSyncedChatReadContext(
       const cached = meta?.pendingRemoteDisplayedStanzaId === marker
         ? await chatReadTracker.resolvePendingFromCache(id)
         : pointer?.state === 'addressable' && await messageCache.getChatMessageByArchiveId(id, marker).then(row =>
-          row?.ownArchiveId === marker && row.ownArchiveBy === pointer.archiveBy)
+          !!row && (pointer.archiveBy
+            ? row.ownArchiveId === marker && row.ownArchiveBy === pointer.archiveBy
+            : !chatArchivePair(row) && row.id === pointer.messageId && row.stanzaId === marker))
       if (!current()) return
       if (target() !== marker) continue
       // A restored marker can use the completed in-flight write, but may not fetch twice.

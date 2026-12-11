@@ -162,13 +162,10 @@ try {
     const cacheModule = `/@fs${fileURLToPath(new URL('../packages/fluux-sdk/src/utils/messageCache.ts', import.meta.url))}`
     const cached = await b.page.waitForFunction(async ({ cacheModule, alice, bob, newest, marker }) => {
       const cache = await import(cacheModule)
-      const hasArchiveRow = async (id) => {
-        const row = await cache.readChatMessageByArchiveId(bob, id)
-        return row === null ? null : row?.ownArchiveId === id && row.ownArchiveBy === alice
-      }
-      if (!await hasArchiveRow(newest)) return false
-      const cachedMarker = await hasArchiveRow(marker)
-      return cachedMarker === null ? false : { cachedMarker }
+      const latestRow = await cache.readChatMessageByArchiveId(bob, newest)
+      if (latestRow?.ownArchiveId !== newest || latestRow.ownArchiveBy !== alice) return false
+      const markerRow = await cache.readChatMessageByArchiveId(bob, marker)
+      return markerRow === null ? false : { cachedMarker: markerRow !== undefined }
     }, { cacheModule, alice, bob, newest, marker })
     const { cachedMarker } = await cached.jsonValue()
     await cached.dispose()
