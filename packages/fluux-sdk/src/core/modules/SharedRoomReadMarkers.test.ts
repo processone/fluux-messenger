@@ -394,10 +394,9 @@ describe('shared marker integration', () => {
     expect(other()).toBe(false)
   })
 
-  // Intent: the fresh-return rule cannot borrow a background read begun after blur.
-  // Intent: reserve reader-line space only for the focus boundary, not a
-  // disconnected timeline. Transport invalidation must release it immediately.
-  it('ends a pending foreground presentation when the transport is invalidated', async () => {
+  // Intent: reserve reader-line space across focus only for rooms that could
+  // already show readers, and release it if the transport is invalidated.
+  it('reserves foreground presentation only for opted-in rooms on the same transport', async () => {
     const server = isolatedStorageFixture()
     let hold = false, reached!: () => void, release!: () => void
     const started = new Promise<void>(resolve => { reached = resolve })
@@ -410,18 +409,23 @@ describe('shared marker integration', () => {
       return response
     })
     expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    await markers.setRoomEnabled(replay.room, false)
+    expect(markers.sharingState(replay.room)).toMatchObject({ enabled: false, server: 'off' })
     hold = true
     await markers.suspendViewing()
     const returning = markers.refreshForegroundConsent()
     try {
       await started
       expect(markers.sharingState(room)).toMatchObject({ enabled: false, foregroundPending: true })
+      expect(markers.sharingState(replay.room)).toMatchObject({ enabled: false, server: 'unknown' })
+      expect(markers.sharingState(replay.room)).not.toHaveProperty('foregroundPending')
       await markers.invalidateSession()
       expect(markers.sharingState(room)).toMatchObject({ enabled: false, server: 'unknown' })
       expect(markers.sharingState(room)).not.toHaveProperty('foregroundPending')
     } finally { release(); await returning }
   })
 
+  // Intent: the fresh-return rule cannot borrow a background read begun after blur.
   it.each(['storage', 'reload'] as const)('keeps held %s refresh separate from a real return', async trigger => {
     const server = isolatedStorageFixture()
     let reads = 0, hold = false, reached!: () => void, release!: () => void
