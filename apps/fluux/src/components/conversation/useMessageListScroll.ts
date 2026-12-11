@@ -2008,6 +2008,7 @@ export function useMessageListScroll({
       !shouldSupersedeWithLateSyncedLiveEdge({
         armedForConversation: pending?.conversationId,
         conversationId,
+        syncedAnchor,
         staticMode,
         hasGenuineInput:
           engine.session.hasGenuineInput(conversationId) ?? false,

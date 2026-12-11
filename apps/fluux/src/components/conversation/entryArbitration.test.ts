@@ -139,7 +139,6 @@ describe('arbitrateEntry: priority table', () => {
     const restore = arbitrateEntry({ ...entry, persistedAction: 'restore-position', lastMessageId: 'm-12' })
     expect(restore.branch).toBe('saved-position')
     expect(restore.clearSavedPosition).toBe(false)
-    expect(restore.armPendingSyncedLiveEdge).toBe(false)
     expect(arbitrateEntry({ ...entry, targetMessageId: 'm-32' }).branch).toBe('defer-to-target')
     expect(arbitrateEntry({ ...entry, firstUnreadMessageId: 'm-13' }).branch).toBe('unread-marker')
   })
@@ -234,6 +233,31 @@ describe('shouldSupersedeWithLateSyncedLiveEdge', () => {
 
   it('supersedes when the pointer resolves to the tail after the restore landed', () => {
     expect(shouldSupersedeWithLateSyncedLiveEdge(late())).toBe(true)
+  })
+
+  it('keeps a gap restore until a synced marker reaches the actual tail', () => {
+    const gap = syncedEntry({
+      syncedAnchor: { conversationId: 'carol@example.org', messageId: 'm-12' },
+      savedReadPositionId: 'm-8',
+      readPointerId: 'm-12',
+      lastMessageId: 'm-12',
+    })
+    const restore = arbitrateEntry(gap)
+    expect(restore.branch).toBe('saved-position')
+    expect(restore.armPendingSyncedLiveEdge).toBe(true)
+    const observed = late({
+      conversationId: gap.conversationId,
+      armedForConversation: restore.armPendingSyncedLiveEdge ? gap.conversationId : undefined,
+      armedSavedReadPositionId: gap.savedReadPositionId,
+      syncedAnchor: gap.syncedAnchor,
+      readPointerId: gap.readPointerId,
+      lastMessageId: gap.lastMessageId,
+    })
+    expect(shouldSupersedeWithLateSyncedLiveEdge(observed)).toBe(false)
+    const actualTail = { readPointerId: 'm-99', lastMessageId: 'm-99' }
+    expect(shouldSupersedeWithLateSyncedLiveEdge({ ...observed, ...actualTail })).toBe(true)
+    expect(shouldSupersedeWithLateSyncedLiveEdge({ ...observed, ...actualTail, hasGenuineInput: true })).toBe(false)
+    expect(arbitrateEntry({ ...gap, ...actualTail }).clearSavedPosition).toBe(true)
   })
 
   it('does nothing unless entry armed the watch for THIS conversation', () => {

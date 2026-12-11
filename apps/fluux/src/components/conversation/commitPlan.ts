@@ -132,7 +132,7 @@ const RULES: readonly Rule[] = [
   },
   {
     kind: 'late-synced-read', phase: 'layout',
-    facts: ['conversationId', 'firstNewMessageId', 'lastMessageId', 'readPointerId', 'staticMode'],
+    facts: ['conversationId', 'firstNewMessageId', 'lastMessageId', 'readPointerId', 'syncedAnchor', 'staticMode'],
     callbacks: ['assumeAtBottom', 'createLiveEdgeExecutor', 'emergencyLiveEdgeWrite'],
   },
   {
