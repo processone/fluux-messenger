@@ -193,7 +193,7 @@ export function MessageContextMenu({
       // the picker's search field still takes focus.
       // The picker's search field swallows Escape before the document sees it, so the menu takes it first.
       onKeyDownCapture={(e) => {
-        if (e.key !== 'Escape') return
+        if (e.key !== 'Escape' || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return
         e.stopPropagation()
         menu.close()
       }}

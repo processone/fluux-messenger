@@ -1328,3 +1328,33 @@ unsigned contracts, privacy inventory and cleanup. Follow the
 [local signed build before tagging](RELEASE.md#local-signed-macos-test-before-tagging)
 for the production-identity test, not the Dev build/install wrappers. Configuration
 and native contract checks do not qualify signed-app appearance, clicks or Focus.
+
+## Regenerating emoji picker search data
+
+The picker retains the locked `@emoji-mart/data` English catalog. Local names and
+keywords come from the Unicode CLDR 49.0.0 full primary and derived annotation
+packages, joined on the base glyph (with a presentation-selector-only fallback).
+App locale `nb` uses `no`; `zh-CN` uses `zh`. The composer shortcode catalog is not
+part of this data. If a CLDR entry is missing, English search still works.
+
+From the repository root after `npm ci`, download the two pinned archives into a
+scratch directory and regenerate. The script checks each archive's SHA-256 before
+reading it. CI and normal builds consume the committed data, without downloading CLDR.
+
+```bash
+cldr_dir=$(mktemp -d)
+for package in cldr-annotations-full cldr-annotations-derived-full; do
+  curl -fL "https://registry.npmjs.org/$package/-/$package-49.0.0.tgz" \
+    -o "$cldr_dir/$package-49.0.0.tgz"
+done
+node scripts/generate-emoji-search.mjs "$cldr_dir"
+node scripts/generate-emoji-search.mjs "$cldr_dir" --check
+```
+
+The native frontend bundles the same hashed locale assets as the web build.
+Workbox excludes the JSON dictionaries from the startup precache. The picker
+requests the selected dictionary on open and Workbox caches successful requests
+on demand. A first page without a worker controller uses the same cache directly
+so that the first successful load also survives offline. The small Emoji Mart
+label tables travel with the picker code, with English for languages that lack a table. The redistribution notices ship as
+`emoji-search-notices.txt`.

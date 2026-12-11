@@ -182,8 +182,6 @@ interface MessageComposerProps {
   onSend: (text: string) => Promise<boolean>
   /** Consume the persisted draft at submission; return a rollback for a failed send. */
   onConsumeDraft?: () => () => void
-  /** Send easter egg animation */
-  onSendEasterEgg?: (animation: string) => void
   /** Callback to open poll creator — when set, shows a poll button in the toolbar */
   onCreatePoll?: () => void
   /** Send typing notification */

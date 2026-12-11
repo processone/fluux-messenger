@@ -914,7 +914,7 @@ export const MessageInput = memo(function MessageInput({
   clearFirstNewMessageId: (conversationId: string) => void
   contactsByJid: Map<string, ContactIdentity>
   onComposingChange?: (isComposing: boolean) => void
-  sendEasterEgg: (to: string, type: 'chat' | 'groupchat', animation: string) => Promise<void>
+  sendEasterEgg: ReturnType<typeof useChatActive>['sendEasterEgg']
   isConnected: boolean
   onEditLastMessage?: () => void
   uploadState?: { isUploading: boolean; progress: number; error: string | null; clearError: () => void }
@@ -935,9 +935,8 @@ export const MessageInput = memo(function MessageInput({
   const { t } = useTranslation()
   const openWebUnlockDialog = useWebUnlockDialogStore((s) => s.openWebUnlockDialog)
 
-  // Slash commands. A 1:1 chat supports /me, /say, /help, and /christmas; the
-  // room-only commands are context-gated out of this 'chat' context, so their
-  // sdk methods are never reached (they throw defensively if ever called).
+  // The registry gates out room-only commands before dispatch. The room
+  // operations below also reject calls in case that gate is bypassed.
   const [helpOpen, setHelpOpen] = useState(false)
   const chatCommandContext = useMemo<CommandContext>(() => {
     const notInRoom = async () => {
@@ -957,11 +956,11 @@ export const MessageInput = memo(function MessageInput({
         invite: notInRoom,
       },
       ui: { openInviteModal: () => {}, openRoomConfig: () => {}, openHelp: () => setHelpOpen(true) },
-      app: { sendEasterEgg: (animation) => sendEasterEgg(conversationId, type, animation) },
+      app: { sendEasterEgg: (animation) => sendEasterEgg(conversationId, animation) },
       resolveNick: () => undefined,
       t,
     }
-  }, [conversationId, type, sendEasterEgg, t])
+  }, [conversationId, sendEasterEgg, t])
   const { resolveInput, classifyInput } = useSlashCommands(chatCommandContext)
 
   // Draft persistence - saves on conversation change, restores on load
@@ -1130,7 +1129,6 @@ export const MessageInput = memo(function MessageInput({
         onComposingChange={onComposingChange}
         onConsumeDraft={consumeDraft}
         onSend={(text) => trackSend(handleSend(text))}
-        onSendEasterEgg={(animation) => sendEasterEgg(conversationId, type, animation)}
         onSendTypingState={handleTypingState}
         typingNotificationsEnabled={true}
         onFileSelect={onFileSelect}

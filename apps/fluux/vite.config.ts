@@ -125,9 +125,9 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       injectManifest: {
-        // Cache app shell and assets — exclude demo files from SW precache
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-        globIgnores: ['demo/**', 'demo.html'],
+        // Dictionaries are runtime-cached on first use, even if the shell glob expands.
+        globIgnores: ['demo/**', 'demo.html', '**/emoji-search-*.json'],
       },
     }),
     // Asserts the anomaly tree is present exactly where the gate says it should be.

@@ -184,10 +184,29 @@ const bastille: SlashCommand = {
   name: 'bastille',
   contexts: ['chat', 'room'],
   // Easter egg: still runs when typed, but hidden from /help and the completion menu.
-  // Wire name is the generic 'fireworks' so future eggs can reuse the effect.
   hidden: true,
   run: async (ctx) => {
     await ctx.app.sendEasterEgg('fireworks')
+    return { ok: true }
+  },
+}
+
+const newyear: SlashCommand = {
+  name: 'newyear',
+  contexts: ['chat', 'room'],
+  hidden: true,
+  run: async (ctx) => {
+    await ctx.app.sendEasterEgg('newyear-fireworks')
+    return { ok: true }
+  },
+}
+
+const birthday: SlashCommand = {
+  name: 'birthday',
+  contexts: ['chat', 'room'],
+  hidden: true,
+  run: async (ctx) => {
+    await ctx.app.sendEasterEgg('birthday')
     return { ok: true }
   },
 }
@@ -205,6 +224,8 @@ export const COMMANDS: SlashCommand[] = [
   config,
   christmas,
   bastille,
+  newyear,
+  birthday,
 ]
 
 export function findCommand(name: string, kind: CommandContextKind): SlashCommand | undefined {

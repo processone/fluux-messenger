@@ -1,0 +1,439 @@
+Upstream: https://github.com/missive/emoji-mart/issues/830
+Remove when a released picker supports per-instance search and isolated bundled labels.
+
+diff --git a/node_modules/emoji-mart/dist/module.js b/node_modules/emoji-mart/dist/module.js
+--- a/node_modules/emoji-mart/dist/module.js
++++ b/node_modules/emoji-mart/dist/module.js
+@@ -703,6 +703,7 @@
+     onAddCustomEmoji: null,
+     onClickOutside: null,
+     onEmojiSelect: null,
++    onSearch: null,
+     // Deprecated
+     stickySearch: {
+         deprecated: true,
+@@ -1879,7 +1880,7 @@
+                 class: "flex relative",
+                 children: [
+                     this.categories.map((category, i)=>{
+-                        const title = category.name || (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).categories[category.id];
++                        const title = category.name || this.props.labels.categories[category.id];
+                         const selected = !this.props.unfocused && category.id == this.state.categoryId;
+                         if (selected) selectedCategoryIndex = i;
+                         return /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("button", {
+@@ -1945,6 +1946,9 @@
+     rowsPerRender: 10
+ };
+ class $89bd6bb200cc8fef$export$2e2bcd8739ae039 extends (0, $fb96b826c0c5f37a$export$16fa2f45be04daa8) {
++    get labels() {
++        return typeof this.props.i18n === "object" && this.props.i18n || (0, $7adb23b0109cc36a$export$dbe3113d60765c1a);
++    }
+     getInitialState(props = this.props) {
+         return {
+             skin: (0, $f72b75cf796873c7$export$2e2bcd8739ae039).get("skin") || props.skin,
+@@ -1952,7 +1956,7 @@
+         };
+     }
+     componentWillMount() {
+-        this.dir = (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).rtl ? "rtl" : "ltr";
++        this.dir = this.labels.rtl ? "rtl" : "ltr";
+         this.refs = {
+             menu: (0, $fb96b826c0c5f37a$export$7d1e3a5e95ceca43)(),
+             navigation: (0, $fb96b826c0c5f37a$export$7d1e3a5e95ceca43)(),
+@@ -1986,10 +1990,13 @@
+                 this.props[k] = this.nextState[k];
+                 if (k === "custom" || k === "categories") requiresGridReset = true;
+             }
++            const refreshSearch = "onSearch" in this.nextState;
+             delete this.nextState;
+             const nextState = this.getInitialState();
+             if (requiresGridReset) return this.reset(nextState);
+-            this.setState(nextState);
++            this.setState(nextState, ()=>{
++                if (refreshSearch && this.refs.searchInput.current?.value) this.handleSearchInput(true);
++            });
+         });
+     }
+     componentWillUnmount() {
+@@ -2321,6 +2328,7 @@
+         return /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)((0, $ec8c39fdad15601a$export$2e2bcd8739ae039), {
+             ref: this.refs.navigation,
+             icons: this.props.icons,
++            labels: this.labels,
+             theme: this.state.theme,
+             dir: this.dir,
+             unfocused: !!this.state.searchResults,
+@@ -2363,16 +2371,16 @@
+                                 children: [
+                                     /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("div", {
+                                         class: "preview-title ellipsis",
+-                                        children: emoji ? emoji.name : (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).search_no_results_1
++                                        children: emoji ? emoji.name : this.labels.search_no_results_1
+                                     }),
+                                     /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("div", {
+                                         class: "preview-subtitle ellipsis color-c",
+-                                        children: emoji ? emoji.skins[0].shortcodes : (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).search_no_results_2
++                                        children: emoji ? emoji.skins[0].shortcodes : this.labels.search_no_results_2
+                                     })
+                                 ]
+                             }) : /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("div", {
+                                 class: "preview-placeholder color-c",
+-                                children: (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).pick
++                                children: this.labels.pick
+                             })
+                         })
+                     ]
+@@ -2451,7 +2459,7 @@
+                                 /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("input", {
+                                     type: "search",
+                                     ref: this.refs.searchInput,
+-                                    placeholder: (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).search,
++                                    placeholder: this.labels.search,
+                                     onClick: this.handleSearchClick,
+                                     onInput: this.handleSearchInput,
+                                     onKeyDown: this.handleSearchKeyDown,
+@@ -2487,14 +2495,14 @@
+             children: [
+                 /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("div", {
+                     class: `sticky padding-small align-${this.dir[0]}`,
+-                    children: (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).categories.search
++                    children: this.labels.categories.search
+                 }),
+                 /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("div", {
+                     children: !searchResults.length ? /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("div", {
+                         class: `padding-small align-${this.dir[0]}`,
+                         children: this.props.onAddCustomEmoji && /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("a", {
+                             onClick: this.props.onAddCustomEmoji,
+-                            children: (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).add_custom
++                            children: this.labels.add_custom
+                         })
+                     }) : searchResults.map((row, i)=>{
+                         return /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("div", {
+@@ -2534,7 +2542,7 @@
+                     children: [
+                         /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("div", {
+                             class: `sticky padding-small align-${this.dir[0]}`,
+-                            children: category.name || (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).categories[category.id]
++                            children: category.name || this.labels.categories[category.id]
+                         }),
+                         /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("div", {
+                             class: "relative",
+@@ -2596,8 +2604,8 @@
+                 ref: this.refs.skinToneButton,
+                 class: "skin-tone-button flex flex-auto flex-center flex-middle",
+                 "aria-selected": this.state.showSkins ? "" : undefined,
+-                "aria-label": (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).skins.choose,
+-                title: (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).skins.choose,
++                "aria-label": this.labels.skins.choose,
++                title: this.labels.skins.choose,
+                 onClick: this.openSkins,
+                 style: {
+                     width: this.props.emojiSize,
+@@ -2634,7 +2642,7 @@
+             ref: this.refs.menu,
+             role: "radiogroup",
+             dir: this.dir,
+-            "aria-label": (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).skins.choose,
++            "aria-label": this.labels.skins.choose,
+             class: "menu hidden",
+             "data-position": position.top ? "top" : "bottom",
+             style: position,
+@@ -2649,7 +2657,7 @@
+                             type: "radio",
+                             name: "skin-tone",
+                             value: skin,
+-                            "aria-label": (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).skins[skin],
++                            "aria-label": this.labels.skins[skin],
+                             ref: checked ? this.refs.skinToneRadio : null,
+                             defaultChecked: checked,
+                             onChange: ()=>this.handleSkinMouseOver(skin),
+@@ -2673,7 +2681,7 @@
+                                 }),
+                                 /*#__PURE__*/ (0, $bd9dd35321b03dd4$export$34b9dba7ce09269b)("span", {
+                                     class: "margin-small-lr",
+-                                    children: (0, $7adb23b0109cc36a$export$dbe3113d60765c1a).skins[skin]
++                                    children: this.labels.skins[skin]
+                                 })
+                             ]
+                         })
+@@ -2764,14 +2772,22 @@
+                 ]
+             });
+         });
+-        (0, $c770c458706daa72$export$2e2bcd8739ae039)(this, "handleSearchInput", async ()=>{
++        (0, $c770c458706daa72$export$2e2bcd8739ae039)(this, "handleSearchInput", async (refresh)=>{
+             const input = this.refs.searchInput.current;
+             if (!input) return;
+             const { value: value  } = input;
+-            const searchResults = await (0, $c4d155af13ad4d4b$export$2e2bcd8739ae039).search(value);
++            const request = this.searchRequest = (this.searchRequest || 0) + 1;
++            const searchResults = await (this.props.onSearch ? this.props.onSearch(value) : (0, $c4d155af13ad4d4b$export$2e2bcd8739ae039).search(value));
++            if (request !== this.searchRequest || input.value !== value || this.props.element.disconnected) return;
++            const refreshing = refresh === true;
++            const previousResults = refreshing && this.state.searchResults?.length;
++            const selected = previousResults && this.getEmojiByPos(this.state.pos);
++            let pos = [-1, -1];
+             const afterRender = ()=>{
+                 if (!this.refs.scroll.current) return;
+-                this.refs.scroll.current.scrollTop = 0;
++                if (refreshing) {
++                    if (selected && pos[0] >= 0 && this.state.keyboard) this.scrollTo({ row: pos[0] });
++                } else this.refs.scroll.current.scrollTop = 0;
+             };
+             if (!searchResults) return this.setState({
+                 searchResults: searchResults,
+@@ -2780,13 +2796,7 @@
+                     -1
+                 ]
+             }, afterRender);
+-            const pos = input.selectionStart == input.value.length ? [
+-                0,
+-                0
+-            ] : [
+-                -1,
+-                -1
+-            ];
++            if (!previousResults && input.selectionStart == input.value.length) pos = [0, 0];
+             const grid = [];
+             grid.setsize = searchResults.length;
+             let row = null;
+@@ -2797,6 +2807,7 @@
+                     row.__index = grid.length;
+                     grid.push(row);
+                 }
++                if (selected && emoji.id === selected.id) pos = [row.__index, row.length];
+                 row.push(emoji);
+             }
+             this.ignoreMouse();
+@@ -2809,6 +2820,7 @@
+             // const specialKey = e.altKey || e.ctrlKey || e.metaKey
+             const input = e.currentTarget;
+             e.stopImmediatePropagation();
++            if (e.isComposing || e.keyCode === 229) return;
+             switch(e.key){
+                 case "ArrowLeft":
+                     // if (specialKey) return
+diff --git a/node_modules/emoji-mart/dist/main.js b/node_modules/emoji-mart/dist/main.js
+--- a/node_modules/emoji-mart/dist/main.js
++++ b/node_modules/emoji-mart/dist/main.js
+@@ -1920,6 +1920,7 @@
+     onAddCustomEmoji: null,
+     onClickOutside: null,
+     onEmojiSelect: null,
++    onSearch: null,
+     // Deprecated
+     stickySearch: {
+         deprecated: true,
+@@ -3836,7 +3837,7 @@
+                         children: [
+                             this.categories.map(function(category, i) {
+                                 var _this1 = _this;
+-                                var title = category.name || (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).categories[category.id];
++                                var title = category.name || _this.props.labels.categories[category.id];
+                                 var selected = !_this.props.unfocused && category.id == _this.state.categoryId;
+                                 if (selected) selectedCategoryIndex = i;
+                                 return /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("button", {
+@@ -3965,8 +3966,8 @@
+             });
+         });
+         var _this1 = (0, (/*@__PURE__*/$parcel$interopDefault($5MCow)))(_this);
+-        (0, (/*@__PURE__*/$parcel$interopDefault($gntqc)))((0, (/*@__PURE__*/$parcel$interopDefault($5MCow)))(_this), "handleSearchInput", (0, (/*@__PURE__*/$parcel$interopDefault($f653aaea2ce76311$exports)))((0, (/*@__PURE__*/$parcel$interopDefault($f5fc4923ef4118c4$exports))).mark(function _callee() {
+-            var input, value, searchResults, afterRender, pos, grid, row, _iteratorNormalCompletion, _didIteratorError, _iteratorError, _iterator, _step, emoji;
++        (0, (/*@__PURE__*/$parcel$interopDefault($gntqc)))((0, (/*@__PURE__*/$parcel$interopDefault($5MCow)))(_this), "handleSearchInput", (0, (/*@__PURE__*/$parcel$interopDefault($f653aaea2ce76311$exports)))((0, (/*@__PURE__*/$parcel$interopDefault($f5fc4923ef4118c4$exports))).mark(function _callee(refresh) {
++            var input, value, request, searchResults, refreshing, previousResults, selected, afterRender, pos, grid, row, _iteratorNormalCompletion, _didIteratorError, _iteratorError, _iterator, _step, emoji;
+             return (0, (/*@__PURE__*/$parcel$interopDefault($f5fc4923ef4118c4$exports))).wrap(function _callee$(_ctx) {
+                 while(1)switch(_ctx.prev = _ctx.next){
+                     case 0:
+@@ -3978,13 +3979,21 @@
+                         return _ctx.abrupt("return");
+                     case 3:
+                         value = input.value;
++                        request = _this1.searchRequest = (_this1.searchRequest || 0) + 1;
+                         _ctx.next = 6;
+-                        return (0, $022b4a7de802d8eb$export$2e2bcd8739ae039).search(value);
++                        return _this1.props.onSearch ? _this1.props.onSearch(value) : (0, $022b4a7de802d8eb$export$2e2bcd8739ae039).search(value);
+                     case 6:
+                         searchResults = _ctx.sent;
++                        if (request !== _this1.searchRequest || input.value !== value || _this1.props.element.disconnected) return _ctx.abrupt("return");
++                        refreshing = refresh === true;
++                        previousResults = refreshing && _this1.state.searchResults && _this1.state.searchResults.length;
++                        selected = previousResults && _this1.getEmojiByPos(_this1.state.pos);
++                        pos = [-1, -1];
+                         afterRender = function() {
+                             if (!_this1.refs.scroll.current) return;
+-                            _this1.refs.scroll.current.scrollTop = 0;
++                            if (refreshing) {
++                                if (selected && pos[0] >= 0 && _this1.state.keyboard) _this1.scrollTo({ row: pos[0] });
++                            } else _this1.refs.scroll.current.scrollTop = 0;
+                         };
+                         if (searchResults) {
+                             _ctx.next = 10;
+@@ -3998,13 +4007,7 @@
+                             ]
+                         }, afterRender));
+                     case 10:
+-                        pos = input.selectionStart == input.value.length ? [
+-                            0,
+-                            0
+-                        ] : [
+-                            -1,
+-                            -1
+-                        ];
++                        if (!previousResults && input.selectionStart == input.value.length) pos = [0, 0];
+                         grid = [];
+                         grid.setsize = searchResults.length;
+                         row = null;
+@@ -4018,6 +4021,7 @@
+                                 row.__index = grid.length;
+                                 grid.push(row);
+                             }
++                            if (selected && emoji.id === selected.id) pos = [row.__index, row.length];
+                             row.push(emoji);
+                         }
+                         _ctx.next = 23;
+@@ -4073,6 +4077,7 @@
+             // const specialKey = e.altKey || e.ctrlKey || e.metaKey
+             var input = e.currentTarget;
+             e.stopImmediatePropagation();
++            if (e.isComposing || e.keyCode === 229) return;
+             switch(e.key){
+                 case "ArrowLeft":
+                     // if (specialKey) return
+@@ -4188,6 +4193,12 @@
+     }
+     (0, (/*@__PURE__*/$parcel$interopDefault($bf5a3d69977e47ef$exports)))(Picker, [
+         {
++            key: "labels",
++            get: function get() {
++                return typeof this.props.i18n === "object" && this.props.i18n || (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a);
++            }
++        },
++        {
+             key: "getInitialState",
+             value: function getInitialState() {
+                 var props = arguments.length > 0 && arguments[0] !== void 0 ? arguments[0] : this.props;
+@@ -4200,7 +4211,7 @@
+         {
+             key: "componentWillMount",
+             value: function componentWillMount() {
+-                this.dir = (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).rtl ? "rtl" : "ltr";
++                this.dir = this.labels.rtl ? "rtl" : "ltr";
+                 this.refs = {
+                     menu: (0, $d5fc6ac583bc94a1$export$7d1e3a5e95ceca43)(),
+                     navigation: (0, $d5fc6ac583bc94a1$export$7d1e3a5e95ceca43)(),
+@@ -4241,10 +4252,13 @@
+                         _this.props[k] = _this.nextState[k];
+                         if (k === "custom" || k === "categories") requiresGridReset = true;
+                     }
++                    var refreshSearch = "onSearch" in _this.nextState;
+                     delete _this.nextState;
+                     var nextState = _this.getInitialState();
+                     if (requiresGridReset) return _this.reset(nextState);
+-                    _this.setState(nextState);
++                    _this.setState(nextState, function() {
++                        if (refreshSearch && _this.refs.searchInput.current && _this.refs.searchInput.current.value) _this.handleSearchInput(true);
++                    });
+                 });
+             }
+         },
+@@ -4833,6 +4847,7 @@
+                 return /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)((0, $48caf7705e9bdcb5$export$2e2bcd8739ae039), {
+                     ref: this.refs.navigation,
+                     icons: this.props.icons,
++                    labels: this.labels,
+                     theme: this.state.theme,
+                     dir: this.dir,
+                     unfocused: !!this.state.searchResults,
+@@ -4878,16 +4893,16 @@
+                                         children: [
+                                             /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
+                                                 class: "preview-title ellipsis",
+-                                                children: emoji ? emoji.name : (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).search_no_results_1
++                                                children: emoji ? emoji.name : this.labels.search_no_results_1
+                                             }),
+                                             /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
+                                                 class: "preview-subtitle ellipsis color-c",
+-                                                children: emoji ? emoji.skins[0].shortcodes : (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).search_no_results_2
++                                                children: emoji ? emoji.skins[0].shortcodes : this.labels.search_no_results_2
+                                             })
+                                         ]
+                                     }) : /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
+                                         class: "preview-placeholder color-c",
+-                                        children: (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).pick
++                                        children: this.labels.pick
+                                     })
+                                 })
+                             ]
+@@ -4980,7 +4995,7 @@
+                                         /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("input", {
+                                             type: "search",
+                                             ref: this.refs.searchInput,
+-                                            placeholder: (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).search,
++                                            placeholder: this.labels.search,
+                                             onClick: this.handleSearchClick,
+                                             onInput: this.handleSearchInput,
+                                             onKeyDown: this.handleSearchKeyDown,
+@@ -5020,14 +5035,14 @@
+                     children: [
+                         /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
+                             class: "sticky padding-small align-".concat(this.dir[0]),
+-                            children: (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).categories.search
++                            children: this.labels.categories.search
+                         }),
+                         /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
+                             children: !searchResults.length ? /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
+                                 class: "padding-small align-".concat(this.dir[0]),
+                                 children: this.props.onAddCustomEmoji && /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("a", {
+                                     onClick: this.props.onAddCustomEmoji,
+-                                    children: (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).add_custom
++                                    children: this.labels.add_custom
+                                 })
+                             }) : searchResults.map(function(row, i) {
+                                 var _this5 = _this;
+@@ -5073,7 +5088,7 @@
+                             children: [
+                                 /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
+                                     class: "sticky padding-small align-".concat(_this7.dir[0]),
+-                                    children: category.name || (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).categories[category.id]
++                                    children: category.name || _this7.labels.categories[category.id]
+                                 }),
+                                 /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("div", {
+                                     class: "relative",
+@@ -5140,8 +5155,8 @@
+                         ref: this.refs.skinToneButton,
+                         class: "skin-tone-button flex flex-auto flex-center flex-middle",
+                         "aria-selected": this.state.showSkins ? "" : undefined,
+-                        "aria-label": (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).skins.choose,
+-                        title: (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).skins.choose,
++                        "aria-label": this.labels.skins.choose,
++                        title: this.labels.skins.choose,
+                         onClick: this.openSkins,
+                         style: {
+                             width: this.props.emojiSize,
+@@ -5185,7 +5200,7 @@
+                     ref: this.refs.menu,
+                     role: "radiogroup",
+                     dir: this.dir,
+-                    "aria-label": (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).skins.choose,
++                    "aria-label": this.labels.skins.choose,
+                     class: "menu hidden",
+                     "data-position": position.top ? "top" : "bottom",
+                     style: position,
+@@ -5199,7 +5214,7 @@
+                                     type: "radio",
+                                     name: "skin-tone",
+                                     value: skin,
+-                                    "aria-label": (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).skins[skin],
++                                    "aria-label": _this.labels.skins[skin],
+                                     ref: checked ? _this.refs.skinToneRadio : null,
+                                     defaultChecked: checked,
+                                     onChange: function() {
+@@ -5231,7 +5246,7 @@
+                                         }),
+                                         /*#__PURE__*/ (0, $55ec52987511209e$export$34b9dba7ce09269b)("span", {
+                                             class: "margin-small-lr",
+-                                            children: (0, $47b4a70d4572a3b3$export$dbe3113d60765c1a).skins[skin]
++                                            children: _this.labels.skins[skin]
+                                         })
+                                     ]
+                                 })

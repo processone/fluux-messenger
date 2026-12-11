@@ -1937,7 +1937,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
     occupants,
     currentSubject: entity?.subject,
     onOpenHelp: () => setHelpOpen(true),
-    sendEasterEgg: (jid, _kind, animation) => { void sendEasterEgg(jid, animation) },
+    sendEasterEgg,
   })
   const { resolveInput, classifyInput } = useSlashCommands(commandContext)
   const commandMenu = useCommandMenu(text, cursorPosition, 'room', commandSelf)
@@ -2397,7 +2397,6 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
           return consumeDraft(() => !whisperTarget || whisperDraftGeneration.current === privateGeneration)
         }}
         onSend={(sendText) => trackSend(handleSend(sendText))}
-        onSendEasterEgg={(animation) => sendEasterEgg(roomJid, animation)}
         onCreatePoll={() => setShowPollCreator(true)}
         onSendTypingState={handleTypingState}
         typingNotificationsEnabled={shouldSendTypingNotifications}
