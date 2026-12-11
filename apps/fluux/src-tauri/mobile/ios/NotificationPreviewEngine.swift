@@ -9,6 +9,7 @@ import Foundation
 // changes) can neither authenticate after the revocation returns nor be revoked halfway through a write.
 @_silgen_name("fluux_nse_preview_gated") private func preview(_ handle: UnsafeMutableRawPointer, _ input: UnsafePointer<UInt8>, _ count: Int,
                                                      _ output: UnsafeMutablePointer<UInt8>, _ capacity: Int,
+                                                     _ lookup: UnsafeMutablePointer<UInt8>, _ lookupCapacity: Int,
                                                      _ gate: @convention(c) (UnsafeMutableRawPointer?, @convention(c) (UnsafeMutableRawPointer?) -> Void, UnsafeMutableRawPointer?) -> Bool,
                                                      _ context: UnsafeMutableRawPointer?) -> Int
 
@@ -76,16 +77,19 @@ enum NotificationPreviewEngine {
                 values["fast_token"] = credential.token
                 guard let bytes = try? JSONSerialization.data(withJSONObject: values) else { return nil }
                 var output = [UInt8](repeating: 0, count: 64 * 1024)
+                var lookup = [UInt8](repeating: 0, count: 128)
                 let gate = PolicyGate(root: root, isCurrent)
                 let count = bytes.withUnsafeBytes { input in
                     output.withUnsafeMutableBufferPointer { output in
-                        preview(invocation.handle, input.bindMemory(to: UInt8.self).baseAddress!, input.count, output.baseAddress!, output.count,
-                                policyGate, Unmanaged.passUnretained(gate).toOpaque())
+                        lookup.withUnsafeMutableBufferPointer { lookup in
+                            preview(invocation.handle, input.bindMemory(to: UInt8.self).baseAddress!, input.count, output.baseAddress!, output.count,
+                                    lookup.baseAddress!, lookup.count, policyGate, Unmanaged.passUnretained(gate).toOpaque())
+                        }
                     }
                 }
                 withExtendedLifetime(gate) {}
                 guard count > 0, count <= output.count,
-                      let result = try? JSONDecoder().decode(PreviewResult.self, from: Data(output.prefix(count))),
+                      let result = try? PreviewResult.decode(preview: Data(output.prefix(count)), lookup: Data(lookup.prefix { $0 != 0 })),
                       result.events.count <= 100 else { return nil }
                 // Preserve rotation/refusal after delivery expiry, but serialize the capability
                 // check and write with immediate app revocation, not with its network work.
