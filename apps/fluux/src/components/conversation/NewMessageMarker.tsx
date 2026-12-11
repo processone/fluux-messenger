@@ -1,3 +1,4 @@
+import type { Ref } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatUnreadCount } from '@/utils/formatUnreadCount'
 
@@ -14,7 +15,11 @@ import { formatUnreadCount } from '@/utils/formatUnreadCount'
  * shared `formatUnreadCount` every other unread surface uses. Undefined keeps the generic
  * "New messages" label.
  */
-export function NewMessageMarker({ provisional = false, count }: { provisional?: boolean; count?: number }) {
+export function NewMessageMarker({ provisional = false, count, labelRef }: {
+  provisional?: boolean
+  count?: number
+  labelRef?: Ref<HTMLSpanElement>
+}) {
   const { t } = useTranslation()
   const color = provisional ? 'var(--fluux-text-muted)' : 'var(--fluux-text-self)'
   const label =
@@ -29,7 +34,7 @@ export function NewMessageMarker({ provisional = false, count }: { provisional?:
       {...(provisional ? { 'data-provisional': 'true' } : {})}
     >
       <div className="flex-1 h-px" style={{ backgroundColor: color }} />
-      <span className="text-xs font-semibold" style={{ color }}>
+      <span ref={labelRef} className="text-xs font-semibold" style={{ color }}>
         {label}
       </span>
       <div className="flex-1 h-px" style={{ backgroundColor: color }} />
