@@ -721,11 +721,10 @@ export function setupMdsSideEffects(
           roomStore.getState().applyRemoteDisplayed(jid, stanzaId)
           if (legacy) migrateLegacyMarker(jid, stanzaId)
         } else {
-          const knownChat = chatStore.getState().conversationEntities.has(jid)
-          if (knownChat) {
-            chatStore.getState().applyRemoteDisplayed(jid, stanzaId)
-            if (legacy) migrateLegacyMarker(jid, stanzaId)
-          }
+          const chats = chatStore.getState()
+          const knownChat = chats.conversationEntities.has(jid)
+          chats.applyRemoteDisplayed(jid, stanzaId)
+          if (knownChat && legacy) migrateLegacyMarker(jid, stanzaId)
           // Even a known chat can be reclassified when its room bookmark lands.
           if (!knownChat || getBareJid(jid) === jid) {
             unroutedSeedMarkers.set(jid, { stanzaId, legacy: !!legacy && !knownChat, chatApplied: knownChat })
