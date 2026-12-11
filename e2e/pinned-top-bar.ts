@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
-import type { roomStore } from '@fluux/sdk/stores'
+import type { connectionStore, roomStore } from '@fluux/sdk/stores'
 import { BOARD_ROOM_JID, DESIGN_ROOM_JID, ROOM_JID } from '../apps/fluux/src/demo/constants'
 import { bootDemo } from './harness/demoBoot'
 
@@ -424,6 +424,69 @@ test('room pins leave section counts and joined-only keyboard eligibility intact
   await expect(board).toBeFocused()
   await expect.poll(() => rowIds(rows, 'data-room-jid')).toEqual([DESIGN_ROOM_JID, ROOM_JID, BOARD_ROOM_JID])
   await expect(sidebar(page).getByRole('heading', { name: 'Bookmarked — 1', exact: true })).toBeVisible()
+})
+
+// FLM-1426: a pinned bookmark keeps the existing password-required join flow.
+test('a pinned bookmark prompts for the room password and joins', async ({ page }, info) => {
+  await boot(page, 1280)
+  await page.evaluate(jid => {
+    const { __roomStore } = window as unknown as { __roomStore: typeof roomStore }
+    __roomStore.getState().updateRoom(jid, { joined: false, isBookmarked: true })
+  }, BOARD_ROOM_JID)
+  await page.locator('[data-nav="rooms"]').click()
+  const board = roomRows(page).and(page.locator(`[data-room-jid="${BOARD_ROOM_JID}"]`))
+  await board.click({ button: 'right' })
+  await pinMenuAction(page, 'Pin room').click()
+  await expect(pinnedMarker(board)).toHaveCount(1)
+  await board.click({ button: 'right' })
+  await pinMenuAction(page, 'Join room').click()
+  const password = page.getByLabel('Password', { exact: true })
+  await expect(password).toBeVisible()
+  if (info.repeatEachIndex === 0) await page.screenshot({ path: info.outputPath('pinned-room-password.png') })
+  await password.fill('fluux')
+  await password.press('Enter')
+  await expect.poll(() => page.evaluate(jid => {
+    const { __roomStore } = window as unknown as { __roomStore: typeof roomStore }
+    return __roomStore.getState().getRoom(jid)?.joined
+  }, BOARD_ROOM_JID)).toBe(true)
+  await board.click()
+  await expect(page.getByRole('button', { name: 'Show room info: Board' })).toBeVisible()
+  await expect(page.getByRole('main').getByRole('combobox')).toBeVisible()
+  await expect(pinnedMarker(board)).toHaveCount(1)
+})
+
+// FLM-1426: pin promotion leaves the drag target and attachment staging on the existing row.
+test('a pinned chat highlights a file drop and stages it in the right thread', async ({ page }, info) => {
+  await boot(page, 1280)
+  await page.evaluate(() => {
+    const { __connectionStore } = window as unknown as { __connectionStore: typeof connectionStore }
+    __connectionStore.getState().setHttpUploadService({ jid: 'upload.fluux.chat', maxFileSize: 10_000_000 })
+  })
+  await page.locator('[data-nav="messages"]').click()
+  const ava = panelRow(chatRows(page), page, 'Ava Martinez')
+  const emma = panelRow(chatRows(page), page, 'Emma Wilson')
+  await ava.click()
+  await expect(page.getByRole('heading', { name: 'Ava Martinez', exact: true })).toBeVisible()
+  await emma.click({ button: 'right' })
+  await pinMenuAction(page, 'Pin chat').click()
+  await expect(pinnedMarker(emma)).toHaveCount(1)
+  const file = await page.evaluateHandle(() => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File(['Release checklist\n- Review translations'], 'release-checklist.txt', { type: 'text/plain' }))
+    return transfer
+  })
+  await expect(emma).not.toHaveClass(/ring-fluux-brand/)
+  await emma.dispatchEvent('dragenter', { dataTransfer: file })
+  await emma.dispatchEvent('dragover', { dataTransfer: file })
+  await expect(emma).toHaveClass(/ring-fluux-brand/)
+  await expect(pinnedMarker(emma)).toHaveCount(1)
+  if (info.repeatEachIndex === 0) await sidebar(page).screenshot({ path: info.outputPath('pinned-chat-drop-target.png') })
+  await emma.dispatchEvent('drop', { dataTransfer: file })
+  await expect(page.getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Remove attachment' })).toBeVisible()
+  await expect(page.getByText('release-checklist.txt', { exact: true })).toBeVisible()
+  await expect(emma).not.toHaveClass(/ring-fluux-brand/)
+  await expect(pinnedMarker(emma)).toHaveCount(1)
 })
 
 // FLM-1426: a portaled row menu acts before the compact-landscape sidebar closes.

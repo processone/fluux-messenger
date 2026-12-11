@@ -25,6 +25,7 @@ const NODE = 'urn:xmpp:fluux:pinned-conversations:0'
 const PUBSUB = 'http://jabber.org/protocol/pubsub'
 const PEERS = ['bob', 'carol', 'dave'] as const
 
+const CONVERSATIONS = 'urn:xmpp:fluux:conversations:0'
 const BOOKMARKS = 'urn:xmpp:bookmarks:1'
 const ROOM = 'release-planning@conference.localhost'
 type Pin = { jid: string; kind: 'chat' | 'room' }
@@ -71,6 +72,17 @@ async function script(name: string) {
       })
       const item = reply?.getChild('pubsub', PUBSUB)?.getChild('items')?.getChildren('item')[0]
       return item ? item.getChild('pinned')?.getChildren('pin').map((p: { attrs: { jid: string; type: Pin['kind'] } }) => ({ jid: p.attrs.jid, kind: p.attrs.type })) ?? [] : undefined
+    },
+    async archived(jid: string): Promise<boolean | undefined> {
+      const reply = await c.iqCaller.request(xml('iq', { type: 'get' }, xml('pubsub', { xmlns: PUBSUB }, xml('items', { node: CONVERSATIONS }))))
+        .catch((error: { element?: { getChild(n: string): unknown } }) => {
+          if (error.element?.getChild('item-not-found')) return undefined
+          throw error
+        })
+      const item = reply?.getChild('pubsub', PUBSUB)?.getChild('items')?.getChildren('item')[0]
+      const conversation = item?.getChild('conversations', CONVERSATIONS)?.getChildren('conversation')
+        .find((entry: { attrs: { jid: string } }) => entry.attrs.jid === jid)
+      return conversation ? conversation.attrs.archived === 'true' : undefined
     },
     /** Start from a server that has never seen the node, so a rerun on the same lab proves the same thing. */
     async dropNode() {
@@ -175,22 +187,6 @@ test('a touch client and desktop converge through pin, reorder, activity, reload
     await shot(B.page, 'touch-after-reload-and-activity')
     await shot(A.page, 'desktop-matching-order')
 
-    await chatRow(B.page, 'bob').click({ button: 'right' })
-    await B.page.getByRole('button', { name: 'Archive', exact: true }).tap()
-    await expect(chatRow(B.page, 'bob')).toHaveCount(0)
-    await B.page.reload()
-    await expect(chatRow(B.page, 'carol')).toBeVisible({ timeout: 30_000 })
-    await expect(chatRow(B.page, 'bob')).toHaveCount(0)
-    await expect.poll(() => reader.pins()).toEqual([carol, bob, roomPin])
-    await B.page.getByRole('button', { name: 'Show archived conversations' }).tap()
-    await expect(marker(chatRow(B.page, 'bob'))).toHaveCount(1)
-    await chatRow(B.page, 'bob').click({ button: 'right' })
-    await B.page.getByRole('button', { name: 'Unarchive', exact: true }).tap()
-    await B.page.getByRole('button', { name: 'Show active conversations' }).tap()
-    await rooms(true)
-    for (const { page } of [A, B]) await go(page, 'messages')
-    await state([carol, bob, roomPin])
-
     await chatRow(B.page, 'bob').tap()
     await B.page.getByRole('button', { name: 'More actions', exact: true }).tap()
     await B.page.getByRole('menuitem', { name: 'Unpin chat', exact: true }).tap()
@@ -249,5 +245,48 @@ test('an offline pin merges with what the other client changed meanwhile', async
   } finally {
     await A.context.close(); await B.context.close()
     await reader.stop(); await Promise.all(PEERS.map((n) => peers[n].stop()))
+  }
+})
+
+// FLM-1426: a synchronized archive is a visibility change, not a change to the private pin item.
+test('a server-confirmed archived pin stays in Archive after touch reload', async ({ browser }) => {
+  const reader = await script('alice')
+  const bob = await script('bob')
+  const carol = await script('carol')
+  await reader.dropNode()
+  const A = await connect(browser)
+  const B = await connect(browser, true)
+  const pin = chatPin('bob')
+  const verifyArchive = async (page: Page) => {
+    await expect(chatRow(page, 'carol')).toBeVisible()
+    await expect(chatRow(page, 'bob')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Show archived conversations' }).click()
+    await expect(chatRow(page, 'bob')).toHaveCount(1)
+    await expect(marker(chatRow(page, 'bob'))).toHaveCount(1)
+  }
+  try {
+    await bob.say('alice', 'Could you review the revised release notes?')
+    await carol.say('alice', 'The release checklist is ready.')
+    for (const { page } of [A, B]) await expect(chatRow(page, 'bob')).toBeVisible()
+    await pinFromRow(B.page, chatRow(B.page, 'bob'), 'chat', true)
+    await expect.poll(() => reader.pins()).toEqual([pin])
+    await chatRow(B.page, 'bob').click({ button: 'right' })
+    await B.page.getByRole('button', { name: 'Archive', exact: true }).tap()
+
+    await expect.poll(() => reader.archived(pin.jid)).toBe(true)
+    for (const { page } of [A, B]) await verifyArchive(page)
+    await expect.poll(() => reader.pins()).toEqual([pin])
+    await B.page.getByRole('button', { name: 'Show active conversations' }).tap()
+    await B.page.reload()
+    await verifyArchive(B.page)
+    await expect.poll(() => reader.archived(pin.jid)).toBe(true)
+    await expect.poll(() => reader.pins()).toEqual([pin])
+    await shot(B.page, 'touch-archived-pin-after-reload')
+    await B.page.getByRole('button', { name: 'Show active conversations' }).tap()
+    await expect(chatRow(B.page, 'carol')).toBeVisible()
+    await expect(chatRow(B.page, 'bob')).toHaveCount(0)
+  } finally {
+    await A.context.close(); await B.context.close()
+    await reader.stop(); await bob.stop(); await carol.stop()
   }
 })
