@@ -148,14 +148,16 @@ for (const preference of ['full', 'reduced'] as const) {
     const shower = page.locator('[data-birthday-shower]')
     if (preference === 'reduced') {
       await expect(bursts).toBeHidden()
-      await expect(shower).toBeAttached()
-      await expect(shower).toBeHidden()
+      await expect(shower.filter({ visible: true })).toHaveCount(0)
       return
     }
 
     await expect(bursts).toBeVisible()
     await expect(shower).toBeVisible()
-    // Seek the real browser animation so refresh rate and test load do not affect the sample.
+    const showerTime = () => shower.evaluate(layer => Number(layer.getAnimations({ subtree: true })[0]?.currentTime ?? 0))
+    const initialTime = await showerTime()
+    await expect.poll(showerTime).toBeGreaterThan(initialTime)
+    // Seek only after observing playback, so refresh rate and test load do not affect the geometry sample.
     const { upper, lower, cleared } = await shower.evaluate((layer) => {
       const animations = layer.getAnimations({ subtree: true })
       const sample = (ms: number) => {
@@ -179,3 +181,28 @@ for (const preference of ['full', 'reduced'] as const) {
     await expect(cake).toBeVisible()
   })
 }
+
+// The approved one-shot shower must not replay while the same cake is open.
+test('birthday shower does not replay when System motion changes', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await page.addInitScript(() => localStorage.setItem('fluux-motion', 'system'))
+  const field = await openComposer(page, 'room')
+  const root = page.locator('html')
+  await expect(root).toHaveAttribute('data-motion', 'full')
+  await field.pressSequentially('/birthday')
+  await field.press('Enter')
+
+  const shower = page.locator('[data-birthday-shower]')
+  const showerFinished = () => shower.evaluate(layer => {
+    const animations = layer.getAnimations({ subtree: true })
+    return animations.length > 0 && animations.every(animation => animation.playState === 'finished')
+  })
+  await expect.poll(showerFinished).toBe(true)
+  await page.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(root).toHaveAttribute('data-motion', 'reduced')
+  await expect(shower).toBeHidden()
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect(root).toHaveAttribute('data-motion', 'full')
+  await expect(page.getByLabel('Birthday cake', { exact: true })).toBeVisible()
+  expect(await showerFinished()).toBe(true)
+})

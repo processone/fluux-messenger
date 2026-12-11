@@ -24,7 +24,8 @@ export function BirthdayAnimation({ onComplete, senderName }: { onComplete: () =
       className="fixed inset-0 z-50 grid place-items-center overflow-hidden bg-slate-900/50"
       onClick={onComplete}
     >
-      <div data-birthday-shower className="pointer-events-none absolute inset-0 [[data-motion=reduced]_&]:hidden">
+      {/* Hiding the layer without removing its display box keeps its one-shot clock running. */}
+      <div data-birthday-shower className="pointer-events-none absolute inset-0 [[data-motion=reduced]_&]:invisible">
         {Array.from({ length: SHOWER_PIECES }, (_, i) => (
           <span
             key={i}
