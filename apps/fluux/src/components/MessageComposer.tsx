@@ -526,11 +526,12 @@ export function MessageComposer({
     }
 
     // The room editor applies the new value in its child layout effect. Place
-    // the caret in that commit, before the browser can deliver newer input.
+    // the caret in that commit, using the editor's possibly normalized value.
     const input = inputRef.current
-    if (placement === undefined || input?.value !== placement) return
+    if (placement === undefined || text !== placement || !input) return
+    const end = input.value.length
     input.focus()
-    input.setSelectionRange(placement.length, placement.length)
+    input.setSelectionRange(end, end)
   }, [editedRowId, editBody, setText, text])
 
   // Auto-resize textarea based on content (1-8 lines).
