@@ -10,6 +10,10 @@ on:
         description: 'Tag to release (e.g., v0.11.3)'
         required: true
         type: string
+      resume_metadata:
+        description: 'Explicitly continue the recorded metadata plan of this published release'
+        type: boolean
+        default: false
 
 env:
   # Use input tag for workflow_dispatch, or ref_name for push events
@@ -25,6 +29,8 @@ jobs:
   create-release:
     name: Create Release
     runs-on: ubuntu-latest
+    env:
+      RELEASE_SOURCE_DIRECTORY: release-source
     permissions:
       contents: write
       actions: read
@@ -37,7 +43,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify the reviewed writer checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+
+      - name: Checkout release source as data
+        uses: actions/checkout@v7
+        with:
           ref: ${{ env.RELEASE_TAG }}
+          path: release-source
           persist-credentials: false
 
       - name: Setup Node.js
@@ -55,8 +72,8 @@ jobs:
         if: steps.check_prerelease.outputs.already_published != 'true'
         run: |
           VERSION="${RELEASE_TAG#v}"
-          git archive --format=tar.gz --prefix="fluux-messenger-${VERSION}/" \
-            -o "fluux-messenger-${VERSION}-source.tar.gz" HEAD
+          git -C "$RELEASE_SOURCE_DIRECTORY" archive --format=tar.gz --prefix="fluux-messenger-${VERSION}/" \
+            HEAD > "fluux-messenger-${VERSION}-source.tar.gz"
 
       - name: Stage verified release artifacts
         if: steps.check_prerelease.outputs.already_published != 'true'
@@ -679,6 +696,8 @@ jobs:
     name: Verify and Publish Release Assets
     runs-on: ubuntu-latest
     needs: [create-release, build-macos, build-windows, build-linux, build-linux-rpm, build-web]
+    env:
+      RELEASE_SOURCE_DIRECTORY: release-source
     permissions:
       contents: write
       actions: read
@@ -687,7 +706,18 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify the reviewed writer checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+
+      - name: Checkout release source as data
+        uses: actions/checkout@v7
+        with:
           ref: ${{ env.RELEASE_TAG }}
+          path: release-source
           persist-credentials: false
 
       - name: Setup Node.js
@@ -712,5 +742,6 @@ jobs:
         run: node scripts/rename-release-assets.js "$RELEASE_TAG"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DESKTOP_UPDATE_METADATA_CONTINUATION: ${{ inputs.resume_metadata && 'true' || 'false' }}
           DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
           DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}

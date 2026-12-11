@@ -67,7 +67,15 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
     return { enrollment: { ...enrollment, ...enrollmentOverrides }, scope: actualScope,
       token: 'disposable-local-test-token', workflow }
   }
-  const observed = { ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+  const observed = { historyQueries:0, historyRows:0, ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+  const metadataTrees = new Map(), metadataCommits = new Map()
+  let metadataHead
+  const metadataCommit = (tree, parents, message) => {
+    const sha = commit(tree, parents[0], message)
+    const value = {sha, tree:{sha:tree}, parents:parents.map(sha => ({sha})), message}
+    metadataCommits.set(sha, value)
+    return value
+  }
   let mode = 'success'
   let received
   let requestReceived = new Promise(resolve => { received = resolve })
@@ -114,7 +122,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         if (query.startsWith('query ReleaseLedgerSnapshot')) {
           const ids = git(['rev-list', '--first-parent', variables.head]).toString().trim().split('\n')
           const offset = variables.after ? Number(variables.after) : 0
-          const slice = ids.slice(offset, offset + 50)
+          observed.historyQueries++
+          const slice = variables.includeHistory === false ? [] : ids.slice(offset, offset + (variables.count || 50))
+          observed.historyRows += slice.length
           const hasNextPage = ids.length > offset + slice.length
           const history = { nodes: slice.map(node), pageInfo: { hasNextPage, endCursor: String(offset + slice.length) } }
           const currentPolicy = structuredClone(policy)
@@ -158,6 +168,50 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
           return json({ data: { createCommitOnBranch: result } })
         }
       }
+      const prefix = `/repos/${enrollment.repository}`
+      if (request.method === 'GET' && request.url === `${prefix}/git/ref/heads/desktop-update-metadata`) {
+        if (mode === 'interrupt-after-publication' && observed.release?.draft === false) return json({}, 503)
+        return metadataHead ? json({ref:'refs/heads/desktop-update-metadata', object:{type:'commit', sha:metadataHead}}) : json({},404)
+      }
+      if (request.method === 'GET' && request.url.startsWith(`${prefix}/contents/state.json?ref=`)) {
+        const sha = new URL(`https://api.github.com${request.url}`).searchParams.get('ref')
+        const tree = metadataTrees.get(metadataCommits.get(sha)?.tree.sha)
+        const entry = tree?.tree.find(entry => entry.path === 'state.json')
+        return entry ? json({content:git(['cat-file','blob',entry.sha]).toString('base64')}) : json({},404)
+      }
+      for (const [kind, values] of [['trees',metadataTrees],['commits',metadataCommits]]) {
+        const endpoint = `${prefix}/git/${kind}`
+        if (request.method === 'GET' && request.url.startsWith(endpoint + '/')) {
+          const value = values.get(request.url.slice(endpoint.length + 1))
+          return value ? json(value) : json({},404)
+        }
+        if (request.method === 'POST' && request.url === endpoint) {
+          const payload = JSON.parse(bytes.toString())
+          if (kind === 'commits') return json(metadataCommit(payload.tree, payload.parents, payload.message),201)
+          git(['read-tree',payload.base_tree])
+          for (const entry of payload.tree) {
+            assert.ok(['state.json','beta.json'].includes(entry.path))
+            writeFileSync(join(scratch,entry.path),entry.content)
+            git(['add','--',entry.path])
+          }
+          const sha = git(['write-tree']).toString().trim()
+          const tree = git(['cat-file','-p',sha]).toString().trim().split('\n').map(line => {
+            const [mode,type,oid,path] = line.split(/[ \t]/)
+            return {mode,type,sha:oid,path}
+          })
+          const value = {sha,tree,truncated:false}
+          metadataTrees.set(sha,value)
+          return json(value,201)
+        }
+      }
+      if (request.method === 'PATCH' && request.url === `${prefix}/git/refs/heads/desktop-update-metadata`) {
+        const payload = JSON.parse(bytes.toString())
+        assert.equal(payload.force,false)
+        assert.equal(metadataCommits.get(payload.sha)?.parents[0]?.sha,metadataHead)
+        metadataHead = payload.sha
+        git(['update-ref','refs/heads/desktop-update-metadata',metadataHead])
+        return json({ref:'refs/heads/desktop-update-metadata',object:{type:'commit',sha:metadataHead}})
+      }
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/1/jobs?`)) return json({ jobs: new URL(`https://api.github.com${request.url}`).searchParams.get('page') === '1' ? observed.jobs : [] })
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/releases?`)) return json(observed.release ? [observed.release] : [])
       if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/releases/${observed.release?.id}`) return json(observed.release)
@@ -181,7 +235,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         const name = new URL(`https://uploads.github.com${request.url}`).searchParams.get('name')
         const asset = { id: 813817235 + observed.assets.size, name, size: bytes.length, state:'uploaded',
           url:`https://api.github.com/repos/${enrollment.repository}/releases/assets/${813817235 + observed.assets.size}` }
-        observed.assets.set(asset.id,bytes)
+        const delivered = Buffer.from(bytes)
+        if (mode === 'corrupt-upload-readback') delivered[0] ^= 1
+        observed.assets.set(asset.id,delivered)
         observed.release.assets.push(asset)
         observed.releaseRequests.push({ method: request.method, path: request.url, bodyDigest:createHash('sha256').update(bytes).digest('hex') })
         return json(asset,201)
@@ -243,13 +299,30 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
   return {
     enrollment, scope, policy, observed, scratch,
     argumentsFor,
+    initializeMetadata(state = {paused:false,beta:null,packages:{}}) {
+      git(['read-tree','--empty'])
+      for (const [path,value] of [['state.json',state],['beta.json',{version:'0.0.0',platforms:{}}]]) {
+        writeFileSync(join(scratch,path),JSON.stringify(value) + '\n')
+        git(['add','--',path])
+      }
+      const sha = git(['write-tree']).toString().trim()
+      const tree = git(['cat-file','-p',sha]).toString().trim().split('\n').map(line => {
+        const [mode,type,oid,path] = line.split(/[ \t]/)
+        return {mode,type,sha:oid,path}
+      })
+      metadataTrees.set(sha,{sha,tree,truncated:false})
+      metadataHead = metadataCommit(sha,[], 'Initialize isolated metadata fixture').sha
+      git(['update-ref','refs/heads/desktop-update-metadata',metadataHead])
+      return metadataHead
+    },
+    get metadataHead() { return metadataHead },
     journal(overrides = {}, enrollmentOverrides = {}) { return new ProtectedReleaseLedger(argumentsFor(overrides, enrollmentOverrides)) },
     mode(value) { mode = value; requestReceived = new Promise(resolve => { received = resolve }) },
     get requestReceived() { return requestReceived },
     head,
-    async invoke(body, overrides = {}) {
+    async invoke(body, overrides = {}, { inspect = false } = {}) {
       const config = join(scratch, `invocation-${randomBytes(8).toString('hex')}.json`)
-      writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64') }), { flag: 'wx' })
+      writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64'), inspect }), { flag: 'wx' })
       const child = spawn(process.execPath, [fileURLToPath(new URL('./release-ledger-invocation.mjs', import.meta.url)), config], {
         env: { PATH: process.env.PATH, RELEASE_LEDGER_FIXTURE: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
       })

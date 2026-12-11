@@ -5,7 +5,7 @@ import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFileSync } from 'node:child_process'
-import { releaseIdentity, compareVersions, completeManifest, advanceMetadata, PLATFORMS, verifyUpdaterSignature } from './update-channel-contract.mjs'
+import { releaseIdentity, compareVersions, completeManifest, releaseAssets, advanceMetadata, PLATFORMS, verifyUpdaterSignature } from './update-channel-contract.mjs'
 import { configureDesktopRelease } from './desktop-release-identity.mjs'
 import { publishRelease, findRelease, githubClient } from './rename-release-assets.js'
 import { createReleaseDraft } from './create-release-draft.mjs'
@@ -102,7 +102,7 @@ test('include-stable policy guards bridge, older parallel runs, Alpha, reruns an
   assert.throws(() => advanceMetadata({...state,packages:{'0.20.63':'0.20.0-beta.1'}},manifest('0.20.0')), /already assigned/)
 })
 
-test('publisher integration keeps drafts private until verified and advances feed with a guarded single commit', async () => {
+test('publisher ordering verifies pairs before publication and uses one guarded metadata move', async () => {
   const repository = 'disposable-owner/desktop-updater-proof'
   const {release,data} = releaseFixture('0.20.0-beta.5',true,repository)
   const state = {bridge:'0.19.0', watermark:'0.19.0', beta:null}
@@ -120,6 +120,8 @@ test('publisher integration keeps drafts private until verified and advances fee
     if (path === '/git/commits') return {sha:'new-commit'}
     return {}
   }
+  // Receipt/inventory enforcement belongs to the real-client production integration tests.
+  client.verifyInventory = async () => {}
   client.ownedRelease = async () => release
   client.uploadOwned = async (name, bytes) => client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
   await publishRelease(client,release.tag_name,{repository,publicKey:encodedKey,channelsEnabled:true})
@@ -173,6 +175,8 @@ test('draft rerun verifies pairs and completes an interrupted rename without del
     if (method === 'PATCH' && path === '/releases/42') Object.assign(release,body)
     return {}
   }
+  // Receipt/inventory enforcement belongs to the real-client production integration tests.
+  client.verifyInventory = async () => {}
   client.ownedRelease = async () => release
   client.uploadOwned = async (name, bytes) => client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
   const original = data.get(target.url)
@@ -197,10 +201,30 @@ test('release upload configuration remains draft-only and the actual final condi
   const require = createRequire(import.meta.url)
   const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
   const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
-  for (const job of Object.values(workflow.jobs)) {
-    for (const step of job.steps) {
-      if (step.uses?.startsWith('softprops/action-gh-release@')) assert.equal(step.with.draft,true,step.name)
-      if (step.uses?.startsWith('tauri-apps/tauri-action@') && (step.with.tagName || step.with.releaseId)) assert.equal(step.with.releaseDraft,true,step.name)
+  const writers = Object.entries(workflow.jobs).filter(([,job]) => job.permissions?.contents === 'write')
+  assert.deepEqual(writers.map(([name]) => name), ['create-release','rename-assets'])
+  for (const [,job] of writers) {
+    const checkouts = job.steps.filter(step => step.uses?.startsWith('actions/checkout@'))
+    assert.equal(checkouts[0].with.ref,'${{ github.workflow_sha }}')
+    assert.equal(checkouts[0].with['persist-credentials'],false)
+    assert.equal(checkouts[1].with.path,'release-source')
+    assert.equal(checkouts[1].with.ref,'${{ env.RELEASE_TAG }}')
+    assert.equal(job.env.RELEASE_SOURCE_DIRECTORY,'release-source')
+    const guard = job.steps.findIndex(step => step.name === 'Verify the reviewed writer checkout')
+    const commands = job.steps.filter(step => step.env?.GITHUB_TOKEN)
+    assert.ok(guard >= 0)
+    assert.ok(commands.length > 0)
+    for (const step of commands) {
+      assert.ok(job.steps.indexOf(step) > guard)
+      assert.ok(['node scripts/create-release-draft.mjs','node scripts/upload-release-artifacts.mjs release-inputs','node scripts/rename-release-assets.js "$RELEASE_TAG"'].includes(step.run))
+    }
+  }
+  for (const [name,job] of Object.entries(workflow.jobs).filter(([name]) => name.startsWith('build-'))) {
+    assert.equal(job.permissions.contents,'read',name)
+    for (const step of job.steps.filter(step => step.uses?.startsWith('tauri-apps/tauri-action@'))) {
+      assert.equal(step.with.releaseId,undefined)
+      assert.equal(step.with.tagName,undefined)
+      assert.equal(step.env.GITHUB_TOKEN,undefined)
     }
   }
   const final = workflow.jobs['rename-assets']
@@ -281,5 +305,21 @@ const fs=require('node:fs');const args=process.argv.slice(2);fs.readFileSync(arg
         ['scripts/verify-macos-release.mjs', archive, arch, '--launch'],
       ])
     } finally { rmSync(root,{recursive:true,force:true}) }
+  }
+})
+
+// Intent: the channel plan preserves existing Linux prerelease download URLs.
+test('Linux preview archives and Flatpaks keep the prior names on both architectures', () => {
+  for (const suffix of ['alpha.1','beta.1','rc.1']) {
+    assert.deepEqual(releaseAssets('linux-x86_64',`v0.20.0-${suffix}`).map(asset => asset.finalName), [
+      `fluux-messenger-0.20.0-${suffix}-linux-x86_64.tar.gz`,
+      `Fluux-Messenger_0.20.0-${suffix}_Linux_x64.deb`,
+      `fluux-messenger-0.20.0-${suffix}-linux-x86_64.flatpak`,
+    ])
+    assert.deepEqual(releaseAssets('linux-aarch64',`v0.20.0-${suffix}`).map(asset => asset.finalName), [
+      `fluux-messenger-0.20.0-${suffix}-linux-aarch64.tar.gz`,
+      `Fluux-Messenger_0.20.0-${suffix}_Linux_arm64.deb`,
+      `fluux-messenger-0.20.0-${suffix}-linux-aarch64.flatpak`,
+    ])
   }
 })

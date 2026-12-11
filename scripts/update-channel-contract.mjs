@@ -3,6 +3,17 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 const NUMBER = '(0|[1-9][0-9]*)'
 const TAG = new RegExp(`^v${NUMBER}\\.${NUMBER}\\.${NUMBER}(?:-(alpha|beta|rc)\\.([1-9][0-9]*))?$`)
 export const METADATA_BRANCH = 'desktop-update-metadata'
+export const RELEASE_PRODUCERS = Object.freeze({
+  creator: { job: 'create-release', name: 'Create Release' },
+  'macos-aarch64': { job: 'build-macos', name: 'Build macOS (aarch64)' },
+  'macos-x86_64': { job: 'build-macos', name: 'Build macOS (x86_64)' },
+  windows: { job: 'build-windows', name: 'Build Windows' },
+  'linux-aarch64': { job: 'build-linux', name: 'Build Linux (aarch64)' },
+  'linux-x86_64': { job: 'build-linux', name: 'Build Linux (x86_64)' },
+  'rpm-aarch64': { job: 'build-linux-rpm', name: 'Build Linux RPM (aarch64)' },
+  'rpm-x86_64': { job: 'build-linux-rpm', name: 'Build Linux RPM (x86_64)' },
+  web: { job: 'build-web', name: 'Build Web Static Assets' },
+})
 export const PLATFORMS = {
   'darwin-aarch64': '_macOS_arm64.app.tar.gz',
   'darwin-x86_64': '_macOS_x64.app.tar.gz',
@@ -46,7 +57,8 @@ export function releaseAssets(producer, tag) {
   for (const [arch, suffix] of [['aarch64', 'arm64'], ['x86_64', 'x64']]) {
     if (producer === `macos-${arch}`) return ['dmg', 'app.tar.gz', 'app.tar.gz.sig'].map(extension =>
       pair(`Fluux.Messenger_${base}_${arch === 'aarch64' ? 'aarch64' : 'x64'}.${extension}`, `Fluux-Messenger_${version}_macOS_${suffix}.${extension}`))
-    if (producer === `linux-${arch}`) return ['tar.gz', 'deb', 'flatpak'].map(extension => pair(`Fluux-Messenger_${version}_Linux_${suffix}.${extension}`))
+    if (producer === `linux-${arch}`) return ['tar.gz', 'deb', 'flatpak'].map(extension =>
+      pair(version !== base && extension !== 'deb' ? `fluux-messenger-${version}-linux-${arch}.` + extension : `Fluux-Messenger_${version}_Linux_${suffix}.${extension}`))
     if (producer === `rpm-${arch}`) return [pair(`Fluux-Messenger_${version}_Linux_${suffix}.rpm`)]
   }
   if (producer === 'web') return [pair(`fluux-messenger-${version}-web.zip`)]

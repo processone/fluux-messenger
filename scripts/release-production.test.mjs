@@ -1,16 +1,32 @@
 import { test } from 'node:test'
+import { createRequire } from 'node:module'
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, renameSync, appendFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { releaseLedgerProvider } from './fixtures/release-ledger-provider.mjs'
 import { productionClient } from './release-production.mjs'
 import { createReleaseDraft } from './create-release-draft.mjs'
-import { releaseAssets, releaseIdentity } from './update-channel-contract.mjs'
-import { stageReleaseArtifacts, RELEASE_PRODUCERS } from './stage-release-artifacts.mjs'
+import { releaseIdentity } from './update-channel-contract.mjs'
+import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
 import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
+import { publishRelease } from './rename-release-assets.js'
+import { createDisposableSigner } from './fixtures/updater-signer.mjs'
 
 // These are opaque transport bytes, not qualified native installers or signatures.
 const fixtureBytes = readFileSync(new URL('../apps/fluux/src-tauri/nse-openpgp/tests/fixtures/ca.pem', import.meta.url))
+// Intent: the existing release ships all nine producer partitions, not a set inferred from the implementation.
+const required = {
+  creator:{job:'create-release',name:'Create Release',files:['fluux-messenger-0.19.1-source.tar.gz']},
+  'macos-aarch64':{job:'build-macos',name:'Build macOS (aarch64)',files:['Fluux.Messenger_0.19.1_aarch64.dmg','Fluux.Messenger_0.19.1_aarch64.app.tar.gz','Fluux.Messenger_0.19.1_aarch64.app.tar.gz.sig']},
+  'macos-x86_64':{job:'build-macos',name:'Build macOS (x86_64)',files:['Fluux.Messenger_0.19.1_x64.dmg','Fluux.Messenger_0.19.1_x64.app.tar.gz','Fluux.Messenger_0.19.1_x64.app.tar.gz.sig']},
+  windows:{job:'build-windows',name:'Build Windows',files:['Fluux.Messenger_0.19.127_x64-setup.exe','Fluux.Messenger_0.19.127_x64-setup.exe.sig','Fluux.Messenger_0.19.127_x64_en-US.msi','Fluux.Messenger_0.19.127_x64_en-US.msi.sig']},
+  'linux-aarch64':{job:'build-linux',name:'Build Linux (aarch64)',files:['Fluux-Messenger_0.19.1_Linux_arm64.tar.gz','Fluux-Messenger_0.19.1_Linux_arm64.deb','Fluux-Messenger_0.19.1_Linux_arm64.flatpak']},
+  'linux-x86_64':{job:'build-linux',name:'Build Linux (x86_64)',files:['Fluux-Messenger_0.19.1_Linux_x64.tar.gz','Fluux-Messenger_0.19.1_Linux_x64.deb','Fluux-Messenger_0.19.1_Linux_x64.flatpak']},
+  'rpm-aarch64':{job:'build-linux-rpm',name:'Build Linux RPM (aarch64)',files:['Fluux-Messenger_0.19.1_Linux_arm64.rpm']},
+  'rpm-x86_64':{job:'build-linux-rpm',name:'Build Linux RPM (x86_64)',files:['Fluux-Messenger_0.19.1_Linux_x64.rpm']},
+  web:{job:'build-web',name:'Build Web Static Assets',files:['fluux-messenger-0.19.1-web.zip']},
+}
 const notes = 'Stable release with channel selection.'
 function context(provider, job = 'create-release') {
   const args = provider.argumentsFor()
@@ -65,6 +81,19 @@ test('production uploader reuses a completed upload and rejects changed bytes', 
   await assert.rejects(uploader.uploadOwned(name, Buffer.concat([fixtureBytes, Buffer.from('\n')])), /bytes changed/)
   assert.equal(attempts(provider), 2)
   assert.equal(provider.observed.ledgerAppends.length, 6)
+})
+
+// Intent: the approved uploader repair verifies newly delivered bytes and never reuploads an acknowledged bad delivery.
+test('new upload and completed resume reject different delivered bytes without repeating the write', async t => {
+  const provider = await releaseLedgerProvider(t)
+  await create(provider)
+  provider.mode('corrupt-upload-readback')
+  const name = 'fluux-messenger-0.19.1-source.tar.gz'
+  await assert.rejects(client(provider, 'creator', 'rename-assets').uploadOwned(name, fixtureBytes), /Owned asset readback mismatch/)
+  assert.equal(attempts(provider), 2)
+  provider.mode('success')
+  await assert.rejects(client(provider, 'creator', 'rename-assets').uploadOwned(name, fixtureBytes), /Owned asset readback mismatch/)
+  assert.equal(attempts(provider), 2)
 })
 
 test('a matching unreceipted asset blocks the production uploader', async t => {
@@ -129,11 +158,11 @@ test('final uploader blocks a failed producer, then uploads all verified partiti
   try {
     process.chdir(provider.scratch)
     mkdirSync('release-inputs')
-    for (const [producer, owner] of Object.entries(RELEASE_PRODUCERS)) {
+    for (const [producer, owner] of Object.entries(required)) {
       const directory = join('producer-input', producer)
       mkdirSync(directory, { recursive: true })
-      const paths = releaseAssets(producer, provider.scope.tag).map(asset => {
-        const path = join(directory, asset.name)
+      const paths = owner.files.map(name => {
+        const path = join(directory, name)
         writeFileSync(path, fixtureBytes)
         return path
       })
@@ -148,9 +177,119 @@ test('final uploader blocks a failed producer, then uploads all verified partiti
     assert.equal(attempts(provider), 1)
     provider.observed.jobs.at(-1).conclusion = 'success'
     await uploadReleaseArtifacts('release-inputs', env)
-    const count = Object.keys(RELEASE_PRODUCERS).reduce((sum, producer) => sum + releaseAssets(producer, provider.scope.tag).length, 0)
+    const count = Object.values(required).reduce((sum, producer) => sum + producer.files.length, 0)
     assert.equal(provider.observed.release.assets.length, count)
     assert.equal(attempts(provider), 1 + count)
     assert.equal(provider.observed.release.draft, true)
   } finally { process.chdir(previous) }
+})
+
+async function preparedPublisher(t) {
+  const signer = createDisposableSigner()
+  t.after(() => signer.close())
+  const provider = await releaseLedgerProvider(t)
+  await create(provider)
+  for (const [producer,owner] of Object.entries(required)) {
+    const uploader = client(provider,producer,'rename-assets')
+    for (const name of owner.files) {
+      const bytes = name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes,'0.19.1')) : fixtureBytes
+      await uploader.uploadOwned(name,bytes)
+    }
+  }
+  return {provider,options:{publicKey:signer.publicKey,repository:provider.enrollment.repository},publisher:client(provider,'publisher','rename-assets')}
+}
+
+// Intent: every required package, not just updater pairs, must survive with its receipt-owned ID and digest.
+test('real publisher refuses each missing required artifact and changed delivered bytes before mutation', async t => {
+  const {provider,options,publisher} = await preparedPublisher(t)
+  const baseline = provider.observed.writeAttempts.length
+  for (const asset of [...provider.observed.release.assets]) {
+    const position = provider.observed.release.assets.indexOf(asset)
+    provider.observed.release.assets.splice(position,1)
+    await assert.rejects(publishRelease(publisher,provider.scope.tag,options), /inventory incomplete/)
+    provider.observed.release.assets.splice(position,0,asset)
+    const original = provider.observed.assets.get(asset.id)
+    const damaged = Buffer.from(original)
+    damaged[0] ^= 1
+    provider.observed.assets.set(asset.id,damaged)
+    await assert.rejects(publishRelease(publisher,provider.scope.tag,options), /Delivered asset digest mismatch/)
+    provider.observed.assets.set(asset.id,original)
+    assert.equal(provider.observed.writeAttempts.length,baseline)
+    assert.equal(provider.observed.release.draft,true)
+  }
+  const original = provider.observed.release.assets[1]
+  provider.observed.release.assets[1] = {...provider.observed.release.assets[0]}
+  await assert.rejects(publishRelease(publisher,provider.scope.tag,options), /inventory incomplete/)
+  provider.observed.release.assets[1] = original
+  assert.equal(provider.observed.writeAttempts.length,baseline)
+  assert.equal(provider.observed.release.draft,true)
+})
+
+// Intent: a completed publication without activation must not acquire metadata writes on any ordinary rerun.
+test('real published rerun ignores later activation variables and sends zero mutations', async t => {
+  const {provider,options,publisher} = await preparedPublisher(t)
+  const parent = provider.initializeMetadata()
+  await publishRelease(publisher,provider.scope.tag,options)
+  assert.equal(provider.observed.release.draft,false)
+  assert.equal(provider.observed.release.assets.length,Object.values(required).reduce((n,p) => n+p.files.length,0)+2)
+  const baseline = provider.observed.writeAttempts.length
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1'})
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1',resumeMetadata:true})
+  assert.equal(provider.observed.writeAttempts.length,baseline)
+  assert.equal(provider.metadataHead,parent)
+})
+
+// Intent: only explicit continuation may finish exactly the metadata plan acknowledged with publication.
+test('real publisher resumes the recorded metadata plan only on explicit continuation', async t => {
+  const {provider,options,publisher} = await preparedPublisher(t)
+  const parent = provider.initializeMetadata()
+  provider.mode('interrupt-after-publication')
+  await assert.rejects(publishRelease(publisher,provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1'}), /Release read failed: 503/)
+  assert.equal(provider.observed.release.draft,false)
+  assert.equal(provider.metadataHead,parent)
+  provider.mode('success')
+  const baseline = provider.observed.writeAttempts.length
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:false,bridgeVersion:'9.0.0'})
+  assert.equal(provider.observed.writeAttempts.length,baseline)
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:false,bridgeVersion:'9.0.0',resumeMetadata:true})
+  assert.notEqual(provider.metadataHead,parent)
+  const reader = client(provider,'publisher','rename-assets')
+  const file = await reader(`/contents/state.json?ref=${provider.metadataHead}`)
+  const state = JSON.parse(Buffer.from(file.content,'base64').toString())
+  assert.equal(state.bridge,'0.19.1')
+  assert.equal(state.watermark,'0.19.1')
+  const finished = provider.observed.writeAttempts.length
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,resumeMetadata:true})
+  assert.equal(provider.observed.writeAttempts.length,finished)
+})
+
+// Intent: source selection cannot substitute tag code for the token-bearing reviewed writer.
+test('each active writer guard executes against the actual checkout and rejects a different workflow revision', async t => {
+  const provider = await releaseLedgerProvider(t)
+  const require = createRequire(import.meta.url)
+  const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
+  const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
+  for (const name of ['create-release','rename-assets']) {
+    const guard = workflow.jobs[name].steps.find(step => step.name === 'Verify the reviewed writer checkout')
+    const env = {PATH:process.env.PATH,GITHUB_WORKFLOW_SHA:provider.scope.source}
+    execFileSync('/bin/bash',['-e','-c',guard.run],{cwd:provider.scratch,env,stdio:'pipe'})
+    assert.throws(() => execFileSync('/bin/bash',['-e','-c',guard.run],{cwd:provider.scratch,env:{...env,GITHUB_WORKFLOW_SHA:'0000000000000000000000000000000000000000'},stdio:'pipe'}))
+  }
+  assert.equal(provider.observed.writeAttempts.length,0)
+})
+
+// Intent: a populated ledger is read once per command, not once per inspection or mutation phase.
+test('populated ledger cold read is paged once and warm appends verify only their new rows', async t => {
+  const {provider} = await preparedPublisher(t)
+  const entries = provider.observed.ledgerAppends.length
+  assert.ok(entries > 50)
+  const before = provider.observed.historyRows
+  const duplicate = await provider.invoke(Buffer.from(JSON.stringify(provider.observed.releaseRequests[0].body)),{runId:'2',runAttempt:2})
+  assert.equal(duplicate.result.code,'ledger-operation-already-recorded')
+  assert.equal(provider.observed.historyRows-before,entries+1)
+  const warm = provider.observed.historyRows
+  const queries = provider.observed.historyQueries
+  await client(provider,'publisher','rename-assets').uploadOwned('SHA512SUMS',Buffer.from('isolated ledger-cost fixture\n'))
+  assert.equal(provider.observed.historyRows-warm,3)
+  assert.ok(provider.observed.historyQueries-queries <= 10)
 })

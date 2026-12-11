@@ -3,19 +3,9 @@ import { createHash } from 'node:crypto'
 import { basename, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkedReleaseSource } from './release-production.mjs'
-import { releaseAssets, workflowRepository } from './update-channel-contract.mjs'
+import { releaseAssets, workflowRepository, RELEASE_PRODUCERS } from './update-channel-contract.mjs'
 
-export const RELEASE_PRODUCERS = Object.freeze({
-  creator: { job: 'create-release', name: 'Create Release' },
-  'macos-aarch64': { job: 'build-macos', name: 'Build macOS (aarch64)' },
-  'macos-x86_64': { job: 'build-macos', name: 'Build macOS (x86_64)' },
-  windows: { job: 'build-windows', name: 'Build Windows' },
-  'linux-aarch64': { job: 'build-linux', name: 'Build Linux (aarch64)' },
-  'linux-x86_64': { job: 'build-linux', name: 'Build Linux (x86_64)' },
-  'rpm-aarch64': { job: 'build-linux-rpm', name: 'Build Linux RPM (aarch64)' },
-  'rpm-x86_64': { job: 'build-linux-rpm', name: 'Build Linux RPM (x86_64)' },
-  web: { job: 'build-web', name: 'Build Web Static Assets' },
-})
+export { RELEASE_PRODUCERS } from './update-channel-contract.mjs'
 
 function format(name) {
   for (const extension of ['app.tar.gz.sig', 'app.tar.gz', 'exe.sig', 'msi.sig', 'tar.gz', 'dmg', 'exe', 'msi', 'deb', 'flatpak', 'rpm', 'zip']) {

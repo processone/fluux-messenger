@@ -488,8 +488,9 @@ this job. A failed platform cannot publish the draft.
 
 Stable keeps `releases/latest/download/latest.json`. Only a newer complete Stable
 can become GitHub's latest release. Beta and RC never become latest; Alpha is a
-manual prerelease only. An exact rerun does not rebuild or overwrite a published
-release: it re-verifies the immutable artifacts and safely reconciles metadata.
+manual prerelease only. An ordinary rerun does not rebuild, overwrite or mutate a
+published release: it re-verifies the immutable artifacts without writing metadata.
+Only explicit continuation can finish the metadata plan recorded at publication.
 A changed published asset or same-version feed is refused; fix forward instead.
 
 ### Activation is a separate release operation
@@ -544,6 +545,12 @@ binary provenance and application evidence under
 ad-hoc/unsigned packages cannot establish production signing, Gatekeeper or
 Authenticode qualification. Shared/manual workflows require their own approval;
 no workflow is dispatched by release-plan acceptance.
+
+A separate required native journey keeps the saved channel on Beta while installing
+an eligible newer Stable. On Apple Silicon macOS and Windows MSI and NSIS,
+confirm the Stable offer explicitly, install and relaunch. Verify the installed
+Stable full version, the still-saved Beta choice and unchanged fixture account/data.
+This does not replace the switch-back journey above or authorize any native run.
 
 Fresh Beta seeding is a separate required native control: install a channel-aware
 Beta in a clean disposable profile and verify Beta after restart. Repeat with a
@@ -800,6 +807,15 @@ renames, publication, and update-metadata writes. Build-only Tauri invocations
 receive no release ID or tag input. Platform jobs have read-only repository
 contents permission; only the creator and final publisher can write contents.
 There is no Softprops upload, `gh --clobber`, or asset-replacement path.
+Both write-enabled jobs check out and verify `github.workflow_sha` before
+executing the writer. They check out the selected tag separately as data in
+`release-source`; neither token-bearing step executes its scripts. The source
+archive and regular-file release notes come from that selected checkout.
+
+Before publication, the writer requires every declared producer artifact, its
+receipt-owned ID and exact digest, not only the updater pairs. It reads back new
+uploads and verifies delivered bytes again against the journal before publishing.
+Linux prerelease tarball and Flatpak names retain their previous download URLs.
 
 Each producer stages finalized files and a SHA-256 manifest identifying the
 repository, checked-out source, workflow, run, attempt and producer partition.
@@ -838,6 +854,21 @@ Recovery requires reconciliation and separately reviewed authority, not a retry.
 An acknowledged immutable asset or Git object can be reused only through its
 completion receipt and readback. Asset-name conflicts stop without deletion.
 Published releases cannot receive replacement assets.
+
+Publication records a metadata disposition in its journal intent. Ordinary
+published reruns perform no writes, even if activation or bridge variables have
+changed. A metadata interruption after acknowledged publication remains pending.
+Only an explicit `workflow_dispatch` with `resume_metadata: true` may continue
+the recorded parent, bridge and state/feed digests. It cannot adopt a new
+activation plan, silently rebase a changed parent or replay an unknown write.
+The flag is an execution mechanism, not permission to publish or use credentials.
+
+Inside one command, verified ledger prefixes are reused across producer clients.
+Fresh identity, protection and head checks plus conditional appends verify new
+rows without rereading the prefix at every operation. A new process still
+validates its whole prefix and checkpoint. Populated-history request counts and
+actual token/rate-limit qualification remain part of the separately approved
+hosted rehearsal; local counts do not establish the provider's allowance.
 
 ### GitHub-only limits
 

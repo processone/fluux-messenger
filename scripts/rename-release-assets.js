@@ -25,7 +25,20 @@ async function upload(client, release, name, bytes) {
   return client.uploadOwned(name, bytes)
 }
 
-export async function publishRelease(client, tag, {publicKey, bridgeVersion, channelsEnabled = false, repository = workflowRepository()} = {}) {
+async function metadataPlan(client, manifest, bridgeVersion, parent) {
+  const file = await client(`/contents/state.json?ref=${parent}`)
+  const current = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'))
+  const next = advanceMetadata(current, manifest, bridgeVersion)
+  const identity = releaseIdentity(`v${manifest.version}`)
+  if (identity.kind !== 'stable' && identity.kind !== 'alpha' && !next.bridge) throw new Error('Stable bridge must publish before Beta activation')
+  const state = JSON.stringify(next, null, 2) + '\n'
+  const beta = JSON.stringify(next.paused || !next.beta ? {version:'0.0.0', platforms:{}} : next.beta, null, 2) + '\n'
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
+  return { changed: JSON.stringify(current) !== JSON.stringify(next), state, beta,
+    disposition: {mode:'advance', parent, bridgeVersion:bridgeVersion || null, stateDigest:digest(state), betaDigest:digest(beta)} }
+}
+
+export async function publishRelease(client, tag, {publicKey, bridgeVersion, channelsEnabled = false, resumeMetadata = false, repository = workflowRepository()} = {}) {
   repository = workflowRepository(repository)
   if (client.repository && client.repository !== repository) throw new Error('Repository destination mismatch')
   const identity = releaseIdentity(tag)
@@ -33,8 +46,7 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
   if (!release) throw new Error('Release draft not found')
   repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
   for (const asset of release.assets) repositoryUrl(asset.url, repository)
-  const latest = await client('/releases/latest', 'GET', undefined, false, true)
-  const newerStable = identity.kind === 'stable' && (!latest || compareVersions(identity.version, releaseIdentity(latest.tag_name).version) >= 0)
+  await client.verifyInventory(release)
   if (release.draft) {
     const assets = new Map()
     for (const asset of release.assets) {
@@ -42,7 +54,6 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
       if (assets.has(name)) throw new Error('Conflicting release asset names')
       assets.set(name, asset)
     }
-    // Verify complete signed pairs before any mutation; ownership was checked against journal receipts first.
     await completeManifest(tag, { ...release, assets: [...assets].map(([name, asset]) => ({ ...asset, name })) }, asset => client(asset.url, 'GET', undefined, true), publicKey, repository)
     for (const [name, asset] of assets) {
       if (name !== asset.name) await client(`/releases/assets/${asset.id}`, 'PATCH', {name})
@@ -50,34 +61,49 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
     release = await client.ownedRelease()
   }
   const manifest = await completeManifest(tag, release, asset => client(asset.url, 'GET', undefined, true), publicKey, repository)
-  const checksums = []
-  for (const asset of release.assets.filter(a => !['latest.json', 'SHA512SUMS'].includes(a.name)).sort((a,b) => a.name.localeCompare(b.name))) {
-    const bytes = await client(asset.url, 'GET', undefined, true)
-    checksums.push(`${createHash('sha512').update(bytes).digest('hex')}  ${asset.name}`)
+  let plan
+  if (!release.draft) {
+    await client.verifyInventory(release, {canonical:true, publisher:true})
+    const records = await client.records()
+    const published = records.find(claim => claim.record.request.method === 'PATCH' && claim.record.request.path === `/repos/${repository}/releases/${release.id}`)
+    const disposition = published?.record.request.publication
+    if (!disposition) throw new Error('Publication metadata disposition missing')
+    // A normal published rerun is read-only, even if activation variables changed after publication.
+    if (!resumeMetadata || disposition.mode === 'none') return manifest
+    if (records.some(claim => claim.record.request.method === 'PATCH' && claim.record.request.path === `/repos/${repository}/git/refs/heads/${METADATA_BRANCH}`)) return manifest
+    plan = await metadataPlan(client, manifest, disposition.bridgeVersion, disposition.parent)
+    if (Object.keys(plan.disposition).some(key => plan.disposition[key] !== disposition[key])) throw new Error('Publication metadata disposition changed')
+  } else {
+    const checksums = []
+    for (const asset of release.assets.filter(a => !['latest.json', 'SHA512SUMS'].includes(a.name)).sort((a,b) => a.name.localeCompare(b.name))) {
+      const bytes = await client(asset.url, 'GET', undefined, true)
+      checksums.push(`${createHash('sha512').update(bytes).digest('hex')}  ${asset.name}`)
+    }
+    await upload(client, release, 'SHA512SUMS', Buffer.from(checksums.join('\n') + '\n'))
+    if (identity.kind === 'stable') await upload(client, release, 'latest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'))
+    release = await client.ownedRelease()
+    await client.verifyInventory(release, {canonical:true, publisher:true})
+    if (channelsEnabled) {
+      const branch = await client(`/git/ref/heads/${METADATA_BRANCH}`)
+      if (!branch) throw new Error('Initialize empty channel metadata during the separately authorized activation step')
+      plan = await metadataPlan(client, manifest, bridgeVersion, branch.object.sha)
+      if (!plan.changed) plan = undefined
+    }
+    const latest = await client('/releases/latest', 'GET', undefined, false, true)
+    const newerStable = identity.kind === 'stable' && (!latest || compareVersions(identity.version, releaseIdentity(latest.tag_name).version) >= 0)
+    await client(`/releases/${release.id}`, 'PATCH', {
+      draft:false, prerelease:identity.kind !== 'stable', make_latest:newerStable ? 'true' : 'false',
+    }, false, false, plan?.disposition || {mode:'none'})
   }
-  await upload(client, release, 'SHA512SUMS', Buffer.from(checksums.join('\n') + '\n'))
-  if (identity.kind === 'stable') await upload(client, release, 'latest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'))
-
-  let branch, current, next
-  if (channelsEnabled) {
-    branch = await client(`/git/ref/heads/${METADATA_BRANCH}`)
-    if (!branch) throw new Error('Initialize empty channel metadata during the separately authorized activation step')
-    const file = await client(`/contents/state.json?ref=${branch.object.sha}`)
-    current = JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'))
-    next = advanceMetadata(current, manifest, bridgeVersion)
-    if (identity.kind !== 'stable' && identity.kind !== 'alpha' && !next.bridge) throw new Error('Stable bridge must publish before Beta activation')
-  }
-  if (release.draft) await client(`/releases/${release.id}`, 'PATCH', {
-    draft: false, prerelease: identity.kind !== 'stable', make_latest: newerStable ? 'true' : 'false',
-  })
-  if (!next || JSON.stringify(current) === JSON.stringify(next)) return manifest
-  // Both state and public feed share one non-forced branch move; a competing writer fails closed.
-  const parent = await client(`/git/commits/${branch.object.sha}`)
-  const tree = await client('/git/trees', 'POST', {base_tree: parent.tree.sha, tree: [
-    {path:'state.json', mode:'100644', type:'blob', content:JSON.stringify(next, null, 2) + '\n'},
-    {path:'beta.json', mode:'100644', type:'blob', content:JSON.stringify(next.paused || !next.beta ? {version:'0.0.0', platforms:{}} : next.beta, null, 2) + '\n'},
+  if (!plan) return manifest
+  const branch = await client(`/git/ref/heads/${METADATA_BRANCH}`)
+  if (branch.object.sha !== plan.disposition.parent) throw new Error('Metadata parent changed; continuation held')
+  const parent = await client(`/git/commits/${plan.disposition.parent}`)
+  const tree = await client('/git/trees', 'POST', {base_tree:parent.tree.sha, tree:[
+    {path:'state.json', mode:'100644', type:'blob', content:plan.state},
+    {path:'beta.json', mode:'100644', type:'blob', content:plan.beta},
   ]})
-  const commit = await client('/git/commits', 'POST', {message:'chore(updates): advance verified desktop channel metadata', tree:tree.sha, parents:[branch.object.sha]})
+  const commit = await client('/git/commits', 'POST', {message:'chore(updates): advance verified desktop channel metadata', tree:tree.sha, parents:[plan.disposition.parent]})
   await client(`/git/refs/heads/${METADATA_BRANCH}`, 'PATCH', {sha:commit.sha, force:false})
   return manifest
 }
@@ -87,5 +113,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   publishRelease(productionClient('publisher'), process.argv[2], {
     publicKey, bridgeVersion: process.env.DESKTOP_UPDATE_BRIDGE_VERSION,
     channelsEnabled: process.env.DESKTOP_UPDATE_CHANNELS_ENABLED === 'true',
+    resumeMetadata: process.env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true',
   }).catch(error => { console.error(error.message); process.exitCode = 1 })
 }

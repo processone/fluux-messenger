@@ -259,9 +259,11 @@ test('a fresh GitHub-only reader cannot detect rollback beyond its static checkp
   const f = await releaseLedgerProvider(t)
   await createRelease(f.journal())
   f.rewriteRoot()
-  const state = await f.journal().inspect()
-  assert.equal(state.headOid, f.enrollment.rootOid)
-  assert.equal(state.claims.length, 0)
+  const child = await f.invoke(Buffer.alloc(0), {}, { inspect: true })
+  assert.equal(child.exitCode, 0)
+  assert.equal(child.result.complete, true)
+  assert.equal(child.result.state.headOid, f.enrollment.rootOid)
+  assert.equal(child.result.state.claims.length, 0)
   assert.equal(f.observed.releaseRequests.length, 1)
 })
 
@@ -316,7 +318,7 @@ test('unreadable protection remains a hold, never an inferred permission', async
 
 async function publishFixture(f) {
   return sendReleaseWrite({ repository, url: `${url}/${f.observed.release.id}`, method: 'PATCH',
-    body: Buffer.from('{"draft":false,"prerelease":false,"make_latest":"false"}'),
+    body: Buffer.from('{"draft":false,"prerelease":false,"make_latest":"false"}'), publication:{mode:'none'},
     token: 'disposable-local-test-token', journal: f.journal({ producer: 'publisher' }),
     verifyResponse({ status, body }) {
       assert.equal(status, 200)

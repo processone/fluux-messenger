@@ -18,14 +18,18 @@ https.request = (target, options, callback) => {
 try {
   const journal = new ProtectedReleaseLedger({ enrollment: config.enrollment, scope: config.scope, token: 'disposable-local-test-token',
     workflow: config.workflow })
-  await sendReleaseWrite({ repository: config.enrollment.repository,
-    url: `https://api.github.com/repos/${config.enrollment.repository}/releases`, method: 'POST',
-    body: Buffer.from(config.body, 'base64'), token: 'disposable-local-test-token', journal,
-    verifyResponse({ status, body }) {
-      if (status !== 201 || body?.tag_name !== config.scope.tag || body.draft !== true) throw new ReleaseWriteError('fixture-release-response-invalid')
-      return { kind: 'release', id: body.id }
-    } })
-  console.log(JSON.stringify({ complete: true }))
+  if (config.inspect === true) {
+    console.log(JSON.stringify({ complete: true, state: await journal.inspect() }))
+  } else {
+    await sendReleaseWrite({ repository: config.enrollment.repository,
+      url: `https://api.github.com/repos/${config.enrollment.repository}/releases`, method: 'POST',
+      body: Buffer.from(config.body, 'base64'), token: 'disposable-local-test-token', journal,
+      verifyResponse({ status, body }) {
+        if (status !== 201 || body?.tag_name !== config.scope.tag || body.draft !== true) throw new ReleaseWriteError('fixture-release-response-invalid')
+        return { kind: 'release', id: body.id }
+      } })
+    console.log(JSON.stringify({ complete: true }))
+  }
 } catch (error) {
   console.log(JSON.stringify({ complete: false, code: error instanceof ReleaseWriteError ? error.code : 'fixture-invocation-failed' }))
   process.exitCode = 1

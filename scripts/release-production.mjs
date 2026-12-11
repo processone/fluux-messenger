@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { devNull } from 'node:os'
 import { ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
-import { workflowRepository, repositoryUrl, releaseIdentity } from './update-channel-contract.mjs'
+import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, RELEASE_PRODUCERS } from './update-channel-contract.mjs'
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const oid = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
@@ -11,7 +11,7 @@ const fail = message => { throw new Error(message) }
 
 export function checkedReleaseSource(env = process.env) {
   try {
-    const source = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    const source = execFileSync('git', ['-C', env.RELEASE_SOURCE_DIRECTORY || '.', 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
       env: { PATH: env.PATH, ...(env.SystemRoot ? { SystemRoot: env.SystemRoot } : {}),
         GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_OPTIONAL_LOCKS: '0' } }).trim()
     if (!oid(source)) fail('Release source unavailable')
@@ -51,7 +51,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
     if (binary) return Buffer.from(await response.arrayBuffer())
     return response.json()
   }
-  const client = async (path, method = 'GET', body, binary = false, optional = false) => {
+  const client = async (path, method = 'GET', body, binary = false, optional = false, publication) => {
     const url = path.startsWith('https://') ? path : `https://api.github.com/repos/${repository}${path}`
     repositoryUrl(url, repository, url.startsWith('https://uploads.github.com/') ? 'uploads.github.com' : 'api.github.com')
     if (method === 'GET') return read(url, binary, optional)
@@ -111,7 +111,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
         return value
       }
     }
-    const result = await sendReleaseWrite({ repository, url, method, body: bytes, token, journal,
+    const result = await sendReleaseWrite({ repository, url, method, body: bytes, token, journal, publication,
       contentType: Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json',
       verifyResponse })
     return result.body
@@ -120,7 +120,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
   client.scope = scope && Object.freeze({ ...scope })
   client.records = async () => {
     if (!journal || !scope) fail('Journal-backed release writer required')
-    const state = await journal.inspect()
+    const state = await journal.inspect({fresh:false})
     if (state.claims.some(claim => !claim.receipt)) fail('Release journal has an unresolved operation')
     const records = state.claims.filter(claim => claim.record.scope.tag === scope.tag)
     if (records.some(claim => claim.record.scope.source !== scope.source)) fail('Release source changed')
@@ -160,7 +160,30 @@ export function githubClient(token, repository = workflowRepository(), { journal
       return asset
     }
     if (!release.draft || release.assets.some(asset => asset.name === name)) fail('Asset is immutable or unowned')
-    return client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
+    const asset = await client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
+    if (asset.url !== `https://api.github.com/repos/${repository}/releases/assets/${asset.id}`
+        || !(await client(asset.url, 'GET', undefined, true)).equals(bytes)) fail('Owned asset readback mismatch')
+    return asset
+  }
+  client.verifyInventory = async (release, { canonical = false, publisher = false } = {}) => {
+    const records = await client.records()
+    const expected = Object.keys(RELEASE_PRODUCERS).flatMap(producer => releaseAssets(producer, scope.tag).map(asset => ({ ...asset, producer })))
+    const generated = releaseAssets('publisher', scope.tag)
+    if (publisher) expected.push(...generated.map(asset => ({ ...asset, producer: 'publisher' })))
+    const generatedNames = new Set(generated.map(asset => asset.name))
+    const actual = publisher ? release.assets : release.assets.filter(asset => !generatedNames.has(asset.name))
+    if (actual.length !== expected.length || new Set(release.assets.map(asset => asset.id)).size !== release.assets.length) fail('Release inventory incomplete or ambiguous')
+    for (const item of expected) {
+      const uploads = records.filter(claim => claim.record.scope.producer === item.producer
+        && claim.record.request.host === 'uploads.github.com'
+        && new URL(`https://${claim.record.request.host}${claim.record.request.path}`).searchParams.get('name') === item.name)
+      if (uploads.length !== 1) fail('Required asset ownership missing')
+      const known = uploads[0]
+      const asset = actual.find(asset => asset.id === known.receipt.id)
+      if (!asset || asset.name !== item.finalName && (canonical || asset.name !== item.name)) fail('Required asset identity mismatch')
+      const bytes = await client(asset.url, 'GET', undefined, true)
+      if (bytes.length !== known.record.request.bytes || sha256(bytes) !== known.record.request.bodySha256) fail('Delivered asset digest mismatch')
+    }
   }
   return client
 }
