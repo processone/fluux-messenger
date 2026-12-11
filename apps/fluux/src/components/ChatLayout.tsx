@@ -857,7 +857,8 @@ function ChatLayoutContent() {
 
   const focusListAfterClose = useRef<'messages' | 'rooms' | null>(null)
   const closeConversation = () => {
-    if (previewJid || consoleOpen || (sidebarView !== 'messages' && sidebarView !== 'rooms')) return
+    if (previewJid || (sidebarView !== 'messages' && sidebarView !== 'rooms')) return
+    if (document.activeElement?.closest('[data-xmpp-console]')) return
     const pane = mobileMainRef.current
     if (pane?.querySelector('[data-block-conversation-close]')) return
 

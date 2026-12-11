@@ -8,7 +8,7 @@ interface Overlay {
 const openOverlays: Overlay[] = []
 
 export function hasOpenKeyboardOverlay(): boolean {
-  return openOverlays.length > 0 || document.querySelector('[data-modal="true"], [role="dialog"], [role="menu"]') !== null
+  return openOverlays.length > 0 || document.querySelector('[data-modal="true"], [role="dialog"], [role="menu"], [data-keyboard-overlay]') !== null
 }
 
 // Escape presses already given to an overlay, so one press never closes two of them.

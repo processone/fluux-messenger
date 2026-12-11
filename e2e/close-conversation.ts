@@ -17,6 +17,7 @@ type Demo = {
   __connectionStore: typeof connectionStore
   __setPlatformForTesting: (host: { shell: 'desktop'; os: DesktopOS }) => void
   __releaseCloseTestRead?: () => Promise<void>
+  __conversationCloseActions?: string[]
 }
 
 const composer = (page: Page) => page.locator('main .message-input')
@@ -61,7 +62,36 @@ async function readState(page: Page, target: Target) {
       joined: room.rooms.get(jid)?.joined ?? null,
       archived: chat.archivedConversations.has(jid),
       pointer: (view === 'messages' ? chat.conversationMeta : room.roomMeta).get(jid)?.readPointer ?? null,
+      unread: (view === 'messages' ? chat.conversationMeta : room.roomMeta).get(jid)?.unreadCount ?? 0,
       pins: Array.from(document.querySelectorAll('[data-pin-jid]'), pin => pin.getAttribute('data-pin-jid')),
+    }
+  }, target)
+}
+
+async function observeCloseActions(page: Page, target: Target) {
+  await page.evaluate(({ view, jid }) => {
+    const demo = window as unknown as Demo
+    const store = view === 'messages' ? demo.__chatStore : demo.__roomStore
+    const actions: string[] = []
+    demo.__conversationCloseActions = actions
+    const { markAsRead, markReadToNewest } = store.getState()
+    const observe = {
+      markAsRead(id: string) {
+        if (id === jid) actions.push('markAsRead')
+        markAsRead(id)
+      },
+      markReadToNewest(id: string) {
+        if (id === jid) actions.push('markReadToNewest')
+        markReadToNewest(id)
+      },
+    }
+    if (view === 'messages') demo.__chatStore.setState(observe)
+    else demo.__roomStore.setState(observe)
+    const messages = demo.__demoClient.messages
+    const send = messages.sendMessage.bind(messages)
+    messages.sendMessage = (...args) => {
+      actions.push('sendMessage')
+      return send(...args)
     }
   }, target)
 }
@@ -82,7 +112,29 @@ for (const width of [1280, 650]) {
       const timeline = page.locator('main [data-message-body][data-message-id]')
       const lastMessageId = await timeline.last().getAttribute('data-message-id')
       expect(lastMessageId).toBeTruthy()
+      if (width === 1280) {
+        const scroller = page.locator('main [data-message-list]')
+        await scroller.evaluate(el => { el.scrollTop = 0 })
+        await scroller.dispatchEvent('wheel', { deltaY: -500 })
+        await expect(page.locator('[data-fab-container="scroll-to-bottom"]')).toBeVisible()
+        await expect(timeline.and(page.locator(`[data-message-id="${lastMessageId}"]`))).not.toBeInViewport()
+        const { pointer, unread } = await readState(page, target)
+        expect(pointer).not.toBeNull()
+        await page.evaluate(({ view, jid }) => {
+          const { __demoClient: client } = window as unknown as Demo
+          const message = { id: 'release-review-follow-up', stanzaId: 'demo-archive-release-review', originId: undefined, body: 'I can review the release notes tomorrow.', timestamp: new Date(), isOutgoing: false }
+          if (view === 'messages') {
+            client.emitSDK('chat:message', { message: { ...message, type: 'chat', conversationId: jid, from: jid }, isLiveArrival: true })
+          } else {
+            client.emitSDK('room:message', { roomJid: jid, message: { ...message, roomJid: jid, type: 'groupchat', from: `${jid}/Emma`, nick: 'Emma', occupantId: undefined }, isLiveArrival: true })
+          }
+        }, target)
+        await expect.poll(async () => (await readState(page, target)).unread).toBe(unread + 1)
+        await expect(timeline.and(page.locator('[data-message-id="release-review-follow-up"]'))).not.toBeInViewport()
+        expect((await readState(page, target)).pointer).toEqual(pointer)
+      }
       const before = await readState(page, target)
+      await observeCloseActions(page, target)
       await page.keyboard.press('Meta+KeyW')
       await expect(page).toHaveURL(url => url.hash === `#/${target.view}`)
       await expect(composer(page)).toHaveCount(0)
@@ -93,10 +145,15 @@ for (const width of [1280, 650]) {
       // A new press while empty neither opens a row nor falls through to window close.
       await page.keyboard.press('Meta+KeyW')
       await expect(page).toHaveURL(url => url.hash === `#/${target.view}`)
+      expect(await page.evaluate(() => (window as unknown as Demo).__conversationCloseActions)).toEqual([])
       expect(await readState(page, target)).toEqual(before)
       if (proof && browserName === 'chromium') await page.screenshot({ path: join(proof, `after-${target.view}-${width}.png`) })
       await row(page, target).click()
       await expect.poll(() => text(page)).toBe(draft)
+      if (width === 1280) {
+        const bottom = page.getByRole('button', { name: 'Scroll to bottom', exact: true })
+        if (await bottom.isVisible()) await bottom.click()
+      }
       await expect(timeline.and(page.locator(`[data-message-id="${lastMessageId}"]`))).toBeVisible()
       await page.setViewportSize({ width: 1280, height: 800 })
     }
@@ -199,6 +256,65 @@ test('keeps menus, dialogs and staged attachments open', async ({ page }) => {
   await expect(page).toHaveURL(url => url.hash === detailRoute(target))
   await expect(remove).toBeVisible()
   expect(await text(page)).toBe(draft)
+})
+
+// FLM-1465: encryption menus take priority over closing a conversation.
+test('keeps the chat open behind encrypted and plaintext menus', async ({ page }) => {
+  await boot(page, 'linux')
+  const peer = 'ava@fluux.chat'
+  await page.locator('[data-nav="messages"]').click()
+  await page.locator(`[data-conv-id="${peer}"]`).click()
+  const url = `#/messages/${encodeURIComponent(peer)}`
+  const encrypted = page.getByRole('button', { name: 'Encrypted to Ava Martinez', exact: true })
+  await encrypted.click()
+  const disable = page.getByRole('button', { name: 'Disable encryption for this conversation', exact: true })
+  await expect(disable).toBeVisible()
+  await page.keyboard.press('Control+KeyW')
+  await expect(page).toHaveURL(value => value.hash === url)
+  await expect(disable).toBeVisible()
+  await disable.click()
+  await page.getByRole('button', { name: 'Encryption disabled', exact: true }).click()
+  const enable = page.getByRole('button', { name: 'Re-enable encryption', exact: true })
+  await expect(enable).toBeVisible()
+  await page.keyboard.press('Control+KeyW')
+  await expect(page).toHaveURL(value => value.hash === url)
+  await expect(enable).toBeVisible()
+})
+
+// FLM-1465: a foreground profile protects the room, but a docked console protects only its own focus.
+test('keeps a member profile open and lets the composer or list close beside the console', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('fluux-advanced-mode', 'true'))
+  await boot(page, 'linux')
+  const target = targets[1]
+  await open(page, target)
+  const showMembers = page.getByRole('button', { name: 'Show members', exact: true })
+  if (await showMembers.isVisible()) await showMembers.click()
+  await page.locator('.touch-menu-row').filter({ has: page.getByText('Emma', { exact: true }) })
+    .getByRole('button', { name: 'Emma', exact: true }).first().click()
+  const profile = page.locator('.fluux-popover').filter({ hasText: /emma@fluux.chat/i })
+  await expect(profile).toBeVisible()
+  await page.keyboard.press('Control+KeyW')
+  await expect(page).toHaveURL(url => url.hash === detailRoute(target))
+  await expect(profile).toBeVisible()
+  await composer(page).click()
+  await expect(profile).toBeHidden()
+
+  await page.keyboard.press('F12')
+  await expect(page.getByRole('heading', { name: 'XMPP Console' })).toBeVisible()
+  const filter = page.getByPlaceholder('Filter...', { exact: true })
+  await filter.fill('meeting')
+  await page.keyboard.press('Control+KeyW')
+  await expect(page).toHaveURL(url => url.hash === detailRoute(target))
+  await expect(filter).toBeFocused()
+  await composer(page).focus()
+  await page.keyboard.press('Control+KeyW')
+  await expect(page).toHaveURL(url => url.hash === '#/rooms')
+  await expect(filter).toHaveValue('meeting')
+  await open(page, target)
+  await sidebarList(page).focus()
+  await page.keyboard.press('Control+KeyW')
+  await expect(page).toHaveURL(url => url.hash === '#/rooms')
+  await expect(filter).toHaveValue('meeting')
 })
 
 test('keeps unsent edits and private replies with their target', async ({ page }) => {
