@@ -29,7 +29,7 @@ it('keeps wide native mobile sidebar actions usable without their tooltips', asy
     <MemoryRouter>
       <IconRailNavLink icon={Hash} label="Rooms" view="rooms" pathPrefix="/rooms" onNavigate={navigate} />
       <MessagesHeaderActions showArchived={false} onToggleArchived={() => {}} onNewMessage={newMessage} />
-      <Tooltip content="Close dialog"><button>Close</button></Tooltip>
+      <Tooltip content="Close dialog"><button type="button">Close</button></Tooltip>
     </MemoryRouter>,
   )
 
