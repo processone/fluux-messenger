@@ -47,7 +47,7 @@ describe('useSavedOpener', () => {
     locateChat.mockResolvedValue({ kind: 'found', message: { id: 'real' } })
     const { result } = renderHook(() => useSavedOpener())
     await act(() => result.current.open(chatEntry()))
-    expect(locateChat).toHaveBeenCalledWith('juliet@capulet.example', expect.objectContaining({ from: 'juliet@capulet.example' }))
+    expect(locateChat).toHaveBeenCalledWith('juliet@capulet.example', expect.objectContaining({ from: 'juliet@capulet.example', stanzaIdBy: 'romeo@montague.example' }))
   })
 
   it('joins an unknown room before asking its archive, then looks the message up', async () => {
@@ -87,11 +87,12 @@ describe('useSavedOpener', () => {
     expect(navigateToConversation).not.toHaveBeenCalled()
   })
 
-  it('opens a found one-to-one message in its conversation', async () => {
-    locateChat.mockResolvedValue({ kind: 'found', message: { id: 'real' } })
+  it('opens the qualified archive occurrence from a found one-to-one Saved message', async () => {
+    const message = { id: 'rail-directions', stanzaId: 'desk-37', ownArchiveId: 'north-directions', ownArchiveBy: 'romeo@montague.example' }
+    locateChat.mockResolvedValue({ kind: 'found', message })
     const { result } = renderHook(() => useSavedOpener())
     await act(() => result.current.open(chatEntry()))
-    expect(navigateToConversation).toHaveBeenCalledWith('juliet@capulet.example', 'real')
+    expect(navigateToConversation).toHaveBeenCalledWith('juliet@capulet.example', message)
   })
 
   it('keeps an absent or failed lookup on the entry and clears it on the next try', async () => {

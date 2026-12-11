@@ -7,6 +7,7 @@
 
 import { compareExact, exactPosition } from './readState'
 import { isUnconfirmedDelivery, type XMPPStanzaError } from '../../utils/xmppError'
+import { mergedChatRetractionMask } from '../../utils/messageIdentity'
 
 /**
  * Generic interface for messages with a timestamp.
@@ -189,6 +190,10 @@ export function isMessageDuplicate<T>(
  * Identity fields an archived/echoed copy of a message can carry.
  */
 export interface ArchiveIdentifiableMessage {
+  type?: 'chat' | 'groupchat'
+  from?: string
+  isRetracted?: boolean
+  retractionMaskOnly?: true
   ownArchiveId?: string
   ownArchiveBy?: string
   stanzaId?: string
@@ -277,7 +282,10 @@ export function backfillArchiveIds<T extends ArchiveIdentifiableMessage>(
       ...ownArchive,
       ...(!current.originId && donor.originId ? { originId: donor.originId } : {}),
     }
-    const updated: T = nowConfirmed ? { ...merged, deliveryError: undefined } : merged
+    const preserved = merged.type === 'chat' && merged.isRetracted
+      ? { ...merged, retractionMaskOnly: mergedChatRetractionMask(merged, current, donor) }
+      : merged
+    const updated: T = nowConfirmed ? { ...preserved, deliveryError: undefined } : preserved
     if (updated === current) continue
     if (messages === existing) messages = [...existing] // copy-on-write
     messages[i] = updated

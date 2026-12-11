@@ -1,7 +1,8 @@
 import { createStore } from 'zustand/vanilla'
-import { sameSavedMessage, savedCandidateKeys, savedItemId } from '../utils/savedMessageKeys'
+import { matchesSavedDeletion, sameSavedMessage, savedCandidateKeys, savedItemId } from '../utils/savedMessageKeys'
 import { buildScopedStorageKey, getStorageScopeJid } from '../utils/storageScope'
-import { retractedAtForIdentity } from '../utils/retractedIdentities'
+import { retractedAtForIdentity, verifiedChatArchiveAlias, type VerifiedRetraction } from '../utils/retractedIdentities'
+import { CHAT_SCOPE, tierKey } from '../utils/messageIdentity'
 import { getBareJid } from '../core/jid'
 import type { SavedIdentity } from '../utils/savedMessageKeys'
 import { generateUUID } from '../utils/uuid'
@@ -135,7 +136,10 @@ function dedupe(entries: Record<string, SavedMessage>): { entries: Record<string
   const kept: Record<string, SavedMessage> = {}
   for (const entry of ordered) {
     const keys = savedCandidateKeys(entry)
-    const twin = keys.flatMap((key) => byKey.get(key) ?? []).find((other) => sameSavedMessage(other, entry))
+    const twin = keys.flatMap((key) => byKey.get(key) ?? []).find(other =>
+      entry.type === 'chat' && (entry.deleted || other.deleted)
+        ? matchesSavedDeletion(entry, other)
+        : sameSavedMessage(entry, other))
     if (twin) { weaker.push(entry.id); continue }
     for (const key of keys) byKey.set(key, [...(byKey.get(key) ?? []), entry])
     kept[entry.id] = entry
@@ -157,15 +161,24 @@ function originalWasRetracted(entry: SavedMessage, known?: ReadonlySet<string>):
   if (entry.deleted) return false
   if (known?.has(entry.id)) return true
   try {
-    const own = (record: { actorJid: string; actorOccupantId?: string; moderation?: unknown; stanzaId?: string; originId?: string }) => {
+    const scope = { entityId: entry.conversationJid, accountScope: getStorageScopeJid() }
+    if (entry.type === 'chat') {
+      const aliases: string[] = []
+      if (entry.stanzaId && entry.stanzaIdBy) aliases.push(verifiedChatArchiveAlias(entry.stanzaId, entry.stanzaIdBy))
+      if (entry.originId) aliases.push(tierKey(CHAT_SCOPE, 'originId', entry.originId))
+      return retractedAtForIdentity({ ...scope, kind: 'chat' }, aliases, record => matchesSavedDeletion(entry, {
+        type: 'chat', conversationJid: entry.conversationJid, from: record.actorJid,
+        stanzaId: record.ownArchive?.id, stanzaIdBy: record.ownArchive?.by, originId: record.originId,
+      })) !== undefined
+    }
+    const own = (record: VerifiedRetraction) => {
       if (entry.stanzaId && record.stanzaId && entry.stanzaId !== record.stanzaId) return false
       if (entry.originId && record.originId && entry.originId !== record.originId) return false
       if (record.moderation) return true
       if (record.actorOccupantId && entry.occupantId) return record.actorOccupantId === entry.occupantId
-      return entry.type === 'groupchat' ? record.actorJid === entry.from : getBareJid(record.actorJid) === getBareJid(entry.from)
+      return record.actorJid === entry.from
     }
-    const scope = { kind: entry.type === 'groupchat' ? 'room' as const : 'chat' as const, entityId: entry.conversationJid, accountScope: getStorageScopeJid() }
-    return retractedAtForIdentity(scope, savedCandidateKeys(entry), own) !== undefined
+    return retractedAtForIdentity({ ...scope, kind: 'room' }, savedCandidateKeys(entry), own) !== undefined
   } catch { return false }
 }
 
@@ -193,7 +206,7 @@ export function noteSavedCopyChanged(): void {
  */
 export function redactSavedCopy(probe: SavedIdentity): void {
   noteSavedCopyChanged()
-  const hit = findSavedEntry(savedStore.getState().entries, probe)
+  const hit = Object.values(savedStore.getState().entries).find(entry => matchesSavedDeletion(entry, probe))
   if (hit) savedStore.getState().markDeleted(hit.id)
 }
 

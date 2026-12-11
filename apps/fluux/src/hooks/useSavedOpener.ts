@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
-  buildSavedMessage, connectionStore, findLatestCopy, getBareJid, getLocalPart, messageRowRef, roomStore, sameSavedMessage, useXMPPContext,
+  buildSavedMessage, chatArchivePair, connectionStore, findLatestCopy, getBareJid, getLocalPart, messageRowRef, roomStore, sameSavedMessage, useXMPPContext,
   type RoomMessage, type SavedMessage,
 } from '@fluux/sdk'
 import { useNavigateToTarget } from './useNavigateToTarget'
@@ -116,10 +116,14 @@ export function useSavedOpener() {
         return
       }
       const result = await client.messages.locateChatMessage(entry.conversationJid, {
-        id: entry.messageId, stanzaId: entry.stanzaId, originId: entry.originId, sentAt: entry.sentAt, from: entry.from,
+        id: entry.messageId, stanzaId: entry.stanzaId, stanzaIdBy: entry.stanzaIdBy, originId: entry.originId, sentAt: entry.sentAt, from: entry.from,
       })
       if (stale()) return
-      if (result.kind === 'found') { navigateToConversation(entry.conversationJid, result.message.id); return }
+      if (result.kind === 'found') {
+        const target = chatArchivePair(result.message) ? messageRowRef(result.message) : result.message.id
+        navigateToConversation(entry.conversationJid, target)
+        return
+      }
       failWithToast(result.kind)
     } catch (error) {
       console.warn('Could not open saved message', error)

@@ -1,4 +1,4 @@
-import { messageRowRef } from '@fluux/sdk'
+import { chatArchivePair, messageRowRef } from '@fluux/sdk'
 import { searchResultMessageIdentity } from '@/utils/searchResultIdentity'
 import { isSpamModerated } from '@/utils/spamModeration'
 import { useRef, useEffect, useCallback, useState, useMemo, memo } from 'react'
@@ -125,7 +125,8 @@ export function SearchView() {
         if (result.isRoom) {
           latestRef.current.navigateToRoom(result.conversationId, messageRowRef(searchResultMessageIdentity(result)))
         } else {
-          latestRef.current.navigateToConversation(result.conversationId, result.messageId)
+          const target = chatArchivePair(result) ? messageRowRef(searchResultMessageIdentity(result)) : result.messageId
+          latestRef.current.navigateToConversation(result.conversationId, target)
         }
       },
     }

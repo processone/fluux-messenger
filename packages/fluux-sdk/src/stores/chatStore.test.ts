@@ -13,7 +13,7 @@ import {
   _clearAllViewportEvidenceForTesting,
   type EvidenceKey,
 } from './shared/viewportEvidence'
-import { _resetForTesting, flush as flushThrottledStorage } from './shared/throttledStorage'
+import { _resetForTesting, flushKey, flush as flushThrottledStorage } from './shared/throttledStorage'
 
 // Mock localStorage
 const localStorageMock = (() => {
@@ -56,6 +56,7 @@ vi.mock('../utils/messageCache', async (importOriginal) => {
       getMessages(...args).then((value: Message[]) => ({ status: 'ok' as const, value }))),
     getMessagesAround: vi.fn().mockResolvedValue([]),
     updateMessage: vi.fn().mockResolvedValue(undefined),
+    updateMessageWithResult: vi.fn().mockResolvedValue('updated'),
     updateMessageReactions: vi.fn().mockResolvedValue(true),
   }
 })
@@ -340,6 +341,39 @@ describe('chatStore', () => {
       chatStore.getState().mergeMAMMessages(cid, [], {}, true, 'forward', { extras: { walkOriginTs: 1000 } })
 
       expect(chatStore.getState().conversationGaps.has(cid)).toBe(false)
+    })
+
+    it.each(['recovered', 'still failing'] as const)('flushes a newly formed gap during a queued retry when storage is %s', storage => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const account = 'alice@example.com'
+        const key = `xmpp-chat-storage:${account}`
+        const conversation = 'bob@example.com'
+        const gap = { start: 1700000000000, end: 1700000120000, startId: 'last-message-before-gap' }
+        const disk = () => JSON.parse(localStorage.getItem(key)!).state
+        setStorageScopeJid(account)
+        chatStore.getState().addConversation(createConversation(conversation))
+        flushKey(key)
+        localStorageMock.setItem.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+        chatStore.getState().setDraft(conversation, 'Meet at the station')
+        vi.advanceTimersByTime(250)
+        if (storage === 'still failing') {
+          localStorageMock.setItem.mockImplementationOnce(() => { throw new Error('Storage still unavailable') })
+        }
+        chatStore.setState({ conversationGaps: new Map([[conversation, [gap]]]) })
+        if (storage === 'still failing') {
+          flushKey(key)
+          expect(new Map(disk().conversationGaps).has(conversation)).toBe(false)
+          vi.advanceTimersByTime(749)
+          expect(new Map(disk().conversationGaps).has(conversation)).toBe(false)
+          vi.advanceTimersByTime(1)
+        }
+        expect(new Map(disk().conversationGaps).get(conversation)).toEqual([gap])
+        expect(new Map(disk().drafts).get(conversation)).toBe('Meet at the station')
+      } finally {
+        _resetForTesting()
+        vi.useRealTimers()
+      }
     })
 
     it('persists conversationGaps to the account-scoped chat storage (survives reload, no cross-account leak)', async () => {
@@ -2486,6 +2520,152 @@ describe('chatStore', () => {
   })
 
   describe('switchAccount', () => {
+    it('restores a newer queued draft during a rapid account round trip before the retry writes', () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const first = 'alice@example.com'
+        const second = 'carol@example.com'
+        const conversation = 'bob@example.com'
+        const key = `xmpp-chat-storage:${first}`
+        const draftOnDisk = () => new Map(JSON.parse(localStorage.getItem(key)!).state.drafts).get(conversation)
+        setStorageScopeJid(first)
+        chatStore.getState().switchAccount(first)
+        chatStore.getState().setDraft(conversation, 'Meet at the station')
+        flushKey(key)
+        localStorageMock.setItem.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+        chatStore.getState().setDraft(conversation, 'Meet at the front entrance')
+
+        setStorageScopeJid(second)
+        chatStore.getState().switchAccount(second)
+        expect(chatStore.getState().getDraft(conversation)).toBe('')
+        chatStore.getState().setDraft(conversation, 'Bring the printed tickets')
+        setStorageScopeJid(first)
+        chatStore.getState().switchAccount(first)
+        expect(draftOnDisk()).toBe('Meet at the station')
+        expect(chatStore.getState().getDraft(conversation)).toBe('Meet at the front entrance')
+        vi.advanceTimersByTime(1000)
+        expect(draftOnDisk()).toBe('Meet at the front entrance')
+      } finally {
+        _resetForTesting()
+        vi.useRealTimers()
+      }
+    })
+
+    it.each(['account round trip', 'persist rehydrate'] as const)('restores saved drafts and unread when a queued snapshot cannot serialize during %s', async reload => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const account = 'alice@example.com'
+        const other = 'carol@example.com'
+        const conversation = 'bob@example.com'
+        const key = `xmpp-chat-storage:${account}`
+        const savedDraft = 'Meet at the station'
+        const savedUnread = 2
+        setStorageScopeJid(account)
+        chatStore.getState().switchAccount(account)
+        chatStore.getState().addConversation({ ...createConversation(conversation), unreadCount: savedUnread })
+        chatStore.getState().setDraft(conversation, savedDraft)
+        flushKey(key)
+        const saved = localStorage.getItem(key)
+        expect(saved).not.toBeNull()
+
+        const lastMessage = {
+          ...createMessage(conversation, 'Use the front entrance'),
+          toJSON() { throw new Error('Cannot serialize the latest preview') },
+        }
+        chatStore.getState().addConversation({ ...createConversation(conversation), unreadCount: 3, lastMessage })
+        expect(localStorage.getItem(key)).toBe(saved)
+
+        if (reload === 'account round trip') {
+          setStorageScopeJid(other)
+          chatStore.getState().switchAccount(other)
+          setStorageScopeJid(account)
+          chatStore.getState().switchAccount(account)
+        } else {
+          await chatStore.persist.rehydrate()
+        }
+
+        expect(chatStore.getState().getDraft(conversation)).toBe(savedDraft)
+        expect(chatStore.getState().conversations.get(conversation)?.unreadCount).toBe(savedUnread)
+        expect(localStorage.getItem(key)).toBe(saved)
+        expect(localStorageMock.removeItem).not.toHaveBeenCalledWith(key)
+      } finally {
+        _resetForTesting()
+        vi.useRealTimers()
+      }
+    })
+
+    it.each(['writable', 'rejecting writes'] as const)('leaves the destination snapshot untouched after a rejected read while storage is %s', async storage => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const getItem = localStorageMock.getItem.getMockImplementation()!
+      const setItem = localStorageMock.setItem.getMockImplementation()!
+      try {
+        const source = 'alice@example.com'
+        const destination = 'carol@example.com'
+        const conversation = 'bob@example.com'
+        const cleared = 'beatrice@example.com'
+        const added = 'benvolio@example.com'
+        const key = `xmpp-chat-storage:${destination}`
+        const draft = 'Bring the printed tickets'
+        setStorageScopeJid(destination)
+        chatStore.getState().switchAccount(destination)
+        chatStore.getState().addConversation({ ...createConversation(conversation), unreadCount: 2 })
+        chatStore.getState().setDraft(conversation, draft)
+        chatStore.getState().setDraft(cleared, 'Leave the tickets at the desk')
+        flushKey(key)
+        const saved = getItem(key)
+        expect(saved).not.toBeNull()
+        setStorageScopeJid(source)
+        chatStore.getState().switchAccount(source)
+        chatStore.getState().setDraft(conversation, 'Meet at the station')
+
+        let rejectedReads = 0
+        localStorageMock.getItem.mockImplementation(item => {
+          if (item === key) {
+            rejectedReads++
+            throw new Error('Destination snapshot unavailable')
+          }
+          return getItem(item)
+        })
+        let writeUnavailable = storage === 'rejecting writes'
+        localStorageMock.setItem.mockImplementation((item, value) => {
+          if (item === key && writeUnavailable) throw new Error('Destination write unavailable')
+          setItem(item, value)
+        })
+        setStorageScopeJid(destination)
+        chatStore.getState().switchAccount(destination)
+        expect(chatStore.getState().getDraft(conversation)).toBe('')
+        expect(chatStore.getState().conversations.has(conversation)).toBe(false)
+        expect(getItem(key)).toBe(saved)
+        expect(rejectedReads).toBe(1)
+
+        writeUnavailable = false
+        vi.advanceTimersByTime(1000)
+        expect(getItem(key)).toBe(saved)
+        expect(rejectedReads).toBe(2)
+        chatStore.getState().setDraft(added, 'Bring a map')
+        if (storage === 'writable') chatStore.getState().clearDraft(cleared)
+        else chatStore.getState().setDraft(cleared, ' ')
+        vi.advanceTimersByTime(1000)
+        expect(getItem(key)).toBe(saved)
+        expect(rejectedReads).toBe(2)
+
+        localStorageMock.getItem.mockImplementation(getItem)
+        if (storage === 'writable') await chatStore.persist.rehydrate()
+        else chatStore.getState().switchAccount(destination)
+        expect(chatStore.getState().getDraft(conversation)).toBe(draft)
+        expect(chatStore.getState().getDraft(added)).toBe('Bring a map')
+        expect(chatStore.getState().getDraft(cleared)).toBe('')
+        expect(chatStore.getState().conversations.get(conversation)?.unreadCount).toBe(2)
+        flushKey(key)
+        expect(new Map(JSON.parse(getItem(key)!).state.drafts)).toEqual(new Map([[conversation, draft], [added, 'Bring a map']]))
+      } finally {
+        localStorageMock.getItem.mockImplementation(getItem)
+        localStorageMock.setItem.mockImplementation(setItem)
+        _resetForTesting()
+        vi.useRealTimers()
+      }
+    })
+
     it('should load account-scoped conversations and drafts', () => {
       const aliceState = JSON.stringify({
         state: {
@@ -2741,11 +2921,27 @@ describe('chatStore', () => {
       expect(chatStore.getState().conversationMeta.get('alice@example.com')?.unreadCount).toBe(5)
     })
 
-    it('should handle corrupted localStorage gracefully', () => {
-      localStorageMock.getItem.mockReturnValueOnce('invalid json {{{')
+    it('removes a corrupt snapshot read from localStorage on rehydrate', async () => {
+      const key = 'xmpp-chat-storage'
+      localStorageMock._store[key] = '{"state":{"conversationMeta":'
 
-      // Should not throw when accessing store with corrupted data
-      expect(() => chatStore.getState()).not.toThrow()
+      await chatStore.persist.rehydrate()
+
+      expect(localStorage.getItem(key)).toBeNull()
+    })
+
+    it('leaves the saved snapshot in place when localStorage cannot read it', async () => {
+      const key = 'xmpp-chat-storage'
+      const conversation = 'bob@example.com'
+      chatStore.getState().setDraft(conversation, 'Meet at the station')
+      const saved = localStorage.getItem(key)
+      expect(saved).not.toBeNull()
+      localStorageMock.getItem.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+
+      await chatStore.persist.rehydrate()
+
+      expect(localStorage.getItem(key)).toBe(saved)
+      expect(localStorageMock.removeItem).not.toHaveBeenCalledWith(key)
     })
 
     it('should handle missing localStorage data', () => {
@@ -5359,7 +5555,7 @@ describe('chatStore', () => {
         id: 'msg-1',
         isRetracted: true,
       })
-      expect(chatStore.getState().pendingRetractions.get(convId) ?? []).toHaveLength(0)
+      expect(chatStore.getState().pendingRetractions.get(convId)).toMatchObject([{ targetId: 'msg-1' }])
     })
 
     // Review: a forwarded copy holds the forwarded text, so a deletion removes it from the resident row on every path.
@@ -5415,10 +5611,10 @@ describe('chatStore', () => {
       await chatStore.getState().loadMessagesFromCache(convId)
 
       expect(chatStore.getState().messages.get(convId)?.[0]).toMatchObject({ isRetracted: true })
-      expect(chatStore.getState().pendingRetractions.get(convId) ?? []).toHaveLength(0)
-      // Written through, so the tombstone survives a reload without the record.
+      expect(chatStore.getState().pendingRetractions.get(convId)).toMatchObject([{ targetId: 'msg-1' }])
+      // Hydration requests a durable row update before the pending record can be retired.
       await flushRetractionStorage()
-      expect(messageCache.updateMessage).toHaveBeenCalledWith(
+      expect(messageCache.updateMessageWithResult).toHaveBeenCalledWith(
         'chat',
         convId,
         'msg-1',
@@ -5441,7 +5637,7 @@ describe('chatStore', () => {
         id: 'msg-1',
         isRetracted: true,
       })
-      expect(chatStore.getState().pendingRetractions.get(convId) ?? []).toHaveLength(0)
+      expect(chatStore.getState().pendingRetractions.get(convId)).toMatchObject([{ targetId: 'msg-1' }])
       // The tombstone rides the archive write instead of racing it.
       expect(messageCache.saveMessages).toHaveBeenCalledWith('chat', [
         expect.objectContaining({ id: 'msg-1', isRetracted: true }),

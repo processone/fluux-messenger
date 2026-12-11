@@ -30,6 +30,9 @@ import {
 } from './searchIndex'
 import { _resetDBForTesting as _resetMessageCacheDB } from './messageCache'
 import * as messageCache from './messageCache'
+import { retractChatMessageInStorage } from '../stores/shared/retractionStorage'
+import { cachedDeletions } from './savedLatestCopy'
+import { buildSavedMessage } from './savedMessageBuilder'
 import type { SearchIndexResult } from './searchIndex'
 
 // =============================================================================
@@ -113,6 +116,25 @@ describe('searchIndex', () => {
   // ===========================================================================
   // tokenize
   // ===========================================================================
+
+  // FLM-1236: deleting one archived occurrence must not discard another with the same bare ID.
+  it('keeps the other archived chat searchable after deleting a selected message with a shared stanza ID', async () => {
+    const peer = 'travel@example.com'
+    const earlier = createChatMessage(peer, { from: peer, id: 'rail-directions', stanzaId: 'desk-37',
+      ownArchiveId: 'platform-directions', ownArchiveBy: 'test@example.com', body: 'Use the platform entrance' })
+    const later = { ...earlier, ownArchiveId: 'north-directions', body: 'Use the north entrance' }
+    onTestFinished(_clearRetractedIdentitiesForTesting)
+    expect(await messageCache.saveMessages('chat', [earlier, later])).toBe(true)
+    await indexMessages([earlier, later])
+    expect((await search('entrance')).map(row => row.body).sort()).toEqual([later.body, earlier.body])
+
+    expect(await retractChatMessageInStorage(peer, earlier, {}, 'test@example.com', earlier.stanzaId, true)).toBe(true)
+    expect(await messageCache.getMessage('chat', peer, earlier.id, earlier)).toMatchObject({ isRetracted: true, body: '' })
+    expect(await messageCache.getMessage('chat', peer, later.id, later)).toMatchObject({ body: later.body })
+    expect((await search('entrance')).map(row => row.body)).toEqual([later.body])
+    const saved = [earlier, later].map(row => buildSavedMessage(row, 'test@example.com'))
+    expect(await cachedDeletions(saved, 'test@example.com')).toEqual(new Set([saved[0].id]))
+  })
 
   it.each([undefined, 'archive'])('deduplicates a cached search document with prior stanza %s', async stanzaId => {
     const legacy = createRoomMessage('room@conference.example.com', {

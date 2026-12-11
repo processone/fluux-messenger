@@ -1,11 +1,12 @@
 import * as messageCache from './messageCache'
 import { buildSavedMessage } from './savedMessageBuilder'
-import { sameSavedMessage } from './savedMessageKeys'
+import { matchesSavedDeletion, sameSavedMessage } from './savedMessageKeys'
 import { ensureRetractionLedger } from './retractedIdentities'
 import { getStorageScopeJid } from './storageScope'
 import type { Message } from '../core/types/chat'
 import type { RoomMessage } from '../core/types/room'
 import type { SavedMessage } from '../core/types/saved'
+import { isRetractionMaskOnly } from '../core/types/message-internal'
 
 /**
  * The latest copy of a saved message this device holds in its durable cache, so
@@ -22,7 +23,13 @@ export async function findLatestCopy(entry: SavedMessage, ownJid: string): Promi
         if (reference) candidates.push(await messageCache.getMessageByReference('room', entry.conversationJid, reference, entry.from))
       }
     } else {
-      if (entry.stanzaId) candidates.push(await messageCache.getMessageByStanzaId('chat', entry.conversationJid, entry.stanzaId))
+      if (entry.stanzaId && entry.stanzaIdBy) {
+        candidates.push(...await messageCache.getMessagesByForwardedId(entry.conversationJid, {
+          kind: 'own-archive', id: entry.stanzaId, by: entry.stanzaIdBy,
+        }))
+      } else if (entry.stanzaId) {
+        candidates.push(await messageCache.getMessageByStanzaId('chat', entry.conversationJid, entry.stanzaId))
+      }
       for (const reference of [entry.originId, entry.messageId]) {
         if (reference) candidates.push(await messageCache.getMessageByReference('chat', entry.conversationJid, reference))
       }
@@ -30,8 +37,11 @@ export async function findLatestCopy(entry: SavedMessage, ownJid: string): Promi
   } catch {
     return undefined
   }
-  return candidates.find((message): message is Message | RoomMessage =>
-    !!message && sameSavedMessage(buildSavedMessage(message, ownJid, 0), entry))
+  return candidates.find((message): message is Message | RoomMessage => {
+    if (!message || isRetractionMaskOnly(message)) return false
+    const probe = buildSavedMessage(message, ownJid, 0)
+    return message.isRetracted ? matchesSavedDeletion(entry, probe) : sameSavedMessage(entry, probe)
+  })
 }
 
 /**

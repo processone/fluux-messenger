@@ -16,6 +16,8 @@ import type { RoomMessage } from './room'
 
 export interface MessageImplState {
   reactionTimestamps?: Record<string, number>
+  /** Compatibility masking can hide replayed text but cannot authorize Saved redaction. */
+  retractionMaskOnly?: true
   /**
    * Local persistence opt-out. When true, the message is kept in the in-memory
    * store only — not written to the local IndexedDB cache or the search index.
@@ -56,6 +58,10 @@ export type StoredMessage = Message & MessageImplState
 
 /** A stored room message: the public {@link RoomMessage} plus internal impl-state. */
 export type StoredRoomMessage = RoomMessage & MessageImplState
+
+export function isRetractionMaskOnly(message: Message | RoomMessage): boolean {
+  return message.type === 'chat' && (message as StoredMessage).retractionMaskOnly === true
+}
 
 /**
  * Whether a message is marked local-store-only. Centralizes the read so the

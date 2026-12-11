@@ -17,7 +17,7 @@ import { ignoreStore } from '../../stores/ignoreStore'
 import { makeReadPointer } from '../../stores/shared/readPointer'
 import * as coverageTools from '../../stores/shared/mamCoverage'
 import type { CoverageRecord } from '../../stores/shared/mamCoverage'
-import { _resetStorageScopeForTesting } from '../../utils/storageScope'
+import { _resetStorageScopeForTesting, setStorageScopeJid } from '../../utils/storageScope'
 import * as cache from '../../utils/messageCache'
 import { MAM_BACKWARD_SIGNAL_RETRY_PAGES } from '../../utils/mamCatchUpUtils'
 
@@ -40,11 +40,13 @@ beforeEach(() => {
   roomStore.getState().reset()
   _resetRoomReadStateForTesting()
   chatStore.getState().reset()
+  setStorageScopeJid(SELF)
   connectionStore.setState({ windowVisible: true })
 })
 
 afterEach(() => {
   unbind?.()
+  _resetStorageScopeForTesting()
   vi.restoreAllMocks()
 })
 
@@ -53,7 +55,8 @@ function harness(kind: Kind) {
   const row = (entry: Entry): Message | RoomMessage => {
     const common = { id: entry.id, stanzaId: `archive-${entry.id}`, body: entry.body ?? '',
       timestamp: new Date(entry.at), isOutgoing: false }
-    if (kind !== 'room') return { originId: undefined, ...common, type: 'chat', conversationId: PEER, from: PEER }
+    if (kind !== 'room') return { originId: undefined, ...common, type: 'chat', conversationId: PEER, from: PEER,
+      ownArchiveId: common.stanzaId, ownArchiveBy: SELF }
     // Mirror what MAM stamps on a room row it parses out of the archive: without
     // the room's own <stanza-id> authority this fixture would stand for a legacy
     // cached row, and could not be compared with what the pipeline produces.

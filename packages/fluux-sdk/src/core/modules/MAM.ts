@@ -43,6 +43,7 @@ import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
 
 import { parse as parseXml } from 'ltx'
 import { captureStorageScope } from '../../utils/storageScope'
+import { getChatMessageByArchiveId } from '../../utils/messageCache'
 import type { ArchiveSignal } from '../../utils/archiveSignal'
 import { isOwnRoomMessage, roomSelf, type RoomSelf } from '../../utils/roomSelf'
 import { parseModerationSignal, parseModerationTombstone } from '../moderation'
@@ -133,6 +134,7 @@ import {
   messageReferences,
   correctionReferences,
   archiveIdentityConflict,
+  chatArchivePair,
   occupantConflict,
   type CorrectionReferences,
   resolveMessageReference,
@@ -3324,7 +3326,7 @@ export class MAM extends BaseModule {
       return null
     }
 
-    // Use stanza-id from message element, or fall back to MAM archive ID (they're equivalent)
+    // Preserve the generic alias; the MAM result can carry a different account archive ID.
     const stanzaId = parsed.stanzaId || archiveId
 
     // For message ID: prefer message id attr, then generate stable ID from content
@@ -3935,25 +3937,43 @@ export class MAM extends BaseModule {
    * `absent` is only said when the archive answered and does not hold the
    * message; a failed query is `unknown`.
    */
-  async locateChatMessage(conversationId: string, ref: { id?: string; stanzaId?: string; originId?: string; sentAt?: number; from?: string }): Promise<
+  async locateChatMessage(conversationId: string, ref: { id?: string; stanzaId?: string; stanzaIdBy?: string; originId?: string; sentAt?: number; from?: string }): Promise<
     { kind: 'found'; message: Message; source: 'resident' | 'cache' | 'archive' } | { kind: 'absent' | 'unknown' }
   > {
     const session = this.captureQuery()
     const chat = this.deps.stores?.chat
     if (!chat) return { kind: 'unknown' }
+    const account = getBareJid(this.deps.getCurrentJid() ?? '')
+    const by = ref.stanzaIdBy && getBareJid(ref.stanzaIdBy)
+    if (ref.stanzaId && by && by !== account) return { kind: 'unknown' }
     const matches = (message: Message) => {
-      // A known archive identity or sender that disagrees settles it: a shared client or origin id is only a hint.
-      // The saved id names the account's own archive entry: when the message knows that one, a foreign alias must not stand in for it.
+      if (ref.from && getBareJid(message.from) !== getBareJid(ref.from)) return false
+      if (ref.stanzaId && by) {
+        const archive = chatArchivePair(message)
+        return archive ? archive.id === ref.stanzaId && archive.by === by : message.stanzaId === ref.stanzaId
+      }
+      // A known archive identity outranks a shared client or origin ID even for an older Saved entry.
       const archiveIds = (message.ownArchiveId ? [message.ownArchiveId] : [message.stanzaId]).filter(Boolean)
       if (ref.stanzaId && archiveIds.length > 0 && !archiveIds.includes(ref.stanzaId)) return false
       if (ref.originId && message.originId && message.originId !== ref.originId) return false
-      if (ref.from && getBareJid(message.from) !== getBareJid(ref.from)) return false
       return (!!ref.stanzaId && archiveIds.includes(ref.stanzaId))
         || (!!ref.originId && message.originId === ref.originId)
         || (!!ref.id && message.id === ref.id)
     }
     const settle = (message: Message, source: 'resident' | 'cache') =>
       message.isRetracted ? { kind: 'absent' as const } : { kind: 'found' as const, message, source }
+    const lookupExactCache = async () => {
+      if (!ref.stanzaId || !by) return undefined
+      const row = await getChatMessageByArchiveId(conversationId, ref.stanzaId)
+      session.assertCurrent()
+      return row && chatArchivePair(row) && matches(row) ? row : undefined
+    }
+    if (ref.stanzaId && by) {
+      const resident = chat.getMessage(conversationId, { id: ref.id ?? '', stanzaId: undefined, originId: undefined, ownArchiveId: ref.stanzaId, ownArchiveBy: by })
+      if (resident && matches(resident) && chatArchivePair(resident)) return settle(resident, 'resident')
+      const cached = await lookupExactCache()
+      if (cached) return settle(cached, 'cache')
+    }
     const targets = [ref.stanzaId, ref.originId, ref.id].filter((target): target is string => !!target)
     for (const target of targets) {
       const resident = chat.getMessage(conversationId, target)
@@ -3974,7 +3994,8 @@ export class MAM extends BaseModule {
       session.assertCurrent()
       // The context query stores what it fetched; prefer that reconciled copy
       // over the raw archive row, which nothing retains for the jump that follows.
-      const stored = chat.resolveReactionTarget ? await chat.resolveReactionTarget(conversationId, ref.stanzaId) : undefined
+      const stored = await lookupExactCache() ?? (chat.resolveReactionTarget
+        ? await chat.resolveReactionTarget(conversationId, ref.stanzaId) : undefined)
       session.assertCurrent()
       let message = (stored && matches(stored) ? stored : undefined) ?? (messages as Message[]).find((m) => matches(m))
       if (!message) {

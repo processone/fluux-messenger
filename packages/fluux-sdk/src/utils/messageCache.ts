@@ -54,6 +54,14 @@ import {
   roomMessageAuthor,
   roomScope,
   sameLogicalMessage,
+  sharesChatRecoveryIdentity,
+  sameVerifiedChatOccurrence,
+  sharesChatRetractionProof,
+  coversChatRetractionProof,
+  chatArchivePair,
+  selectChatArchiveRow,
+  mergedChatRetractionMask,
+  type ChatRetractionIdentity,
   findMessageRowIndex,
   messageRowRef,
   tierKey,
@@ -66,12 +74,14 @@ import {
   adoptPendingRetraction,
   pendingRetractionAtForReference,
   type PendingRetractionIdentity,
+  type PendingRetractionAlias,
   chatPendingRetractionAliases,
   chatRetractionAliases,
   noteRetractedIdentity,
   roomPendingRetractionAliases,
   roomRetractionAliases,
   retractedAtForIdentity,
+  verifiedChatArchiveAlias,
   type RetractionScope,
   attachRetractionLedgerSink,
   clearRetractionLedger,
@@ -438,8 +448,10 @@ function forgetConnection(connection: Promise<IDBPDatabase<MessageCacheSchema>>)
  * two OUTGOING messages to different peers share `from` — our own JID — and would
  * collide on a reused client id, which is the defect this keying closes.
  */
-export function chatCacheKey(m: Pick<Message, 'conversationId'> & IdentityFields): string {
-  return `${m.conversationId}\u0000${canonicalKey(CHAT_SCOPE, m)}`
+export function chatCacheKey(m: Pick<Message, 'conversationId'> & IdentityFields & ChatRetractionIdentity): string {
+  const archive = chatArchivePair(m)
+  const identity = archive ? `archive\u0000${archive.by}\u0000${archive.id}` : canonicalKey(CHAT_SCOPE, m)
+  return `${m.conversationId}\u0000${identity}`
 }
 
 /**
@@ -519,7 +531,7 @@ function deserializeRoomMessage(stored: StoredRoomMessage): RoomMessage {
  * `replyTo` is left alone: it quotes ANOTHER message, which this retraction does
  * not cover.
  */
-function scrubRetractedContent<T extends StoredMessage | StoredRoomMessage>(row: T): T {
+function scrubRetractedContent<T extends Message | StoredMessage | StoredRoomMessage>(row: T): T {
   return {
     ...row,
     body: '',
@@ -559,7 +571,8 @@ function retainsRetractedContent(row: StoredMessage | StoredRoomMessage): boolea
  */
 function enforceRetraction(
   row: StoredMessage,
-  scope: RetractionScope
+  scope: RetractionScope,
+  chatAliases?: readonly PendingRetractionAlias[],
 ): StoredMessage
 function enforceRetraction(
   row: StoredRoomMessage,
@@ -567,14 +580,15 @@ function enforceRetraction(
 ): StoredRoomMessage
 function enforceRetraction(
   row: StoredMessage | StoredRoomMessage,
-  scope: RetractionScope
+  scope: RetractionScope,
+  chatAliases: readonly PendingRetractionAlias[] = [],
 ): StoredMessage | StoredRoomMessage {
   let next = row
-  if (!next.isRetracted || scope.kind === 'room') {
+  if (!next.isRetracted || next.retractionMaskOnly || scope.kind === 'room') {
     const verifiedAliases =
       scope.kind === 'room'
         ? roomRetractionAliases(next as StoredRoomMessage)
-        : chatRetractionAliases(next)
+        : chatRetractionLedgerAliases(next)
     // A chat record reached through the non-unique `from+id` alias must also be
     // about THIS message: the room path has the XEP-0421 occupant-id for that,
     // 1:1 has the archive id. Without it a retraction filed under a client id
@@ -582,17 +596,23 @@ function enforceRetraction(
     const isThisMessagesRetraction = (record: PendingRetractionIdentity) =>
       scope.kind === 'room'
         ? roomRetractionRecordApplies(next as StoredRoomMessage, record, scope.accountScope)
-        : chatMessageAuthor(next, record) && !archiveIdentityConflict(next, record)
+        : chatRetractionRecordApplies(next, record)
     let moderation: ModerationMetadata | undefined = moderationMetadata(next)
     const retainModeration = (record: PendingRetractionIdentity) => {
       if (record.moderation) moderation = { ...moderation, ...record.moderation }
     }
-    const verifiedAt = retractedAtForIdentity(scope, verifiedAliases, isThisMessagesRetraction, retainModeration)
+    let knownDeletion = false
+    const qualifies = (record: VerifiedRetraction) => chatMessageAuthor(next, record) && sharesChatRetractionProof(next, record)
+    const verifiedAt = retractedAtForIdentity(scope, verifiedAliases,
+      record => isThisMessagesRetraction(record) || (scope.kind === 'chat' && qualifies(record)), record => {
+        retainModeration(record)
+        knownDeletion ||= scope.kind === 'chat' && chatMessageAuthor(next, record) && coversChatRetractionProof(next, record)
+      })
     const pendingAt = adoptPendingRetraction(
       scope,
       scope.kind === 'room'
         ? roomPendingRetractionAliases(next as StoredRoomMessage)
-        : chatPendingRetractionAliases(next),
+        : chatAliases,
       record => scope.kind === 'room'
         ? roomRetractionAuthorized(next as StoredRoomMessage, record, scope.accountScope)
         : !record.moderation && isThisMessagesRetraction(record),
@@ -601,11 +621,59 @@ function enforceRetraction(
     const times = [next.retractedAt, verifiedAt, pendingAt].filter((time): time is number => time !== undefined)
     if (times.length > 0) {
       const retractedAt = Math.min(...times)
-      noteRetractedIdentity(scope, verifiedAliases, next, retractedAt, moderation)
-      next = { ...next, isRetracted: true, retractedAt, ...moderation }
+      const maskOnly = scope.kind === 'chat' && pendingAt === undefined && !knownDeletion
+      // A compatibility mask can hide a replay without certifying any of its identifiers.
+      if (!maskOnly) {
+        noteRetractedIdentity(scope, scope.kind === 'chat' ? chatRetractionAliases(next) : verifiedAliases, next, retractedAt, moderation)
+      }
+      next = { ...next, isRetracted: true, retractedAt, retractionMaskOnly: maskOnly ? true : undefined, ...moderation }
     }
   }
   return next.isRetracted ? scrubRetractedContent(next) : next
+}
+
+export function chatRetractionRecordApplies(
+  message: Pick<StoredMessage, 'from' | 'stanzaId'> & ChatRetractionIdentity,
+  record: PendingRetractionIdentity & Pick<VerifiedRetraction, 'ownArchive'>,
+): boolean {
+  const archive = chatArchivePair(message)
+  if (!chatMessageAuthor(message, record)) return false
+  return archive && record.ownArchive
+    ? archive.id === record.ownArchive.id && archive.by === record.ownArchive.by
+    : !archiveIdentityConflict(message, record)
+}
+
+function chatRetractionLedgerAliases(message: IdentityFields & ChatRetractionIdentity): string[] {
+  const aliases = chatRetractionAliases(message)
+  const archive = chatArchivePair(message)
+  if (archive) aliases.push(verifiedChatArchiveAlias(archive.id, archive.by))
+  return aliases
+}
+
+/** Keep the sidebar's ordering and message identity without exposing unchecked content. */
+export function withholdChatPreview(message: Message): Message {
+  return scrubRetractedContent(message)
+}
+
+/** A loaded sidebar preview does not authorize or consume an unresolved retraction. */
+export function reconcileVerifiedChatRetraction(message: Message, accountScope: string | null, forRecovery = false): Message {
+  let knownDeletion = message.isRetracted === true && !(message as Message & MessageImplState).retractionMaskOnly
+  const qualifies = (record: VerifiedRetraction) => chatMessageAuthor(message, record) && sharesChatRetractionProof(message, record)
+  const retractedAt = retractedAtForIdentity(chatScopeOf(message, accountScope), chatRetractionLedgerAliases(message),
+    record => qualifies(record) || (!forRecovery && chatRetractionRecordApplies(message, record)), record => {
+      knownDeletion ||= chatMessageAuthor(message, record) && coversChatRetractionProof(message, record)
+    })
+  if (retractedAt === undefined) return message
+  const retracted: Message & MessageImplState = {
+    ...message, isRetracted: true, retractedAt: new Date(retractedAt), retractionMaskOnly: knownDeletion ? undefined : true,
+  }
+  return scrubRetractedContent(retracted)
+}
+
+export function reconcileChatRetraction(message: Message): Message {
+  const row = serializeMessage(message)
+  const reconciled = enforceRetraction(row, chatScopeOf(row))
+  return reconciled === row ? message : deserializeMessage(reconciled)
 }
 
 export function reconcileRoomRetraction(message: RoomMessage): RoomMessage {
@@ -633,11 +701,14 @@ function roomScopeOf(row: { roomJid: string }, accountScope?: string | null): Re
  * (`retractedIdentities.ts`).
  */
 function tombstoneCarries(row: StoredMessage | StoredRoomMessage, record: VerifiedRetraction): boolean {
-  if (row.isRetracted !== true || row.from !== record.actorJid) return false
+  if (row.isRetracted !== true || row.retractionMaskOnly || row.from !== record.actorJid) return false
   const entityId = 'roomJid' in row ? row.roomJid : row.conversationId
   if (entityId !== record.entityId) return false
   const occupantId = 'occupantId' in row ? row.occupantId : undefined
   if (occupantId && record.actorOccupantId && occupantId !== record.actorOccupantId) return false
+  // Saved must still find the qualified tombstone by its archive ID after compaction.
+  const archive = record.ownArchive
+  if (archive && (row.stanzaId !== archive.id || row.ownArchiveId !== archive.id || row.ownArchiveBy !== archive.by)) return false
   return !archiveIdentityConflict(row, record) && record.aliases.every(alias => row.identityKeys.includes(alias))
 }
 
@@ -993,7 +1064,7 @@ type ChatMessageStore = ChatMessageReader & {
 /** The identity fields a chat lookup reads off a message or an already-stored row. */
 type ChatIdentityFields = Pick<
   StoredMessage,
-  'conversationId' | 'from' | 'id' | 'stanzaId' | 'originId'
+  'conversationId' | 'from' | 'id' | 'stanzaId' | 'originId' | 'ownArchiveId' | 'ownArchiveBy'
 >
 
 /**
@@ -1022,10 +1093,10 @@ async function findChatRowsForTier(
  * What a caller knows about the chat row it means beyond its client id: the exact
  * `cacheKey` it resolved earlier, or the archive identity of the copy it holds.
  * Among rows carrying that client-id alias, object selectors reject conflicts
- * under {@link chatArchiveConflict}, then prefer an exact stanza-id match, an
- * origin-id match, or the first remaining compatible row, in that order.
+ * under {@link chatArchiveConflict}, then prefer the account archive pair,
+ * stanza ID, origin ID, or the first remaining compatible row, in that order.
  */
-export type ChatRowSelector = string | Partial<Pick<Message, 'stanzaId' | 'originId'>>
+export type ChatRowSelector = string | (Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity)
 
 /**
  * The row carrying client `id`, optionally narrowed to its owner.
@@ -1058,7 +1129,9 @@ async function findChatRowById(
     (row) => row.conversationId === conversationId && (from === undefined || row.from === from) &&
       (!identity || !chatArchiveConflict(row, identity))
   )
-  return (identity?.stanzaId ? matches.find(row => row.stanzaId === identity.stanzaId) : undefined)
+  const archive = identity && chatArchivePair(identity)
+  return (archive ? matches.find(row => row.ownArchiveId === archive.id && row.ownArchiveBy === archive.by) : undefined)
+    ?? (identity?.stanzaId ? matches.find(row => row.stanzaId === identity.stanzaId) : undefined)
     ?? (identity?.originId ? matches.find(row => row.originId === identity.originId) : undefined)
     ?? matches[0]
 }
@@ -1080,6 +1153,33 @@ async function findChatRowsByReference(
   return undefined
 }
 
+/** Raw references can adopt a chat row only after the write transaction checks its tier. */
+async function enforceChatRetractionDuringWrite(
+  store: ChatIdentityStore, row: StoredMessage, scopeJid: string | null | undefined,
+  page: readonly Message[] = [],
+): Promise<StoredMessage> {
+  const scope = chatScopeOf(row, scopeJid)
+  const allowed: PendingRetractionAlias[] = []
+  if (!row.isRetracted || row.retractionMaskOnly) {
+    for (const alias of chatPendingRetractionAliases(row)) {
+      if (pendingRetractionAtForReference(scope, alias.reference, () => true) === undefined) continue
+      const probes = referenceProbes(alias.reference, 'archive-first')
+      const tier = probes.findIndex(probe => probe.matches(row))
+      if (tier === -1) continue
+      let shadowed = false
+      for (const higher of probes.slice(0, tier)) {
+        if (page.some(message => message.conversationId === row.conversationId && higher.matches(message)) ||
+            (await findChatRowsForTier(store, row.conversationId, higher.tier, alias.reference)).length > 0) {
+          shadowed = true
+          break
+        }
+      }
+      if (!shadowed) allowed.push(alias)
+    }
+  }
+  return enforceRetraction(row, scope, allowed)
+}
+
 /**
  * The rows that are the same logical message as `message`, at the highest tier
  * that matches any.
@@ -1094,6 +1194,12 @@ async function findChatRowsByIdentity(
   store: ChatIdentityStore,
   message: ChatIdentityFields
 ): Promise<StoredMessage[]> {
+  const archive = chatArchivePair(message)
+  if (archive) {
+    const matches = (await store.index('ownArchive').getAll([message.conversationId, archive.id]))
+      .filter(row => row.ownArchiveBy === archive.by)
+    if (matches.length) return matches
+  }
   for (const probe of identityProbes<StoredMessage>(message, 'archive-first')) {
     const matches = await findChatRowsForTier(
       store,
@@ -1158,7 +1264,7 @@ type CanonicalRow = Pick<
   StoredRoomMessage,
   | 'cacheKey' | 'identityKeys' | 'ids' | 'timestamp' | 'from' | 'id' | 'body'
   | 'stanzaId' | 'localRowRef' | 'originId' | 'occupantId' | 'reactions' | 'reactionTimestamps' | 'isEdited' | 'correctionTimestamp' | 'correctionTimestampSource' | 'correctionRevision' | 'correctionStanzaIds' | 'correctionAlternatives'
-  | 'isRetracted' | 'retractedAt' | 'isModerated' | 'moderatedBy' | 'moderationReason'
+  | 'isRetracted' | 'retractedAt' | 'retractionMaskOnly' | 'isModerated' | 'moderatedBy' | 'moderationReason'
   | 'isMention' | 'pollClosed' | 'pollClosedAt' | 'deliveryError'
   | 'encryptedPayload' | 'contentAvailability' | 'unsupportedEncryption'
   | 'receivedAt' | 'isDelayed' | 'isOutgoing'
@@ -1176,7 +1282,7 @@ function contentProjection(m: CanonicalRow): unknown {
     stanzaId: _s, localRowRef: _lr, originId: _o, occupantId: _oi, timestamp: _t, reactions: _r, reactionTimestamps: _rts,
     receivedAt: _ra2, isDelayed: _d,
     identityKeys: _ik, ids: _ids, correctionStanzaIds: _cs, correctionRevision: _cr, correctionAlternatives: _ca,
-    isRetracted: _rt, retractedAt: _ra, isModerated: _m, moderatedBy: _mb, moderationReason: _mr,
+    isRetracted: _rt, retractedAt: _ra, retractionMaskOnly: _mask, isModerated: _m, moderatedBy: _mb, moderationReason: _mr,
     pollClosed: _pc, pollClosedAt: _pca, deliveryError: _de, cacheKey: _ck, ...content
   } = m
   return content
@@ -1280,10 +1386,14 @@ function roomMergeRows(a: StoredRoomMessage, b: StoredRoomMessage): StoredRoomMe
 
 /** {@link mergeCanonicalRows} bound to the chat store's conversation-scoped keys. */
 function chatMergeRows(a: StoredMessage, b: StoredMessage): StoredMessage {
-  return mergeCanonicalRows(a, b, (row) => ({
+  const merged = mergeCanonicalRows(a, b, (row) => ({
     cacheKey: chatCacheKey(row),
     identityKeys: unionSorted(row.identityKeys, [...identityKeys(CHAT_SCOPE, row), ...correctionReferenceKeys(CHAT_SCOPE, row)]),
   }))
+  // The key must use the archive pair of the logical row, not just of the copy supplying its body.
+  const archive = chatArchivePair(a) ?? chatArchivePair(b)
+  const row = archive ? { ...merged, ownArchiveId: archive.id, ownArchiveBy: archive.by } : merged
+  return { ...row, cacheKey: chatCacheKey(row), retractionMaskOnly: mergedChatRetractionMask(row, a, b) }
 }
 
 /**
@@ -1301,7 +1411,8 @@ async function upsertStoredChatRow(
   incoming: StoredMessage,
   matches: readonly StoredMessage[],
   scopeJid?: string | null,
-  excludeKey?: string
+  excludeKey?: string,
+  page?: readonly Message[],
 ): Promise<{ previous: StoredMessage[]; current: StoredMessage }> {
   let merged = incoming
   const accepted: StoredMessage[] = []
@@ -1314,7 +1425,7 @@ async function upsertStoredChatRow(
   for (const row of accepted) {
     if (row.cacheKey !== merged.cacheKey) await store.delete(row.cacheKey)
   }
-  const current = enforceRetraction(merged, chatScopeOf(merged, scopeJid))
+  const current = await enforceChatRetractionDuringWrite(store, merged, scopeJid, page)
   await store.put(current)
   return { previous: accepted, current }
 }
@@ -1353,6 +1464,9 @@ function reconcileHistoryRow<T extends (StoredMessage | StoredRoomMessage) & Can
   // The page row re-delivers the held row: it is that occurrence from here on.
   const adopted = 'roomJid' in held ? adoptDeliveryEvidence(row, held) : row
   if ('roomJid' in page && 'roomJid' in held && 'roomJid' in adopted) Object.assign(adopted, mergeRoomStanzaId(page, held, adopted))
+  if (page.type === 'chat' && held.type === 'chat' && adopted.type === 'chat') {
+    adopted.retractionMaskOnly = mergedChatRetractionMask(adopted, page, held)
+  }
   return adopted.isRetracted ? scrubRetractedContent(adopted) : adopted
 }
 
@@ -1381,7 +1495,10 @@ export async function resolveMessagesForIndex(
     const row = recovery ? { ...current } : reconcileHistoryRow(incoming, current)
     Object.assign(row, {
       id: current.id, from: current.from, timestamp: current.timestamp,
-      ...(message.type === 'chat' ? { stanzaId: current.stanzaId, originId: current.originId } : {}),
+      ...(current.type === 'chat' ? {
+        stanzaId: current.stanzaId, originId: current.originId,
+        ownArchiveId: current.ownArchiveId, ownArchiveBy: current.ownArchiveBy,
+      } : {}),
       ...(message.type === 'groupchat' ? {
         receivedAt: (current as StoredRoomMessage).receivedAt, isDelayed: current.isDelayed, isOutgoing: current.isOutgoing,
       } : {}),
@@ -1533,11 +1650,12 @@ async function roomReconcileHistoryMessages(
 async function upsertChatRowByIdentity(
   store: ChatMessageStore,
   message: Message,
-  scopeJid?: string | null
+  scopeJid?: string | null,
+  page?: readonly Message[],
 ): Promise<{ previous: StoredMessage[]; current: StoredMessage }> {
   const incoming = serializeMessage(message)
   const matches = await findChatRowsByIdentity(store, incoming)
-  return upsertStoredChatRow(store, incoming, matches, scopeJid)
+  return upsertStoredChatRow(store, incoming, matches, scopeJid, undefined, page)
 }
 
 async function reconcileChatIndexChanges(
@@ -1583,7 +1701,7 @@ function applyArchiveSignalToRow(target: StoredMessage, signal: ArchiveSignal, s
   if (effect.type === 'reactions') {
     updated = { ...target, ...reactionUpdate(target, signal.from, effect.emojis, signal.timestamp) }
   } else if (effect.type === 'retract') {
-    updated = { ...target, isRetracted: true, retractedAt: signal.timestamp }
+    updated = { ...target, isRetracted: true, retractedAt: signal.timestamp, retractionMaskOnly: undefined }
   } else {
     const updates = applicableCorrectionUpdates(target, {
       ...effect.updates,
@@ -1690,7 +1808,8 @@ async function applyPendingArchiveSignals(
         if (resolved?.candidates[0]?.cacheKey === target.cacheKey) { superseded = true; break }
       }
     }
-    const written = superseded ? target : applyArchiveSignalToRow(target, signal, scopeJid)
+    const written = superseded ? target
+      : await enforceChatRetractionDuringWrite(messages, applyArchiveSignalToRow(target, signal, scopeJid), scopeJid)
     await messages.put(written)
     await signals.put({ ...signal, applied: 1 })
     if (written.isRetracted) {
@@ -1786,6 +1905,72 @@ async function commitArchiveSignal(
   }
 }
 
+export interface ChatReplayRetraction extends MessageActor {
+  targetId: string
+  retractedAt: number
+}
+
+/** Resolve and write a provisional deletion in one archive transaction. */
+export async function commitChatReplayRetractions(
+  candidate: Message, records: readonly ChatReplayRetraction[], scopeJid: string | null,
+  page: readonly Message[] = [candidate],
+): Promise<{ message: Message; candidateCommitted: boolean; deletions: Array<{ record: ChatReplayRetraction; target: Message }> } | null> {
+  try {
+    const db = await getDB(scopeJid)
+    const tx = db.transaction([MESSAGES_STORE, ARCHIVE_SIGNALS_STORE], 'readwrite')
+    void tx.done.catch(() => {})
+    const store = tx.objectStore(MESSAGES_STORE)
+    const signals = tx.objectStore(ARCHIVE_SIGNALS_STORE)
+    const changes: Array<{ previous: StoredMessage[]; current: StoredMessage }> = []
+    const deletions: Array<{ record: ChatReplayRetraction; target: Message }> = []
+    let message = candidate
+    let candidateCommitted = false
+    for (const record of records) {
+      const cached = await findChatRowsByReference(store, candidate.conversationId, record.targetId)
+      const pageMatch = resolveMessageReference(page, record.targetId, 'archive-first')
+      for (const { tier } of referenceProbes(record.targetId, 'archive-first')) {
+        if (cached?.tier !== tier && pageMatch?.tier !== tier) continue
+        const existing = cached?.tier === tier && cached.candidates.find(row => chatMessageAuthor(row, record))
+        const incoming = pageMatch?.tier === tier && pageMatch.candidates.find(row => chatMessageAuthor(row.message, record))?.message
+        const target = existing ? deserializeMessage(existing) : incoming || undefined
+        if (!target) break
+        const matchesCandidate = target === candidate || sameVerifiedChatOccurrence(candidate, target)
+        const retractedAt = target.retractedAt ?? new Date(record.retractedAt)
+        const retraction = { isRetracted: true, retractedAt, retractionMaskOnly: undefined } as const
+        const tombstone = scrubRetractedContent({ ...target, ...retraction })
+        if (!existing && isNoLocalStore(target)) {
+          if (target === candidate) message = tombstone
+          break
+        }
+        const selected = serializeMessage(tombstone)
+        const row = matchesCandidate && target !== candidate
+          ? chatMergeRows(selected, serializeMessage(scrubRetractedContent({ ...candidate, ...retraction })))
+          : selected
+        const matches = await findChatRowsByIdentity(store, row)
+        // Promoting a cached target can change the lookup tier. Keep its aliases even if the new tier already has a copy.
+        if (existing && !matches.some(match => match.cacheKey === existing.cacheKey)) matches.push(existing)
+        const change = await upsertStoredChatRow(store, row, matches, scopeJid, undefined, page)
+        changes.push(change)
+        await scrubRetractedArchiveSignals(store, signals, candidate.conversationId,
+          correctionReferences(change.current, change.current.ids).references, scopeJid)
+        const saved = deserializeMessage(change.current)
+        deletions.push({ record, target: change.current.retractionMaskOnly ? tombstone : saved })
+        if (matchesCandidate) {
+          candidateCommitted ||= !change.current.retractionMaskOnly
+          message = scrubRetractedContent({ ...candidate, ...retraction, retractedAt: saved.retractedAt })
+        }
+        break
+      }
+    }
+    await tx.done
+    void reconcileChatIndexChanges(changes, scopeJid)
+    return { message, candidateCommitted, deletions }
+  } catch (error) {
+    console.warn('Failed to commit a deferred chat retraction:', error)
+    return null
+  }
+}
+
 /**
  * Save a chat message to IndexedDB.
  */
@@ -1836,7 +2021,7 @@ async function chatSaveMessages(messages: Message[]): Promise<boolean> {
       const signal = msg.ownArchiveId && msg.ownArchiveBy === scopeJid
         ? await tx.objectStore(ARCHIVE_SIGNALS_STORE).get(archiveSignalKey(msg.conversationId, msg.ownArchiveId)) : undefined
       if (signal?.from === msg.from && signal.id === msg.id) continue
-      const change = await upsertChatRowByIdentity(store, msg, scopeJid)
+      const change = await upsertChatRowByIdentity(store, msg, scopeJid, messages)
       changes.push(change)
       if (change.current.isRetracted) {
         await scrubRetractedArchiveSignals(store, tx.objectStore(ARCHIVE_SIGNALS_STORE), msg.conversationId,
@@ -2036,6 +2221,26 @@ async function chatGetMessageByStanzaId(
 }
 
 
+/** Resolve an account archive ID. An absent row is undefined; an inconclusive read is null. */
+export async function readChatMessageByArchiveId(conversationId: string, archiveId: string): Promise<Message | null | undefined> {
+  try {
+    const scope = captureStorageScope()
+    const db = await getDB(scope.jid)
+    const store = db.transaction(MESSAGES_STORE).store
+    const verified = scope.jid ? await store.index('ownArchive').getAll([conversationId, archiveId]) : []
+    const row = selectChatArchiveRow(verified, archiveId, scope.jid, false)
+      ?? selectChatArchiveRow(await findChatRowsForTier(store, conversationId, 'stanzaId', archiveId), archiveId, scope.jid)
+    return !scope.isCurrent() ? null : row ? deserializeMessage(row) : undefined
+  } catch (error) {
+    if (isIndexedDBAvailable()) console.warn('Failed to resolve account archive ID:', error)
+    return null
+  }
+}
+
+export async function getChatMessageByArchiveId(conversationId: string, archiveId: string): Promise<Message | null> {
+  return await readChatMessageByArchiveId(conversationId, archiveId) ?? null
+}
+
 /**
  * Options for querying messages.
  */
@@ -2208,7 +2413,9 @@ async function chatGetMessagesAround(
 ): Promise<Message[]> {
   const { before = AROUND_CONTEXT_BEFORE, after } = options
 
+  const archive = chatArchivePair(anchorRow)
   let anchor = await chatGetMessage(conversationId, anchorRow.id, anchorRow)
+  if (archive && (anchor?.ownArchiveId !== archive.id || anchor?.ownArchiveBy !== archive.by)) return []
   if (!anchor && !anchorRow.stanzaId && !anchorRow.originId) anchor = await chatGetMessageByStanzaId(conversationId, anchorRow.id)
   if (!anchor) return []
 
@@ -2433,7 +2640,7 @@ async function chatApplyCorrection(
       row.cacheKey = existing.cacheKey
       row.ids = existing.ids
       row.identityKeys = unionSorted(existing.identityKeys, row.identityKeys)
-      const written = enforceRetraction(row, chatScopeOf(row, scopeJid))
+      const written = await enforceChatRetractionDuringWrite(store, row, scopeJid)
       try {
         await store.put(written)
         if (written.isRetracted) {
@@ -2515,7 +2722,18 @@ async function chatUpdateMessage(
   scopeJid: string | null = getStorageScopeJid(),
   selected?: ChatRowSelector
 ): Promise<void> {
-  await writeChatMessageUpdate(conversationId, id, updates, from, scopeJid, selected)
+  await chatUpdateMessageWithResult(conversationId, id, updates, from, scopeJid, selected)
+}
+
+function chatUpdateMessageWithResult(
+  conversationId: string,
+  id: string,
+  updates: Partial<Message> & MessageImplState,
+  from: string,
+  scopeJid: string | null = getStorageScopeJid(),
+  selected?: ChatRowSelector,
+): Promise<GuardedMessageUpdate> {
+  return writeChatMessageUpdate(conversationId, id, updates, from, scopeJid, selected)
 }
 
 /** What a guarded update did. `failed` means storage did not answer, so nothing is known to be saved. */
@@ -2566,6 +2784,9 @@ async function writeChatMessageUpdate(
     if (!applicable) { await tx.done; return 'declined' }
     const updated = { ...deserializeMessage(existing), ...applicable } as Message
     const serialized = serializeMessage(updated)
+    if (existing.isRetracted && !('isRetracted' in applicable && applicable.isRetracted === true)) {
+      serialized.retractionMaskOnly = mergedChatRetractionMask(serialized, existing)
+    }
     let change: { previous: StoredMessage[]; current: StoredMessage } | undefined
     // Dates the caller may have passed as epoch millis rather than Date objects.
     serialized.timestamp =
@@ -2581,7 +2802,7 @@ async function writeChatMessageUpdate(
     if (identityFieldsEqual(updated, existing) && serialized.cacheKey === existing.cacheKey) {
       serialized.identityKeys = unionSorted(existing.identityKeys, serialized.identityKeys)
       serialized.ids = existing.ids
-      written = enforceRetraction(serialized, chatScopeOf(serialized, scopeJid))
+      written = await enforceChatRetractionDuringWrite(store, serialized, scopeJid)
       await store.put(written)
     } else {
       // Do NOT delete-then-upsert: a deleted row cannot be rediscovered, and
@@ -2655,7 +2876,7 @@ async function chatUpdateMessageReactions(
     const updated: StoredMessage = { ...existing, ...reactionUpdate(existing, reactorJid, emojis, timestamp) }
 
     // Reactions carry no identity, so the row keeps its key and its aliases.
-    const written = enforceRetraction(updated, chatScopeOf(updated, scopeJid))
+    const written = await enforceChatRetractionDuringWrite(tx.objectStore(MESSAGES_STORE), updated, scopeJid)
     await tx.objectStore(MESSAGES_STORE).put(written)
     if (written.isRetracted) {
       await scrubRetractedArchiveSignals(tx.objectStore(MESSAGES_STORE), tx.objectStore(ARCHIVE_SIGNALS_STORE),
@@ -2691,11 +2912,11 @@ export interface RetractionTargetResolution<T> {
  * Confined to `conversationId`: a client id is a name in one stream and repeats
  * across conversations.
  */
-async function chatFindRetractionTargets(
+export async function readChatRetractionTargets(
   conversationId: string,
   targetId: string,
-  scopeJid: string | null = getStorageScopeJid()
-): Promise<RetractionTargetResolution<Message> | undefined> {
+  scopeJid: string | null = getStorageScopeJid(),
+): Promise<RetractionTargetResolution<Message> | undefined | null> {
   try {
     const db = await getDB(scopeJid)
     const store = db.transaction(MESSAGES_STORE).store
@@ -2707,8 +2928,12 @@ async function chatFindRetractionTargets(
     if (isIndexedDBAvailable()) {
       console.warn('Failed to resolve chat retraction target:', error)
     }
-    return undefined
+    return null
   }
+}
+
+async function chatFindRetractionTargets(conversationId: string, targetId: string, scopeJid?: string | null) {
+  return await readChatRetractionTargets(conversationId, targetId, scopeJid) ?? undefined
 }
 
 /** A cached chat row, with the aliases and client ids it has absorbed. */
@@ -2868,12 +3093,24 @@ export async function areRetractedInCache(
   messages: readonly (Message | RoomMessage)[],
   scopeJid: string | null = getStorageScopeJid()
 ): Promise<boolean[]> {
+  return (await readCachedRetractions(messages, scopeJid)).verdicts
+}
+
+/** A failed probe cannot establish that a recovered preview is safe to show. */
+export async function readCachedRetractions(
+  messages: readonly (Message | RoomMessage)[],
+  scopeJid: string | null,
+  confirmDelivery = false,
+): Promise<{ verdicts: boolean[]; masksOnly: boolean[]; confirmedDeliveries: Array<Message | undefined>; complete: boolean }> {
   const verdicts = new Array<boolean>(messages.length).fill(false)
-  if (messages.length === 0) return verdicts
+  const masksOnly = new Array<boolean>(messages.length).fill(false)
+  const confirmedDeliveries: Array<Message | undefined> = new Array(messages.length)
+  if (messages.length === 0) return { verdicts, masksOnly, confirmedDeliveries, complete: true }
 
   try {
     const db = await getDB(scopeJid)
     const tx = db.transaction([MESSAGES_STORE, ROOM_MESSAGES_STORE], 'readonly')
+    void tx.done.catch(() => {})
     const chatRows = tx.objectStore(MESSAGES_STORE)
     const roomRows = tx.objectStore(ROOM_MESSAGES_STORE).index('identityKeys')
     for (let i = 0; i < messages.length; i++) {
@@ -2888,7 +3125,18 @@ export async function areRetractedInCache(
         verdicts[i] = candidates.some((row) => roomStanzaIdsMergeable(message, row) && row.isRetracted === true)
       } else {
         const rows = await findChatRowsByIdentity(chatRows, message)
-        verdicts[i] = rows.some((row) => row.isRetracted === true)
+        const qualified = (row: StoredMessage) => sharesChatRecoveryIdentity(message, row) &&
+          chatMessageAuthor(row, { actorJid: message.from })
+        const retracted = rows.filter(row => row.isRetracted === true && (!confirmDelivery || (!row.retractionMaskOnly && qualified(row))))
+        verdicts[i] = retracted.length > 0
+        masksOnly[i] = verdicts[i] && !retracted.some(row => !row.retractionMaskOnly &&
+          chatMessageAuthor(message, { actorJid: row.from }) && coversChatRetractionProof(message, {
+            originId: row.originId, ownArchive: chatArchivePair(row),
+          }))
+        const row = rows.length === 1 ? rows[0] : undefined
+        if (confirmDelivery && message.isOutgoing && row?.isOutgoing && row.stanzaId && !row.retractionMaskOnly && qualified(row)) {
+          confirmedDeliveries[i] = deserializeMessage(row)
+        }
       }
     }
     await tx.done
@@ -2896,8 +3144,9 @@ export async function areRetractedInCache(
     if (isIndexedDBAvailable()) {
       console.warn('Failed to read retraction state from cache:', error)
     }
+    return { verdicts, masksOnly, confirmedDeliveries, complete: false }
   }
-  return verdicts
+  return { verdicts, masksOnly, confirmedDeliveries, complete: true }
 }
 
 /**
@@ -3336,14 +3585,9 @@ async function roomCountUnreadInArchive(
 
 /**
  * Resolve a materialized archive id — including a {@link CoverageRecord}'s
- * `countBottomId` — to its position in archive order. `parseArchiveMessage`/`parseRoomArchiveMessage` (`MAM.ts`) store this
- * id as the row's `stanzaId` (`stanzaId = parsed.stanzaId || archiveId`), so
- * the lookup goes through the stanza-id path, never the client-generated
- * `id`. Rooms reuse their own per-archive id sequence, so a bare `stanzaId`
- * index lookup could return a DIFFERENT room's row — {@link
- * roomGetMessageByStanzaId} confines it to `entityId` (room-scoping
- * footgun, see that function's doc). The chat lookup is likewise confined to
- * `entityId`.
+ * `countBottomId` — to its position in archive order. In chats the MAM result's
+ * account archive pair takes precedence over the generic stanza ID. The room
+ * lookup confines stanza IDs to their own room archive.
  *
  * Returns `null` when the id is not cached (evicted, or the coverage record
  * is stale) — the caller (`resolveCoverageBottom`) turns that into
@@ -3356,7 +3600,7 @@ export async function resolveArchivePosition(
 ): Promise<ExactPosition | null> {
   const message = isRoom
     ? await roomGetMessageByStanzaId(entityId, archiveId)
-    : await chatGetMessageByStanzaId(entityId, archiveId)
+    : await getChatMessageByArchiveId(entityId, archiveId)
   if (!message) return null
   return exactPosition(message, isRoom ? 'room' : 'chat')
 }
@@ -3376,7 +3620,11 @@ export async function resolveArchivePosition(
  *     carrying that stanzaId no longer resolves to this row and is not wrongly
  *     merged in.
  */
-async function roomUpdateMessage(
+async function roomUpdateMessage(...args: Parameters<typeof roomUpdateMessageWithResult>): Promise<void> {
+  await roomUpdateMessageWithResult(...args)
+}
+
+async function roomUpdateMessageWithResult(
   roomJid: string,
   id: string,
   updates: Partial<RoomMessage> & MessageImplState,
@@ -3384,7 +3632,7 @@ async function roomUpdateMessage(
   scopeJid: string | null = getStorageScopeJid(),
   expectedOwner?: RoomMessage,
   expectedCacheKey?: string
-): Promise<void> {
+): Promise<GuardedMessageUpdate> {
   try {
     const db = await getDB(scopeJid)
     const tx = db.transaction(ROOM_MESSAGES_STORE, 'readwrite')
@@ -3396,13 +3644,13 @@ async function roomUpdateMessage(
             identityKeys(roomScope(roomJid), expectedOwner), expectedOwner))
           .find(row => from === undefined || row.from === from)
         : await findRoomRowById(store.index('ids'), roomJid, id, from, updates.occupantId)
-    if (!existing) { await tx.done; return }
+    if (!existing) { await tx.done; return 'missing' }
     if (expectedOwner && !roomRowBelongsToMessage(existing, expectedOwner)) {
       await tx.done
-      return
+      return 'declined'
     }
     const applicable = applicableCorrectionUpdates(existing, updates, scopeJid)
-    if (!applicable) { await tx.done; return }
+    if (!applicable) { await tx.done; return 'declined' }
     const updated = { ...deserializeRoomMessage(existing), ...applicable } as RoomMessage
     const serialized = serializeRoomMessage(updated)
     let written: StoredRoomMessage
@@ -3436,10 +3684,12 @@ async function roomUpdateMessage(
     if (['body', 'references', 'encryptedPayload', 'securityContext', 'attachment', 'isRetracted'].some(field => field in applicable)) {
       emitMessageCacheUpdate({ kind: 'room', conversationId: roomJid, account: scopeJid, target: deserializeRoomMessage(written) })
     }
+    return 'updated'
   } catch (error) {
     if (isIndexedDBAvailable()) {
       console.warn('Failed to update room message:', error)
     }
+    return 'failed'
   }
 }
 
@@ -3734,6 +3984,7 @@ const archiveOps = {
     findRetractionTargets: chatFindRetractionTargets,
     findMessageCopies: chatFindMessageCopies,
     updateMessage: chatUpdateMessage,
+    updateMessageWithResult: chatUpdateMessageWithResult,
     updateMessageReactions: chatUpdateMessageReactions,
     deleteMessage: chatDeleteMessage,
     deleteConversationMessages: chatDeleteConversationMessages,
@@ -3761,6 +4012,7 @@ const archiveOps = {
     findRetractionTargets: roomFindRetractionTargets,
     findMessageCopies: roomFindMessageCopies,
     updateMessage: roomUpdateMessage,
+    updateMessageWithResult: roomUpdateMessageWithResult,
     updateMessageReactions: roomUpdateMessageReactions,
     deleteMessage: roomDeleteMessage,
     deleteConversationMessages: roomDeleteMessages,
@@ -3804,6 +4056,7 @@ export const applyCorrection = byKind('applyCorrection')
 export const findRetractionTargets = byKind('findRetractionTargets')
 export const findMessageCopies = byKind('findMessageCopies')
 export const updateMessage = byKind('updateMessage')
+export const updateMessageWithResult = byKind('updateMessageWithResult')
 export const updateMessageReactions = byKind('updateMessageReactions')
 export const deleteMessage = byKind('deleteMessage')
 /** Delete every message of one conversation or room. */

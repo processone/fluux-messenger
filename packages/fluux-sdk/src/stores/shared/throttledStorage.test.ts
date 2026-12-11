@@ -125,6 +125,56 @@ describe('throttledStorage', () => {
     expect(localStorage.getItem(KEY)).toBe('b')
   })
 
+  it.each(['leading edge', 'trailing edge', 'explicit flush', 'lifecycle flush'] as const)(
+    'retries the latest recovery-bearing snapshot after failure at the %s', edge => {
+      const earlier = JSON.stringify({ lastMessage: 'Meet at the station', unreadCount: 1 })
+      const later = JSON.stringify({ lastMessage: 'Use the front entrance', unreadCount: 2 })
+      if (edge !== 'leading edge') schedule(KEY, () => earlier)
+      localStorageMock.setItem.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+      const saved = vi.fn(() => localStorage.getItem(KEY))
+      schedule(KEY, () => later, saved)
+      if (edge === 'trailing edge') vi.advanceTimersByTime(1000)
+      if (edge === 'explicit flush') flushKey(KEY)
+      if (edge === 'lifecycle flush') flush()
+      expect(saved).not.toHaveBeenCalled()
+      const newest = JSON.stringify({ lastMessage: 'The train is ready', unreadCount: 3 })
+      const newestSaved = vi.fn(() => localStorage.getItem(KEY))
+      schedule(KEY, () => newest, newestSaved)
+      expect(newestSaved).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1000)
+      expect(newestSaved.mock.results.map(result => result.value)).toEqual([newest])
+      expect(saved).not.toHaveBeenCalled()
+    },
+  )
+
+  it('leaves a failed leading write for its delayed retry when explicit and lifecycle flushes follow', () => {
+    const snapshot = JSON.stringify({ pendingRetractions: [{ targetId: 'old-station-directions' }] })
+    const saved = vi.fn()
+    localStorageMock.setItem.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+    schedule(KEY, () => snapshot, saved)
+    flushKey(KEY)
+    flush()
+    expect(writeCount()).toBe(1)
+    expect(localStorage.getItem(KEY)).toBeNull()
+    expect(saved).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1000)
+    expect(writeCount()).toBe(2)
+    expect(localStorage.getItem(KEY)).toBe(snapshot)
+    expect(saved).toHaveBeenCalledOnce()
+  })
+
+  it('stops retrying a recovery-bearing snapshot after the second failure', () => {
+    const saved = vi.fn()
+    localStorageMock.setItem
+      .mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+      .mockImplementationOnce(() => { throw new Error('Storage still unavailable') })
+    schedule(KEY, () => JSON.stringify({ lastMessage: 'Meet at the station', unreadCount: 1 }), saved)
+    vi.advanceTimersByTime(5000)
+    expect(writeCount()).toBe(2)
+    expect(saved).not.toHaveBeenCalled()
+    expect(localStorage.getItem(KEY)).toBeNull()
+  })
+
   it('a failed leading write leaves no window and no timer', () => {
     localStorageMock.setItem.mockImplementationOnce(() => {
       throw new Error('quota')

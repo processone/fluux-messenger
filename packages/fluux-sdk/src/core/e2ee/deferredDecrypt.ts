@@ -569,7 +569,9 @@ export class DeferredDecryptEngine {
     } else if (this.deps.cache.deleteMessageForRecovery) {
       if (!await this.deps.cache.deleteMessageForRecovery(conversationId, placeholder, accountScope)) return false
     } else {
-      await this.deps.cache.deleteMessage('chat', conversationId, placeholder.id, placeholder.from, accountScope, chatCacheKey(placeholder))
+      const key = 'cacheKey' in placeholder && typeof placeholder.cacheKey === 'string'
+        ? placeholder.cacheKey : chatCacheKey(placeholder)
+      await this.deps.cache.deleteMessage('chat', conversationId, placeholder.id, placeholder.from, accountScope, key)
     }
     if (accountChanged() || !isCurrent()) return false
     const selected = { ...placeholder, contentRecovery }

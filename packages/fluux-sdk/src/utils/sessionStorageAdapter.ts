@@ -18,6 +18,8 @@ import type { StorageAdapter, SessionState } from '../core/types'
 /** Storage key prefix for all SDK data */
 const PREFIX = 'fluux:'
 
+export const inboundAckStorageKey = (jid: string) => `${PREFIX}session-inbound-ack:${jid}`
+
 /** Keys for different data types */
 const KEYS = {
   session: (jid: string) => `${PREFIX}session:${jid}`,
@@ -91,6 +93,19 @@ function removeItem(key: string): void {
   }
 }
 
+export function clearInboundAckCheckpoint(jid: string): void {
+  try {
+    sessionStorage.removeItem(inboundAckStorageKey(jid))
+  } catch {
+    // The full session snapshot is required to resume, even if this key remains.
+  }
+}
+
+function clearBrowserSessionState(jid: string): void {
+  removeItem(KEYS.session(jid))
+  clearInboundAckCheckpoint(jid)
+}
+
 /**
  * Default storage adapter using browser sessionStorage.
  *
@@ -127,7 +142,7 @@ export const sessionStorageAdapter: StorageAdapter = {
   },
 
   clearSessionState: async (jid: string): Promise<void> => {
-    removeItem(KEYS.session(jid))
+    clearBrowserSessionState(jid)
   },
 
   // ==================== Credentials ====================
@@ -197,7 +212,7 @@ export const sessionStorageAdapter: StorageAdapter = {
   // ==================== Bulk Clear ====================
 
   clearAll: async (jid: string): Promise<void> => {
-    removeItem(KEYS.session(jid))
+    clearBrowserSessionState(jid)
     removeItem(KEYS.roster(jid))
     removeItem(KEYS.rooms(jid))
     removeItem(KEYS.serverInfo(jid))

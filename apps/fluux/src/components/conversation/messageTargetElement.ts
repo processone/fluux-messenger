@@ -1,3 +1,4 @@
+import { chatArchivePair } from '@fluux/sdk'
 import { findMessageRowElement, messageRowRefFromRowId } from './messageRowIdentity'
 
 /**
@@ -14,7 +15,7 @@ export function findMessageTargetElement(
   const row = findMessageRowElement(root, messageReference)
   if (row) return row
   const ref = messageRowRefFromRowId(messageReference)
-  if (ref.occupantId || ref.stanzaId || ref.unconfirmed !== undefined) return null
+  if (chatArchivePair(ref) || ref.occupantId || ref.stanzaId || ref.unconfirmed !== undefined) return null
   const escaped = CSS.escape(ref.id)
   return (
     root.querySelector<HTMLElement>(`[data-stanza-id="${escaped}"]`) ??

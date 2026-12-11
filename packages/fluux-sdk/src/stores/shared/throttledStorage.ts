@@ -29,10 +29,17 @@ import { measured } from '../../utils/measure'
  */
 const WINDOW_MS = 1000
 
+interface Snapshot {
+  produce: () => string
+  onSaved?: () => void
+}
+
 interface Entry {
   timer: ReturnType<typeof setTimeout>
-  /** Latest thunk received while the window was open; undefined = window idle. */
-  pending?: () => string
+  /** Latest snapshot received while the window was open; undefined = window idle. */
+  pending?: Snapshot
+  /** A flush must not repeat this exact failed write before its timer. */
+  failed?: Snapshot
 }
 
 /** Open windows, keyed by storage key. Absence of a key means no open window. */
@@ -49,19 +56,29 @@ let lifecycleRegistered = false
  * throw escaping here would propagate out of a `set()` call or a `pagehide`
  * handler.
  */
-function write(key: string, produce: () => string): boolean {
+function write(key: string, { produce, onSaved }: Snapshot): boolean {
   try {
     // Both halves block, and the module header above names the consequence: the
     // serialization is the expensive part and `setItem` is a synchronous disk
     // write. This is the single chokepoint for every persisted write, so measuring
     // here covers the leading edge, the trailing timer and every flush.
     measured('persist', () => localStorage.setItem(key, produce()))
-    return true
   } catch {
     // Continue without persistence, as every replaced call site did — but the
     // CALLER must know, so it can avoid arming a window around a write that
     // never landed.
     return false
+  }
+  onSaved?.()
+  return true
+}
+
+function retryOrClose(key: string, snapshot: Snapshot, retrying = false): void {
+  // Only a recovery-bearing write can leave a stream position waiting.
+  if (snapshot.onSaved && !retrying) {
+    entries.set(key, { timer: setTimeout(() => onTimer(key), WINDOW_MS), pending: snapshot, failed: snapshot })
+  } else {
+    entries.delete(key)
   }
 }
 
@@ -80,12 +97,10 @@ function onTimer(key: string): void {
   // armed to be retried forever.
   entry.pending = undefined
   if (!write(key, pending)) {
-    // Failed write: close the window instead of rearming. Leaving a timer
-    // armed around a failure would make the next good save wait a full window
-    // for no reason; closing lets it take the leading edge immediately.
-    entries.delete(key)
+    retryOrClose(key, pending, entry.failed !== undefined)
     return
   }
+  entry.failed = undefined
   // Open a fresh window rather than closing. This is what makes a sustained
   // burst write at a steady rate instead of going silent after two writes.
   entry.timer = setTimeout(() => onTimer(key), WINDOW_MS)
@@ -117,36 +132,94 @@ function registerLifecycleHandlers(): void {
  * `produce`. A trailing write that fires after an account switch has to land
  * under the key that was current when its state was produced.
  */
-export function schedule(key: string, produce: () => string): void {
+export function schedule(key: string, produce: () => string, onSaved?: () => void): void {
   registerLifecycleHandlers()
 
+  const snapshot = { produce, onSaved }
   const entry = entries.get(key)
   if (entry) {
-    entry.pending = produce
+    entry.pending = snapshot
     return
   }
 
-  // Only arm a window if the leading write actually landed. A failed write
-  // must leave no window and no timer, so the next schedule can retry
-  // immediately on its own leading edge rather than being coalesced behind a
-  // window that is guarding nothing.
-  if (!write(key, produce)) return
+  if (!write(key, snapshot)) {
+    retryOrClose(key, snapshot)
+    return
+  }
   entries.set(key, { timer: setTimeout(() => onTimer(key), WINDOW_MS) })
 }
 
 /**
- * Force one key's pending write out now and close its window.
+ * Try to write one key's pending snapshot now. Returns true only if it commits.
  *
  * The durability escape hatch for data that must not sit in a pending thunk.
  * Carries no thunk of its own — it flushes whatever the caller already
  * scheduled, so it costs nothing when the leading edge has already written.
  */
-export function flushKey(key: string): void {
+export function flushKey(key: string): boolean {
   const entry = entries.get(key)
-  if (!entry) return
-  clearTimeout(entry.timer)
-  entries.delete(key)
-  if (entry.pending) write(key, entry.pending)
+  if (!entry) return false
+  const pending = entry.pending
+  if (entry.failed && pending) {
+    if (pending === entry.failed) return false
+    // A new structural write may be urgent, but its failure keeps the original timer.
+    entries.delete(key)
+    if (write(key, pending)) {
+      clearTimeout(entry.timer)
+      return true
+    }
+    entry.failed = pending
+    entries.set(key, entry)
+    return false
+  }
+  cancel(key)
+  if (!pending) return false
+  if (write(key, pending)) return true
+  retryOrClose(key, pending)
+  return false
+}
+
+/** An unreadable retry does not tell the caller whether the saved copy is valid. */
+export function readQueuedRetry<T>(key: string, decode: (snapshot: string) => T): T | undefined {
+  const entry = entries.get(key)
+  if (!entry?.failed || !entry.pending) return undefined
+  try {
+    return decode(entry.pending.produce())
+  } catch {
+    return undefined
+  }
+}
+
+/** Apply a retired-account edit to the blob the next read or write will use. */
+export function editLatestSnapshot(key: string, edit: (current: string) => string): void {
+  const entry = entries.get(key)
+  const pending = entry?.pending
+  if (entry && pending) {
+    const produce = pending.produce
+    let current: string
+    let next: string
+    try {
+      current = produce()
+      next = edit(current)
+    } catch {
+      // A retry might serialize later. Keep the edit on it and update disk independently.
+      pending.produce = () => edit(produce())
+      editSavedSnapshot(key, edit)
+      return
+    }
+    if (next !== current) {
+      entry.pending = { produce: () => next, onSaved: pending.onSaved }
+      if (flushKey(key)) return
+    }
+  }
+  editSavedSnapshot(key, edit)
+}
+
+function editSavedSnapshot(key: string, edit: (current: string) => string): void {
+  const current = localStorage.getItem(key)
+  if (current === null) return
+  const next = edit(current)
+  if (next !== current) localStorage.setItem(key, next)
 }
 
 /**
@@ -162,13 +235,9 @@ export function cancel(key: string): void {
   entries.delete(key)
 }
 
-/** Write every pending thunk now and close all windows. */
+/** Flush each current window once, leaving any newly scheduled retries for later. */
 export function flush(): void {
-  for (const [key, entry] of entries) {
-    clearTimeout(entry.timer)
-    if (entry.pending) write(key, entry.pending)
-  }
-  entries.clear()
+  for (const key of [...entries.keys()]) flushKey(key)
 }
 
 /**

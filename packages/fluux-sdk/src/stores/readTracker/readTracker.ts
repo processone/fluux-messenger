@@ -40,7 +40,7 @@ import type { RecountDeferralReason } from '../../diagnostics/channel'
 import type { CoverageRecord } from '../../core/types/pagination'
 import type { CoverageBottom } from '../shared/mamCoverage'
 import { computeFloor, pointerlessDefers, worthReconcilingOnDeactivate } from '../shared/readState'
-import { isMarkerSuperseded } from '../shared/purgedMarkers'
+import { forgetSupersededMarker, isMarkerSuperseded } from '../shared/purgedMarkers'
 import { noteTransient, removeTransient, transientCounts } from '../shared/transientUnread'
 import { sameMessageRow } from '../../utils/messageIdentity'
 import { isUnseenIncomingMessage, onActivate, onMessageReceived } from '../shared/notificationState'
@@ -92,6 +92,7 @@ export interface ReadStateView {
   lastMessage: PointerSource | undefined
   /** A remote XEP-0490 marker no loaded slice could order yet. */
   pendingRemoteMarker: string | undefined
+  displacedRemoteMarker?: string
   /** When the entity entered this client's world. Not a read position. */
   historyFloor: Date | undefined
 }
@@ -103,6 +104,7 @@ export interface ReadStatePatch {
   mentionsCount?: number
   /** Stashes a remote marker; `null` drops the stashed one. */
   pendingRemoteMarker?: string | null
+  displacedRemoteMarker?: string | null
   /** Moves the new-message divider; `null` removes it. */
   divider?: MessageRowRef | null
   /**
@@ -166,10 +168,11 @@ export interface ReadTrackerPorts {
   recount(entityId: string, options?: { allowActive?: boolean }): void
   /**
    * Cached rows that can order a stashed remote marker: the marker's own row
-   * and, for a floor pointer, the pointer's row. `null` when the cache does not
-   * hold the marker.
+   * and, for a floor pointer, the pointer's row. An empty chat result permits
+   * a resident legacy alias; `null` does not confirm a miss.
    */
   loadStashedMarkerRows(entityId: string, stanzaId: string): Promise<NotificationMessage[] | null>
+  pendingArchiveWrite?(entityId: string): Promise<boolean> | undefined
   /** Returns a check that the cache and the entity are still those of this call. */
   captureCacheRead(entityId: string): () => boolean
   /**
@@ -245,6 +248,13 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     return jid ? getBareJid(jid) : ''
   }
 
+  const publishableChatPointer = (readPointer: ReadPointer): PublishPosition | undefined => {
+    const identity = readPointer.identity
+    if (identity.state !== 'addressable' ||
+      (identity.archiveBy && identity.archiveBy !== getStorageScopeJid())) return undefined
+    return { stanzaId: identity.archiveId, readPointer }
+  }
+
   /**
    * The newest message carrying an archive id at or behind `boundary`.
    *
@@ -260,18 +270,19 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
    * anything from — unread counting excludes outgoing messages everywhere.
    */
   const newestResolvableAtOrBehind = (
-    messages: readonly { stanzaId?: string; from?: string; id: string; timestamp: Date }[],
+    messages: readonly PointerSource[],
     boundary: PointerOrder,
   ): PublishPosition | undefined => {
     let best: { pos: ExactPosition; publish: PublishPosition } | undefined
     for (const message of messages) {
-      if (!message.stanzaId) continue
+      const publish = publishableChatPointer(makeReadPointer(message, 'chat'))
+      if (!publish) continue
       const pos = exactPosition(message, 'chat')
       // A BOUNDARY test: a floor pointer reads as at-or-after its millisecond, so withhold that
       // millisecond rather than publish past it (#1173).
       if (isAfterBoundary(pos, boundary)) continue
       if (!best || compareExact(pos, best.pos) > 0) {
-        best = { pos, publish: { stanzaId: message.stanzaId, readPointer: makeReadPointer(message, 'chat') } }
+        best = { pos, publish }
       }
     }
     return best?.publish
@@ -318,11 +329,11 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
   ): Promise<PublishPosition | undefined> => {
     const seenId = pointer.identity.messageId
     const resident = view.messages.find(message => message.id === seenId)
-    if (resident?.stanzaId) return { stanzaId: resident.stanzaId, readPointer: makeReadPointer(resident, 'chat') }
     // Same eviction fallback for a backgrounded conversation, which keeps no resident rows.
     const last = view.lastMessage
-    if (last?.id === seenId && last.stanzaId) return { stanzaId: last.stanzaId, readPointer: makeReadPointer(last, 'chat') }
-    return newestResolvableAtOrBehind(view.messages, pointer.order)
+    return (resident && publishableChatPointer(makeReadPointer(resident, 'chat')))
+      ?? (last?.id === seenId ? publishableChatPointer(makeReadPointer(last, 'chat')) : undefined)
+      ?? newestResolvableAtOrBehind(view.messages, pointer.order)
       // The cache is the same archive without the memory windowing, so it closes the gap a
       // backgrounded conversation leaves (#1175).
       ?? newestResolvableAtOrBehind(await ports.loadPublishCandidates(conversationId, pointer) ?? [], pointer.order)
@@ -368,6 +379,25 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
   // One cache lookup in flight per (entity, stash): every session seed, activation fold and catch-up
   // re-delivers the same marker, and each would otherwise read the cache again.
   const stashLookups = new Map<string, Promise<boolean>>()
+  const observedChatMarkers = new Map<string, { stanzaId: string; verified?: ReadPointer }>()
+  const observeChatMarker = (entityId: string, stanzaId: string): void => {
+    if (observedChatMarkers.get(entityId)?.stanzaId !== stanzaId) observedChatMarkers.set(entityId, { stanzaId })
+    const scope = scopeKey(entityId)
+    const restoresLock = isMarkerSuperseded(scope, stanzaId) && ports.storage.read(entityId)?.pendingRemoteMarker === stanzaId
+    forgetSupersededMarker(scope, stanzaId)
+    if (restoresLock) bumpUnreadInputVersion(entityId)
+  }
+  const noteSupersededStash = (entityId: string, stanzaId: string): void => {
+    if (observedChatMarkers.get(entityId)?.stanzaId !== stanzaId) noteSupersededMarker(scopeKey(entityId), stanzaId)
+  }
+  const noteVerifiedChatMarker = (entityId: string, marker: ReadPointer): void => {
+    const identity = marker.identity
+    if (kind === 'chat' && marker.order.role === 'exact' && identity.state === 'addressable' &&
+      identity.archiveBy && identity.archiveBy === getStorageScopeJid()) {
+      observeChatMarker(entityId, identity.archiveId)
+      observedChatMarkers.set(entityId, { stanzaId: identity.archiveId, verified: marker })
+    }
+  }
 
   /**
    * Order the stashed `stanzaId` against the message cache. The marker can be cached while no
@@ -389,6 +419,18 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     })
     stashLookups.set(key, lookup)
     return lookup
+  }
+
+  const retryRestoredMarker = async (entityId: string, stanzaId: string, rows?: NotificationMessage[]): Promise<void> => {
+    if (ports.storage.read(entityId)?.pendingRemoteMarker !== stanzaId) return
+    applyRemoteDisplayed(entityId, stanzaId, rows ?? ports.storage.read(entityId)?.messages ?? [])
+    if (ports.storage.read(entityId)?.pendingRemoteMarker !== stanzaId) return
+    const stillCurrent = ports.captureCacheRead(entityId)
+    // A background page may have found the restored marker without mounting it.
+    await Promise.all([ports.pendingArchiveWrite?.(entityId), stashLookups.get(JSON.stringify([entityId, stanzaId]))])
+    if (stillCurrent() && ports.storage.read(entityId)?.pendingRemoteMarker === stanzaId) {
+      await lookUpStashInCache(entityId, stanzaId)
+    }
   }
 
   /**
@@ -419,8 +461,10 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     let stashed = false
     let redelivered = false
     let supersededStash: string | undefined
+    let restoredStash: string | undefined
     ports.storage.update(entityId, (view) => {
-      const messages = messagesOverride ?? view.messages
+      const confirmedCacheMiss = cacheAnswer && messagesOverride?.length === 0
+      const messages = confirmedCacheMiss ? view.messages : messagesOverride ?? view.messages
       const resolution = resolveRemoteDisplayed(
         {
           unreadCount: view.unreadCount,
@@ -432,8 +476,15 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         view.divider,
         stanzaId,
         kind,
-        kind === 'room' ? { isActive: view.isActive, roomJid: entityId, cacheAnswer } : { isActive: view.isActive, cacheAnswer },
+        kind === 'room' ? { isActive: view.isActive, roomJid: entityId, cacheAnswer } : {
+          isActive: view.isActive,
+          cacheAnswer: cacheAnswer && !confirmedCacheMiss,
+          requireVerifiedChatArchive: !cacheAnswer,
+        },
       )
+      if (resolution.verifiedMarker && observedChatMarkers.get(entityId)?.stanzaId === stanzaId) {
+        noteVerifiedChatMarker(entityId, resolution.verifiedMarker)
+      }
       supersededStash = supersededPendingMarker(view.pendingRemoteMarker, stanzaId, resolution)
       if (resolution.kind === 'unchanged') {
         redelivered = view.pendingRemoteMarker === stanzaId
@@ -443,23 +494,29 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       const clearsPending = view.pendingRemoteMarker === stanzaId
       releasedStash = clearsPending
       const patch: ReadStatePatch = {}
+      if (clearsPending) {
+        patch.pendingRemoteMarker = view.displacedRemoteMarker ?? null
+        if (view.displacedRemoteMarker !== undefined) {
+          restoredStash = supersededStash = view.displacedRemoteMarker
+          patch.displacedRemoteMarker = null
+        }
+      }
       switch (resolution.kind) {
-        case 'stash-pending':
+        case 'stash-pending': {
           stashed = true
+          const prior = view.displacedRemoteMarker ?? (resolution.checkingLegacyAlias ? view.pendingRemoteMarker : undefined)
+          if (prior !== undefined) patch.displacedRemoteMarker = prior === stanzaId ? null : prior
           patch.pendingRemoteMarker = stanzaId
           break
+        }
         case 'clear-pending':
-          patch.pendingRemoteMarker = null
-          break
         case 'resolved-active':
-          if (clearsPending) patch.pendingRemoteMarker = null
           break
         case 'advanced':
         case 'advanced-active':
           // The pointer moves now; the count is re-derived from the archive
           // below, which defers while coverage cannot support it.
           patch.readPointer = resolution.readPointer
-          if (clearsPending) patch.pendingRemoteMarker = null
           if (resolution.kind === 'advanced') advancedBackground = true
           else advancedActive = true
           break
@@ -484,7 +541,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     })
 
     if (stashed) bumpUnreadInputVersion(entityId)
-    if (supersededStash !== undefined) noteSupersededMarker(scopeKey(entityId), supersededStash)
+    if (supersededStash !== undefined) noteSupersededStash(entityId, supersededStash)
     if (advancedBackground) {
       ports.recount(entityId)
     } else if (advancedActive || releasedStash || supersededStash !== undefined) {
@@ -493,7 +550,9 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       ports.recount(entityId, { allowActive: true })
     }
     // A slice override is itself the result of a lookup; looking again from it would loop.
-    if (stashed || (redelivered && !messagesOverride)) void lookUpStashInCache(entityId, stanzaId)
+    if (restoredStash !== undefined) {
+      void retryRestoredMarker(entityId, restoredStash, cacheAnswer ? undefined : messagesOverride)
+    } else if (stashed || (redelivered && !messagesOverride)) void lookUpStashInCache(entityId, stanzaId)
   }
 
   const clearSessionRegistries = (): void => {
@@ -504,6 +563,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     recountRetry.clear()
     remoteDividerAdvances.reset()
     stashLookups.clear()
+    observedChatMarkers.clear()
   }
 
   const clearAccountRegistries = (accountScope: string): void => {
@@ -675,6 +735,20 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
 
     applyRemoteDisplayed,
 
+    receiveChatDisplayed(entityId: string, stanzaId: string): void {
+      observeChatMarker(entityId, stanzaId)
+      applyRemoteDisplayed(entityId, stanzaId)
+    },
+    noteVerifiedChatMarker,
+
+    /** A verified node position can still order a publish after its row leaves the window. */
+    verifiedChatMarker(entityId: string, stanzaId: string, archiveBy: string): ReadPointer | undefined {
+      const marker = observedChatMarkers.get(entityId)?.verified
+      const identity = marker?.identity
+      return identity?.state === 'addressable' && identity.archiveId === stanzaId && identity.archiveBy === archiveBy
+        ? marker : undefined
+    },
+
     /**
      * Order the entity's stashed XEP-0490 marker against the message cache, if one is stashed.
      * Resolves once the lookup has been applied, to whether the cache holds the marker, so a
@@ -774,16 +848,13 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       // thing: that the id was that room's own assignment for this account, recorded when the
       // pointer was minted. Requiring a row on top would stop publishing a certain position
       // whenever the row is evicted or the cache is unavailable.
-      if (pointer.identity.state === 'addressable' && (kind === 'chat' || (
-        pointer.identity.unconfirmed === false &&
+      if (kind === 'chat') return publishableChatPointer(pointer) ?? resolveChatPublishPosition(entityId, pointer, view)
+      if (pointer.identity.state === 'addressable' && pointer.identity.unconfirmed === false &&
         pointer.identity.archiveScope?.roomJid === entityId &&
-        pointer.identity.archiveScope.accountJid === ownBareJid() && getStorageScopeJid() === ownBareJid()
-      ))) {
+        pointer.identity.archiveScope.accountJid === ownBareJid() && getStorageScopeJid() === ownBareJid()) {
         return { stanzaId: pointer.identity.archiveId, readPointer: pointer }
       }
-      return kind === 'room'
-        ? resolveRoomPublishPosition(entityId, pointer, view)
-        : resolveChatPublishPosition(entityId, pointer, view)
+      return resolveRoomPublishPosition(entityId, pointer, view)
     },
 
     /**
@@ -792,15 +863,19 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
      */
     discardPurgedRemoteDisplayed(entityId: string, stanzaId: string): void {
       let discarded = false
+      let displaced: string | undefined
       ports.storage.update(entityId, (view) => {
         if (view.pendingRemoteMarker !== stanzaId) return undefined
         discarded = true
-        return { pendingRemoteMarker: null }
+        displaced = view.displacedRemoteMarker
+        return { pendingRemoteMarker: displaced ?? null, ...(displaced !== undefined && { displacedRemoteMarker: null }) }
       })
       if (!discarded) return
       notePurgedMarker(scopeKey(entityId), stanzaId)
+      if (displaced !== undefined) noteSupersededStash(entityId, displaced)
       // The count was deferring on the stash.
       ports.recount(entityId, { allowActive: true })
+      if (displaced !== undefined) void retryRestoredMarker(entityId, displaced)
     },
 
     /**
@@ -1207,6 +1282,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       recountRetry.cancel(entityId)
       recountVersions.delete(entityId)
       unreadInputVersions.delete(entityId)
+      observedChatMarkers.delete(entityId)
       clearTransientEntity(scopeKey(entityId))
     },
 
@@ -1255,6 +1331,7 @@ export interface ReadFields {
   unreadCount?: number
   mentionsCount?: number
   pendingRemoteDisplayedStanzaId?: string
+  displacedRemoteDisplayedStanzaId?: string
 }
 
 /** Picks the entity fields out of a patch, or `undefined` when it carries none. */
@@ -1264,6 +1341,7 @@ export function readFieldsOf(patch: ReadStatePatch): ReadFields | undefined {
   if (patch.unreadCount !== undefined) fields.unreadCount = patch.unreadCount
   if (patch.mentionsCount !== undefined) fields.mentionsCount = patch.mentionsCount
   if (patch.pendingRemoteMarker !== undefined) fields.pendingRemoteDisplayedStanzaId = patch.pendingRemoteMarker ?? undefined
+  if (patch.displacedRemoteMarker !== undefined) fields.displacedRemoteDisplayedStanzaId = patch.displacedRemoteMarker ?? undefined
   return Object.keys(fields).length > 0 ? fields : undefined
 }
 

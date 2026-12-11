@@ -64,6 +64,7 @@ vi.mock('../utils/messageCache', async (importOriginal) => {
       roomGetMessages(...args).then((value: RoomMessage[]) => ({ status: 'ok' as const, value }))),
     getMessagesAround: vi.fn().mockResolvedValue([]),
     updateMessage: vi.fn().mockResolvedValue(undefined),
+    updateMessageWithResult: vi.fn().mockResolvedValue('updated'),
     deleteConversationMessages: vi.fn().mockResolvedValue(undefined),
   }
 })
@@ -7135,7 +7136,7 @@ describe('roomStore pending retractions', () => {
       id: 'm1',
       isRetracted: true,
     })
-    expect(roomStore.getState().pendingRetractions.get(roomJid) ?? []).toHaveLength(0)
+    expect(roomStore.getState().pendingRetractions.get(roomJid)).toMatchObject([{ targetId: 'm1' }])
   })
 
   it('matches the author by occupant-id, not by nick', async () => {
@@ -7260,9 +7261,9 @@ describe('roomStore pending retractions', () => {
     await roomStore.getState().loadMessagesFromCache(roomJid)
 
     expect(roomWindow(roomJid)[0]).toMatchObject({ isRetracted: true })
-    expect(roomStore.getState().pendingRetractions.get(roomJid) ?? []).toHaveLength(0)
+    expect(roomStore.getState().pendingRetractions.get(roomJid)).toMatchObject([{ targetId: 'm1' }])
     await flushRetractionStorage()
-    expect(messageCache.updateMessage).toHaveBeenCalledWith(
+    expect(messageCache.updateMessageWithResult).toHaveBeenCalledWith(
       'room',
       roomJid,
       'm1',
@@ -7286,7 +7287,7 @@ describe('roomStore pending retractions', () => {
       id: 'm1',
       isRetracted: true,
     })
-    expect(roomStore.getState().pendingRetractions.get(roomJid) ?? []).toHaveLength(0)
+    expect(roomStore.getState().pendingRetractions.get(roomJid)).toMatchObject([{ targetId: 'm1' }])
     // The tombstone rides the archive write instead of racing it.
     expect(messageCache.saveMessages).toHaveBeenCalledWith('room', [
       expect.objectContaining({ id: 'm1', isRetracted: true }),

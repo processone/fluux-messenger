@@ -9,6 +9,7 @@ import {
   type SmPatchState,
   patchSmAckDebounce,
   patchSmAckQueue,
+  patchSmEnabledBoundary,
   patchSmInboundCount,
   patchSmOutboundCount,
   patchSmResumeQueue,
@@ -22,6 +23,8 @@ interface XmppClientAdaptationOptions {
     state: SmPatchState
     requestSeconds: number
     disableKeepalive?: boolean
+    recoverableInbound(): number
+    checkpointInboundAck(session: string, h: number): void
     onResumedQueue(session: string, h: number): void
     onFeatures(element: Element): void
     onInlineResumption(): void
@@ -67,15 +70,16 @@ export function installXmppClientAdaptations(
       sm.requestAckInterval = 24 * 60 * 60 * 1000
     }
 
-    patchSmAckDebounce(options.streamManagement.state, xmppClient)
+    const { state, recoverableInbound, checkpointInboundAck } = options.streamManagement
+    patchSmAckDebounce(state, xmppClient, recoverableInbound, checkpointInboundAck)
     patchSmAckQueue(sm)
     patchSmInboundCount(xmppClient)
     patchSmOutboundCount(xmppClient)
     patchSmResumeQueue(xmppClient, options.streamManagement.onResumedQueue)
   }
   patchIncomingUnparsableAddress(xmppClient)
-  // After the address patch, so it runs before it: that patch dispatches some
-  // stanzas itself, which must not reach handlers before the SCRAM proof.
+  patchSmEnabledBoundary(xmppClient)
+  // Outside the SM and address patches: neither may see a stanza held for server proof.
   const scramCheck = installScramServerCheck(xmppClient)
   // Last of the wrappers around xmpp.js's element entry point, so none of the
   // others reads what a FAST exchange holds back.

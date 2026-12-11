@@ -158,6 +158,79 @@ is refused, or written on a session without Stream Management, keeps its record:
 the next connection or page load marks the message again, and an archived copy
 removes the mark if it did arrive. A manual disconnect marks nothing.
 
+### Receiving after a tab crash
+
+Web Stream Management acknowledgements stop before the first message still
+waiting for decryption or a local message write. Stanzas handled later cannot
+move that count past the pending message. When stanzas arrive in the same read as
+`<enabled/>`, the client waits for the fresh stream's counter reset before
+handling them. A stream close or parse error in that read does not overtake
+messages already parsed. When a recovery gap closes, Fluux sends an updated
+acknowledgement even if the server sent no new request. A first incoming
+message, including a reply to a locally sent message, needs saved conversation
+metadata that includes the arrival so the app can find the body and recover
+unread state after reload. Saving an outgoing preview is not enough. Chat
+arrivals share the normal throttled metadata snapshot and wait for it to commit.
+A failed snapshot that can release acknowledgements gets one delayed retry.
+A flush cannot repeat the failed snapshot early. A newer structural change can
+still flush immediately; if that write fails, the original timer retries the
+latest snapshot. Account reloads prefer a readable queued retry and otherwise
+use the last valid saved copy. A switch that cannot read either copy does not
+save its empty fallback over the account's data. One delayed, account-scoped
+read can unblock a live connection, and a new transport can try again before
+replay. A successful same-account reload preserves pending stream work and
+applies only the draft edits made while saves were blocked, including clears.
+Managed chat arrivals count against the restored unread state. Restored chat
+previews keep their position but withhold content until the account's retraction
+ledger and matching cache rows have been checked. A cache tombstone still counts
+when its ledger record has been compacted. A later successful ledger read checks
+any previews still waiting, and a failed cache check gets one delayed retry.
+While the check is pending, older arrivals cannot reorder the sidebar, and an
+archive refresh cannot reveal another copy of the message being checked.
+Accepted corrections and decrypted content match the hidden copy, including
+any archive ID it learned while waiting, and only appear after verification.
+If a newer preview takes its place, the account snapshot retains the outgoing
+source until recovery saves the checked body and attachment. Resolution checks
+cached archive identities before using a lower-tier retry reference, and defers
+when the archive read fails. When the retry copy is the only selected target,
+a confirmed pending record can cover a failed deletion write without dropping
+the acknowledgement. Recovery does not insert the original while that deletion
+is pending. A deletion or delivery confirmation must share a stanza or origin
+ID with the retained source before it can remove that source. This also applies
+when cleanup resumes after a failed rewrite, without the old tab's marker. A
+reused client ID alone does not settle a retry. The stream-management marker
+still stores only the message ID and destination.
+Cleanup for an inactive account also updates the saved copy if its queued
+snapshot cannot serialize or commit, while keeping the edit for the retry.
+Chat and room retractions wait for a durable deletion or a durable pending
+record. Chat replay checks the current archive before publishing a candidate
+with a lower-tier reference. A failed lookup gets one delayed retry; an
+inconclusive history read does not publish or save the page. A previous miss
+does not authorize deletion: the transaction that writes a staged tombstone
+checks for higher-tier matches first. When a compatible cached target lacked
+an archive ID, the transaction saves the newly learned ID with its tombstone.
+If the transaction saves the arriving row itself, acknowledgement needs the
+saved chat metadata but not a second row write. A detached date page records
+gaps against the cache before writing a landing tombstone. Both paths redact
+Saved entries for the committed target without waiting for republication.
+Chat previews and cache reads also apply pending deletions that name the
+exact archive ID. The pending record stays on
+disk until the verified ledger entry commits. A correction that has already
+committed does not wait for a separate display check to be acknowledged.
+If the ledger cannot be read, queued arrivals share one retry and stay hidden
+until the read succeeds. If the retry fails, they stay unacknowledged so the
+server can replay them. Search cleanup does not delay acknowledgement. Rejected
+retractions and arrivals discarded by intentional chat or room removal do not
+block later acknowledgements. A failed authoritative write leaves the gap open
+for server replay. Messages that are intentionally memory-only are handled at
+in-memory acceptance; Fluux never writes their payload to session storage.
+
+Fluux checkpoints the exact acknowledgement count before sending it. Session
+snapshots also stop at the recoverable count. After a renderer crash without an
+unload save, a reload uses the checkpoint only if it belongs to the same session
+and is ahead of the snapshot. The checkpoint neither extends the resumption
+window nor changes the outgoing queue.
+
 ### Stream Management resumption window
 
 The client asks the server to keep a dropped session resumable for

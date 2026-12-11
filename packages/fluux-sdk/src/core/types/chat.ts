@@ -193,6 +193,8 @@ export interface ConversationMetadata {
    * message arrives (see mergeMAMMessages).
    */
   pendingRemoteDisplayedStanzaId?: string
+  /** A pending marker set aside while a newer marker's legacy alias is checked. */
+  displacedRemoteDisplayedStanzaId?: string
 }
 
 /**
@@ -220,4 +222,4 @@ export interface Conversation extends ConversationEntity, ConversationMetadata {
  *
  * @category Chat
  */
-export type ChatMessageTarget = string | Pick<Message, 'id' | 'stanzaId' | 'originId'>
+export type ChatMessageTarget = string | Pick<Message, 'id' | 'stanzaId' | 'originId' | 'ownArchiveId' | 'ownArchiveBy'>
