@@ -83,44 +83,36 @@ valid_runner_mirrors() {
     ' "$mirror_file"
 }
 
-if [[ $has_ubuntu == true ]]; then
-    echo 'Browser APT preflight: enabled Ubuntu package targets found; preserving sources'
-elif [[ $has_other_resolute == true ]]; then
-    # A custom Ubuntu mirror can only be identified by its signed Release, not its URL.
-    echo 'Browser APT preflight: preserving custom sources and checking their Ubuntu signatures'
-elif [[ $state == nonempty ]]; then
-    fail 'no enabled native Ubuntu package targets and the default source is nonempty; refusing to overwrite it'
-else
+restore_default_source() {
+    local method archive_uri=$archive security_uri=$security
     method='official Ubuntu archive and security endpoints'
     if valid_runner_mirrors; then
-        archive="mirror+file:$mirror_file"
-        security=$archive
+        archive_uri="mirror+file:$mirror_file"
+        security_uri=$archive_uri
         method='runner Ubuntu mirror list'
     fi
     sudo tee "$source_file" >/dev/null <<SOURCES
 Types: deb
-URIs: $archive
+URIs: $archive_uri
 Suites: resolute resolute-updates resolute-backports
 Components: main restricted universe multiverse
 Signed-By: $keyring
 
 Types: deb
-URIs: $security
+URIs: $security_uri
 Suites: resolute-security
 Components: main restricted universe multiverse
 Signed-By: $keyring
 SOURCES
     echo "Browser APT preflight: restored $state default source using $method and the Ubuntu archive keyring"
-fi
+}
 
-# An update can exit zero with no work, and a failed fetch can otherwise leave old indexes usable.
-# Suppress APT output because fetch failures can include credentials from runner configuration.
-sudo env -u CI_RETRY_CLEANUP scripts/ci-retry.sh 3 90 bash -c 'apt-get -o APT::Update::Error-Mode=any update >/dev/null 2>&1' ||
-    fail 'strict APT refresh failed after bounded retries; Playwright dependency installation did not start'
+refresh() {
+    # Strict mode rejects partial acquisitions; quiet output avoids logging credentials in mirror errors.
+    sudo env -u CI_RETRY_CLEANUP scripts/ci-retry.sh "$1" 90 bash -c 'apt-get -o APT::Update::Error-Mode=any update >/dev/null 2>&1' ||
+        fail 'strict APT refresh failed after bounded retries; Playwright dependency installation did not start'
+}
 
-indexes=$(apt-get indextargets \
-    --format '$(CREATED_BY)|$(ARCHITECTURE)|$(RELEASE)|$(ORIGIN)|$(CODENAME)|$(TRUSTED)|$(COMPONENT)|$(FILENAME)' \
-    2>/dev/null) || fail 'could not read acquired APT package indexes'
 if command -v gpgv >/dev/null; then
     verifier=(gpgv --keyring "$keyring")
 elif command -v gpg >/dev/null; then
@@ -132,37 +124,76 @@ elif command -v gpg >/dev/null; then
 else
     fail 'no OpenPGP verifier available for Ubuntu Release signatures'
 fi
-main=false
-universe=false
-declare -A verified_releases=()
-while IFS='|' read -r type target_arch pocket origin codename trusted component filename; do
-    [[ $type == Packages && $target_arch == "$arch" && $origin == Ubuntu ]] || continue
-    [[ $codename == resolute ]] || fail 'acquired Ubuntu package indexes for an unexpected release'
-    [[ $trusted == yes && -s $filename ]] && expected_pocket "$pocket" || continue
-    [[ $component == main || $component == universe ]] || continue
 
-    # APT checks package-index hashes, but Trusted: yes alone does not establish who
-    # signed the Release. APT stores an index and its Release under the same URI prefix.
-    suffix="_${component}_binary-${arch}_Packages"
-    case "$filename" in
-        *"$suffix"|*"$suffix".*) prefix=${filename%"$suffix"*} ;;
-        *) fail 'unexpected Ubuntu package index filename' ;;
-    esac
-    if [[ ! ${verified_releases[$prefix]+verified} ]]; then
-        if [[ -f ${prefix}_InRelease ]]; then
-            "${verifier[@]}" "${prefix}_InRelease" >/dev/null 2>&1 ||
-                fail 'Ubuntu InRelease signature did not verify with the archive keyring'
-        else
-            "${verifier[@]}" "${prefix}_Release.gpg" "${prefix}_Release" >/dev/null 2>&1 ||
-                fail 'Ubuntu Release signature did not verify with the archive keyring'
+read_ubuntu_indexes() {
+    local indexes type target_arch pocket origin codename trusted component filename suffix prefix
+    indexes=$(apt-get indextargets \
+        --format '$(CREATED_BY)|$(ARCHITECTURE)|$(RELEASE)|$(ORIGIN)|$(CODENAME)|$(TRUSTED)|$(COMPONENT)|$(FILENAME)' \
+        2>/dev/null) || fail 'could not read acquired APT package indexes'
+    ubuntu_index=false
+    main=false
+    universe=false
+    declare -A verified_releases=()
+    while IFS='|' read -r type target_arch pocket origin codename trusted component filename; do
+        [[ $type == Packages && $target_arch == "$arch" && $origin == Ubuntu ]] || continue
+        [[ $codename == resolute ]] || fail 'acquired Ubuntu package indexes for an unexpected release'
+        [[ $trusted == yes && -s $filename ]] && expected_pocket "$pocket" || continue
+
+        # APT checks package-index hashes, but Trusted: yes alone does not establish who
+        # signed the Release. APT stores an index and its Release under the same URI prefix.
+        suffix="_${component}_binary-${arch}_Packages"
+        case "$filename" in
+            *"$suffix"|*"$suffix".*) prefix=${filename%"$suffix"*} ;;
+            *) fail 'unexpected Ubuntu package index filename' ;;
+        esac
+        if [[ ! ${verified_releases[$prefix]+verified} ]]; then
+            if [[ -f ${prefix}_InRelease ]]; then
+                "${verifier[@]}" "${prefix}_InRelease" >/dev/null 2>&1 ||
+                    fail 'Ubuntu InRelease signature did not verify with the archive keyring'
+            else
+                "${verifier[@]}" "${prefix}_Release.gpg" "${prefix}_Release" >/dev/null 2>&1 ||
+                    fail 'Ubuntu Release signature did not verify with the archive keyring'
+            fi
+            verified_releases[$prefix]=true
         fi
-        verified_releases[$prefix]=true
+        ubuntu_index=true
+        case "$component" in
+            main) main=true ;;
+            universe) universe=true ;;
+        esac
+    done <<< "$indexes"
+}
+
+require_browser_indexes() {
+    [[ $main == true && $universe == true ]] ||
+        fail "strict refresh did not produce both authenticated Ubuntu resolute package indexes (main=$main, universe=$universe)"
+    echo 'Browser APT preflight: strict refresh verified authenticated Ubuntu resolute main and universe package indexes'
+}
+
+refresh_tries=3
+if [[ $has_ubuntu == true ]]; then
+    echo 'Browser APT preflight: enabled Ubuntu package targets found; preserving sources'
+elif [[ $state != nonempty ]]; then
+    if [[ $has_other_resolute == true ]]; then
+        echo 'Browser APT preflight: checking whether other enabled resolute targets are Ubuntu'
+        # Reserve one of the three refresh attempts to identify ambiguous sources.
+        refresh 1
+        refresh_tries=2
+        read_ubuntu_indexes
+        if [[ $ubuntu_index == true ]]; then
+            echo 'Browser APT preflight: authenticated a custom Ubuntu source; preserving sources'
+            require_browser_indexes
+            exit 0
+        fi
+        echo 'Browser APT preflight: other resolute targets did not supply Ubuntu indexes'
     fi
-    case "$component" in
-        main) main=true ;;
-        universe) universe=true ;;
-    esac
-done <<< "$indexes"
-[[ $main == true && $universe == true ]] ||
-    fail "strict refresh did not produce both authenticated Ubuntu resolute package indexes (main=$main, universe=$universe)"
-echo 'Browser APT preflight: strict refresh verified authenticated Ubuntu resolute main and universe package indexes'
+    restore_default_source
+elif [[ $has_other_resolute == true ]]; then
+    echo 'Browser APT preflight: preserving custom sources and checking their Ubuntu signatures'
+else
+    fail 'no enabled native Ubuntu package targets and the default source is nonempty; refusing to overwrite it'
+fi
+
+refresh "$refresh_tries"
+read_ubuntu_indexes
+require_browser_indexes
