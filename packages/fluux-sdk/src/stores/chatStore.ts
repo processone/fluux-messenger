@@ -211,6 +211,14 @@ function conversationIdsByActivity(
 // call can't overwrite a newer activation when it finally resolves
 let activationToken = 0
 
+type ReadContextLoader = (conversationId: string, marker: string, isCurrent: () => boolean) => Promise<void>
+let readContextLoader: ReadContextLoader | undefined
+
+export function registerChatReadContextLoader(load: ReadContextLoader): () => void {
+  readContextLoader = load
+  return () => { if (readContextLoader === load) readContextLoader = undefined }
+}
+
 function getScopedStorageKey(jid?: string | null): string {
   return buildScopedStorageKey(STORAGE_KEY_BASE, jid)
 }
@@ -2344,13 +2352,22 @@ export const chatStore = createStore<ChatState>()(
         const token = ++activationToken
         set({ activationTarget: id })
         if (id) {
+          const currentEntity = captureChatCacheRead(id)
+          const activationCurrent = () => token === activationToken && currentEntity()
+          const activationCancelled = () => {
+            if (activationCurrent()) return false
+            if (token === activationToken && get().activationTarget === id) {
+              set({ activationPending: false, activationTarget: null })
+            }
+            return true
+          }
           // Signal the hydration window so the UI can hold a neutral surface
           // instead of flashing the empty state while the cache read is in flight.
           set({ activationPending: true })
           await get().loadMessagesFromCache(id, { limit: 100 })
           // A newer activation started while the cache read was in flight: it owns
           // the pending flag now, so bail without clearing it.
-          if (token !== activationToken) return
+          if (activationCancelled()) return
           // XEP-0490: fold any pending remote read position into readPointer
           // BEFORE setActiveConversation derives the new-message divider. The fresh
           // session MDS seed runs before messages load, so the marker is stashed as
@@ -2386,6 +2403,19 @@ export const chatStore = createStore<ChatState>()(
           }
           foldOnce('latest slice')
 
+          if (get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId) {
+            await chatReadTracker.resolvePendingFromCache(id)
+            if (activationCancelled()) return
+            const pending = get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId
+            if (pending && readContextLoader) {
+              await readContextLoader(id, pending, () => activationCurrent() &&
+                get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId === pending)
+              if (activationCancelled()) return
+              await chatReadTracker.resolvePendingFromCache(id, { afterWrite: true })
+              if (activationCancelled()) return
+            }
+          }
+
           // Resume anchor: if the read pointer is deeper than the latest-100
           // slice, reload the window AROUND it (IndexedDB only) so the entry
           // scroll can anchor on the divider with the history the user already
@@ -2405,7 +2435,7 @@ export const chatStore = createStore<ChatState>()(
             const loaded = get().messages.get(id) ?? []
             if (findMessageRowIndex(loaded, pointerRow) === -1) {
               await get().loadMessagesAroundFromCache(id, pointerRow)
-              if (token !== activationToken) return
+              if (activationCancelled()) return
               // Retry against the post-load slice: it may now contain both the
               // local pointer and remote marker needed for archive-index ordering.
               foldOnce('around slice')

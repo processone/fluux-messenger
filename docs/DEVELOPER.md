@@ -173,6 +173,27 @@ code or all package consumers; explicit contracts and fallbacks reduce, not
 eliminate, those gaps. The selector does not narrow CI workflows, family detection or native
 qualification rules.
 
+### Cross-device read-position check
+
+`e2e/direct-read-position.live.mjs` runs two real Chromium profiles against a
+local ejabberd fixture. Install locked dependencies and Chromium first. Use a
+loopback-only WebSocket server at `127.0.0.1` with MAM (`default: always`), PEP,
+roster and offline storage enabled. Create disposable `alice@localhost` and
+`bob@localhost` accounts as mutual roster contacts. Point `FLUUX_LIVE_ACCOUNTS`
+at a private JSON file with `ws` and `users.alice`/`users.bob` objects containing
+`jid` and `password`. Use fresh accounts or a fresh server for each invocation.
+The script starts its own local web app.
+
+```bash
+node e2e/direct-read-position.live.mjs cold
+node e2e/direct-read-position.live.mjs live
+```
+
+The cold check fetches the published marker before opening the chat on a fresh
+profile. The live control receives the same marker on an already-connected
+profile. Both require the divider and the first unread message in the opening
+viewport without scrolling. `FLUUX_OPENING_PICTURE` optionally saves that view.
+
 ### Test concurrency
 
 `npm test` runs the portable Rust cache-pilot policies, the local-selector policy

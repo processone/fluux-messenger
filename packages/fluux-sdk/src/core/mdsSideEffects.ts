@@ -97,12 +97,8 @@ export function setupMdsSideEffects(
   // that could not be resolved stays out of this map so a later merge retries
   // it (#1142); recording it would silence the position for good.
   const lastConsideredPointerIdentity = new Map<string, string>()
-  // Seed markers (jid → marker) whose JID was NOT a known room at seed time.
-  // The fresh-session seed runs before bookmarks load (roomStore.rooms is empty),
-  // so a room's marker would otherwise route to chat and be dropped. We stash it
-  // here and re-apply it when roomStore.rooms gains the JID (self-heal). A stashed
-  // marker also remembers whether it still needs a legacy-format migration.
-  const unroutedSeedMarkers = new Map<string, { stanzaId: string; legacy: boolean }>()
+  // The node can answer before bookmarks or archive discovery create their entities.
+  const unroutedSeedMarkers = new Map<string, { stanzaId: string; legacy: boolean; chatApplied: boolean }>()
   // Live conversation/room JIDs, to detect user deletes (retraction). Maintained
   // while disarmed; the removed delta is retracted only while armed (syncEnabled).
   let trackedJids = new Set<string>()
@@ -651,7 +647,18 @@ export function setupMdsSideEffects(
   // (disarmed → only re-syncs the baseline; wholesale clear → retracts nothing).
   const unsubscribeChatEntities = chatStore.subscribe(
     (state) => state.conversationEntities,
-    () => reconcileDeletions()
+    (entities) => {
+      for (const [jid, marker] of unroutedSeedMarkers) {
+        if (marker.chatApplied || !entities.has(jid) || isRoom(jid)) continue
+        const { stanzaId, legacy } = marker
+        marker.chatApplied = true
+        marker.legacy = false
+        if (getBareJid(jid) !== jid) unroutedSeedMarkers.delete(jid)
+        chatStore.getState().applyRemoteDisplayed(jid, stanzaId)
+        if (legacy) migrateLegacyMarker(jid, stanzaId)
+      }
+      reconcileDeletions()
+    }
   )
   const unsubscribeRoomEntities = roomStore.subscribe(
     (state) => state.rooms,
@@ -662,7 +669,7 @@ export function setupMdsSideEffects(
   // disabled for the whole async seed so the seeded positions aren't republished.
   function seedFreshSession(): void {
     syncEnabled = false
-    sessionEpoch++
+    const seedEpoch = ++sessionEpoch
     nodeSnapshotAuthoritative = false
     currentSessionConfirmedNodeJids.clear()
     pendingLegacyMigrations.clear()
@@ -675,6 +682,7 @@ export function setupMdsSideEffects(
         result = { status: 'unknown' }
       }
 
+      if (disposed || seedEpoch !== sessionEpoch) return
       dirty.drop()
       dirty.open()
       lastConsideredPointerIdentity.clear()
@@ -709,29 +717,18 @@ export function setupMdsSideEffects(
       unroutedSeedMarkers.clear()
 
       for (const [jid, { stanzaId, legacy }] of effectiveMarkers) {
-        // Route the seed by membership. The fresh-session seed runs BEFORE
-        // bookmarks load (online fires before fetchBookmarks populates
-        // roomStore.rooms), so a bookmarked room is typically NOT yet known
-        // here. Its marker routes to chat (a harmless no-op on a non-existent
-        // entity) AND is stashed so the rooms subscription below re-applies it
-        // once the bookmark lands. A genuine 1:1 JID also lands in the else
-        // branch and simply never drains — cleared on the next seed.
-        //
-        // Legacy-format items (pre-0.17.1 payload) are additionally republished
-        // in spec format once the JID can be classified (`by` differs for
-        // rooms vs 1:1): known rooms and known 1:1 entities migrate here;
-        // stashed room markers migrate when their bookmark drains below. A
-        // JID we can never classify keeps its legacy item until the next
-        // local read advance overwrites it.
         if (isRoom(jid)) {
           roomStore.getState().applyRemoteDisplayed(jid, stanzaId)
           if (legacy) migrateLegacyMarker(jid, stanzaId)
         } else {
-          chatStore.getState().applyRemoteDisplayed(jid, stanzaId)
-          const migrateNow = !!legacy && chatStore.getState().conversationEntities.has(jid)
-          if (migrateNow) migrateLegacyMarker(jid, stanzaId)
-          if (getBareJid(jid) === jid) {
-            unroutedSeedMarkers.set(jid, { stanzaId, legacy: !!legacy && !migrateNow })
+          const knownChat = chatStore.getState().conversationEntities.has(jid)
+          if (knownChat) {
+            chatStore.getState().applyRemoteDisplayed(jid, stanzaId)
+            if (legacy) migrateLegacyMarker(jid, stanzaId)
+          }
+          // Even a known chat can be reclassified when its room bookmark lands.
+          if (!knownChat || getBareJid(jid) === jid) {
+            unroutedSeedMarkers.set(jid, { stanzaId, legacy: !!legacy && !knownChat, chatApplied: knownChat })
           }
         }
       }
@@ -775,6 +772,11 @@ export function setupMdsSideEffects(
     'read:displayed-synced',
     ({ conversationId, stanzaId }) => {
       recordKnownNodeStanzaId(conversationId, stanzaId)
+      const seedMarker = unroutedSeedMarkers.get(conversationId)
+      if (seedMarker) {
+        seedMarker.stanzaId = stanzaId
+        seedMarker.legacy = false
+      }
       consider(conversationId)
     }
   )

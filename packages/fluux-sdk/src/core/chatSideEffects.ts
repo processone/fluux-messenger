@@ -13,12 +13,13 @@
 
 import type { SideEffectHost } from './sideEffectHost'
 import type { SessionPhase } from './types'
-import { chatStore } from '../stores/chatStore'
+import { chatStore, registerChatReadContextLoader } from '../stores/chatStore'
 import { catchUpSeed } from '../stores/shared/messageTimeline'
 import { connectionStore } from '../stores/connectionStore'
 import { NS_MAM } from './namespaces'
 import { logInfo } from './logger'
 import { getDomain } from './jid'
+import { raceDeadline } from '../utils/deadline'
 import {
   isConnectionError,
   MAM_CACHE_LOAD_LIMIT,
@@ -56,6 +57,22 @@ export function setupChatSideEffects(
   // catch-up cursor excludes messages received this session so a live message
   // can't poison it and silently skip the offline gap (parity with rooms / Bug A).
   let sessionStartTime: number | undefined
+
+  const unregisterReadContextLoader = registerChatReadContextLoader(async (id, marker, isCurrent) => {
+    if (chatStore.getState().conversations.get(id)?.type !== 'chat' || !client.isConnected()) return
+    const connection = connectionStore.getState()
+    const loadReadContext = client.internal.mam.loadConversationReadContext?.bind(client.internal.mam)
+    if (!loadReadContext || connection.status !== 'online' || !connection.serverInfo?.features?.includes(NS_MAM)) return
+    let waiting = true
+    try {
+      // An archive that stops responding must not hold opening the chat until its IQ timeout.
+      await raceDeadline(loadReadContext(id, marker, () => waiting && isCurrent()), 5_000, () => { waiting = false })
+    } catch (error) {
+      if (isCurrent() && !isConnectionError(error)) logInfo('Chat: read context unavailable; opening cached history')
+    } finally {
+      waiting = false
+    }
+  })
 
   /**
    * Triggers MAM fetch for the active conversation if needed.
@@ -250,6 +267,7 @@ export function setupChatSideEffects(
   )
 
   return () => {
+    unregisterReadContextLoader()
     unsubscribeConversation()
     unsubscribePhase()
     unsubscribeConnection()
