@@ -746,18 +746,19 @@ test.describe('composer geometry', () => {
     // FLM-1441: hold the old deferred focus-and-selection write, leaving other
     // timers alone so the actual editor processes the keyboard input normally.
     const releasePlacement = await page.evaluateHandle(() => {
-      const schedule = window.setTimeout
+      const browser: Window = window
+      const schedule = browser.setTimeout
       const held: Array<() => void> = []
-      window.setTimeout = (callback, delay, ...args) => {
+      browser.setTimeout = (callback, delay, ...args) => {
         if (delay === 0 && typeof callback === 'function' &&
           /\.focus\(/.test(callback.toString()) && /\.setSelectionRange\(/.test(callback.toString())) {
           held.push(() => callback(...args))
           return 0
         }
-        return schedule.call(window, callback, delay, ...args)
+        return schedule.call(browser, callback, delay, ...args)
       }
       return () => {
-        window.setTimeout = schedule
+        browser.setTimeout = schedule
         for (const run of held.splice(0)) run()
       }
     })
