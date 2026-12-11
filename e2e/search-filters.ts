@@ -115,18 +115,32 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       await expect(active).toBeVisible()
       const scroller = list.locator('[role="presentation"]')
       await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
-      const bounds = await scroller.boundingBox()
-      const row = await active.boundingBox()
+      const shortcutIds = await Promise.all([panel.anyone, panel.me].map(name =>
+        list.getByRole('option', { name, exact: true }).getAttribute('id'),
+      ))
+      // Separate browser calls can compare edges from different frames of the modal scale-in.
+      const { bounds, row, listBounds, formBounds, shortcuts } = await scroller.evaluate((element, { activeId, shortcutIds }) => {
+        const box = (node: Element | null) => {
+          if (!node?.getClientRects().length) return null
+          const { x, y, width, height } = node.getBoundingClientRect()
+          return { x, y, width, height }
+        }
+        const optionBox = (id: string | null) => box(id ? document.getElementById(id) : null)
+        return {
+          bounds: box(element),
+          row: optionBox(activeId),
+          listBounds: box(element.closest('[role="listbox"]')),
+          formBounds: box(element.closest('form')),
+          shortcuts: shortcutIds.map(optionBox),
+        }
+      }, { activeId, shortcutIds })
       expect(bounds).not.toBeNull()
       expect(row).not.toBeNull()
       expect(row!.y).toBeGreaterThanOrEqual(bounds!.y)
       expect(row!.y + row!.height).toBeLessThanOrEqual(bounds!.y + bounds!.height + 1)
-      const listBounds = await list.boundingBox()
-      const formBounds = await dialog.locator('form').boundingBox()
       expect(listBounds).not.toBeNull()
       expect(formBounds).not.toBeNull()
-      for (const name of [panel.anyone, panel.me]) {
-        const shortcut = await list.getByRole('option', { name, exact: true }).boundingBox()
+      for (const shortcut of shortcuts) {
         expect(shortcut).not.toBeNull()
         expect(shortcut!.y).toBeGreaterThanOrEqual(Math.max(listBounds!.y, formBounds!.y, 0))
         expect(shortcut!.y + shortcut!.height).toBeLessThanOrEqual(Math.min(bounds!.y, formBounds!.y + formBounds!.height, viewport.height))
