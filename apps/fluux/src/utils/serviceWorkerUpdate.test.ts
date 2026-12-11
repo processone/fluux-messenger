@@ -4,6 +4,7 @@ import {
   dispatchUpdateReady,
   applyWaitingUpdate,
   createFocusUpdateChecker,
+  registerServiceWorker,
 } from './serviceWorkerUpdate'
 
 /**
@@ -55,6 +56,22 @@ function createFakeContainer() {
     },
   }
 }
+
+// Regression: the asynchronous web entry can start after window load has fired.
+it('starts worker registration when the document is already complete', () => {
+  const readyState = vi.spyOn(document, 'readyState', 'get').mockReturnValue('complete')
+  const register = vi.fn<ServiceWorkerContainer['register']>()
+    .mockRejectedValue(new DOMException('No worker served under Vitest', 'NetworkError'))
+  vi.stubGlobal('navigator', { serviceWorker: { register } })
+
+  try {
+    registerServiceWorker()
+    expect(register).toHaveBeenCalledExactlyOnceWith('./sw.js')
+  } finally {
+    readyState.mockRestore()
+    vi.unstubAllGlobals()
+  }
+})
 
 describe('installUpdateReadyDetection', () => {
   it('reports a worker already waiting at registration as waiting-at-registration', () => {

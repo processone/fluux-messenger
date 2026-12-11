@@ -199,6 +199,11 @@ export default defineConfig({
   },
 
   projects: [
+    {
+      name: 'pwa-startup-chromium',
+      testMatch: 'pwa-startup.ts',
+      use: { ...devices['Desktop Chrome'] },
+    },
     // Chromium implements native middle-click autoscroll; WebKit does not. This enables the
     // actual browser input path rather than simulating its movement with scrollTop assignments.
     {
