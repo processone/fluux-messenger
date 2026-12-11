@@ -173,11 +173,13 @@ A flush cannot repeat the failed snapshot early. A newer structural change can
 still flush immediately; if that write fails, the original timer retries the
 latest snapshot. Account reloads prefer a readable queued retry and otherwise
 use the last valid saved copy. A switch that cannot read either copy does not
-save its empty fallback over the account's data. Each new transport attempt
-can retry that read before replay. A successful same-account reload preserves
-pending stream work and applies only the draft edits made while saves were
-blocked, including clears. Managed chat arrivals count against the restored
-unread state, and the reload masks verified retractions before updating previews.
+save its empty fallback over the account's data. One delayed, account-scoped
+read can unblock a live connection, and a new transport can try again before
+replay. A successful same-account reload preserves pending stream work and
+applies only the draft edits made while saves were blocked, including clears.
+Managed chat arrivals count against the restored unread state. Restored chat
+previews keep their position but withhold content until the account's retraction
+ledger has been checked.
 Cleanup for an inactive account also updates the saved copy if its queued
 snapshot cannot serialize or commit, while keeping the edit for the retry.
 Chat and room retractions wait for a durable deletion or a durable pending

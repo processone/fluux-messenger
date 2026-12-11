@@ -612,6 +612,11 @@ function chatRetractionRecordApplies(message: Pick<StoredMessage, 'from' | 'stan
   return chatMessageAuthor(message, record) && !archiveIdentityConflict(message, record)
 }
 
+/** Keep the sidebar's ordering and message identity without exposing unchecked content. */
+export function withholdChatPreview(message: Message): Message {
+  return scrubRetractedContent(message)
+}
+
 /** A loaded sidebar preview does not authorize or consume an unresolved retraction. */
 export function reconcileVerifiedChatRetraction(message: Message, accountScope: string | null): Message {
   const retractedAt = retractedAtForIdentity(chatScopeOf(message, accountScope), chatRetractionAliases(message),

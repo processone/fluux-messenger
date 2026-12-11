@@ -2618,8 +2618,12 @@ describe('chatStore', () => {
         chatStore.getState().switchAccount(source)
         chatStore.getState().setDraft(conversation, 'Meet at the station')
 
+        let rejectedReads = 0
         localStorageMock.getItem.mockImplementation(item => {
-          if (item === key) throw new Error('Destination snapshot unavailable')
+          if (item === key) {
+            rejectedReads++
+            throw new Error('Destination snapshot unavailable')
+          }
           return getItem(item)
         })
         let writeUnavailable = storage === 'rejecting writes'
@@ -2632,15 +2636,18 @@ describe('chatStore', () => {
         expect(chatStore.getState().getDraft(conversation)).toBe('')
         expect(chatStore.getState().conversations.has(conversation)).toBe(false)
         expect(getItem(key)).toBe(saved)
+        expect(rejectedReads).toBe(1)
 
         writeUnavailable = false
         vi.advanceTimersByTime(1000)
         expect(getItem(key)).toBe(saved)
+        expect(rejectedReads).toBe(2)
         chatStore.getState().setDraft(added, 'Bring a map')
         if (storage === 'writable') chatStore.getState().clearDraft(cleared)
         else chatStore.getState().setDraft(cleared, ' ')
         vi.advanceTimersByTime(1000)
         expect(getItem(key)).toBe(saved)
+        expect(rejectedReads).toBe(2)
 
         localStorageMock.getItem.mockImplementation(getItem)
         if (storage === 'writable') await chatStore.persist.rehydrate()
