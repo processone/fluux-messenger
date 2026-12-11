@@ -7,62 +7,25 @@ interface ChristmasAnimationProps {
   senderName?: string
 }
 
-// Snowflake and decoration types
-type ParticleType = 'snowflake' | 'star' | 'ornament' | 'candy'
+const SNOW_LAYERS = [
+  { count: 28, size: 12, duration: 7, sway: 18, opacity: 0.52 },
+  { count: 18, size: 20, duration: 4.8, sway: 32, opacity: 0.92 },
+]
 
-interface Particle {
-  id: number
-  type: ParticleType
-  x: number // Starting X position (%)
-  delay: number // Animation delay (s)
-  duration: number // Fall duration (s)
-  size: number // Size in rem
-  sway: number // Horizontal sway amount
-}
-
-// Particle symbols/emojis
-const PARTICLES: Record<ParticleType, string[]> = {
-  snowflake: ['*', '*', '*'],
-  star: ['*'],
-  ornament: ['*', '*', '*'],
-  candy: ['*'],
-}
-
-// Generate random particles
-function generateParticles(count: number): Particle[] {
-  const particles: Particle[] = []
-
-  for (let i = 0; i < count; i++) {
-    // 80% snowflakes, 20% decorations
-    const rand = Math.random()
-    let type: ParticleType
-    if (rand < 0.80) {
-      type = 'snowflake'
-    } else if (rand < 0.88) {
-      type = 'star'
-    } else if (rand < 0.95) {
-      type = 'ornament'
-    } else {
-      type = 'candy'
-    }
-
-    particles.push({
-      id: i,
-      type,
-      x: Math.random() * 100,
-      delay: Math.random() * 3, // Staggered start over 3 seconds
-      duration: 3 + Math.random() * 4, // 3-7 seconds to fall
-      size: type === 'snowflake' ? 0.5 + Math.random() * 1 : 1 + Math.random() * 0.5,
-      sway: 20 + Math.random() * 40, // 20-60px sway
-    })
-  }
-
-  return particles
+function generateSnow() {
+  return SNOW_LAYERS.flatMap(layer => Array.from({ length: layer.count }, () => ({
+    size: layer.size,
+    duration: layer.duration,
+    opacity: layer.opacity,
+    sway: layer.sway,
+    x: Math.random() * 100,
+    phase: Math.random() * layer.duration * 0.85,
+  })))
 }
 
 export function ChristmasAnimation({ onComplete, duration = 6000, senderName }: ChristmasAnimationProps) {
   const { t } = useTranslation()
-  const [particles] = useState(() => generateParticles(50))
+  const [flakes] = useState(generateSnow)
   const [isVisible, setIsVisible] = useState(true)
 
   // Auto-dismiss after duration
@@ -91,45 +54,33 @@ export function ChristmasAnimation({ onComplete, duration = 6000, senderName }: 
       onClick={handleClick}
       style={{ pointerEvents: 'auto' }}
     >
-      {/* Particles */}
-      {particles.map((particle) => {
-        const symbols = PARTICLES[particle.type]
-        const symbol = symbols[Math.floor(Math.random() * symbols.length)]
+      {flakes.map((flake, i) => (
+        <svg
+          key={i}
+          viewBox="0 0 24 24"
+          className="pointer-events-none absolute -top-6 animate-fall drop-shadow-sm"
+          style={{
+            left: `${flake.x}%`,
+            width: flake.size,
+            height: flake.size,
+            animationDuration: `${flake.duration}s`,
+            animationDelay: `${-flake.phase}s`,
+            color: `rgb(240 249 255 / ${flake.opacity})`,
+            '--sway': `${flake.sway}px`,
+          } as React.CSSProperties}
+        >
+          <path
+            d="M12 2v20M3.3 7l17.4 10M3.3 17 20.7 7M9 4l3 3 3-3M9 20l3-3 3 3M3.5 10l4.1-1.1L6.5 5M17.5 19l-1.1-3.9 4.1-1.1M6.5 19l1.1-3.9-4.1-1.1M20.5 10l-4.1-1.1L17.5 5"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            strokeLinecap="round"
+          />
+        </svg>
+      ))}
 
-        return (
-          <div
-            key={particle.id}
-            className="absolute animate-fall"
-            style={{
-              left: `${particle.x}%`,
-              top: '-2rem',
-              fontSize: `${particle.size}rem`,
-              animationDuration: `${particle.duration}s`,
-              animationDelay: `${particle.delay}s`,
-              // Custom property for sway amount
-              '--sway': `${particle.sway}px`,
-            } as React.CSSProperties}
-          >
-            <span
-              className={
-                particle.type === 'snowflake'
-                  ? 'text-white/80 drop-shadow-md'
-                  : particle.type === 'star'
-                    ? 'text-yellow-300 drop-shadow-lg'
-                    : particle.type === 'ornament'
-                      ? 'drop-shadow-lg'
-                      : 'drop-shadow-md'
-              }
-            >
-              {symbol}
-            </span>
-          </div>
-        )
-      })}
-
-      {/* Festive message - briefly shown */}
-      <div className="absolute inset-0 flex items-center justify-center">
-        <div className="text-4xl font-bold text-white drop-shadow-2xl animate-pulse">
+      <div className="pointer-events-none absolute inset-0 grid place-items-center px-6 text-center">
+        <div className="rounded-2xl bg-slate-950/75 px-5 py-3 text-2xl font-semibold text-white shadow-lg sm:text-4xl">
           Merry Christmas!
         </div>
       </div>

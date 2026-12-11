@@ -5,20 +5,26 @@ interface FireworksAnimationProps {
   onComplete: () => void
   duration?: number // Duration in ms before auto-dismiss starts
   senderName?: string
+  palette?: keyof typeof SHELL_PALETTES
 }
 
-// Soft, slightly desaturated tricolore palette — an understated evening
-// display, not saturated primaries. Shells cycle blue → white → red.
 interface Hsl {
   h: number
   s: number
   l: number
 }
-const SHELL_HUES: Hsl[] = [
-  { h: 222, s: 62, l: 68 }, // soft blue
-  { h: 40, s: 28, l: 90 }, // warm white
-  { h: 355, s: 62, l: 64 }, // soft red
-]
+const SHELL_PALETTES = {
+  bastille: [
+    { h: 222, s: 62, l: 68 },
+    { h: 40, s: 28, l: 90 },
+    { h: 355, s: 62, l: 64 },
+  ],
+  newyear: [
+    { h: 43, s: 91, l: 62 },
+    { h: 166, s: 73, l: 60 },
+    { h: 278, s: 79, l: 71 },
+  ],
+} satisfies Record<string, [Hsl, Hsl, Hsl]>
 
 type ShellKind = 'peony' | 'ring' | 'willow'
 // Peony-heavy mix keeps the show classic; ring and willow add variety.
@@ -117,7 +123,7 @@ function burst(sparks: Spark[], rocket: Rocket): void {
   }
 }
 
-export function FireworksAnimation({ onComplete, duration = 6000, senderName }: FireworksAnimationProps) {
+export function FireworksAnimation({ onComplete, duration = 6000, senderName, palette = 'bastille' }: FireworksAnimationProps) {
   const { t } = useTranslation()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const [isVisible, setIsVisible] = useState(true)
@@ -155,13 +161,15 @@ export function FireworksAnimation({ onComplete, duration = 6000, senderName }: 
     resize()
     window.addEventListener('resize', resize)
 
+    const hues = SHELL_PALETTES[palette]
     const rockets: Rocket[] = []
     const sparks: Spark[] = []
     let shellIndex = 0
     let untilLaunch = 250 // ms until next launch; first shell goes up quickly
     let elapsed = 0 // ms since mount, drives the finale
     let finaleDone = false
-    // Bouquet final: three simultaneous tricolore peonies shortly before the
+    let openingDone = false
+    // Bouquet final: three simultaneous peonies shortly before the
     // fade-out (climb ~1.1 s + bloom ~1.2 s fit inside the remaining window).
     const finaleAt = Math.max(0, duration - 2600)
     let last = performance.now()
@@ -181,7 +189,7 @@ export function FireworksAnimation({ onComplete, duration = 6000, senderName }: 
         vx: lean,
         vy: -Math.sqrt(2 * ROCKET_GRAVITY * (startY - burstY)),
         burstY,
-        color: opts?.color ?? SHELL_HUES[shellIndex++ % SHELL_HUES.length],
+        color: opts?.color ?? hues[shellIndex++ % hues.length],
         kind: opts?.kind ?? SHELL_KINDS[Math.floor(Math.random() * SHELL_KINDS.length)],
       })
     }
@@ -206,19 +214,30 @@ export function FireworksAnimation({ onComplete, duration = 6000, senderName }: 
       // Regular launches pause ahead of the finale so the bouquet reads as
       // the ending rather than blending into the stream.
       elapsed += dt
+      if (!openingDone && !dismissingRef.current && w > 0 && h > 0) {
+        openingDone = true
+        for (let i = 0; i < 16; i++) {
+          const angle = (i / 16) * Math.PI * 2
+          sparks.push({
+            x: w / 2, y: h * 0.56, vx: Math.cos(angle) * 2.4, vy: Math.sin(angle) * 2.4,
+            life: 0.9, decay: 0.024, size: 2,
+            color: hues[i % hues.length], gravity: 0.02, drag: 0.98, twinkle: false,
+          })
+        }
+      }
       untilLaunch -= dt
       if (!dismissingRef.current && !finaleDone && elapsed < finaleAt - 800 && untilLaunch <= 0 && rockets.length < 2) {
         launch()
         untilLaunch = 500 + Math.random() * 500
       }
 
-      // Bouquet final: blue, white, red burst together — one shell per color,
+      // Bouquet final: all three colors burst together — one shell per color,
       // spread across the sky at matching heights.
       if (!dismissingRef.current && !finaleDone && elapsed >= finaleAt) {
         finaleDone = true
-        launch({ color: SHELL_HUES[0], xFrac: 0.27, burstFrac: 0.27, kind: 'peony', lean: -0.4 })
-        launch({ color: SHELL_HUES[1], xFrac: 0.5, burstFrac: 0.22, kind: 'peony', lean: (Math.random() - 0.5) * 0.4 })
-        launch({ color: SHELL_HUES[2], xFrac: 0.73, burstFrac: 0.27, kind: 'peony', lean: 0.4 })
+        launch({ color: hues[0], xFrac: 0.27, burstFrac: 0.27, kind: 'peony', lean: -0.4 })
+        launch({ color: hues[1], xFrac: 0.5, burstFrac: 0.22, kind: 'peony', lean: (Math.random() - 0.5) * 0.4 })
+        launch({ color: hues[2], xFrac: 0.73, burstFrac: 0.27, kind: 'peony', lean: 0.4 })
       }
 
       // Rockets: ballistic climb, bright streak, burst at the apex of the arc.
@@ -273,7 +292,7 @@ export function FireworksAnimation({ onComplete, duration = 6000, senderName }: 
       cancelAnimationFrame(raf)
       window.removeEventListener('resize', resize)
     }
-  }, [duration])
+  }, [duration, palette])
 
   return (
     <div
