@@ -127,7 +127,7 @@ class ControlledServer {
       if (/^<(iq|message|presence)[\s/>]/.test(xml)) this.sent++
       ws.send(xml)
     }
-    // One socket write carrying several frames, so they reach the client in one read.
+    // Corking shares a socket write, not necessarily a receive callback.
     const sendTogether = (frames: string[]) => {
       const socket = (ws as unknown as { _socket: Socket })._socket
       socket.cork()
@@ -295,6 +295,25 @@ class BrowserOrderWebSocket extends globalThis.WebSocket {
   removeEventListener(type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void {
     super.removeEventListener(type, (type === 'message' && this.#wrapped.get(listener)) || listener, options)
   }
+}
+
+/** Deliver the real enable burst in one socket callback even if the network separates its frames. */
+function coalesceEnableBurst(followingFrames: number): void {
+  vi.stubGlobal('WebSocket', class extends globalThis.WebSocket {
+    constructor(url: string | URL, protocols?: string | string[]) {
+      super(url, protocols)
+      const frames: string[] = []
+      const gather = (event: MessageEvent<string>) => {
+        if (frames.length === 0 && !event.data.startsWith('<enabled ')) return
+        event.stopImmediatePropagation()
+        frames.push(event.data)
+        if (frames.length !== followingFrames + 1) return
+        this.removeEventListener('message', gather)
+        this.dispatchEvent(new MessageEvent('message', { data: frames.join('') }))
+      }
+      this.addEventListener('message', gather)
+    }
+  })
 }
 
 /** In-memory stand-in for the app's session storage: it outlives one XMPPClient, like a page reload. */
@@ -544,6 +563,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       return 'conversationId' in message ? save('chat', message) : save('room', message)
     })
     server.afterEnable = [chatStanza(first, firstBody), chatStanza(second, secondBody, `${carol}/phone`)]
+    coalesceEnableBurst(server.afterEnable.length)
     try {
       client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter, shouldAutoReconnect: () => false })
       await client.connect({ jid: alice, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' })
@@ -563,6 +583,39 @@ describe('stream management resumption against a controlled XMPP server', { time
     } finally {
       heldWrite.resolve()
       cacheWrite.mockRestore()
+      await client?.disconnect()
+      chatStore.getState().reset()
+      messageCache._resetDBForTesting()
+    }
+  })
+
+  it.each([
+    ['stream close', `<close xmlns="${FRAMING}"/>`],
+    ['parser error', '<presence></message>'],
+  ])('saves a message parsed between fresh stream enable and %s (FLM-1236)', async (_event, terminalFrame) => {
+    const alice = 'alice@example.com'
+    const bob = 'bob@example.com'
+    const arrival = 'last-platform-update'
+    const body = 'Meet at the south entrance'
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    messageCache._resetDBForTesting()
+    chatStore.getState().reset()
+    rosterStore.getState().switchAccount(alice)
+    rosterStore.getState().setContacts([{ jid: bob, name: 'Bob', presence: 'offline', subscription: 'both' }])
+    server.afterEnable = [chatStanza(arrival, body), terminalFrame]
+    coalesceEnableBurst(server.afterEnable.length)
+    server.withholdingAcks = true
+    server.wss.on('connection', socket => {
+      socket.on('message', data => {
+        // The peer does not send IQ replies after closing its XML stream.
+        if (data.toString().startsWith('<enable ')) server.answering = false
+      })
+    })
+    try {
+      client = new XMPPClient({ debug: false, shouldAutoReconnect: () => false })
+      await client.connect({ jid: alice, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' })
+      await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, arrival))?.body).toBe(body))
+    } finally {
       await client?.disconnect()
       chatStore.getState().reset()
       messageCache._resetDBForTesting()

@@ -336,7 +336,8 @@ export function patchSmOutboundCount(xmppClient: Client): void {
 /** The element dispatch of xmpp.js's connection, which is not on the SDK-facing declaration. */
 interface ElementDispatch {
   _onElement?: (this: ElementDispatch, element: Element) => void
-  parser?: object | null
+  parser?: { emit(event: string, ...args: unknown[]): boolean } | null
+  socket?: object | null
   rawListeners: (event: 'element') => ((element: Element) => void)[]
 }
 
@@ -346,28 +347,30 @@ export function patchSmEnabledBoundary(xmppClient: Client): void {
   const dispatch = connection._onElement
   if (!Array.isArray(sm?.outbound_q) || typeof dispatch !== 'function') return
 
-  let pending: Element[] | undefined
   connection._onElement = function (element) {
-    if (pending) {
-      pending.push(element)
-      return
-    }
-    if (!sm.enableSent || sm.enabled || !element.is('enabled', NS_SM)) {
+    const parser = this.parser
+    if (!parser || !sm.enableSent || sm.enabled || !element.is('enabled', NS_SM)) {
       dispatch.call(this, element)
       return
     }
-    const following: Element[] = []
-    const parser = this.parser
+    const { emit } = parser
+    const socket = this.socket
     const id = element.attrs.id
+    const following: [event: string, ...args: unknown[]][] = []
     dispatch.call(this, element)
-    pending = following
-    // Dispatch resolves xmpp.js's enable promise. Its reset runs before this
-    // microtask; count the remaining elements on that stream, not the old one.
+    // Parser end and error can detach the parser without going through
+    // _onElement. Keep them behind the stanzas already read on that parser.
+    parser.emit = (event, ...args) => {
+      following.push([event, ...args])
+      return true
+    }
+    // xmpp.js's enable promise resets the counter before this microtask.
     queueMicrotask(() => {
-      pending = undefined
-      for (const next of following) {
-        if (this.parser !== parser || !sm.enabled || sm.id !== id) break
-        dispatch.call(this, next)
+      parser.emit = emit
+      for (const [event, ...args] of following) {
+        if (this.parser !== parser || this.socket !== socket) break
+        if (event === 'element' && (!sm.enabled || sm.id !== id)) continue
+        emit.call(parser, event, ...args)
       }
     })
   }
