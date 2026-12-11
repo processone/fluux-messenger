@@ -76,10 +76,13 @@ async function showFloating(page: Page) {
   await settle(page)
 }
 
-// FLM-1488: the unread landing gives the divider priority over the floating date.
-test('narrow unread entry keeps its label clear and restores the date action while scrolling back', async ({ page, browserName }) => {
-  const chat = 'ava@fluux.chat'
-  const readThrough = 12
+const unreadChat = 'ava@fluux.chat'
+const readThrough = 12
+const firstUnreadId = `release-checklist-${readThrough + 1}`
+const unreadLabel = (page: Page) => list(page).locator(`[data-message-id="${firstUnreadId}"] [data-new-message-marker]`).getByText('17 new messages', { exact: true })
+const capsule = (page: Page) => floating(page).locator(':scope > span')
+
+async function seedNarrowUnread(page: Page) {
   const total = 29
   await page.setViewportSize({ width: 430, height: 660 })
   await page.emulateMedia({ colorScheme: 'light' })
@@ -103,27 +106,91 @@ test('narrow unread entry keeps its label clear and restores the date action whi
       })
       if (number === readThrough) store.getState().advanceReadPointer(chat, { id: `release-checklist-${number}` })
     }
-  }, { chat, readThrough, total })
+  }, { chat: unreadChat, readThrough, total })
+}
 
-  await page.locator(`[data-conv-id="${chat}"]`).click()
+async function dismissUnreadDemoToast(page: Page) {
+  await page.evaluate(() => (window as unknown as { __toastStore: { setState(value: { toasts: never[] }): void } }).__toastStore.setState({ toasts: [] }))
+  await expect(page.locator('[data-toast-stack]')).toHaveCount(0)
+}
+
+type Bounds = Pick<DOMRect, 'top' | 'right' | 'bottom' | 'left'>
+type UnreadFrame = {
+  at: number
+  scrollTop: number
+  viewport: Bounds
+  label: Bounds
+  message: Bounds | null
+  capsule: Bounds | null
+  capsulePainted: boolean
+}
+type EntryCapture = Window & { stopUnreadFrames?: () => UnreadFrame[] }
+
+async function captureUnreadEntry(page: Page) {
+  await page.evaluate(id => {
+    const frames: UnreadFrame[] = []
+    let nextFrame = 0
+    const bounds = (el: Element) => {
+      const { top, right, bottom, left } = el.getBoundingClientRect()
+      return { top, right, bottom, left }
+    }
+    const start = performance.now()
+    const sample = (now: number) => {
+      const row = document.querySelector(`[data-message-id="${id}"]`)
+      const list = row?.closest('[data-message-list]')
+      const label = row?.querySelector('[data-new-message-marker] span')
+      const thread = list?.closest('[data-conversation-thread]:not([inert])')
+      if (row && thread && list && label) {
+        const viewport = bounds(list)
+        const labelBounds = bounds(label)
+        if (labelBounds.bottom > viewport.top && labelBounds.top < viewport.bottom) {
+          const overlay = thread.querySelector('[data-floating-date]')
+          const painted = overlay?.querySelector('[data-date-pill] > span')
+          const message = row.querySelector('[data-message-body]')
+          frames.push({
+            at: Math.round(now - start), scrollTop: list.scrollTop, viewport, label: labelBounds,
+            message: message ? bounds(message) : null,
+            capsule: painted ? bounds(painted) : null,
+            capsulePainted: !!overlay && !!painted && getComputedStyle(painted).visibility === 'visible' && Number(getComputedStyle(overlay).opacity) > 0,
+          })
+        }
+      }
+      nextFrame = requestAnimationFrame(sample)
+    }
+    nextFrame = requestAnimationFrame(sample)
+    ;(window as EntryCapture).stopUnreadFrames = () => {
+      cancelAnimationFrame(nextFrame)
+      delete (window as EntryCapture).stopUnreadFrames
+      return frames
+    }
+  }, firstUnreadId)
+  return () => page.evaluate(() => (window as EntryCapture).stopUnreadFrames!())
+}
+
+function overlaps(a: Bounds | null, b: Bounds) {
+  return !!a && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+}
+
+// FLM-1488: even the first visible divider frames give its label priority over the date.
+test('narrow unread entry keeps its label clear and restores the date action while scrolling back', async ({ page, browserName }) => {
+  await seedNarrowUnread(page)
+  const stopCapture = await captureUnreadEntry(page)
+  await page.locator(`[data-conv-id="${unreadChat}"]`).click()
   await page.mouse.move(2, 2)
-  const firstUnread = list(page).locator(`[data-message-id="release-checklist-${readThrough + 1}"]`)
-  const marker = firstUnread.locator('[data-new-message-marker]')
-  const label = marker.getByText('17 new messages', { exact: true })
-  const message = firstUnread.getByText(/^Release checklist 013:/)
+  const label = unreadLabel(page)
+  const message = list(page).locator(`[data-message-id="${firstUnreadId}"]`).getByText(/^Release checklist 013:/)
   const pill = floating(page)
   await expect(label).toBeInViewport({ ratio: 1 })
   await expect(message).toBeInViewport({ ratio: 1 })
   await settle(page)
-  await page.evaluate(() => (window as unknown as { __toastStore: { setState(value: { toasts: never[] }): void } }).__toastStore.setState({ toasts: [] }))
-  await expect(page.locator('[data-toast-stack]')).toHaveCount(0)
-
-  const entry = {
-    label: (await label.boundingBox())!, message: (await message.boundingBox())!,
-    pillVisible: await pill.isVisible(),
-  }
+  const frames = await stopCapture()
+  await test.info().attach('unread-entry-frames', { body: JSON.stringify(frames), contentType: 'application/json' })
+  const intersectingFrames = frames.filter(frame => overlaps(frame.capsule, frame.label))
+  expect(intersectingFrames.length, 'the fixture must land the label in the painted date slot').toBeGreaterThan(0)
+  expect.soft(intersectingFrames.filter(frame => frame.capsulePainted).length, 'no entry frame may paint the date capsule over the unread label').toBe(0)
+  await dismissUnreadDemoToast(page)
+  const entry = { label: (await label.boundingBox())!, message: (await message.boundingBox())! }
   await shot(page, `${browserName}-unread-entry`)
-  expect.soft(entry.pillVisible, 'the date pill must not paint over the unread label').toBe(false)
 
   await list(page).hover()
   await page.mouse.wheel(0, -180)
@@ -132,16 +199,80 @@ test('narrow unread entry keeps its label clear and restores the date action whi
   await expect(pill).toBeVisible()
   await expect(label).toBeInViewport({ ratio: 1 })
   await settle(page)
-  const clear = { label: (await label.boundingBox())!, pill: (await pill.boundingBox())! }
-  const pillBottom = clear.pill.y + clear.pill.height
-  expect(entry.label.y, 'the fixture must land the unread label in the fixed date slot').toBeLessThan(pillBottom)
-  expect(entry.label.y + entry.label.height).toBeGreaterThan(clear.pill.y)
-  expect(clear.label.y).toBeGreaterThan(pillBottom)
+  const clear = { label: (await label.boundingBox())!, capsule: (await capsule(page).boundingBox())! }
+  expect(clear.label.y).toBeGreaterThan(clear.capsule.y + clear.capsule.height)
   await shot(page, `${browserName}-unread-clear`)
   await pill.click()
   await pickerReady(page)
   await shot(page, `${browserName}-unread-picker`)
   await test.info().attach('unread-date-geometry', { body: JSON.stringify({ entry, clear, pickerOpened: true }), contentType: 'application/json' })
+})
+
+test.describe('narrow unread divider on touch', () => {
+  test.use({ hasTouch: true, isMobile: true })
+
+  // FLM-1488: row reflow changes the collision at fixed scroll; transparent tap padding does not.
+  test('fixed-scroll reflow keeps the 44 px date action when only tap padding overlaps', async ({ page, browserName }) => {
+    await seedNarrowUnread(page)
+    await page.locator(`[data-conv-id="${unreadChat}"]`).tap()
+    const label = unreadLabel(page)
+    const pill = floating(page)
+    await expect(label).toBeInViewport({ ratio: 1 })
+    await expect(capsule(page)).toBeAttached()
+    await settle(page)
+    await dismissUnreadDemoToast(page)
+
+    const previousBody = list(page).locator(`[data-message-id="release-checklist-${readThrough}"] [data-msg-text]`)
+    await previousBody.evaluate(el => {
+      // Isolate the virtual row commit from the browser's separate scroll anchoring policy.
+      el.closest<HTMLElement>('[data-message-list]')!.style.overflowAnchor = 'none'
+    })
+    const geometry = async () => ({
+      scrollTop: await list(page).evaluate(el => el.scrollTop),
+      label: (await label.boundingBox())!, capsule: (await capsule(page).boundingBox())!, button: (await pill.boundingBox())!,
+    })
+    // Leave the preceding row partly in view rather than growing it at the unread anchor.
+    const entryScroll = await list(page).evaluate(el => {
+      const entry = el.scrollTop
+      el.scrollTop -= 6
+      return entry
+    })
+    await settle(page)
+    const covered = await geometry()
+    expect(covered.scrollTop).toBeLessThan(entryScroll)
+    const capsuleBottom = covered.capsule.y + covered.capsule.height
+    const buttonBottom = covered.button.y + covered.button.height
+    expect(covered.label.y).toBeLessThan(capsuleBottom)
+    expect(covered.label.y + covered.label.height).toBeGreaterThan(covered.capsule.y)
+    expect(covered.button.height).toBeGreaterThanOrEqual(44)
+    await shot(page, `${browserName}-unread-touch-covered`)
+    await expect(pill).toBeHidden()
+
+    const extra = Math.round((capsuleBottom + buttonBottom) / 2 - covered.label.y)
+    const reflow = (padding: number) => previousBody.evaluate((el, px) => { (el as HTMLElement).style.paddingBottom = `${px}px` }, padding)
+    await reflow(extra)
+    await expect.poll(async () => (await label.boundingBox())?.y ?? 0).toBeGreaterThan(capsuleBottom)
+    await settle(page)
+    const paddingOnly = await geometry()
+    expect(paddingOnly.scrollTop).toBe(covered.scrollTop)
+    expect(paddingOnly.label.y).toBeGreaterThan(capsuleBottom)
+    expect(paddingOnly.label.y).toBeLessThan(buttonBottom)
+    await expect(pill).toBeVisible()
+    await shot(page, `${browserName}-unread-touch-padding`)
+
+    await reflow(0)
+    await expect.poll(async () => (await label.boundingBox())?.y ?? Infinity).toBeLessThan(capsuleBottom)
+    await expect(pill).toBeHidden()
+    const coveredAgain = await geometry()
+    expect(coveredAgain.scrollTop).toBe(covered.scrollTop)
+
+    await reflow(extra)
+    await expect(pill).toBeVisible()
+    await page.touchscreen.tap(paddingOnly.button.x + paddingOnly.button.width / 2, paddingOnly.button.y + 2)
+    await pickerReady(page)
+    await shot(page, `${browserName}-unread-touch-picker`)
+    await test.info().attach('unread-touch-reflow', { body: JSON.stringify({ covered, paddingOnly, coveredAgain, pickerOpened: true }), contentType: 'application/json' })
+  })
 })
 
 for (const kind of ['chat', 'room'] as const) {
