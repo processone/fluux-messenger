@@ -27,7 +27,7 @@ export function classify(files) {
     if (/navigat|useKeyboardShortcuts|useListKeyboardNav|Sidebar\.|ChatLayout\./i.test(file)) navigation.forEach(suite => suites.add(suite))
     if (/focus|useModalInput|ModalOverlay\.|AccountMenu\.|ContactSelector\.|useCloseOnEscape\./i.test(file)) focus.forEach(suite => suites.add(suite))
     if (/composer|MessageInput|useModalInput/i.test(file)) composer.forEach(suite => suites.add(suite))
-    if (/ModalOverlay\.|ModalShell\.|useModalViewport\.|JoinRoomModal\.|RoomMembersModal\.|^apps\/fluux\/src\/index\.css$/.test(file)) modal = true
+    if (/ModalOverlay\.|ModalShell\.|useModalViewport\.|JoinRoomModal\.|DialogFormActions\.|RoomMembersModal\.|^apps\/fluux\/src\/index\.css$/.test(file)) modal = true
   }
   return { omemo, browser: allBrowsers || configurationChanged || modal || suites.size > 0 || files.some(file => file.startsWith('e2e/')), allBrowsers, configurationChanged, modal, suites: [...suites].sort() }
 }

@@ -100,7 +100,15 @@ test('a changed project filter condition selects all invariant projects', () => 
 })
 
 test('standalone keyboard inputs select their actual configured engines', async () => {
-  for (const file of ['e2e/modal-keyboard.ts', 'e2e/playwright.modal-keyboard.config.ts', 'apps/fluux/src/hooks/useModalViewport.ts', 'apps/fluux/src/components/ModalShell.tsx', 'apps/fluux/src/index.css']) {
+  // The keyboard inputs in docs/BRANCH_PILOT.md each affect the journey on their own.
+  for (const file of [
+    'e2e/modal-keyboard.ts',
+    'e2e/playwright.modal-keyboard.config.ts',
+    'apps/fluux/src/hooks/useModalViewport.ts',
+    'apps/fluux/src/components/ModalShell.tsx',
+    'apps/fluux/src/components/DialogFormActions.tsx',
+    'apps/fluux/src/index.css',
+  ]) {
     assert.deepEqual(await selectProjects([file], projects), ['modal-keyboard-chromium', 'modal-keyboard-webkit'], file)
   }
 })
