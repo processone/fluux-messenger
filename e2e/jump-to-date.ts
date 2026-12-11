@@ -171,6 +171,11 @@ function overlaps(a: Bounds | null, b: Bounds) {
   return !!a && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
 }
 
+function fullyInView(bounds: Bounds | null, viewport: Bounds) {
+  return !!bounds && bounds.left >= viewport.left && bounds.right <= viewport.right &&
+    bounds.top >= viewport.top && bounds.bottom <= viewport.bottom
+}
+
 // FLM-1488: even the first visible divider frames give its label priority over the date.
 test('narrow unread entry keeps its label clear and restores the date action while scrolling back', async ({ page, browserName }) => {
   await seedNarrowUnread(page)
@@ -185,6 +190,9 @@ test('narrow unread entry keeps its label clear and restores the date action whi
   await settle(page)
   const frames = await stopCapture()
   await test.info().attach('unread-entry-frames', { body: JSON.stringify(frames), contentType: 'application/json' })
+  const landing = frames.find(frame => fullyInView(frame.label, frame.viewport))
+  expect(landing, 'the sampler must capture the divider fully in view').toBeDefined()
+  expect(fullyInView(landing!.message, landing!.viewport), 'the first unread message must already be in view on the first fully visible divider frame').toBe(true)
   const intersectingFrames = frames.filter(frame => overlaps(frame.capsule, frame.label))
   expect(intersectingFrames.length, 'the fixture must land the label in the painted date slot').toBeGreaterThan(0)
   expect.soft(intersectingFrames.filter(frame => frame.capsulePainted).length, 'no entry frame may paint the date capsule over the unread label').toBe(0)
