@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import { XMPPClient, bindStoresForTesting } from './XMPPClient'
 import { createMockXmppClient, createMockStores, type MockXmppClient } from './test-utils'
@@ -40,19 +41,19 @@ describe('search preparation during sign-in', () => {
   it.each(['initSearchIndex', 'backfillFromMessageCache'] as const)('does not recapture another account after %s', async step => {
     let release!: () => void
     const pending = new Promise<void>(resolve => { release = resolve })
-    let finished!: () => void
-    const stopped = new Promise<void>(resolve => { finished = resolve })
-    const capture = storageScope.captureStorageScope
-    vi.spyOn(storageScope, 'captureStorageScope').mockImplementationOnce(() => {
-      const captured = capture()
-      return { ...captured, isCurrent() { const current = captured.isCurrent(); finished(); return current } }
+    let markStarted!: () => void
+    const started = new Promise<void>(resolve => { markStarted = resolve })
+    vi.mocked(index[step]).mockImplementationOnce(async () => {
+      markStarted()
+      await pending
     })
-    vi.mocked(index[step]).mockImplementationOnce(async () => { await pending })
     await signIn()
+    await started
     storageScope.setStorageScopeJid('other@example.test')
     storageScope.setStorageScopeJid('search@example.test')
     release()
-    await stopped
+    // All remaining search operations are already-resolved promises; drain them before asserting absence.
+    await setImmediate()
     expect(index.backfillFromMessageCache).toHaveBeenCalledTimes(step === 'initSearchIndex' ? 0 : 1)
     expect(index.migrateSearchPostings).not.toHaveBeenCalled()
     expect(index.migrateSearchFilters).not.toHaveBeenCalled()
