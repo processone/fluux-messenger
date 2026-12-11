@@ -125,7 +125,7 @@ export function createPlan(changes, cwd = root) {
       'openssl_mobile_hybrid_xmpp', '--', '--ignored', '--nocapture'], reason, { requires: 'openssl-xmpp-fixture' })
   const platform = reason => {
     npm('test:platform', reason)
-    notes.add('Platform contracts use mocks. Native changes still require the relevant unsigned build and isolated application/device scenario; this command never signs or installs an app.')
+    notes.add('Platform contracts use mocks. Native changes still require the relevant unsigned build and isolated application/device scenario; this command never signs or installs an app on a physical device.')
   }
   const iosGeneration = reason => {
     npm('test:ios-project', reason)
@@ -166,6 +166,11 @@ export function createPlan(changes, cwd = root) {
     npm('test:package --workspace=@fluux/sdk', reason)
   }
 
+  const sidebarLab = reason => {
+    add('ios-sidebar', 'bash', ['scripts/native-tests/ios-sidebar/matrix.sh'], reason, { requires: 'sidebar' })
+    platform(reason)
+  }
+
   for (const { path, status } of changes) {
     const reason = `${status} ${path}`
     // Before every rule that can end a path's routing early, such as the unanchored native
@@ -200,6 +205,12 @@ export function createPlan(changes, cwd = root) {
     if (path.startsWith('scripts/native-tests/ios-widgets/')) {
       widgetLab(reason); platform(reason); continue
     }
+    if (path.startsWith('scripts/native-tests/ios-sidebar/')) {
+      sidebarLab(reason)
+      continue
+    }
+    if (/\/sidebar-components\/(ConversationList|RoomsList|SidebarListMenu|SidebarTouchAlternateActivation|useIosSidebarTouchRelease)\.(?:test\.)?tsx?$/.test(path)
+        || path === `${app}/scripts/ios-simulator-archive.mjs` || path === `${app}/scripts/tauri-ios-simulator.mjs`) sidebarLab(reason)
     const removed = status === 'D' || status === 'R'
     // The OpenPGP package has its own suite and the app consumes it from source, so its files
     // select the package tests plus the app family; its golden key files are also read by Rust.
@@ -398,9 +409,10 @@ export function createPlan(changes, cwd = root) {
     result.push({ id: 'test:local:policy', command: 'npm', args: ['run', 'test:local:policy'], reasons: ['Validate the routing policy before selecting tests'] })
   }
   if (needsSdk) result.push({ id: 'build:sdk', command: 'npm', args: ['run', 'build:sdk'], reasons: ['SDK examples and package consumers require fresh dist'] })
-  if (typecheck || omemoSuite) result.push({ id: 'build:omemo', command: 'npm', args: ['run', 'build', '--workspace=@fluux/omemo'], reasons: [
+  if (typecheck || omemoSuite || steps.has('ios-sidebar')) result.push({ id: 'build:omemo', command: 'npm', args: ['run', 'build', '--workspace=@fluux/omemo'], reasons: [
     ...(typecheck ? ['The OMEMO plugin type check resolves @fluux/omemo through its compiled declarations'] : []),
     ...(omemoSuite ? ['The OMEMO plugin suite resolves @fluux/omemo through its compiled output'] : []),
+    ...(steps.has('ios-sidebar') ? ['The simulator app build resolves compiled OMEMO declarations'] : []),
   ] })
   for (const name of ['sdk', 'app']) {
     const sources = [...related[name]].filter(path => !/\.test\.tsx?$/.test(path)).map(path => resolve(cwd, path))
@@ -469,8 +481,8 @@ export function checkRequirement(requirement, cwd, env = process.env, host = pro
   if (requirement === 'photos' && (!env.FLUUX_PHOTO_FIXTURES || !existsSync(env.FLUUX_PHOTO_FIXTURES) || !statSync(env.FLUUX_PHOTO_FIXTURES).isDirectory())) {
     throw new Error('Missing photo evidence: set FLUUX_PHOTO_FIXTURES to real JPEG/HEIC fixtures; a skipped test is not validation')
   }
-  if (requirement === 'share' || requirement === 'diagnostic' || requirement === 'widgets') {
-    const variable = { share: 'FLUUX_SHARE_RESULTS', diagnostic: 'FLUUX_DIAGNOSTIC_RESULTS', widgets: 'FLUUX_WIDGETS_RESULTS' }[requirement]
+  if (['share', 'diagnostic', 'widgets', 'sidebar'].includes(requirement)) {
+    const variable = { share: 'FLUUX_SHARE_RESULTS', diagnostic: 'FLUUX_DIAGNOSTIC_RESULTS', widgets: 'FLUUX_WIDGETS_RESULTS', sidebar: 'FLUUX_SIDEBAR_RESULTS' }[requirement]
     const destination = env[variable]
     if (!destination || !isAbsolute(destination)) throw new Error(`Set ${variable} to an absolute output directory outside the project`)
     // Resolve existing ancestors, so a symlink cannot redirect evidence into the project.
@@ -479,6 +491,11 @@ export function checkRequirement(requirement, cwd, env = process.env, host = pro
     const output = resolve(realpathSync(ancestor), relative(ancestor, resolve(destination)))
     const local = relative(realpathSync(cwd), output)
     if (!local || (!local.startsWith(`..${sep}`) && local !== '..' && !isAbsolute(local))) throw new Error(`${variable} must be outside the project`)
+    if (requirement === 'sidebar') {
+      if (!existsSync(output) || !statSync(output).isDirectory()) throw new Error(`${variable} must be an existing directory`)
+      const check = spawnSync('bash', ['scripts/native-tests/ios-sidebar/matrix.sh', '--check'], { cwd, env, encoding: 'utf8' })
+      if (check.status !== 0) throw new Error(`Missing native sidebar prerequisites: ${check.stderr?.trim() || check.error?.message || check.signal}`)
+    }
   }
 }
 

@@ -20,9 +20,9 @@ export function useIosSidebarTouchRelease() {
 
     if (event.type === 'touchstart') {
       const touch = event.changedTouches[0]
-      active.current = event.touches.length === 1 && touch
-        ? { row: event.currentTarget, id: touch.identifier, x: touch.clientX, y: touch.clientY, moved: false }
-        : null
+      if (event.touches.length === 1 && touch) {
+        active.current = { row: event.currentTarget, id: touch.identifier, x: touch.clientX, y: touch.clientY, moved: false }
+      }
       return
     }
 

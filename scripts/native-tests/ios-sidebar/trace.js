@@ -83,19 +83,22 @@ const sidebarTrace = (() => {
   let seq = 0;
   const events = [];
   const push = x => { events.push({seq:++seq,time:performance.now(),...x}); if(events.length>160) events.shift(); };
-  for(const type of ['touchstart','touchmove','touchcancel','touchend','pointercancel','click','scroll']) {
+  for(const type of ['touchstart','touchmove','touchcancel','touchend','pointerdown','pointercancel','click','scroll']) {
     document.addEventListener(type, ev => {
       const p = ev.changedTouches?.[0] || ev, pos = Number.isFinite(p.clientX) ? [p.clientX,p.clientY] : null;
       const hit = pos && document.elementFromPoint(...pos), r = ev.target?.closest?.(rowSel), l = listFor(r);
-      push({type, pos, target:describe(ev.target), hit:describe(hit), trusted:ev.isTrusted, detail:ev.detail, pointerType:ev.pointerType, touchId:p.identifier, cancelable:ev.cancelable,
+      push({type, pos, target:describe(ev.target), hit:describe(hit), trusted:ev.isTrusted, detail:ev.detail, pointerType:ev.pointerType, touchId:p.identifier, pointerId:ev.pointerId, cancelable:ev.cancelable,
         inRow:type==='touchstart' && !!(pos && r && l && inRect(pos,clip(r),2) && inRect(pos,clip(l),2)),
         menu:!!document.querySelector(menuSel), top:ev.target?.classList?.contains('sidebar-scroll') ? ev.target.scrollTop : undefined });
     },{capture:true,passive:true});
   }
   // React handles touchend on the app root. Read cancellation after that handler.
-  window.addEventListener('touchend', event => {
-    push({type:'release-default', trusted:event.isTrusted, touchId:event.changedTouches[0]?.identifier, prevented:event.defaultPrevented});
-  },{passive:true});
+  for (const type of ['touchend', 'touchcancel']) {
+    window.addEventListener(type, event => {
+      push({type: type === 'touchend' ? 'release-default' : 'cancel-default', trusted:event.isTrusted,
+        touchId:event.changedTouches[0]?.identifier, prevented:event.defaultPrevented});
+    },{passive:true});
+  }
   let menu = false;
   new MutationObserver(() => {
     const next = !!document.querySelector(menuSel);
@@ -136,7 +139,7 @@ const sidebarTrace = (() => {
   while (true) {
     try {
       const response = await fetch(url+'sample', {method:'POST', headers:{'Content-Type':'text/plain'},
-        body: JSON.stringify({shell:shell(), states:{chat:p.state('chat'),archive:p.state('archive'),room:p.state('room')}, trace:p.trace()})});
+        body: JSON.stringify({pairing:sidebarPairing,shell:shell(), states:{chat:p.state('chat'),archive:p.state('archive'),room:p.state('room')}, trace:p.trace()})});
       const command = await response.json();
       if (command && ['center','fill'].includes(command.action) && ['chat','archive','room'].includes(command.kind)) p[command.action](command.kind);
     } catch {

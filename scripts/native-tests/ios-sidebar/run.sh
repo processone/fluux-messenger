@@ -1,20 +1,19 @@
 #!/bin/bash
 set -euo pipefail
 
-if [[ $# -lt 2 ]]; then
-  echo "Usage: $0 /path/to/Fluux.app /path/to/new-results [xcodebuild test options]" >&2
+if [[ $# -lt 4 ]]; then
+  echo "Usage: $0 /path/to/Fluux.app /path/to/pairing /path/to/new-results two|slide [xcodebuild test options]" >&2
   exit 2
 fi
 app=$(cd "$1" && pwd)
-mkdir "$2"
-out=$(cd "$2" && pwd)
-shift 2
+pairing="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"
+mkdir "$3"
+out=$(cd "$3" && pwd)
+layout=$4
+shift 4
 cd "$(dirname "$0")"
 [[ $(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist") == net.processone.fluux.demo ]]
-if curl -fsS --max-time 1 http://127.0.0.1:45895/sidebar/health >/dev/null 2>&1; then
-  echo 'The sidebar trace relay is already in use.' >&2
-  exit 1
-fi
+cp -R App Tests project.yml "$out"
 
 sim='' relay='' sim_stop='' relay_stop=''
 register_stop() {
@@ -37,17 +36,18 @@ cleanup() {
     wait "$relay" 2>/dev/null || true
     [[ -z "$relay_stop" ]] || infinitary-stops-axi drop "$relay_stop" || true
   fi
+  rm -f "$out/Tests/RelayConfig.swift"
   trap - EXIT
   exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-python3 relay.py "$out/trace.jsonl" >"$out/relay.log" 2>&1 &
+python3 relay.py "$out/trace.jsonl" "$pairing" "$out/Tests/RelayConfig.swift" "$layout" >"$out/relay.log" 2>&1 &
 relay=$!
 relay_stop=$(register_stop 'Sidebar test loopback relay' "kill $relay 2>/dev/null || true")
 for attempt in {1..20}; do
-  if curl -fsS --max-time 1 http://127.0.0.1:45895/sidebar/health >/dev/null 2>&1; then break; fi
+  if [[ -s "$out/Tests/RelayConfig.swift" ]] && kill -0 "$relay" 2>/dev/null; then break; fi
   if ! kill -0 "$relay" 2>/dev/null || [[ "$attempt" == 20 ]]; then
     cat "$out/relay.log" >&2
     echo 'Could not start the sidebar trace relay.' >&2
@@ -60,7 +60,6 @@ sim_stop=$(register_stop 'Disposable sidebar simulator' "xcrun simctl shutdown $
 xcrun simctl boot "$sim"
 xcrun simctl bootstatus "$sim" -b
 xcrun simctl install "$sim" "$app"
-cp -R App Tests project.yml "$out"
 xcodegen generate --spec "$out/project.yml"
 xcodebuild -project "$out/SidebarShellProbe.xcodeproj" -scheme SidebarShellProbe \
   -destination "platform=iOS Simulator,id=$sim" -derivedDataPath "$out/Build" \

@@ -197,6 +197,13 @@ test('Swift and native test fixtures route to their runtime owner rather than Vi
     assert.ok(!ids(lab).includes('full:app') && !ids(lab).includes('full:sdk'), path)
   }
   assert.throws(() => checkRequirement('widgets', root, {}, 'darwin'), /FLUUX_WIDGETS_RESULTS/)
+  const sidebar = planFor(['scripts/native-tests/ios-sidebar/Tests/SidebarTests.swift'])
+  const sidebarSuite = sidebar.steps.find(step => step.id === 'ios-sidebar')
+  assert.deepEqual(sidebarSuite?.args, ['scripts/native-tests/ios-sidebar/matrix.sh'])
+  assert.equal(sidebarSuite?.requires, 'sidebar')
+  assert.ok(ids(sidebar).includes('build:sdk') && ids(sidebar).includes('build:omemo'))
+  assert.ok(!ids(sidebar).includes('full:app') && !ids(sidebar).includes('full:sdk'))
+  assert.throws(() => checkRequirement('sidebar', root, {}, 'darwin'), /FLUUX_SIDEBAR_RESULTS/)
   const diagnostic = planFor(['scripts/native-tests/ios-diagnostic/UITests.swift'])
   assert.ok(ids(diagnostic).includes('test:ios-diagnostic'))
   assert.ok(ids(diagnostic).includes('test:ios-notifications'))

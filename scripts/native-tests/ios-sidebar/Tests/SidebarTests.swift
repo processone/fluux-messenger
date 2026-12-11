@@ -33,8 +33,8 @@ final class SidebarTests: XCTestCase {
             let time: Double
             let pos: [Double]?
             let target, hit, pointerType: String?
-            let trusted, inRow, prevented: Bool?
-            let touchId: Int?
+            let trusted, inRow, prevented, cancelable: Bool?
+            let touchId, pointerId: Int?
         }
         let seq: Int
         let now: Double
@@ -65,7 +65,9 @@ final class SidebarTests: XCTestCase {
         let done = DispatchSemaphore(value: 0)
         let url = try XCTUnwrap(URL(string: route, relativeTo: relay))
         let received = NSMutableData()
-        let task = client.dataTask(with: URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)) { data, reply, _ in
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 1)
+        request.setValue(RelayConfig.authorization, forHTTPHeaderField: "Authorization")
+        let task = client.dataTask(with: request) { data, reply, _ in
             if (reply as? HTTPURLResponse)?.statusCode == 200, let data { received.append(data) }
             done.signal()
         }
@@ -132,7 +134,7 @@ final class SidebarTests: XCTestCase {
             let state = try value.state(kind)
             guard state.ready, state.nav != nil, state.viewport.count == 2 else { return false }
             return orientation.isLandscape
-                ? state.viewport[0] > state.viewport[1] && state.compact && ["two", "slide"].contains(state.panes)
+                ? state.viewport[0] > state.viewport[1] && state.compact && state.panes == RelayConfig.landscape
                 : state.viewport[0] < state.viewport[1] && state.panes == "one"
         }
         XCTAssertTrue(first.shell.tauri)
@@ -189,6 +191,9 @@ final class SidebarTests: XCTestCase {
             XCTAssertTrue(before.archived)
         }
         XCTAssertFalse(before.rightThread, "A selected target would hide the navigation regression")
+        if orientation.isLandscape && RelayConfig.landscape == "slide" {
+            XCTAssertEqual(before.overlay, true, "The compact landscape backdrop must be visible before touching the row")
+        }
         let from = try XCTUnwrap(before.row)
         let bounds = try XCTUnwrap(before.list)
         let direction = bounds[2]-from[0] >= 54 ? 1.0 : -1.0
@@ -289,13 +294,29 @@ final class SidebarTests: XCTestCase {
         let drag = try XCTUnwrap(centered.drag, "A vertical scroll path should start inside the row")
         let bookmark = try reading().trace.seq
         try coordinate(drag[0], centered).press(forDuration: 0.04, thenDragTo: coordinate(drag[1], centered), withVelocity: .fast, thenHoldForDuration: 0.08)
-        _ = try waitFor("A vertical drag moves the actual sidebar list") { value in
-            abs((try value.state(kind).top ?? 0) - (centered.top ?? 0)) > 8
+        _ = try waitFor("Native scroll moves the list and ends the tracked touch") { value in
+            let events = value.events(since: bookmark)
+            guard let id = events.first(where: { $0.type == "touchstart" && $0.trusted == true && $0.target == kind.id })?.touchId else { return false }
+            let ended = events.contains { ($0.type == "release-default" || $0.type == "cancel-default") && $0.touchId == id }
+            let offset = try value.state(kind).top ?? 0
+            return ended && abs(offset - (centered.top ?? 0)) > 8
         }
         let moved = try reading("save/\(stage)-scroll")
         let events = moved.events(since: bookmark)
-        _ = try requireRowStart(kind, events, at: drag[0])
-        XCTAssertTrue(events.contains { ($0.type == "touchcancel" || $0.type == "pointercancel") && $0.trusted == true })
+        let start = try requireRowStart(kind, events, at: drag[0])
+        let id = try XCTUnwrap(start.touchId)
+        let terminal = try XCTUnwrap(events.first {
+            ["touchend", "touchcancel"].contains($0.type) && $0.trusted == true && $0.target == kind.id && $0.touchId == id
+        })
+        if terminal.type == "touchend" {
+            let pointer = try XCTUnwrap(events.first { $0.type == "pointerdown" && $0.target == kind.id && $0.trusted == true }?.pointerId)
+            XCTAssertTrue(events.contains { $0.type == "pointercancel" && $0.pointerId == pointer && $0.target == kind.id && $0.trusted == true })
+            XCTAssertEqual(terminal.cancelable, false, "Native scrolling owns this release")
+        }
+        let terminalDefault = try XCTUnwrap(events.first {
+            $0.type == (terminal.type == "touchend" ? "release-default" : "cancel-default") && $0.touchId == id && $0.trusted == true
+        })
+        XCTAssertEqual(terminalDefault.prevented, false)
         let after = try moved.state(kind)
         XCTAssertFalse(after.menu)
         XCTAssertEqual(after.title, centered.title)

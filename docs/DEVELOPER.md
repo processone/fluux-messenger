@@ -126,6 +126,7 @@ script `scripts/test-affected.sh` uses this same implementation, not another rul
 | `ShareViewController.swift`, share integration fixtures/schemes | `test:ios-extensions`, `test:ios-share`, `macos-share.test.mjs` and platform contracts |
 | iOS widget, `UnreadList.swift`, `NotificationService.swift`, push extension sources, widget lab files | `test:ios-widgets` (simulator widget lab) beside the checks below |
 | Push/NotificationAvatars/NotificationPreviews, notification fixtures | `test:ios-notifications` and platform contracts; diagnostic integration fixtures also run `test:ios-diagnostic` |
+| iOS sidebar rows, touch guard, simulator fixture or archive builder | [Unsigned iOS sidebar matrix](../scripts/native-tests/ios-sidebar/README.md) and platform contracts; set `FLUUX_SIDEBAR_RESULTS` outside the checkout |
 | iOS project/generation/configuration | Project/generated-file/extension contracts and conservative fallback; review additional native steps |
 | TLS, Cargo/build features, native permissions or Tauri configuration | Native crate and production-TLS suites, TLS/feature guards, platform and generation contracts, full JavaScript families |
 | Dependency/lockfile/patch, configuration, setup, deletion/rename, unknown | Full potentially affected families; unknown scope keeps tests + typecheck + build. The root `package-lock.json` also runs the OMEMO library, OMEMO plugin and OpenPGP package suites, whose dependencies it pins |
