@@ -487,6 +487,77 @@ describe('XEP-0490 stashed marker lock', () => {
       }
     })
 
+    // FLM-1236: a publish reply is not a newer node observation than a notification received during the IQ.
+    it('keeps the newer notification and its recount after a late publish reply', async () => {
+      const first = { ...C_P0, ownArchiveId: C_P0.stanzaId!, ownArchiveBy: OWN_BARE }
+      const newer = { ...C_U1, ownArchiveId: C_U1.stanzaId!, ownArchiveBy: OWN_BARE }
+      const next = { ...C_U2, ownArchiveId: C_U2.stanzaId!, ownArchiveBy: OWN_BARE }
+      expect(await messageCache.saveMessages('chat', [C_ANCHOR, first, newer, next])).toBe(true)
+      readChatUpTo(makeReadPointer(first, 'chat'), 9)
+      chatStore.setState(({ messages }) => ({ messages: new Map(messages).set(CID, [newer, next]) }))
+      const verdicts = recountVerdicts(CID)
+      const read = messageCache.readChatMessageByArchiveId
+      const count = messageCache.countUnreadInArchive
+      let releaseReply!: () => void
+      let releaseRead!: () => void
+      let releaseCount!: () => void
+      const reply = new Promise<void>(resolve => { releaseReply = resolve })
+      const heldRead = new Promise<void>(resolve => { releaseRead = resolve })
+      const heldCount = new Promise<void>(resolve => { releaseCount = resolve })
+      const probe = vi.spyOn(messageCache, 'readChatMessageByArchiveId').mockImplementationOnce(async (jid, id) => {
+        await heldRead
+        return read(jid, id)
+      })
+      const recount = vi.spyOn(messageCache, 'countUnreadInArchive').mockImplementationOnce(async (...[kind, jid, range, isVisible]) => {
+        if (kind === 'room') return count('room', jid, range, isVisible)
+        const result = await count('chat', jid, range)
+        await heldCount
+        return result
+      })
+      const client = makeClient([])
+      client.internal.mds.publishDisplayed.mockImplementationOnce(() => reply)
+      connectionStore.setState({ status: 'online', jid: OWN_JID } as never)
+      const cleanup = setupMdsSideEffects(client as never)
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        client._emit('sessionPhase', sessionPhase.fresh())
+        await vi.advanceTimersByTimeAsync(1_500)
+        expect(client.internal.mds.publishDisplayed.mock.calls).toEqual([[CID, first.ownArchiveId, OWN_BARE]])
+
+        remoteDisplayed(client, CID, first.ownArchiveId)
+        expect(probe).toHaveBeenCalledWith(CID, first.ownArchiveId)
+        expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(first.ownArchiveId)
+        remoteDisplayed(client, CID, newer.ownArchiveId)
+        await vi.waitFor(() => expect(recount).toHaveBeenCalledOnce(), WAIT)
+        expect(chatMeta()?.readPointer?.identity.messageId).toBe(newer.id)
+        expect(chatMeta()?.unreadCount).toBe(9)
+
+        releaseReply()
+        await reply
+        releaseCount()
+        await recount.mock.results[0].value
+        expect(chatMeta()?.unreadCount).toBe(1)
+        expect(verdicts).toContainEqual({ status: 'counted', count: 1, previousCount: 9 })
+        expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(first.ownArchiveId)
+
+        chatStore.setState(({ conversationMeta }) => ({ conversationMeta: new Map(conversationMeta).set(CID, {
+          ...conversationMeta.get(CID)!, readPointer: makeReadPointer(next, 'chat'),
+        }) }))
+        await vi.advanceTimersByTimeAsync(1_500)
+        expect(client.internal.mds.publishDisplayed.mock.calls).toEqual([
+          [CID, first.ownArchiveId, OWN_BARE], [CID, next.ownArchiveId, OWN_BARE],
+        ])
+      } finally {
+        cleanup()
+        releaseReply()
+        releaseRead()
+        releaseCount()
+        await probe.mock.results[0]?.value
+        await recount.mock.results[0]?.value
+        vi.useRealTimers()
+      }
+    })
+
     // FLM-1236: re-delivery can re-arm the unread lock without changing the saved stash ID.
     it('does not commit a running recount after the pending marker becomes current again', async () => {
       const pending = { ...chatRow('c-later', 'peer-later', 8_000), ownArchiveBy: OWN_BARE, ownArchiveId: 'c-s-hole' }

@@ -365,11 +365,14 @@ export function setupMdsSideEffects(
       }
       if (decision === 'skip') continue
       const accountJid = ownBareJid()
+      const revisionAtPublish = lastKnownNodeRevision.get(jid) ?? 0
       const claim = beginLocallyPublishedDisplayed(accountJid, jid, ordered.readPointer)
       try {
         await client.internal.mds.publishDisplayed(jid, stanzaId, by)
         claim.settle('published')
         if (!stillCurrent()) return
+        // The reply confirms our write, not the current node value after a different notification.
+        if ((lastKnownNodeRevision.get(jid) ?? 0) > revisionAtPublish && lastKnownNodeStanzaId.get(jid) !== stanzaId) continue
         if (!isRoom(jid)) chatReadTracker.noteVerifiedChatMarker(jid, ordered.readPointer)
         recordKnownNodeStanzaId(jid, stanzaId)
       } catch (error) {
