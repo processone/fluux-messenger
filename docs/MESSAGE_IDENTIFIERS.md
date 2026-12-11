@@ -476,7 +476,8 @@ What a caller should do with a missing archive id:
   use the generic stanza ID only for a legacy row without a known archive pair. A resident legacy
   alias cannot settle a displayed marker until the scoped cache has been checked successfully.
   Before comparing a legacy publish candidate with a verified node position, check the candidate
-  against the same archive too; its alias timestamp may describe a different row.
+  against the same archive too. Only a verified pair can replace the candidate’s order; a cached
+  legacy hit with the same generic ID may describe a different row.
 - **Do not establish identity from a clock alone.** Archive or occupant disagreement separates
   occurrences. Timestamp equality only corroborates the other evidence required for legacy room
   confirmation (§2); missing proof can keep uncertain rows separate. The delivery-channel clause

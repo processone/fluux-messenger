@@ -382,7 +382,10 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
   const observedChatMarkers = new Map<string, { stanzaId: string; verified?: ReadPointer }>()
   const observeChatMarker = (entityId: string, stanzaId: string): void => {
     if (observedChatMarkers.get(entityId)?.stanzaId !== stanzaId) observedChatMarkers.set(entityId, { stanzaId })
-    forgetSupersededMarker(scopeKey(entityId), stanzaId)
+    const scope = scopeKey(entityId)
+    const restoresLock = isMarkerSuperseded(scope, stanzaId) && ports.storage.read(entityId)?.pendingRemoteMarker === stanzaId
+    forgetSupersededMarker(scope, stanzaId)
+    if (restoresLock) bumpUnreadInputVersion(entityId)
   }
   const noteSupersededStash = (entityId: string, stanzaId: string): void => {
     if (observedChatMarkers.get(entityId)?.stanzaId !== stanzaId) noteSupersededMarker(scopeKey(entityId), stanzaId)

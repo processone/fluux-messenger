@@ -277,7 +277,7 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
   })
 
   // FLM-1236: a legacy timestamp cannot order a different account archive occurrence.
-  it.each(['at enqueue', 'at flush', 'confirmed miss'] as const)('checks a legacy candidate against a verified off-window node: %s', async (when) => {
+  it.each(['at enqueue', 'at flush', 'confirmed miss', 'unrelated legacy hit'] as const)('checks a legacy candidate against a verified off-window node: %s', async (when) => {
     const nodeId = 'archive-juliet-5'
     const candidateId = 'archive-juliet-3'
     const node = { ...chatMessage(EXACT_CHAT, 'message-5', 'peer-stamp-5', 5_000),
@@ -285,7 +285,10 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
     const older = { ...chatMessage(EXACT_CHAT, 'message-3', 'peer-stamp-3', 3_000),
       ownArchiveId: candidateId, ownArchiveBy: OWN_BARE }
     const alias = chatMessage(EXACT_CHAT, 'message-9', candidateId, 9_000)
-    expect(await messageCache.saveMessages('chat', when === 'confirmed miss' ? [node] : [node, older])).toBe(true)
+    const publishes = when === 'confirmed miss' || when === 'unrelated legacy hit'
+    const cached = when === 'unrelated legacy hit' ? [node, chatMessage(EXACT_CHAT, older.id, candidateId, 3_000)]
+      : when === 'confirmed miss' ? [node] : [node, older]
+    expect(await messageCache.saveMessages('chat', cached)).toBe(true)
     const store = chatStore.getState()
     store.addConversation({ id: EXACT_CHAT, name: 'Juliet', type: 'chat', unreadCount: 0 })
     chatStore.setState({ messages: new Map([[EXACT_CHAT, [alias]]]) })
@@ -320,18 +323,92 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
         await read.mock.results[read.mock.calls.findIndex(([, id]) => id === candidateId)].value
       }
       await vi.advanceTimersByTimeAsync(1_500)
-      if (when === 'at flush' || when === 'confirmed miss') {
-        const checkCount = when === 'at flush' ? 1 : 2
-        const probes = () => read.mock.calls.flatMap(([, id], i) => id === candidateId ? [read.mock.results[i].value] : [])
-        await vi.waitFor(() => expect(probes()).toHaveLength(checkCount))
-        await Promise.all(probes())
+      if (when === 'at flush') {
+        await vi.waitFor(() => expect(read).toHaveBeenCalledWith(EXACT_CHAT, candidateId))
+        await read.mock.results[read.mock.calls.findIndex(([, id]) => id === candidateId)].value
       }
-      if (when === 'confirmed miss') {
-        expect(client.internal.mds.publishDisplayed).toHaveBeenCalledWith(EXACT_CHAT, candidateId, OWN_BARE)
+      if (publishes) {
+        await vi.waitFor(() => expect(client.internal.mds.publishDisplayed).toHaveBeenCalledWith(EXACT_CHAT, candidateId, OWN_BARE))
       } else {
         expect(client.internal.mds.publishDisplayed).not.toHaveBeenCalled()
       }
     } finally {
+      cleanup()
+      vi.useRealTimers()
+    }
+  })
+
+  // FLM-1236: drained positions belong to the account and session that queued them.
+  it.each([
+    { stage: 'cache read', account: 'different account' },
+    { stage: 'cache read', account: 'same account' },
+    { stage: 'publish IQ', account: 'different account' },
+    { stage: 'publish IQ', account: 'same account' },
+  ] as const)('drops the remaining drained positions after reconnect during a $stage ($account)', async ({ stage, account }) => {
+    const nodeId = 'archive-juliet-5'
+    const node = { ...chatMessage(EXACT_CHAT, 'message-5', 'peer-stamp-5', 5_000),
+      ownArchiveId: nodeId, ownArchiveBy: OWN_BARE }
+    const first = chatMessage(EXACT_CHAT, 'message-7', 'archive-juliet-7', 7_000)
+    const second = chatMessage(FALLBACK_CHAT, 'message-8', 'archive-benvolio-8', 8_000)
+    const nextOwner = account === 'same account' ? OWN_BARE : 'mercutio@montague.example'
+    const nextChat = 'tybalt@capulet.example'
+    const next = chatMessage(nextChat, 'message-11', 'archive-tybalt-11', 11_000)
+    expect(await messageCache.saveMessageWithResult('chat', node)).toBe(true)
+    const store = chatStore.getState()
+    store.addConversation({ id: EXACT_CHAT, name: 'Juliet', type: 'chat', unreadCount: 0 })
+    store.addConversation({ id: FALLBACK_CHAT, name: 'Benvolio', type: 'chat', unreadCount: 0 })
+    const client = makeClient()
+    connectionStore.setState({ status: 'online', jid: OWN_JID } as never)
+    const cleanup = setupMdsSideEffects(client as never)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const read = messageCache.readChatMessageByArchiveId
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const cache = vi.spyOn(messageCache, 'readChatMessageByArchiveId').mockImplementation(async (jid, id) => {
+      const answer = await read(jid, id)
+      if (stage === 'cache read' && id === first.stanzaId) await hold
+      return answer
+    })
+    if (stage === 'publish IQ') client.internal.mds.publishDisplayed.mockImplementationOnce(() => hold)
+    const advance = (jid: string, message: Message) => {
+      chatStore.setState(({ conversationMeta }) => ({ conversationMeta: new Map(conversationMeta).set(jid, {
+        ...conversationMeta.get(jid)!, readPointer: makeReadPointer(message, 'chat'),
+      }) }))
+    }
+    try {
+      client._emit('sessionPhase', sessionPhase.fresh())
+      await vi.advanceTimersByTimeAsync(0)
+      advance(EXACT_CHAT, first)
+      advance(FALLBACK_CHAT, second)
+      await vi.advanceTimersByTimeAsync(0)
+      if (stage === 'cache read') {
+        store.applyRemoteDisplayed(EXACT_CHAT, nodeId)
+        client._emit('read:displayed-synced', { conversationId: EXACT_CHAT, stanzaId: nodeId })
+        await store.resolvePendingRemoteDisplayedFromCache(EXACT_CHAT)
+      }
+      await vi.advanceTimersByTimeAsync(1_500)
+      if (stage === 'cache read') expect(cache).toHaveBeenCalledWith(EXACT_CHAT, first.stanzaId)
+      const alreadySent = stage === 'publish IQ' ? [[EXACT_CHAT, first.stanzaId, OWN_BARE]] : []
+      expect(client.internal.mds.publishDisplayed.mock.calls).toEqual(alreadySent)
+
+      connectionStore.setState({ status: 'offline' } as never)
+      setStorageScopeJid(nextOwner)
+      store.reset()
+      connectionStore.setState({ status: 'online', jid: account === 'same account' ? OWN_JID : `${nextOwner}/desktop` } as never)
+      client._emit('sessionPhase', sessionPhase.fresh())
+      await vi.advanceTimersByTimeAsync(0)
+      store.addConversation({ id: nextChat, name: 'Tybalt', type: 'chat', unreadCount: 0 })
+      advance(nextChat, next)
+      await vi.advanceTimersByTimeAsync(1_500)
+      const expected = [...alreadySent, [nextChat, next.stanzaId, nextOwner]]
+      expect(client.internal.mds.publishDisplayed.mock.calls).toEqual(expected)
+
+      release()
+      if (stage === 'cache read') await cache.mock.results[cache.mock.calls.findIndex(([, id]) => id === first.stanzaId)].value
+      await vi.advanceTimersByTimeAsync(0)
+      expect(client.internal.mds.publishDisplayed.mock.calls).toEqual(expected)
+    } finally {
+      release()
       cleanup()
       vi.useRealTimers()
     }

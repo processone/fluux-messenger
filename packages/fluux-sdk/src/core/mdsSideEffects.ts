@@ -49,7 +49,7 @@ import { getRoomModerationId } from '../utils/roomStanzaId'
 import { getBareJid } from './jid'
 import { beginLocallyPublishedDisplayed } from './localMdsPublishes'
 import { logInfo } from './logger'
-import { getStorageScopeJid } from '../utils/storageScope'
+import { captureStorageScope, getStorageScopeJid } from '../utils/storageScope'
 import { selectChatArchiveRow } from '../utils/messageIdentity'
 import { readChatMessageByArchiveId } from '../utils/messageCache'
 
@@ -211,10 +211,11 @@ export function setupMdsSideEffects(
   function checkLegacyCandidate(jid: string, publish: PublishPosition): Promise<PublishPosition | undefined> | undefined {
     const nodeId = lastKnownNodeStanzaId.get(jid)
     if (!nodeId || nodeId === publish.stanzaId || !verifiedChatNode(jid, nodeId) || hasChatArchiveAuthority(publish.readPointer)) return
-    const resident = selectChatArchiveRow(conversationMessages(jid), publish.stanzaId, ownBareJid(), false)
+    const owner = ownBareJid()
+    const resident = selectChatArchiveRow(conversationMessages(jid), publish.stanzaId, owner, false)
     const ordered = (row: typeof resident | null): PublishPosition | undefined => {
       if (row === null) return undefined
-      if (!row) return publish
+      if (!row || row.ownArchiveId !== publish.stanzaId || row.ownArchiveBy !== owner) return publish
       const readPointer = makeReadPointer(row, 'chat')
       // A claim on a legacy row cannot extend reading past that row's order.
       if (isAhead(readPointer, publish.readPointer)) return undefined
@@ -303,8 +304,14 @@ export function setupMdsSideEffects(
    * instead of retrying the same failing IQ on every metadata change.
    */
   async function doPublish(): Promise<void> {
-    if (!syncEnabled) return
-    if (connectionStore.getState().status !== 'online') return
+    const epoch = sessionEpoch
+    const scope = captureStorageScope()
+    const { jid: owner } = connectionStore.getState()
+    const stillCurrent = () => {
+      const { jid, status } = connectionStore.getState()
+      return !disposed && syncEnabled && sessionEpoch === epoch && status === 'online' && jid === owner && scope.isCurrent()
+    }
+    if (!stillCurrent()) return
 
     const entries = dirty.flush()
     // Reopen the window immediately so advances during the awaits below buffer.
@@ -341,13 +348,10 @@ export function setupMdsSideEffects(
       const check = checkLegacyCandidate(jid, publish)
       let ordered = publish
       if (check) {
-        const epoch = sessionEpoch
-        const owner = ownBareJid()
-        const scope = getStorageScopeJid()
         const pointer = readPointer(jid)
         const result = await check
-        if (disposed || !syncEnabled || sessionEpoch !== epoch || connectionStore.getState().status !== 'online' ||
-          getStorageScopeJid() !== scope || ownBareJid() !== owner || isRoom(jid) || readPointer(jid) !== pointer) continue
+        if (!stillCurrent()) return
+        if (isRoom(jid) || readPointer(jid) !== pointer) continue
         if (!result || !archiveIsTrustworthy(jid)) {
           lastConsideredPointerIdentity.delete(jid)
           continue
@@ -365,10 +369,12 @@ export function setupMdsSideEffects(
       try {
         await client.internal.mds.publishDisplayed(jid, stanzaId, by)
         claim.settle('published')
+        if (!stillCurrent()) return
         if (!isRoom(jid)) chatReadTracker.noteVerifiedChatMarker(jid, ordered.readPointer)
         recordKnownNodeStanzaId(jid, stanzaId)
       } catch (error) {
         claim.settle(isDefinitivePublishRejection(error) ? 'rejected' : 'ambiguous')
+        if (!stillCurrent()) return
       }
     }
   }

@@ -487,6 +487,51 @@ describe('XEP-0490 stashed marker lock', () => {
       }
     })
 
+    // FLM-1236: re-delivery can re-arm the unread lock without changing the saved stash ID.
+    it('does not commit a running recount after the pending marker becomes current again', async () => {
+      const pending = { ...chatRow('c-later', 'peer-later', 8_000), ownArchiveBy: OWN_BARE, ownArchiveId: 'c-s-hole' }
+      const resolved = { ...C_U1, ownArchiveBy: OWN_BARE, ownArchiveId: C_U1.stanzaId }
+      expect(await messageCache.saveMessages('chat', [C_ANCHOR, C_P0, resolved, C_U2])).toBe(true)
+      readChatUpTo(makeReadPointer(C_P0, 'chat'), 9)
+      chatStore.setState((state) => ({ messages: new Map(state.messages).set(CID, [C_P0, resolved, C_U2]) }))
+      const store = chatStore.getState()
+      const verdicts = recountVerdicts(CID)
+      const count = messageCache.countUnreadInArchive
+      let release!: () => void
+      const hold = new Promise<void>(resolve => { release = resolve })
+      const recount = vi.spyOn(messageCache, 'countUnreadInArchive').mockImplementationOnce(async (...[kind, jid, range, isVisible]) => {
+        if (kind === 'room') return count('room', jid, range, isVisible)
+        const result = await count('chat', jid, range)
+        await hold
+        return result
+      })
+      const { client, cleanup } = await connectWithNode([{ conversationJid: CID, stanzaId: pending.ownArchiveId }])
+      try {
+        await store.resolvePendingRemoteDisplayedFromCache(CID)
+        expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(pending.ownArchiveId)
+        remoteDisplayed(client, CID, resolved.stanzaId!)
+        await vi.waitFor(() => expect(recount).toHaveBeenCalledOnce(), WAIT)
+        expect(chatMeta()?.readPointer?.identity.messageId).toBe(resolved.id)
+        remoteDisplayed(client, CID, pending.ownArchiveId)
+        expect(await store.resolvePendingRemoteDisplayedFromCache(CID)).toBe(false)
+        release()
+        await recount.mock.results[0].value
+        expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(pending.ownArchiveId)
+        expect(chatMeta()?.unreadCount).toBe(9)
+        expect(verdicts).toContainEqual({ status: 'deferred', reason: 'input-version-changed' })
+
+        store.mergeMAMMessages(CID, [pending], {}, true, 'forward')
+        await vi.waitFor(() => {
+          expect(chatMeta()?.readPointer?.identity.messageId).toBe(pending.id)
+          expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+          expect(chatMeta()?.unreadCount).toBe(0)
+        }, WAIT)
+      } finally {
+        release()
+        cleanup()
+      }
+    })
+
     // FLM-1236: the displaced marker can become cache-only while the later probe is in flight.
     it.each(['cache settlement', 'archive settlement', 'purge'] as const)('orders a displaced marker merged during a probe: %s', async (settlement) => {
       const earlier = { ...chatRow('c-later', 'peer-later', 8_000), ownArchiveBy: OWN_BARE, ownArchiveId: 'c-s-hole' }
