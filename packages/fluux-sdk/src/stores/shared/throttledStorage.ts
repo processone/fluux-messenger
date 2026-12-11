@@ -150,30 +150,33 @@ export function schedule(key: string, produce: () => string, onSaved?: () => voi
 }
 
 /**
- * Force one key's pending write out now, retaining only an eligible failed retry.
+ * Try to write one key's pending snapshot now. Returns true only if it commits.
  *
  * The durability escape hatch for data that must not sit in a pending thunk.
  * Carries no thunk of its own — it flushes whatever the caller already
  * scheduled, so it costs nothing when the leading edge has already written.
  */
-export function flushKey(key: string): void {
+export function flushKey(key: string): boolean {
   const entry = entries.get(key)
-  if (!entry) return
+  if (!entry) return false
   const pending = entry.pending
   if (entry.failed && pending) {
-    if (pending === entry.failed) return
+    if (pending === entry.failed) return false
     // A new structural write may be urgent, but its failure keeps the original timer.
     entries.delete(key)
     if (write(key, pending)) {
       clearTimeout(entry.timer)
-    } else {
-      entry.failed = pending
-      entries.set(key, entry)
+      return true
     }
-    return
+    entry.failed = pending
+    entries.set(key, entry)
+    return false
   }
   cancel(key)
-  if (pending && !write(key, pending)) retryOrClose(key, pending)
+  if (!pending) return false
+  if (write(key, pending)) return true
+  retryOrClose(key, pending)
+  return false
 }
 
 /** An unreadable retry does not tell the caller whether the saved copy is valid. */
@@ -206,8 +209,7 @@ export function editLatestSnapshot(key: string, edit: (current: string) => strin
     }
     if (next !== current) {
       entry.pending = { produce: () => next, onSaved: pending.onSaved }
-      flushKey(key)
-      return
+      if (flushKey(key)) return
     }
   }
   editSavedSnapshot(key, edit)

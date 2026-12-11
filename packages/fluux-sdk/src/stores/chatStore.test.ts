@@ -2594,7 +2594,7 @@ describe('chatStore', () => {
       }
     })
 
-    it.each(['writable', 'rejecting writes'] as const)('leaves the destination snapshot untouched after a rejected read while storage is %s', storage => {
+    it.each(['writable', 'rejecting writes'] as const)('leaves the destination snapshot untouched after a rejected read while storage is %s', async storage => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       const getItem = localStorageMock.getItem.getMockImplementation()!
       const setItem = localStorageMock.setItem.getMockImplementation()!
@@ -2638,8 +2638,10 @@ describe('chatStore', () => {
         expect(getItem(key)).toBe(saved)
 
         localStorageMock.getItem.mockImplementation(getItem)
-        chatStore.getState().switchAccount(destination)
+        if (storage === 'writable') await chatStore.persist.rehydrate()
+        else chatStore.getState().switchAccount(destination)
         expect(chatStore.getState().getDraft(conversation)).toBe(draft)
+        expect(chatStore.getState().getDraft('benvolio@example.com')).toBe('')
         expect(chatStore.getState().conversations.get(conversation)?.unreadCount).toBe(2)
         chatStore.getState().setDraft(conversation, 'Print the updated tickets')
         flushKey(key)

@@ -71,6 +71,8 @@ export interface ModuleDependencies {
    * Used by Connection module for native TCP/TLS connections.
    */
   proxyAdapter?: ProxyAdapter
+  /** Try to restore a previously unreadable chat snapshot before a transport starts. */
+  retryUnloadedChatAccount?: (jid: string) => void
   /** Read the current per-account requirement before every new connection attempt; errors fail closed. */
   getMinimumConnectionLevel?: (jid: string) => number
   /**

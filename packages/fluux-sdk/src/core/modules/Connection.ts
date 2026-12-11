@@ -2295,6 +2295,7 @@ export class Connection extends BaseModule {
     if (minimum > 0 && transport.connectionMethod !== 'proxy') {
       throw new ConnectionError('Minimum connection level requires a native TCP connection', 'connection-policy', { settled: true })
     }
+    this.deps.retryUnloadedChatAccount?.(options.jid)
     let server = this.connectionSecurity.start(transport.connectionMethod, transport.server)
     if (minimum > 0) {
       // A stale IPC listener may own a recycled local port, but not this floor.

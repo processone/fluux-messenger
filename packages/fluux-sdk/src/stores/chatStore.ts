@@ -82,7 +82,7 @@ import { timedActivation } from '../utils/measure'
 
 const STORAGE_KEY_BASE = 'xmpp-chat-storage'
 const CHAT_STORAGE_UNAVAILABLE = Symbol('chat storage unavailable')
-// After a failed switch, only a new account load or logout can replace the unread snapshot.
+// Do not persist the empty fallback until the account's saved state has been read.
 let unloadedChatStorageKey: string | undefined
 
 /**
@@ -1832,6 +1832,19 @@ function restoreChatSnapshot(storageKey: string): ReturnType<typeof deserializeS
   }
 }
 
+function invalidateChatAccountWork(): void {
+  clearMessageIngressVersions('chat')
+  forgetAllDurableMapBaselines()
+  clearAllTypingTimeouts()
+  conversationArchiveSaves.clear()
+  chatMessageArrivals.clear()
+  chatMetadataWaiters.clear()
+  savedChatMetadataRevision = 0
+  chatCacheEpoch++
+  chatEntityEpoch.clear()
+  chatReadTracker.resetForAccountSwitch()
+}
+
 export const chatStore = createStore<ChatState>()(
   subscribeWithSelector(
     persist(
@@ -3265,22 +3278,9 @@ export const chatStore = createStore<ChatState>()(
       ...createCacheLoaders(chatCacheLoaderAdapter, set, get),
 
       switchAccount: (jid) => {
-        clearMessageIngressVersions('chat')
-        // Flush what can land now. A rapid return reads a still-queued retry
-        // before disk so the restored state cannot overwrite the newer draft or unread count.
+        // A rapid return reads any queued retry that could not flush yet.
         flushThrottledStorage()
-        // The account switch must not reuse another account's structural baseline.
-        forgetAllDurableMapBaselines()
-        clearAllTypingTimeouts()
-        // In-flight archive-save gates belong to the previous account; their
-        // deferred commits must not land in the new account's maps.
-        conversationArchiveSaves.clear()
-        chatMessageArrivals.clear()
-        chatMetadataWaiters.clear()
-        savedChatMetadataRevision = 0
-        chatCacheEpoch++
-        chatEntityEpoch.clear()
-        chatReadTracker.resetForAccountSwitch()
+        invalidateChatAccountWork()
         const storageKey = getScopedStorageKey(jid)
         const restored = restoreChatSnapshot(storageKey)
         unloadedChatStorageKey = restored === CHAT_STORAGE_UNAVAILABLE ? storageKey : undefined
@@ -3326,8 +3326,13 @@ export const chatStore = createStore<ChatState>()(
       name: STORAGE_KEY_BASE,
       storage: {
         getItem: () => {
-          const state = restoreChatSnapshot(getScopedStorageKey())
-          return state && state !== CHAT_STORAGE_UNAVAILABLE ? { state } : null
+          const key = getScopedStorageKey()
+          const state = restoreChatSnapshot(key)
+          if (state === CHAT_STORAGE_UNAVAILABLE) return null
+          if (state) return { state }
+          if (key !== unloadedChatStorageKey) return null
+          const legacy = state === undefined ? migrateLegacyConversationListsToScoped(getStorageScopeJid()) : null
+          return { state: legacy ?? createEmptyChatState() }
         },
         setItem: (_, value) => {
           // Resolved HERE, not inside the thunk: a trailing write that fires
@@ -3368,6 +3373,16 @@ export const chatStore = createStore<ChatState>()(
             // Ignore storage errors
           }
         },
+      },
+      merge: (persisted, current) => {
+        const restored = persisted as Partial<ChatState> | undefined
+        if (restored && getScopedStorageKey() === unloadedChatStorageKey) {
+          // Work based on the empty view is not part of the restored snapshot.
+          invalidateChatAccountWork()
+          unloadedChatStorageKey = undefined
+          return { ...current, ...createEmptyChatState(), ...restored }
+        }
+        return { ...current, ...restored }
       },
       partialize: (state) => ({
         // Persist separated maps
@@ -3427,5 +3442,12 @@ chatStore.subscribe((state, previous) => {
 chatStore.subscribe((state, previous) => {
   logUnreadRaises(state.conversationMeta, previous.conversationMeta, state.activeConversationId)
 })
+
+/** Try once before a transport starts; replay needs the saved chat state first. */
+export function retryUnloadedChatAccount(jid: string): void {
+  if (!unloadedChatStorageKey || getScopedStorageKey(jid) !== unloadedChatStorageKey || getScopedStorageKey() !== unloadedChatStorageKey) return
+  // This storage adapter is synchronous, so a successful merge precedes replay.
+  void chatStore.persist.rehydrate()
+}
 
 export type { ChatState }

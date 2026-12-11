@@ -744,6 +744,46 @@ describe('stream management resumption against a controlled XMPP server', { time
       trailing.mockRestore()
     })
 
+    it('restores a previously unreadable chat on same-account reconnect before saving and acknowledging replay', async () => {
+      server.sendChat('meeting-plan', 'Meet me at the station')
+      await until(() => chatStore.getState().conversations.get(bob)?.unreadCount === 1)
+      chatStore.getState().setDraft(bob, 'I have the tickets')
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const saved = localStorage.getItem(chatKey)
+      const read = localStorageMock.getItem.getMockImplementation()!
+      let rejected = false
+      vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
+        if (key === chatKey && !rejected) {
+          rejected = true
+          throw new Error('Chat storage temporarily unavailable')
+        }
+        return read(key)
+      })
+      chatStore.getState().switchAccount(alice)
+      expect(chatStore.getState().conversations.has(bob)).toBe(false)
+      expect(localStorage.getItem(chatKey)).toBe(saved)
+
+      const id = 'station-entrance'
+      const body = 'Use the front entrance'
+      const releaseCache = await holdStoreWrites(`fluux-message-cache:${alice}`, 'messages-canonical', id)
+      try {
+        server.held = [chatStanza(id, body, `${bob}/phone`)]
+        server.drop()
+        await until(() => server.held.length === 0)
+        expect(chatStore.getState().getDraft(bob)).toBe('I have the tickets')
+        expect(await readAck()).toBe(before)
+        await releaseCache()
+        await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.body).toBe(body))
+        expect(await readAck()).toBe(before + 1)
+        expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({
+          unreadCount: 2, lastMessage: { id },
+        })
+      } finally {
+        await releaseCache()
+      }
+    })
+
     it('coalesces separately committed chat arrivals without acknowledging an unsaved unread count', async () => {
       server.sendChat('meeting-plan', 'Meet me at the station')
       await until(() => chatStore.getState().conversations.get(bob)?.unreadCount === 1)

@@ -1594,12 +1594,16 @@ describe('retraction propagates to the cache and the search index', () => {
       expect((await messageCache.getMessage('chat', CHAT, message.id))?.isRetracted).toBe(true)
     })
 
-    it.each(['recovered', 'still failing', 'waiting for serialization'] as const)('does not restore a settled retraction from a retired snapshot when storage is %s', async storage => {
+    it.each(['recovered', 'still failing', 'waiting for serialization', 'quota limited'] as const)('does not restore a settled retraction from a retired snapshot when storage is %s', async storage => {
       const stanzaId = 'outdated-station-directions'
       const message = chatMessage({ id: 'station-directions', stanzaId })
       await messageCache.saveMessage('chat', message)
       const key = `xmpp-chat-storage:${SCOPE}`
-      const draft = 'Meet at the front entrance'
+      const draft = storage === 'quota limited'
+        ? 'Meet at the front entrance at 8:30. Bring the printed tickets and check the departure board. ' +
+          'Call me if the station gate is closed; the side entrance opens at 8:00. ' +
+          'If the train is delayed, I will wait at the café across from the ticket machines.'
+        : 'Meet at the front entrance'
       const draftOnDisk = () => new Map(JSON.parse(localStorage.getItem(key)!).state.drafts).get(CHAT)
       chatStore.getState().clearDraft(CHAT)
       let release!: () => void
@@ -1617,8 +1621,15 @@ describe('retraction propagates to the cache and the search index', () => {
         await updating
         expect(persistedChatPending(SCOPE).get(CHAT)).toMatchObject([{ targetId: stanzaId }])
         let canSerialize = storage !== 'waiting for serialization'
+        let quota = storage === 'quota limited' ? localStorage.getItem(key)!.length : Infinity
+        const setItem = localStorageMock.setItem.getMockImplementation()!
         const save = vi.spyOn(localStorage, 'setItem')
-        if (canSerialize) {
+        if (Number.isFinite(quota)) {
+          save.mockImplementation((item, value) => {
+            if (item === key && value.length > quota) throw new DOMException('Storage quota reached', 'QuotaExceededError')
+            setItem(item, value)
+          })
+        } else if (canSerialize) {
           save.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
         } else {
           const preview = chatMessage({ id: 'venue-update', body: 'Use the front entrance' })
@@ -1639,10 +1650,11 @@ describe('retraction propagates to the cache and the search index', () => {
           save.mockImplementationOnce(() => { throw new Error('Storage still unavailable') })
         }
         release()
-        if (!canSerialize) {
+        if (!canSerialize || Number.isFinite(quota)) {
           await vi.waitFor(() => expect(persistedChatPending(SCOPE).has(CHAT)).toBe(false))
           expect(draftOnDisk()).toBeUndefined()
           canSerialize = true
+          quota = Infinity
         }
 
         await vi.waitFor(() => expect(draftOnDisk()).toBe(draft), { timeout: 3500 })
