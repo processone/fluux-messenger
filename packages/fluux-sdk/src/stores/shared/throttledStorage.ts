@@ -191,16 +191,33 @@ export function readQueuedRetry<T>(key: string, decode: (snapshot: string) => T)
 export function editLatestSnapshot(key: string, edit: (current: string) => string): void {
   const entry = entries.get(key)
   const pending = entry?.pending
-  const current = pending ? pending.produce() : localStorage.getItem(key)
+  if (entry && pending) {
+    const produce = pending.produce
+    let current: string
+    let next: string
+    try {
+      current = produce()
+      next = edit(current)
+    } catch {
+      // A retry might serialize later. Keep the edit on it and update disk independently.
+      pending.produce = () => edit(produce())
+      editSavedSnapshot(key, edit)
+      return
+    }
+    if (next !== current) {
+      entry.pending = { produce: () => next, onSaved: pending.onSaved }
+      flushKey(key)
+      return
+    }
+  }
+  editSavedSnapshot(key, edit)
+}
+
+function editSavedSnapshot(key: string, edit: (current: string) => string): void {
+  const current = localStorage.getItem(key)
   if (current === null) return
   const next = edit(current)
-  if (next === current) return
-  if (entry && pending) {
-    entry.pending = { produce: () => next, onSaved: pending.onSaved }
-    flushKey(key)
-  } else {
-    localStorage.setItem(key, next)
-  }
+  if (next !== current) localStorage.setItem(key, next)
 }
 
 /**

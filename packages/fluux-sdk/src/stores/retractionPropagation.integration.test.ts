@@ -1594,7 +1594,7 @@ describe('retraction propagates to the cache and the search index', () => {
       expect((await messageCache.getMessage('chat', CHAT, message.id))?.isRetracted).toBe(true)
     })
 
-    it.each(['recovered', 'still failing'] as const)('does not restore a settled retraction from a retired snapshot when storage is %s', async storage => {
+    it.each(['recovered', 'still failing', 'waiting for serialization'] as const)('does not restore a settled retraction from a retired snapshot when storage is %s', async storage => {
       const stanzaId = 'outdated-station-directions'
       const message = chatMessage({ id: 'station-directions', stanzaId })
       await messageCache.saveMessage('chat', message)
@@ -1616,7 +1616,21 @@ describe('retraction propagates to the cache and the search index', () => {
         chatStore.getState().recordPendingRetraction(CHAT, stanzaId, message.from)
         await updating
         expect(persistedChatPending(SCOPE).get(CHAT)).toMatchObject([{ targetId: stanzaId }])
-        const save = vi.spyOn(localStorage, 'setItem').mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+        let canSerialize = storage !== 'waiting for serialization'
+        const save = vi.spyOn(localStorage, 'setItem')
+        if (canSerialize) {
+          save.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+        } else {
+          const preview = chatMessage({ id: 'venue-update', body: 'Use the front entrance' })
+          const lastMessage = {
+            ...preview,
+            toJSON() {
+              if (!canSerialize) throw new Error('Cannot serialize the latest preview')
+              return preview
+            },
+          }
+          chatStore.getState().addConversation({ id: CHAT, name: 'Romeo', type: 'chat', unreadCount: 2, lastMessage })
+        }
         chatStore.getState().setDraft(CHAT, draft)
         expect(draftOnDisk()).toBeUndefined()
         setStorageScopeJid(OTHER_SCOPE)
@@ -1625,6 +1639,11 @@ describe('retraction propagates to the cache and the search index', () => {
           save.mockImplementationOnce(() => { throw new Error('Storage still unavailable') })
         }
         release()
+        if (!canSerialize) {
+          await vi.waitFor(() => expect(persistedChatPending(SCOPE).has(CHAT)).toBe(false))
+          expect(draftOnDisk()).toBeUndefined()
+          canSerialize = true
+        }
 
         await vi.waitFor(() => expect(draftOnDisk()).toBe(draft), { timeout: 3500 })
         expect(persistedChatPending(SCOPE).has(CHAT)).toBe(false)

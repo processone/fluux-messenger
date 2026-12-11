@@ -2594,6 +2594,64 @@ describe('chatStore', () => {
       }
     })
 
+    it.each(['writable', 'rejecting writes'] as const)('leaves the destination snapshot untouched after a rejected read while storage is %s', storage => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      const getItem = localStorageMock.getItem.getMockImplementation()!
+      const setItem = localStorageMock.setItem.getMockImplementation()!
+      try {
+        const source = 'alice@example.com'
+        const destination = 'carol@example.com'
+        const conversation = 'bob@example.com'
+        const key = `xmpp-chat-storage:${destination}`
+        const draft = 'Bring the printed tickets'
+        setStorageScopeJid(destination)
+        chatStore.getState().switchAccount(destination)
+        chatStore.getState().addConversation({ ...createConversation(conversation), unreadCount: 2 })
+        chatStore.getState().setDraft(conversation, draft)
+        flushKey(key)
+        const saved = getItem(key)
+        expect(saved).not.toBeNull()
+        setStorageScopeJid(source)
+        chatStore.getState().switchAccount(source)
+        chatStore.getState().setDraft(conversation, 'Meet at the station')
+
+        localStorageMock.getItem.mockImplementation(item => {
+          if (item === key) throw new Error('Destination snapshot unavailable')
+          return getItem(item)
+        })
+        let writeUnavailable = storage === 'rejecting writes'
+        localStorageMock.setItem.mockImplementation((item, value) => {
+          if (item === key && writeUnavailable) throw new Error('Destination write unavailable')
+          setItem(item, value)
+        })
+        setStorageScopeJid(destination)
+        chatStore.getState().switchAccount(destination)
+        expect(chatStore.getState().getDraft(conversation)).toBe('')
+        expect(chatStore.getState().conversations.has(conversation)).toBe(false)
+        expect(getItem(key)).toBe(saved)
+
+        writeUnavailable = false
+        vi.advanceTimersByTime(1000)
+        expect(getItem(key)).toBe(saved)
+        chatStore.getState().setDraft('benvolio@example.com', 'Bring a map')
+        vi.advanceTimersByTime(1000)
+        expect(getItem(key)).toBe(saved)
+
+        localStorageMock.getItem.mockImplementation(getItem)
+        chatStore.getState().switchAccount(destination)
+        expect(chatStore.getState().getDraft(conversation)).toBe(draft)
+        expect(chatStore.getState().conversations.get(conversation)?.unreadCount).toBe(2)
+        chatStore.getState().setDraft(conversation, 'Print the updated tickets')
+        flushKey(key)
+        expect(new Map(JSON.parse(getItem(key)!).state.drafts).get(conversation)).toBe('Print the updated tickets')
+      } finally {
+        localStorageMock.getItem.mockImplementation(getItem)
+        localStorageMock.setItem.mockImplementation(setItem)
+        _resetForTesting()
+        vi.useRealTimers()
+      }
+    })
+
     it('should load account-scoped conversations and drafts', () => {
       const aliceState = JSON.stringify({
         state: {

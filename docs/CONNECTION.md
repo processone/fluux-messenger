@@ -172,8 +172,10 @@ A failed snapshot that can release acknowledgements gets one delayed retry.
 A flush cannot repeat the failed snapshot early. A newer structural change can
 still flush immediately; if that write fails, the original timer retries the
 latest snapshot. Account reloads prefer a readable queued retry and otherwise
-use the last valid saved copy. Cleanup for an inactive account edits its queued
-snapshot so a later write cannot undo it. Chat and room retractions wait for a
+use the last valid saved copy. A switch that cannot read either copy does not
+save its empty fallback over the account's data. Cleanup for an inactive
+account updates the saved copy if its queued snapshot cannot serialize, and
+keeps the edit for the retry. Chat and room retractions wait for a
 durable deletion or a durable pending record. When the missing target arrives,
 the pending record stays on disk until the verified ledger entry commits. The
 chat and room stores apply verified deletions before showing replayed messages,

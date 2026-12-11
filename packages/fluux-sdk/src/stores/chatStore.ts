@@ -81,6 +81,9 @@ import { noteSavedCopyChanged } from './savedStore'
 import { timedActivation } from '../utils/measure'
 
 const STORAGE_KEY_BASE = 'xmpp-chat-storage'
+const CHAT_STORAGE_UNAVAILABLE = Symbol('chat storage unavailable')
+// After a failed switch, only a new account load or logout can replace the unread snapshot.
+let unloadedChatStorageKey: string | undefined
 
 /**
  * Stable empty array reference to prevent infinite re-renders.
@@ -1803,7 +1806,7 @@ function removePersistedPendingRetraction(
 }
 
 /** `undefined` means no scoped snapshot exists, so legacy migration may run. */
-function restoreChatSnapshot(storageKey: string): ReturnType<typeof deserializeState> | null | undefined {
+function restoreChatSnapshot(storageKey: string): ReturnType<typeof deserializeState> | typeof CHAT_STORAGE_UNAVAILABLE | null | undefined {
   const decode = (snapshot: string) => deserializeState(JSON.parse(snapshot).state, storageKey)
   const queued = readQueuedRetry(storageKey, decode)
   if (queued) return queued
@@ -1812,7 +1815,7 @@ function restoreChatSnapshot(storageKey: string): ReturnType<typeof deserializeS
   try {
     saved = localStorage.getItem(storageKey)
   } catch {
-    return null
+    return CHAT_STORAGE_UNAVAILABLE
   }
   if (saved === null) return undefined
   try {
@@ -1827,13 +1830,6 @@ function restoreChatSnapshot(storageKey: string): ReturnType<typeof deserializeS
     }
     return null
   }
-}
-
-function loadScopedChatState(jid: string | null): Pick<ChatState, 'conversationEntities' | 'conversationMeta' | 'conversations' | 'messages' | 'activeConversationId' | 'archivedConversations' | 'typingStates' | 'activeAnimation' | 'drafts' | 'mamQueryStates' | 'conversationGaps' | 'conversationCoverage' | 'pendingRetractions' | 'targetMessageId' | 'firstNewMessageMarkers' | 'firstNewMessageCounts' | 'windowAtLiveEdge' | 'lastArrivedMessage' | 'interiorPlacementVersions'> {
-  const baseState = createEmptyChatState()
-  const restored = restoreChatSnapshot(getScopedStorageKey(jid))
-  if (restored === undefined) return migrateLegacyConversationListsToScoped(jid) ?? baseState
-  return { ...baseState, ...restored }
 }
 
 export const chatStore = createStore<ChatState>()(
@@ -3285,7 +3281,13 @@ export const chatStore = createStore<ChatState>()(
         chatCacheEpoch++
         chatEntityEpoch.clear()
         chatReadTracker.resetForAccountSwitch()
-        set(loadScopedChatState(jid))
+        const storageKey = getScopedStorageKey(jid)
+        const restored = restoreChatSnapshot(storageKey)
+        unloadedChatStorageKey = restored === CHAT_STORAGE_UNAVAILABLE ? storageKey : undefined
+        const fallback = createEmptyChatState()
+        if (restored === CHAT_STORAGE_UNAVAILABLE) set(fallback)
+        else if (restored === undefined) set(migrateLegacyConversationListsToScoped(jid) ?? fallback)
+        else set({ ...fallback, ...restored })
       },
 
       reset: () => {
@@ -3300,16 +3302,18 @@ export const chatStore = createStore<ChatState>()(
         chatReadTracker.resetForLogout()
         // Logout discards the blob, so there is nothing left to carry legacy
         // read state forward into.
-        unmigratedLegacyReadState.delete(getScopedStorageKey())
+        const storageKey = getScopedStorageKey()
+        if (unloadedChatStorageKey === storageKey) unloadedChatStorageKey = undefined
+        unmigratedLegacyReadState.delete(storageKey)
         // The throttle's contract: cancel BEFORE any raw removeItem. Today the
         // trailing `set(createEmptyChatState())` below happens to replace any
         // pending thunk with an empty-state one, so nothing leaks — but that is
         // coincidence, not design. Without this, moving or dropping that `set`
         // turns logout into silent data resurrection.
-        cancelDurableMaps(getScopedStorageKey())
+        cancelDurableMaps(storageKey)
         // Clear persisted data on logout
         try {
-          localStorage.removeItem(getScopedStorageKey())
+          localStorage.removeItem(storageKey)
         } catch {
           // Ignore storage errors
         }
@@ -3323,7 +3327,7 @@ export const chatStore = createStore<ChatState>()(
       storage: {
         getItem: () => {
           const state = restoreChatSnapshot(getScopedStorageKey())
-          return state ? { state } : null
+          return state && state !== CHAT_STORAGE_UNAVAILABLE ? { state } : null
         },
         setItem: (_, value) => {
           // Resolved HERE, not inside the thunk: a trailing write that fires
@@ -3341,8 +3345,10 @@ export const chatStore = createStore<ChatState>()(
           // that motivated the throttle is not one. Detection lives here, at the
           // single funnel every chat mutation passes through, rather than at the
           // ~8 gap/coverage mutation sites. See durableMapPersist.
-          const scope = captureStorageScope()
+          // Even a blocked mutation must stay ahead of the last confirmed revision.
           const revision = ++chatMetadataRevision
+          if (scopedStorageKey === unloadedChatStorageKey) return
+          const scope = captureStorageScope()
           scheduleDurableMaps(
             scopedStorageKey,
             { gaps: state.conversationGaps, coverage: state.conversationCoverage },
