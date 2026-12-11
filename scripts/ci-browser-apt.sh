@@ -35,6 +35,18 @@ fi
 printf 'Browser APT preflight: Ubuntu 26.04, architecture=%s, image=%s, default source=%s\n' \
     "$arch" "$image" "$state"
 
+# APT can acquire an optimized variant instead of a separate base-architecture index.
+# Limit the accepted targets to the native architecture and its dpkg-defined variants.
+native_target_arches=" $arch "
+variant_table=/usr/share/dpkg/varianttable
+if [[ -r $variant_table ]]; then
+    native_target_arches+=$(awk -v base="$arch" '$1 ~ /^[a-z0-9]+$/ && $2 == base { printf "%s ", $1 }' "$variant_table")
+fi
+
+native_package_target() {
+    [[ -n $1 && $native_target_arches == *" $1 "* ]]
+}
+
 expected_pocket() {
     case "$1" in
         resolute|resolute-updates|resolute-security|resolute-backports) return 0 ;;
@@ -64,8 +76,8 @@ while IFS='|' read -r type target_arch pocket uri; do
     if ubuntu_repository "$uri"; then
         expected_pocket "$pocket" ||
             fail 'found an Ubuntu binary target for an unexpected suite; leaving sources unchanged'
-        [[ $target_arch != "$arch" ]] || has_ubuntu=true
-    elif [[ $target_arch == "$arch" ]] && expected_pocket "$pocket"; then
+        if native_package_target "$target_arch"; then has_ubuntu=true; fi
+    elif native_package_target "$target_arch" && expected_pocket "$pocket"; then
         has_other_resolute=true
     fi
 done <<< "$configured"
@@ -135,13 +147,13 @@ read_ubuntu_indexes() {
     universe=false
     declare -A verified_releases=()
     while IFS='|' read -r type target_arch pocket origin codename trusted component filename; do
-        [[ $type == Packages && $target_arch == "$arch" && $origin == Ubuntu ]] || continue
+        [[ $type == Packages && $origin == Ubuntu ]] && native_package_target "$target_arch" || continue
         [[ $codename == resolute ]] || fail 'acquired Ubuntu package indexes for an unexpected release'
         [[ $trusted == yes && -s $filename ]] && expected_pocket "$pocket" || continue
 
         # APT checks package-index hashes, but Trusted: yes alone does not establish who
         # signed the Release. APT stores an index and its Release under the same URI prefix.
-        suffix="_${component}_binary-${arch}_Packages"
+        suffix="_${component}_binary-${target_arch}_Packages"
         case "$filename" in
             *"$suffix"|*"$suffix".*) prefix=${filename%"$suffix"*} ;;
             *) fail 'unexpected Ubuntu package index filename' ;;
@@ -158,15 +170,19 @@ read_ubuntu_indexes() {
         fi
         ubuntu_index=true
         case "$component" in
-            main) main=true ;;
-            universe) universe=true ;;
+            main|universe)
+                if [[ ${!component} == false ]]; then
+                    printf 'Browser APT preflight: authenticated %s Packages architecture=%s\n' "$component" "$target_arch"
+                fi
+                printf -v "$component" '%s' true
+                ;;
         esac
     done <<< "$indexes"
 }
 
 require_browser_indexes() {
     [[ $main == true && $universe == true ]] ||
-        fail "strict refresh did not produce both authenticated Ubuntu resolute package indexes (main=$main, universe=$universe)"
+        fail "strict refresh did not produce both authenticated Ubuntu resolute package indexes (main=$main, universe=$universe; eligible architectures:$native_target_arches)"
     echo 'Browser APT preflight: strict refresh verified authenticated Ubuntu resolute main and universe package indexes'
 }
 
