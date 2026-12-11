@@ -339,7 +339,10 @@ export function XmppConsole() {
         if (filteredEntriesLengthRef.current > 0) {
           virtualizerRef.current.scrollToIndex(filteredEntriesLengthRef.current - 1, { align: 'end' })
         }
-        packetsContainerRef.current?.focus()
+        // A dialog can take focus between console opening and this frame.
+        if (!document.activeElement?.closest('[data-modal="true"]')) {
+          packetsContainerRef.current?.focus()
+        }
       })
     }
   }, [isOpen])

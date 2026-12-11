@@ -1,4 +1,6 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+import type { DemoClient } from '@fluux/sdk/demo'
+import { bootDemo } from './harness/demoBoot'
 
 // A real software keyboard needs the iOS simulator. This exercises the layout
 // response to the same VisualViewport events in both browser engines.
@@ -55,4 +57,98 @@ for (const form of ['join', 'members']) {
       await expect(panel).toBeHidden()
     })
   }
+}
+
+test.describe('XMPP Console opening focus', () => {
+  test.use({ viewport: { width: 1280, height: 900 }, hasTouch: false })
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem('i18nextLng', 'en')
+      localStorage.setItem('fluux-advanced-mode', 'true')
+    })
+    await bootDemo(page, '/demo.html?tutorial=false')
+    await page.evaluate(() => {
+      const client = (window as unknown as { __demoClient: DemoClient }).__demoClient
+      client.stopAnimation()
+      client.emitSDK('connection:server-info', { info: {
+        domain: 'fluux.chat', identities: [{ category: 'server', type: 'im', name: 'ejabberd' }],
+        features: ['http://jabber.org/protocol/disco#info', 'urn:xmpp:mam:2'],
+      } })
+    })
+    // The shell's own delayed mount focus must finish before measuring console opening.
+    await expect(page.locator('.chrome-shell')).toBeFocused()
+  })
+
+  // FLM-1317 preserves the docked console's ordinary opening focus.
+  test('opening the XMPP Console on its own focuses the log', async ({ page }) => {
+    await page.keyboard.press('F12')
+    await expect(page.locator('.xmpp-console-log')).toBeFocused()
+  })
+
+  // FLM-1317: a queued console opening frame must not take focus from Server Information.
+  test('a delayed XMPP Console opening frame leaves focus inside Server Information', async ({ page }) => {
+    const release = await holdAnimationFrames(page)
+    await page.keyboard.press('F12')
+    const opener = page.getByRole('button', { name: 'Server info', exact: true })
+    await expect(opener).toBeEnabled()
+    await opener.press('Enter')
+
+    const dialog = page.locator('[data-modal="true"]').filter({
+      has: page.getByRole('heading', { name: 'Server Information', exact: true }),
+    })
+    await expect(dialog).toBeVisible()
+    const focusedInside = () => dialog.evaluate(el => el.contains(document.activeElement))
+    expect(await focusedInside()).toBe(true)
+
+    const focusedBefore = await page.evaluateHandle(() => document.activeElement)
+    expect(await release.evaluate(run => run())).toBeGreaterThan(0)
+    expect(await focusedBefore.evaluate(el => ({
+      sameTarget: document.activeElement === el,
+      insideModal: !!document.activeElement?.closest('[data-modal="true"]'),
+      onConsoleLog: !!document.activeElement?.matches('.xmpp-console-log'),
+    }))).toEqual({ sameTarget: true, insideModal: true, onConsoleLog: false })
+    await expect(dialog).toBeVisible()
+    await page.keyboard.press('Tab')
+    expect(await focusedInside()).toBe(true)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await expect(opener).toBeFocused()
+  })
+})
+
+async function holdAnimationFrames(page: Page) {
+  // Control delivery, not focus: run the app's original callbacks in a native frame.
+  return page.evaluateHandle(() => {
+    const request = window.requestAnimationFrame
+    const cancel = window.cancelAnimationFrame
+    const pending = new Map<number, FrameRequestCallback>()
+    let nextId = 0
+    window.requestAnimationFrame = callback => {
+      pending.set(--nextId, callback)
+      return nextId
+    }
+    window.cancelAnimationFrame = id => {
+      if (id < 0) pending.delete(id)
+      else cancel(id)
+    }
+    return () => new Promise<number>((resolve, reject) => {
+      window.requestAnimationFrame = request
+      request(time => {
+        let delivered = 0
+        try {
+          for (const [id, callback] of pending) {
+            pending.delete(id)
+            callback(time)
+            delivered++
+          }
+          resolve(delivered)
+        } catch (error) {
+          reject(error)
+        } finally {
+          window.cancelAnimationFrame = cancel
+        }
+      })
+    })
+  })
 }
