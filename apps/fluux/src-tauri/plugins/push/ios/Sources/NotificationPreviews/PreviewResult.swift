@@ -44,7 +44,7 @@ struct PreviewLookupDiagnostic: Codable, Equatable {
     enum Reason: String, Codable {
         case finished, invalidRequest, connectionFailed, negotiationFailed, certificateRejected, policyRefused, policyUnsupported
         case capabilityRetired, exchangeFailed, credentialsRefused, fastUnavailable, responseFailed, archiveUnavailable
-        case cursorStalled, pageCount, pageSize, unhandledCount, stanzaCount, budgetExpired, cancelled
+        case cursorStalled, pageCount, pageSize, unhandledCount, stanzaCount, wireSize, budgetExpired, cancelled
     }
     let stage: Stage
     let reason: Reason

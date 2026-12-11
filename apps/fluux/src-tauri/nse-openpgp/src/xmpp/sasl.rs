@@ -240,9 +240,15 @@ pub(super) fn sign_in(
     if (fast_only || purpose == Purpose::Invalidate) && !fast {
         return Err(FastUnavailable.into());
     }
-    match auth {
+    let result = match auth {
         Some(auth) => sasl2(x, r, auth, fast, purpose, issued),
         None => legacy(x, r, features, opening),
+    };
+    if !fast && r.password.is_empty() && !r.fast_token.is_empty() {
+        // No credential was sent. Keep the existing error for retry and token bookkeeping.
+        result.context(Reason::FastUnavailable)
+    } else {
+        result
     }
 }
 
@@ -519,6 +525,29 @@ mod tests {
         let (result, sent) = fast_only(request("stored-token", "synthetic"), features(false));
         assert!(result.unwrap_err().is::<FastUnavailable>());
         assert!(sent.is_empty());
+    }
+
+    #[test]
+    fn token_only_lookup_reports_absent_fast_without_sending_a_credential() {
+        // Missing FAST and an explicit token refusal need different diagnostic reasons.
+        let sasl2_without_fast = xml::parse(format!(
+            "<features xmlns='{STREAM}'><authentication xmlns='{SASL2}'><mechanism>PLAIN</mechanism><inline><bind xmlns='{BIND2}'/></inline></authentication></features>"
+        ).as_bytes()).unwrap();
+        for (offered, refused_before_diagnostics) in
+            [(features(false), false), (sasl2_without_fast, true)]
+        {
+            let mut r = request("stored-token", "");
+            r.gate = Some(Arc::new(|_| {
+                panic!("a missing mechanism must not reach the credential gate")
+            }));
+            let (result, _, _) = exchange(vec![], r, offered);
+            let error = result.unwrap_err();
+            assert!(matches!(
+                Reason::failure(&error, false),
+                Reason::FastUnavailable
+            ));
+            assert_eq!(error.is::<Refused>(), refused_before_diagnostics);
+        }
     }
 
     #[test]

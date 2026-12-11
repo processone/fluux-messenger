@@ -85,7 +85,7 @@ result do not have `lookup`.
 | `authentication` | `capabilityRetired`, `exchangeFailed`, `credentialsRefused`, `fastUnavailable` |
 | `mamQuery` | `responseFailed`, `archiveUnavailable` |
 | `mamPagination` | `cursorStalled` |
-| `mamLimit` | `pageCount`, `pageSize`, `unhandledCount`, `stanzaCount` |
+| `mamLimit` | `pageCount`, `pageSize`, `unhandledCount`, `stanzaCount`, `wireSize` |
 | `deadline` | `budgetExpired`, `cancelled` |
 
 These are the terminal outcome of the lookup, not a record of each endpoint or

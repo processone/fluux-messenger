@@ -61,6 +61,15 @@ impl Transport {
         }
     }
 }
+#[derive(Debug)]
+struct StreamLimit;
+impl std::fmt::Display for StreamLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("stream byte limit")
+    }
+}
+impl std::error::Error for StreamLimit {}
+
 struct Xmpp {
     transport: Transport,
     end: Instant,
@@ -107,7 +116,7 @@ impl Xmpp {
             }
             ensure!(
                 self.pending.len() < LIMIT * 2 && self.received < 1024 * 1024,
-                "stream size"
+                StreamLimit
             );
             let mut buf = [0u8; 2048];
             let n = match &mut self.transport {
@@ -120,10 +129,10 @@ impl Xmpp {
                 bail!("stream EOF");
             }
             self.received += n;
-            ensure!(self.received <= 1024 * 1024, "wire budget");
+            ensure!(self.received <= 1024 * 1024, StreamLimit);
             ensure!(
                 self.wire.fetch_add(n, Ordering::Relaxed) + n <= 1024 * 1024,
-                "invocation wire budget"
+                StreamLimit
             );
             self.pending.extend_from_slice(&buf[..n]);
         }
@@ -428,7 +437,15 @@ pub(crate) fn fetch(
     issued: &mut Option<FastToken>,
 ) -> Result<Batch> {
     each_endpoint(r, end, cancelled, Purpose::Session, issued, |x, r| {
-        Reason::ResponseFailed.tag(fetch_settled(x, r))
+        let result = fetch_settled(x, r);
+        if result
+            .as_ref()
+            .is_err_and(|error| error.is::<StreamLimit>())
+        {
+            result.context(Reason::WireSize)
+        } else {
+            Reason::ResponseFailed.tag(result)
+        }
     })
 }
 /// Signs in with the password only and returns the FAST token the server issues for the
@@ -482,6 +499,7 @@ fn each_endpoint<T>(
     // falls back to the plain sign-in only when no endpoint offers FAST (XEP-0484).
     let mut last = None;
     let mut policy_refused = false;
+    let mut budget_expired = false;
     let mut untrusted: Option<anyhow::Error> = None;
     for fast_only in [true, false] {
         if !fast_only
@@ -518,6 +536,8 @@ fn each_endpoint<T>(
                 Err(e) if is_untrusted(&e) => untrusted = Some(e),
                 Err(e) => {
                     policy_refused |= e.is::<PolicyRefused>();
+                    budget_expired |=
+                        matches!(e.downcast_ref::<Reason>(), Some(Reason::BudgetExpired));
                     fast_unavailable |= e.is::<FastUnavailable>();
                     last = Some(e);
                 }
@@ -527,15 +547,20 @@ fn each_endpoint<T>(
             last = Some(FastUnavailable.into());
         }
     }
-    // Another endpoint's network failure must not hide that a reachable one cannot meet the floor.
-    if policy_refused {
-        return Err(PolicyRefused.into());
+    // Keep the existing error precedence for callers that manage credentials. For preview
+    // telemetry, an observed overall deadline explains why the remaining routes stopped.
+    let outcome = if policy_refused {
+        Err(PolicyRefused.into())
+    } else if let Some(error) = untrusted {
+        Err(error)
+    } else {
+        Err(last.context("no endpoint")?)
+    };
+    if budget_expired {
+        outcome.context(Reason::BudgetExpired)
+    } else {
+        outcome
     }
-    // A rejected certificate is a trust failure, not an unreachable server.
-    if let Some(error) = untrusted {
-        return Err(error);
-    }
-    Err(last.context("no endpoint")?)
 }
 fn on_endpoint<T>(
     r: &Request,
@@ -1708,6 +1733,44 @@ mod tests {
         assert!(through_starttls(replies(), 2).is::<PolicyRefused>());
         let open = through_starttls(replies(), 0);
         assert!(!open.is::<PolicyRefused>(), "{open:#}");
+    }
+
+    #[test]
+    fn lookup_deadline_remains_visible_after_an_earlier_tls_policy_refusal() {
+        // The journal should report that lookup stopped on its budget, without reclassifying the
+        // earlier policy error for token and provisioning callers.
+        let (below_floor, policy_peer) = serve_plain(vec![(">", NO_STARTTLS)]);
+        let stalled = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut r = starttls_endpoint(below_floor, 1);
+        r.endpoints.push(Endpoint {
+            address: stalled.local_addr().unwrap().to_string(),
+            tls_name: "nse.invalid".into(),
+            direct_tls: true,
+        });
+        let peer = std::thread::spawn(move || {
+            let (mut socket, _) = stalled.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            let mut hello = Vec::new();
+            socket.read_to_end(&mut hello).unwrap();
+            assert!(!hello.is_empty());
+        });
+        let error = fetch(
+            &r,
+            Instant::now() + Duration::from_millis(750),
+            Arc::new(AtomicBool::new(false)),
+            &mut None,
+        )
+        .err()
+        .unwrap();
+        peer.join().unwrap();
+        policy_peer.join().unwrap();
+        assert!(error.is::<PolicyRefused>());
+        assert!(matches!(
+            Reason::failure(&error, false),
+            Reason::BudgetExpired
+        ));
     }
 
     // The measured-result predicate is independent of the offer: a completed, verified

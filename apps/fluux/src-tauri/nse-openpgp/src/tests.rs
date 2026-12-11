@@ -301,3 +301,64 @@ fn opt_in_absent_and_cancelled_requests_never_connect() {
     r.opt_in = true;
     assert!(run(&r, Arc::new(AtomicBool::new(true))).events.is_empty());
 }
+
+#[test]
+fn rejected_preparation_reaches_the_preview_result_as_closed_codes() {
+    use serde_json::json;
+
+    // The fallback investigation needs preparation failures to survive the same FFI used by Swift.
+    let (own, sender) = keys();
+    let mut request = request(&own, &sender);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    request.endpoints = vec![Endpoint {
+        address: listener.local_addr().unwrap().to_string(),
+        tls_name: "nse.invalid".into(),
+        direct_tls: true,
+    }];
+    request.deadline_ms = 300;
+    request.window_start = "2026-10-10T00:00:00Z".into();
+    request.window_end = "2026-10-10T01:00:00Z".into();
+    request.fast_token = "cW8KrbI0b9Vt2rBG".into();
+    request.user_agent_id = "8a1f5c1e-2f7b-4d8e-9b0a-3c4d5e6f7a8b".into();
+    request.secret_b64 = "%%%".into();
+    let input = serde_json::to_vec(&request).unwrap();
+    let mut output = [0; 1024];
+    let mut lookup = [0; 128];
+    let elapsed = std::time::Instant::now();
+    let count = unsafe {
+        let handle = fluux_nse_new();
+        let count = preview(
+            handle,
+            input.as_ptr(),
+            input.len(),
+            output.as_mut_ptr(),
+            output.len(),
+            &mut lookup,
+            |_| panic!("a request without a usable subkey must not reach authentication"),
+        );
+        fluux_nse_free(handle);
+        count
+    };
+    let mut wire: serde_json::Value = serde_json::from_slice(&output[..count]).unwrap();
+    let end = lookup.iter().position(|byte| *byte == 0).unwrap();
+    let mut diagnostic: serde_json::Value = serde_json::from_slice(&lookup[..end]).unwrap();
+    let millis = diagnostic
+        .as_object_mut()
+        .unwrap()
+        .remove("elapsedMs")
+        .unwrap();
+    assert!(u128::from(millis.as_u64().unwrap()) <= elapsed.elapsed().as_millis());
+    assert_eq!(
+        diagnostic,
+        json!({"stage": "preparation", "reason": "invalidRequest"})
+    );
+    let original_elapsed = wire.as_object_mut().unwrap().remove("elapsed_ms").unwrap();
+    assert_eq!(
+        original_elapsed.as_f64().unwrap().floor() as u64,
+        millis.as_u64().unwrap()
+    );
+    assert_eq!(
+        wire,
+        json!({"events": [], "complete": false, "archiveUnavailable": false})
+    );
+}

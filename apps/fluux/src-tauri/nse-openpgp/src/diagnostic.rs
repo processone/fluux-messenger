@@ -38,6 +38,7 @@ pub(crate) enum Reason {
     PageSize,
     UnhandledCount,
     StanzaCount,
+    WireSize,
     BudgetExpired,
     Cancelled,
 }
@@ -65,7 +66,7 @@ impl Reason {
             }
             ResponseFailed | ArchiveUnavailable => Stage::MamQuery,
             CursorStalled => Stage::MamPagination,
-            PageCount | PageSize | UnhandledCount | StanzaCount => Stage::MamLimit,
+            PageCount | PageSize | UnhandledCount | StanzaCount | WireSize => Stage::MamLimit,
             BudgetExpired | Cancelled => Stage::Deadline,
         }
     }
@@ -79,8 +80,11 @@ impl Reason {
     }
 
     pub(crate) fn failure(error: &anyhow::Error, cancelled: bool) -> Self {
+        let reason = error.downcast_ref::<Self>().copied();
         if cancelled {
             Self::Cancelled
+        } else if let Some(observed @ (Self::BudgetExpired | Self::FastUnavailable)) = reason {
+            observed
         } else if error.is::<ArchiveUnavailable>() {
             Self::ArchiveUnavailable
         } else if error.is::<xmpp::Refused>() {
@@ -96,10 +100,7 @@ impl Reason {
         } else if xmpp::is_untrusted(error) {
             Self::CertificateRejected
         } else {
-            error
-                .downcast_ref::<Self>()
-                .copied()
-                .unwrap_or(Self::ConnectionFailed)
+            reason.unwrap_or(Self::ConnectionFailed)
         }
     }
 }
@@ -119,64 +120,5 @@ impl LookupDiagnostic {
             reason,
             elapsed_ms: elapsed.as_millis() as u64,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::{fluux_nse_free, fluux_nse_new, preview, Request};
-    use serde_json::json;
-
-    #[test]
-    fn rejected_preparation_reaches_the_preview_result_as_closed_codes() {
-        // The fallback investigation needs preparation failures to survive the same FFI used by Swift.
-        let mut input = json!({
-            "account": "sam@example.net", "domain": "example.net", "sender": "alex@example.net",
-            "opt_in": true, "peers": {"alex@example.net": []}, "endpoints": [],
-            "fast_token": "cW8KrbI0b9Vt2rBG", "secret_b64": "not-a-usable-subkey"
-        });
-        // The laboratory build has an extra field that is not used before networking.
-        input["root_b64"] = json!("");
-        let request: Request = serde_json::from_value(input).unwrap();
-        let input = serde_json::to_vec(&request).unwrap();
-        let mut output = [0; 1024];
-        let mut lookup = [0; 128];
-        let elapsed = std::time::Instant::now();
-        let count = unsafe {
-            let handle = fluux_nse_new();
-            let count = preview(
-                handle,
-                input.as_ptr(),
-                input.len(),
-                output.as_mut_ptr(),
-                output.len(),
-                &mut lookup,
-                |_| panic!("a request without a usable subkey must not reach authentication"),
-            );
-            fluux_nse_free(handle);
-            count
-        };
-        let mut wire: serde_json::Value = serde_json::from_slice(&output[..count]).unwrap();
-        let end = lookup.iter().position(|byte| *byte == 0).unwrap();
-        let mut diagnostic: serde_json::Value = serde_json::from_slice(&lookup[..end]).unwrap();
-        let millis = diagnostic
-            .as_object_mut()
-            .unwrap()
-            .remove("elapsedMs")
-            .unwrap();
-        assert!(u128::from(millis.as_u64().unwrap()) <= elapsed.elapsed().as_millis());
-        assert_eq!(
-            diagnostic,
-            json!({"stage": "preparation", "reason": "invalidRequest"})
-        );
-        let original_elapsed = wire.as_object_mut().unwrap().remove("elapsed_ms").unwrap();
-        assert_eq!(
-            original_elapsed.as_f64().unwrap().floor() as u64,
-            millis.as_u64().unwrap()
-        );
-        assert_eq!(
-            wire,
-            json!({"events": [], "complete": false, "archiveUnavailable": false})
-        );
     }
 }
