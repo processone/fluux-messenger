@@ -326,8 +326,8 @@ export function XmppConsole() {
     }
   }, [entries, autoScroll, isOpen, filteredEntries.length, virtualizer])
 
-  // Scroll to bottom instantly when console opens and focus the log area
-  // Uses refs to avoid re-triggering on every new entry or virtualizer change.
+  // Opening scroll still runs when a newer dialog owns focus.
+  // Refs avoid re-triggering opening behavior for new entries or virtualizer changes.
   const filteredEntriesLengthRef = useRef(filteredEntries.length)
   filteredEntriesLengthRef.current = filteredEntries.length
   const virtualizerRef = useRef(virtualizer)

@@ -80,13 +80,11 @@ test.describe('XMPP Console opening focus', () => {
     await expect(page.locator('.chrome-shell')).toBeFocused()
   })
 
-  // FLM-1317 preserves the docked console's ordinary opening focus.
   test('opening the XMPP Console on its own focuses the log', async ({ page }) => {
     await page.keyboard.press('F12')
     await expect(page.locator('.xmpp-console-log')).toBeFocused()
   })
 
-  // FLM-1317: a queued console opening frame must not take focus from Server Information.
   test('a delayed XMPP Console opening frame leaves focus inside Server Information', async ({ page }) => {
     const release = await holdAnimationFrames(page)
     await page.keyboard.press('F12')
@@ -109,8 +107,13 @@ test.describe('XMPP Console opening focus', () => {
       onConsoleLog: !!document.activeElement?.matches('.xmpp-console-log'),
     }))).toEqual({ sameTarget: true, insideModal: true, onConsoleLog: false })
     await expect(dialog).toBeVisible()
+    // Start at the last control so native Tab alone cannot satisfy containment.
+    const close = dialog.getByRole('button', { name: 'Close', exact: true })
+    await close.focus()
+    await expect(close).toBeFocused()
     await page.keyboard.press('Tab')
     expect(await focusedInside()).toBe(true)
+    await expect(close).not.toBeFocused()
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(opener).toBeFocused()
