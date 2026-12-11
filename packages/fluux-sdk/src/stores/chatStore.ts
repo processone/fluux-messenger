@@ -8,7 +8,7 @@ import { createStore } from 'zustand/vanilla'
 import { persist, subscribeWithSelector } from 'zustand/middleware'
 import type { Message, ChatMessageTarget, Conversation, ConversationEntity, ConversationMetadata, HistoryQueryState, PageInfo } from '../core/types'
 import type { ReadStateGeneration } from '../core/types/readStateGeneration'
-import { isNoLocalStore, resolveCorrectionUpdates, correctionContent, sameCorrection, type StoredMessage } from '../core/types/message-internal'
+import { isNoLocalStore, isRetractionMaskOnly, resolveCorrectionUpdates, correctionContent, sameCorrection, type StoredMessage } from '../core/types/message-internal'
 import { setTypingTimeout, clearTypingTimeout, clearAllTypingTimeouts } from './typingTimeout'
 import {
   CHAT_SCOPE,
@@ -379,8 +379,12 @@ function matchesRetrySource(source: Message, row: Message): boolean {
   return sharesChatRecoveryIdentity(source, row) && matchesCorrectionTarget(source, row)
 }
 
+function verifiedChatDeletion(target: Message): StoredMessage {
+  return { ...target, isRetracted: true, retractionMaskOnly: undefined }
+}
+
 function forgetSettledPreviewDelivery(accountScope: string | null, confirmed: readonly Message[]): void {
-  const settled = confirmed.filter(row => row.isOutgoing && deliveryAlreadySettled(row))
+  const settled = confirmed.filter(row => row.isOutgoing && !isRetractionMaskOnly(row) && deliveryAlreadySettled(row))
   if (!settled.length) return
   const matches = (source: Message) => settled.some(row => matchesRetrySource(source, row))
   const storageKey = getScopedStorageKey(accountScope)
@@ -421,7 +425,7 @@ async function retractChatAndForgetDelivery(
   const retained = scopeJid === getStorageScopeJid() && [...chatStore.getState().previewDeliverySources.values()]
     .some(source => matchesRetrySource(source, target))
   const confirmed = await retractChatMessageInStorage(conversationId, target, updates, scopeJid, reference, requireRecoverable || retained)
-  if (confirmed && retained) forgetSettledPreviewDelivery(scopeJid, [{ ...target, isRetracted: true }])
+  if (confirmed && retained) forgetSettledPreviewDelivery(scopeJid, [verifiedChatDeletion(target)])
   return confirmed
 }
 
@@ -573,7 +577,7 @@ function checkDeferredChatRetractions(
       sources, isCurrent,
       deferHeldWrite: target => stagePageRetraction?.(target, record) ?? false,
       onConfirmed: target => {
-        forgetSettledPreviewDelivery(scope, [{ ...target, isRetracted: true }])
+        forgetSettledPreviewDelivery(scope, [verifiedChatDeletion(target)])
         if (!isCurrent()) return
         const reconcile = (message: Message) => matchesCorrectionTarget(message, target)
           ? messageCache.reconcileVerifiedChatRetraction(message, scope) : message
@@ -659,9 +663,12 @@ function prepareChatRetractionRows(
     if (!ready || !current()) return null
     const verified = rows.map(message => {
       const records = staged.get(message)
-      if (!records?.length || message.isRetracted) return messageCache.reconcileVerifiedChatRetraction(message, scope)
+      if (!records?.length || (message.isRetracted && !isRetractionMaskOnly(message))) {
+        return messageCache.reconcileVerifiedChatRetraction(message, scope)
+      }
       const retractedAt = new Date(Math.min(...records.map(record => record.retractedAt)))
-      const display = messageCache.withholdChatPreview({ ...message, isRetracted: true, retractedAt })
+      const masked: StoredMessage = { ...message, isRetracted: true, retractedAt, retractionMaskOnly: true }
+      const display = messageCache.withholdChatPreview(masked)
       provisionalChatRetractions.set(display, { original: message, records, isCurrent: current })
       return display
     })
@@ -708,7 +715,7 @@ function resolvePendingRetractions(
       )).then(results => results.every(Boolean))
   void durability.then(confirmed => {
     if (!confirmed) return
-    forgetSettledPreviewDelivery(accountScope, resolved.map(({ message }) => message))
+    forgetSettledPreviewDelivery(accountScope, resolved.map(({ message }) => verifiedChatDeletion(message)))
     if (!isCurrent()) return
     chatStore.setState(current => {
       const existing = current.pendingRetractions.get(conversationId)
@@ -721,7 +728,12 @@ function resolvePendingRetractions(
       return { pendingRetractions: next }
     })
   }, error => logWarn(`Failed to confirm retraction tombstone: ${String(error)}`))
-  return { messages, confirmedRetraction: resolved.length ? durability : undefined }
+  const verified = resolved.length ? new Set(resolved.map(({ message }) => message)) : undefined
+  return {
+    messages: verified ? messages.map(message => verified.has(message) && isRetractionMaskOnly(message)
+      ? verifiedChatDeletion(message) : message) : messages,
+    confirmedRetraction: resolved.length ? durability : undefined,
+  }
 }
 
 function getLegacyStorageKey(): string {
@@ -2123,8 +2135,9 @@ async function verifyChatPreviews(originals: Message[], jid: string, confirmDeli
   const cache = await messageCache.readCachedRetractions(misses.map(({ message }) => message), jid, confirmDelivery)
   const results: Array<{ preview?: Message; confirmedDelivery?: Message }> = messages.map(preview => ({ preview }))
   for (const [i, { index, message }] of misses.entries()) {
+    const cachedMask: StoredMessage = { ...message, isRetracted: true, retractionMaskOnly: cache.masksOnly[i] ? true : undefined }
     const checked = cache.verdicts[i]
-      ? messageCache.withholdChatPreview({ ...message, isRetracted: true })
+      ? messageCache.withholdChatPreview(cachedMask)
       : messageCache.reconcileVerifiedChatRetraction(message, jid, confirmDelivery)
     results[index] = {
       preview: cache.complete || checked.isRetracted ? checked : undefined,
@@ -3115,9 +3128,7 @@ export const chatStore = createStore<ChatState>()(
             let updatedMessage: StoredMessage = verified && target === original ? verified : {
               ...target,
               ...patch,
-              ...(patch.isRetracted && target.retractedAt
-                ? { retractedAt: target.retractedAt }
-                : {}),
+              ...(patch.isRetracted ? { retractionMaskOnly: undefined, retractedAt: target.retractedAt ?? patch.retractedAt } : {}),
             }
             const checking = !updatedMessage.isRetracted && (!verified || target !== original)
               ? prepareChatRetractionRows(state, conversationId, [updatedMessage]) : undefined
@@ -3131,7 +3142,9 @@ export const chatStore = createStore<ChatState>()(
             updates = patch
             const replay = resolvePendingRetractions(state, conversationId, [updatedMessage], { persist: false })
             updatedMessage = replay.messages[0]
-            if (updatedMessage.isRetracted) updates = { ...updates, isRetracted: true, retractedAt: updatedMessage.retractedAt }
+            if (updatedMessage.isRetracted && !isRetractionMaskOnly(updatedMessage)) {
+              updates = { ...updates, isRetracted: true, retractedAt: updatedMessage.retractedAt }
+            }
             // A forwarded copy holds the forwarded text: a deletion removes it from the resident row too.
             if (updatedMessage.isRetracted && updatedMessage.forwarded) updatedMessage = { ...updatedMessage, forwarded: undefined }
             if (messageIndex !== -1) updatedConvMessages[messageIndex] = updatedMessage
@@ -3251,7 +3264,7 @@ export const chatStore = createStore<ChatState>()(
           ? displayed().some(row => row.deliveryError === shownError) || (recoveryVerified?.deliveryError === shownError && ownsMark())
           : ownsMark()
         const matchesRetained = (row: Message) => !retained || matchesRetrySource(retained.original, row)
-        const canWrite = (row: Message) => matchesRetained(row) && isWanted() && !deliveryAlreadySettled(row)
+        const canWrite = (row: Message) => matchesRetained(row) && isWanted() && !isRetractionMaskOnly(row) && !deliveryAlreadySettled(row)
         let superseded = false
         let insertDeferred = false
         let copy: Message | undefined
@@ -3288,8 +3301,13 @@ export const chatStore = createStore<ChatState>()(
                 return null
               }
             }
-            if (copies.some(row => row.stanzaId || row.isRetracted) || recoveryVerified?.isRetracted) {
+            if (copies.some(row => !isRetractionMaskOnly(row) && (row.stanzaId || row.isRetracted)) ||
+                (recoveryVerified?.isRetracted && !isRetractionMaskOnly(recoveryVerified))) {
               outcome = 'declined'
+              return null
+            }
+            if (copies.some(isRetractionMaskOnly) || (recoveryVerified && isRetractionMaskOnly(recoveryVerified))) {
+              outcome = 'failed'
               return null
             }
             const usable = copies.filter(row => !uncheckedChatPreviews.has(row))
@@ -3306,7 +3324,7 @@ export const chatStore = createStore<ChatState>()(
               accepts: row => {
                 if (canWrite(row)) return true
                 // Whatever replaced this mark has not reached history yet, so the record has to stay.
-                superseded = !matchesRetained(row) || !deliveryAlreadySettled(row)
+                superseded = !matchesRetained(row) || isRetractionMaskOnly(row) || !deliveryAlreadySettled(row)
                 return false
               },
               insert,
@@ -3419,7 +3437,7 @@ export const chatStore = createStore<ChatState>()(
         const sources = [...get().previewDeliverySources.values()].filter(source => source.conversationId === conversationId)
         void retractUnresidentChatTarget(conversationId, record, storageScopeAtStart, {
           sources,
-          onConfirmed: target => forgetSettledPreviewDelivery(storageScopeAtStart, [{ ...target, isRetracted: true }]),
+          onConfirmed: target => forgetSettledPreviewDelivery(storageScopeAtStart, [verifiedChatDeletion(target)]),
         }).then((outcome) => {
           if (outcome === 'unconfirmed') return
           if (outcome === 'pending' || outcome === 'lookup-unavailable') {

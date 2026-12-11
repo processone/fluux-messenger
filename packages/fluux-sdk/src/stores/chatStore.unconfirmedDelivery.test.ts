@@ -9,8 +9,9 @@ import { buildSavedMessage } from '../utils/savedMessageBuilder'
 import { cachedDeletions } from '../utils/savedLatestCopy'
 import { localStorageMock } from '../core/sideEffects.testHelpers'
 import * as cache from '../utils/messageCache'
-import { _clearRetractedIdentitiesForTesting, ensureRetractionLedger, persistRetractionLedger } from '../utils/retractedIdentities'
+import { _clearRetractedIdentitiesForTesting, chatRetractionAliases, ensureRetractionLedger, persistRetractionLedger } from '../utils/retractedIdentities'
 import { retractChatMessageInStorage } from './shared/retractionStorage'
+import { reconcileCorrectionHandoff } from './shared/correctionHandoff'
 import * as ledger from '../utils/retractionLedgerStore'
 import { cancel as cancelChatSnapshot, flushKey } from './shared/throttledStorage'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/storageScope'
@@ -392,6 +393,23 @@ describe('marking a message the server never confirmed', () => {
       expect(await saved()).toBeNull()
       expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(1)
     }
+  })
+
+  it('keeps outgoing retry content after a compatibility mask until an authorized retraction commits', async () => {
+    const message = await leaveDisplacedOutgoingSource()
+    const stanzaId = 'desk-37'
+    const archiveId = 'travel-plan-archive-25'
+    await retractChatMessageInStorage(CHAT, lost({ id: 'old-travel-plan', stanzaId, originId: undefined }), {}, ACCOUNT)
+    await cache.saveMessages('chat', [{ ...message, stanzaId, ownArchiveId: archiveId, ownArchiveBy: ACCOUNT }])
+    expect(await saved()).toMatchObject({ isRetracted: true, body: '' })
+    await expect(mark()).resolves.toBe(false)
+    expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(TRAVEL_ATTACHMENT.url)
+
+    chatStore.getState().recordPendingRetraction(CHAT, stanzaId, ACCOUNT)
+    await vi.waitFor(() => {
+      expect(localStorage.getItem(CHAT_SNAPSHOT)).not.toContain(TRAVEL_ATTACHMENT.url)
+    })
+    expect((await ledger.loadRetractions(ACCOUNT)).find(record => record.ownArchive?.id === archiveId)?.ownArchive?.by).toBe(ACCOUNT)
   })
 
   it.each(['deletion', 'confirmed archive page'] as const)('cleans retry content after %s commits but the snapshot rewrite fails', async outcome => {
@@ -805,22 +823,85 @@ describe('marking a message the server never confirmed', () => {
     }
   })
 
-  it('does not use a raw replay match to certify an account archive deletion in the Saved ledger', async () => {
+  it('does not use a raw replay mask as Saved deletion evidence from the cache or the ledger', async () => {
     const retired = lost({ stanzaId: 'desk-37', originId: undefined, body: 'Use the old station entrance' })
-    const accountCopy = lost({ id: 'timetable', stanzaId: 'desk-37', originId: undefined,
+    const accountCopy = lost({ id: 'timetable', stanzaId: 'desk-37', originId: 'timetable-revised',
       ownArchiveId: 'desk-37', ownArchiveBy: ACCOUNT, body: 'Bring the printed timetable' })
     const intact = buildSavedMessage(accountCopy, ACCOUNT)
+    const originOnly = buildSavedMessage({ ...accountCopy, ownArchiveId: undefined, ownArchiveBy: undefined }, ACCOUNT)
     clearSavedLocalData(ACCOUNT, false)
     try {
       await retractChatMessageInStorage(CHAT, retired, {}, ACCOUNT)
       await cache.saveMessages('chat', [accountCopy])
+      await cache.saveMessages('chat', [{ ...accountCopy, body: 'Bring the printed timetable and the ticket' }])
+      const replayed = await cache.getMessageByStanzaId('chat', CHAT, 'desk-37')
+      expect(replayed).toMatchObject({ isRetracted: true, body: '' })
+      const resident = reconcileCorrectionHandoff(accountCopy, replayed!, ACCOUNT)
+      expect(resident).toMatchObject({ isRetracted: true, body: '' })
+      await cache.saveMessages('chat', [resident!])
       expect(await persistRetractionLedger(ACCOUNT)).toBe(true)
       _clearRetractedIdentitiesForTesting()
       expect(await ensureRetractionLedger(ACCOUNT)).toBe(true)
 
+      savedStore.getState().reconcileFetch([originOnly])
+      expect(savedStore.getState().entries[originOnly.id]).toEqual(originOnly)
+      expect(savedStore.getState().pending).toEqual({})
+      expect(await cachedDeletions([intact], ACCOUNT)).toEqual(new Set())
       savedStore.getState().reconcileFetch([intact])
       expect(savedStore.getState().entries[intact.id]).toEqual(intact)
-      expect(savedStore.getState().pending).toEqual({})
+      await chatStore.getState().loadMessagesFromCache(CHAT)
+      const update = vi.spyOn(cache, 'updateMessage')
+      try {
+        chatStore.getState().updateMessage(CHAT, accountCopy, { deliveryError: UNCONFIRMED_DELIVERY_ERROR })
+        await vi.waitFor(() => expect(update).toHaveBeenCalled())
+        await update.mock.results[0].value
+        expect(savedStore.getState().entries[intact.id]).toEqual(intact)
+        expect(await cachedDeletions([intact], ACCOUNT)).toEqual(new Set())
+      } finally {
+        update.mockRestore()
+      }
+
+      const cached = await cache.getMessageByStanzaId('chat', CHAT, 'desk-37')
+      expect(cached).not.toBeNull()
+      await retractChatMessageInStorage(CHAT, cached!, {}, ACCOUNT)
+      expect(await persistRetractionLedger(ACCOUNT)).toBe(true)
+      const deleted = await cachedDeletions([intact], ACCOUNT)
+      expect([...deleted]).toEqual([intact.id])
+      expect(savedStore.getState().entries[intact.id]).toMatchObject({ text: '', deleted: true })
+      expect(savedStore.getState().pending).toEqual({ [intact.id]: 'publish' })
+    } finally {
+      clearSavedLocalData(ACCOUNT, false)
+    }
+  })
+
+  it('keeps a ledger-only Saved deletion after a stale renderer rewrites and removes its older record', async () => {
+    const original = lost({ id: 'station-entrance', stanzaId: 'desk-48', originId: undefined, body: 'Use the north entrance' })
+    const archived = { ...original, ownArchiveId: 'station-archive-15', ownArchiveBy: ACCOUNT }
+    const item = buildSavedMessage({ ...archived, id: 'archived-station-entrance' }, ACCOUNT)
+    clearSavedLocalData(ACCOUNT, false)
+    try {
+      await retractChatMessageInStorage(CHAT, original, {}, ACCOUNT)
+      expect(await persistRetractionLedger(ACCOUNT)).toBe(true)
+      const [legacy] = await ledger.loadRetractions(ACCOUNT)
+      expect(legacy).toBeDefined()
+      await retractChatMessageInStorage(CHAT, archived, {}, ACCOUNT)
+      expect(await persistRetractionLedger(ACCOUNT)).toBe(true)
+      expect(await cache.getMessages('chat', CHAT)).toEqual([])
+
+      const expectRedactionAfterReload = async () => {
+        _clearRetractedIdentitiesForTesting()
+        expect(await ensureRetractionLedger(ACCOUNT)).toBe(true)
+        savedStore.getState().reset()
+        savedStore.getState().reconcileFetch([item])
+        expect(savedStore.getState().entries[item.id]).toMatchObject({ text: '', deleted: true })
+        expect(savedStore.getState().pending).toEqual({ [item.id]: 'publish' })
+      }
+      await ledger.persistRetractions(ACCOUNT, [{ ...legacy, aliases: [
+        ...new Set([...legacy.aliases, ...chatRetractionAliases({ ...original, id: 'relayed-station-entrance' })]),
+      ] }], [])
+      await expectRedactionAfterReload()
+      await ledger.persistRetractions(ACCOUNT, [], [legacy.key])
+      await expectRedactionAfterReload()
     } finally {
       clearSavedLocalData(ACCOUNT, false)
     }

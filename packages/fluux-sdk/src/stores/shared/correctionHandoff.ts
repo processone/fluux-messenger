@@ -3,7 +3,7 @@ import type { SDKEvents } from '../../core/types/sdk-events'
 import { roomStanzaIdsMergeable } from '../../utils/roomStanzaId'
 import { resolveCorrectionUpdates, type StoredMessage, type StoredRoomMessage } from '../../core/types/message-internal'
 import { archiveIdentityConflict, chatArchiveConflict, CHAT_SCOPE, chatMessageAuthor, identityKeys, roomMessageAuthor, roomScope, sameLogicalMessage } from '../../utils/messageIdentity'
-import { reconcileHistoryMessages } from '../../utils/messageCache'
+import { mergedChatRetractionMask, reconcileHistoryMessages } from '../../utils/messageCache'
 import { getStorageScopeJid } from '../../utils/storageScope'
 import { moderationMetadata } from '../../utils/moderation'
 
@@ -49,6 +49,9 @@ export function reconcileCorrectionHandoff<T extends Row>(held: T | undefined, i
       retractedAt: held.retractedAt ?? incoming.retractedAt,
       ...moderationMetadata(incoming),
     }),
+  }
+  if (result.type === 'chat' && held.type === 'chat' && incoming.type === 'chat') {
+    result.retractionMaskOnly = mergedChatRetractionMask(result, held, incoming)
   }
   return result.isRetracted ? {
     ...result, body: '', references: undefined, forwarded: undefined, originalBody: undefined, attachment: undefined,

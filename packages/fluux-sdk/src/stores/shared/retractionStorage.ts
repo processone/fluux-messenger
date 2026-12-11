@@ -132,7 +132,7 @@ export async function retractChatMessageInStorage(
       await messageCache.scrubChatArchiveSignals(conversationId, correctionReferences(target, ids).references, storageScope)
     }
     const args = ['chat', target.conversationId, target.id,
-      { ...updates, isRetracted: true, retractedAt: targetRetractedAt }, target.from, storageScope, cacheKey || target,
+      { ...updates, isRetracted: true, retractedAt: targetRetractedAt, retractionMaskOnly: undefined }, target.from, storageScope, cacheKey || target,
     ] as const
     if (requireRecoverable) {
       if (await messageCache.updateMessageWithResult(...args) === 'failed') cacheConfirmed = false

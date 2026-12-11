@@ -18,10 +18,10 @@
  *
  * ## The verified ledger
  *
- * One record per retracted message per actor, carrying every alias the target is
- * known under. The in-memory ledger is the source of truth for the session and is
- * read synchronously inside cache write transactions; a sink attached by
- * `messageCache.ts` carries it across restarts (write-behind, one scoped
+ * Records carry the aliases of a retracted message per actor. A qualified account
+ * archive reference has a separate key so a renderer with only the older aliases
+ * cannot replace it. Cache write transactions read the in-memory ledger, and
+ * `messageCache.ts` attaches a sink to carry it across restarts (write-behind, one scoped
  * database per account) and reads the cache to classify records.
  *
  * A record is load-bearing only while no cache tombstone row carries its
@@ -262,9 +262,10 @@ function indexedAliases(record: VerifiedRetraction): readonly string[] {
   return archive ? [...record.aliases, verifiedChatArchiveAlias(archive.id, archive.by)] : record.aliases
 }
 
-function ownArchiveConflict(left: VerifiedRetraction, right: VerifiedRetraction): boolean {
+function sameArchiveQualification(left: VerifiedRetraction, right: VerifiedRetraction): boolean {
   const a = left.ownArchive, b = right.ownArchive
-  return !!(a && b && (a.id !== b.id || a.by !== b.by))
+  // Keep the qualified record under its own key: a stale renderer can still replace or remove the legacy key.
+  return a && b ? a.id === b.id && a.by === b.by : !a && !b
 }
 
 function indexRecord(ledger: Ledger, record: VerifiedRetraction): void {
@@ -328,7 +329,7 @@ function matchingRecords(ledger: Ledger, incoming: VerifiedRetraction): Verified
   for (const alias of indexedAliases(incoming)) {
     for (const key of ledger.byAlias.get(aliasKey(incoming.kind, incoming.entityId, alias)) ?? []) {
       const record = ledger.records.get(key)
-      if (record && !matches.has(key) && sameActor(record, incoming) && !ownArchiveConflict(record, incoming)) {
+      if (record && !matches.has(key) && sameActor(record, incoming) && sameArchiveQualification(record, incoming)) {
         matches.set(key, record)
       }
     }
@@ -338,24 +339,22 @@ function matchingRecords(ledger: Ledger, incoming: VerifiedRetraction): Verified
 
 /**
  * Fold what a further note or a stored copy says into a record: the union of the
- * aliases, the earliest retraction and note, every archive tier learned, the
- * merged moderation. Returns the record itself when nothing changed.
+ * aliases, the earliest retraction and note times, and moderation. Both records
+ * already agree on the account archive reference.
  */
 function mergeRecord(
   record: VerifiedRetraction,
-  incoming: Pick<VerifiedRetraction, 'aliases' | 'retractedAt' | 'stanzaId' | 'originId' | 'ownArchive' | 'moderation'> & { notedAt?: number }
+  incoming: Pick<VerifiedRetraction, 'aliases' | 'retractedAt' | 'stanzaId' | 'originId' | 'moderation'> & { notedAt?: number }
 ): VerifiedRetraction {
   const aliases = incoming.aliases.filter((alias) => !record.aliases.includes(alias))
   const retractedAt = Math.min(record.retractedAt, incoming.retractedAt)
   const notedAt = incoming.notedAt === undefined ? record.notedAt : Math.min(record.notedAt, incoming.notedAt)
   const stanzaId = record.stanzaId ?? incoming.stanzaId
   const originId = record.originId ?? incoming.originId
-  const ownArchive = record.ownArchive ?? incoming.ownArchive
   const moderation = mergeModerationMetadata(record.moderation, incoming.moderation)
   if (
     aliases.length === 0 && retractedAt === record.retractedAt && notedAt === record.notedAt &&
-    stanzaId === record.stanzaId && originId === record.originId && ownArchive === record.ownArchive &&
-    sameModeration(moderation, record.moderation)
+    stanzaId === record.stanzaId && originId === record.originId && sameModeration(moderation, record.moderation)
   ) return record
   return {
     ...record,
@@ -364,7 +363,6 @@ function mergeRecord(
     notedAt,
     ...(stanzaId ? { stanzaId } : {}),
     ...(originId ? { originId } : {}),
-    ...(ownArchive ? { ownArchive } : {}),
     ...(moderation ? { moderation } : {}),
   }
 }
@@ -383,8 +381,7 @@ function upsertRecord(
     insertRecord(ledger, incoming, persistIncoming)
     return
   }
-  if (matches.some((record, index) => matches.slice(index + 1).some(other =>
-    archiveIdentityConflict(record, other) || ownArchiveConflict(record, other)))) {
+  if (matches.some((record, index) => matches.slice(index + 1).some(other => archiveIdentityConflict(record, other)))) {
     for (const record of matches) {
       const merged = mergeRecord(record, incoming)
       if (merged !== record) replaceRecord(ledger, record, merged)
@@ -797,8 +794,7 @@ export function adoptPendingRetraction(
 /**
  * Record that everything reachable through these aliases is retracted. Idempotent;
  * the earliest `retractedAt` wins so a re-delivered retraction cannot move the
- * tombstone forward, and a note through other tiers of the same target joins the
- * existing record rather than opening a second one.
+ * tombstone forward. Only notes with the same archive qualification can share a record.
  */
 export function noteRetractedIdentity(
   scope: RetractionScope,

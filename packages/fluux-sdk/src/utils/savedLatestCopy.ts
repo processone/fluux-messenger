@@ -6,6 +6,7 @@ import { getStorageScopeJid } from './storageScope'
 import type { Message } from '../core/types/chat'
 import type { RoomMessage } from '../core/types/room'
 import type { SavedMessage } from '../core/types/saved'
+import { isRetractionMaskOnly } from '../core/types/message-internal'
 
 /**
  * The latest copy of a saved message this device holds in its durable cache, so
@@ -31,7 +32,7 @@ export async function findLatestCopy(entry: SavedMessage, ownJid: string): Promi
     return undefined
   }
   return candidates.find((message): message is Message | RoomMessage => {
-    if (!message) return false
+    if (!message || isRetractionMaskOnly(message)) return false
     const probe = buildSavedMessage(message, ownJid, 0)
     return message.isRetracted ? matchesSavedDeletion(entry, probe) : sameSavedMessage(entry, probe)
   })
