@@ -149,7 +149,7 @@ export function createFocusUpdateChecker(options: { minIntervalMs: number }): Fo
 export function registerServiceWorker(): void {
   if (!('serviceWorker' in navigator)) return
 
-  window.addEventListener('load', () => {
+  const register = () => {
     navigator.serviceWorker
       .register('./sw.js')
       .then((registration) => {
@@ -184,5 +184,9 @@ export function registerServiceWorker(): void {
         // Registration can fail in development or unsupported environments —
         // ignore silently; the app still works without offline caching.
       })
-  })
+  }
+
+  // The asynchronous app entry can run after load has already fired.
+  if (document.readyState === 'complete') register()
+  else window.addEventListener('load', register, { once: true })
 }
