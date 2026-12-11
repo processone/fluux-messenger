@@ -66,6 +66,10 @@ function createMarkerRecord() {
     has(key: PurgedMarkerKey, stanzaId: string): boolean {
       return records.get(keyString(key)) === stanzaId
     },
+    forget(key: PurgedMarkerKey, stanzaId: string): void {
+      const id = keyString(key)
+      if (records.get(id) === stanzaId) records.delete(id)
+    },
     clear(accountScope: string): void {
       const prefix = `${accountScope}${SEP}`
       for (const key of records.keys()) {
@@ -99,6 +103,11 @@ export function noteSupersededMarker(key: PurgedMarkerKey, stanzaId: string): vo
 /** Has the stashed `stanzaId` been superseded on the node this session? */
 export function isMarkerSuperseded(key: PurgedMarkerKey, stanzaId: string): boolean {
   return superseded.has(key, stanzaId)
+}
+
+/** A new authoritative node observation can make a superseded marker current again. */
+export function forgetSupersededMarker(key: PurgedMarkerKey, stanzaId: string): void {
+  superseded.forget(key, stanzaId)
 }
 
 /** Forget one account's records, purged and superseded alike — account switch, mirroring `clearViewportEvidence`. */

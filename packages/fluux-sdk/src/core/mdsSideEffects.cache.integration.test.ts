@@ -224,6 +224,119 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
     }
   })
 
+  // FLM-1236: a new node observation restores authority to a formerly superseded marker.
+  it.each(['notification', 'seed'] as const)('orders an off-window marker redelivered after supersession: %s', async (delivery) => {
+    const nodeId = 'archive-juliet-5'
+    const older = { ...chatMessage(EXACT_CHAT, 'message-4', 'peer-stamp-4', 4_000),
+      ownArchiveId: 'archive-juliet-4', ownArchiveBy: OWN_BARE }
+    const node = { ...chatMessage(EXACT_CHAT, 'message-5', 'peer-stamp-5', 5_000),
+      ownArchiveId: nodeId, ownArchiveBy: OWN_BARE }
+    const candidate = { ...chatMessage(EXACT_CHAT, 'message-7', 'peer-stamp-7', 7_000),
+      ownArchiveId: 'archive-juliet-7', ownArchiveBy: OWN_BARE }
+    const alias = chatMessage(EXACT_CHAT, 'message-9', nodeId, 9_000)
+    const store = chatStore.getState()
+    store.addConversation({ id: EXACT_CHAT, name: 'Juliet', type: 'chat', unreadCount: 2 })
+    chatStore.setState({ messages: new Map([[EXACT_CHAT, [older, candidate, alias]]]) })
+    const client = makeClient()
+    const snapshot = { status: 'authoritative' as const, markers: [{ conversationJid: EXACT_CHAT, stanzaId: nodeId }] }
+    client.internal.mds.fetchAllDisplayedResult.mockResolvedValue(snapshot)
+    connectionStore.setState({ status: 'online', jid: OWN_JID } as never)
+    const cleanup = setupMdsSideEffects(client as never)
+    const notify = (stanzaId: string) => {
+      store.applyRemoteDisplayed(EXACT_CHAT, stanzaId)
+      client._emit('read:displayed-synced', { conversationId: EXACT_CHAT, stanzaId })
+    }
+    let releaseRead!: () => void
+    const hold = new Promise<void>(resolve => { releaseRead = resolve })
+    const read = messageCache.readChatMessageByArchiveId
+    vi.spyOn(messageCache, 'readChatMessageByArchiveId').mockImplementationOnce(async (...args) => {
+      await hold
+      return read(...args)
+    })
+    try {
+      client._emit('sessionPhase', sessionPhase.fresh())
+      await vi.waitFor(() => expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.pendingRemoteDisplayedStanzaId).toBe(nodeId))
+      notify(older.ownArchiveId)
+      expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.readPointer?.identity.messageId).toBe(older.id)
+      expect(await messageCache.saveMessageWithResult('chat', node)).toBe(true)
+      if (delivery === 'notification') notify(nodeId)
+      else client._emit('sessionPhase', sessionPhase.fresh())
+      releaseRead()
+      await vi.waitFor(() => expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.readPointer).toMatchObject({
+        order: { timestamp: 5_000 }, identity: { archiveId: nodeId, archiveBy: OWN_BARE },
+      }))
+      chatStore.setState(({ conversationMeta }) => ({ conversationMeta: new Map(conversationMeta).set(EXACT_CHAT, {
+        ...conversationMeta.get(EXACT_CHAT)!, readPointer: makeReadPointer(candidate, 'chat'),
+      }) }))
+      await waitForPublishes(client.internal.mds.publishDisplayed, 1)
+      expect(client.internal.mds.publishDisplayed).toHaveBeenCalledWith(EXACT_CHAT, candidate.ownArchiveId, OWN_BARE)
+    } finally {
+      releaseRead()
+      cleanup()
+    }
+  })
+
+  // FLM-1236: a legacy timestamp cannot order a different account archive occurrence.
+  it.each(['at enqueue', 'at flush', 'confirmed miss'] as const)('checks a legacy candidate against a verified off-window node: %s', async (when) => {
+    const nodeId = 'archive-juliet-5'
+    const candidateId = 'archive-juliet-3'
+    const node = { ...chatMessage(EXACT_CHAT, 'message-5', 'peer-stamp-5', 5_000),
+      ownArchiveId: nodeId, ownArchiveBy: OWN_BARE }
+    const older = { ...chatMessage(EXACT_CHAT, 'message-3', 'peer-stamp-3', 3_000),
+      ownArchiveId: candidateId, ownArchiveBy: OWN_BARE }
+    const alias = chatMessage(EXACT_CHAT, 'message-9', candidateId, 9_000)
+    expect(await messageCache.saveMessages('chat', when === 'confirmed miss' ? [node] : [node, older])).toBe(true)
+    const store = chatStore.getState()
+    store.addConversation({ id: EXACT_CHAT, name: 'Juliet', type: 'chat', unreadCount: 0 })
+    chatStore.setState({ messages: new Map([[EXACT_CHAT, [alias]]]) })
+    const client = makeClient()
+    client.internal.mds.fetchAllDisplayedResult.mockResolvedValue({
+      status: 'authoritative', markers: when === 'at flush' ? [] : [{ conversationJid: EXACT_CHAT, stanzaId: nodeId }],
+    })
+    connectionStore.setState({ status: 'online', jid: OWN_JID } as never)
+    const cleanup = setupMdsSideEffects(client as never)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const resolve = vi.spyOn(chatReadTracker, 'resolvePublishPosition')
+    const read = vi.spyOn(messageCache, 'readChatMessageByArchiveId')
+    try {
+      client._emit('sessionPhase', sessionPhase.fresh())
+      if (when === 'at flush') {
+        await vi.waitFor(() => expect(client.internal.mds.fetchAllDisplayedResult).toHaveBeenCalledOnce())
+      } else {
+        await vi.waitFor(() => expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.readPointer?.identity.messageId).toBe(node.id))
+      }
+      chatStore.setState(({ conversationMeta }) => ({ conversationMeta: new Map(conversationMeta).set(EXACT_CHAT, {
+        ...conversationMeta.get(EXACT_CHAT)!, readPointer: makeReadPointer(alias, 'chat'),
+      }) }))
+      await vi.waitFor(() => expect(resolve).toHaveBeenCalledWith(EXACT_CHAT))
+      await vi.advanceTimersByTimeAsync(0)
+      if (when === 'at flush') {
+        expect(read).not.toHaveBeenCalledWith(EXACT_CHAT, candidateId)
+        store.applyRemoteDisplayed(EXACT_CHAT, nodeId)
+        client._emit('read:displayed-synced', { conversationId: EXACT_CHAT, stanzaId: nodeId })
+        await store.resolvePendingRemoteDisplayedFromCache(EXACT_CHAT)
+      } else {
+        await vi.waitFor(() => expect(read).toHaveBeenCalledWith(EXACT_CHAT, candidateId))
+        await read.mock.results[read.mock.calls.findIndex(([, id]) => id === candidateId)].value
+      }
+      await vi.advanceTimersByTimeAsync(1_500)
+      if (when === 'at flush' || when === 'confirmed miss') {
+        const checkCount = when === 'at flush' ? 1 : 2
+        const probes = () => read.mock.calls.flatMap(([, id], i) => id === candidateId ? [read.mock.results[i].value] : [])
+        await vi.waitFor(() => expect(probes()).toHaveLength(checkCount))
+        await Promise.all(probes())
+      }
+      if (when === 'confirmed miss') {
+        expect(client.internal.mds.publishDisplayed).toHaveBeenCalledWith(EXACT_CHAT, candidateId, OWN_BARE)
+      } else {
+        expect(client.internal.mds.publishDisplayed).not.toHaveBeenCalled()
+      }
+    } finally {
+      cleanup()
+      vi.useRealTimers()
+    }
+  })
+
   it('publishes exact chat, conservative chat fallback, and exact room positions from the real cache', async () => {
     await messageCache.saveMessages('chat', [
       chatMessage(EXACT_CHAT, 'exact-7', 'exact-stanza-7', 7_000),

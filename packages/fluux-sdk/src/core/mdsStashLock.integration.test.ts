@@ -486,5 +486,57 @@ describe('XEP-0490 stashed marker lock', () => {
         cleanup()
       }
     })
+
+    // FLM-1236: the displaced marker can become cache-only while the later probe is in flight.
+    it.each(['cache settlement', 'archive settlement', 'purge'] as const)('orders a displaced marker merged during a probe: %s', async (settlement) => {
+      const earlier = { ...chatRow('c-later', 'peer-later', 8_000), ownArchiveBy: OWN_BARE, ownArchiveId: 'c-s-hole' }
+      const later = { ...C_U1, ownArchiveBy: OWN_BARE, ownArchiveId: C_U1.stanzaId }
+      await messageCache.saveMessages('chat', [C_ANCHOR, C_P0, C_U1, C_U2])
+      readChatUpTo(makeReadPointer(C_P0, 'chat'), 9)
+      chatStore.setState((state) => ({ messages: new Map(state.messages).set(CID, [C_P0, C_U1, C_U2]) }))
+      const store = chatStore.getState()
+      const { client, cleanup } = await connectWithNode([{ conversationJid: CID, stanzaId: earlier.ownArchiveId }])
+      await store.resolvePendingRemoteDisplayedFromCache(CID)
+      const read = messageCache.readChatMessageByArchiveId
+      let releaseRead!: () => void
+      const hold = new Promise<void>(resolve => { releaseRead = resolve })
+      const probe = vi.spyOn(messageCache, 'readChatMessageByArchiveId').mockImplementationOnce(async (...args) => {
+        await hold
+        return read(...args)
+      })
+      const save = messageCache.saveMessages
+      let releaseWrite!: () => void
+      const heldWrite = new Promise<void>(resolve => { releaseWrite = resolve })
+      const archiveWrite = vi.spyOn(messageCache, 'saveMessages').mockImplementationOnce(async (kind, rows) => {
+        if (settlement === 'purge') await heldWrite
+        return kind === 'chat' ? save(kind, rows as Message[]) : save(kind, rows as RoomMessage[])
+      })
+      try {
+        remoteDisplayed(client, CID, C_U1.stanzaId!)
+        expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(C_U1.stanzaId)
+        store.mergeMAMMessages(CID, [earlier], {}, true, 'forward')
+        if (settlement !== 'purge') await archiveWrite.mock.results[0].value
+        else expect(await read(CID, earlier.ownArchiveId)).toBeUndefined()
+        expect(chatStore.getState().messages.get(CID)?.some(row => row.id === earlier.id)).toBe(false)
+        expect(chatMeta()?.readPointer?.identity.messageId).toBe(C_P0.id)
+        if (settlement === 'archive settlement') store.mergeMAMMessages(CID, [later], {}, true, 'forward')
+        else if (settlement === 'purge') {
+          store.discardPurgedRemoteDisplayed(CID, C_U1.stanzaId!)
+          expect(await read(CID, earlier.ownArchiveId)).toBeUndefined()
+          releaseWrite()
+        }
+        else releaseRead()
+        await vi.waitFor(() => {
+          expect(chatMeta()?.readPointer).toMatchObject({ order: { timestamp: 8_000 }, identity: { archiveId: earlier.ownArchiveId } })
+          expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+        }, WAIT)
+      } finally {
+        releaseRead()
+        probe.mockRestore()
+        releaseWrite()
+        archiveWrite.mockRestore()
+        cleanup()
+      }
+    })
   })
 })

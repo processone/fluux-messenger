@@ -1328,7 +1328,7 @@ describe('setupMdsSideEffects', () => {
     // reloaded slice now names a stanza-id for it. The node still holds an OLDER
     // marker for this conversation, which is the ordinary shape once any position
     // has ever been published — the seed must not treat that as "handled".
-    seedMessages(cid, [archivedMsg('m1', 's1'), msg('m2', 's2')])
+    seedMessages(cid, [archivedMsg('m1', 's1'), archivedMsg('m2', 's2')])
     const second = makeClient()
     second.internal.mds.fetchAllDisplayed = vi
       .fn()
@@ -1380,7 +1380,7 @@ describe('setupMdsSideEffects', () => {
     // marker resolves, the pointer advances onto it, and there is nothing to send…
     chatStore.getState().mergeMAMMessages(
       cid,
-      [msg('m1', 's1'), archivedMsg('m9', 's9'), msg('m10', 's10')],
+      [msg('m1', 's1'), archivedMsg('m9', 's9'), archivedMsg('m10', 's10')],
       {},
       true,
       'forward'
@@ -1713,7 +1713,7 @@ describe('setupMdsSideEffects', () => {
       .mockResolvedValue([{ conversationJid: cid, stanzaId: 's1', legacy: true }])
     connectionStore.setState({ status: 'online', jid: 'romeo@montague.example/phone' } as never)
     addConversation(cid)
-    seedMessages(cid, [archivedMsg('m1', 's1'), archivedMsg('m2', 's2'), msg('m3', 's3'), msg('m4', 's4')])
+    seedMessages(cid, [archivedMsg('m1', 's1'), archivedMsg('m2', 's2'), archivedMsg('m3', 's3'), msg('m4', 's4')])
     seedMeta(cid, 'm3')
     chatStore.setState({
       activeConversationId: cid,

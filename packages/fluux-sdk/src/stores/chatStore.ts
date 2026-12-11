@@ -1312,6 +1312,7 @@ export const chatReadTracker = createReadTracker('chat', {
     return marker === null ? null : marker ? withFloorPointerRow(conversationId, marker) : []
   },
   captureCacheRead: captureChatCacheRead,
+  pendingArchiveWrite: conversationArchiveSaves.pending,
   loadPublishCandidates: async (conversationId, pointer) => {
     if (!messageCache.isMessageCacheAvailable()) return null
     // `before` is exclusive, so probe one millisecond past the pointer to include the row sitting
@@ -2366,7 +2367,7 @@ export const chatStore = createStore<ChatState>()(
               chatReadTracker.mdsGate,
               id,
               () => get().conversationMeta.get(id)?.pendingRemoteDisplayedStanzaId,
-              (stanzaId) => get().applyRemoteDisplayed(id, stanzaId)
+              (stanzaId) => chatReadTracker.applyRemoteDisplayed(id, stanzaId)
             )
             if (fold.attempted) {
               markerDebugLog(`activation fold (XEP-0490 pending → divider, ${stage})`, {
@@ -2765,7 +2766,8 @@ export const chatStore = createStore<ChatState>()(
       },
 
       applyRemoteDisplayed: (conversationId, stanzaId, messagesOverride) => {
-        chatReadTracker.applyRemoteDisplayed(conversationId, stanzaId, messagesOverride)
+        if (messagesOverride) chatReadTracker.applyRemoteDisplayed(conversationId, stanzaId, messagesOverride)
+        else chatReadTracker.receiveChatDisplayed(conversationId, stanzaId)
       },
 
       resolvePendingRemoteDisplayedFromCache: (conversationId) =>
