@@ -7,7 +7,11 @@
 
 import { platform } from '@/platform'
 
-type DragStateListener = (isDragging: boolean) => void
+type NativeFileDragTarget =
+  | { kind: 'idle' | 'pane' }
+  | { kind: 'conversation'; conversationId: string }
+
+type DragStateListener = () => void
 type FileDropListener = (paths: string[]) => void
 type ConversationDropListener = (conversationId: string, paths: string[]) => void
 
@@ -18,16 +22,23 @@ const CONVERSATION_ROW = '[data-conv-id]'
 const isRunningInTauri = platform().nativeFileDrop
 
 // Global state
-let isDragging = false
+const IDLE = { kind: 'idle' } as const
+const PANE = { kind: 'pane' } as const
+let dragTarget: NativeFileDragTarget = IDLE
 const dragStateListeners = new Set<DragStateListener>()
 const fileDropListeners = new Set<FileDropListener>()
 const conversationDropListeners = new Set<ConversationDropListener>()
 
-// Notify all listeners of drag state change
-function notifyDragState(dragging: boolean) {
-  if (isDragging === dragging) return
-  isDragging = dragging
-  dragStateListeners.forEach(listener => listener(dragging))
+function setDragTarget(target: NativeFileDragTarget) {
+  if (dragTarget === target || (dragTarget.kind === 'conversation' &&
+      target.kind === 'conversation' && dragTarget.conversationId === target.conversationId)) return
+  dragTarget = target
+  dragStateListeners.forEach(listener => listener())
+}
+
+function updateDragTarget(position: { x: number; y: number } | undefined) {
+  const conversationId = conversationAtPosition(position)
+  setDragTarget(conversationId ? { kind: 'conversation', conversationId } : PANE)
 }
 
 // Notify all listeners of file drop
@@ -76,15 +87,15 @@ if (isRunningInTauri) {
         position?: { x: number; y: number }
       }
 
-      if (type === 'enter' || type === 'over') {
-        notifyDragState(true)
-      } else if (type === 'leave') {
-        notifyDragState(false)
-      } else if (type === 'drop') {
-        notifyDragState(false)
-        if (paths && paths.length > 0) {
-          dispatchNativeDrop(paths, position)
-        }
+      if (type === 'enter') {
+        if (paths?.length) updateDragTarget(position)
+        else setDragTarget(IDLE)
+      } else if (type === 'over') {
+        // Tauri supplies paths on enter, not on subsequent over events.
+        if (dragTarget.kind !== 'idle') updateDragTarget(position)
+      } else if (type === 'leave' || type === 'drop') {
+        setDragTarget(IDLE)
+        if (type === 'drop' && paths?.length) dispatchNativeDrop(paths, position)
       }
     }).catch(err => {
       console.error('[tauriFileDrop] Failed to setup listener:', err)
@@ -100,8 +111,6 @@ if (isRunningInTauri) {
  */
 export function subscribeToDragState(listener: DragStateListener): () => void {
   dragStateListeners.add(listener)
-  // Immediately notify of current state
-  listener(isDragging)
   return () => dragStateListeners.delete(listener)
 }
 
@@ -126,8 +135,8 @@ export function subscribeToConversationDrop(listener: ConversationDropListener):
 /**
  * Get current drag state (for initial render).
  */
-export function getIsDragging(): boolean {
-  return isDragging
+export function getNativeFileDragTarget(): NativeFileDragTarget {
+  return dragTarget
 }
 
 /**

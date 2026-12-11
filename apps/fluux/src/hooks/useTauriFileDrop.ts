@@ -2,7 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import {
   subscribeToDragState,
   subscribeToFileDrop,
-  getIsDragging,
+  getNativeFileDragTarget,
   hasNativeFileDrop,
 } from '@/utils/tauriFileDrop'
 
@@ -22,7 +22,7 @@ export function useTauriFileDrop(
   enabled: boolean = true
 ) {
   // Initialize with current global state (may already be dragging)
-  const [isDragging, setIsDragging] = useState(getIsDragging)
+  const [isDragging, setIsDragging] = useState(() => getNativeFileDragTarget().kind === 'pane')
   const onFileDropRef = useRef(onFileDrop)
   const nativeFileDrop = hasNativeFileDrop()
 
@@ -35,7 +35,9 @@ export function useTauriFileDrop(
   useEffect(() => {
     if (!nativeFileDrop || !enabled) return
 
-    const unsubscribeDrag = subscribeToDragState(setIsDragging)
+    const syncDrag = () => setIsDragging(getNativeFileDragTarget().kind === 'pane')
+    const unsubscribeDrag = subscribeToDragState(syncDrag)
+    syncDrag()
     const unsubscribeDrop = subscribeToFileDrop((paths) => {
       onFileDropRef.current(paths)
     })
@@ -51,7 +53,7 @@ export function useTauriFileDrop(
   }
 
   return {
-    isDragging: nativeFileDrop ? isDragging : false,
+    isDragging: nativeFileDrop && enabled && isDragging,
     nativeFileDrop,
     resetDragging,
   }
