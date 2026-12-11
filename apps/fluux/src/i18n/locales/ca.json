@@ -1647,6 +1647,7 @@
         "archiveView": "Arxiu",
         "eventsView": "Esdeveniments",
         "adminView": "Administració",
+        "closeConversation": "Tanca la conversa",
         "findInConversation": "Cerca a la conversa",
         "nextMatch": "Coincidència següent",
         "previousMatch": "Coincidència anterior",

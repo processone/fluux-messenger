@@ -1648,6 +1648,7 @@
         "archiveView": "Arquivo",
         "eventsView": "Eventos",
         "adminView": "Administração",
+        "closeConversation": "Fechar conversa",
         "findInConversation": "Procurar na conversa",
         "nextMatch": "Próxima correspondência",
         "previousMatch": "Correspondência anterior",

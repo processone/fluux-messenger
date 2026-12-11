@@ -101,6 +101,15 @@ chips also changes their order in each list. Archived chats keep their place in
 Archive, and an unjoined room without a bookmark does not get a row until it is
 eligible again.
 
+## Close the active conversation
+
+In the desktop app, press ⌘W on macOS or Ctrl+W on Linux and Windows to
+return to the Messages or Rooms list without closing the window. In a split
+window, the list stays visible beside the empty pane. Reopen the chat or room
+to continue your draft. The shortcut leaves menus, dialogs, edits, private
+replies and staged files alone. On macOS, use the Window menu’s Close item or
+the red button to hide the window. Browser tabs keep their own close shortcut.
+
 ## Windows: the bar is the title bar
 
 On Windows the window is created without a native frame

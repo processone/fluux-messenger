@@ -1647,6 +1647,7 @@
         "archiveView": "Архив",
         "eventsView": "События",
         "adminView": "Администрирование",
+        "closeConversation": "Закрыть разговор",
         "findInConversation": "Найти в разговоре",
         "nextMatch": "Следующее совпадение",
         "previousMatch": "Предыдущее совпадение",

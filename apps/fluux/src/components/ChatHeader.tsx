@@ -474,6 +474,7 @@ function EncryptionIcon({
         {open && (
           <div
             ref={menu.menuRef}
+            data-keyboard-overlay
             style={{ left: menu.position.x, top: menu.position.y }}
             className="fixed w-72 max-w-[calc(100vw-1rem)] rounded-lg fluux-popover z-50 py-2 px-3 overflow-hidden">
             <div className="text-sm font-medium text-fluux-error mb-1.5">
@@ -522,6 +523,7 @@ function EncryptionIcon({
         {open && (
           <div
             ref={menu.menuRef}
+            data-keyboard-overlay
             style={{ left: menu.position.x, top: menu.position.y }}
             className="fixed w-56 max-w-[calc(100vw-1rem)] rounded-lg fluux-popover z-50 py-1 overflow-hidden">
             {onEnableClick && (
@@ -604,6 +606,7 @@ function EncryptionIcon({
       {open && (
         <div
           ref={menu.menuRef}
+          data-keyboard-overlay
           style={{ left: menu.position.x, top: menu.position.y }}
           className="fixed w-56 max-w-[calc(100vw-1rem)] rounded-lg fluux-popover z-50 py-1 overflow-hidden">
           {onVerifyClick && (

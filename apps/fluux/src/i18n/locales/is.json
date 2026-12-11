@@ -1643,6 +1643,7 @@
         "archiveView": "Skjalasafn",
         "eventsView": "Viðburðir",
         "adminView": "Stjórnun",
+        "closeConversation": "Loka samtali",
         "findInConversation": "Finna í samtali",
         "nextMatch": "Næsta niðurstaða",
         "previousMatch": "Fyrri niðurstaða",

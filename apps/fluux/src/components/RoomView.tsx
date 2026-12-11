@@ -2406,6 +2406,7 @@ const RoomMessageInputContent = memo(function RoomMessageInputContent({
         resolveInput={resolveInput}
         classifyInput={classifyInput}
         commandsEnabled={!whisperTarget}
+        privateDraft={whisperTarget !== null}
         value={text}
         onValueChange={handleValueChange}
         onSelectionChange={setCursorPosition}

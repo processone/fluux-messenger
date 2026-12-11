@@ -1643,6 +1643,7 @@
         "archiveView": "归档视图",
         "eventsView": "事件视图",
         "adminView": "管理视图",
+        "closeConversation": "关闭会话",
         "findInConversation": "在对话中查找",
         "nextMatch": "下一个匹配",
         "previousMatch": "上一个匹配",

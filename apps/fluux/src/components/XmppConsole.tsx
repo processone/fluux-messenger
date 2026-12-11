@@ -495,6 +495,7 @@ export function XmppConsole() {
 
   return (
     <div
+      data-xmpp-console
       className="bg-fluux-sidebar border-t border-fluux-bg flex flex-col flex-shrink-0"
       style={{ height }}
     >

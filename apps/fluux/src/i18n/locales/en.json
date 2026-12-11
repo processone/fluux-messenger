@@ -1643,6 +1643,7 @@
         "archiveView": "Archive view",
         "eventsView": "Events view",
         "adminView": "Admin view",
+        "closeConversation": "Close conversation",
         "findInConversation": "Find in conversation",
         "nextMatch": "Next match",
         "previousMatch": "Previous match",

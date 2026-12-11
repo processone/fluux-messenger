@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
-import { useModalStore } from '@/stores/modalStore'
+import { MODAL_ESCAPE_PRIORITY, useModalStore } from '@/stores/modalStore'
+import { platform as hostPlatform } from '@/platform'
+import { hasOpenKeyboardOverlay } from './useCloseOnEscape'
 import { chatStore, pinnedStore, roomStore } from '@fluux/sdk'
 import { useSettingsStore } from '../stores/settingsStore'
 import { isAdvancedMode } from '@/stores/advancedModeStore'
@@ -18,6 +20,7 @@ export interface ShortcutDefinition {
   /** Key label override for help, including when one entry stands for a range. */
   displayKey?: string
   helpSection?: 'pins'
+  exactModifiers?: boolean
 }
 
 const PIN_SHORTCUTS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((key) => ({
@@ -39,6 +42,7 @@ interface UseKeyboardShortcutsOptions {
   onOpenPinned?: (index: number) => void
   /** Pin or unpin the open chat or room. Given only where the app bar, and so pinning, is available. */
   onTogglePin?: () => void
+  onCloseConversation?: () => void
   sidebarView: SidebarView
   onSidebarViewChange: (view: SidebarView) => void
   navigateToMessages: (jid?: string) => void
@@ -88,7 +92,9 @@ function matchesShortcut(e: KeyboardEvent, shortcut: ShortcutDefinition): boolea
 
   // For cross-platform: ctrl on Windows/Linux, meta (Cmd) on Mac
   const isMod = needsCtrl || needsMeta
-  const hasCorrectMod = isMod ? (e.ctrlKey || e.metaKey) : (!e.ctrlKey && !e.metaKey)
+  const hasCorrectMod = shortcut.exactModifiers
+    ? e.ctrlKey === needsCtrl && e.metaKey === needsMeta
+    : isMod ? (e.ctrlKey || e.metaKey) : (!e.ctrlKey && !e.metaKey)
 
   if (!hasCorrectMod) return false
   if (needsAlt !== e.altKey) return false
@@ -146,6 +152,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     onOpenPresenceMenu,
     onOpenPinned,
     onTogglePin,
+    onCloseConversation,
     sidebarView,
     onSidebarViewChange,
     navigateToMessages,
@@ -157,6 +164,11 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
   } = options
 
   const platform = getPlatform()
+  const host = hostPlatform()
+  const closeConversationModifier = host.shell !== 'desktop' ? null
+    : host.os === 'macos' ? 'meta'
+    : host.os === 'windows' || host.os === 'linux' ? 'ctrl'
+    : null
   const supportsQuitShortcut = platform === 'windows' || platform === 'linux'
   const quitShortcut: ShortcutDefinition | null = supportsQuitShortcut && onQuitApp
     ? {
@@ -462,6 +474,15 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
       action: onOpenCommandPalette,
     },
     ...(quitShortcut ? [quitShortcut] : []),
+    ...(onCloseConversation && closeConversationModifier ? [{
+      key: 'w',
+      displayKey: 'W',
+      modifiers: [closeConversationModifier],
+      exactModifiers: true,
+      description: 'shortcuts.closeConversation',
+      category: 'actions',
+      action: onCloseConversation,
+    } satisfies ShortcutDefinition] : []),
     // Ctrl/Cmd+1-9 open pins 1-9. The help lists the first as 1–9; the rest are matched but not listed.
     ...(onOpenPinned
       ? PIN_SHORTCUTS.map((shortcut, i): ShortcutDefinition => ({
@@ -512,6 +533,15 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
         if (shortcut.displayOnly) continue
 
         if (matchesShortcut(e, shortcut)) {
+          if (shortcut.description === 'shortcuts.closeConversation') {
+            // WebKit can report the final IME keydown with isComposing already false.
+            if (e.repeat || e.isComposing || e.keyCode === 229) return
+            if (MODAL_ESCAPE_PRIORITY.some(name => useModalStore.getState()[name]) || hasOpenKeyboardOverlay()) return
+            e.preventDefault()
+            shortcut.action()
+            return
+          }
+
           // Skip navigation category shortcuts when command palette is open
           if (isCommandPaletteOpen && shortcut.category === 'navigation') {
             continue
@@ -569,12 +599,10 @@ function getPlatform(): 'mac' | 'windows' | 'linux' {
  * Mac: ⌘ ⇧ ? (with spaces between symbols)
  * Windows/Linux: Ctrl+Shift+?
  */
-export function formatShortcutKey(shortcut: Pick<ShortcutDefinition, 'key' | 'modifiers' | 'displayKey'>): string {
-  const platform = getPlatform()
-  const isMac = platform === 'mac'
-  const parts: string[] = []
-
+export function formatShortcutKey(shortcut: Pick<ShortcutDefinition, 'key' | 'modifiers' | 'displayKey' | 'exactModifiers'>): string {
   const modifiers = shortcut.modifiers || []
+  const isMac = shortcut.exactModifiers ? modifiers.includes('meta') : getPlatform() === 'mac'
+  const parts: string[] = []
 
   // On Mac, use symbols; on Windows/Linux, use text
   if (modifiers.includes('ctrl') || modifiers.includes('meta')) {
