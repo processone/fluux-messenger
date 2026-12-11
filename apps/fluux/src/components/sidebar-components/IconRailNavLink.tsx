@@ -1,6 +1,6 @@
 import React from 'react'
 import { useLocation } from 'react-router'
-import { Tooltip } from '../Tooltip'
+import { SidebarTooltip as Tooltip } from './SidebarTooltip'
 import type { SidebarView } from './types'
 
 interface IconRailNavLinkProps {

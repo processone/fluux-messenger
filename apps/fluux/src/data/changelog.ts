@@ -46,6 +46,7 @@ export const changelog: ChangelogEntry[] = [
       type: 'fixed',
       items: [
         'Dragging a file over a chat in the sidebar highlights that chat without covering the open conversation. When uploads are available, a paperclip marks where dropping will attach the file without sending it',
+        'iOS and Android: sidebar tooltips no longer get in the way when you tap sidebar controls',
         'Your picture returns when you reload Fluux on Settings → Profile and the session resumes',
         'A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once',
         'Desktop: pressing Cancel reconnection beside your account now leaves you on the login screen with your saved details kept, instead of signing you straight back in',
