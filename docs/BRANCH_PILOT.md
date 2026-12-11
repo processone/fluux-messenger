@@ -60,7 +60,9 @@ canonical `~/.cache/ms-playwright` path; changing that archive path would preven
 cache-version matching. The seed is mounted read-only and copied to the candidate's
 private browser directory; no candidate cache is saved back. The selected engine's
 trusted system dependencies come from the controller's locked Playwright version.
-Unselected engines perform neither restore nor browser dependency setup. Candidate
+The controller runs the shared Ubuntu APT preflight before installing them; no
+candidate code runs with those privileges. Unselected engines perform neither
+restore nor browser dependency setup. Candidate
 results leave the namespace only through regular-file staging; file and parent-directory
 symlinks are excluded before artifact publication. The committed controller runs
 its isolation probe from the runner, not from a nested candidate sandbox, before

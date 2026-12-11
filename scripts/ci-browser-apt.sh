@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export LC_ALL=C
+
+fail() { echo "::error::Browser APT preflight: $*" >&2; exit 1; }
+
+[[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] ||
+    fail 'requires a GitHub-hosted runner'
+source /etc/os-release
+[[ $ID == ubuntu && $VERSION_ID == 26.04 && $VERSION_CODENAME == resolute ]] ||
+    fail 'requires Ubuntu 26.04 (resolute)'
+arch=$(dpkg --print-architecture)
+source_file=/etc/apt/sources.list.d/ubuntu.sources
+mirror_file=/etc/apt/apt-mirrors.txt
+keyring=/usr/share/keyrings/ubuntu-archive-keyring.gpg
+case "$arch" in
+    amd64) archive=https://archive.ubuntu.com/ubuntu; security=https://security.ubuntu.com/ubuntu ;;
+    arm64) archive=https://ports.ubuntu.com/ubuntu-ports; security=$archive ;;
+    *) fail 'unsupported Ubuntu package architecture' ;;
+esac
+
+image=${ImageVersion:-unknown}
+[[ $image =~ ^[a-zA-Z0-9._-]+$ ]] || image=unknown
+if [[ -L $source_file || ( -e $source_file && ! -f $source_file ) ]]; then
+    fail 'the default Ubuntu source is not a regular file'
+elif [[ ! -e $source_file ]]; then
+    state=missing
+elif [[ ! -s $source_file ]]; then
+    state=empty
+else
+    state=nonempty
+fi
+printf 'Browser APT preflight: Ubuntu 26.04, architecture=%s, image=%s, default source=%s\n' \
+    "$arch" "$image" "$state"
+
+expected_pocket() {
+    case "$1" in
+        resolute|resolute-updates|resolute-security|resolute-backports) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# APT reports enabled targets even with empty lists. Keep URI-bearing output out of logs.
+configured=$(apt-get --no-release-info indextargets \
+    --format '$(CREATED_BY)|$(ARCHITECTURE)|$(RELEASE)|$(REPO_URI)' 2>/dev/null) ||
+    fail 'could not read effective APT targets; leaving Ubuntu sources unchanged'
+has_ubuntu=false
+while IFS='|' read -r type target_arch pocket uri; do
+    [[ $type == Packages ]] || continue
+    if expected_pocket "$pocket"; then
+        [[ $target_arch != "$arch" ]] || has_ubuntu=true
+    elif [[ $uri == mirror+file:"$mirror_file" ||
+            $uri =~ ^https?://([a-z0-9.-]+\.)?ubuntu\.com/ubuntu(-ports)?/?$ ]]; then
+        fail 'found an Ubuntu binary target for an unexpected suite; leaving sources unchanged'
+    fi
+done <<< "$configured"
+
+valid_runner_mirrors() {
+    [[ -f $mirror_file && ! -L $mirror_file && -s $mirror_file ]] || return 1
+    # The runner image writes an ordered list of public Ubuntu mirrors, optionally with priorities.
+    awk -v arch="$arch" '
+        /^[[:space:]]*($|#)/ { next }
+        NF > 2 || (NF == 2 && $2 !~ /^priority:[0-9]+$/) { exit 1 }
+        arch == "amd64" && $1 ~ /^https?:\/\/([a-z0-9.-]+\.)?(archive|security)\.ubuntu\.com\/ubuntu\/?$/ { count++; next }
+        arch == "arm64" && $1 ~ /^https?:\/\/ports\.ubuntu\.com\/ubuntu-ports\/?$/ { count++; next }
+        { exit 1 }
+        END { if (!count) exit 1 }
+    ' "$mirror_file"
+}
+
+if [[ $has_ubuntu == true ]]; then
+    echo 'Browser APT preflight: enabled Ubuntu package targets found; preserving sources'
+elif [[ $state == nonempty ]]; then
+    fail 'no enabled native Ubuntu package targets and the default source is nonempty; refusing to overwrite it'
+else
+    [[ -s $keyring ]] || fail 'the installed Ubuntu archive keyring is missing or empty'
+    method='official Ubuntu archive and security endpoints'
+    if valid_runner_mirrors; then
+        archive="mirror+file:$mirror_file"
+        security=$archive
+        method='runner Ubuntu mirror list'
+    fi
+    sudo tee "$source_file" >/dev/null <<SOURCES
+Types: deb
+URIs: $archive
+Suites: resolute resolute-updates resolute-backports
+Components: main restricted universe multiverse
+Signed-By: $keyring
+
+Types: deb
+URIs: $security
+Suites: resolute-security
+Components: main restricted universe multiverse
+Signed-By: $keyring
+SOURCES
+    echo "Browser APT preflight: restored $state default source using $method and the Ubuntu archive keyring"
+fi
+
+scripts/ci-apt-prepare.sh
+# An update can exit zero with no work, and a failed fetch can otherwise leave old indexes usable.
+# Suppress APT output because fetch failures can include credentials from runner configuration.
+sudo env -u CI_RETRY_CLEANUP scripts/ci-retry.sh 3 90 bash -c 'apt-get -o APT::Update::Error-Mode=any update >/dev/null 2>&1' ||
+    fail 'strict APT refresh failed after bounded retries; Playwright dependency installation did not start'
+
+indexes=$(apt-get indextargets \
+    --format '$(CREATED_BY)|$(ARCHITECTURE)|$(RELEASE)|$(ORIGIN)|$(CODENAME)|$(TRUSTED)|$(COMPONENT)|$(FILENAME)' \
+    2>/dev/null) || fail 'could not read acquired APT package indexes'
+main=false
+universe=false
+while IFS='|' read -r type target_arch pocket origin codename trusted component filename; do
+    [[ $type == Packages && $target_arch == "$arch" && $origin == Ubuntu ]] || continue
+    [[ $codename == resolute ]] || fail 'acquired Ubuntu package indexes for an unexpected release'
+    [[ $trusted == yes && -s $filename ]] && expected_pocket "$pocket" || continue
+    case "$component" in
+        main) main=true ;;
+        universe) universe=true ;;
+    esac
+done <<< "$indexes"
+[[ $main == true && $universe == true ]] ||
+    fail "strict refresh did not produce both trusted Ubuntu resolute package indexes (main=$main, universe=$universe)"
+echo 'Browser APT preflight: strict refresh verified trusted Ubuntu resolute main and universe package indexes'

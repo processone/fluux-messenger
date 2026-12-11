@@ -97,7 +97,9 @@ jobs:
       # root-owned partial/ and lock files.
       - name: Download Playwright OS dependencies
         if: steps.check.outputs.cache-hit != 'true'
-        run: npx playwright install-deps chromium webkit
+        run: |
+          scripts/ci-browser-apt.sh
+          npx playwright install-deps chromium webkit
 
       - name: Stage downloaded packages
         if: steps.check.outputs.cache-hit != 'true'

@@ -151,7 +151,7 @@ jobs:
         env:
           CI_RETRY_CLEANUP: scripts/ci-apt-cleanup.sh
         run: |
-          scripts/ci-apt-prepare.sh
+          scripts/ci-browser-apt.sh
           sudo --preserve-env=CI_RETRY_CLEANUP env "PATH=$PATH" scripts/ci-retry.sh 3 300 \
             npx playwright install-deps webkit
 
@@ -483,7 +483,7 @@ jobs:
         env:
           CI_RETRY_CLEANUP: scripts/ci-apt-cleanup.sh
         run: |
-          scripts/ci-apt-prepare.sh
+          scripts/ci-browser-apt.sh
           sudo --preserve-env=CI_RETRY_CLEANUP env "PATH=$PATH" scripts/ci-retry.sh 3 300 \
             npx playwright install-deps ${{ matrix.browser }}
 
