@@ -511,7 +511,7 @@ describe('ChatHeader', () => {
       openMenu()
       expect(
         within(screen.getByRole('menu')).getAllByRole('menuitem').map((item) => item.textContent)
-      ).toEqual(['pins.pinToTopBar'])
+      ).toEqual(['pins.pinChat'])
     })
   })
   // Right-click on the contact opens Fluux's contact menu (same entries as the ⋯ menu).
@@ -546,7 +546,7 @@ describe('ChatHeader', () => {
       const notPrevented = rightClick(screen.getByRole('heading', { name: 'Alice' }))
       expect(notPrevented).toBe(false) // default prevented
       expect(rows()).toEqual([
-        'sidebar.viewProfile', 'contacts.copyAddress', 'chat.searchInConversation', 'pins.pinToTopBar',
+        'sidebar.viewProfile', 'contacts.copyAddress', 'chat.searchInConversation', 'pins.pinChat',
         'contacts.rename', 'conversations.archive', 'contacts.blockUser', 'contacts.removeFromRoster',
       ])
     })
@@ -564,7 +564,7 @@ describe('ChatHeader', () => {
       renderHeader({ onRenameContact: undefined, onRemoveContact: undefined, onAddContact: vi.fn() })
       rightClick(screen.getByRole('heading', { name: 'Alice' }))
       expect(rows()).toEqual([
-        'sidebar.viewProfile', 'contacts.copyAddress', 'chat.searchInConversation', 'pins.pinToTopBar',
+        'sidebar.viewProfile', 'contacts.copyAddress', 'chat.searchInConversation', 'pins.pinChat',
         'contacts.addToContacts', 'conversations.archive', 'contacts.blockUser',
       ])
     })

@@ -1,5 +1,5 @@
 import { isSpamModerated } from '@/utils/spamModeration'
-import React, { useState, useRef, useLayoutEffect, memo } from 'react'
+import React, { useState, useRef, useLayoutEffect, useMemo, memo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { useContextMenu, useListKeyboardNav, useRouteSync } from '@/hooks'
@@ -10,7 +10,7 @@ import {
   pinnedStore,
   roomActivityTone,
 } from '@fluux/sdk'
-import { useChatStore, useRoomStore, useIgnoreStore } from '@fluux/sdk/react'
+import { useChatStore, useRoomStore, useIgnoreStore, usePinnedStore } from '@fluux/sdk/react'
 import { formatLocalizedPreview } from '@/utils/messagePreviewText'
 import { shouldReplaceOnSelect } from '@/utils/navigationHistory'
 import { visibleRoomTypingNicks } from '@/utils/roomTyping'
@@ -46,19 +46,13 @@ import {
 } from 'lucide-react'
 import { usePinAction } from '@/hooks/usePinnedConversations'
 import { ListEmpty } from '../ui/ListEmpty'
-import { SidebarMenuPortal } from './SidebarMenuPortal'
+import { SidebarMenuPortal, getKeyboardMenuPosition } from './SidebarMenuPortal'
+import { SidebarPinMarker } from './SidebarPinMarker'
+import { roomSidebarOrder } from '@/utils/sidebarPinOrder'
 
 // Stable empty reference for the ignore selector — avoids a new array identity
 // per render (which would defeat the per-row memo / trip a render loop).
 const EMPTY_IGNORED_ARRAY: import('@fluux/sdk/stores').IgnoredUser[] = []
-
-type SidebarSection = 'quick' | 'joined' | 'bookmarked'
-
-/** Decode a "<section> <jid>" entry from roomSidebarJids(). */
-function decodeSidebarEntry(entry: string): { section: SidebarSection; jid: string } {
-  const sep = entry.indexOf(' ')
-  return { section: entry.slice(0, sep) as SidebarSection, jid: entry.slice(sep + 1) }
-}
 
 export function RoomsList() {
   detectRenderLoop('RoomsList')
@@ -70,6 +64,8 @@ export function RoomsList() {
   // multi-room join produces). Each RoomItem subscribes to its own room by JID, so
   // a message to one room re-renders just that row. drafts/typing are likewise per-row.
   const sidebarEntries = useRoomStore(useShallow((s) => s.roomSidebarJids()))
+  const pins = usePinnedStore(useShallow((s) => s.pins.filter((pin) => pin.kind === 'room')))
+  const { ids: flatJids, pinned, quick, joined, bookmarked } = useMemo(() => roomSidebarOrder(sidebarEntries, pins), [sidebarEntries, pins])
   const activeRoomJid = useRoomStore((s) => s.activeRoomJid)
   const { leaveRoom, setBookmark, removeBookmark, setActiveRoom } = useRoomActions()
   const { joinRoomWithPassword, passwordDialog } = useRoomPasswordPrompt()
@@ -85,18 +81,6 @@ export function RoomsList() {
   trackSelectorChange('RoomsList', 'sidebarEntries', sidebarEntries)
   trackSelectorChange('RoomsList', 'activeRoomJid', activeRoomJid)
 
-  // Decode into sections (display order is already correct in sidebarEntries).
-  const quickChatJids: string[] = []
-  const joinedJids: string[] = []
-  const bookmarkedJids: string[] = []
-  const flatJids: string[] = []
-  for (const entry of sidebarEntries) {
-    const { section, jid } = decodeSidebarEntry(entry)
-    flatJids.push(jid)
-    if (section === 'quick') quickChatJids.push(jid)
-    else if (section === 'joined') joinedJids.push(jid)
-    else bookmarkedJids.push(jid)
-  }
   const jidToIndex = new Map(flatJids.map((jid, i) => [jid, i]))
 
   // Mount-scoped handlers keep row props stable. Publish the latest actions
@@ -190,6 +174,7 @@ export function RoomsList() {
     zoneRef,
     enableBounce: true,
     activeItemId: activeRoomJid,
+    focusRows: true,
   })
 
   if (sidebarEntries.length === 0) {
@@ -237,42 +222,31 @@ export function RoomsList() {
   return (
     <div ref={listRef} className="px-2 py-2" {...getContainerProps()}>
       <RoomInvitationsBanner />
-      {/* Quick Chats - only show if any exist */}
-      {quickChatJids.length > 0 && (
-        <div className="mb-4">
-          <h3 className="text-xs font-semibold text-fluux-muted uppercase px-2 mb-2 flex items-center gap-1">
-            <Zap className="size-3 text-amber-500" />
-            {t('rooms.quickChatSection')} — {quickChatJids.length}
-          </h3>
-          <div className="space-y-0.5">
-            {quickChatJids.map((jid) => renderRoom(jid, true))}
-          </div>
-        </div>
-      )}
-
-      {/* Joined rooms */}
-      {joinedJids.length > 0 && (
-        <>
-          <h3 className="text-xs font-semibold text-fluux-muted uppercase px-2 mb-2">
-              {t('rooms.joined')} — {joinedJids.length}
-          </h3>
-          <div className="space-y-0.5">
-            {joinedJids.map((jid) => renderRoom(jid, false))}
-          </div>
-        </>
-      )}
-
-      {/* Bookmarked but not joined */}
-      {bookmarkedJids.length > 0 && (
-        <>
-          <h3 className="text-xs font-semibold text-fluux-muted uppercase px-2 mb-2 mt-4">
-            {t('rooms.bookmarked')} — {bookmarkedJids.length}
-          </h3>
-          <div className="space-y-0.5">
-            {bookmarkedJids.map((jid) => renderRoom(jid, false))}
-          </div>
-        </>
-      )}
+      <div className="flex flex-col gap-0.5">
+        {/* One key scope keeps the row and its interactions intact when it moves across headings. */}
+        {[
+          ...pinned.map(({ jid, section }) => renderRoom(jid, section === 'quick')),
+          quick.length > 0 && (
+            <h3 key="quick" className={`text-xs font-semibold text-fluux-muted uppercase px-2 mb-1.5 flex items-center gap-1 ${pinned.length > 0 ? 'mt-2' : ''}`}>
+              <Zap className="size-3 text-amber-500" />
+              {t('rooms.quickChatSection')} — {quick.length}
+            </h3>
+          ),
+          ...quick.map((jid) => renderRoom(jid, true)),
+          joined.length > 0 && (
+            <h3 key="joined" className={`text-xs font-semibold text-fluux-muted uppercase px-2 mb-1.5 ${quick.length > 0 ? 'mt-3.5' : pinned.length > 0 ? 'mt-2' : ''}`}>
+              {t('rooms.joined')} — {joined.length}
+            </h3>
+          ),
+          ...joined.map((jid) => renderRoom(jid, false)),
+          bookmarked.length > 0 && (
+            <h3 key="bookmarked" className="text-xs font-semibold text-fluux-muted uppercase px-2 mb-1.5 mt-3.5">
+              {t('rooms.bookmarked')} — {bookmarked.length}
+            </h3>
+          ),
+          ...bookmarked.map((jid) => renderRoom(jid, false)),
+        ]}
+      </div>
 
       {/* Edit Bookmark Modal */}
       {editingRoom && (
@@ -393,7 +367,12 @@ export const RoomItem = memo(function RoomItem({
           {...rest}
           onClick={handleClick}
           onDoubleClick={handleDoubleClick}
+          tabIndex={-1}
           onContextMenu={menu.handleContextMenu}
+          onKeyDown={(event) => {
+            const position = getKeyboardMenuPosition(event)
+            if (position) menu.openAt(position, event.currentTarget, true)
+          }}
           onTouchStart={menu.handleTouchStart}
           onTouchEnd={menu.handleTouchEnd}
           onTouchMove={menu.handleTouchEnd}
@@ -462,6 +441,7 @@ export const RoomItem = memo(function RoomItem({
                 @{room.mentionsCount}
               </span>
             )}
+            {pin?.pinned && <SidebarPinMarker />}
           </div>
           <div className="flex items-center justify-end gap-2">
             <div className="flex-1 min-w-0">
@@ -505,13 +485,13 @@ export const RoomItem = memo(function RoomItem({
 
       {/* Context Menu */}
       {menu.isOpen && (
-        <SidebarMenuPortal menuRef={menu.menuRef} position={menu.position} className="min-w-48">
+        <SidebarMenuPortal menuRef={menu.menuRef} position={menu.position} keyboardAnchor={menu.keyboardAnchor} className="min-w-48">
           {/* Join (only for non-joined rooms) */}
           {!room.joined && (
             <button
               type="button"
               onClick={() => { menu.close(); onJoin(roomJid) }}
-              className="focus-ring-inset w-full px-3 py-2 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors"
+              className="focus-ring-inset w-full px-3 py-2 touch:py-3 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors"
             >
               <LogIn className="size-4" />
               <span>{t('rooms.joinRoom')}</span>
@@ -522,7 +502,7 @@ export const RoomItem = memo(function RoomItem({
             <button
               type="button"
               onClick={() => { menu.close(); pin.toggle() }}
-              className="focus-ring-inset w-full px-3 py-2 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors"
+              className="focus-ring-inset w-full px-3 py-2 touch:py-3 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors"
             >
               {pin.pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />}
               <span>{pin.label}</span>
@@ -534,7 +514,7 @@ export const RoomItem = memo(function RoomItem({
             <button
               type="button"
               onClick={() => { menu.close(); onEditBookmark(roomJid) }}
-              className="focus-ring-inset w-full px-3 py-2 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors"
+              className="focus-ring-inset w-full px-3 py-2 touch:py-3 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors"
             >
               <Pencil className="size-4" />
               <span>{t('rooms.editBookmark')}</span>
@@ -546,7 +526,7 @@ export const RoomItem = memo(function RoomItem({
             <button
               type="button"
               onClick={() => { menu.close(); onToggleAutojoin(roomJid) }}
-              className="focus-ring-inset w-full px-3 py-2 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors"
+              className="focus-ring-inset w-full px-3 py-2 touch:py-3 flex items-center gap-3 text-start text-fluux-text hover:bg-fluux-brand hover:text-fluux-text-on-accent transition-colors"
             >
               {room.autojoin ? (
                 <>
@@ -572,7 +552,7 @@ export const RoomItem = memo(function RoomItem({
             <button
               type="button"
               onClick={() => { menu.close(); onLeave(roomJid) }}
-              className="focus-ring-inset w-full px-3 py-2 flex items-center gap-3 text-start text-fluux-error hover:bg-fluux-red hover:text-white transition-colors"
+              className="focus-ring-inset w-full px-3 py-2 touch:py-3 flex items-center gap-3 text-start text-fluux-error hover:bg-fluux-red hover:text-white transition-colors"
             >
               <LogOut className="size-4" />
               <span>{t('rooms.leaveRoom')}</span>
@@ -584,7 +564,7 @@ export const RoomItem = memo(function RoomItem({
             <button
               type="button"
               onClick={() => { menu.close(); onRemoveBookmark(roomJid) }}
-              className="focus-ring-inset w-full px-3 py-2 flex items-center gap-3 text-start text-fluux-error hover:bg-fluux-red hover:text-white transition-colors"
+              className="focus-ring-inset w-full px-3 py-2 touch:py-3 flex items-center gap-3 text-start text-fluux-error hover:bg-fluux-red hover:text-white transition-colors"
             >
               <BookmarkX className="size-4" />
               <span>{t('rooms.removeBookmark')}</span>

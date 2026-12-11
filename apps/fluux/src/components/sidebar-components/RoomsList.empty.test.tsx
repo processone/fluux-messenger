@@ -20,7 +20,8 @@ vi.mock('@fluux/sdk', async (importOriginal) => {
   }
 })
 
-vi.mock('@fluux/sdk/react', () => ({
+vi.mock('@fluux/sdk/react', async (importOriginal) => ({
+  usePinnedStore: (await importOriginal<typeof import('@fluux/sdk/react')>()).usePinnedStore,
   useRoomStore: (selector: (s: Record<string, unknown>) => unknown) =>
     selector({ roomSidebarJids: () => [], activeRoomJid: null, getRoom: () => null, drafts: new Map() }),
   useChatStore: (selector: (s: Record<string, unknown>) => unknown) =>

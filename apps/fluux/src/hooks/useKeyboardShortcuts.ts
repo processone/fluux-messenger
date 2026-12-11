@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { useModalStore } from '@/stores/modalStore'
-import { chatStore, roomStore } from '@fluux/sdk'
+import { chatStore, pinnedStore, roomStore } from '@fluux/sdk'
 import { useSettingsStore } from '../stores/settingsStore'
 import { isAdvancedMode } from '@/stores/advancedModeStore'
+import { messageSidebarOrder, roomSidebarOrder } from '@/utils/sidebarPinOrder'
 
 export interface ShortcutDefinition {
   key: string
@@ -225,85 +226,26 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     }
   }
 
-  // Navigate to previous item in current sidebar view (stops at top, no wrap)
-  // NOTE: Uses getState() to read current data without creating subscriptions
-  const goToPreviousItem = () => {
-    if (sidebarView === 'messages') {
-      // Read current state without subscribing
-      const conversations = Array.from(chatStore.getState().conversations.values())
-        .filter(c => !chatStore.getState().archivedConversations.has(c.id))
-        .sort((a, b) => {
-          const aTime = a.lastMessage?.timestamp instanceof Date ? a.lastMessage.timestamp.getTime() : 0
-          const bTime = b.lastMessage?.timestamp instanceof Date ? b.lastMessage.timestamp.getTime() : 0
-          return bTime - aTime
-        })
-      const activeConversationId = chatStore.getState().activeConversationId
-
-      // Navigate through conversations - stop at top
-      if (conversations.length === 0) return
-      const currentIndex = conversations.findIndex(c => c.id === activeConversationId)
-      if (currentIndex <= 0) return // Already at top or not found
+  // Read the same order the sidebar renders, but Alt+Arrow still skips rooms that aren't joined.
+  const goToAdjacentItem = (step: -1 | 1) => {
+    if (sidebarView !== 'messages' && sidebarView !== 'rooms') return
+    const pins = pinnedStore.getState().pins
+    const chats = chatStore.getState()
+    const rooms = roomStore.getState()
+    const isMessages = sidebarView === 'messages'
+    const ids = isMessages
+      ? messageSidebarOrder(chats.conversationSidebarIds(), pins)
+      : roomSidebarOrder(rooms.roomSidebarJids(), pins).ids.filter((jid) => rooms.getRoom(jid)?.joined)
+    const activeId = isMessages ? chats.activeConversationId : rooms.activeRoomJid
+    const index = activeId === null ? -1 : ids.indexOf(activeId)
+    const id = ids[index + step]
+    if (!id) return
+    if (isMessages) {
       void setActiveRoom(null)
-      void setActiveConversation(conversations[currentIndex - 1].id)
-    } else if (sidebarView === 'rooms') {
-      // Read current state without subscribing
-      // Use allRooms() (sorted by lastInteractedAt) filtered to joined — matches sidebar visual order
-      const joinedRooms = roomStore.getState().allRooms().filter(r => r.joined)
-      const activeRoomJid = roomStore.getState().activeRoomJid
-
-      // Navigate through joined rooms - stop at top
-      if (joinedRooms.length === 0) return
-      const currentIndex = joinedRooms.findIndex(r => r.jid === activeRoomJid)
-      if (currentIndex <= 0) return // Already at top or not found
+      void setActiveConversation(id)
+    } else {
       void setActiveConversation(null)
-      void setActiveRoom(joinedRooms[currentIndex - 1].jid)
-    }
-  }
-
-  // Navigate to next item in current sidebar view (stops at bottom, no wrap)
-  // NOTE: Uses getState() to read current data without creating subscriptions
-  const goToNextItem = () => {
-    if (sidebarView === 'messages') {
-      // Read current state without subscribing
-      const conversations = Array.from(chatStore.getState().conversations.values())
-        .filter(c => !chatStore.getState().archivedConversations.has(c.id))
-        .sort((a, b) => {
-          const aTime = a.lastMessage?.timestamp instanceof Date ? a.lastMessage.timestamp.getTime() : 0
-          const bTime = b.lastMessage?.timestamp instanceof Date ? b.lastMessage.timestamp.getTime() : 0
-          return bTime - aTime
-        })
-      const activeConversationId = chatStore.getState().activeConversationId
-
-      // Navigate through conversations - stop at bottom
-      if (conversations.length === 0) return
-      const currentIndex = conversations.findIndex(c => c.id === activeConversationId)
-      // If not found (-1), select first; if at end, stay there
-      if (currentIndex < 0) {
-        void setActiveRoom(null)
-        void setActiveConversation(conversations[0].id)
-      } else if (currentIndex < conversations.length - 1) {
-        void setActiveRoom(null)
-        void setActiveConversation(conversations[currentIndex + 1].id)
-      }
-      // At bottom: do nothing
-    } else if (sidebarView === 'rooms') {
-      // Read current state without subscribing
-      // Use allRooms() (sorted by lastInteractedAt) filtered to joined — matches sidebar visual order
-      const joinedRooms = roomStore.getState().allRooms().filter(r => r.joined)
-      const activeRoomJid = roomStore.getState().activeRoomJid
-
-      // Navigate through joined rooms - stop at bottom
-      if (joinedRooms.length === 0) return
-      const currentIndex = joinedRooms.findIndex(r => r.jid === activeRoomJid)
-      // If not found (-1), select first; if at end, stay there
-      if (currentIndex < 0) {
-        void setActiveConversation(null)
-        void setActiveRoom(joinedRooms[0].jid)
-      } else if (currentIndex < joinedRooms.length - 1) {
-        void setActiveConversation(null)
-        void setActiveRoom(joinedRooms[currentIndex + 1].jid)
-      }
-      // At bottom: do nothing
+      void setActiveRoom(id)
     }
   }
 
@@ -473,14 +415,14 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
       modifiers: ['meta', 'alt'],
       description: 'shortcuts.previousItem',
       category: 'navigation',
-      action: goToPreviousItem,
+      action: () => goToAdjacentItem(-1),
     },
     {
       key: 'ArrowDown',
       modifiers: ['meta', 'alt'],
       description: 'shortcuts.nextItem',
       category: 'navigation',
-      action: goToNextItem,
+      action: () => goToAdjacentItem(1),
     },
     {
       key: ',',

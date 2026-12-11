@@ -1,6 +1,7 @@
 // Intent (FLM-347): a long pointer menu scrolls inside its own height limit without closing.
-import { describe, it, expect } from 'vitest'
-import { scrollDismissesMenu } from './useMenuScrollDismiss'
+import { describe, it, expect, vi } from 'vitest'
+import { fireEvent, renderHook } from '@testing-library/react'
+import { scrollDismissesMenu, useMenuScrollDismiss } from './useMenuScrollDismiss'
 
 describe('scrollDismissesMenu', () => {
   it('keeps a menu open while it scrolls itself', () => {
@@ -22,4 +23,26 @@ describe('scrollDismissesMenu', () => {
     expect(scrollDismissesMenu(list, menu, anchor)).toBe(true)
     list.remove(); menu.remove()
   })
+})
+
+// FLM-1426: a queued WebKit scroll notification cannot close a menu whose row stayed put.
+it('keeps the menu open on an ancestor scroll with unchanged anchor geometry', () => {
+  const list = document.createElement('div')
+  const anchor = document.createElement('button')
+  anchor.textContent = 'Design Review'
+  list.appendChild(anchor)
+  const menu = document.createElement('div')
+  document.body.append(list, menu)
+  const close = vi.fn()
+  const anchorRef = { current: anchor }
+  const menuRef = { current: menu }
+  const { unmount } = renderHook(() => useMenuScrollDismiss(true, menuRef, anchorRef, close))
+  try {
+    fireEvent.scroll(list)
+    expect(close).not.toHaveBeenCalled()
+  } finally {
+    unmount()
+    list.remove()
+    menu.remove()
+  }
 })
