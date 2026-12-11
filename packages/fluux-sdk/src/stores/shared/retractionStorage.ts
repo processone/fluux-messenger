@@ -46,6 +46,12 @@ function removeRetractedSearchCopy(...args: Parameters<typeof searchIndex.remove
   void searchIndex.removeMessage(...args).catch(error => console.warn('Failed to remove retracted message from search:', error))
 }
 
+/** Redact the Saved item for the already selected chat target, not the raw retraction ID. */
+export function redactSavedChatTarget(target: Message, storageScope: string | null): void {
+  if (getStorageScopeJid() !== storageScope) return
+  redactSavedCopy(buildSavedMessage({ ...target, isRetracted: true }, storageScope ?? connectionStore.getState().jid ?? ''))
+}
+
 /** A pending record can be retired only after its author-verified replacement survives reload. */
 export async function persistPendingRetractionTombstones(
   scope: RetractionScope & { accountScope: string | null },
@@ -131,7 +137,7 @@ export async function retractChatMessageInStorage(
     if (requireRecoverable) {
       if (await messageCache.updateMessageWithResult(...args) === 'failed') cacheConfirmed = false
     } else await messageCache.updateMessage(...args)
-    redactSavedCopy(buildSavedMessage({ ...target, isRetracted: true }, connectionStore.getState().jid ?? ''))
+    redactSavedChatTarget(target, storageScope)
     removeRetractedSearchCopy(target, storageScope, { ids, identityKeys })
   }
   return !requireRecoverable || (cacheConfirmed && await persistRetractionLedger(storageScope))

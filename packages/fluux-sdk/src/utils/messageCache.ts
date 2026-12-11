@@ -1852,7 +1852,7 @@ export interface ChatReplayRetraction extends MessageActor {
 export async function commitChatReplayRetractions(
   candidate: Message, records: readonly ChatReplayRetraction[], scopeJid: string | null,
   page: readonly Message[] = [candidate],
-): Promise<{ message: Message; deletions: Array<{ record: ChatReplayRetraction; target: Message }> } | null> {
+): Promise<{ message: Message; candidateCommitted: boolean; deletions: Array<{ record: ChatReplayRetraction; target: Message }> } | null> {
   try {
     const db = await getDB(scopeJid)
     const tx = db.transaction([MESSAGES_STORE, ARCHIVE_SIGNALS_STORE], 'readwrite')
@@ -1862,6 +1862,7 @@ export async function commitChatReplayRetractions(
     const changes: Array<{ previous: StoredMessage[]; current: StoredMessage }> = []
     const deletions: Array<{ record: ChatReplayRetraction; target: Message }> = []
     let message = candidate
+    let candidateCommitted = false
     for (const record of records) {
       const cached = await findChatRowsByReference(store, candidate.conversationId, record.targetId)
       const pageMatch = resolveMessageReference(page, record.targetId, 'archive-first')
@@ -1884,6 +1885,7 @@ export async function commitChatReplayRetractions(
         deletions.push({ record, target: saved })
         if (target === candidate || (chatMessageAuthor(target, { actorJid: candidate.from }) &&
             (sharesChatRecoveryIdentity(candidate, target) || identityFieldsEqual(candidate, target)))) {
+          candidateCommitted = true
           message = scrubRetractedContent({ ...candidate, isRetracted: true, retractedAt: saved.retractedAt })
         }
         break
@@ -1891,7 +1893,7 @@ export async function commitChatReplayRetractions(
     }
     await tx.done
     void reconcileChatIndexChanges(changes, scopeJid)
-    return { message, deletions }
+    return { message, candidateCommitted, deletions }
   } catch (error) {
     console.warn('Failed to commit a deferred chat retraction:', error)
     return null

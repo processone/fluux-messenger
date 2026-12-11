@@ -3,7 +3,9 @@ import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { openDB } from 'idb'
 import { chatStore } from './chatStore'
+import { clearSavedLocalData, savedStore } from './savedStore'
 import type { Message } from '../core/types'
+import { buildSavedMessage } from '../utils/savedMessageBuilder'
 import { localStorageMock } from '../core/sideEffects.testHelpers'
 import * as cache from '../utils/messageCache'
 import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
@@ -653,6 +655,61 @@ describe('marking a message the server never confirmed', () => {
     expect(page[0]).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
     expect(await cache.getMessage('chat', CHAT, message.id, message)).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
     expect(await cache.getMessage('chat', CHAT, authoritative.id, authoritative)).toMatchObject({ isRetracted: true, body: '' })
+  })
+
+  // FLM-1236: a staged retraction must not bypass the detached page's gap persistence.
+  it('keeps both history gaps when a date jump lands on a previously uncached tombstone', async () => {
+    const earlier = lost({ id: 'rail-outbound', originId: 'outbound', stanzaId: 'archive-outbound',
+      timestamp: new Date('2026-07-14T10:00:00Z'), body: 'I booked the outbound train' })
+    const landing = lost({ stanzaId: 'archive-connection', timestamp: new Date('2026-07-16T10:00:00Z'),
+      body: 'Change trains at Central' })
+    const later = lost({ id: 'rail-return', originId: 'return', stanzaId: 'archive-return',
+      timestamp: new Date('2026-07-18T10:00:00Z'), body: 'I booked the return train' })
+    await cache.saveMessages('chat', [earlier, later])
+    await recordRetractionBeforeTargetIsCached(landing.id)
+    reopenChatSnapshot()
+
+    const page = await chatStore.getState().reconcileHistoryMessages([landing])
+    expect(await saved()).toBeNull()
+    expect(await chatStore.getState().saveDateLookupPage(CHAT, page, false)).toBe(true)
+    expect(await saved()).toMatchObject({ isRetracted: true, body: '' })
+
+    reopenChatSnapshot()
+    expect(chatStore.getState().conversationGaps.get(CHAT)).toEqual([
+      { start: +earlier.timestamp, end: +landing.timestamp, startId: earlier.stanzaId, endId: landing.stanzaId },
+      { start: +landing.timestamp, end: +later.timestamp, startId: landing.stanzaId, endId: later.stanzaId },
+    ])
+  })
+
+  // XEP-SAVED_MESSAGES.md §5: a verified deletion republishes the independent Saved copy without its text.
+  it.each(['live arrival', 'date jump'] as const)('queues only the qualified Saved deletion after a %s commits a pending retraction', async path => {
+    const target = lost({ stanzaId: 'archive-platform', ownArchiveId: 'archive-platform', ownArchiveBy: ACCOUNT,
+      body: 'Use the old station entrance' })
+    const companion = lost({ stanzaId: 'archive-clock', ownArchiveId: 'archive-clock', ownArchiveBy: ACCOUNT,
+      originId: 'clock-plan', body: 'Wait by the clock' })
+    const deletedItem = buildSavedMessage(target, ACCOUNT)
+    const intactItem = buildSavedMessage(companion, ACCOUNT)
+    clearSavedLocalData(ACCOUNT, false)
+    try {
+      await recordRetractionBeforeTargetIsCached(target.id)
+      reopenChatSnapshot()
+      savedStore.getState().reconcileFetch([intactItem, deletedItem])
+      expect(savedStore.getState().pending).toEqual({})
+      expect(await saved()).toBeNull()
+
+      if (path === 'date jump') {
+        const page = await chatStore.getState().reconcileHistoryMessages([target])
+        expect(await chatStore.getState().saveDateLookupPage(CHAT, page, false)).toBe(true)
+      } else {
+        chatStore.getState().addMessage(target)
+      }
+      await vi.waitFor(async () => expect(await saved()).toMatchObject({ isRetracted: true, body: '' }))
+      await vi.waitFor(() => expect(savedStore.getState().entries[deletedItem.id]).toMatchObject({ text: '', deleted: true }))
+      expect(savedStore.getState().pending).toEqual({ [deletedItem.id]: 'publish' })
+      expect(savedStore.getState().entries[intactItem.id]).toEqual(intactItem)
+    } finally {
+      clearSavedLocalData(ACCOUNT, false)
+    }
   })
 
   it('does not return or save a date page whose deferred deletion lookup stays unavailable', async () => {

@@ -866,8 +866,8 @@ describe('stream management resumption against a controlled XMPP server', { time
     })
 
     const retract = (target: string) => server.sendStanza(`<message xmlns="jabber:client" from="${bob}/phone" to="${alice}/web" type="chat" id="retract-${target}"><retract xmlns="${NS_RETRACT}" id="${target}"/></message>`)
-    const archivedChat = (id: string, body: string) => chatStanza(id, body).replace('</message>',
-      `<stanza-id xmlns="${NS_STANZA_ID}" by="${alice}" id="${id}"/></message>`)
+    const archivedChat = (id: string, body: string, archiveId = id) => chatStanza(id, body).replace('</message>',
+      `<stanza-id xmlns="${NS_STANZA_ID}" by="${alice}" id="${archiveId}"/></message>`)
 
     function blockChatSnapshot() {
       const read = localStorageMock.getItem.getMockImplementation()!
@@ -1290,6 +1290,43 @@ describe('stream management resumption against a controlled XMPP server', { time
         cacheWrite.resolve()
         cache.mockRestore()
         await releaseLedger?.()
+      }
+    })
+
+    it('acknowledges a transactionally saved tombstone after its chat metadata is saved, without a second row write', async () => {
+      const id = 'old-entrance-directions'
+      retract(id)
+      await until(() => new Map(savedChatState()?.pendingRetractions).has(bob))
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const [socket] = server.sockets
+      const metadata = failMetadataWrites(chatKey, { held: true })
+      const save = messageCache.saveMessageWithResult
+      const cache = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (_kind, message) => {
+        if (message.id === id) return false
+        return 'conversationId' in message ? save('chat', message) : save('room', message)
+      })
+      try {
+        server.sendStanza(archivedChat(id, 'Use the old station entrance', 'archive-station-directions'))
+        await vi.waitFor(async () => expect(await messageCache.getMessage('chat', bob, id)).toMatchObject({ isRetracted: true, body: '' }))
+        await metadata.failed
+        expect(new Map(savedChatState()?.conversationMeta).get(bob)).not.toMatchObject({ lastMessage: { id } })
+        expect(await readAck({ flushMetadata: false })).toBe(before)
+
+        metadata.restoreWrites()
+        await vi.waitFor(() => expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({
+          lastMessage: { id, isRetracted: true, body: '' },
+        }), { timeout: 3000 })
+        expect(await readAck()).toBe(before + 1)
+
+        const later = 'updated-entrance-directions'
+        server.sendChat(later, 'Use the front entrance')
+        await vi.waitFor(async () => expect(await messageCache.getMessage('chat', bob, later)).toMatchObject({ body: 'Use the front entrance' }))
+        expect(await readAck()).toBe(before + 2)
+        expect([...server.sockets]).toEqual([socket])
+      } finally {
+        cache.mockRestore()
+        metadata.restoreWrites()
       }
     })
 

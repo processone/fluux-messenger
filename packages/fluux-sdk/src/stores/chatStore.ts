@@ -50,7 +50,7 @@ import { isPreviewableMessage, findLastPreviewableMessage, shouldReplaceLastMess
 import { derivePreviewAfterMerge } from './shared/previewState'
 import { draftConversationMaps, rebuildCompatEntry, type ConversationMapsDraft } from './shared/conversationMaps'
 import { addPendingRetraction, applyPendingRetractions, removePendingRetraction, type PendingRetraction } from './shared/pendingRetractions'
-import { persistPendingRetractionTombstones, resolveRetainedChatRetraction, retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
+import { persistPendingRetractionTombstones, redactSavedChatTarget, resolveRetainedChatRetraction, retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
 import { rowRefOfPointer } from './shared/readPointer'
 import {
   foldPendingRemoteDisplayed,
@@ -618,9 +618,11 @@ const provisionalChatRetractions = new WeakMap<Message, {
 async function commitProvisionalChatRetraction(
   message: Message, records: readonly PendingRetraction[], scope: string | null, current: () => boolean,
   page?: readonly Message[], retire = true,
-): Promise<Message | null> {
+) {
   const result = await messageCache.commitChatReplayRetractions(message, records, scope, page)
-  if (!result || !current()) return null
+  if (!result) return null
+  for (const { target } of result.deletions) redactSavedChatTarget(target, scope)
+  if (!current()) return null
   if (retire && result.deletions.length) {
     const confirmed = result.deletions.map(({ record, target }) => ({ message: target, retractedAt: new Date(record.retractedAt) }))
     void persistPendingRetractionTombstones({ kind: 'chat', entityId: message.conversationId, accountScope: scope }, confirmed)
@@ -633,7 +635,7 @@ async function commitProvisionalChatRetraction(
         }
       }, error => logWarn(`Failed to confirm a deferred chat retraction: ${String(error)}`))
   }
-  return result.message
+  return result
 }
 
 /** Nothing can publish or write an unchecked slice after a failed archive read. */
@@ -2502,6 +2504,7 @@ export const chatStore = createStore<ChatState>()(
         const needsRetractionCheck = get().pendingRetractions.get(incoming.conversationId)
           ?.some(record => needsChatRetractionLookup(record, [incoming], true))
         let checkedIncoming = incoming
+        let committedIncoming = false
         const checkedRetractions = new Set<PendingRetraction>()
         commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || hydrateLedger || needsRetractionCheck || chatMessageArrivals.has(incoming.conversationId)
           ? async () => {
@@ -2523,7 +2526,8 @@ export const chatStore = createStore<ChatState>()(
                 if (records.length) {
                   const saved = await commitProvisionalChatRetraction(checkedIncoming, records, accountScope, current)
                   if (!saved) return null
-                  checkedIncoming = saved
+                  checkedIncoming = saved.message
+                  committedIncoming = saved.candidateCommitted
                 }
               }
               return copies
@@ -2675,9 +2679,10 @@ export const chatStore = createStore<ChatState>()(
           reviveArchivedConversation(msg.conversationId, [msg])
           const metadataRevision = chatMetadataRevision
 
-          const durableWrite = acceptedMessage && !isNoLocalStore(msg)
+          const writeArrival = !committedIncoming && acceptedMessage && !isNoLocalStore(msg)
             ? messageCache.saveMessageWithResult('chat', msg)
             : undefined
+          const durableWrite = committedIncoming ? Promise.resolve(true) : writeArrival
           if (msg.isOutgoing && msg.stanzaId) {
             // Live archive IDs and durable archive pages establish delivery without a tab's mark.
             forgetSettledPreviewDelivery(accountScope, [msg])
@@ -2697,7 +2702,7 @@ export const chatStore = createStore<ChatState>()(
               })
             } else recover()
           }
-          if (durableWrite) {
+          if (writeArrival) {
             searchIndex.indexMessage(msg).catch((e) => console.warn('[searchIndex] indexMessage failed:', e))
           }
         }, recover)
@@ -3785,26 +3790,29 @@ export const chatStore = createStore<ChatState>()(
       saveDateLookupPage: async (conversationId, messages, reachesLive) => {
         const scope = getStorageScopeJid()
         const current = captureChatCacheRead(conversationId)
-        let checked = messages
-        if (messages.some(message => provisionalChatRetractions.has(message))) {
-          checked = []
-          const sources = messages.map(message => provisionalChatRetractions.get(message)?.original ?? message)
-          for (const message of messages) {
-            const staged = provisionalChatRetractions.get(message)
-            if (!staged) { checked.push(message); continue }
-            if (!staged.isCurrent() || !current()) return false
-            const saved = await commitProvisionalChatRetraction(staged.original, staged.records, scope, current, sources, false)
-            if (!saved) return false
-            checked.push(saved)
-          }
-        }
+        const stagedPage = messages.map(message => provisionalChatRetractions.get(message))
+        if (stagedPage.some(staged => staged?.isCurrent() === false)) return false
+        const checked = stagedPage.some(Boolean) ? [...messages] : messages
         const saved = await saveDateLookupPage(
           'chat', conversationId, checked, reachesLive, current,
           (transition) => set(state => {
             const gaps = setGapList(state.conversationGaps, conversationId, transition(getGapList(state.conversationGaps, conversationId)))
             return gaps === state.conversationGaps ? state : { conversationGaps: gaps }
           }),
-          () => messageCache.saveMessages('chat', checked),
+          async () => {
+            // The page records its gaps before this transaction can insert a landing row.
+            if (checked !== messages) {
+              const sources = messages.map((message, i) => stagedPage[i]?.original ?? message)
+              for (const [i, staged] of stagedPage.entries()) {
+                if (!staged) continue
+                if (!staged.isCurrent() || !current()) return false
+                const committed = await commitProvisionalChatRetraction(staged.original, staged.records, scope, current, sources, false)
+                if (!committed) return false
+                checked[i] = committed.message
+              }
+            }
+            return messageCache.saveMessages('chat', checked)
+          },
         )
         if (saved && checked !== messages) messages.splice(0, messages.length, ...checked)
         return saved
