@@ -77,14 +77,15 @@ describe('issue #1790 — every sidebar long-press menu escapes the scrolling li
           {isContact ? <ContactList onStartChat={fixture.startChat} /> : <RoomsList />}
         </div>,
       )
-      const row = screen.getByText(isContact ? fixture.contact.name : fixture.room.name).closest('.touch-menu-row')!
+      const name = screen.getByText(isContact ? fixture.contact.name : fixture.room.name)
+      const row = name.closest('.touch-menu-row')!
       const label = isContact ? 'contacts.startChat' : 'rooms.leaveRoom'
       expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
       const hold = () => {
-        fireEvent.touchStart(row, { touches: [fixture.holdPoint] })
+        fireEvent.touchStart(name, { touches: [fixture.holdPoint] })
         // The hook owns the delay; this owner checks the resulting menu.
         act(() => vi.runOnlyPendingTimers())
-        fireEvent.touchEnd(row)
+        fireEvent.touchEnd(name)
       }
       hold()
       const action = screen.getByRole('button', { name: label })
