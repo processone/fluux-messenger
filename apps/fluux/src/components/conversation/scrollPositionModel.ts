@@ -139,6 +139,11 @@ type EntryRequest =
       Extract<UnavailablePolicy, { kind: 'live-edge' | 'legacy-offset' }>
     >
   | Request<
+      { kind: 'entry'; reason: 'synced-anchor' },
+      BottomFractionAnchorPosition,
+      Extract<UnavailablePolicy, { kind: 'live-edge' }>
+    >
+  | Request<
       { kind: 'entry'; reason: 'saved-position' },
       LegacyOffsetPosition,
       Extract<UnavailablePolicy, { kind: 'live-edge' }>
@@ -226,7 +231,7 @@ export type PositionRequest =
 
 export type SavedPositionRequest = Extract<
   PositionRequest,
-  | { source: { kind: 'entry'; reason: 'saved-position' } }
+  | { source: { kind: 'entry'; reason: 'saved-position' | 'synced-anchor' } }
   | { source: { kind: 'fallback'; reason: 'saved-position-unavailable' } }
 >
 
@@ -376,6 +381,7 @@ export interface EntryPositionFacts {
    */
   syncedLiveEdge: boolean
   savedAnchor?: BottomFractionAnchorPosition
+  syncedAnchorId?: string
   savedOffsetPx?: PixelOffset
   firstUnreadMessageId?: string
   unreadMarkerAlign?: 'start' | 'top-third'
@@ -386,6 +392,11 @@ export type EntryPositionSelection =
       source: { kind: 'entry'; reason: 'saved-position' }
       desired: BottomFractionAnchorPosition
       onUnavailable: Extract<UnavailablePolicy, { kind: 'live-edge' | 'legacy-offset' }>
+    }
+  | {
+      source: { kind: 'entry'; reason: 'synced-anchor' }
+      desired: BottomFractionAnchorPosition
+      onUnavailable: Extract<UnavailablePolicy, { kind: 'live-edge' }>
     }
   | {
       source: { kind: 'entry'; reason: 'saved-position' }
@@ -576,7 +587,7 @@ export function acceptPositionRequest(
     active.phase.kind !== 'position-applied' &&
     active.phase.kind !== 'settled' &&
     ((active.request.source.kind === 'entry' &&
-      active.request.source.reason === 'saved-position') ||
+      (active.request.source.reason === 'saved-position' || active.request.source.reason === 'synced-anchor')) ||
       active.request.source.kind === 'history-preservation')
   if (request.source.kind === 'live-update' && preservationPending) {
     // Current behavior drops this pin attempt; it does not queue an ownership change behind restore.
@@ -856,6 +867,17 @@ export function selectEntryPosition(facts: EntryPositionFacts): EntryPositionSel
         kind: 'message',
         messageId: facts.firstUnreadMessageId,
         align: facts.unreadMarkerAlign ?? 'start',
+      },
+      onUnavailable: { kind: 'live-edge' },
+    }
+  }
+
+  if (facts.syncedAnchorId) {
+    return {
+      source: { kind: 'entry', reason: 'synced-anchor' },
+      desired: {
+        kind: 'anchor', messageId: facts.syncedAnchorId,
+        placement: { kind: 'bottom-fraction', fraction: messageFraction(1) },
       },
       onUnavailable: { kind: 'live-edge' },
     }

@@ -28,6 +28,7 @@ export interface CommitFacts {
   isLoadingNewer: boolean | undefined
   firstNewMessageId: string | undefined
   readPointerId: string | undefined
+  syncedAnchor?: { conversationId: string; messageId: string }
   targetMessageId: string | null | undefined
   staticMode: boolean
   lastMessageIsOutgoing: boolean
@@ -121,7 +122,7 @@ const RULES: readonly Rule[] = [
     kind: 'enter-conversation', phase: 'layout',
     facts: [
       'conversationId', 'firstNewMessageId', 'lastMessageId', 'messageCount',
-      'readPointerId', 'staticMode', 'targetMessageId', 'windowAtLiveEdge',
+      'readPointerId', 'syncedAnchor', 'staticMode', 'targetMessageId', 'windowAtLiveEdge',
     ],
     callbacks: [
       'rebaseArrivalBaseline', 'assumeAtBottom', 'assumeAwayFromBottom', 'assumeEntryPosition',
@@ -131,7 +132,7 @@ const RULES: readonly Rule[] = [
   },
   {
     kind: 'late-synced-read', phase: 'layout',
-    facts: ['conversationId', 'firstNewMessageId', 'lastMessageId', 'readPointerId', 'staticMode'],
+    facts: ['conversationId', 'firstNewMessageId', 'lastMessageId', 'readPointerId', 'syncedAnchor', 'staticMode'],
     callbacks: ['assumeAtBottom', 'createLiveEdgeExecutor', 'emergencyLiveEdgeWrite'],
   },
   {

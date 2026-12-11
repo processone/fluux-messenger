@@ -337,7 +337,7 @@ export class PositioningController {
     const selection = selectEntryPosition(input.entryFacts)
     if (
       selection.source.kind !== 'entry' ||
-      selection.source.reason !== 'saved-position'
+      (selection.source.reason !== 'saved-position' && selection.source.reason !== 'synced-anchor')
     ) {
       return null
     }

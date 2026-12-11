@@ -121,6 +121,7 @@ import {
 } from '../e2ee/stanzaDecrypt'
 import type { MessageSecurityContext } from '../types'
 import { reactionUpdate } from '../../utils/reactions'
+import { isRenderableStoredMessage } from '../../utils/messageRenderability'
 import { getCorrectionStanzaIds, correctionContent, resolveCorrectionUpdates, withCorrectionStanzaId, sameCorrection, withCorrectionPredecessor, type StoredMessage, type StoredRoomMessage, type CorrectionRevision } from '../types/message-internal'
 import { parseSearchQuery, tokenize } from '../../utils/searchIndex'
 import {
@@ -560,11 +561,23 @@ export class MAM extends BaseModule {
    * @returns Query result with messages, completion status, and pagination info
    */
   async queryArchive(options: HistoryQueryOptions): Promise<HistoryResult> {
+    return this.queryConversationArchive(options)
+  }
+
+  private async queryConversationArchive(
+    options: HistoryQueryOptions,
+    readContext?: { anchor: Message; isCurrent: () => boolean },
+  ): Promise<HistoryResult> {
     const session = this.captureQuery()
     const requestId = generateUUID()
     const { with: withJid, max = 50, before = '', start, end, after, preserveGapMarker, dateLookup, maxAutoPages: maxAutoPagesOpt, walkOriginTs, healGapsOnly } = options
     const conversationId = getBareJid(withJid)
     if (dateLookup && !start) throw new Error('Date lookup needs a start')
+    const detached = dateLookup || readContext !== undefined
+    const assertCurrent = () => {
+      session.assertCurrent()
+      if (readContext && !readContext.isCurrent()) throw new DOMException('Read context cancelled', 'AbortError')
+    }
     const mamStart = Date.now()
 
     // Date navigation takes one oldest-first page; forward catch-up can walk more.
@@ -575,11 +588,11 @@ export class MAM extends BaseModule {
     // `after` alone (the XEP-0490 pointer-seed catch-up) selects forward mode
     // exactly like `start` does — it is itself an archive-id cursor to page
     // forward from.
-    const forwardPages = dateLookup ? 1 : maxAutoPagesOpt ?? 0
+    const forwardPages = readContext ? MAM_BACKWARD_SIGNAL_RETRY_PAGES : dateLookup ? 1 : maxAutoPagesOpt ?? 0
     const isForwardPaginate = !!(start || after) && forwardPages > 0
 
     // Track total messages across automatic pagination
-    const allMessages: Message[] = []
+    const allMessages: Message[] = readContext ? [readContext.anchor] : []
     // Accumulate modifications (corrections/reactions/retractions/fastenings)
     // across ALL pages, then resolve them once against the full message set
     // after the loop. A modification in a later page can target a message from
@@ -627,7 +640,7 @@ export class MAM extends BaseModule {
     const maxAutoPages = isForwardPaginate ? forwardPages
       : canJumpToFloor ? MAM_BACKWARD_SIGNAL_RETRY_PAGES : MAM_BACKWARD_SCROLL_UP_MAX_PAGES
 
-    if (!dateLookup) this.deps.emitSDK('chat:history-loading', { conversationId, requestId, isLoading: true })
+    if (!detached) this.deps.emitSDK('chat:history-loading', { conversationId, requestId, isLoading: true })
 
     try {
       for (let page = 0; page < maxAutoPages; page++) {
@@ -675,10 +688,10 @@ export class MAM extends BaseModule {
           let response: Element
           try {
             response = await this.deps.sendIQ(iq)
-            session.assertCurrent()
+            assertCurrent()
           } catch (iqError) {
-            session.assertCurrent()
-            if (!dateLookup && page === 0 && after && isItemNotFoundError(iqError)) {
+            assertCurrent()
+            if (!detached && page === 0 && after && isItemNotFoundError(iqError)) {
               // The archive no longer holds the after-anchor (expired/purged):
               // degrade to fetch-latest (spec §5 — degrade gracefully, never error).
               logInfo(`MAM after-cursor purged for ...@${getDomain(conversationId) || '*'} — degrading to fetch-latest`)
@@ -689,19 +702,19 @@ export class MAM extends BaseModule {
               // start timestamp lets the next resume fall back to it and progress.
               this.deps.emitSDK('chat:history-anchor-purged', { conversationId, after })
               const degraded = await this.queryArchive({ with: withJid, max, before: '', preserveGapMarker })
-              session.assertCurrent()
+              assertCurrent()
               // Mark the result so callers (the catch-up orchestrator) can tell
               // this is ALREADY a fetch-latest page and skip issuing another one.
               return { ...degraded, degradedToFetchLatest: true }
             }
-            if (!dateLookup && page === 0 && !after && currentBefore && currentBefore === coverageRecord?.bottomId && isItemNotFoundError(iqError)) {
+            if (!detached && page === 0 && !after && currentBefore && currentBefore === coverageRecord?.bottomId && isItemNotFoundError(iqError)) {
               // The coverage-seeded before-anchor was purged from the archive:
               // drop the stale record (this degrade site is the only place that
               // KNOWS the id is gone) and degrade to fetch-latest.
               logInfo(`MAM before-cursor purged for ...@${getDomain(conversationId) || '*'} — degrading to fetch-latest`)
               this.deps.emitSDK('chat:history-coverage-purged', { conversationId, before: currentBefore })
               const degraded = await this.queryArchive({ with: withJid, max, before: '', preserveGapMarker })
-              session.assertCurrent()
+              assertCurrent()
               return { ...degraded, degradedToFetchLatest: true }
             }
             if (jumpedToFloor && preJumpCursor && coverageRecord && currentBefore === coverageRecord.bottomId && isItemNotFoundError(iqError)) {
@@ -730,7 +743,7 @@ export class MAM extends BaseModule {
             if (journaled) {
               processedArchiveSignal = true
             }
-            session.assertCurrent()
+            assertCurrent()
             if (this.collectModification(messageEl, modifications, (from) => getBareJid(from), forwardedDelayEl, getBareJid(this.deps.getCurrentJid() ?? ''), archiveId, journaled)) {
               continue
             }
@@ -752,8 +765,8 @@ export class MAM extends BaseModule {
 
           if (isForwardPaginate) {
             // Forward catch-up: accumulate every page, advance via `after` until complete.
-            if (complete) break
-            if (pageInfo.last) {
+            if (complete || (readContext && collectedMessages.some(row => !row.isOutgoing && isRenderableStoredMessage(row)))) break
+            if (pageInfo.last && (!readContext || pageInfo.last !== currentAfter)) {
               currentAfter = pageInfo.last
             } else {
               break
@@ -809,7 +822,7 @@ export class MAM extends BaseModule {
       // single pass (so cross-page corrections/reactions land), then emit.
       const unresolved = await this.applyModifications(allMessages, modifications, chatMessageAuthor, undefined, undefined,
         (id, actor) => this.deps.stores?.chat.resolveCorrectionReferences?.(conversationId, id, actor))
-      session.assertCurrent()
+      assertCurrent()
 
       // Reported for BOTH directions: coverage never certifies over a walk whose
       // modification cache-writes are fire-and-forget, and that
@@ -819,21 +832,20 @@ export class MAM extends BaseModule {
         modifications.retractions.length + modifications.corrections.length +
         modifications.fastenings.length + modifications.reactions.length > 0
 
-      if (!dateLookup) {
+      if (!detached) {
         this.emitUnresolvedChatModifications(conversationId, { ...unresolved, fastenings: [], reactions: [] })
         unresolved.corrections = []
         unresolved.retractions = []
       }
       const reconciled = await this.deps.stores?.chat.reconcileHistoryMessages?.(allMessages)
-      session.assertCurrent()
+      assertCurrent()
       if (reconciled) allMessages.splice(0, allMessages.length, ...reconciled)
-      if (dateLookup) {
-        // An isolated day is not timeline or sync evidence. The target must
-        // already be in the cache when the view starts loading around it.
+      if (detached) {
+        // Keep seams around an isolated landing page instead of certifying the surrounding archive.
         if (allMessages.length > 0 && !await this.deps.stores?.chat.saveDateLookupPage?.(conversationId, allMessages, end === undefined && isComplete)) {
-          throw new Error('Could not save the date lookup page')
+          throw new Error('Could not save the archive context page')
         }
-        session.assertCurrent()
+        assertCurrent()
         this.emitUnresolvedChatModifications(conversationId, unresolved)
         return { messages: allMessages, complete: isComplete, page: lastPage }
       }
@@ -877,26 +889,49 @@ export class MAM extends BaseModule {
         })
       }
 
-      session.assertCurrent()
+      assertCurrent()
       return { messages: allMessages, complete: isComplete, page: lastPage }
     } catch (error) {
-      session.assertCurrent()
+      assertCurrent()
       const msg = error instanceof Error ? error.message : 'Unknown error'
       if (isConnectionError(error)) {
         logInfo(`MAM skipped: ...@${getDomain(conversationId) || '*'} — ${msg}`)
       } else {
         logErr(`MAM error: ...@${getDomain(conversationId) || '*'} — ${msg}`)
       }
-      if (!dateLookup) this.deps.emitSDK('chat:history-error', { conversationId, requestId, error: msg })
+      if (!detached) this.deps.emitSDK('chat:history-error', { conversationId, requestId, error: msg })
       throw error
     } finally {
-      if (!dateLookup && session.isAccountCurrent()) this.deps.emitSDK('chat:history-loading', { conversationId, requestId, isLoading: false })
+      if (!detached && session.isAccountCurrent()) this.deps.emitSDK('chat:history-loading', { conversationId, requestId, isLoading: false })
       // A crash may leave metadata counting a placeholder the signal transaction
       // already removed. Replaying that signal must invalidate the stale count.
       if (processedArchiveSignal && session.isCurrent()) {
         await this.deps.stores?.chat.recomputeUnreadForConversation?.(conversationId)
       }
     }
+  }
+
+  async loadConversationReadContext(conversationId: string, marker: string, activationCurrent: () => boolean): Promise<void> {
+    const session = this.captureQuery()
+    const chat = this.deps.stores?.chat
+    const isCurrent = () => session.isCurrent() && activationCurrent()
+    const found = await this.findArchivedEntry(conversationId, false, marker)
+    if (!isCurrent() || found.kind === 'unknown') return
+    if (found.kind === 'absent') {
+      chat?.discardPurgedRemoteDisplayed?.(conversationId, marker)
+      return
+    }
+    // RSM resolves the ID in the account archive, not in the peer's filtered view.
+    const { entry } = found
+    const own = getBareJid(this.deps.getCurrentJid() ?? '')
+    const from = getBareJid(entry.messageEl.attrs.from ?? '')
+    const to = getBareJid(entry.messageEl.attrs.to ?? '')
+    if (entry.roomPrivate || !((from === own && to === conversationId) || (from === conversationId && to === own))) return
+    await this.decryptArchiveEntryIfNeeded(entry.messageEl, conversationId, 'chat', this.extractForwardedTimestamp(entry.forwarded), entry.archiveId)
+    if (!isCurrent()) return
+    const anchor = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
+    if (anchor?.ownArchiveId !== marker || anchor.ownArchiveBy !== own) return
+    await this.queryConversationArchive({ with: conversationId, after: marker, max: MAM_CATCHUP_BACKWARD_MAX }, { anchor, isCurrent })
   }
 
   /**

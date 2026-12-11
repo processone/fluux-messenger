@@ -147,6 +147,7 @@ export function MessageList<T extends BaseMessage>({
     firstNewIsProvisional: firstNewMessageIsProvisional = false,
     firstNewCount: firstNewMessageCount,
     readPointerRow,
+    openingReadAnchor,
     unreadCount,
     onSeen: onMessageSeen,
     onFocusedVisibleRows,
@@ -246,6 +247,13 @@ export function MessageList<T extends BaseMessage>({
     const index = findMessageRowIndex(deduplicatedMessages, readPointerRow)
     return messageRowId(index === -1 ? readPointerRow : deduplicatedMessages[index])
   }, [deduplicatedMessages, readPointerRow])
+  const syncedAnchor = useMemo(() => {
+    if (!openingReadAnchor) return undefined
+    const index = findMessageRowIndex(deduplicatedMessages, openingReadAnchor.row)
+    if (index === -1) return undefined
+    const message = deduplicatedMessages[index]
+    return { conversationId: openingReadAnchor.conversationId, messageId: getMessageId(message) }
+  }, [deduplicatedMessages, openingReadAnchor])
   // Signature of every in-place row-height change across the window — a reaction, a link-preview or
   // attachment fastening, a correction, a retraction. Drives an instant bottom re-pin while the
   // reader is sticked to the bottom, so the growth is absorbed above (previous messages scroll up)
@@ -575,6 +583,7 @@ export function MessageList<T extends BaseMessage>({
     residentRowIndex: (rowId) => findResidentRowIndex(deduplicatedMessages, rowId),
     firstNewMessageId: firstNewRowId,
     readPointerId,
+    syncedAnchor,
     clearFirstNewMessageId,
     targetMessageId,
     onTargetMessageConsumed,

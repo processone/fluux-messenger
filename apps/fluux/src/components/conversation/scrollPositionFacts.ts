@@ -41,6 +41,7 @@ export function deriveAtLiveEdge(
 export function deriveEntryPositionFacts(input: {
   syncedLiveEdge: boolean
   savedAnchor: ScrollAnchor | null
+  syncedAnchorId?: string
   savedOffsetPx: number | null
   firstUnreadMessageId?: string
   unreadMarkerAlign?: 'start' | 'top-third'
@@ -58,6 +59,7 @@ export function deriveEntryPositionFacts(input: {
   return {
     syncedLiveEdge: input.syncedLiveEdge,
     ...(savedAnchor ? { savedAnchor } : {}),
+    ...(input.syncedAnchorId ? { syncedAnchorId: input.syncedAnchorId } : {}),
     ...(input.savedOffsetPx === null
       ? {}
       : { savedOffsetPx: pixelOffset(input.savedOffsetPx) }),
