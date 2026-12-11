@@ -1,46 +1,57 @@
-## What's New in v0.19.0
+## What's New in v0.19.1
 
 ### Added
 
-- Saved messages: keep any message in a private list stored on your server, so it follows you to every Fluux session. While OpenPGP is on, saved messages are encrypted to your own key; without it, plain messages keep their text and encrypted ones keep none
-- Forward a message, with its photos and files, to any contact, chat or joined room, and add an optional comment. A message from an encrypted chat can only be forwarded into another encrypted chat
-- Search filters: narrow results by sender, date, or content such as images, links, files and polls, without learning any syntax
-- Jump to date: open a chat or room at the first message of a day, from a calendar-marked day pill or the conversation menu
-- Drafts in the quick switcher: find chats and joined rooms with unfinished text and pick up where you left off. Drafts stay on this device
-- Small private rooms can show who has read through each message. Sharing is off until you turn it on in a room's details, and you only see other people's positions there while you share yours. It is limited to verified, unlisted, members-only, non-anonymous rooms below 20 occupants and excludes encrypted messages. The room archive may retain this metadata
-- OpenPGP: once you have verified a contact, a new key they add receives nothing until you trust or verify it. If all their keys are waiting for your decision, Fluux sends nothing, files included. Security details now list every key and what you can decide about it. Contacts you never verified are unaffected
-- Encryption settings now tell you when your OpenPGP server backup was replaced by another device or is missing part of your key. They also list the OMEMO devices on your account and let you remove one; Fluux does not use OMEMO itself yet
-- xmpp: links now act inside Fluux, and nothing is sent or joined until you press the button. You can also copy a link to an archived room message and open one to jump straight to it. Sharing sends the link, never a copy of the message
-- Rooms: a new Off notification level silences a room while Fluux is open, mentions included, and follows you to your other Fluux sessions. Push notifications that arrive while Fluux is closed are not silenced yet
-- Right-click a message to open Fluux's own menu, with quick reactions and actions for selected text, links and images. Shift with a right-click still gives you the browser menu
-- Drop a file on a conversation in the sidebar to add it to that conversation's composer. Nothing is uploaded until you press Send
+- Desktop and mobile: open About TLS levels under Connection for a guide to the security levels, or About minimum levels below the minimum picker to see what each choice accepts. The guides explain the connection to your server, not message encryption, without changing your settings
+- Desktop and mobile: set a minimum connection level for each account, and Fluux refuses to sign in over a weaker connection. It is an advanced option: turn on Advanced mode to see it on the sign-in screen and in Profile › Account. Only the levels this device can check are offered, and a level you saved stays visible and enforced with Advanced mode off. When Fluux refuses, it says why and what can help. On iPhone, notification previews also sign in only when the level is met
+- Desktop and web: pin chats and rooms to the top bar from a row menu or the conversation menu, reorder them by dragging or from a menu, and pin or unpin the open conversation with Alt+P (Option+P on macOS). Pinned contacts show their current presence. On desktop, open the first nine pins with Ctrl/Cmd+1 to 9; each pinned tab shows its shortcut if it has one. Keyboard Shortcuts lists the available pin commands together. Pins sync across your devices
+- Desktop and mobile: Profile settings now show the live connection security level and measured TLS details where available. Over a WebSocket, a secure connection shows an unknown level instead of a guess and a plain one shows Not encrypted; sign-in and encryption negotiation are unchanged. The web version shows no level: over a secure WebSocket it shows Encrypted beside the transport, because the browser does not report the TLS it negotiates, and a plain WebSocket shows Not encrypted
+- Desktop: when a server's certificate has an unknown issuer (self-signed or a private authority), the sign-in screen offers Review certificate. Check its fingerprint against the one your server administrator gave you, or trust it on your own answer, and Fluux trusts that one certificate for the account, over native TLS only. If the server later sends a different certificate, sign-in stops and shows both fingerprints; Forget certificate in Profile › Account or on the sign-in screen returns to the usual checks
+- iPhone and Android: review a self-signed server certificate at sign-in and verify its fingerprint to trust it for one account. iPhone notification previews honor the certificate that account trusts
+- Desktop: Save diagnostics in Settings → Storage → Logs saves one text file with your app and system details and the last 7 days of the log, with chat addresses replaced. Nothing is uploaded
+- Desktop: the log now records slow scrolling, long frames on Windows (WebView2) and memory use on Linux and Windows, to help investigate reports of sluggishness
 
 ### Changed
 
-- Fluux has a refreshed look: the conversation floats inside a frame formed by the icon rail, sidebar and app bar, and everyone's messages share one flat layout, without a tinted bubble for your own. Sidebar rows leave more room for names
-- Settings, contact profiles and the server overview now group their rows in cards. Room settings are a wide dialog with a list of sections
-- Invite, room management and saved messages are now in the conversation's ⋮ menu. Your profile, presence, status message, What's New and Log out share one account menu at the bottom of the sidebar, also opened with Alt+Y
-- Aurora is retuned in light and dark modes, and accent choices are easier to read in every built-in theme. An accent you picked before this update now follows it instead of keeping its old shade
-- Capital I and lowercase l now look different everywhere in Fluux, so look-alike names such as Ilia and llia can no longer pass for one another
-- Reply previews in conversation rows, the command palette and notifications now show what the sender wrote instead of repeating the quoted lines
+- A reply quoting your own message now names you by your published nickname, when you have set one, instead of the first part of your address, and forwarding your own room message quotes the nickname you sent it under
+- Fluux uses less processor time while many messages arrive, such as when catching up after a reconnect: it now saves its badge diagnostics at most once a second instead of after every badge decision
+- macOS: Fluux no longer imports old individual keychain items at launch. Existing combined secrets still work; if your sign-in was saved only in the old items, sign in again. Old items are kept
+- macOS: OpenPGP no longer reads old individual passphrases at launch or during recovery, so those items cannot prompt again. If your key depends on one, it stays locked until you restore from a backup or create a new key. Signing in again or creating a new key does not recover encrypted history
+- macOS: if your MCP token was saved only in an old individual keychain item, Fluux creates a new token at the next MCP start. Set up your MCP clients again with the new token
+- While a file uploads, the message box shows a ring that fills with the percentage without spinning
+- The login screen's Advanced mode is now an on/off switch on its own row under Remember me, the same switch as in Settings, with the server field opening right after it
+- A search result preview now holds up to 300 messages, then says the earlier ones are in the conversation and offers Go to message. A message request preview shows the newest 300; accepting the request still moves every message to the chat
+- iPhone: every screen's colour now reaches the top edge, behind the clock. In landscape, the conversation list stays beside the chat when there is room for both, whatever the model, Display Zoom or text size, and otherwise the list slides over the chat from the Messages or Rooms button. The header is shorter, and the message box stays on one row while you type, so more messages show above the keyboard
+- The account menu groups What's New, keyboard shortcuts (on desktop), Report an issue and About under one Help & info entry, with View profile next to Log out
 
 ### Fixed
 
-- Reconnecting is more reliable: messages sent as the connection drops are resent once or marked not delivered with Retry, and long sessions no longer get cut off by strict servers
-- You are no longer signed out at the next reconnect after changing your password, or when reloading Fluux on an HTTP page where the browser does not provide Web Crypto hashing
-- Fluux no longer silently falls back to plain text for a contact whose key you refused or have not decided on, and an OpenPGP verification you removed can no longer come back when two of your devices update your verified contacts at once
-- Fluux now rejects message copies and archive results that do not come from your own account or the archive it asked
-- Resuming a session no longer joins a room that exposes your real address before you confirm the warning, and replies no longer reveal the private name you gave a contact
-- People on servers named chat., muc., rooms., conference. or groupchat. are no longer mistaken for rooms, and private room messages no longer appear in a one-to-one chat for the room's address
-- Saving a room bookmark no longer restores old data, resets notifications, changes your nickname or erases another app's settings
-- A failure in one part of the window no longer takes down the whole app, and Fluux no longer hangs when another tab holds an older local cache
-- Search on server now works with servers that advertise archive full-text search, such as ejabberd with a MySQL archive, and deleted conversations no longer appear in search
-- You can now reply to the latest message in a chat or room, where the Reply action used to be missing
-- Messages keep following while you hover, and scrolling to the latest message now reaches the very bottom
-- Large contact lists open and filter faster, with exact matches first
-- Keyboard and screen reader use is fixed in dialogs and contact pickers
-- macOS: a file pasted from Finder now attaches as the original file instead of an image copy
-- iOS: links, widget rows and room Siri suggestions now open the right place when Fluux was closed
+- Your picture returns when you reload Fluux on Settings → Profile and the session resumes
+- Editing your profile details or a room's picture now keeps the other information stored with them on the server, including details set by other apps. If Fluux cannot read what is stored, it saves nothing instead of overwriting it
+- The picture you publish now carries the fingerprint and size other XMPP apps expect, and Fluux stops showing your old picture once it has been removed
+- Reacting to a message above the newest one no longer pushes the newest message out of view when you were at the bottom of the conversation
+- A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once
+- Desktop: pressing Cancel reconnection beside your account now leaves you on the login screen with your saved details kept, instead of signing you straight back in
+- Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one
+- Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them, or when you switch to or away from the Fluux window as one arrives
+- Rooms: messages no longer jump when you return to a window while Fluux rechecks permission to show who has read through a message
+- The first message no longer shows over the conversation header's shadow and coloured line when you scroll it under the header
+- Last-seen statuses use the correct singular for one week in Arabic, German, Hebrew, Italian and Portuguese
+- Desktop: after you switch accounts or servers, a sign-in or reconnect that falls back from WebSocket to a direct connection now goes to the new account's own server, instead of through a connection set up for the previous one
+- Signing in with a remembered session now stops when the server cannot prove it knows this device's sign-in token, or answers that token with an unexpected error; Fluux then forgets that token so the next sign-in uses your password, or says in the error that it could not. After a temporary server failure, Fluux keeps the token for the next sign-in
+- Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive
+- Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect
+- File cards and the notice in replies with no original message now use the language you selected in Fluux
+- Signing in with a password over SCRAM now checks the server's proof that it knows your password. If the proof is wrong or missing, Fluux stops and says so instead of connecting
+- Previews of closed polls and of attachments without a file name, and a contact's idle time, now appear in your language instead of partly in English
+- Rooms: when you remove a message and also ban its author, the ban is sent only once the removal succeeds, and a failure stays visible in the dialog instead of being lost
+- Closing a dialog returns focus to the control that opened it right away, and the fading dialog can no longer catch a click or take focus back
+- macOS: a window that was maximized when you quit Fluux now returns to its earlier size and place when you unmaximize it after relaunch
+- Android: the navigation handle no longer overlaps the message box after the keyboard closes
+- Linux desktop: search results no longer wait on the app redrawing its panel shadow while the search runs
+- When you copy several messages, the date headings use the language and date format you use in Fluux
+- Web: Fluux now prepares offline access on the first online visit in a fresh Chromium profile
+- XMPP console: Enter and Space open or close the selected packet once per keypress, and Server Information keeps keyboard focus when it opens
 
 ---
-[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md) | [All changes](https://github.com/processone/fluux-messenger/compare/v0.18.3...v0.19.0)
+[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md) | [All changes](https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1)
