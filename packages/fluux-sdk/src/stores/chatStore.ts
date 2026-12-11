@@ -49,7 +49,7 @@ import { isPreviewableMessage, findLastPreviewableMessage, shouldReplaceLastMess
 import { derivePreviewAfterMerge } from './shared/previewState'
 import { draftConversationMaps, rebuildCompatEntry, type ConversationMapsDraft } from './shared/conversationMaps'
 import { addPendingRetraction, applyPendingRetractions, removePendingRetraction, type PendingRetraction } from './shared/pendingRetractions'
-import { persistPendingRetractionTombstones, retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
+import { persistPendingRetractionTombstones, resolveRetainedChatRetraction, retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
 import { rowRefOfPointer } from './shared/readPointer'
 import {
   foldPendingRemoteDisplayed,
@@ -542,9 +542,9 @@ function resolvePendingRetractions(
   state: ChatState,
   conversationId: string,
   slice: Message[],
-  options: { persist?: boolean } = {}
+  options: { persist?: boolean; records?: readonly PendingRetraction[] } = {}
 ): { messages: Message[]; confirmedRetraction?: Promise<boolean> } {
-  const pending = state.pendingRetractions.get(conversationId)
+  const pending = options.records ?? state.pendingRetractions.get(conversationId)
   if (!pending || pending.length === 0) return { messages: slice }
 
   const { messages, resolved, remaining } = applyPendingRetractions(
@@ -2030,12 +2030,18 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
   const isCurrent = () => scope.isCurrent() && epoch === chatCacheEpoch
   const isShown = ({ id, placeholder }: typeof withheld[number]) =>
     chatStore.getState().conversationMeta.get(id)?.lastMessage === placeholder
+  const restoredRetries: Array<{ key: string; candidate: UncheckedChatPreview }> =
+    Array.from(state.previewDeliverySources, ([key, original]) => ({ key, candidate: { original } }))
   const needsCheck = (item: typeof withheld[number]) => item.current() && !item.candidate.verified && (
     isShown(item) || item.candidate.retainedForDelivery
   )
+  const retryNeedsCheck = ({ key, candidate }: typeof restoredRetries[number]) => !candidate.verified &&
+    chatStore.getState().previewDeliverySources.get(key) === candidate.original
+  const hasWork = () => withheld.some(needsCheck) || restoredRetries.some(retryNeedsCheck)
   const verify = async () => {
     const pending = withheld.filter(needsCheck)
-    await verifyPreviewSources(pending.map(({ candidate }) => candidate), jid, isCurrent)
+    const retries = restoredRetries.filter(retryNeedsCheck)
+    await verifyPreviewSources([...pending, ...retries].map(({ candidate }) => candidate), jid, isCurrent)
     if (!isCurrent()) return false
     const draft = draftConversationMaps(chatStore.getState())
     for (const item of pending) {
@@ -2044,12 +2050,17 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
       if (isShown(item)) draft.patchMeta(item.id, { lastMessage: message })
     }
     if (draft.dirty) chatStore.setState(draft.commit())
-    return pending.some(needsCheck)
+    // The verified ledger or cache carries the cleanup across a crash, even without the old tab's mark.
+    forgetSettledPreviewDelivery(jid, retries.flatMap(({ key, candidate }) => (
+      candidate.verified?.isRetracted && chatStore.getState().previewDeliverySources.get(key) === candidate.original
+        ? [candidate.verified] : []
+    )))
+    return hasWork()
   }
   const check = () => {
     const checking = (async () => {
       const ready = await ensureRetractionLedgerForArrival(jid)
-      if (!isCurrent() || !withheld.some(needsCheck)) return
+      if (!isCurrent() || !hasWork()) return
       if (!ready) {
         stopWaitingForPreviewLedger = onRetractionLedgerReady(jid, () => {
           cancelPreviewLedgerWait()
@@ -2060,7 +2071,7 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
       if (!await verify()) return
       // Coalesce cache recovery for the batch, without polling on a persistent failure.
       await new Promise(resolve => setTimeout(resolve, 1000))
-      if (isCurrent() && withheld.some(needsCheck)) await verify()
+      if (isCurrent() && hasWork()) await verify()
     })().finally(() => {
       for (const { candidate } of withheld) {
         if (candidate.checking === checking) candidate.checking = undefined
@@ -2068,7 +2079,7 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
     })
     for (const { candidate } of withheld) candidate.checking = checking
   }
-  if (withheld.length) check()
+  if (withheld.length || restoredRetries.length) check()
   return maps.dirty ? { ...state, ...maps.commit() } : state
 }
 
@@ -3044,7 +3055,17 @@ export const chatStore = createStore<ChatState>()(
             }
             const source = retained?.original ?? copies[0]
             if (source) {
-              const { confirmedRetraction } = resolvePendingRetractions(get(), conversationId, [source], { persist: false })
+              const state = get()
+              const records: PendingRetraction[] = []
+              const candidates = [source, ...copies, ...(state.messages.get(conversationId) ?? [])]
+              for (const record of state.pendingRetractions.get(conversationId) ?? []) {
+                if (!chatMessageAuthor(source, record) || !resolveMessageReference([source], record.targetId, 'archive-first')) continue
+                const resolved = await resolveRetainedChatRetraction(conversationId, record, scope.jid, candidates)
+                if (!isCurrent()) return null
+                if (!resolved) { outcome = 'failed'; return null }
+                if (resolved.target && matchesCorrectionTarget(source, resolved.target)) records.push(record)
+              }
+              const { confirmedRetraction } = resolvePendingRetractions(get(), conversationId, [source], { persist: false, records })
               if (confirmedRetraction) {
                 // The snapshot may carry a deletion never seen by this renderer's cache writer.
                 outcome = await confirmedRetraction ? 'declined' : 'failed'
@@ -3707,7 +3728,7 @@ export const chatStore = createStore<ChatState>()(
         const saved = persisted as ReturnType<typeof deserializeState> | undefined
         if (!saved) return current
         const previewDeliverySources = new Map([...saved.previewDeliverySources, ...current.previewDeliverySources])
-        const restored = checkRestoredChatPreviews(saved)
+        const restored = checkRestoredChatPreviews({ ...saved, previewDeliverySources })
         const blocked = unloadedChat
         if (blocked?.key !== getScopedStorageKey()) return { ...current, ...restored, previewDeliverySources }
 
@@ -3726,7 +3747,7 @@ export const chatStore = createStore<ChatState>()(
         // Existing receipts still belong to this stream, including retractions
         // that already started a cache probe. Release queued arrivals only once
         // they can count against the restored unread state.
-        blocked.needsSave = restored !== saved || blocked.editedDrafts.size > 0 || current.pendingRetractions.size > 0
+        blocked.needsSave = restored.conversationMeta !== saved.conversationMeta || blocked.editedDrafts.size > 0 || current.pendingRetractions.size > 0
         unloadedChat = undefined
         blocked.finish(true)
         return { ...next, drafts, pendingRetractions, previewDeliverySources }

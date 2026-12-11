@@ -36,7 +36,7 @@ import { redactSavedCopy } from '../savedStore'
 import { connectionStore } from '../connectionStore'
 import { buildSavedMessage } from '../../utils/savedMessageBuilder'
 import { getStorageScopeJid } from '../../utils/storageScope'
-import { canonicalReference, chatMessageAuthor, correctionReferences, resolveMessageReference, roomMessageAuthor } from '../../utils/messageIdentity'
+import { canonicalReference, chatMessageAuthor, correctionReferences, referenceProbes, resolveMessageReference, roomMessageAuthor } from '../../utils/messageIdentity'
 import { type PendingRetraction } from './pendingRetractions'
 
 export type PendingRetractionOutcome = 'pending' | 'consumed' | 'resolved' | 'unconfirmed'
@@ -72,7 +72,7 @@ export async function retractChatMessageInStorage(
   message: Message,
   updates: Partial<Message> = {},
   storageScope: string | null = getStorageScopeJid(),
-  targetReference: string = canonicalReference(message),
+  targetReference: string | null = canonicalReference(message),
   requireRecoverable = false,
 ): Promise<boolean> {
   // `updates` carries whatever else the same event set — XEP-0425 moderation
@@ -81,10 +81,8 @@ export async function retractChatMessageInStorage(
   const retractedAt = message.retractedAt ?? updates.retractedAt ?? new Date()
   const scope: RetractionScope = { kind: 'chat', entityId: conversationId, accountScope: storageScope }
   noteRetractedIdentity(scope, chatRetractionAliases(message), message, retractedAt.getTime())
-  const resolution = await messageCache.findRetractionTargets(
-    'chat', conversationId,
-    targetReference,
-    storageScope
+  const resolution = targetReference === null ? undefined : await messageCache.findRetractionTargets(
+    'chat', conversationId, targetReference, storageScope,
   )
   const actor = { actorJid: message.from }
   const seeds = [message, ...(resolution?.candidates ?? [])].filter((candidate) =>
@@ -188,6 +186,22 @@ export async function retractRoomMessageInStorage(
   return !requireRecoverable || (cacheConfirmed && await persistRetractionLedger(storageScope))
 }
 
+/** Resolve both copies at the highest tier before considering the author. A failed read is not a miss. */
+export async function resolveRetainedChatRetraction(
+  conversationId: string, record: PendingRetraction, scope: string | null, retained: readonly Message[],
+): Promise<{ target?: Message; authoritative: boolean; retainedOnly: boolean } | null> {
+  const cached = await messageCache.readChatRetractionTargets(conversationId, record.targetId, scope)
+  if (cached === null) return null
+  const held = resolveMessageReference(retained, record.targetId, 'archive-first')
+  for (const { tier, authoritative } of referenceProbes(record.targetId, 'archive-first')) {
+    if (cached?.tier !== tier && held?.tier !== tier) continue
+    const cachedTarget = cached?.tier === tier && cached.candidates.find(row => chatMessageAuthor(row, record))
+    const heldTarget = held?.tier === tier && held.candidates.find(({ message }) => chatMessageAuthor(message, record))?.message
+    return { target: cachedTarget || heldTarget || undefined, authoritative, retainedOnly: !cachedTarget && !!heldTarget }
+  }
+  return { authoritative: false, retainedOnly: false }
+}
+
 /**
  * Apply a retraction whose target is NOT in the resident window, by resolving it
  * against the durable cache.
@@ -202,24 +216,21 @@ export async function retractUnresidentChatTarget(
   retained?: { sources: Message[]; onConfirmed: (message: Message) => void },
 ): Promise<PendingRetractionOutcome> {
   const scope: RetractionScope = { kind: 'chat', entityId: conversationId, accountScope: storageScope }
-  notePendingRetractionIdentity(scope, record.targetId, record)
-
-  const resolution = await messageCache.findRetractionTargets(
-    'chat', conversationId,
-    record.targetId,
-    storageScope
-  )
-  const targets = resolution?.candidates.filter((message) =>
-    chatMessageAuthor(message, record)
-  ) ?? []
-  if (targets.length === 0 && resolution?.authoritative) {
+  // A raw pending alias must not shadow a stronger cache identity while the lookup is unresolved.
+  const checkingRetained = !!retained?.sources.length
+  if (!checkingRetained) notePendingRetractionIdentity(scope, record.targetId, record)
+  const resolution = checkingRetained
+    ? await resolveRetainedChatRetraction(conversationId, record, storageScope, retained.sources)
+    : await messageCache.findRetractionTargets('chat', conversationId, record.targetId, storageScope)
+        .then(cached => ({ target: cached?.candidates.find(row => chatMessageAuthor(row, record)),
+          authoritative: !!cached?.authoritative, retainedOnly: false }))
+  if (resolution === null) return 'pending'
+  const { target, authoritative, retainedOnly } = resolution
+  if (!target && authoritative) {
     clearPendingRetractionIdentity(scope, record.targetId)
     return 'consumed'
   }
-  const target = targets[0] ?? (retained?.sources.length
-    ? resolveMessageReference(retained.sources, record.targetId, 'archive-first')?.candidates
-        .find(({ message }) => chatMessageAuthor(message, record))?.message
-    : undefined)
+  if (checkingRetained && !target) notePendingRetractionIdentity(scope, record.targetId, record)
   if (!target) {
     await messageCache.scrubChatArchiveSignals(conversationId, [record.targetId], storageScope)
     return 'pending'
@@ -230,16 +241,17 @@ export async function retractUnresidentChatTarget(
     target,
     { retractedAt: new Date(record.retractedAt) },
     storageScope,
-    record.targetId,
+    retainedOnly ? null : record.targetId,
     true,
   )
-  if (!recoverable) return 'unconfirmed'
+  // When the cache had no selected target, the saved pending record is enough to replay deletion.
+  if (!recoverable) return retainedOnly ? 'pending' : 'unconfirmed'
   retained?.onConfirmed(target)
   consumePendingRetractionIdentity(
     scope,
     record.targetId,
     record,
-    resolution?.authoritative ?? false
+    authoritative
   )
   return 'resolved'
 }

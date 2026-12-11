@@ -2725,11 +2725,11 @@ export interface RetractionTargetResolution<T> {
  * Confined to `conversationId`: a client id is a name in one stream and repeats
  * across conversations.
  */
-async function chatFindRetractionTargets(
+export async function readChatRetractionTargets(
   conversationId: string,
   targetId: string,
-  scopeJid: string | null = getStorageScopeJid()
-): Promise<RetractionTargetResolution<Message> | undefined> {
+  scopeJid: string | null = getStorageScopeJid(),
+): Promise<RetractionTargetResolution<Message> | undefined | null> {
   try {
     const db = await getDB(scopeJid)
     const store = db.transaction(MESSAGES_STORE).store
@@ -2741,8 +2741,12 @@ async function chatFindRetractionTargets(
     if (isIndexedDBAvailable()) {
       console.warn('Failed to resolve chat retraction target:', error)
     }
-    return undefined
+    return null
   }
+}
+
+async function chatFindRetractionTargets(conversationId: string, targetId: string, scopeJid?: string | null) {
+  return await readChatRetractionTargets(conversationId, targetId, scopeJid) ?? undefined
 }
 
 /** A cached chat row, with the aliases and client ids it has absorbed. */

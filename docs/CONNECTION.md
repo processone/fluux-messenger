@@ -187,11 +187,15 @@ archive refresh cannot reveal another copy of the message being checked.
 Accepted corrections and decrypted content match the hidden copy, including
 any archive ID it learned while waiting, and only appear after verification.
 If a newer preview takes its place, the account snapshot retains the outgoing
-source until recovery saves the checked body and attachment. An authorized
-pending retraction must become durable instead of letting recovery insert the
-original. Durable deletion or confirmed delivery removes the retained source
-even if the old tab's stream-management marker is gone. That marker still
-stores only the message ID and destination.
+source until recovery saves the checked body and attachment. Resolution checks
+cached archive identities before using a lower-tier retry reference, and defers
+when the archive read fails. When the retry copy is the only selected target,
+a confirmed pending record can cover a failed deletion write without dropping
+the acknowledgement. Recovery does not insert the original while that deletion
+is pending. Durable deletion or confirmed delivery removes the retained source.
+If the deletion commits but cleanup fails, the next restore checks the ledger
+and the cache for the tombstone again, even without the old tab's marker. The
+stream-management marker still stores only the message ID and destination.
 Cleanup for an inactive account also updates the saved copy if its queued
 snapshot cannot serialize or commit, while keeping the edit for the retry.
 Chat and room retractions wait for a durable deletion or a durable pending

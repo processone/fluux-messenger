@@ -7,7 +7,7 @@ import { localStorageMock } from '../core/sideEffects.testHelpers'
 import * as cache from '../utils/messageCache'
 import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
 import * as ledger from '../utils/retractionLedgerStore'
-import { flushKey } from './shared/throttledStorage'
+import { cancel as cancelChatSnapshot, flushKey } from './shared/throttledStorage'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/storageScope'
 import { UNCONFIRMED_DELIVERY_ERROR } from '../utils/xmppError'
 import { createMockClientWithSDKEvents, createMockStoreRefs } from '../core/test-utils'
@@ -373,6 +373,74 @@ describe('marking a message the server never confirmed', () => {
     if (outcome === 'retraction') {
       expect(await saved()).toBeNull()
       expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(1)
+    }
+  })
+
+  it('cleans retry content after a restart when the deletion committed but the snapshot rewrite failed', async () => {
+    const message = await leaveDisplacedOutgoingSource()
+    const setItem = localStorageMock.setItem.getMockImplementation()!
+    let rejectRedaction = true
+    let rejected!: () => void
+    const failed = new Promise<void>(resolve => { rejected = resolve })
+    const writes = vi.spyOn(localStorage, 'setItem').mockImplementation((key, value) => {
+      if (rejectRedaction && key === CHAT_SNAPSHOT && !value.includes(TRAVEL_ATTACHMENT.url)) {
+        rejected()
+        throw new Error('Chat snapshot redaction interrupted')
+      }
+      setItem(key, value)
+    })
+    try {
+      chatStore.getState().recordPendingRetraction(CHAT, message.id, ACCOUNT)
+      await failed
+      expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(1)
+      await vi.waitFor(() => expect(chatStore.getState().pendingRetractions.has(CHAT)).toBe(false))
+      expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(message.body)
+      expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(TRAVEL_ATTACHMENT.url)
+      // Cancel the dead renderer's scheduled write before restoring its saved snapshot.
+      cancelChatSnapshot(CHAT_SNAPSHOT)
+      reopenChatSnapshot()
+      rejectRedaction = false
+      await vi.waitFor(() => {
+        expect(localStorage.getItem(CHAT_SNAPSHOT)).not.toContain(message.body)
+        expect(localStorage.getItem(CHAT_SNAPSHOT)).not.toContain(TRAVEL_ATTACHMENT.url)
+      })
+      expect(await saved()).toBeNull()
+    } finally {
+      writes.mockRestore()
+    }
+  })
+
+  it.each(['failed read', 'restored mark'] as const)('does not retract a lower-tier outgoing retry match after a %s', async mode => {
+    const message = await leaveDisplacedOutgoingSource()
+    const archived = lost({ id: 'alternate-travel-update', originId: 'original-archive-row', stanzaId: message.id,
+      timestamp: new Date(1500), body: 'The service is running late' })
+    await cache.saveMessages('chat', [archived])
+    const read = IDBDatabase.prototype.transaction
+    let rejected!: () => void
+    const failed = new Promise<void>(resolve => { rejected = resolve })
+    const transactions = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementationOnce(function (this: IDBDatabase, ...args) {
+      if (this.name === `fluux-message-cache:${ACCOUNT}` && args[0] === 'messages-canonical') {
+        rejected()
+        throw new Error('Archive target lookup temporarily unavailable')
+      }
+      return read.apply(this, args)
+    })
+    try {
+      chatStore.getState().recordPendingRetraction(CHAT, message.id, ACCOUNT)
+      await failed
+      expect(await cache.getMessage('chat', CHAT, archived.id, archived)).toMatchObject({ body: archived.body })
+      expect(cache.reconcileVerifiedChatRetraction(message, ACCOUNT).isRetracted).not.toBe(true)
+      expect(await ledger.loadRetractions(ACCOUNT)).toHaveLength(0)
+      expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(TRAVEL_ATTACHMENT.url)
+      if (mode === 'restored mark') {
+        reopenChatSnapshot()
+        expect(chatStore.getState().pendingRetractions.get(CHAT)).toMatchObject([{ targetId: message.id }])
+        await expect(mark()).resolves.toBe(true)
+        expect(await saved()).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+        expect(chatStore.getState().pendingRetractions.get(CHAT)).toMatchObject([{ targetId: message.id }])
+      }
+    } finally {
+      transactions.mockRestore()
     }
   })
 

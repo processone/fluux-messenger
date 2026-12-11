@@ -1127,6 +1127,53 @@ describe('stream management resumption against a controlled XMPP server', { time
       expect(attempts()).toBe(2)
     })
 
+    it('acknowledges a retained-only retraction from its saved pending record after a ledger failure', async () => {
+      const id = 'outgoing-train-details'
+      chatStore.getState().addConversation({ id: bob, name: 'Bob', type: 'chat', unreadCount: 0, lastMessage: {
+        id, originId: id, stanzaId: undefined, type: 'chat', conversationId: bob, from: alice, body: 'Meet by the ticket machine',
+        timestamp: new Date(), isOutgoing: true,
+      } })
+      chatPersistence.flushKey(chatKey)
+      await chatStore.persist.rehydrate()
+      expect(chatStore.getState().conversations.get(bob)?.lastMessage?.body).toBe('')
+      const failedMark = vi.spyOn(messageCache, 'updateChatMessageIf').mockResolvedValueOnce('failed')
+      try {
+        await expect(chatStore.getState().markUnconfirmedDelivery(bob, id)).resolves.toBe(false)
+      } finally {
+        failedMark.mockRestore()
+      }
+      chatStore.getState().updateLastMessagePreview(bob, {
+        id: 'later-plan', originId: undefined, stanzaId: undefined, type: 'chat', conversationId: bob, from: alice,
+        body: 'I will wait by the clock',
+        timestamp: new Date(Date.now() + 1000), isOutgoing: true,
+      })
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      expect(new Map(savedChatState()?.previewDeliverySources).size).toBe(1)
+      expect(await messageCache.getMessage('chat', bob, id)).toBeNull()
+      const { failed, restoreWrites } = failMetadataWrites(chatKey, { held: true })
+      const ledgerRejected = deferred()
+      const writeLedger = retractionLedgerStore.persistRetractions
+      let ledgerUnavailable = true
+      vi.spyOn(retractionLedgerStore, 'persistRetractions').mockImplementation(async (...args) => {
+        if (!ledgerUnavailable) return writeLedger(...args)
+        ledgerRejected.resolve()
+        throw new Error('Ledger write temporarily unavailable')
+      })
+      server.sendStanza(`<message xmlns="jabber:client" from="${alice}/phone" to="${bob}" type="chat" id="retract-${id}"><retract xmlns="${NS_RETRACT}" id="${id}"/></message>`)
+      await Promise.all([failed, ledgerRejected.promise])
+      expect(await readAck({ flushMetadata: false })).toBe(before)
+      expect(new Map(savedChatState()?.pendingRetractions).has(bob)).toBe(false)
+      restoreWrites()
+      await until(() => Number(server.last('a')?.attrs.h) === before + 1, 4000)
+      expect(new Map(savedChatState()?.pendingRetractions).get(bob)).toMatchObject([{ targetId: id, actorJid: alice }])
+      ledgerUnavailable = false
+      server.sendStanza(chatStanza('different-chat-after-retraction', 'I have the tickets', `${carol}/phone`))
+      await vi.waitFor(async () => expect((await messageCache.getMessage('chat', carol, 'different-chat-after-retraction'))?.body).toBe('I have the tickets'))
+      expect(await readAck()).toBe(before + 2)
+      expect(server.count('enable')).toBe(1)
+    })
+
     const room = 'travel-team@conference.example.com'
     const roomPendingKey = `fluux-room-pending-retractions:${alice}`
     const pendingRoomSnapshot = () => new Map(JSON.parse(localStorage.getItem(roomPendingKey) ?? '[]'))
