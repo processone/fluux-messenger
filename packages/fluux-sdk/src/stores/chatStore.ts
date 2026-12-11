@@ -66,7 +66,7 @@ import { logUnreadRaises } from './shared/unreadLog'
 import { resolveCoverageBottom } from './shared/mamCoverage'
 import { createArchiveMerge, type ArchiveMergeOptions } from './archiveMerge'
 import { createReadTracker, readFieldsOf, withDivider, type ReadStateView } from './readTracker'
-import { editLatestSnapshot, flushKey, flush as flushThrottledStorage, readSnapshotForReload } from './shared/throttledStorage'
+import { editLatestSnapshot, flushKey, flush as flushThrottledStorage, readQueuedRetry } from './shared/throttledStorage'
 import { ensureRetractionLedgerForArrival, isRetractionLedgerReady } from '../utils/retractedIdentities'
 import { scheduleDurableMaps, cancelDurableMaps, forgetAllDurableMapBaselines, noteCoverageTransition } from './shared/durableMapPersist'
 // Sliding-window bound (messages kept resident per conversation; rest live in IndexedDB + MAM).
@@ -1802,47 +1802,38 @@ function removePersistedPendingRetraction(
   }
 }
 
+/** `undefined` means no scoped snapshot exists, so legacy migration may run. */
+function restoreChatSnapshot(storageKey: string): ReturnType<typeof deserializeState> | null | undefined {
+  const decode = (snapshot: string) => deserializeState(JSON.parse(snapshot).state, storageKey)
+  const queued = readQueuedRetry(storageKey, decode)
+  if (queued) return queued
+
+  let saved: string | null
+  try {
+    saved = localStorage.getItem(storageKey)
+  } catch {
+    return null
+  }
+  if (saved === null) return undefined
+  try {
+    return decode(saved)
+  } catch {
+    // Only the saved copy can prove corruption. Cancel queued writes before removing it.
+    cancelDurableMaps(storageKey)
+    try {
+      localStorage.removeItem(storageKey)
+    } catch {
+      // Storage may no longer be writable.
+    }
+    return null
+  }
+}
+
 function loadScopedChatState(jid: string | null): Pick<ChatState, 'conversationEntities' | 'conversationMeta' | 'conversations' | 'messages' | 'activeConversationId' | 'archivedConversations' | 'typingStates' | 'activeAnimation' | 'drafts' | 'mamQueryStates' | 'conversationGaps' | 'conversationCoverage' | 'pendingRetractions' | 'targetMessageId' | 'firstNewMessageMarkers' | 'firstNewMessageCounts' | 'windowAtLiveEdge' | 'lastArrivedMessage' | 'interiorPlacementVersions'> {
   const baseState = createEmptyChatState()
-  const scopedStorageKey = getScopedStorageKey(jid)
-
-  try {
-    const str = readSnapshotForReload(scopedStorageKey)
-    if (!str) {
-      const migrated = migrateLegacyConversationListsToScoped(jid)
-      return migrated ?? baseState
-    }
-    const parsed = JSON.parse(str)
-    const restored = deserializeState(parsed.state, scopedStorageKey)
-    return {
-      ...baseState,
-      conversationEntities: restored.conversationEntities,
-      conversationMeta: restored.conversationMeta,
-      conversations: restored.conversations,
-      messages: restored.messages,
-      activeConversationId: restored.activeConversationId,
-      archivedConversations: restored.archivedConversations,
-      drafts: restored.drafts,
-      conversationGaps: restored.conversationGaps,
-      conversationCoverage: restored.conversationCoverage,
-      pendingRetractions: restored.pendingRetractions,
-    }
-  } catch {
-    try {
-      // No `cancelDurableMaps` here, against §3.2's rule, and it is safe only
-      // because of WHERE this runs: both callers are LOAD paths (store creation,
-      // and `switchAccount` — which flushes and calls
-      // `forgetAllDurableMapBaselines` before it gets here), so this key has
-      // neither an open window nor a structural baseline to invalidate. A future
-      // caller that reaches this after any write to `scopedStorageKey` must use
-      // `cancelDurableMaps` instead, or a pending thunk resurrects the blob this
-      // line just removed.
-      localStorage.removeItem(scopedStorageKey)
-    } catch {
-      // Ignore storage errors
-    }
-    return baseState
-  }
+  const restored = restoreChatSnapshot(getScopedStorageKey(jid))
+  if (restored === undefined) return migrateLegacyConversationListsToScoped(jid) ?? baseState
+  return { ...baseState, ...restored }
 }
 
 export const chatStore = createStore<ChatState>()(
@@ -3331,17 +3322,8 @@ export const chatStore = createStore<ChatState>()(
       name: STORAGE_KEY_BASE,
       storage: {
         getItem: () => {
-          const scopedStorageKey = getScopedStorageKey()
-          try {
-            const str = readSnapshotForReload(scopedStorageKey)
-            if (!str) return null
-            const parsed = JSON.parse(str)
-            return { state: deserializeState(parsed.state, scopedStorageKey) }
-          } catch {
-            // Corrupted data, clear and start fresh
-            localStorage.removeItem(scopedStorageKey)
-            return null
-          }
+          const state = restoreChatSnapshot(getScopedStorageKey())
+          return state ? { state } : null
         },
         setItem: (_, value) => {
           // Resolved HERE, not inside the thunk: a trailing write that fires

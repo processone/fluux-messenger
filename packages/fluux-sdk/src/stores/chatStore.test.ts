@@ -2551,6 +2551,49 @@ describe('chatStore', () => {
       }
     })
 
+    it.each(['account round trip', 'persist rehydrate'] as const)('restores saved drafts and unread when a queued snapshot cannot serialize during %s', async reload => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        const account = 'alice@example.com'
+        const other = 'carol@example.com'
+        const conversation = 'bob@example.com'
+        const key = `xmpp-chat-storage:${account}`
+        const savedDraft = 'Meet at the station'
+        const savedUnread = 2
+        setStorageScopeJid(account)
+        chatStore.getState().switchAccount(account)
+        chatStore.getState().addConversation({ ...createConversation(conversation), unreadCount: savedUnread })
+        chatStore.getState().setDraft(conversation, savedDraft)
+        flushKey(key)
+        const saved = localStorage.getItem(key)
+        expect(saved).not.toBeNull()
+
+        const lastMessage = {
+          ...createMessage(conversation, 'Use the front entrance'),
+          toJSON() { throw new Error('Cannot serialize the latest preview') },
+        }
+        chatStore.getState().addConversation({ ...createConversation(conversation), unreadCount: 3, lastMessage })
+        expect(localStorage.getItem(key)).toBe(saved)
+
+        if (reload === 'account round trip') {
+          setStorageScopeJid(other)
+          chatStore.getState().switchAccount(other)
+          setStorageScopeJid(account)
+          chatStore.getState().switchAccount(account)
+        } else {
+          await chatStore.persist.rehydrate()
+        }
+
+        expect(chatStore.getState().getDraft(conversation)).toBe(savedDraft)
+        expect(chatStore.getState().conversations.get(conversation)?.unreadCount).toBe(savedUnread)
+        expect(localStorage.getItem(key)).toBe(saved)
+        expect(localStorageMock.removeItem).not.toHaveBeenCalledWith(key)
+      } finally {
+        _resetForTesting()
+        vi.useRealTimers()
+      }
+    })
+
     it('should load account-scoped conversations and drafts', () => {
       const aliceState = JSON.stringify({
         state: {
@@ -2806,11 +2849,27 @@ describe('chatStore', () => {
       expect(chatStore.getState().conversationMeta.get('alice@example.com')?.unreadCount).toBe(5)
     })
 
-    it('should handle corrupted localStorage gracefully', () => {
-      localStorageMock.getItem.mockReturnValueOnce('invalid json {{{')
+    it('removes a corrupt snapshot read from localStorage on rehydrate', async () => {
+      const key = 'xmpp-chat-storage'
+      localStorageMock._store[key] = '{"state":{"conversationMeta":'
 
-      // Should not throw when accessing store with corrupted data
-      expect(() => chatStore.getState()).not.toThrow()
+      await chatStore.persist.rehydrate()
+
+      expect(localStorage.getItem(key)).toBeNull()
+    })
+
+    it('leaves the saved snapshot in place when localStorage cannot read it', async () => {
+      const key = 'xmpp-chat-storage'
+      const conversation = 'bob@example.com'
+      chatStore.getState().setDraft(conversation, 'Meet at the station')
+      const saved = localStorage.getItem(key)
+      expect(saved).not.toBeNull()
+      localStorageMock.getItem.mockImplementationOnce(() => { throw new Error('Storage unavailable') })
+
+      await chatStore.persist.rehydrate()
+
+      expect(localStorage.getItem(key)).toBe(saved)
+      expect(localStorageMock.removeItem).not.toHaveBeenCalledWith(key)
     })
 
     it('should handle missing localStorage data', () => {

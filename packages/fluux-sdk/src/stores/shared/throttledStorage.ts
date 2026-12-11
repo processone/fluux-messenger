@@ -176,10 +176,15 @@ export function flushKey(key: string): void {
   if (pending && !write(key, pending)) retryOrClose(key, pending)
 }
 
-/** Reload from storage unless an armed retry still holds newer state. */
-export function readSnapshotForReload(key: string): string | null {
+/** An unreadable retry does not tell the caller whether the saved copy is valid. */
+export function readQueuedRetry<T>(key: string, decode: (snapshot: string) => T): T | undefined {
   const entry = entries.get(key)
-  return (entry?.failed ? entry.pending?.produce() : undefined) ?? localStorage.getItem(key)
+  if (!entry?.failed || !entry.pending) return undefined
+  try {
+    return decode(entry.pending.produce())
+  } catch {
+    return undefined
+  }
 }
 
 /** Apply a retired-account edit to the blob the next read or write will use. */
