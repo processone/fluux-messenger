@@ -554,6 +554,50 @@ export function sameChatMessage(a: IdentityFields, b: IdentityFields): boolean {
   return !chatArchiveConflict(a, b) && sameLogicalMessage(CHAT_SCOPE, a, b)
 }
 
+export interface ChatRetractionIdentity {
+  originId?: string
+  ownArchiveId?: string
+  ownArchiveBy?: string
+}
+
+export function chatArchivePair(message: ChatRetractionIdentity): { id: string; by: string } | undefined {
+  return message.ownArchiveId && message.ownArchiveBy ? { id: message.ownArchiveId, by: message.ownArchiveBy } : undefined
+}
+
+/** A bare stanza ID can deduplicate chat display, but does not prove a deletion. */
+export function sharesChatRetractionProof(
+  message: ChatRetractionIdentity,
+  proof: { ownArchive?: { id: string; by: string }; originId?: string },
+): boolean {
+  const a = chatArchivePair(message), b = proof.ownArchive
+  return a && b ? a.id === b.id && a.by === b.by : !!message.originId && message.originId === proof.originId
+}
+
+/** Reusing proof for a whole row cannot add an origin alias the proof did not cover. */
+export function coversChatRetractionProof(
+  message: ChatRetractionIdentity,
+  proof: Parameters<typeof sharesChatRetractionProof>[1],
+): boolean {
+  return (!message.originId || message.originId === proof.originId) && sharesChatRetractionProof(message, proof)
+}
+
+type ChatRetractionRow = ChatRetractionIdentity & { from?: string; isRetracted?: boolean; retractionMaskOnly?: true }
+
+export function sameVerifiedChatOccurrence(a: ChatRetractionRow, b: ChatRetractionRow): boolean {
+  return !!a.from && !!b.from && chatMessageAuthor({ from: a.from }, { actorJid: b.from }) &&
+    sharesChatRetractionProof(a, { ownArchive: chatArchivePair(b), originId: b.originId })
+}
+
+/** A backfill can name the merged row without authorizing deletion of its new identity. */
+export function mergedChatRetractionMask(merged: ChatRetractionRow, a: ChatRetractionRow, b?: ChatRetractionRow): true | undefined {
+  const proofSurvives = (source: ChatRetractionRow, donor?: ChatRetractionRow) => source.isRetracted && !source.retractionMaskOnly && (
+    (merged.originId === source.originId && merged.ownArchiveId === source.ownArchiveId && merged.ownArchiveBy === source.ownArchiveBy && merged.from === source.from) ||
+    (sameVerifiedChatOccurrence(merged, source) && (!merged.originId || merged.originId === source.originId ||
+      (donor && sameVerifiedChatOccurrence(source, donor))))
+  )
+  return merged.isRetracted && !proofSurvives(a, b) && !(b && proofSurvives(b, a)) ? true : undefined
+}
+
 /** A reused client ID alone cannot authorize permanent cleanup of a retry copy. */
 export function sharesChatRecoveryIdentity(
   a: Pick<IdentityFields, 'stanzaId' | 'originId'>,

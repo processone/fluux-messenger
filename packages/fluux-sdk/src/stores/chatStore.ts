@@ -26,6 +26,7 @@ import {
   sameChatMessage,
   sharesChatRecoveryIdentity,
   identityFieldsEqual,
+  mergedChatRetractionMask,
   type MessageRowRef,
   type MessageActor,
 } from '../utils/messageIdentity'
@@ -230,9 +231,12 @@ function backfillChatPreviewIdentity(preview: Message | undefined, messages: rea
   if (matches.some((a, index) => matches.slice(index + 1).some(b => chatArchiveConflict(a, b)))) return preview
   const stanzaId = preview.stanzaId ?? matches.find(message => message.stanzaId)?.stanzaId
   const originId = preview.originId ?? matches.find(message => message.originId)?.originId
-  return stanzaId === preview.stanzaId && originId === preview.originId
-    ? preview
-    : { ...preview, stanzaId, originId }
+  if (stanzaId === preview.stanzaId && originId === preview.originId) return preview
+  const patched: StoredMessage = { ...preview, stanzaId, originId }
+  if (patched.isRetracted) {
+    patched.retractionMaskOnly = mergedChatRetractionMask(patched, preview, matches.find(message => message.originId === originId))
+  }
+  return patched
 }
 
 /** Drops the archive moment of a conversation leaving the archive. */
@@ -2604,7 +2608,10 @@ export const chatStore = createStore<ChatState>()(
                 void messageCache.updateMessage(
                   'chat', p.conversationId,
                   p.id,
-                  { stanzaId: p.stanzaId!, ...(p.originId ? { originId: p.originId } : {}) },
+                  {
+                    stanzaId: p.stanzaId!, ...(p.originId ? { originId: p.originId } : {}),
+                    ...(p.ownArchiveId && p.ownArchiveBy ? { ownArchiveId: p.ownArchiveId, ownArchiveBy: p.ownArchiveBy } : {}),
+                  },
                   p.from,
                   undefined,
                   p

@@ -18,6 +18,7 @@ import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/stora
 import { UNCONFIRMED_DELIVERY_ERROR } from '../utils/xmppError'
 import { createMockClientWithSDKEvents, createMockStoreRefs } from '../core/test-utils'
 import { createStoreBindings, type StoreRefs } from '../bindings/storeBindings'
+import { InboundRecovery } from '../core/modules/inboundRecovery'
 
 Object.defineProperty(globalThis, 'localStorage', { value: localStorageMock, writable: true })
 
@@ -662,19 +663,26 @@ describe('marking a message the server never confirmed', () => {
     }
   })
 
-  it('rechecks archive precedence before writing a provisional date-page deletion', async () => {
-    const message = lost({ stanzaId: 'trip-in-archive', body: 'Here are the train tickets', attachment: TRAVEL_ATTACHMENT })
+  it.each(['a different archive ID', 'a shared bare stanza ID'] as const)('rechecks archive precedence on a provisional date page with %s', async fixture => {
+    const message = lost({ stanzaId: 'trip-in-archive', ownArchiveId: 'trip-in-archive', ownArchiveBy: ACCOUNT,
+      originId: 'outbound-trip', body: 'Here are the train tickets', attachment: TRAVEL_ATTACHMENT })
     await recordRetractionBeforeTargetIsCached(message.id)
     reopenChatSnapshot()
     const page = await chatStore.getState().reconcileHistoryMessages([message])
     expect(page[0]).toMatchObject({ isRetracted: true, body: '' })
-    const authoritative = lost({ id: 'alternate-travel-update', originId: 'alternate-trip', stanzaId: message.id,
+    const sharesBareId = fixture === 'a shared bare stanza ID'
+    const authoritative = lost({ id: 'alternate-travel-update', originId: sharesBareId ? message.id : 'alternate-trip',
+      stanzaId: sharesBareId ? message.stanzaId : message.id, ownArchiveId: 'alternate-trip-archive', ownArchiveBy: ACCOUNT,
       body: 'The service is running late' })
     await cache.saveMessages('chat', [authoritative])
     expect(await chatStore.getState().saveDateLookupPage(CHAT, page, false)).toBe(true)
     expect(page[0]).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
-    expect(await cache.getMessage('chat', CHAT, message.id, message)).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
-    expect(await cache.getMessage('chat', CHAT, authoritative.id, authoritative)).toMatchObject({ isRetracted: true, body: '' })
+    if (sharesBareId) {
+      expect(await cachedDeletions([buildSavedMessage(message, ACCOUNT)], ACCOUNT)).toEqual(new Set())
+    } else {
+      expect(await cache.getMessage('chat', CHAT, message.id, message)).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+      expect(await cache.getMessage('chat', CHAT, authoritative.id, authoritative)).toMatchObject({ isRetracted: true, body: '' })
+    }
   })
 
   // FLM-1236: a staged retraction must not bypass the detached page's gap persistence.
@@ -872,6 +880,39 @@ describe('marking a message the server never confirmed', () => {
     } finally {
       clearSavedLocalData(ACCOUNT, false)
     }
+  })
+
+  // FLM-1236: learning a new archive identity must not certify a legacy deletion for Saved.
+  it.each(['managed duplicate', 'archive merge', 'archive-only cache patch'] as const)('does not turn a legacy tombstone into Saved proof during %s', async via => {
+    const stanzaId = 'desk-37'
+    const legacy = lost({ id: 'old-timetable', stanzaId, originId: undefined, body: '', isRetracted: true, retractedAt: new Date(2000) })
+    const arrival = lost({ id: 'new-timetable', stanzaId, originId: 'updated-timetable', ownArchiveId: stanzaId, ownArchiveBy: ACCOUNT,
+      body: 'Bring the printed timetable', timestamp: new Date(3000) })
+    const originOnly = buildSavedMessage({ ...arrival, ownArchiveId: undefined, ownArchiveBy: undefined }, ACCOUNT)
+    const archived = buildSavedMessage(arrival, ACCOUNT)
+    await cache.saveMessages('chat', [legacy])
+    await chatStore.getState().loadMessagesFromCache(CHAT)
+    expect(chatStore.getState().messages.get(CHAT)).toMatchObject([{ isRetracted: true }])
+
+    if (via === 'managed duplicate') {
+      const recovery = new InboundRecovery(() => {})
+      recovery.deliver('travel-stream', 1, arrival, () => chatStore.getState().addMessage(arrival))
+      flushKey(CHAT_SNAPSHOT)
+      await vi.waitFor(() => expect(recovery.through('travel-stream', 1)).toBe(1))
+    } else if (via === 'archive merge') {
+      await cache.deleteConversationMessages('chat', CHAT)
+      chatStore.getState().mergeMAMMessages(CHAT, [arrival], { first: arrival.ownArchiveId }, true, 'backward')
+    } else {
+      await expect(cache.updateMessageWithResult('chat', CHAT, legacy.id, {
+        ownArchiveId: arrival.ownArchiveId, ownArchiveBy: ACCOUNT,
+      }, ACCOUNT, ACCOUNT, legacy)).resolves.toBe('updated')
+    }
+
+    await vi.waitFor(async () => expect(await cache.getMessageByStanzaId('chat', CHAT, stanzaId)).toMatchObject({
+      ownArchiveId: arrival.ownArchiveId, ownArchiveBy: ACCOUNT, body: '', isRetracted: true,
+      ...(via === 'archive-only cache patch' ? {} : { originId: arrival.originId }),
+    }))
+    expect(await cachedDeletions([originOnly, archived], ACCOUNT)).toEqual(new Set())
   })
 
   it('keeps a ledger-only Saved deletion after a stale renderer rewrites and removes its older record', async () => {

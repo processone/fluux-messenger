@@ -55,6 +55,12 @@ import {
   roomScope,
   sameLogicalMessage,
   sharesChatRecoveryIdentity,
+  sameVerifiedChatOccurrence,
+  sharesChatRetractionProof,
+  coversChatRetractionProof,
+  chatArchivePair,
+  mergedChatRetractionMask,
+  type ChatRetractionIdentity,
   findMessageRowIndex,
   messageRowRef,
   tierKey,
@@ -597,7 +603,7 @@ function enforceRetraction(
     const verifiedAt = retractedAtForIdentity(scope, verifiedAliases,
       record => isThisMessagesRetraction(record) || (scope.kind === 'chat' && qualifies(record)), record => {
         retainModeration(record)
-        knownDeletion ||= scope.kind === 'chat' && qualifies(record)
+        knownDeletion ||= scope.kind === 'chat' && chatMessageAuthor(next, record) && coversChatRetractionProof(next, record)
       })
     const pendingAt = adoptPendingRetraction(
       scope,
@@ -627,32 +633,11 @@ function chatRetractionRecordApplies(message: Pick<StoredMessage, 'from' | 'stan
   return chatMessageAuthor(message, record) && !archiveIdentityConflict(message, record)
 }
 
-type ChatRetractionIdentity = { originId?: string; ownArchiveId?: string; ownArchiveBy?: string }
-
-function chatArchivePair(message: ChatRetractionIdentity): VerifiedRetraction['ownArchive'] {
-  return message.ownArchiveId && message.ownArchiveBy ? { id: message.ownArchiveId, by: message.ownArchiveBy } : undefined
-}
-
-function sharesChatRetractionProof(message: ChatRetractionIdentity, proof: Pick<VerifiedRetraction, 'ownArchive' | 'originId'>): boolean {
-  const a = chatArchivePair(message), b = proof.ownArchive
-  return a && b ? a.id === b.id && a.by === b.by : !!message.originId && message.originId === proof.originId
-}
-
 function chatRetractionLedgerAliases(message: IdentityFields & ChatRetractionIdentity): string[] {
   const aliases = chatRetractionAliases(message)
   const archive = chatArchivePair(message)
   if (archive) aliases.push(verifiedChatArchiveAlias(archive.id, archive.by))
   return aliases
-}
-
-type ChatRetractionRow = ChatRetractionIdentity & Pick<StoredMessage, 'from' | 'isRetracted' | 'retractionMaskOnly'>
-
-/** A tombstone merged into a different copy cannot prove more than its source. */
-export function mergedChatRetractionMask(merged: ChatRetractionRow, a: ChatRetractionRow, b: ChatRetractionRow): true | undefined {
-  return merged.isRetracted && ![a, b].some(source => source.isRetracted && !source.retractionMaskOnly &&
-    chatMessageAuthor(merged, { actorJid: source.from }) && sharesChatRetractionProof(merged, {
-      originId: source.originId, ownArchive: chatArchivePair(source),
-    })) ? true : undefined
 }
 
 /** Keep the sidebar's ordering and message identity without exposing unchecked content. */
@@ -666,7 +651,7 @@ export function reconcileVerifiedChatRetraction(message: Message, accountScope: 
   const qualifies = (record: VerifiedRetraction) => chatMessageAuthor(message, record) && sharesChatRetractionProof(message, record)
   const retractedAt = retractedAtForIdentity(chatScopeOf(message, accountScope), chatRetractionLedgerAliases(message),
     record => qualifies(record) || (!forRecovery && chatRetractionRecordApplies(message, record)), record => {
-      knownDeletion ||= qualifies(record)
+      knownDeletion ||= chatMessageAuthor(message, record) && coversChatRetractionProof(message, record)
     })
   if (retractedAt === undefined) return message
   const retracted: Message & MessageImplState = {
@@ -1930,8 +1915,7 @@ export async function commitChatReplayRetractions(
         const incoming = pageMatch?.tier === tier && pageMatch.candidates.find(row => chatMessageAuthor(row.message, record))?.message
         const target = existing ? deserializeMessage(existing) : incoming || undefined
         if (!target) break
-        const matchesCandidate = target === candidate || (chatMessageAuthor(target, { actorJid: candidate.from }) &&
-          (sharesChatRecoveryIdentity(candidate, target) || identityFieldsEqual(candidate, target)))
+        const matchesCandidate = target === candidate || sameVerifiedChatOccurrence(candidate, target)
         const retractedAt = target.retractedAt ?? new Date(record.retractedAt)
         const retraction = { isRetracted: true, retractedAt, retractionMaskOnly: undefined } as const
         const tombstone = scrubRetractedContent({ ...target, ...retraction })
@@ -1951,9 +1935,9 @@ export async function commitChatReplayRetractions(
         await scrubRetractedArchiveSignals(store, signals, candidate.conversationId,
           correctionReferences(change.current, change.current.ids).references, scopeJid)
         const saved = deserializeMessage(change.current)
-        deletions.push({ record, target: saved })
+        deletions.push({ record, target: change.current.retractionMaskOnly ? tombstone : saved })
         if (matchesCandidate) {
-          candidateCommitted = true
+          candidateCommitted ||= !change.current.retractionMaskOnly
           message = scrubRetractedContent({ ...candidate, ...retraction, retractedAt: saved.retractedAt })
         }
         break
@@ -2759,6 +2743,9 @@ async function writeChatMessageUpdate(
     if (!applicable) { await tx.done; return 'declined' }
     const updated = { ...deserializeMessage(existing), ...applicable } as Message
     const serialized = serializeMessage(updated)
+    if (existing.isRetracted && !('isRetracted' in applicable && applicable.isRetracted === true)) {
+      serialized.retractionMaskOnly = mergedChatRetractionMask(serialized, existing)
+    }
     let change: { previous: StoredMessage[]; current: StoredMessage } | undefined
     // Dates the caller may have passed as epoch millis rather than Date objects.
     serialized.timestamp =
@@ -3102,7 +3089,7 @@ export async function readCachedRetractions(
         const retracted = rows.filter(row => row.isRetracted === true && (!confirmDelivery || (!row.retractionMaskOnly && qualified(row))))
         verdicts[i] = retracted.length > 0
         masksOnly[i] = verdicts[i] && !retracted.some(row => !row.retractionMaskOnly &&
-          chatMessageAuthor(message, { actorJid: row.from }) && sharesChatRetractionProof(message, {
+          chatMessageAuthor(message, { actorJid: row.from }) && coversChatRetractionProof(message, {
             originId: row.originId, ownArchive: chatArchivePair(row),
           }))
         const row = rows.length === 1 ? rows[0] : undefined

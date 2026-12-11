@@ -20,6 +20,9 @@ import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { rosterStore } from '../stores/rosterStore'
 import * as messageCache from '../utils/messageCache'
+import { clearSavedLocalData, savedStore } from '../stores/savedStore'
+import { buildSavedMessage } from '../utils/savedMessageBuilder'
+import { cachedDeletions } from '../utils/savedLatestCopy'
 import * as retractionLedgerStore from '../utils/retractionLedgerStore'
 import { _clearRetractedIdentitiesForTesting, clearPendingRetractionIdentity, ensureRetractionLedger } from '../utils/retractedIdentities'
 import * as searchIndex from '../utils/searchIndex'
@@ -1392,6 +1395,65 @@ describe('stream management resumption against a controlled XMPP server', { time
         duplicates.mockRestore()
         cache.mockRestore()
         metadata.restoreWrites()
+      }
+    })
+
+    it('does not acknowledge a bare-ID collision from the stronger target’s deletion', async () => {
+      const id = 'station-directions'
+      const stanzaId = 'desk-stanza-37'
+      const originId = 'updated-directions'
+      const stamp = new Date('2026-07-16T10:00:00Z')
+      const arrival = { type: 'chat' as const, id, stanzaId, originId, ownArchiveId: stanzaId, ownArchiveBy: alice,
+        conversationId: bob, from: bob, isOutgoing: false, timestamp: stamp, body: 'Use the north entrance' }
+      const target = { ...arrival, id: 'old-directions', originId: id, ownArchiveId: 'old-directions-in-account-archive', body: 'Use the platform entrance' }
+      const intact = buildSavedMessage(arrival, alice)
+      const targetItem = buildSavedMessage(target, alice)
+      clearSavedLocalData(alice, false)
+      retract(id)
+      await until(() => new Map(savedChatState()?.pendingRetractions).has(bob))
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      savedStore.getState().reconcileFetch([intact, targetItem])
+
+      const enteredLookup = deferred()
+      const releaseLookup = deferred()
+      const releaseSave = deferred()
+      const find = messageCache.findMessageCopies
+      const duplicates = vi.spyOn(messageCache, 'findMessageCopies').mockImplementation(async (...[, entity, message, scope]) => {
+        if (!('conversationId' in message)) throw new Error('Expected only chat lookups')
+        if (message.id === id) { enteredLookup.resolve(); await releaseLookup.promise }
+        return find('chat', entity, message, scope)
+      })
+      const save = messageCache.saveMessageWithResult
+      const write = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (_kind, message) => {
+        if (message.id === id) await releaseSave.promise
+        return 'conversationId' in message ? save('chat', message) : save('room', message)
+      })
+      try {
+        server.held = [archivedChat(id, arrival.body, stanzaId).replace('</message>',
+          `<origin-id xmlns="${NS_STANZA_ID}" id="${originId}"/><delay xmlns="urn:xmpp:delay" from="example.com" stamp="${stamp.toISOString()}"/></message>`)]
+        server.drop()
+        await enteredLookup.promise
+        const [socket] = server.sockets
+        clearPendingRetractionIdentity({ kind: 'chat', entityId: bob, accountScope: alice }, id)
+        expect(await save('chat', target)).toBe(true)
+        releaseLookup.resolve()
+        await vi.waitFor(() => expect(savedStore.getState().entries[targetItem.id]).toMatchObject({ text: '', deleted: true }))
+        expect(savedStore.getState().entries[intact.id]).toEqual(intact)
+        expect(savedStore.getState().pending).toEqual({ [targetItem.id]: 'publish' })
+        expect(await readAck()).toBe(before)
+        expect(write).toHaveBeenCalledWith('chat', expect.objectContaining({ id, body: arrival.body }))
+        expect(await cachedDeletions([intact, targetItem], alice)).toEqual(new Set([targetItem.id]))
+        releaseSave.resolve()
+        await vi.waitFor(async () => expect(await readAck()).toBe(before + 1), { timeout: 3000 })
+        expect(await cachedDeletions([intact], alice)).toEqual(new Set())
+        expect([...server.sockets]).toEqual([socket])
+      } finally {
+        releaseLookup.resolve()
+        releaseSave.resolve()
+        duplicates.mockRestore()
+        write.mockRestore()
+        clearSavedLocalData(alice, false)
       }
     })
 
