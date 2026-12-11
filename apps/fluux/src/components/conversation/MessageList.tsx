@@ -508,9 +508,8 @@ export function MessageList<T extends BaseMessage>({
     }
   }, [virtualized])
 
-  // Ref-backed so FloatingDateHeader subscribes once. Reads the live virtualizer
-  // window + scrollTop each call; returns null to suppress (separator at top / no
-  // date above). MessageList itself does not re-render on scroll.
+  // Read the live virtualizer window from a stable callback so changes to the
+  // rows do not restart the date listener. A separator at the top hides the pill.
   const getTopVisibleDateRef = useRef<() => string | null>(() => null)
   useLayoutEffect(() => {
     getTopVisibleDateRef.current = () => {
@@ -521,6 +520,8 @@ export function MessageList<T extends BaseMessage>({
     }
   }, [activeVirtualizer, virtualItems])
   const getTopDate = useCallback(() => getTopVisibleDateRef.current(), [])
+  const unreadDividerLabelRef = useRef<HTMLSpanElement>(null)
+  const refreshUnreadOverlapRef = useRef<(() => void) | null>(null)
 
   // Expose virtualizer offset lookup for Playwright test assertions (invariant-1).
   // Allows tests to check anchor position without requiring the row to be in the DOM window.
@@ -837,7 +838,7 @@ export function MessageList<T extends BaseMessage>({
               <HistoryGapMarker onLoadMore={() => onCatchUpHistory(gapMarkers.get(msg)!)} isLoading={isCatchingUp ?? false} />
             )}
             {item.isFirstNew && (
-              <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} />
+              <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} labelRef={unreadDividerLabelRef} />
             )}
             <RegionErrorBoundary region="message" variant="message" resetKey={msg}>{renderMessage(msg, item.indexInGroup, item.groupMessages, item.isFirstNew, handleMediaLoad)}</RegionErrorBoundary>
           </div>
@@ -892,9 +893,12 @@ export function MessageList<T extends BaseMessage>({
     }
   }
 
-  // Committed row offsets can move a date pill without resizing it or the spacer.
+  // Committed row offsets can move the unread label or an inline date pill without scrolling.
   useLayoutEffect(() => {
-    if (virtualized) refreshDatePillsCoveredByFind(scrollContainerRef.current)
+    if (virtualized) {
+      refreshUnreadOverlapRef.current?.()
+      refreshDatePillsCoveredByFind(scrollContainerRef.current)
+    }
   })
 
   return (
@@ -1038,12 +1042,13 @@ export function MessageList<T extends BaseMessage>({
         {hasContent && <div aria-hidden="true" data-scroll-fade className="message-scroll-fade" />}
       </div>
 
-      {/* Floating date pill: shown while the reader is away from the newest messages. It yields
-          the top-center slot to the jump-to-last-read pill below. */}
+      {/* At the top-center slot the date yields to the inline unread label or the jump pill. */}
       {virtualized && hasContent && (
         <FloatingDateHeader
           scrollerRef={scrollContainerRef}
           getTopDate={getTopDate}
+          unreadDividerLabelRef={firstNewRowId ? unreadDividerLabelRef : undefined}
+          refreshUnreadOverlapRef={refreshUnreadOverlapRef}
           suppressed={!!firstNewRowId && markerAboveViewport}
           onSelect={onJumpToDate}
         />
