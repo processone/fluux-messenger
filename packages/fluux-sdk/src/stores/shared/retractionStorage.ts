@@ -36,7 +36,7 @@ import { redactSavedCopy } from '../savedStore'
 import { connectionStore } from '../connectionStore'
 import { buildSavedMessage } from '../../utils/savedMessageBuilder'
 import { getStorageScopeJid } from '../../utils/storageScope'
-import { canonicalReference, chatMessageAuthor, correctionReferences, referenceProbes, resolveMessageReference, roomMessageAuthor } from '../../utils/messageIdentity'
+import { canonicalReference, chatArchiveConflict, chatArchivePair, chatMessageAuthor, correctionReferences, referenceProbes, resolveMessageReference, roomMessageAuthor } from '../../utils/messageIdentity'
 import { type PendingRetraction } from './pendingRetractions'
 
 export type PendingRetractionOutcome = 'pending' | 'consumed' | 'resolved' | 'unconfirmed'
@@ -91,8 +91,9 @@ export async function retractChatMessageInStorage(
     'chat', conversationId, targetReference, storageScope,
   )
   const actor = { actorJid: message.from }
+  const archive = chatArchivePair(message)
   const seeds = [message, ...(resolution?.candidates ?? [])].filter((candidate) =>
-    chatMessageAuthor(candidate, actor)
+    chatMessageAuthor(candidate, actor) && (!archive || !chatArchivePair(candidate) || !chatArchiveConflict(message, candidate))
   )
   const targets = new Map<string, messageCache.ChatMessageCopy>()
   for (const seed of seeds) {

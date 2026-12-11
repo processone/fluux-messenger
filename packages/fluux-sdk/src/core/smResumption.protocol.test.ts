@@ -1403,9 +1403,18 @@ describe('stream management resumption against a controlled XMPP server', { time
       const stanzaId = 'desk-stanza-37'
       const originId = 'updated-directions'
       const stamp = new Date('2026-07-16T10:00:00Z')
+      const ticket = 'https://files.example.com/train-tickets.pdf'
       const arrival = { type: 'chat' as const, id, stanzaId, originId, ownArchiveId: stanzaId, ownArchiveBy: alice,
         conversationId: bob, from: bob, isOutgoing: false, timestamp: stamp, body: 'Use the north entrance' }
       const target = { ...arrival, id: 'old-directions', originId: id, ownArchiveId: 'old-directions-in-account-archive', body: 'Use the platform entrance' }
+      const expectRecoverableRows = async () => {
+        expect(await messageCache.getMessage('chat', bob, id, arrival)).toMatchObject({
+          ownArchiveId: arrival.ownArchiveId, body: arrival.body, attachment: { url: ticket },
+        })
+        const deleted = await messageCache.getMessage('chat', bob, target.id, target)
+        expect(deleted).toMatchObject({ ownArchiveId: target.ownArchiveId, isRetracted: true, body: '' })
+        expect(deleted?.attachment).toBeUndefined()
+      }
       const intact = buildSavedMessage(arrival, alice)
       const targetItem = buildSavedMessage(target, alice)
       clearSavedLocalData(alice, false)
@@ -1431,7 +1440,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       })
       try {
         server.held = [archivedChat(id, arrival.body, stanzaId).replace('</message>',
-          `<origin-id xmlns="${NS_STANZA_ID}" id="${originId}"/><delay xmlns="urn:xmpp:delay" from="example.com" stamp="${stamp.toISOString()}"/></message>`)]
+          `<x xmlns="jabber:x:oob"><url>${ticket}</url></x><origin-id xmlns="${NS_STANZA_ID}" id="${originId}"/><delay xmlns="urn:xmpp:delay" from="example.com" stamp="${stamp.toISOString()}"/></message>`)]
         server.drop()
         await enteredLookup.promise
         const [socket] = server.sockets
@@ -1442,12 +1451,21 @@ describe('stream management resumption against a controlled XMPP server', { time
         expect(savedStore.getState().entries[intact.id]).toEqual(intact)
         expect(savedStore.getState().pending).toEqual({ [targetItem.id]: 'publish' })
         expect(await readAck()).toBe(before)
-        expect(write).toHaveBeenCalledWith('chat', expect.objectContaining({ id, body: arrival.body }))
+        expect(write).toHaveBeenCalledWith('chat', expect.objectContaining({ id, body: arrival.body, attachment: expect.objectContaining({ url: ticket }) }))
         expect(await cachedDeletions([intact, targetItem], alice)).toEqual(new Set([targetItem.id]))
         releaseSave.resolve()
         await vi.waitFor(async () => expect(await readAck()).toBe(before + 1), { timeout: 3000 })
+        await expectRecoverableRows()
         expect(await cachedDeletions([intact], alice)).toEqual(new Set())
         expect([...server.sockets]).toEqual([socket])
+
+        _clearRetractedIdentitiesForTesting()
+        messageCache._resetDBForTesting()
+        chatStore.getState().switchAccount(alice)
+        await expectRecoverableRows()
+        const rows = await chatStore.getState().loadMessagesFromCache(bob, { peek: true })
+        expect(rows.find(row => row.ownArchiveId === arrival.ownArchiveId)).toMatchObject({ body: arrival.body, attachment: { url: ticket } })
+        expect(rows.find(row => row.ownArchiveId === target.ownArchiveId)).toMatchObject({ isRetracted: true, body: '' })
       } finally {
         releaseLookup.resolve()
         releaseSave.resolve()

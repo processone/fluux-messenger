@@ -447,8 +447,10 @@ function forgetConnection(connection: Promise<IDBPDatabase<MessageCacheSchema>>)
  * two OUTGOING messages to different peers share `from` — our own JID — and would
  * collide on a reused client id, which is the defect this keying closes.
  */
-export function chatCacheKey(m: Pick<Message, 'conversationId'> & IdentityFields): string {
-  return `${m.conversationId}\u0000${canonicalKey(CHAT_SCOPE, m)}`
+export function chatCacheKey(m: Pick<Message, 'conversationId'> & IdentityFields & ChatRetractionIdentity): string {
+  const archive = chatArchivePair(m)
+  const identity = archive ? `archive\u0000${archive.by}\u0000${archive.id}` : canonicalKey(CHAT_SCOPE, m)
+  return `${m.conversationId}\u0000${identity}`
 }
 
 /**
@@ -629,8 +631,15 @@ function enforceRetraction(
   return next.isRetracted ? scrubRetractedContent(next) : next
 }
 
-function chatRetractionRecordApplies(message: Pick<StoredMessage, 'from' | 'stanzaId' | 'originId'>, record: PendingRetractionIdentity): boolean {
-  return chatMessageAuthor(message, record) && !archiveIdentityConflict(message, record)
+export function chatRetractionRecordApplies(
+  message: Pick<StoredMessage, 'from' | 'stanzaId'> & ChatRetractionIdentity,
+  record: PendingRetractionIdentity & Pick<VerifiedRetraction, 'ownArchive'>,
+): boolean {
+  const archive = chatArchivePair(message)
+  if (!chatMessageAuthor(message, record)) return false
+  return archive && record.ownArchive
+    ? archive.id === record.ownArchive.id && archive.by === record.ownArchive.by
+    : !archiveIdentityConflict(message, record)
 }
 
 function chatRetractionLedgerAliases(message: IdentityFields & ChatRetractionIdentity): string[] {
@@ -1054,7 +1063,7 @@ type ChatMessageStore = ChatMessageReader & {
 /** The identity fields a chat lookup reads off a message or an already-stored row. */
 type ChatIdentityFields = Pick<
   StoredMessage,
-  'conversationId' | 'from' | 'id' | 'stanzaId' | 'originId'
+  'conversationId' | 'from' | 'id' | 'stanzaId' | 'originId' | 'ownArchiveId' | 'ownArchiveBy'
 >
 
 /**
@@ -1083,10 +1092,10 @@ async function findChatRowsForTier(
  * What a caller knows about the chat row it means beyond its client id: the exact
  * `cacheKey` it resolved earlier, or the archive identity of the copy it holds.
  * Among rows carrying that client-id alias, object selectors reject conflicts
- * under {@link chatArchiveConflict}, then prefer an exact stanza-id match, an
- * origin-id match, or the first remaining compatible row, in that order.
+ * under {@link chatArchiveConflict}, then prefer the account archive pair,
+ * stanza ID, origin ID, or the first remaining compatible row, in that order.
  */
-export type ChatRowSelector = string | Partial<Pick<Message, 'stanzaId' | 'originId'>>
+export type ChatRowSelector = string | (Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity)
 
 /**
  * The row carrying client `id`, optionally narrowed to its owner.
@@ -1119,7 +1128,9 @@ async function findChatRowById(
     (row) => row.conversationId === conversationId && (from === undefined || row.from === from) &&
       (!identity || !chatArchiveConflict(row, identity))
   )
-  return (identity?.stanzaId ? matches.find(row => row.stanzaId === identity.stanzaId) : undefined)
+  const archive = identity && chatArchivePair(identity)
+  return (archive ? matches.find(row => row.ownArchiveId === archive.id && row.ownArchiveBy === archive.by) : undefined)
+    ?? (identity?.stanzaId ? matches.find(row => row.stanzaId === identity.stanzaId) : undefined)
     ?? (identity?.originId ? matches.find(row => row.originId === identity.originId) : undefined)
     ?? matches[0]
 }
@@ -1182,6 +1193,12 @@ async function findChatRowsByIdentity(
   store: ChatIdentityStore,
   message: ChatIdentityFields
 ): Promise<StoredMessage[]> {
+  const archive = chatArchivePair(message)
+  if (archive) {
+    const matches = (await store.index('ownArchive').getAll([message.conversationId, archive.id]))
+      .filter(row => row.ownArchiveBy === archive.by)
+    if (matches.length) return matches
+  }
   for (const probe of identityProbes<StoredMessage>(message, 'archive-first')) {
     const matches = await findChatRowsForTier(
       store,
@@ -1372,12 +1389,10 @@ function chatMergeRows(a: StoredMessage, b: StoredMessage): StoredMessage {
     cacheKey: chatCacheKey(row),
     identityKeys: unionSorted(row.identityKeys, [...identityKeys(CHAT_SCOPE, row), ...correctionReferenceKeys(CHAT_SCOPE, row)]),
   }))
-  // The account archive reference belongs to the identity, not to the copy that supplies the body.
-  const own = a.ownArchiveId && a.ownArchiveBy ? a : b
-  const row = !merged.ownArchiveId && own.ownArchiveId && own.ownArchiveBy
-    ? { ...merged, ownArchiveId: own.ownArchiveId, ownArchiveBy: own.ownArchiveBy }
-    : merged
-  return { ...row, retractionMaskOnly: mergedChatRetractionMask(row, a, b) }
+  // The key must use the archive pair of the logical row, not just of the copy supplying its body.
+  const archive = chatArchivePair(a) ?? chatArchivePair(b)
+  const row = archive ? { ...merged, ownArchiveId: archive.id, ownArchiveBy: archive.by } : merged
+  return { ...row, cacheKey: chatCacheKey(row), retractionMaskOnly: mergedChatRetractionMask(row, a, b) }
 }
 
 /**
@@ -1479,7 +1494,10 @@ export async function resolveMessagesForIndex(
     const row = recovery ? { ...current } : reconcileHistoryRow(incoming, current)
     Object.assign(row, {
       id: current.id, from: current.from, timestamp: current.timestamp,
-      ...(message.type === 'chat' ? { stanzaId: current.stanzaId, originId: current.originId } : {}),
+      ...(current.type === 'chat' ? {
+        stanzaId: current.stanzaId, originId: current.originId,
+        ownArchiveId: current.ownArchiveId, ownArchiveBy: current.ownArchiveBy,
+      } : {}),
       ...(message.type === 'groupchat' ? {
         receivedAt: (current as StoredRoomMessage).receivedAt, isDelayed: current.isDelayed, isOutgoing: current.isOutgoing,
       } : {}),

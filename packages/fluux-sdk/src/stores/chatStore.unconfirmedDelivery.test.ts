@@ -677,12 +677,23 @@ describe('marking a message the server never confirmed', () => {
     await cache.saveMessages('chat', [authoritative])
     expect(await chatStore.getState().saveDateLookupPage(CHAT, page, false)).toBe(true)
     expect(page[0]).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
-    if (sharesBareId) {
-      expect(await cachedDeletions([buildSavedMessage(message, ACCOUNT)], ACCOUNT)).toEqual(new Set())
-    } else {
-      expect(await cache.getMessage('chat', CHAT, message.id, message)).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
-      expect(await cache.getMessage('chat', CHAT, authoritative.id, authoritative)).toMatchObject({ isRetracted: true, body: '' })
+    const expectRecoverableRows = async () => {
+      expect(await cache.getMessage('chat', CHAT, message.id, message)).toMatchObject({
+        ownArchiveId: message.ownArchiveId, body: message.body, attachment: TRAVEL_ATTACHMENT,
+      })
+      const target = await cache.getMessage('chat', CHAT, authoritative.id, authoritative)
+      expect(target).toMatchObject({ ownArchiveId: authoritative.ownArchiveId, isRetracted: true, body: '' })
+      expect(target?.attachment).toBeUndefined()
     }
+    await expectRecoverableRows()
+    expect(await cachedDeletions([buildSavedMessage(message, ACCOUNT)], ACCOUNT)).toEqual(new Set())
+
+    cache._resetDBForTesting()
+    reopenChatSnapshot()
+    await expectRecoverableRows()
+    const rows = await chatStore.getState().loadMessagesFromCache(CHAT, { peek: true })
+    expect(rows.find(row => row.ownArchiveId === message.ownArchiveId)).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+    expect(rows.find(row => row.ownArchiveId === authoritative.ownArchiveId)).toMatchObject({ isRetracted: true, body: '' })
   })
 
   // FLM-1236: a staged retraction must not bypass the detached page's gap persistence.

@@ -530,16 +530,13 @@ export function sameLogicalMessage(
   return !(fallbackRungOnly(scope, shared) && firstDeliveryConflict(a, b))
 }
 
-/**
- * Whether two 1:1 copies carry archive evidence that they are different
- * messages. A shared stanza-id names one archive entry, and the cache stores
- * both copies under that key, so it outranks a disagreeing origin-id;
- * otherwise {@link archiveIdentityConflict}.
- */
+/** When both copies have an account archive pair, a bare stanza ID cannot contradict it. */
 export function chatArchiveConflict(
-  a: Pick<IdentityFields, 'stanzaId' | 'originId'>,
-  b: Pick<IdentityFields, 'stanzaId' | 'originId'>
+  a: Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity,
+  b: Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity
 ): boolean {
+  const pairA = chatArchivePair(a), pairB = chatArchivePair(b)
+  if (pairA && pairB) return pairA.id !== pairB.id || pairA.by !== pairB.by
   return !(a.stanzaId && a.stanzaId === b.stanzaId) && archiveIdentityConflict(a, b)
 }
 
@@ -550,7 +547,7 @@ export function chatArchiveConflict(
  * stay apart when their archive ids disagree — the chat counterpart of a room
  * match gated by `roomStanzaIdsMergeable`, and the rule the durable cache applies.
  */
-export function sameChatMessage(a: IdentityFields, b: IdentityFields): boolean {
+export function sameChatMessage(a: IdentityFields & ChatRetractionIdentity, b: IdentityFields & ChatRetractionIdentity): boolean {
   return !chatArchiveConflict(a, b) && sameLogicalMessage(CHAT_SCOPE, a, b)
 }
 
@@ -600,8 +597,8 @@ export function mergedChatRetractionMask(merged: ChatRetractionRow, a: ChatRetra
 
 /** A reused client ID alone cannot authorize permanent cleanup of a retry copy. */
 export function sharesChatRecoveryIdentity(
-  a: Pick<IdentityFields, 'stanzaId' | 'originId'>,
-  b: Pick<IdentityFields, 'stanzaId' | 'originId'>,
+  a: Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity,
+  b: Pick<IdentityFields, 'stanzaId'> & ChatRetractionIdentity,
 ): boolean {
   return !chatArchiveConflict(a, b) && (
     (!!a.stanzaId && a.stanzaId === b.stanzaId) || (!!a.originId && a.originId === b.originId)
@@ -1032,8 +1029,13 @@ export function selectRoomReference(
     ?? matches.find(message => message.isRetracted) ?? first
 }
 
-export function findChatMessageIndex<T extends ProbeFields>(messages: readonly T[], target: ChatMessageTarget): number {
+export function findChatMessageIndex<T extends ProbeFields & ChatRetractionIdentity>(messages: readonly T[], target: ChatMessageTarget): number {
   if (typeof target === 'string') return findMessageIndexById(messages, target)
+  const archive = chatArchivePair(target)
+  if (archive) {
+    const exact = messages.findIndex(message => message.ownArchiveId === archive.id && message.ownArchiveBy === archive.by)
+    if (exact !== -1) return exact
+  }
   return messages.findIndex(message => !chatArchiveConflict(message, target) &&
     (target.stanzaId ? message.stanzaId === target.stanzaId
       : message.id === target.id && (!target.originId || message.originId === target.originId)))

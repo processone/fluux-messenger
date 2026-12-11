@@ -220,4 +220,4 @@ export interface Conversation extends ConversationEntity, ConversationMetadata {
  *
  * @category Chat
  */
-export type ChatMessageTarget = string | Pick<Message, 'id' | 'stanzaId' | 'originId'>
+export type ChatMessageTarget = string | Pick<Message, 'id' | 'stanzaId' | 'originId' | 'ownArchiveId' | 'ownArchiveBy'>

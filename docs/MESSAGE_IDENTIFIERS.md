@@ -171,8 +171,12 @@ store; an unscoped key would let the finder merge messages from different rooms.
 carries the same rule: no unscoped `stanzaId`/`originId` index exists, and every such lookup goes
 through the room-scoped alias — `packages/fluux-sdk/src/utils/messageCache.ts`.
 
-The same boundary derives the equivalent unscoped keys for 1:1 chats. Scope is an explicit
-parameter rather than a second ladder implementation.
+The same boundary derives the equivalent unscoped aliases for 1:1 chats. A cached chat row
+with a verified account archive `id` and `by` uses that pair in its conversation-scoped primary
+key. Two different pairs stay separate even if they carry the same generic stanza ID. Copies
+without a pair still use the existing stanza, origin and sender/client-ID ladder. The indexes
+continue to find older rows under their existing keys; a matching write can rekey a row without
+losing its aliases.
 
 Reference resolution has two named policies over this one ladder. `archive-first` ranks an
 explicit XEP-0359 `originId` above the bare client id, while `client-id-first` tries the real id and

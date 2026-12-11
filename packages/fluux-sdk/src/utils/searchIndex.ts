@@ -30,7 +30,8 @@ import {
   archiveIdentityConflict,
   canonicalKey,
   CHAT_SCOPE,
-  chatMessageAuthor,
+  chatArchivePair,
+  chatArchiveConflict,
   firstDeliveryConflict,
   identityKeys,
   isFirstDelivery,
@@ -131,6 +132,8 @@ interface DocEntry {
    */
   stanzaId?: string
   originId?: string
+  ownArchiveId?: string
+  ownArchiveBy?: string
   occupantId?: string
   /** Delivery evidence the room `from+id` rung reads; absent on older documents. */
   isDelayed?: boolean
@@ -444,8 +447,9 @@ function getIndexId(message: Message | RoomMessage): string {
 function getChatFallbackIndexIds(message: Message): string[] {
   const own = getIndexId(message)
   const lower = (stanzaId?: string, originId?: string) =>
-    `chat:${messageCache.chatCacheKey({ ...message, stanzaId, originId })}`
+    chatIndexIdForKey(message.conversationId, canonicalKey(CHAT_SCOPE, { ...message, stanzaId, originId }))
   return [
+    ...(chatArchivePair(message) ? [lower(message.stanzaId, message.originId)] : []),
     ...(message.stanzaId ? [lower(undefined, message.originId)] : []),
     ...(message.stanzaId || message.originId ? [lower(undefined, undefined)] : []),
   ].filter((id, i, all) => id !== own && all.indexOf(id) === i)
@@ -461,7 +465,8 @@ function getChatRemovalIds(message: Message, closure?: ChatIdentityClosure, sour
     getIndexId(message),
     ...getChatFallbackIndexIds(message),
     ...(closure?.identityKeys ?? []).map(key => chatIndexIdForKey(message.conversationId, key)),
-    ...(closure?.ids ?? []).map(id => getIndexId({ ...message, id, stanzaId: undefined, originId: undefined })),
+    ...(closure?.ids ?? []).map(id => chatIndexIdForKey(message.conversationId,
+      canonicalKey(CHAT_SCOPE, { ...message, id, stanzaId: undefined, originId: undefined }))),
     ...(source ? [getIndexId(source)] : []),
   ])]
 }
@@ -584,7 +589,9 @@ function docBelongsToRoomIdentityClosure(
 }
 
 function docBelongsToChat(doc: DocEntry, message: Message): boolean {
-  return docSharesChatOwner(doc, message) && !archiveIdentityConflict(doc, message) && (
+  if (!docSharesChatOwner(doc, message)) return false
+  if (chatArchivePair(doc) && chatArchivePair(message)) return !chatArchiveConflict(doc, message)
+  return !archiveIdentityConflict(doc, message) && (
     !!doc.stanzaId && doc.stanzaId === message.stanzaId ||
     !!doc.originId && doc.originId === message.originId ||
     !doc.stanzaId && !doc.originId && !message.stanzaId && !message.originId && doc.messageId === message.id
@@ -623,6 +630,10 @@ function createDocEntry(
   }
   if (message.stanzaId) doc.stanzaId = message.stanzaId
   if (message.originId) doc.originId = message.originId
+  if (message.type === 'chat') {
+    const archive = chatArchivePair(message)
+    if (archive) { doc.ownArchiveId = archive.id; doc.ownArchiveBy = archive.by }
+  }
   if (message.isDelayed) doc.isDelayed = true
   if (message.isOutgoing) doc.isOutgoing = true
   if (message.type === 'groupchat') {
@@ -770,7 +781,7 @@ function isKnownRetracted(
           !!message.stanzaId && message.stanzaId === record.stanzaId ||
           !!message.originId && message.originId === record.originId ||
           !!message.occupantId && message.occupantId === record.actorOccupantId)
-        : chatMessageAuthor(message, record) && !archiveIdentityConflict(message, record)
+        : messageCache.chatRetractionRecordApplies(message, record)
   ) !== undefined
 }
 
@@ -905,11 +916,7 @@ async function writeIndexBatch(
     }
     const chatDocs = (await Promise.all([...chatIds].map(id => db.get(DOCS_STORE, id))))
       .filter((doc): doc is DocEntry => !!doc && !doc.isRoom)
-    const chatOwners = chatDocs.length ? await messageCache.resolveMessagesForIndex(chatDocs.map(doc => ({
-      type: 'chat', conversationId: doc.conversationId, id: doc.messageId, from: doc.from,
-      stanzaId: doc.stanzaId, originId: doc.originId, body: doc.body,
-      timestamp: new Date(doc.timestamp), isOutgoing: doc.isOutgoing ?? false,
-    })), scopeJid) : []
+    const chatOwners = chatDocs.length ? await messageCache.resolveMessagesForIndex(chatDocs.map(docToMessage), scopeJid) : []
     const ownedChatDocs = new Map(chatDocs.flatMap((doc, i) => {
       const owner = chatOwners[i]
       return owner ? [[doc.indexId, createDocEntry(owner.message, doc.indexId, doc.tokens)] as const] : []
@@ -936,15 +943,18 @@ async function writeIndexBatch(
         const { previous, current } = transition
         const nextId = getIndexId(current)
         for (const before of previous) {
-          const oldId = getIndexId(before)
-          const doc = await docsStore.get(oldId)
-          if (!doc || !docBelongsToChat(doc, before)) continue
-          await writer.delete(doc)
-          for (const token of doc.tokens) (await getPostings(token)).delete(oldId)
-          if (current.isRetracted || isNoLocalStore(current) || await docsStore.get(nextId)) continue
-          await writer.put({ ...doc, indexId: nextId, messageId: current.id,
-            stanzaId: current.stanzaId, originId: current.originId, timestamp: current.timestamp.getTime() })
-          for (const token of doc.tokens) (await getPostings(token)).add(nextId)
+          const ids = new Set([getIndexId(before), chatIndexIdForKey(before.conversationId, canonicalKey(CHAT_SCOPE, before))])
+          for (const oldId of ids) {
+            const doc = await docsStore.get(oldId)
+            if (!doc || !docBelongsToChat(doc, before)) continue
+            await writer.delete(doc)
+            for (const token of doc.tokens) (await getPostings(token)).delete(oldId)
+            if (current.isRetracted || isNoLocalStore(current) || await docsStore.get(nextId)) continue
+            await writer.put({ ...doc, indexId: nextId, messageId: current.id,
+              stanzaId: current.stanzaId, originId: current.originId, timestamp: current.timestamp.getTime(),
+              ownArchiveId: current.ownArchiveId, ownArchiveBy: current.ownArchiveBy })
+            for (const token of doc.tokens) (await getPostings(token)).add(nextId)
+          }
         }
       }
       if (removal && !messages.length) await remove(removal.message, removal.identityClosure)
@@ -1102,8 +1112,11 @@ async function removeMessageEntries(
       const absorbed = (doc.stanzaId || doc.originId) && identityClosure?.identityKeys?.includes(
         canonicalKey(CHAT_SCOPE, { ...doc, id: doc.messageId }),
       )
-      if (message.type !== 'chat' || !docSharesChatOwner(doc, message) ||
-        !absorbed && (!owner || archiveIdentityConflict(doc, message) || !docBelongsToChat(owner, message))) return
+      if (message.type !== 'chat' || !docSharesChatOwner(doc, message)) return
+      const qualified = chatArchivePair(doc) && chatArchivePair(message)
+      if (qualified ? chatArchiveConflict(doc, message)
+        : !absorbed && archiveIdentityConflict(doc, message)) return
+      if (!absorbed && (!owner || !docBelongsToChat(owner, message))) return
     }
     if (verification === 'room' && (message.type !== 'groupchat' || !docBelongsToRoom(doc, message))) return
     if (verification === 'room-source' && (!source || !fallbackDocNamesMessage(
@@ -1568,7 +1581,7 @@ function docToMessage(doc: DocEntry): Message | RoomMessage {
   return doc.isRoom
     ? { ...fields, type: 'groupchat', roomJid: doc.conversationId,
       nick: doc.nick ?? doc.from.split('/')[1], occupantId: doc.occupantId }
-    : { ...fields, type: 'chat', conversationId: doc.conversationId }
+    : { ...fields, type: 'chat', conversationId: doc.conversationId, ownArchiveId: doc.ownArchiveId, ownArchiveBy: doc.ownArchiveBy }
 }
 
 function docToResult(doc: DocEntry): SearchIndexResult {

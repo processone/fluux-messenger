@@ -23,7 +23,13 @@ export async function findLatestCopy(entry: SavedMessage, ownJid: string): Promi
         if (reference) candidates.push(await messageCache.getMessageByReference('room', entry.conversationJid, reference, entry.from))
       }
     } else {
-      if (entry.stanzaId) candidates.push(await messageCache.getMessageByStanzaId('chat', entry.conversationJid, entry.stanzaId))
+      if (entry.stanzaId && entry.stanzaIdBy) {
+        candidates.push(...await messageCache.getMessagesByForwardedId(entry.conversationJid, {
+          kind: 'own-archive', id: entry.stanzaId, by: entry.stanzaIdBy,
+        }))
+      } else if (entry.stanzaId) {
+        candidates.push(await messageCache.getMessageByStanzaId('chat', entry.conversationJid, entry.stanzaId))
+      }
       for (const reference of [entry.originId, entry.messageId]) {
         if (reference) candidates.push(await messageCache.getMessageByReference('chat', entry.conversationJid, reference))
       }
