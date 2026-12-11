@@ -50,20 +50,35 @@ export function RoomReadSharing({ markers, roomJid }: { markers: SharingPort; ro
   )
 }
 
+export function roomReadMarkerPresentation(markers: Pick<RoomReadMarkers, 'sharingState'>, roomJid: string) {
+  const consent = markers.sharingState(roomJid)
+  if (consent.enabled) return 'show'
+  return consent.foregroundPending ? 'reserve' : 'hide'
+}
+
+const noReaders: readonly RoomReader[] = []
+
 /** Per-row subscriptions keep peer advances out of the message-body render path. */
 export const RoomReadBadge = memo(function RoomReadBadge({ markers, roomJid, row }: {
-  markers: Pick<RoomReadMarkers, 'subscribe' | 'readers' | 'isEnabledFor'>; roomJid: string; row: MessageRowRef
+  markers: Pick<RoomReadMarkers, 'subscribe' | 'readers' | 'sharingState'>; roomJid: string; row: MessageRowRef
 }) {
   const { t, i18n } = useTranslation()
-  const read = useCallback(() => markers.readers(roomJid, row), [markers, roomJid, row])
+  const read = useCallback(() => {
+    const presentation = roomReadMarkerPresentation(markers, roomJid)
+    return presentation === 'show' ? markers.readers(roomJid, row) : presentation
+  }, [markers, roomJid, row])
   const reconcileRowLayout = useContext(RowLayoutContext)
-  const snapshot = useSyncExternalStore(markers.subscribe, read)
-  const readSharing = useCallback(() => markers.isEnabledFor(roomJid), [markers, roomJid])
-  const sharing = useSyncExternalStore(markers.subscribe, readSharing)
+  const view = useSyncExternalStore(markers.subscribe, read)
+  const sharing = typeof view !== 'string'
+  const snapshot = sharing ? view : noReaders
+  const [lineHeight, setLineHeight] = useState(0)
+  const reservedHeight = view === 'reserve' ? lineHeight : 0
+  const hasLine = snapshot.length > 0 || reservedHeight > 0
+  if (!hasLine && lineHeight) setLineHeight(0)
   const hadLine = useRef(false)
   useLayoutEffect(() => {
-    if (snapshot.length || hadLine.current) reconcileRowLayout?.()
-    hadLine.current = snapshot.length > 0
+    if (hasLine || hadLine.current) reconcileRowLayout?.()
+    hadLine.current = hasLine
   })
   useLayoutEffect(() => () => {
     // A removed marker has no post-commit effect. This microtask runs after
@@ -100,6 +115,7 @@ export const RoomReadBadge = memo(function RoomReadBadge({ markers, roomJid, row
         if (node.getBoundingClientRect().width <= available) fit = Number(node.dataset.names)
       }
       setFitting(previous => previous === fit ? previous : fit)
+      setLineHeight(element.getBoundingClientRect().height)
     }
     const observer = new ResizeObserver(() => {
       measure()
@@ -124,6 +140,9 @@ export const RoomReadBadge = memo(function RoomReadBadge({ markers, roomJid, row
     })
   }, [openReaders])
 
+  // Keep only the former line's geometry until a fresh decision arrives.
+  // Removing its names and controls must not change virtual row measurements.
+  if (reservedHeight) return <div aria-hidden="true" style={{ height: reservedHeight }} />
   if (!sharing || !readers.length && !openReaders) return null
   return (
     <>
