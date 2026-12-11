@@ -209,7 +209,7 @@ export function createPlan(changes, cwd = root) {
       sidebarLab(reason)
       continue
     }
-    if (/\/sidebar-components\/(ConversationList|RoomsList|SidebarListMenu|SidebarTouchAlternateActivation|useIosSidebarTouchRelease)\.(?:test\.)?tsx?$/.test(path)
+    if (/\/sidebar-components\/useIosSidebarTouchRelease\.ts$/.test(path)
         || path === `${app}/scripts/ios-simulator-archive.mjs` || path === `${app}/scripts/tauri-ios-simulator.mjs`) sidebarLab(reason)
     const removed = status === 'D' || status === 'R'
     // The OpenPGP package has its own suite and the app consumes it from source, so its files

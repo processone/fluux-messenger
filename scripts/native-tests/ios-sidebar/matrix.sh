@@ -40,8 +40,8 @@ echo "iOS sidebar results: $out"
 pairing=$out/pairing
 trap 'rm -f "$pairing"' EXIT
 runner=scripts/native-tests/ios-sidebar
-node "$runner/build.mjs" "$pairing"
-app="$PWD/apps/fluux/src-tauri/gen/apple/build/fluux_iOS.xcarchive/Products/Applications/Fluux iOS Demo.app"
+node "$runner/build.mjs" "$pairing" "$out/archive-path"
+app=$(cat "$out/archive-path")
 status=0
 SIM_DEVICE=$wide "$runner/run.sh" "$app" "$pairing" "$out/standard" two || status=$?
 SIM_DEVICE=$narrow "$runner/run.sh" "$app" "$pairing" "$out/overlay" slide \

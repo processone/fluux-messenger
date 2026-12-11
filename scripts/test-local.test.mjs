@@ -204,6 +204,13 @@ test('Swift and native test fixtures route to their runtime owner rather than Vi
   assert.ok(ids(sidebar).includes('build:sdk') && ids(sidebar).includes('build:omemo'))
   assert.ok(!ids(sidebar).includes('full:app') && !ids(sidebar).includes('full:sdk'))
   assert.throws(() => checkRequirement('sidebar', root, {}, 'darwin'), /FLUUX_SIDEBAR_RESULTS/)
+  for (const file of ['ConversationList.tsx', 'RoomsList.tsx', 'SidebarListMenu.tsx',
+    'SidebarTouchAlternateActivation.test.tsx', 'useIosSidebarTouchRelease.test.tsx']) {
+    const portable = planFor([`apps/fluux/src/components/sidebar-components/${file}`])
+    assert.ok(ids(portable).includes('related:app'), file)
+    assert.ok(portable.steps.every(step => !step.requires), file)
+  }
+  assert.ok(ids(planFor(['apps/fluux/src/components/sidebar-components/useIosSidebarTouchRelease.ts'])).includes('ios-sidebar'))
   const diagnostic = planFor(['scripts/native-tests/ios-diagnostic/UITests.swift'])
   assert.ok(ids(diagnostic).includes('test:ios-diagnostic'))
   assert.ok(ids(diagnostic).includes('test:ios-notifications'))
