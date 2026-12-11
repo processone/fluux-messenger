@@ -50,6 +50,7 @@ import { getBareJid } from './jid'
 import { beginLocallyPublishedDisplayed } from './localMdsPublishes'
 import { logInfo } from './logger'
 import { getStorageScopeJid } from '../utils/storageScope'
+import { selectChatArchiveRow } from '../utils/messageIdentity'
 
 /** Debounce window for read-position publishes (ms). */
 const PUBLISH_DEBOUNCE_MS = 1_500
@@ -170,12 +171,15 @@ export function setupMdsSideEffects(
     return row.roomJid === jid ? row : undefined
   }
 
-  /** Index of a stanza-id in a conversation's/room's loaded messages, or -1. */
-  function indexOfStanza(jid: string, stanzaId: string | undefined): number {
-    if (!stanzaId) return -1
-    return conversationMessages(jid).findIndex(m => {
+  /** Index of an archive ID in the loaded slice, or -1 if it cannot be ordered there. */
+  function indexOfArchiveId(jid: string, stanzaId: string, allowLegacyChatAlias: boolean): number {
+    const messages = conversationMessages(jid)
+    if (!isRoom(jid)) {
+      const row = selectChatArchiveRow(messages, stanzaId, ownBareJid(), allowLegacyChatAlias)
+      return row ? messages.indexOf(row) : -1
+    }
+    return messages.findIndex(m => {
       if (m.stanzaId !== stanzaId) return false
-      if (!isRoom(jid)) return true
       const row = asRoomRow(m, jid)
       return !!row && getRoomModerationId(row, ownBareJid()) === stanzaId
     })
@@ -223,12 +227,15 @@ export function setupMdsSideEffects(
     const nodeId = lastKnownNodeStanzaId.get(jid)
     if (!nodeId) return nodeSnapshotAuthoritative ? 'publish' : 'retry'
 
-    const candidateIdx = indexOfStanza(jid, stanzaId)
-    const nodeIdx = indexOfStanza(jid, nodeId)
+    const stashed = pendingRemoteDisplayed(jid) === nodeId
+    // While the node marker is stashed, a resident alias cannot outrank the account cache check.
+    const allowLegacyChatAlias = !stashed || !getStorageScopeJid()
+    const candidateIdx = indexOfArchiveId(jid, stanzaId, allowLegacyChatAlias)
+    const nodeIdx = indexOfArchiveId(jid, nodeId, allowLegacyChatAlias)
     if (candidateIdx !== -1 && nodeIdx !== -1) {
       return candidateIdx > nodeIdx ? 'publish' : 'skip'
     }
-    return pendingRemoteDisplayed(jid) === nodeId ? 'retry' : 'publish'
+    return stashed ? 'retry' : 'publish'
   }
 
   function readPointer(jid: string): ReadPointer | undefined {

@@ -166,8 +166,8 @@ export interface ReadTrackerPorts {
   recount(entityId: string, options?: { allowActive?: boolean }): void
   /**
    * Cached rows that can order a stashed remote marker: the marker's own row
-   * and, for a floor pointer, the pointer's row. `null` when the cache does not
-   * hold the marker.
+   * and, for a floor pointer, the pointer's row. An empty chat result permits
+   * a resident legacy alias; `null` does not confirm a miss.
    */
   loadStashedMarkerRows(entityId: string, stanzaId: string): Promise<NotificationMessage[] | null>
   /** Returns a check that the cache and the entity are still those of this call. */
@@ -382,7 +382,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
    * resident slice holds it, so this runs every time the stash is delivered, not only when it is
    * first recorded. Resolves to whether the cache holds the marker.
    */
-  const lookUpStashInCache = (entityId: string, stanzaId: string): Promise<boolean> => {
+  const lookUpStashInCache = (entityId: string, stanzaId: string, priorStash?: string): Promise<boolean> => {
     const key = JSON.stringify([entityId, stanzaId])
     const inFlight = stashLookups.get(key)
     if (inFlight) return inFlight
@@ -391,7 +391,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       ports.captureCacheRead(entityId),
       () => ports.storage.read(entityId)?.pendingRemoteMarker,
       () => ports.loadStashedMarkerRows(entityId, stanzaId),
-      (rows) => applyRemoteDisplayed(entityId, stanzaId, rows, true),
+      (rows) => applyRemoteDisplayed(entityId, stanzaId, rows, true, priorStash),
     ).finally(() => {
       if (stashLookups.get(key) === lookup) stashLookups.delete(key)
     })
@@ -409,13 +409,15 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
    * `messagesOverride` is the slice to order against when the entity keeps no
    * resident messages (a background entity whose archive page just merged).
    * `cacheAnswer` marks it as the cache's own answer for the marker and the
-   * read pointer (see `resolveRemoteDisplayed`).
+   * read pointer (see `resolveRemoteDisplayed`). `priorStash` is the different
+   * marker set aside while a resident legacy alias is checked against the cache.
    */
   const applyRemoteDisplayed = (
     entityId: string,
     stanzaId: string,
     messagesOverride?: NotificationMessage[],
     cacheAnswer = false,
+    priorStash?: string,
   ): void => {
     // A marker already proven absent from the archive can never be ordered;
     // stashing it again would re-arm the lock its discard released. The node
@@ -427,8 +429,10 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     let stashed = false
     let redelivered = false
     let supersededStash: string | undefined
+    let stashBeforeAliasCheck: string | undefined
     ports.storage.update(entityId, (view) => {
-      const messages = messagesOverride ?? view.messages
+      const confirmedCacheMiss = cacheAnswer && messagesOverride?.length === 0
+      const messages = confirmedCacheMiss ? view.messages : messagesOverride ?? view.messages
       const resolution = resolveRemoteDisplayed(
         {
           unreadCount: view.unreadCount,
@@ -440,7 +444,11 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         view.divider,
         stanzaId,
         kind,
-        kind === 'room' ? { isActive: view.isActive, roomJid: entityId, cacheAnswer } : { isActive: view.isActive, cacheAnswer },
+        kind === 'room' ? { isActive: view.isActive, roomJid: entityId, cacheAnswer } : {
+          isActive: view.isActive,
+          cacheAnswer: cacheAnswer && !confirmedCacheMiss,
+          requireVerifiedChatArchive: !cacheAnswer,
+        },
       )
       supersededStash = supersededPendingMarker(view.pendingRemoteMarker, stanzaId, resolution)
       if (resolution.kind === 'unchanged') {
@@ -451,23 +459,23 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       const clearsPending = view.pendingRemoteMarker === stanzaId
       releasedStash = clearsPending
       const patch: ReadStatePatch = {}
+      if (clearsPending && priorStash) supersededStash = priorStash
       switch (resolution.kind) {
         case 'stash-pending':
           stashed = true
+          if (resolution.checkingLegacyAlias) stashBeforeAliasCheck = view.pendingRemoteMarker
           patch.pendingRemoteMarker = stanzaId
           break
         case 'clear-pending':
-          patch.pendingRemoteMarker = null
-          break
         case 'resolved-active':
-          if (clearsPending) patch.pendingRemoteMarker = null
+          if (clearsPending) patch.pendingRemoteMarker = priorStash ?? null
           break
         case 'advanced':
         case 'advanced-active':
           // The pointer moves now; the count is re-derived from the archive
           // below, which defers while coverage cannot support it.
           patch.readPointer = resolution.readPointer
-          if (clearsPending) patch.pendingRemoteMarker = null
+          if (clearsPending) patch.pendingRemoteMarker = priorStash ?? null
           if (resolution.kind === 'advanced') advancedBackground = true
           else advancedActive = true
           break
@@ -501,7 +509,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       ports.recount(entityId, { allowActive: true })
     }
     // A slice override is itself the result of a lookup; looking again from it would loop.
-    if (stashed || (redelivered && !messagesOverride)) void lookUpStashInCache(entityId, stanzaId)
+    if (stashed || (redelivered && !messagesOverride)) void lookUpStashInCache(entityId, stanzaId, stashBeforeAliasCheck)
   }
 
   const clearSessionRegistries = (): void => {

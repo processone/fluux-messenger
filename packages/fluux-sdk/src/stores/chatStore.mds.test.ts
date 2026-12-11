@@ -34,7 +34,7 @@ vi.mock('../utils/messageCache', async (importOriginal) => {
     saveMessages: vi.fn().mockResolvedValue(undefined),
     getMessages: vi.fn().mockResolvedValue([]),
     getMessagesAround: vi.fn().mockResolvedValue([]),
-    getChatMessageByArchiveId: vi.fn().mockResolvedValue(null),
+    readChatMessageByArchiveId: vi.fn().mockResolvedValue(undefined),
     resolveArchivePosition: vi.fn().mockResolvedValue(null),
     getMessage: vi.fn().mockResolvedValue(null),
     updateMessage: vi.fn().mockResolvedValue(undefined),
@@ -207,8 +207,8 @@ describe('chatStore.applyRemoteDisplayed', () => {
     const cid = 'juliet@capulet.example'
     // A previous session stashed s9 and the stash was restored from storage; nothing is resident.
     seedConversation(cid, { unreadCount: 2, readPointer: pointerAt('m1'), pendingRemoteDisplayedStanzaId: 's9' })
-    vi.mocked(messageCache.getChatMessageByArchiveId).mockImplementation(async (conversationId, stanzaId) =>
-      conversationId === cid && stanzaId === 's9' ? { ...msg('m9', 's9'), isOutgoing: true, body: '' } : null)
+    vi.mocked(messageCache.readChatMessageByArchiveId).mockImplementation(async (conversationId, stanzaId) =>
+      conversationId === cid && stanzaId === 's9' ? { ...msg('m9', 's9'), isOutgoing: true, body: '' } : undefined)
 
     try {
       chatStore.getState().applyRemoteDisplayed(cid, 's9')
@@ -216,7 +216,7 @@ describe('chatStore.applyRemoteDisplayed', () => {
       await vi.waitFor(() => expect(chatStore.getState().conversationMeta.get(cid)?.pendingRemoteDisplayedStanzaId).toBeUndefined())
       expect(chatStore.getState().conversationMeta.get(cid)?.readPointer?.identity.messageId).toBe('m9')
     } finally {
-      vi.mocked(messageCache.getChatMessageByArchiveId).mockResolvedValue(null)
+      vi.mocked(messageCache.readChatMessageByArchiveId).mockResolvedValue(undefined)
     }
   })
 

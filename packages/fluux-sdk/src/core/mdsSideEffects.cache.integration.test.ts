@@ -16,6 +16,7 @@ import * as messageCache from '../utils/messageCache'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/storageScope'
 import { localStorageMock, sessionPhase } from './sideEffects.testHelpers'
 import type { Message, Room, RoomMessage } from './types'
+import { makeReadPointer } from '../stores/shared/readPointer'
 
 Object.defineProperty(globalThis, 'localStorage', {
   value: localStorageMock,
@@ -135,6 +136,74 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
     expect(meta?.pendingRemoteDisplayedStanzaId).toBeUndefined()
     expect(meta?.readPointer).toMatchObject({ order: { timestamp: 9_000 }, identity: { messageId: target.id, archiveId, archiveBy: OWN_BARE } })
     expect(await chatReadTracker.resolvePublishPosition(EXACT_CHAT)).toMatchObject({ stanzaId: archiveId })
+  })
+
+  // FLM-1236: a resident generic alias is usable only after checking for the verified cached row.
+  it.each(['verified row', 'confirmed miss'] as const)('checks the account archive before settling a resident alias: %s', async (result) => {
+    const archiveId = 'archive-juliet-5'
+    const target = { ...chatMessage(EXACT_CHAT, 'message-5', 'peer-stamp-5', 5_000),
+      ownArchiveId: archiveId, ownArchiveBy: OWN_BARE }
+    const resident = chatMessage(EXACT_CHAT, 'message-9', archiveId, 9_000)
+    const store = chatStore.getState()
+    store.addConversation({ id: EXACT_CHAT, name: 'Juliet', type: 'chat', unreadCount: 2 })
+    if (result === 'verified row') expect(await messageCache.saveMessageWithResult('chat', target)).toBe(true)
+    chatStore.setState({ messages: new Map([[EXACT_CHAT, [resident]]]) })
+
+    const fault = vi.spyOn(IDBIndex.prototype, 'getAll').mockImplementationOnce(() => {
+      throw new DOMException('Account archive index unavailable', 'UnknownError')
+    })
+    store.applyRemoteDisplayed(EXACT_CHAT, archiveId)
+    await store.resolvePendingRemoteDisplayedFromCache(EXACT_CHAT)
+    fault.mockRestore()
+    expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.readPointer).toBeUndefined()
+    expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.pendingRemoteDisplayedStanzaId).toBe(archiveId)
+
+    await store.resolvePendingRemoteDisplayedFromCache(EXACT_CHAT)
+    const expected = result === 'verified row' ? target : resident
+    expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.readPointer).toMatchObject({
+      order: { timestamp: +expected.timestamp }, identity: { messageId: expected.id, archiveId },
+    })
+    if (result === 'verified row') {
+      expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.readPointer?.identity).toMatchObject({ archiveBy: OWN_BARE })
+    }
+    expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  })
+
+  // FLM-1236: an earlier alias for the candidate and a later alias for the node must not reverse the order.
+  it('publishes the true chat advance when generic stanza aliases invert the loaded order', async () => {
+    const nodeId = 'archive-juliet-5'
+    const candidateId = 'archive-juliet-7'
+    const olderAlias = { ...chatMessage(EXACT_CHAT, 'message-3', candidateId, 3_000),
+      ownArchiveId: 'archive-juliet-3', ownArchiveBy: OWN_BARE }
+    const node = { ...chatMessage(EXACT_CHAT, 'message-5', 'peer-stamp-5', 5_000),
+      ownArchiveId: nodeId, ownArchiveBy: OWN_BARE }
+    const candidate = { ...chatMessage(EXACT_CHAT, 'message-7', 'peer-stamp-7', 7_000),
+      ownArchiveId: candidateId, ownArchiveBy: OWN_BARE }
+    const laterAlias = { ...chatMessage(EXACT_CHAT, 'message-9', nodeId, 9_000),
+      ownArchiveId: 'archive-juliet-9', ownArchiveBy: OWN_BARE }
+    expect(await messageCache.saveMessages('chat', [olderAlias, node, candidate, laterAlias])).toBe(true)
+    const rows = await messageCache.getMessages('chat', EXACT_CHAT)
+    const store = chatStore.getState()
+    store.addConversation({ id: EXACT_CHAT, name: 'Juliet', type: 'chat', unreadCount: 2 })
+    chatStore.setState({ messages: new Map([[EXACT_CHAT, rows]]) })
+    const client = makeClient()
+    client.internal.mds.fetchAllDisplayedResult.mockResolvedValue({
+      status: 'authoritative', markers: [{ conversationJid: EXACT_CHAT, stanzaId: nodeId }],
+    })
+    connectionStore.setState({ status: 'online', jid: OWN_JID } as never)
+    const cleanup = setupMdsSideEffects(client as never)
+    try {
+      client._emit('sessionPhase', sessionPhase.fresh())
+      await vi.waitFor(() => expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.readPointer)
+        .toMatchObject({ identity: { archiveId: nodeId } }))
+      chatStore.setState(({ conversationMeta }) => ({ conversationMeta: new Map(conversationMeta).set(EXACT_CHAT, {
+        ...conversationMeta.get(EXACT_CHAT)!, readPointer: makeReadPointer(candidate, 'chat'),
+      }) }))
+      await waitForPublishes(client.internal.mds.publishDisplayed, 1)
+      expect(client.internal.mds.publishDisplayed).toHaveBeenCalledWith(EXACT_CHAT, candidateId, OWN_BARE)
+    } finally {
+      cleanup()
+    }
   })
 
   it('publishes exact chat, conservative chat fallback, and exact room positions from the real cache', async () => {

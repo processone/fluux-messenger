@@ -14,6 +14,7 @@ import * as notifState from './notificationState'
 import { mayAdvanceTo, exactPosition } from './readState'
 import { makeReadPointer, pointerRowRef, type ReadPointer } from './readPointer'
 import {
+  chatArchivePair,
   findMessageRowIndex,
   messageRowRef,
   sameMessageRow,
@@ -36,7 +37,7 @@ export type RemoteDisplayedResolution =
    * pointer — remember the stanza-id as a pending high-water mark for a later
    * merge or activation fold.
    */
-  | { kind: 'stash-pending' }
+  | { kind: 'stash-pending'; checkingLegacyAlias?: true }
   /** No advance and nothing stale to clean up — state untouched. */
   | { kind: 'unchanged' }
   /**
@@ -142,6 +143,8 @@ export function resolveRemoteDisplayed<T extends NotificationMessage & { stanzaI
      * cached at all, not merely off the resident slice.
      */
     cacheAnswer?: boolean
+    /** The resident slice cannot rule out a verified account archive row in the cache. */
+    requireVerifiedChatArchive?: boolean
   }
 ): RemoteDisplayedResolution {
   // Re-recording the stanza already stashed changes nothing, and the stores rebuild an entry for
@@ -151,10 +154,14 @@ export function resolveRemoteDisplayed<T extends NotificationMessage & { stanzaI
   const stash = (): RemoteDisplayedResolution =>
     alreadyStashed ? { kind: 'unchanged' } : { kind: 'stash-pending' }
 
-  const match = kind === 'chat' ? selectChatArchiveRow(messages, stanzaId, getStorageScopeJid())
+  const scope = getStorageScopeJid()
+  const match = kind === 'chat' ? selectChatArchiveRow(messages, stanzaId, scope)
     : messages.find(m => m.stanzaId === stanzaId && !!options.roomJid && m.roomJid === options.roomJid && !!m.from &&
       getRoomModerationId({ ...m, roomJid: m.roomJid, from: m.from }) === stanzaId)
   if (!match) return stash()
+  if (kind === 'chat' && scope && options.requireVerifiedChatArchive && !chatArchivePair(match)) {
+    return alreadyStashed ? stash() : { kind: 'stash-pending', checkingLegacyAlias: true }
+  }
 
   const outcome = resolveAdvance(meta.readPointer, match, messages, meta, currentFirstNewMessageRow, kind, options.cacheAnswer ?? false)
   if (outcome === 'undecidable') return stash()
@@ -199,13 +206,10 @@ export function supersededPendingMarker(
 /**
  * Order a stashed marker against the message cache.
  *
- * A marker is stashed when no RESIDENT row carries its stanza-id, and a backgrounded entity keeps
- * no resident rows at all. The cache is the same archive without the memory window, so `lookup`
- * returns the rows the forward-only resolver needs, in cache order, and `apply` orders the marker
- * exactly as it would against resident rows. An exact pointer needs only the marker's row. For a
- * floor, `resolveAdvance` also requires the pointer's own row, so the lookup returns both.
- * A marker the cache does not hold, or a floor pointer whose row it does not hold,
- * stays stashed for a merge or activation.
+ * The cache is the same archive without the resident window. `lookup` returns the marker's row
+ * and, for a floor pointer, its own row if cached. A chat lookup can return an empty array to
+ * confirm a miss and let `apply` consider a resident legacy alias. An unreadable cache does not
+ * authorize that fallback.
  *
  * `isCurrent` must be captured before the read. The stash must still name this marker afterwards:
  * a newer one may have replaced it during the read.
@@ -220,9 +224,9 @@ export async function resolveStashedRemoteDisplayed<T>(
   apply: (rows: T[]) => void
 ): Promise<boolean> {
   const rows = await lookup()
-  if (!rows?.length) return false
+  if (!rows) return false
   if (isCurrent() && getPending() === stanzaId) apply(rows)
-  return true
+  return rows.length > 0
 }
 
 // ============================================================================

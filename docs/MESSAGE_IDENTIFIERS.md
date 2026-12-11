@@ -470,7 +470,8 @@ What a caller should do with a missing archive id:
   (`messagingUtils.ts`). Comparing across archives, or across rooms, is what the room
   scoping exists to prevent (`messageIdentity.ts`, `messageCache.ts`). A MAM coverage bound or
   displayed marker in a direct chat names the account archive. Look up its verified pair first;
-  use the generic stanza ID only for a legacy row without a known archive pair.
+  use the generic stanza ID only for a legacy row without a known archive pair. A resident legacy
+  alias cannot settle a displayed marker until the scoped cache has been checked successfully.
 - **Do not establish identity from a clock alone.** Archive or occupant disagreement separates
   occurrences. Timestamp equality only corroborates the other evidence required for legacy room
   confirmation (§2); missing proof can keep uncertain rows separate. The delivery-channel clause

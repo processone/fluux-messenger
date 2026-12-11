@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router'
 import { clearAllMessages, getMessages, getMessagesAround, saveMessages } from '@fluux/sdk/cache'
 import { chatStore, roomStore, searchStore } from '@fluux/sdk/stores'
-import { useRoomStore } from '@fluux/sdk/react'
+import { useChatStore, useRoomStore } from '@fluux/sdk/react'
 import { messageRowRef, rebuildSearchIndex, useSearch, type Message, type RoomMessage, type SearchResult } from '@fluux/sdk'
 import { roomMessageFixture } from '@/test-utils/roomMessages'
 import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
@@ -92,6 +92,57 @@ it.each(['occupant-row:["wire","peer"]', 'archive-row:["wire","peer","archive"]'
     await waitFor(() => expect(live.querySelector<HTMLElement>('.message-highlight')?.dataset.messageId).toBe(literal))
   },
 )
+
+// FLM-1236: the explicit jump must load an absent qualified row, not consume its mounted alias.
+it('loads an off-window chat Search hit instead of jumping to a mounted stanza alias', async () => {
+  const conversationId = 'travel@example.com'
+  const target: Message = { type: 'chat', conversationId, from: conversationId, id: 'rail-directions',
+    stanzaId: 'desk-37', originId: undefined, ownArchiveId: 'platform-directions', ownArchiveBy: 'romeo@montague.example',
+    body: 'Use the platform entrance', timestamp: new Date(2_000), isOutgoing: false }
+  const alias: Message = { ...target, id: 'car-park-directions', stanzaId: target.id, ownArchiveId: 'car-park-directions',
+    body: 'Use the car park entrance', timestamp: new Date(5_000) }
+  const latest = Array.from({ length: 100 }, (_, i): Message => ({ ...target, id: `travel-update-${i}`,
+    stanzaId: `peer-stamp-${i}`, ownArchiveId: `archive-travel-${i}`, body: `Travel update ${i + 1}`,
+    timestamp: new Date(3_000 + i) }))
+  expect(await saveMessages('chat', [target, ...latest, alias])).toBe(true)
+  const store = chatStore.getState()
+  store.addConversation({ id: conversationId, name: 'Travel', type: 'chat', unreadCount: 0 })
+  store.setActiveConversation(conversationId)
+  chatStore.setState({ messages: new Map([[conversationId, [alias]]]) })
+  const loadChatAround = vi.fn((ref: ReturnType<typeof messageRowRef>, signal?: AbortSignal) =>
+    chatStore.getState().loadMessagesAroundFromCache(conversationId, ref, { before: 0, after: 1 }, signal))
+  function LiveChat() {
+    const messages = useChatStore(state => state.messages.get(conversationId)!)
+    const targetMessageId = useChatStore(state => state.targetMessageId)
+    return <div data-testid="live-chat">
+      <MessageList conversationId={conversationId} timeline={{ messages, history: { onLoadAround: loadChatAround } }}
+        target={{ id: targetMessageId, onConsumed: () => chatStore.getState().setTargetMessageId(null) }}
+        renderMessage={message => <span>{message.body}</span>} />
+    </div>
+  }
+  const previewResult: SearchResult = { indexId: target.ownArchiveId!, messageId: target.id, isRoom: false,
+    conversationId, conversationName: 'Travel', from: target.from, stanzaId: target.stanzaId,
+    ownArchiveBy: target.ownArchiveBy, ownArchiveId: target.ownArchiveId,
+    body: target.body, timestamp: +target.timestamp, source: 'local', matchSnippet: null }
+  vi.mocked(useSearch).mockReturnValue({ ...vi.mocked(useSearch).getMockImplementation()!(), previewResult,
+    query: 'platform', setPreviewResult: vi.fn() })
+  const shown = render(<MemoryRouter><SearchContextView /><LiveChat /></MemoryRouter>)
+  try {
+    await screen.findByText('search.goToMessage')
+    const live = screen.getByTestId('live-chat')
+    expect(live.textContent).toContain(alias.body)
+    expect(live.textContent).not.toContain(target.body)
+    fireEvent.click(screen.getByText('search.goToMessage'))
+    await waitFor(() => expect(loadChatAround).toHaveBeenCalledWith(expect.objectContaining({
+      id: target.id, ownArchiveId: target.ownArchiveId, ownArchiveBy: target.ownArchiveBy,
+    }), expect.any(AbortSignal)))
+    await waitFor(() => expect(live.querySelector('.message-highlight')?.textContent).toContain(target.body))
+    expect(chatStore.getState().targetMessageId).toBeNull()
+  } finally {
+    shown.unmount()
+    chatStore.getState().reset()
+  }
+})
 
 // FLM-1236: reopening the cache and jumping on either search hit must keep both archive occurrences.
 it('renders both reopened chat rows and opens each Search hit in its own cache window', async () => {

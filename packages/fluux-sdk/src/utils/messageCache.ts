@@ -2221,20 +2221,24 @@ async function chatGetMessageByStanzaId(
 }
 
 
-/** Resolve an account archive ID, not a generic stanza reference. */
-export async function getChatMessageByArchiveId(conversationId: string, archiveId: string): Promise<Message | null> {
+/** Resolve an account archive ID. An absent row is undefined; an inconclusive read is null. */
+export async function readChatMessageByArchiveId(conversationId: string, archiveId: string): Promise<Message | null | undefined> {
   try {
     const scope = captureStorageScope()
     const db = await getDB(scope.jid)
     const store = db.transaction(MESSAGES_STORE).store
     const verified = scope.jid ? await store.index('ownArchive').getAll([conversationId, archiveId]) : []
-    const row = selectChatArchiveRow(verified, archiveId, scope.jid)
+    const row = selectChatArchiveRow(verified, archiveId, scope.jid, false)
       ?? selectChatArchiveRow(await findChatRowsForTier(store, conversationId, 'stanzaId', archiveId), archiveId, scope.jid)
-    return row && scope.isCurrent() ? deserializeMessage(row) : null
+    return !scope.isCurrent() ? null : row ? deserializeMessage(row) : undefined
   } catch (error) {
     if (isIndexedDBAvailable()) console.warn('Failed to resolve account archive ID:', error)
     return null
   }
+}
+
+export async function getChatMessageByArchiveId(conversationId: string, archiveId: string): Promise<Message | null> {
+  return await readChatMessageByArchiveId(conversationId, archiveId) ?? null
 }
 
 /**

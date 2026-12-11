@@ -68,6 +68,10 @@ function msg(id: string, stanzaId: string | undefined): Message {
   } as Message
 }
 
+function archivedMsg(id: string, stanzaId: string): Message {
+  return { ...msg(id, stanzaId), ownArchiveId: stanzaId, ownArchiveBy: 'romeo@montague.example' }
+}
+
 /**
  * Our OWN 1:1 message. The server does not reflect these back the way a MUC
  * does, so an own send carries only a client `originId` and never acquires a
@@ -326,7 +330,7 @@ describe('setupMdsSideEffects', () => {
     const messages = [
       msg('m1', 's1'),
       msg('m2', 's2'),
-      msg('m3', 's3'),
+      archivedMsg('m3', 's3'),
       msg('m4', 's4'),
       msg('m5', 's5'),
     ]
@@ -1324,7 +1328,7 @@ describe('setupMdsSideEffects', () => {
     // reloaded slice now names a stanza-id for it. The node still holds an OLDER
     // marker for this conversation, which is the ordinary shape once any position
     // has ever been published — the seed must not treat that as "handled".
-    seedMessages(cid, [msg('m1', 's1'), msg('m2', 's2')])
+    seedMessages(cid, [archivedMsg('m1', 's1'), msg('m2', 's2')])
     const second = makeClient()
     second.internal.mds.fetchAllDisplayed = vi
       .fn()
@@ -1376,7 +1380,7 @@ describe('setupMdsSideEffects', () => {
     // marker resolves, the pointer advances onto it, and there is nothing to send…
     chatStore.getState().mergeMAMMessages(
       cid,
-      [msg('m1', 's1'), msg('m9', 's9'), msg('m10', 's10')],
+      [msg('m1', 's1'), archivedMsg('m9', 's9'), msg('m10', 's10')],
       {},
       true,
       'forward'
@@ -1709,7 +1713,7 @@ describe('setupMdsSideEffects', () => {
       .mockResolvedValue([{ conversationJid: cid, stanzaId: 's1', legacy: true }])
     connectionStore.setState({ status: 'online', jid: 'romeo@montague.example/phone' } as never)
     addConversation(cid)
-    seedMessages(cid, [msg('m1', 's1'), msg('m2', 's2'), msg('m3', 's3'), msg('m4', 's4')])
+    seedMessages(cid, [archivedMsg('m1', 's1'), archivedMsg('m2', 's2'), msg('m3', 's3'), msg('m4', 's4')])
     seedMeta(cid, 'm3')
     chatStore.setState({
       activeConversationId: cid,
@@ -1725,13 +1729,14 @@ describe('setupMdsSideEffects', () => {
       's1',
       'romeo@montague.example',
     )
-    expect(chatStore.getState().firstNewMessageMarkers.get(cid)).toEqual({ id: 'm2', stanzaId: 's2' })
+    const placed = { id: 'm2', stanzaId: 's2', ownArchiveId: 's2', ownArchiveBy: 'romeo@montague.example' }
+    expect(chatStore.getState().firstNewMessageMarkers.get(cid)).toEqual(placed)
 
     // s2 is behind the position this client published from its own pointer (m3), so it tells us
     // nothing we had not already claimed — our own scrolling must not move the line through it.
     chatStore.getState().applyRemoteDisplayed(cid, 's2')
 
-    expect(chatStore.getState().firstNewMessageMarkers.get(cid)).toEqual({ id: 'm2', stanzaId: 's2' })
+    expect(chatStore.getState().firstNewMessageMarkers.get(cid)).toEqual(placed)
     cleanup()
   })
 
@@ -1801,9 +1806,9 @@ describe('setupMdsSideEffects', () => {
     const messages = [
       msg('m1', 's1'),
       msg('m2', 's2'),
-      msg('m3', 's3'),
+      archivedMsg('m3', 's3'),
       msg('m4', 's4'),
-      msg('m5', 's5'),
+      archivedMsg('m5', 's5'),
     ]
     seedMessages(cid, messages)
     seedMeta(cid, 'm5')

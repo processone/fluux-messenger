@@ -1307,8 +1307,8 @@ export const chatReadTracker = createReadTracker('chat', {
     void (options ? store.recomputeUnreadForConversation(conversationId, options) : store.recomputeUnreadForConversation(conversationId))
   },
   loadStashedMarkerRows: async (conversationId, stanzaId) => {
-    const marker = await messageCache.getChatMessageByArchiveId(conversationId, stanzaId)
-    return marker ? withFloorPointerRow(conversationId, marker) : null
+    const marker = await messageCache.readChatMessageByArchiveId(conversationId, stanzaId)
+    return marker === null ? null : marker ? withFloorPointerRow(conversationId, marker) : []
   },
   captureCacheRead: captureChatCacheRead,
   loadPublishCandidates: async (conversationId, pointer) => {

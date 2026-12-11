@@ -563,10 +563,10 @@ export function chatArchivePair(message: ChatRetractionIdentity): { id: string; 
 
 /** A legacy stanza alias can stand in for the account archive ID only until its row knows a verified pair. */
 export function selectChatArchiveRow<T extends { stanzaId?: string } & ChatRetractionIdentity>(
-  rows: readonly T[], id: string, by: string | null,
+  rows: readonly T[], id: string, by: string | null, allowLegacy = true,
 ): T | undefined {
   return (by ? rows.find(row => row.ownArchiveId === id && row.ownArchiveBy === by) : undefined)
-    ?? rows.find(row => row.stanzaId === id && !chatArchivePair(row))
+    ?? (allowLegacy ? rows.find(row => row.stanzaId === id && !chatArchivePair(row)) : undefined)
 }
 
 /** A bare stanza ID can deduplicate chat display, but does not prove a deletion. */
