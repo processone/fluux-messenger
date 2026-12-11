@@ -108,7 +108,7 @@ test.describe('XMPP Console opening focus', () => {
     }))).toEqual({ sameTarget: true, insideModal: true, onConsoleLog: false })
     await expect(dialog).toBeVisible()
     // Start at the last control so native Tab alone cannot satisfy containment.
-    const close = dialog.getByRole('button', { name: 'Close', exact: true })
+    const close = dialog.getByRole('button').and(dialog.getByText('Close', { exact: true }))
     await close.focus()
     await expect(close).toBeFocused()
     await page.keyboard.press('Tab')
