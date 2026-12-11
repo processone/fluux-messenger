@@ -519,7 +519,7 @@ function deserializeRoomMessage(stored: StoredRoomMessage): RoomMessage {
  * `replyTo` is left alone: it quotes ANOTHER message, which this retraction does
  * not cover.
  */
-function scrubRetractedContent<T extends StoredMessage | StoredRoomMessage>(row: T): T {
+function scrubRetractedContent<T extends Message | StoredMessage | StoredRoomMessage>(row: T): T {
   return {
     ...row,
     body: '',
@@ -582,7 +582,7 @@ function enforceRetraction(
     const isThisMessagesRetraction = (record: PendingRetractionIdentity) =>
       scope.kind === 'room'
         ? roomRetractionRecordApplies(next as StoredRoomMessage, record, scope.accountScope)
-        : chatMessageAuthor(next, record) && !archiveIdentityConflict(next, record)
+        : chatRetractionRecordApplies(next, record)
     let moderation: ModerationMetadata | undefined = moderationMetadata(next)
     const retainModeration = (record: PendingRetractionIdentity) => {
       if (record.moderation) moderation = { ...moderation, ...record.moderation }
@@ -606,6 +606,18 @@ function enforceRetraction(
     }
   }
   return next.isRetracted ? scrubRetractedContent(next) : next
+}
+
+function chatRetractionRecordApplies(message: Pick<StoredMessage, 'from' | 'stanzaId' | 'originId'>, record: PendingRetractionIdentity): boolean {
+  return chatMessageAuthor(message, record) && !archiveIdentityConflict(message, record)
+}
+
+/** A loaded sidebar preview does not authorize or consume an unresolved retraction. */
+export function reconcileVerifiedChatRetraction(message: Message, accountScope: string | null): Message {
+  const retractedAt = retractedAtForIdentity(chatScopeOf(message, accountScope), chatRetractionAliases(message),
+    record => chatRetractionRecordApplies(message, record))
+  if (retractedAt === undefined) return message
+  return scrubRetractedContent({ ...message, isRetracted: true, retractedAt: new Date(retractedAt) })
 }
 
 export function reconcileChatRetraction(message: Message): Message {

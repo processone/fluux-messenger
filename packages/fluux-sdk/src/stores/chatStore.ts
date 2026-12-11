@@ -82,8 +82,15 @@ import { timedActivation } from '../utils/measure'
 
 const STORAGE_KEY_BASE = 'xmpp-chat-storage'
 const CHAT_STORAGE_UNAVAILABLE = Symbol('chat storage unavailable')
-// Do not persist the empty fallback until the account's saved state has been read.
-let unloadedChatStorageKey: string | undefined
+// While the saved baseline is unreadable, neither the empty fallback nor unread
+// counts computed from it can replace the account's snapshot.
+let unloadedChat: ReturnType<typeof waitForChatSnapshot> | undefined
+
+function waitForChatSnapshot(key: string) {
+  let finish!: (restored: boolean) => void
+  const ready = new Promise<boolean>(resolve => { finish = resolve })
+  return { key, ready, finish, editedDrafts: new Set<string>(), needsSave: false }
+}
 
 /**
  * Stable empty array reference to prevent infinite re-renders.
@@ -2082,8 +2089,12 @@ export const chatStore = createStore<ChatState>()(
         const accountScope = getStorageScopeJid()
         const checkLedger = recover && !isNoLocalStore(incoming) && messageCache.isMessageCacheAvailable()
         const hydrateLedger = checkLedger && !isRetractionLedgerReady(accountScope)
-        commitChatArrivalInOrder(incoming.conversationId, checkArchive || hydrateLedger
+        const blocked = recover && !isNoLocalStore(incoming) && unloadedChat?.key === getScopedStorageKey(accountScope)
+          ? unloadedChat : undefined
+        const fallbackConversation = blocked && get().conversations.get(incoming.conversationId)
+        commitChatArrivalInOrder(incoming.conversationId, blocked || checkArchive || hydrateLedger
           ? async () => {
+              if (blocked && !await blocked.ready) return null
               if (hydrateLedger && !await ensureRetractionLedgerForArrival(accountScope)) return null
               return checkArchive
                 ? (await messageCache.findMessageCopies('chat', incoming.conversationId, incoming, accountScope)).map(copy => copy.message)
@@ -2091,6 +2102,10 @@ export const chatStore = createStore<ChatState>()(
             }
           : undefined, (heldCopies) => {
           const conversationId = incoming.conversationId
+          if (fallbackConversation && !get().conversations.has(conversationId)) {
+            const { type, name } = fallbackConversation
+            get().addConversation({ id: conversationId, type, name, unreadCount: 0 })
+          }
           const isCurrent = recover && captureChatCacheRead(conversationId)
           const countedBefore = stateHoldsChatCopy(get(), conversationId, heldCopies)
           onAccepted?.()
@@ -3004,6 +3019,7 @@ export const chatStore = createStore<ChatState>()(
       },
 
       setDraft: (conversationId, text) => {
+        if (unloadedChat?.key === getScopedStorageKey()) unloadedChat.editedDrafts.add(conversationId)
         set((state) => ({
           drafts: draftState.setDraft(state.drafts, conversationId, text),
         }))
@@ -3013,11 +3029,7 @@ export const chatStore = createStore<ChatState>()(
         return draftState.getDraft(get().drafts, conversationId)
       },
 
-      clearDraft: (conversationId) => {
-        set((state) => ({
-          drafts: draftState.clearDraft(state.drafts, conversationId),
-        }))
-      },
+      clearDraft: (conversationId) => get().setDraft(conversationId, ''),
 
       // XEP-0313: MAM (Message Archive Management)
       setMAMLoading: (conversationId, isLoading, requestId) => {
@@ -3278,12 +3290,17 @@ export const chatStore = createStore<ChatState>()(
       ...createCacheLoaders(chatCacheLoaderAdapter, set, get),
 
       switchAccount: (jid) => {
+        const storageKey = getScopedStorageKey(jid)
+        if (storageKey === unloadedChat?.key && storageKey === getScopedStorageKey()) {
+          retryUnloadedChatAccount(jid)
+          return
+        }
         // A rapid return reads any queued retry that could not flush yet.
         flushThrottledStorage()
         invalidateChatAccountWork()
-        const storageKey = getScopedStorageKey(jid)
+        unloadedChat?.finish(false)
         const restored = restoreChatSnapshot(storageKey)
-        unloadedChatStorageKey = restored === CHAT_STORAGE_UNAVAILABLE ? storageKey : undefined
+        unloadedChat = restored === CHAT_STORAGE_UNAVAILABLE ? waitForChatSnapshot(storageKey) : undefined
         const fallback = createEmptyChatState()
         if (restored === CHAT_STORAGE_UNAVAILABLE) set(fallback)
         else if (restored === undefined) set(migrateLegacyConversationListsToScoped(jid) ?? fallback)
@@ -3303,7 +3320,8 @@ export const chatStore = createStore<ChatState>()(
         // Logout discards the blob, so there is nothing left to carry legacy
         // read state forward into.
         const storageKey = getScopedStorageKey()
-        if (unloadedChatStorageKey === storageKey) unloadedChatStorageKey = undefined
+        unloadedChat?.finish(false)
+        unloadedChat = undefined
         unmigratedLegacyReadState.delete(storageKey)
         // The throttle's contract: cancel BEFORE any raw removeItem. Today the
         // trailing `set(createEmptyChatState())` below happens to replace any
@@ -3330,7 +3348,7 @@ export const chatStore = createStore<ChatState>()(
           const state = restoreChatSnapshot(key)
           if (state === CHAT_STORAGE_UNAVAILABLE) return null
           if (state) return { state }
-          if (key !== unloadedChatStorageKey) return null
+          if (key !== unloadedChat?.key) return null
           const legacy = state === undefined ? migrateLegacyConversationListsToScoped(getStorageScopeJid()) : null
           return { state: legacy ?? createEmptyChatState() }
         },
@@ -3352,7 +3370,7 @@ export const chatStore = createStore<ChatState>()(
           // ~8 gap/coverage mutation sites. See durableMapPersist.
           // Even a blocked mutation must stay ahead of the last confirmed revision.
           const revision = ++chatMetadataRevision
-          if (scopedStorageKey === unloadedChatStorageKey) return
+          if (scopedStorageKey === unloadedChat?.key) return
           const scope = captureStorageScope()
           scheduleDurableMaps(
             scopedStorageKey,
@@ -3374,15 +3392,46 @@ export const chatStore = createStore<ChatState>()(
           }
         },
       },
-      merge: (persisted, current) => {
-        const restored = persisted as Partial<ChatState> | undefined
-        if (restored && getScopedStorageKey() === unloadedChatStorageKey) {
-          // Work based on the empty view is not part of the restored snapshot.
-          invalidateChatAccountWork()
-          unloadedChatStorageKey = undefined
-          return { ...current, ...createEmptyChatState(), ...restored }
+      onRehydrateStorage: () => {
+        const blocked = unloadedChat
+        return state => {
+          if (state && blocked?.needsSave && blocked.key === getScopedStorageKey()) chatStore.setState({})
         }
-        return { ...current, ...restored }
+      },
+      merge: (persisted, current) => {
+        const restored = persisted as ReturnType<typeof deserializeState> | undefined
+        const blocked = unloadedChat
+        if (!restored || blocked?.key !== getScopedStorageKey()) return { ...current, ...restored }
+
+        const next = { ...current, ...createEmptyChatState(), ...restored }
+        const drafts = new Map(next.drafts)
+        for (const id of blocked.editedDrafts) {
+          const draft = current.drafts.get(id)
+          if (draft === undefined) drafts.delete(id)
+          else drafts.set(id, draft)
+        }
+        const pendingRetractions = new Map(next.pendingRetractions)
+        for (const [id, records] of current.pendingRetractions) {
+          const merged = records.reduce(addPendingRetraction, pendingRetractions.get(id) ?? [])
+          pendingRetractions.set(id, merged)
+        }
+        const maps = draftConversationMaps(next)
+        const scope = getStorageScopeJid()
+        for (const [id, meta] of next.conversationMeta) {
+          if (!meta.lastMessage) continue
+          const preview = messageCache.reconcileVerifiedChatRetraction(meta.lastMessage, scope)
+          if (preview !== meta.lastMessage) {
+            maps.patchMeta(id, { lastMessage: preview })
+            blocked.needsSave = true
+          }
+        }
+        // Existing receipts still belong to this stream, including retractions
+        // that already started a cache probe. Release queued arrivals only once
+        // they can count against the restored unread state.
+        blocked.needsSave ||= blocked.editedDrafts.size > 0 || current.pendingRetractions.size > 0
+        unloadedChat = undefined
+        blocked.finish(true)
+        return { ...next, ...maps.commit(), drafts, pendingRetractions }
       },
       partialize: (state) => ({
         // Persist separated maps
@@ -3444,8 +3493,8 @@ chatStore.subscribe((state, previous) => {
 })
 
 /** Try once before a transport starts; replay needs the saved chat state first. */
-export function retryUnloadedChatAccount(jid: string): void {
-  if (!unloadedChatStorageKey || getScopedStorageKey(jid) !== unloadedChatStorageKey || getScopedStorageKey() !== unloadedChatStorageKey) return
+export function retryUnloadedChatAccount(jid: string | null): void {
+  if (!unloadedChat || getScopedStorageKey(jid) !== unloadedChat.key || getScopedStorageKey() !== unloadedChat.key) return
   // This storage adapter is synchronous, so a successful merge precedes replay.
   void chatStore.persist.rehydrate()
 }

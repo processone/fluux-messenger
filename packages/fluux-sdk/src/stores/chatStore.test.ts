@@ -2602,12 +2602,15 @@ describe('chatStore', () => {
         const source = 'alice@example.com'
         const destination = 'carol@example.com'
         const conversation = 'bob@example.com'
+        const cleared = 'beatrice@example.com'
+        const added = 'benvolio@example.com'
         const key = `xmpp-chat-storage:${destination}`
         const draft = 'Bring the printed tickets'
         setStorageScopeJid(destination)
         chatStore.getState().switchAccount(destination)
         chatStore.getState().addConversation({ ...createConversation(conversation), unreadCount: 2 })
         chatStore.getState().setDraft(conversation, draft)
+        chatStore.getState().setDraft(cleared, 'Leave the tickets at the desk')
         flushKey(key)
         const saved = getItem(key)
         expect(saved).not.toBeNull()
@@ -2633,7 +2636,9 @@ describe('chatStore', () => {
         writeUnavailable = false
         vi.advanceTimersByTime(1000)
         expect(getItem(key)).toBe(saved)
-        chatStore.getState().setDraft('benvolio@example.com', 'Bring a map')
+        chatStore.getState().setDraft(added, 'Bring a map')
+        if (storage === 'writable') chatStore.getState().clearDraft(cleared)
+        else chatStore.getState().setDraft(cleared, ' ')
         vi.advanceTimersByTime(1000)
         expect(getItem(key)).toBe(saved)
 
@@ -2641,11 +2646,11 @@ describe('chatStore', () => {
         if (storage === 'writable') await chatStore.persist.rehydrate()
         else chatStore.getState().switchAccount(destination)
         expect(chatStore.getState().getDraft(conversation)).toBe(draft)
-        expect(chatStore.getState().getDraft('benvolio@example.com')).toBe('')
+        expect(chatStore.getState().getDraft(added)).toBe('Bring a map')
+        expect(chatStore.getState().getDraft(cleared)).toBe('')
         expect(chatStore.getState().conversations.get(conversation)?.unreadCount).toBe(2)
-        chatStore.getState().setDraft(conversation, 'Print the updated tickets')
         flushKey(key)
-        expect(new Map(JSON.parse(getItem(key)!).state.drafts).get(conversation)).toBe('Print the updated tickets')
+        expect(new Map(JSON.parse(getItem(key)!).state.drafts)).toEqual(new Map([[conversation, draft], [added, 'Bring a map']]))
       } finally {
         localStorageMock.getItem.mockImplementation(getItem)
         localStorageMock.setItem.mockImplementation(setItem)

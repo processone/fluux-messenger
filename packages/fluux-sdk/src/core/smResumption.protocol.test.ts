@@ -748,6 +748,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       server.sendChat('meeting-plan', 'Meet me at the station')
       await until(() => chatStore.getState().conversations.get(bob)?.unreadCount === 1)
       chatStore.getState().setDraft(bob, 'I have the tickets')
+      chatStore.getState().setDraft(carol, 'Meet at the station')
       const before = server.sent
       expect(await readAck()).toBe(before)
       const saved = localStorage.getItem(chatKey)
@@ -763,6 +764,8 @@ describe('stream management resumption against a controlled XMPP server', { time
       chatStore.getState().switchAccount(alice)
       expect(chatStore.getState().conversations.has(bob)).toBe(false)
       expect(localStorage.getItem(chatKey)).toBe(saved)
+      chatStore.getState().setDraft(bob, 'I have the updated tickets')
+      expect(localStorage.getItem(chatKey)).toBe(saved)
 
       const id = 'station-entrance'
       const body = 'Use the front entrance'
@@ -771,7 +774,8 @@ describe('stream management resumption against a controlled XMPP server', { time
         server.held = [chatStanza(id, body, `${bob}/phone`)]
         server.drop()
         await until(() => server.held.length === 0)
-        expect(chatStore.getState().getDraft(bob)).toBe('I have the tickets')
+        expect(chatStore.getState().getDraft(bob)).toBe('I have the updated tickets')
+        expect(chatStore.getState().getDraft(carol)).toBe('Meet at the station')
         expect(await readAck()).toBe(before)
         await releaseCache()
         await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.body).toBe(body))
@@ -861,6 +865,95 @@ describe('stream management resumption against a controlled XMPP server', { time
     })
 
     const retract = (target: string) => server.sendStanza(`<message xmlns="jabber:client" from="${bob}/phone" to="${alice}/web" type="chat" id="retract-${target}"><retract xmlns="${NS_RETRACT}" id="${target}"/></message>`)
+
+    function blockChatSnapshot() {
+      const read = localStorageMock.getItem.getMockImplementation()!
+      const unavailable = vi.spyOn(localStorage, 'getItem').mockImplementation(key => {
+        if (key === chatKey) throw new Error('Chat storage temporarily unavailable')
+        return read(key)
+      })
+      chatStore.getState().switchAccount(alice)
+      return () => unavailable.mockRestore()
+    }
+
+    it('saves pending retractions and successive arrivals across hydration without reconnecting', async () => {
+      server.sendChat('meeting-plan', 'Meet me at the station')
+      await until(() => chatStore.getState().conversations.get(bob)?.unreadCount === 1)
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const restoreReads = blockChatSnapshot()
+      const absent = 'old-platform'
+      retract(absent)
+      await until(() => chatStore.getState().pendingRetractions.get(bob)?.some(record => record.targetId === absent) === true)
+
+      const first = 'platform-change'
+      const second = 'station-clock'
+      const heldWrite = deferred()
+      const save = messageCache.saveMessageWithResult
+      const cacheWrite = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (_kind, message) => {
+        if (message.id === first) await heldWrite.promise
+        return 'conversationId' in message ? save('chat', message) : save('room', message)
+      })
+      try {
+        server.sendChat(first, 'The platform has changed')
+        server.sendStanza(chatStanza(second, 'I will wait by the clock', `${carol}/phone`))
+        expect(await readAck({ flushMetadata: false })).toBe(before)
+        restoreReads()
+        await chatStore.persist.rehydrate()
+        await vi.waitFor(async () => expect((await messageCache.getMessage('chat', carol, second))?.body).toBe('I will wait by the clock'))
+        expect(await messageCache.getMessage('chat', bob, first)).toBeNull()
+        expect(await readAck()).toBe(before + 1)
+        expect(new Map(savedChatState()?.pendingRetractions).get(bob)).toMatchObject([{ targetId: absent }])
+        expect(chatStore.getState().conversations.get(carol)?.unreadCount).toBe(1)
+
+        heldWrite.resolve()
+        await until(() => Number(server.last('a')?.attrs.h) === before + 3)
+        expect((await messageCache.getMessage('chat', bob, first))?.body).toBe('The platform has changed')
+        const metadata = new Map(savedChatState()?.conversationMeta)
+        expect(metadata.get(bob)).toMatchObject({ unreadCount: 2, lastMessage: { id: first } })
+        expect(metadata.get(carol)).toMatchObject({ unreadCount: 1, lastMessage: { id: second } })
+        expect(server.count('resume')).toBe(0)
+      } finally {
+        heldWrite.resolve()
+        cacheWrite.mockRestore()
+      }
+    })
+
+    it('does not republish a saved preview after its acknowledged retraction on the same-account reconnect', async () => {
+      const id = 'platform-two-meeting'
+      const body = 'Meet on platform two'
+      server.sendChat(id, body)
+      await until(() => chatStore.getState().conversations.get(bob)?.lastMessage?.id === id)
+      expect(await readAck()).toBe(server.sent)
+      expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ lastMessage: { body } })
+      const restoreReads = blockChatSnapshot()
+      expect(chatStore.getState().conversations.has(bob)).toBe(false)
+      const { restoreWrites } = failMetadataWrites(chatKey, { held: true })
+      retract(id)
+      await readAck({ flushMetadata: false })
+      await until(() => Number(server.last('a')?.attrs.h) === server.sent)
+      expect(await messageCache.getMessage('chat', bob, id)).toMatchObject({ isRetracted: true, body: '' })
+      restoreReads()
+      restoreWrites()
+      expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ lastMessage: { body } })
+
+      const previews: string[] = []
+      const unsubscribe = chatStore.subscribe(state => {
+        const preview = state.conversations.get(bob)?.lastMessage
+        if (preview) previews.push(preview.body)
+      })
+      try {
+        server.drop()
+        await until(() => server.count('resume') === 1 && chatStore.getState().conversations.has(bob))
+        expect(Number(server.last('resume')?.attrs.h)).toBe(server.sent)
+        expect(previews).not.toContain(body)
+        expect(chatStore.getState().conversations.get(bob)?.lastMessage).toMatchObject({ id, isRetracted: true, body: '' })
+        chatPersistence.flushKey(chatKey)
+        expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({ lastMessage: { id, isRetracted: true, body: '' } })
+      } finally {
+        unsubscribe()
+      }
+    })
 
     it.each(['idle', 'active'] as const)('acknowledges a pending chat retraction after its failed snapshot retries from an %s window', async window => {
       const before = server.sent
