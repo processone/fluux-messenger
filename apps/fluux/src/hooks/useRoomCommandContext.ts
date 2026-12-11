@@ -10,7 +10,7 @@ interface RoomCommandContextArgs {
   occupants: Map<string, { jid?: string }>
   currentSubject?: string
   onOpenHelp: () => void
-  sendEasterEgg: (roomJid: string, kind: 'room', animation: string) => void
+  sendEasterEgg: (roomJid: string, animation: string) => Promise<void>
 }
 
 /** Assemble the room-scoped CommandContext consumed by the dispatcher. */
@@ -40,7 +40,7 @@ export function useRoomCommandContext(args: RoomCommandContextArgs): CommandCont
         invite: (jid, inviteeJid, reason) => inviteToRoom(jid, inviteeJid, reason),
       },
       ui: { openInviteModal: openInvite, openRoomConfig: openConfig, openHelp: onOpenHelp },
-      app: { sendEasterEgg: (animation) => sendEasterEgg(roomJid, 'room', animation) },
+      app: { sendEasterEgg: (animation) => sendEasterEgg(roomJid, animation) },
       resolveNick: (nick) => occupants.get(nick)?.jid,
       t,
     }),

@@ -90,6 +90,7 @@ const SUITES = [
   { name: 'code-fullscreen', testMatch: 'code-fullscreen.ts' },
   { name: 'composer', testMatch: ['composer-geometry.ts', 'composer-transition.ts', 'composer-navigation-inset.ts', 'composer-upload-spinner.ts'] },
   { name: 'composer-send', testMatch: 'composer-send.ts' },
+  { name: 'holiday-commands', testMatch: 'holiday-commands.ts' },
   { name: 'file-drop-conversation', testMatch: 'file-drop-conversation.ts' },
   { name: 'toast-placement', testMatch: ['toast-placement.ts', 'find-notice-wrap.ts'] },
   { name: 'popover', testMatch: ['popover-geometry.ts', 'message-more-placement.ts'] },
