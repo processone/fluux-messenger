@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Locator } from '@playwright/test'
+import type { chatStore } from '@fluux/sdk/stores'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { bootDemo } from './harness/demoBoot'
@@ -74,6 +75,74 @@ async function showFloating(page: Page) {
   await expect(thread(page).locator('[data-floating-date]')).toHaveAttribute('aria-hidden', 'false')
   await settle(page)
 }
+
+// FLM-1488: the unread landing gives the divider priority over the floating date.
+test('narrow unread entry keeps its label clear and restores the date action while scrolling back', async ({ page, browserName }) => {
+  const chat = 'ava@fluux.chat'
+  const readThrough = 12
+  const total = 29
+  await page.setViewportSize({ width: 430, height: 660 })
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.clock.setFixedTime(new Date('2026-03-02T18:00:00Z'))
+  await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
+  await bootDemo(page, '/demo.html?tutorial=false&virt=1')
+  await page.evaluate(({ chat, readThrough, total }) => {
+    const { __demoClient: client, __chatStore: store } = window as unknown as {
+      __demoClient: { stopAnimation(): void; emitSDK(event: string, payload: unknown): void }
+      __chatStore: typeof chatStore
+    }
+    client.stopAnimation()
+    for (let number = 1; number <= total; number++) {
+      client.emitSDK('chat:message', {
+        message: {
+          type: 'chat', conversationId: chat, from: chat, id: `release-checklist-${number}`,
+          body: `Release checklist ${String(number).padStart(3, '0')}: please review the staging notes before Friday.`,
+          timestamp: new Date(Date.now() - (total - number) * 1000), isOutgoing: false,
+        },
+        isLiveArrival: number > readThrough,
+      })
+      if (number === readThrough) store.getState().advanceReadPointer(chat, { id: `release-checklist-${number}` })
+    }
+  }, { chat, readThrough, total })
+
+  await page.locator(`[data-conv-id="${chat}"]`).click()
+  await page.mouse.move(2, 2)
+  const firstUnread = list(page).locator(`[data-message-id="release-checklist-${readThrough + 1}"]`)
+  const marker = firstUnread.locator('[data-new-message-marker]')
+  const label = marker.getByText('17 new messages', { exact: true })
+  const message = firstUnread.getByText(/^Release checklist 013:/)
+  const pill = floating(page)
+  await expect(label).toBeInViewport({ ratio: 1 })
+  await expect(message).toBeInViewport({ ratio: 1 })
+  await settle(page)
+  await page.evaluate(() => (window as unknown as { __toastStore: { setState(value: { toasts: never[] }): void } }).__toastStore.setState({ toasts: [] }))
+  await expect(page.locator('[data-toast-stack]')).toHaveCount(0)
+
+  const entry = {
+    label: (await label.boundingBox())!, message: (await message.boundingBox())!,
+    pillVisible: await pill.isVisible(),
+  }
+  await shot(page, `${browserName}-unread-entry`)
+  expect.soft(entry.pillVisible, 'the date pill must not paint over the unread label').toBe(false)
+
+  await list(page).hover()
+  await page.mouse.wheel(0, -180)
+  await expect.poll(async () => (await label.boundingBox())?.y ?? 0).toBeGreaterThan(entry.label.y)
+  await page.mouse.move(2, 2)
+  await expect(pill).toBeVisible()
+  await expect(label).toBeInViewport({ ratio: 1 })
+  await settle(page)
+  const clear = { label: (await label.boundingBox())!, pill: (await pill.boundingBox())! }
+  const pillBottom = clear.pill.y + clear.pill.height
+  expect(entry.label.y, 'the fixture must land the unread label in the fixed date slot').toBeLessThan(pillBottom)
+  expect(entry.label.y + entry.label.height).toBeGreaterThan(clear.pill.y)
+  expect(clear.label.y).toBeGreaterThan(pillBottom)
+  await shot(page, `${browserName}-unread-clear`)
+  await pill.click()
+  await pickerReady(page)
+  await shot(page, `${browserName}-unread-picker`)
+  await test.info().attach('unread-date-geometry', { body: JSON.stringify({ entry, clear, pickerOpened: true }), contentType: 'application/json' })
+})
 
 for (const kind of ['chat', 'room'] as const) {
   test(`${kind}: separator, floating pill and menu keep their date and keyboard focus`, async ({ page, browserName }) => {

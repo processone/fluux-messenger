@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { formatDateHeader } from '@/utils/dateFormat'
 import { useDayChange } from '@/hooks/useDayChange'
@@ -18,6 +18,7 @@ export interface FloatingDateHeaderProps {
    * callback.
    */
   getTopDate: () => string | null
+  unreadDividerLabelRef?: React.RefObject<HTMLSpanElement | null>
   /** Hides the pill while another overlay holds the same top-center slot. */
   suppressed?: boolean
   /** Opens jump to date at the pill's day. */
@@ -31,7 +32,7 @@ export interface FloatingDateHeaderProps {
  * Owns its own scroll listener and visibility state so the parent MessageList never
  * re-renders on scroll. With `onSelect` the pill opens jump to date at its day.
  */
-export function FloatingDateHeader({ scrollerRef, getTopDate, suppressed = false, onSelect }: FloatingDateHeaderProps) {
+export function FloatingDateHeader({ scrollerRef, getTopDate, unreadDividerLabelRef, suppressed = false, onSelect }: FloatingDateHeaderProps) {
   const { t, i18n } = useTranslation()
   const lang = i18n.language.split('-')[0]
   // Re-render when the local day rolls over, so the relative label below does not
@@ -40,9 +41,39 @@ export function FloatingDateHeader({ scrollerRef, getTopDate, suppressed = false
 
   const [date, setDate] = useState<string | null>(null)
   const [away, setAway] = useState(false)
+  const [overlapsUnread, setOverlapsUnread] = useState(false)
   const rafRef = useRef<number | null>(null)
   const overlayRef = useRef<HTMLDivElement>(null)
+  const pillRef = useRef<HTMLSpanElement>(null)
   const heldFocus = useRef(false)
+
+  const checkUnreadOverlap = useCallback(() => {
+    const label = unreadDividerLabelRef?.current
+    const pill = pillRef.current
+    if (!label || !pill) {
+      setOverlapsUnread(false)
+      return
+    }
+    const dateBounds = pill.getBoundingClientRect()
+    const unreadBounds = label.getBoundingClientRect()
+    setOverlapsUnread(
+      dateBounds.left < unreadBounds.right && unreadBounds.left < dateBounds.right &&
+      dateBounds.top < unreadBounds.bottom && unreadBounds.top < dateBounds.bottom,
+    )
+  }, [unreadDividerLabelRef])
+
+  // The initial date and virtual row offsets can change at commit without a scroll event.
+  useLayoutEffect(checkUnreadOverlap)
+
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current
+    const overlay = overlayRef.current
+    if (!unreadDividerLabelRef || !scroller || !overlay || typeof ResizeObserver === 'undefined') return
+    const resize = new ResizeObserver(checkUnreadOverlap)
+    resize.observe(scroller)
+    resize.observe(overlay)
+    return () => resize.disconnect()
+  }, [scrollerRef, unreadDividerLabelRef, checkUnreadOverlap])
 
   useEffect(() => {
     const scroller = scrollerRef.current
@@ -53,6 +84,7 @@ export function FloatingDateHeader({ scrollerRef, getTopDate, suppressed = false
       if (d != null) setDate(d)
       const fromBottom = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
       setAway(d != null && fromBottom > FLOATING_DATE_LIVE_EDGE_PX)
+      checkUnreadOverlap()
     }
 
     // Coalesce bursts of scroll events into one compute per frame. The pending flag is
@@ -75,9 +107,10 @@ export function FloatingDateHeader({ scrollerRef, getTopDate, suppressed = false
       scroller.removeEventListener('scroll', schedule)
       if (rafRef.current != null) cancelAnimationFrame(rafRef.current)
     }
-  }, [scrollerRef, getTopDate])
+  }, [scrollerRef, getTopDate, checkUnreadOverlap])
 
-  const visible = away && !suppressed
+  const mustYield = suppressed || overlapsUnread
+  const visible = away && !mustYield
   useLayoutEffect(() => {
     if (!visible && heldFocus.current) {
       focusConversationActions(overlayRef.current)
@@ -90,7 +123,7 @@ export function FloatingDateHeader({ scrollerRef, getTopDate, suppressed = false
       ref={overlayRef}
       data-floating-date
       inert={!visible || undefined}
-      style={suppressed ? { visibility: 'hidden' } : undefined}
+      style={mustYield ? { visibility: 'hidden' } : undefined}
       onFocusCapture={() => { heldFocus.current = true }}
       onBlurCapture={() => { heldFocus.current = false }}
       className={`absolute top-3 inset-x-0 z-30 flex justify-center pointer-events-none transition-opacity duration-200 ${
@@ -99,11 +132,11 @@ export function FloatingDateHeader({ scrollerRef, getTopDate, suppressed = false
       aria-hidden={!visible}
     >
       {date && (onSelect ? (
-        <span data-floating-date-pill className={visible ? 'pointer-events-auto' : undefined}>
+        <span ref={pillRef} data-floating-date-pill className={visible ? 'pointer-events-auto' : undefined}>
           <DatePill date={date} label={formatDateHeader(date, t, lang)} onSelect={onSelect} className="shadow-lg" tabIndex={visible ? undefined : -1} />
         </span>
       ) : (
-        <span data-floating-date-pill className={`${DATE_PILL_CLASSES} shadow-lg`}>
+        <span ref={pillRef} data-floating-date-pill className={`${DATE_PILL_CLASSES} shadow-lg`}>
           {formatDateHeader(date, t, lang)}
         </span>
       ))}

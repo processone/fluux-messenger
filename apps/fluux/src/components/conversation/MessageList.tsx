@@ -521,6 +521,7 @@ export function MessageList<T extends BaseMessage>({
     }
   }, [activeVirtualizer, virtualItems])
   const getTopDate = useCallback(() => getTopVisibleDateRef.current(), [])
+  const unreadDividerLabelRef = useRef<HTMLSpanElement>(null)
 
   // Expose virtualizer offset lookup for Playwright test assertions (invariant-1).
   // Allows tests to check anchor position without requiring the row to be in the DOM window.
@@ -837,7 +838,7 @@ export function MessageList<T extends BaseMessage>({
               <HistoryGapMarker onLoadMore={() => onCatchUpHistory(gapMarkers.get(msg)!)} isLoading={isCatchingUp ?? false} />
             )}
             {item.isFirstNew && (
-              <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} />
+              <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} labelRef={unreadDividerLabelRef} />
             )}
             <RegionErrorBoundary region="message" variant="message" resetKey={msg}>{renderMessage(msg, item.indexInGroup, item.groupMessages, item.isFirstNew, handleMediaLoad)}</RegionErrorBoundary>
           </div>
@@ -1038,12 +1039,12 @@ export function MessageList<T extends BaseMessage>({
         {hasContent && <div aria-hidden="true" data-scroll-fade className="message-scroll-fade" />}
       </div>
 
-      {/* Floating date pill: shown while the reader is away from the newest messages. It yields
-          the top-center slot to the jump-to-last-read pill below. */}
+      {/* At the top-center slot the date yields to the inline unread label or the jump pill. */}
       {virtualized && hasContent && (
         <FloatingDateHeader
           scrollerRef={scrollContainerRef}
           getTopDate={getTopDate}
+          unreadDividerLabelRef={firstNewRowId ? unreadDividerLabelRef : undefined}
           suppressed={!!firstNewRowId && markerAboveViewport}
           onSelect={onJumpToDate}
         />
