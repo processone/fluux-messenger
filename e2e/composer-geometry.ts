@@ -677,7 +677,61 @@ test.describe('composer geometry', () => {
     }
   })
 
-  test('edited message mention text keeps vertical arrows available', async ({ page }) => {
+  // FLM-1441: entering an edit always starts at the end, even from the message menu.
+  for (const view of ['room', 'direct'] as const) {
+    for (const entry of ['keyboard', 'menu'] as const) {
+      test(`${view} edit via ${entry} focuses the end of the message`, async ({ page }, testInfo) => {
+        const body = 'Can we review the agenda before tomorrow’s meeting?'
+        let editor: Locator
+        if (view === 'room') {
+          editor = await openRoomComposer(page)
+        } else {
+          await bootDemo(page, DEMO_URL)
+          await page.locator('[data-nav="messages"]').click()
+          await page.getByRole('complementary').getByText('Emma Wilson', { exact: true }).click()
+          editor = page.getByPlaceholder('Message Emma Wilson', { exact: true })
+        }
+        await page.evaluate(() => (window as unknown as { __demoClient: { stopAnimation(): void } }).__demoClient.stopAnimation())
+        await setDraft(editor, body)
+        const readInput = () => editor.evaluate(el => {
+          const focused = document.activeElement === el
+          if (el instanceof HTMLTextAreaElement) {
+            return { value: el.value, start: el.selectionStart, end: el.selectionEnd, focused }
+          }
+          const selection = window.getSelection()
+          let caret: number | null = null
+          if (selection?.isCollapsed && selection.anchorNode && el.contains(selection.anchorNode)) {
+            const beforeCaret = document.createRange()
+            beforeCaret.selectNodeContents(el)
+            beforeCaret.setEnd(selection.anchorNode, selection.anchorOffset)
+            caret = beforeCaret.toString().length
+          }
+          return { value: (el as HTMLElement & { value: string }).value, start: caret, end: caret, focused }
+        })
+        await page.keyboard.press('Enter')
+        await expect.poll(async () => (await readInput()).value).toBe('')
+        const row = page.locator('[data-message-body]').filter({ hasText: body })
+        await expect(row).toBeVisible()
+        if (entry === 'keyboard') {
+          await page.keyboard.press('ArrowUp')
+        } else {
+          const outsideComposer = page.locator('[data-nav="messages"]')
+          await outsideComposer.focus()
+          await expect(outsideComposer).toBeFocused()
+          await row.scrollIntoViewIfNeeded()
+          await row.click({ button: 'right' })
+          await page.getByRole('menu', { name: 'More options' }).getByRole('button', { name: 'Edit message', exact: true }).click({ timeout: 5000 })
+        }
+        await expect(page.getByText('Editing message', { exact: true })).toBeVisible()
+        await expect.poll(readInput).toEqual({ value: body, start: body.length, end: body.length, focused: true })
+        if (process.env.FLUUX_E2E_EDIT_CARET_EVIDENCE && testInfo.repeatEachIndex === 0) {
+          await editor.screenshot({ caret: 'initial', path: testInfo.outputPath('edit-entry.png') })
+        }
+      })
+    }
+  }
+
+  test('edited message mention text keeps vertical arrows available', async ({ page }, testInfo) => {
     const editor = await openRoomComposer(page)
     await editor.click()
     const above = 'Text above the mention'
@@ -689,6 +743,25 @@ test.describe('composer geometry', () => {
     await expect.poll(value).toBe(body)
     await page.keyboard.press('Enter') // disposable local demo message
     await expect.poll(value).toBe('')
+    // FLM-1441: hold the old deferred focus-and-selection write, leaving other
+    // timers alone so the actual editor processes the keyboard input normally.
+    const releasePlacement = await page.evaluateHandle(() => {
+      const browser: Window = window
+      const schedule = browser.setTimeout
+      const held: Array<() => void> = []
+      browser.setTimeout = (callback, delay, ...args) => {
+        if (delay === 0 && typeof callback === 'function' &&
+          /\.focus\(/.test(callback.toString()) && /\.setSelectionRange\(/.test(callback.toString())) {
+          held.push(() => callback(...args))
+          return 0
+        }
+        return schedule.call(browser, callback, delay, ...args)
+      }
+      return () => {
+        browser.setTimeout = schedule
+        for (const run of held.splice(0)) run()
+      }
+    })
     await page.keyboard.press('ArrowUp')
     await expect(page.getByText('Editing message', { exact: true })).toBeVisible()
     await expect.poll(value).toBe(body)
@@ -703,6 +776,15 @@ test.describe('composer geometry', () => {
       await expect.poll(caret).toBe(end + 1)
       await page.keyboard.press('ArrowLeft')
       await expect.poll(caret).toBe(end)
+      if (key === 'ArrowUp') {
+        await releasePlacement.evaluate(release => release())
+        const afterRelease = await caret()
+        if (process.env.FLUUX_E2E_EDIT_CARET_EVIDENCE && testInfo.repeatEachIndex === 0) {
+          await editor.screenshot({ caret: 'initial', path: testInfo.outputPath('after-release.png') })
+          console.log(`Edit caret: ArrowLeft ${end + 1} → ${end}; after release ${afterRelease}; end of body ${body.length}`)
+        }
+        expect(afterRelease).toBe(end)
+      }
       await page.keyboard.press(key)
       await expect.poll(async () => body.slice(0, await caret()).split('\n').length).toBe(line)
       await expect(picker).not.toBeVisible()
