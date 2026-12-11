@@ -105,6 +105,11 @@ test('standalone keyboard inputs select their actual configured engines', async 
   }
 })
 
+test('XMPP Console production changes select both standalone keyboard projects', async () => {
+  const selected = await selectProjects(['apps/fluux/src/components/XmppConsole.tsx'], discoverProjects())
+  assert.deepEqual(selected, ['modal-keyboard-chromium', 'modal-keyboard-webkit'])
+})
+
 test('routing uses the configured engine of actual unsuffixed project names', () => {
   const registry = new Map([...projects.values()].map(project => [project.name, project]))
   const selected = executionPlan(['chromium'], registry, 'chromium')
