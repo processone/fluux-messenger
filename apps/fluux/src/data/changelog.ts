@@ -46,6 +46,9 @@ export const changelog: ChangelogEntry[] = [
       type: 'fixed',
       items: [
         'Your picture returns when you reload Fluux on Settings → Profile and the session resumes',
+        'Editing your profile details or a room\'s picture now keeps the other information stored with them on the server, including details set by other apps. If Fluux cannot read what is stored, it saves nothing instead of overwriting it',
+        'The picture you publish now carries the fingerprint and size other XMPP apps expect, and Fluux stops showing your old picture once it has been removed',
+        'Reacting to a message above the newest one no longer pushes the newest message out of view when you were at the bottom of the conversation',
         'A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once',
         'Desktop: pressing Cancel reconnection beside your account now leaves you on the login screen with your saved details kept, instead of signing you straight back in',
         'Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one',
@@ -67,6 +70,7 @@ export const changelog: ChangelogEntry[] = [
         'Linux desktop: search results no longer wait on the app redrawing its panel shadow while the search runs',
         'When you copy several messages, the date headings use the language and date format you use in Fluux',
         'Web: Fluux now prepares offline access on the first online visit in a fresh Chromium profile',
+        'XMPP console: Enter and Space open or close the selected packet once per keypress, and Server Information keeps keyboard focus when it opens',
       ],
     }],
   },
