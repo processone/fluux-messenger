@@ -18,7 +18,7 @@ type Stanza = {
   getChild(name: string, xmlns: string): unknown
   toString(): string
 }
-type DemoWindow = Window & {
+type DemoWindow = {
   __demoClient: {
     stopAnimation(): void
     beginStanzaSend(stanza: Stanza, beforeWrite?: () => void): Promise<void>
@@ -28,7 +28,7 @@ type DemoWindow = Window & {
 
 async function openComposer(page: Page, context: 'chat' | 'room') {
   await bootDemo(page, '/demo.html?tutorial=false')
-  await page.evaluate(() => (window as DemoWindow).__demoClient.stopAnimation())
+  await page.evaluate(() => (window as unknown as DemoWindow).__demoClient.stopAnimation())
   if (context === 'room') {
     await page.locator('[data-nav="rooms"]').click()
     await page.getByText('Team Chat', { exact: true }).first().click()
@@ -40,7 +40,7 @@ async function openComposer(page: Page, context: 'chat' | 'room') {
 
 async function captureStanzas(page: Page) {
   await page.evaluate(ns => {
-    const win = window as DemoWindow
+    const win = window as unknown as DemoWindow
     const client = win.__demoClient
     const original = client.beginStanzaSend.bind(client)
     win.__celebrationStanzas = []
@@ -59,9 +59,9 @@ for (const context of ['chat', 'room'] as const) {
       await captureStanzas(page)
       await field.pressSequentially(command)
       await field.press('Enter')
-      await expect.poll(() => page.evaluate(() => (window as DemoWindow).__celebrationStanzas.length)).toBe(1)
+      await expect.poll(() => page.evaluate(() => (window as unknown as DemoWindow).__celebrationStanzas.length)).toBe(1)
       const wire = await page.evaluate(ns => {
-        const [raw] = (window as DemoWindow).__celebrationStanzas
+        const [raw] = (window as unknown as DemoWindow).__celebrationStanzas
         const xml = new DOMParser().parseFromString(raw, 'application/xml').documentElement
         return {
           tag: xml.localName,
