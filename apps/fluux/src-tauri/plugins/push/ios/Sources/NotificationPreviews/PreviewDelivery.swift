@@ -23,7 +23,7 @@ final class PreviewDelivery {
     private var started = Date()
     private var startedUptime: TimeInterval = 0
     /// Receives each delivery decision, for `PreviewTrace`.
-    var diagnostic: (PreviewDecision, Int?) -> Void = { _, _ in }
+    var diagnostic: (PreviewDecision, Int?, PreviewLookupDiagnostic?) -> Void = { _, _, _ in }
     var trace: (String) -> Void = { _ in }
 
     func begin(_ content: UNNotificationContent, completion: @escaping (UNNotificationContent) -> Void) {
@@ -76,7 +76,7 @@ final class PreviewDelivery {
     /// Delivers the transport-safe content without running the preview engine. `decision` is
     /// the push's only outcome in the journal, so no `noEngineResult` follows it.
     func skip(_ decision: PreviewDecision, _ reason: String) {
-        diagnostic(decision, nil)
+        diagnostic(decision, nil, nil)
         trace("no preview, \(reason)")
         finish(skipped: true)
     }
@@ -96,7 +96,7 @@ final class PreviewDelivery {
         let elapsed = Int(Date().timeIntervalSince(started) * 1000)
         // Without an archive, keep the transport-safe push content.
         if result?.archiveUnavailable == true, isCurrent() {
-            diagnostic(.archiveUnavailable, elapsed)
+            diagnostic(.archiveUnavailable, elapsed, result?.lookup)
             trace("push content, archive unavailable, \(elapsed) ms")
             completion(content)
             return
@@ -109,14 +109,15 @@ final class PreviewDelivery {
             DispatchQueue.global(qos: .utility).async { remove(identifiers) }
         }
         if let body = selected?.body, isCurrent(), let modified = content.mutableCopy() as? UNMutableNotificationContent {
-            diagnostic(.preview, elapsed)
+            diagnostic(.preview, elapsed, result?.lookup)
             trace("preview, \(result?.events.count ?? 0) events, \(elapsed) ms")
             modified.body = body
             completion(modified)
         } else {
             let reason = result == nil ? "no engine result" : !isCurrent() ? "capability changed"
                 : "nothing new to show (\(result?.events.count ?? 0) events)"
-            diagnostic(expiration ?? (!isCurrent() && result != nil ? .capabilityChanged : result?.withoutPreview ?? .noEngineResult), elapsed)
+            let decision = expiration ?? (!isCurrent() && result != nil ? .capabilityChanged : result?.withoutPreview ?? .noEngineResult)
+            diagnostic(decision, elapsed, expiration == nil && decision != .capabilityChanged ? result?.lookup : nil)
             trace("fallback, \(reason), \(selected?.removeRequests.count ?? 0) replaced, \(elapsed) ms")
             completion(content)
         }

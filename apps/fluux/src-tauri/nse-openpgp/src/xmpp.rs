@@ -73,24 +73,31 @@ impl Xmpp {
         let remaining = self
             .end
             .checked_duration_since(Instant::now())
-            .context("deadline")?;
+            .context(Reason::BudgetExpired)?;
         self.transport.socket().set_read_timeout(Some(remaining))?;
         self.transport.socket().set_write_timeout(Some(remaining))?;
         Ok(())
     }
+    fn socket_result<T>(&self, result: std::io::Result<T>) -> Result<T> {
+        let timed_out = result.as_ref().is_err_and(|e| {
+            matches!(
+                e.kind(),
+                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+            )
+        });
+        if timed_out {
+            Reason::BudgetExpired.tag(result.map_err(anyhow::Error::from))
+        } else {
+            socket_result(self.end, result)
+        }
+    }
     fn send(&mut self, text: &str) -> Result<()> {
         self.timeout()?;
-        match &mut self.transport {
-            Transport::Plain(s) => {
-                s.write_all(text.as_bytes())?;
-                s.flush()?;
-            }
-            Transport::Tls(s) => {
-                s.write_all(text.as_bytes())?;
-                s.flush()?;
-            }
-        }
-        Ok(())
+        let result = match &mut self.transport {
+            Transport::Plain(s) => s.write_all(text.as_bytes()).and_then(|_| s.flush()),
+            Transport::Tls(s) => s.write_all(text.as_bytes()).and_then(|_| s.flush()),
+        };
+        self.socket_result(result)
     }
     fn next(&mut self) -> Result<Vec<u8>> {
         loop {
@@ -104,10 +111,14 @@ impl Xmpp {
             );
             let mut buf = [0u8; 2048];
             let n = match &mut self.transport {
-                Transport::Plain(s) => s.read(&mut buf)?,
-                Transport::Tls(s) => s.read(&mut buf)?,
+                Transport::Plain(s) => s.read(&mut buf),
+                Transport::Tls(s) => s.read(&mut buf),
             };
-            ensure!(n > 0, "stream EOF");
+            let n = self.socket_result(n)?;
+            if n == 0 {
+                ensure!(Instant::now() < self.end, Reason::BudgetExpired);
+                bail!("stream EOF");
+            }
             self.received += n;
             ensure!(self.received <= 1024 * 1024, "wire budget");
             ensure!(
@@ -147,6 +158,15 @@ impl Xmpp {
             ensure!(node.name != "error", "stream error");
         }
         bail!("unrelated stanzas")
+    }
+}
+fn socket_result<T>(end: Instant, result: std::io::Result<T>) -> Result<T> {
+    // Only the overall budget is a deadline; an earlier per-address timeout is not.
+    let result = result.map_err(anyhow::Error::from);
+    if Instant::now() >= end {
+        Reason::BudgetExpired.tag(result)
+    } else {
+        result
     }
 }
 fn frame_end(bytes: &[u8]) -> Result<Option<usize>> {
@@ -407,7 +427,9 @@ pub(crate) fn fetch(
     cancelled: Arc<AtomicBool>,
     issued: &mut Option<FastToken>,
 ) -> Result<Batch> {
-    each_endpoint(r, end, cancelled, Purpose::Session, issued, fetch_settled)
+    each_endpoint(r, end, cancelled, Purpose::Session, issued, |x, r| {
+        Reason::ResponseFailed.tag(fetch_settled(x, r))
+    })
 }
 /// Signs in with the password only and returns the FAST token the server issues for the
 /// extension's user agent.
@@ -449,12 +471,12 @@ fn each_endpoint<T>(
             && r.endpoints.len() <= 8
             && r.password.len() <= 4096
             && r.user_agent_id.len() <= 64,
-        "fetch config"
+        Reason::InvalidRequest
     );
-    let floor = minimum(r)?;
+    let floor = Reason::PolicyUnsupported.tag(minimum(r))?;
     // Built before any socket exists: a provider that cannot offer the floor is this device's
     // limit, reported as such, and never mistaken for a server or network outcome.
-    let tls = Arc::new(config(r, floor)?);
+    let tls = Arc::new(Reason::NegotiationFailed.tag(config(r, floor))?);
     let wire = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     // Endpoints offering FAST come first, so a stored token is used and renewed; a session
     // falls back to the plain sign-in only when no endpoint offers FAST (XEP-0484).
@@ -474,7 +496,7 @@ fn each_endpoint<T>(
         for endpoint in &r.endpoints {
             ensure!(
                 Instant::now() < end && !cancelled.load(Ordering::Relaxed),
-                "deadline"
+                Reason::BudgetExpired
             );
             match on_endpoint(
                 r,
@@ -525,14 +547,17 @@ fn on_endpoint<T>(
     (floor, tls): (Minimum, &Arc<rustls::ClientConfig>),
     then: fn(&mut Xmpp, &Request) -> Result<T>,
 ) -> Result<T> {
-    let address: SocketAddr = endpoint.address.parse()?;
+    let address: SocketAddr = endpoint.address.parse().context(Reason::InvalidRequest)?;
     #[cfg(feature = "synthetic-lab")]
     ensure!(address.ip().is_loopback(), "laboratory loopback only");
     let remaining = end
         .checked_duration_since(Instant::now())
-        .context("deadline")?
+        .context(Reason::BudgetExpired)?
         .min(Duration::from_secs(2));
-    let socket = TcpStream::connect_timeout(&address, remaining)?;
+    let socket = Reason::ConnectionFailed.tag(socket_result(
+        end,
+        TcpStream::connect_timeout(&address, remaining),
+    ))?;
     socket.set_nodelay(true)?;
     let _deadline = Deadline::new(&socket, end, cancelled.clone())?;
     let mut x = Xmpp {
@@ -547,47 +572,56 @@ fn on_endpoint<T>(
         esc(&r.domain.to_lowercase())
     );
     if !endpoint.direct_tls {
-        x.send(&opening)?;
-        let features = x.features()?;
-        // A reachable server that offers no upgrade cannot meet a numbered floor; that is a policy outcome.
-        if features
-            .child("starttls", "urn:ietf:params:xml:ns:xmpp-tls")
-            .is_none()
-        {
-            if floor != Minimum::None {
+        Reason::NegotiationFailed.tag((|| {
+            x.send(&opening)?;
+            let features = x.features()?;
+            // A reachable server that offers no upgrade cannot meet a numbered floor; that is a policy outcome.
+            if features
+                .child("starttls", "urn:ietf:params:xml:ns:xmpp-tls")
+                .is_none()
+            {
+                if floor != Minimum::None {
+                    return Err(PolicyRefused.into());
+                }
+                bail!("STARTTLS required");
+            }
+            x.send("<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>")?;
+            let proceed = stanza(&x.next()?)?;
+            if floor != Minimum::None
+                && proceed.name == "failure"
+                && proceed.ns == "urn:ietf:params:xml:ns:xmpp-tls"
+            {
                 return Err(PolicyRefused.into());
             }
-            bail!("STARTTLS required");
-        }
-        x.send("<starttls xmlns='urn:ietf:params:xml:ns:xmpp-tls'/>")?;
-        let proceed = stanza(&x.next()?)?;
-        if floor != Minimum::None
-            && proceed.name == "failure"
-            && proceed.ns == "urn:ietf:params:xml:ns:xmpp-tls"
-        {
-            return Err(PolicyRefused.into());
-        }
-        ensure!(
-            proceed.name == "proceed"
-                && proceed.ns == "urn:ietf:params:xml:ns:xmpp-tls"
-                && x.pending.iter().all(u8::is_ascii_whitespace),
-            "STARTTLS rejected"
-        );
-        x.pending.clear();
+            ensure!(
+                proceed.name == "proceed"
+                    && proceed.ns == "urn:ietf:params:xml:ns:xmpp-tls"
+                    && x.pending.iter().all(u8::is_ascii_whitespace),
+                "STARTTLS rejected"
+            );
+            x.pending.clear();
+            Ok(())
+        })())?;
     }
     let Transport::Plain(socket) = x.transport else {
         unreachable!()
     };
     let name = match r.trusted_fingerprint {
-        Some(_) => preview_certificate_name(&endpoint.tls_name)?,
+        Some(_) => {
+            preview_certificate_name(&endpoint.tls_name).context(Reason::NegotiationFailed)?
+        }
         None => endpoint.tls_name.clone(),
     };
-    let connection = rustls::ClientConnection::new(
-        tls.clone(),
-        rustls::pki_types::ServerName::try_from(name)?,
-    )?;
+    let name = rustls::pki_types::ServerName::try_from(name).context(Reason::NegotiationFailed)?;
+    let connection =
+        rustls::ClientConnection::new(tls.clone(), name).context(Reason::NegotiationFailed)?;
     let mut tls = rustls::StreamOwned::new(connection, socket);
-    enforce(&mut tls, floor, r.trusted_fingerprint.is_some())?;
+    let handshake = enforce(&mut tls, floor, r.trusted_fingerprint.is_some());
+    if Instant::now() >= end && handshake.as_ref().is_err_and(|e| e.is::<std::io::Error>()) {
+        Reason::BudgetExpired.tag(handshake)?;
+    } else {
+        Reason::NegotiationFailed.tag(handshake)?;
+    }
     // The account's policy can change while this socket was being set up, so an attempt already
     // retired stops here. The check is not atomic with the header write below, which carries no
     // credential; each credential write is admitted and written under the gate.
@@ -600,9 +634,29 @@ fn on_endpoint<T>(
         &format!(" from='{}' version=", esc(&r.wire_account())),
         1,
     );
-    x.send(&secured)?;
-    let features = x.features()?;
-    sasl::sign_in(&mut x, r, &features, &secured, (purpose, fast_only), issued)?;
+    // With no floor or pin, the first secured write also drives the TLS handshake.
+    let first_write = x.send(&secured);
+    let tls_error = first_write.as_ref().is_err_and(|e| {
+        e.downcast_ref::<std::io::Error>()
+            .and_then(|io| io.get_ref())
+            .is_some_and(|inner| inner.is::<rustls::Error>())
+    });
+    let negotiating = matches!(&x.transport, Transport::Tls(tls) if tls.conn.is_handshaking());
+    let phase = if tls_error || negotiating {
+        Reason::NegotiationFailed
+    } else {
+        Reason::ExchangeFailed
+    };
+    phase.tag(first_write)?;
+    let features = Reason::ExchangeFailed.tag(x.features())?;
+    Reason::ExchangeFailed.tag(sasl::sign_in(
+        &mut x,
+        r,
+        &features,
+        &secured,
+        (purpose, fast_only),
+        issued,
+    ))?;
     then(&mut x, r)
 }
 /// Delays before re-querying an archive that holds nothing new yet.
@@ -620,7 +674,8 @@ const SETTLE_RECENT_SECS: i64 = 25;
 /// right away misses the pushed message. Re-query until an unhandled entry from
 /// just before the push appears; older unhandled entries do not stand in for it.
 fn fetch_settled(x: &mut Xmpp, r: &Request) -> Result<Batch> {
-    let recent = chrono::DateTime::parse_from_rfc3339(&r.window_end)?
+    let recent = chrono::DateTime::parse_from_rfc3339(&r.window_end)
+        .context(Reason::InvalidRequest)?
         - chrono::Duration::seconds(SETTLE_RECENT_SECS);
     let mut batch = fetch_pages(x, r)?;
     for delay in SETTLE_DELAYS {
@@ -672,11 +727,13 @@ pub(crate) struct Batch {
     pub complete: bool,
 }
 fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
-    let start = chrono::DateTime::parse_from_rfc3339(&r.window_start)?;
-    let end = chrono::DateTime::parse_from_rfc3339(&r.window_end)?;
+    let start =
+        chrono::DateTime::parse_from_rfc3339(&r.window_start).context(Reason::InvalidRequest)?;
+    let end =
+        chrono::DateTime::parse_from_rfc3339(&r.window_end).context(Reason::InvalidRequest)?;
     ensure!(
         start <= end && end.signed_duration_since(start).num_seconds() <= 72 * 3600,
-        "eligibility window"
+        Reason::InvalidRequest
     );
     let mut before = String::new();
     let mut pages = Vec::new();
@@ -686,7 +743,7 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
         r.known_ids.len() <= 4096
             && r.known_ids.iter().all(|id| xml::valid_id(id))
             && serde_json::to_vec(&r.known_ids)?.len() <= 256 * 1024,
-        "known ID budget"
+        Reason::InvalidRequest
     );
     let known: std::collections::HashSet<_> = r.known_ids.iter().collect();
     for page in 0..5 {
@@ -720,7 +777,7 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
             }
             if node.child("result", "urn:xmpp:mam:2").is_some() {
                 scanned += 1;
-                ensure!(scanned <= 20, "page size");
+                ensure!(scanned <= 20, Reason::PageSize);
             }
             if let Some(entry) = archived_ox(&node, r, &query)? {
                 ensure!(
@@ -730,11 +787,11 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
                 if !known.contains(&entry.uid) {
                     attempts += 1;
                 }
-                ensure!(attempts <= 20, "classification budget");
+                ensure!(attempts <= 20, Reason::UnhandledCount);
                 entries.push(entry);
             }
         }
-        let (complete, first) = finished.context("MAM incomplete")?;
+        let (complete, first) = finished.context(Reason::StanzaCount)?;
         pages.push(entries);
         if complete {
             return Ok(Batch {
@@ -744,7 +801,7 @@ fn fetch_pages(x: &mut Xmpp, r: &Request) -> Result<Batch> {
         }
         ensure!(
             xml::valid_id(&first) && first != before && scanned > 0,
-            "pagination stalled"
+            Reason::CursorStalled
         );
         before = first;
     }

@@ -7,7 +7,8 @@ Nothing is uploaded automatically. Cancelling the sheet sends nothing.
 The local App Group journal keeps at most 200 entries for a 48-hour window. One
 notification can produce several entries. It records only the exact app/extension
 version and build, Unix time in seconds, an allowlisted decision, elapsed
-milliseconds when available, an allowlisted transport category on preview
+milliseconds when available, an allowlisted lookup outcome when Rust returns one,
+an allowlisted transport category on preview
 decisions (see [Transport category](#transport-category)), and a fresh random UUID
 correlating that processing run. App and extension runs get independent markers;
 these are not message or notification request identifiers. There are no message bodies, correspondents,
@@ -65,6 +66,32 @@ skips before that step (`groupChat`, `notEncrypted`, `noSender`, `previewsOff`,
 `previewsHidden`, `capabilityChanged` or `windowUnavailable`) records `received` and
 that one preview decision only, never a trailing `noEngineResult`. Widget decisions
 recorded for the same push are separate and share its correlation.
+
+## Lookup outcome
+
+When Rust returns a lookup result that still belongs to the current preview
+attempt, the decision carries an optional `lookup` object with `stage`, `reason`,
+and monotonic `elapsedMs`. This is the time spent in Rust, not the end-to-end
+`durationMs`, which also covers Swift preparation and handoff. Older entries,
+Swift skips, revoked attempts and expirations that receive no current Rust
+result do not have `lookup`.
+
+| Stage | Reasons |
+| --- | --- |
+| `complete` | `finished` (the scan completed; not necessarily a readable preview) |
+| `preparation` | `invalidRequest` |
+| `connect` | `connectionFailed` |
+| `tls` | `negotiationFailed`, `certificateRejected`, `policyRefused`, `policyUnsupported` |
+| `authentication` | `capabilityRetired`, `exchangeFailed`, `credentialsRefused`, `fastUnavailable` |
+| `mamQuery` | `responseFailed`, `archiveUnavailable` |
+| `mamPagination` | `cursorStalled` |
+| `mamLimit` | `pageCount`, `pageSize`, `unhandledCount`, `stanzaCount` |
+| `deadline` | `budgetExpired`, `cancelled` |
+
+These are the terminal outcome of the lookup, not a record of each endpoint or
+retry. `deadline / budgetExpired` identifies Rust's existing lookup budget, not
+a per-address TCP timeout or Swift's separate `deadline` decision. The export
+includes no account, message, server error text or credentials.
 
 ## Transport category
 

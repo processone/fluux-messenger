@@ -39,6 +39,7 @@ final class NotificationDiagnostic {
         let durationMs: Int?
         /// Only on a preview decision of a push whose body went through the transport step.
         var transport: NotificationContent.Transport? = nil
+        var lookup: PreviewLookupDiagnostic? = nil
     }
     private var db: OpaquePointer?
     private let root: URL
@@ -197,6 +198,7 @@ enum PreviewTrace {
         let time: TimeInterval
         var durationMs: Int? = nil
         var transport: NotificationContent.Transport? = nil
+        var lookup: PreviewLookupDiagnostic? = nil
     }
     /// Owned by the app's mirror queue. Targets are bounded in memory and checked within the journal's time window.
     /// Observe the read now, but inspect its effect after publication, not during the 500 ms debounce.
@@ -287,7 +289,7 @@ enum PreviewTrace {
             guard let store = try? NotificationDiagnostic(root: root) else { return }
             let entries = events.map {
                 NotificationDiagnostic.Entry(version: version, time: $0.time, correlation: correlation,
-                                             decision: $0.decision, durationMs: $0.durationMs, transport: $0.transport)
+                                             decision: $0.decision, durationMs: $0.durationMs, transport: $0.transport, lookup: $0.lookup)
             }
             try? store.append(entries, session: session)
         }

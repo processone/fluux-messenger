@@ -19,6 +19,36 @@ struct PreviewResult: Codable {
     var fastToken: IssuedToken? = nil
     /// The server refused the FAST token the extension signed in with.
     var tokenRefused: Bool? = nil
+    var lookup: PreviewLookupDiagnostic? = nil
+
+    private enum CodingKeys: String, CodingKey {
+        case events, complete, archiveUnavailable, fastToken, tokenRefused
+    }
+}
+
+extension PreviewResult {
+    static func decode(preview: Data, lookup: Data) throws -> PreviewResult {
+        let decoder = JSONDecoder()
+        var result = try decoder.decode(Self.self, from: preview)
+        // Missing or unreadable telemetry must not suppress a preview or a token update.
+        result.lookup = try? decoder.decode(PreviewLookupDiagnostic.self, from: lookup)
+        return result
+    }
+}
+
+/// The Rust lookup contributes only these codes and a monotonic duration to the journal.
+struct PreviewLookupDiagnostic: Codable, Equatable {
+    enum Stage: String, Codable {
+        case complete, preparation, connect, tls, authentication, mamQuery, mamPagination, mamLimit, deadline
+    }
+    enum Reason: String, Codable {
+        case finished, invalidRequest, connectionFailed, negotiationFailed, certificateRejected, policyRefused, policyUnsupported
+        case capabilityRetired, exchangeFailed, credentialsRefused, fastUnavailable, responseFailed, archiveUnavailable
+        case cursorStalled, pageCount, pageSize, unhandledCount, stanzaCount, budgetExpired, cancelled
+    }
+    let stage: Stage
+    let reason: Reason
+    let elapsedMs: UInt64
 }
 struct IssuedToken: Codable {
     let token: String

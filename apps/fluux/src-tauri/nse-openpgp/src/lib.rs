@@ -21,6 +21,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+mod diagnostic;
+use diagnostic::{LookupDiagnostic, Reason};
 mod event;
 pub mod identity;
 mod xml;
@@ -107,6 +109,8 @@ pub struct Outcome {
     #[serde(rename = "archiveUnavailable")]
     pub archive_unavailable: bool,
     pub elapsed_ms: f64,
+    #[serde(skip)]
+    pub lookup: LookupDiagnostic,
     #[serde(rename = "fastToken", skip_serializing_if = "Option::is_none")]
     pub fast_token: Option<FastToken>,
     /// The server refused the FAST token in the request, so the caller must stop using it.
@@ -265,17 +269,17 @@ pub fn run(r: &Request, cancelled: Arc<AtomicBool>) -> Outcome {
     let result = (|| {
         ensure!(
             r.opt_in && xml::bare_jid(&r.account) && xml::bare_jid(&r.sender),
-            "disabled or invalid account"
+            Reason::InvalidRequest
         );
-        ensure!(r.peers.contains_key(&r.sender), "unknown sender");
-        ensure!(!cancelled.load(Ordering::Relaxed), "cancelled");
-        let prepared = Prepared::new(r)?;
+        ensure!(r.peers.contains_key(&r.sender), Reason::InvalidRequest);
+        ensure!(!cancelled.load(Ordering::Relaxed), Reason::Cancelled);
+        let prepared = Reason::InvalidRequest.tag(Prepared::new(r))?;
         let batch = xmpp::fetch(r, end, cancelled.clone(), &mut issued)?;
         let mut events = Vec::new();
         for entry in batch.entries {
             ensure!(
                 Instant::now() < end && !cancelled.load(Ordering::Relaxed),
-                "deadline"
+                Reason::BudgetExpired
             );
             let kind = if r.known_ids.contains(&entry.uid) {
                 EventKind::AlreadyHandled
@@ -299,18 +303,26 @@ pub fn run(r: &Request, cancelled: Arc<AtomicBool>) -> Outcome {
         }
         ensure!(
             Instant::now() < end && !cancelled.load(Ordering::Relaxed),
-            "deadline"
+            Reason::BudgetExpired
         );
         Ok::<_, anyhow::Error>((events, batch.complete))
     })();
+    let reason = match &result {
+        Ok((_, true)) => Reason::Finished,
+        // The fetcher returns an empty incomplete batch when it reaches the page cap.
+        Ok((_, false)) => Reason::PageCount,
+        Err(error) => Reason::failure(error, cancelled.load(Ordering::Relaxed)),
+    };
     let refused = token_refused(r, &result);
+    let elapsed = start.elapsed();
     Outcome {
         events: result.as_ref().map(|v| v.0.clone()).unwrap_or_default(),
         archive_unavailable: result
             .as_ref()
             .is_err_and(|e| e.is::<xmpp::ArchiveUnavailable>()),
         complete: result.map(|v| v.1).unwrap_or(false),
-        elapsed_ms: start.elapsed().as_secs_f64() * 1000.,
+        elapsed_ms: elapsed.as_secs_f64() * 1000.,
+        lookup: LookupDiagnostic::new(reason, elapsed),
         fast_token: issued,
         token_refused: refused,
     }
@@ -376,8 +388,10 @@ impl GateContext {
     }
 }
 /// # Safety
-/// `handle` is live. Input/output are non-overlapping readable/writable regions of their
-/// respective lengths and remain valid until the call returns; `context` stays valid and thread-safe for `gate` until the call returns.
+/// `handle` is live. Input, output and lookup must be non-overlapping readable/writable
+/// regions of their respective lengths and remain valid until the call returns. `lookup` is
+/// optional, and receives zero-terminated JSON when it has room. `context` stays valid and
+/// thread-safe for `gate` until the call returns.
 #[no_mangle]
 pub unsafe extern "C" fn fluux_nse_preview_gated(
     handle: *mut Arc<AtomicBool>,
@@ -385,11 +399,18 @@ pub unsafe extern "C" fn fluux_nse_preview_gated(
     len: usize,
     output: *mut u8,
     capacity: usize,
+    lookup: *mut u8,
+    lookup_capacity: usize,
     gate: NativeGate,
     context: *mut std::ffi::c_void,
 ) -> usize {
     let context = GateContext(context);
-    preview(handle, input, len, output, capacity, move |write| {
+    let lookup = if lookup.is_null() {
+        &mut []
+    } else {
+        std::slice::from_raw_parts_mut(lookup, lookup_capacity)
+    };
+    preview(handle, input, len, output, capacity, lookup, move |write| {
         context.admit(gate, write)
     })
 }
@@ -399,8 +420,12 @@ unsafe fn preview(
     len: usize,
     output: *mut u8,
     capacity: usize,
+    lookup: &mut [u8],
     gate: impl Fn(&mut dyn FnMut()) -> bool + Send + Sync + 'static,
 ) -> usize {
+    if let Some(first) = lookup.first_mut() {
+        *first = 0;
+    }
     if handle.is_null() || input.is_null() || output.is_null() || len > 1024 * 1024 {
         return 0;
     }
@@ -409,13 +434,21 @@ unsafe fn preview(
         return 0;
     };
     request.gate = Some(Arc::new(gate));
-    let Ok(bytes) = serde_json::to_vec(&run(&request, (*handle).clone())) else {
+    let outcome = run(&request, (*handle).clone());
+    let Ok(bytes) = serde_json::to_vec(&outcome) else {
         return 0;
     };
     if bytes.len() > capacity {
         return 0;
     }
     std::ptr::copy_nonoverlapping(bytes.as_ptr(), output, bytes.len());
+    // Telemetry must not consume any of the original preview and token result capacity.
+    if let Ok(diagnostic) = serde_json::to_vec(&outcome.lookup) {
+        if diagnostic.len() < lookup.len() {
+            lookup[..diagnostic.len()].copy_from_slice(&diagnostic);
+            lookup[diagnostic.len()] = 0;
+        }
+    }
     bytes.len()
 }
 #[cfg(test)]
@@ -473,6 +506,7 @@ mod token_refusal {
                 complete: false,
                 archive_unavailable: false,
                 elapsed_ms: 0.,
+                lookup: LookupDiagnostic::new(Reason::CredentialsRefused, Duration::ZERO),
                 fast_token: None,
                 token_refused,
             })
