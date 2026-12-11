@@ -431,11 +431,20 @@ describe('marking a message the server never confirmed', () => {
     }
   })
 
-  it.each([undefined, 'different-trip'])('keeps a restored retry when a reused client ID belongs to an archive row with origin %s', async originId => {
+  it.each(['legacy delivery', 'legacy deletion', 'different origin'] as const)('keeps the only retry copy through a reused client ID and %s', async mode => {
     const message = await leaveDisplacedOutgoingSource()
-    await cache.saveMessages('chat', [{ ...message, originId, stanzaId: 'different-trip-in-archive', body: 'I booked a later train', attachment: undefined }])
+    const legacy = { ...message, originId: mode === 'different origin' ? 'different-trip' : undefined,
+      stanzaId: 'different-trip-in-archive', body: 'I booked a later train', attachment: undefined,
+      isRetracted: mode === 'legacy deletion' }
+    await cache.saveMessages('chat', [legacy])
     reopenChatSnapshot()
     await vi.waitFor(() => expect(chatStore.getState().conversations.get(CHAT)?.lastMessage?.body).toBe('I will wait by the clock'))
+    expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(message.body)
+    if (mode === 'legacy delivery') {
+      chatStore.getState().updateLastMessagePreview(CHAT, legacy)
+      await expect(mark()).resolves.toBe(false)
+      expect(await cache.getMessage('chat', CHAT, legacy.id, legacy)).toMatchObject({ body: legacy.body })
+    }
     expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(message.body)
     expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(TRAVEL_ATTACHMENT.url)
   })
@@ -567,6 +576,83 @@ describe('marking a message the server never confirmed', () => {
       lookup.mockRestore()
       unsubscribe()
     }
+  })
+
+  it.each(['sidebar preview', 'restored sidebar', 'cache peek'] as const)('redacts an exact stanza ID restored from disk before returning a %s', async surface => {
+    const message = lost({ stanzaId: 'trip-in-archive', body: 'Here are the train tickets', attachment: TRAVEL_ATTACHMENT })
+    if (surface === 'restored sidebar') chatStore.getState().updateLastMessagePreview(CHAT, message)
+    await recordRetractionBeforeTargetIsCached(message.stanzaId!)
+    const revealed: string[] = []
+    const unsubscribe = chatStore.subscribe(state => {
+      const preview = state.conversations.get(CHAT)?.lastMessage
+      if (preview?.id === message.id) revealed.push(preview.body, preview.attachment?.url ?? '')
+    })
+    try {
+      reopenChatSnapshot()
+      expect(chatStore.getState().pendingRetractions.get(CHAT)).toMatchObject([{ targetId: message.stanzaId }])
+      if (surface !== 'cache peek') {
+        if (surface === 'sidebar preview') chatStore.getState().updateLastMessagePreview(CHAT, message)
+        await vi.waitFor(() => expect(chatStore.getState().conversations.get(CHAT)?.lastMessage).toMatchObject({ isRetracted: true, body: '' }))
+      } else {
+        await cache.saveMessageWithResult('chat', message)
+        const [row] = await chatStore.getState().loadMessagesFromCache(CHAT, { peek: true })
+        expect(row).toMatchObject({ isRetracted: true, body: '' })
+        expect(row.attachment).toBeUndefined()
+      }
+      expect(revealed).not.toContain(message.body)
+      expect(revealed).not.toContain(TRAVEL_ATTACHMENT.url)
+    } finally {
+      unsubscribe()
+    }
+  })
+
+  it('rechecks archive precedence after a resumed arrival waits for its duplicate lookup', async () => {
+    const message = lost({ from: CHAT, isOutgoing: false, isDelayed: true, stanzaId: 'trip-in-archive',
+      body: 'Here are the train tickets', attachment: TRAVEL_ATTACHMENT })
+    chatStore.getState().recordPendingRetraction(CHAT, message.id, CHAT)
+    reopenChatSnapshot()
+    chatStore.setState({ activeConversationId: CHAT })
+    let release!: () => void
+    const blocked = new Promise<void>(resolve => { release = resolve })
+    const find = cache.findMessageCopies
+    const duplicates = vi.spyOn(cache, 'findMessageCopies').mockImplementation(async (...[, id, row, scope]) => {
+      if (!('conversationId' in row)) throw new Error('Expected only chat lookups')
+      if (row.id === message.id) await blocked
+      const copies = await find('chat', id, row, scope)
+      return copies.filter((copy): copy is cache.ChatMessageCopy => 'conversationId' in copy.message)
+    })
+    const authoritative = { ...message, id: 'alternate-travel-update', originId: 'alternate-trip', stanzaId: message.id,
+      body: 'The service is running late', attachment: undefined }
+    try {
+      chatStore.getState().addMessage(message, { resentAfterResume: true })
+      await vi.waitFor(() => expect(duplicates).toHaveBeenCalledWith('chat', CHAT, message, ACCOUNT))
+      expect(shown()).toBeUndefined()
+      await cache.saveMessages('chat', [authoritative])
+      release()
+      await vi.waitFor(async () => {
+        expect(shown()).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+        expect(await cache.getMessage('chat', CHAT, message.id, message)).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+        expect(await cache.getMessage('chat', CHAT, authoritative.id, authoritative)).toMatchObject({ isRetracted: true, body: '' })
+      })
+    } finally {
+      release()
+      duplicates.mockRestore()
+    }
+  })
+
+  it('rechecks archive precedence before writing a provisional date-page deletion', async () => {
+    const message = lost({ stanzaId: 'trip-in-archive', body: 'Here are the train tickets', attachment: TRAVEL_ATTACHMENT })
+    await recordRetractionBeforeTargetIsCached(message.id)
+    reopenChatSnapshot()
+    const page = await chatStore.getState().reconcileHistoryMessages([message])
+    expect(page[0]).toMatchObject({ isRetracted: true, body: '' })
+    const authoritative = lost({ id: 'alternate-travel-update', originId: 'alternate-trip', stanzaId: message.id,
+      body: 'The service is running late' })
+    await cache.saveMessages('chat', [authoritative])
+    expect(await chatStore.getState().saveDateLookupPage(CHAT, page, false)).toBe(true)
+    expect(page[0]).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+    expect(await cache.getMessage('chat', CHAT, message.id, message)).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+    expect(await cache.getMessage('chat', CHAT, authoritative.id, authoritative)).toMatchObject({ isRetracted: true, body: '' })
   })
 
   it('does not return or save a date page whose deferred deletion lookup stays unavailable', async () => {

@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
+import { openDB } from 'idb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { xml, type Element } from '@xmpp/client'
 import { MAM } from './MAM'
@@ -20,6 +21,7 @@ import * as cache from '../../utils/messageCache'
 import * as searchIndex from '../../utils/searchIndex'
 import { searchStore } from '../../stores/searchStore'
 import { _clearRetractedIdentitiesForTesting } from '../../utils/retractedIdentities'
+import { loadRetractions } from '../../utils/retractionLedgerStore'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../../utils/storageScope'
 import { getRoomModerationId } from '../../utils/roomStanzaId'
 import { findMessageRowIndex, messageRowRef } from '../../utils/messageIdentity'
@@ -271,17 +273,32 @@ describe('confirmation boundary regressions', () => {
     roomStore.setState({ activeRoomJid: ROOM })
     const h = harness([{ archiveId: original.stanzaId!, message: liveOriginal() }])
     h.chat.handle(signal())
-    expect(roomStore.getState().pendingRetractions.get(ROOM)?.some(record => record.targetId === original.stanzaId) ?? false).toBe(!stanzaId)
-    if (path === 'live') h.chat.handle(liveOriginal())
-    else await h.mam.queryRoomArchive({ roomJid: ROOM, max: 1, before: '' })
-    await roomStore.getState().waitForMessageArrivals(ROOM)
+    const pending = () => roomStore.getState().pendingRetractions.get(ROOM)?.some(record => record.targetId === original.stanzaId) ?? false
+    expect(pending()).toBe(!stanzaId)
+    await loadRetractions(ACCOUNT)
+    const db = await openDB(`fluux-retraction-ledger:${ACCOUNT}`)
+    const hold = stanzaId ? undefined : db.transaction('retractions', 'readwrite')
+    let held = !!hold
+    const blocking = (async () => { if (hold) while (held) await hold.store.get(original.stanzaId!) })()
+    try {
+      if (path === 'live') h.chat.handle(liveOriginal())
+      else await h.mam.queryRoomArchive({ roomJid: ROOM, max: 1, before: '' })
+      await roomStore.getState().waitForMessageArrivals(ROOM)
+      const residents = roomStore.getState().messages.get(ROOM)!
+      const target = residents.find(message => message.id === original.id)!
+      expect(target).toMatchObject({ body: '', isRetracted: true, isModerated: true, moderationReason: 'Spam' })
+      expect(getRoomModerationId(target)).toBe(original.stanzaId)
+      expect(residents.find(message => message.id === uncertain.id)).toMatchObject({ body: uncertain.body })
+      expect(residents.find(message => message.id === uncertain.id)?.isRetracted).not.toBe(true)
+      if (hold) expect(pending()).toBe(true)
+    } finally {
+      held = false
+      await blocking
+      await hold?.done
+      db.close()
+    }
+    await vi.waitFor(() => expect(pending()).toBe(false))
     const residents = roomStore.getState().messages.get(ROOM)!
-    const target = residents.find(message => message.id === original.id)!
-    expect(target).toMatchObject({ body: '', isRetracted: true, isModerated: true, moderationReason: 'Spam' })
-    expect(getRoomModerationId(target)).toBe(original.stanzaId)
-    expect(residents.find(message => message.id === uncertain.id)).toMatchObject({ body: uncertain.body })
-    expect(residents.find(message => message.id === uncertain.id)?.isRetracted).not.toBe(true)
-    expect(roomStore.getState().pendingRetractions.get(ROOM)?.some(record => record.targetId === original.stanzaId) ?? false).toBe(false)
     expect(await resolveRoomMessageSnapshot(original)).toMatchObject({ body: '', isRetracted: true, moderationReason: 'Spam' })
     const snapshots = reconcileRoomMessageSnapshots([legacy, uncertain], residents)
     expect(snapshots[0]).toMatchObject({ body: '', isRetracted: true, moderationReason: 'Spam' })

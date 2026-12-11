@@ -54,6 +54,7 @@ import {
   roomMessageAuthor,
   roomScope,
   sameLogicalMessage,
+  sharesChatRecoveryIdentity,
   findMessageRowIndex,
   messageRowRef,
   tierKey,
@@ -621,9 +622,9 @@ export function withholdChatPreview(message: Message): Message {
 }
 
 /** A loaded sidebar preview does not authorize or consume an unresolved retraction. */
-export function reconcileVerifiedChatRetraction(message: Message, accountScope: string | null): Message {
+export function reconcileVerifiedChatRetraction(message: Message, accountScope: string | null, forRecovery = false): Message {
   const retractedAt = retractedAtForIdentity(chatScopeOf(message, accountScope), chatRetractionAliases(message),
-    record => chatRetractionRecordApplies(message, record))
+    record => chatRetractionRecordApplies(message, record) && (!forRecovery || sharesChatRecoveryIdentity(message, record)))
   if (retractedAt === undefined) return message
   return scrubRetractedContent({ ...message, isRetracted: true, retractedAt: new Date(retractedAt) })
 }
@@ -1842,6 +1843,61 @@ async function commitArchiveSignal(
   }
 }
 
+export interface ChatReplayRetraction extends MessageActor {
+  targetId: string
+  retractedAt: number
+}
+
+/** Resolve and write a provisional deletion in one archive transaction. */
+export async function commitChatReplayRetractions(
+  candidate: Message, records: readonly ChatReplayRetraction[], scopeJid: string | null,
+  page: readonly Message[] = [candidate],
+): Promise<{ message: Message; deletions: Array<{ record: ChatReplayRetraction; target: Message }> } | null> {
+  try {
+    const db = await getDB(scopeJid)
+    const tx = db.transaction([MESSAGES_STORE, ARCHIVE_SIGNALS_STORE], 'readwrite')
+    void tx.done.catch(() => {})
+    const store = tx.objectStore(MESSAGES_STORE)
+    const signals = tx.objectStore(ARCHIVE_SIGNALS_STORE)
+    const changes: Array<{ previous: StoredMessage[]; current: StoredMessage }> = []
+    const deletions: Array<{ record: ChatReplayRetraction; target: Message }> = []
+    let message = candidate
+    for (const record of records) {
+      const cached = await findChatRowsByReference(store, candidate.conversationId, record.targetId)
+      const pageMatch = resolveMessageReference(page, record.targetId, 'archive-first')
+      for (const { tier } of referenceProbes(record.targetId, 'archive-first')) {
+        if (cached?.tier !== tier && pageMatch?.tier !== tier) continue
+        const existing = cached?.tier === tier && cached.candidates.find(row => chatMessageAuthor(row, record))
+        const incoming = pageMatch?.tier === tier && pageMatch.candidates.find(row => chatMessageAuthor(row.message, record))?.message
+        const target = existing ? deserializeMessage(existing) : incoming || undefined
+        if (!target) break
+        const tombstone = scrubRetractedContent({ ...target, isRetracted: true, retractedAt: target.retractedAt ?? new Date(record.retractedAt) })
+        if (!existing && isNoLocalStore(target)) {
+          if (target === candidate) message = tombstone
+          break
+        }
+        const change = await upsertChatRowByIdentity(store, tombstone, scopeJid, page)
+        changes.push(change)
+        await scrubRetractedArchiveSignals(store, signals, candidate.conversationId,
+          correctionReferences(change.current, change.current.ids).references, scopeJid)
+        const saved = deserializeMessage(change.current)
+        deletions.push({ record, target: saved })
+        if (target === candidate || (chatMessageAuthor(target, { actorJid: candidate.from }) &&
+            (sharesChatRecoveryIdentity(candidate, target) || identityFieldsEqual(candidate, target)))) {
+          message = scrubRetractedContent({ ...candidate, isRetracted: true, retractedAt: saved.retractedAt })
+        }
+        break
+      }
+    }
+    await tx.done
+    void reconcileChatIndexChanges(changes, scopeJid)
+    return { message, deletions }
+  } catch (error) {
+    console.warn('Failed to commit a deferred chat retraction:', error)
+    return null
+  }
+}
+
 /**
  * Save a chat message to IndexedDB.
  */
@@ -2970,12 +3026,11 @@ export async function readCachedRetractions(
         verdicts[i] = candidates.some((row) => roomStanzaIdsMergeable(message, row) && row.isRetracted === true)
       } else {
         const rows = await findChatRowsByIdentity(chatRows, message)
-        verdicts[i] = rows.some((row) => row.isRetracted === true)
+        const qualified = (row: StoredMessage) => sharesChatRecoveryIdentity(message, row) &&
+          chatMessageAuthor(row, { actorJid: message.from })
+        verdicts[i] = rows.some(row => row.isRetracted === true && (!confirmDelivery || qualified(row)))
         const row = rows.length === 1 ? rows[0] : undefined
-        // A legacy archive row can reuse the same sender and client ID without confirming this send.
-        if (confirmDelivery && message.isOutgoing && row?.isOutgoing && row.stanzaId &&
-            (row.stanzaId === message.stanzaId || !!row.originId && row.originId === message.originId) &&
-            chatMessageAuthor(row, { actorJid: message.from }) && sameChatMessage(message, row)) {
+        if (confirmDelivery && message.isOutgoing && row?.isOutgoing && row.stanzaId && qualified(row)) {
           confirmedDeliveries[i] = deserializeMessage(row)
         }
       }

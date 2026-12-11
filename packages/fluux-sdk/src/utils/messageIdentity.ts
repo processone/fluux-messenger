@@ -554,6 +554,16 @@ export function sameChatMessage(a: IdentityFields, b: IdentityFields): boolean {
   return !chatArchiveConflict(a, b) && sameLogicalMessage(CHAT_SCOPE, a, b)
 }
 
+/** A reused client ID alone cannot authorize permanent cleanup of a retry copy. */
+export function sharesChatRecoveryIdentity(
+  a: Pick<IdentityFields, 'stanzaId' | 'originId'>,
+  b: Pick<IdentityFields, 'stanzaId' | 'originId'>,
+): boolean {
+  return !chatArchiveConflict(a, b) && (
+    (!!a.stanzaId && a.stanzaId === b.stanzaId) || (!!a.originId && a.originId === b.originId)
+  )
+}
+
 /**
  * The rows a room copy is the same message as, among candidates it shares
  * identity keys with — the one selection every site that merges, de-duplicates,

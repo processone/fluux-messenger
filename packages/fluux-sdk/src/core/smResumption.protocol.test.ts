@@ -866,6 +866,8 @@ describe('stream management resumption against a controlled XMPP server', { time
     })
 
     const retract = (target: string) => server.sendStanza(`<message xmlns="jabber:client" from="${bob}/phone" to="${alice}/web" type="chat" id="retract-${target}"><retract xmlns="${NS_RETRACT}" id="${target}"/></message>`)
+    const archivedChat = (id: string, body: string) => chatStanza(id, body).replace('</message>',
+      `<stanza-id xmlns="${NS_STANZA_ID}" by="${alice}" id="${id}"/></message>`)
 
     function blockChatSnapshot() {
       const read = localStorageMock.getItem.getMockImplementation()!
@@ -1267,7 +1269,7 @@ describe('stream management resumption against a controlled XMPP server', { time
       try {
         releaseLedger = await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
         chatStore.setState({ activeConversationId: bob })
-        server.sendChat(id, body)
+        server.sendStanza(archivedChat(id, body))
         await reachedWrite.promise
         expect(chatStore.getState().messages.get(bob)?.find(message => message.id === id)).toMatchObject({ isRetracted: true, body: '' })
         expect(await messageCache.getMessage('chat', bob, id)).toBeNull()
@@ -1307,7 +1309,7 @@ describe('stream management resumption against a controlled XMPP server', { time
         return false
       })
       try {
-        server.sendChat(id, body)
+        server.sendStanza(archivedChat(id, body))
         await started.promise
         await until(() => !chatStore.getState().pendingRetractions.has(bob))
         chatPersistence.flush()
@@ -1336,7 +1338,7 @@ describe('stream management resumption against a controlled XMPP server', { time
             if (message?.id === id && message.body) visible.push(message.body)
           }
         })
-        server.held = [chatStanza(id, body)]
+        server.held = [archivedChat(id, body)]
         const reopened = openReviewPage()
         try {
           await until(() => server.held.length === 0)
@@ -1379,6 +1381,48 @@ describe('stream management resumption against a controlled XMPP server', { time
       } finally {
         abandonedWrite.resolve()
         cache.mockRestore()
+      }
+    })
+
+    it('acknowledges a committed nonresident correction even when its display lookup fails twice', async () => {
+      const id = 'station-directions-original'
+      const edit = 'station-directions-edit'
+      const body = 'Meet at the rear carriage instead'
+      chatStore.getState().setActiveConversation(bob)
+      server.sendStanza(archivedChat(id, 'Meet at the front carriage'))
+      await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.stanzaId).toBe(id))
+      chatStore.getState().setActiveConversation(null)
+      const read = messageCache.readChatRetractionTargets
+      let rejected = 0
+      const lookup = vi.spyOn(messageCache, 'readChatRetractionTargets').mockImplementation(async (...args) => {
+        if (args[1] !== edit) return read(...args)
+        rejected++
+        return null
+      })
+      const shown: string[] = []
+      const unsubscribe = chatStore.subscribe(state => {
+        for (const row of [...(state.messages.get(bob) ?? []), state.conversations.get(bob)?.lastMessage]) {
+          if (row?.id === id && row.body) shown.push(row.body)
+        }
+      })
+      try {
+        retract(edit)
+        await until(() => rejected === 1)
+        expect(await readAck()).toBe(server.sent)
+        const before = server.sent
+        expect(chatStore.getState().messages.get(bob)?.some(row => row.id === id)).not.toBe(true)
+        server.sendStanza(`<message xmlns="jabber:client" from="${bob}/phone" to="${alice}/web" type="chat" id="edit-directions"><body>${body}</body>` +
+          `<replace xmlns="urn:xmpp:message-correct:0" id="${id}"/><stanza-id xmlns="${NS_STANZA_ID}" by="${alice}" id="${edit}"/></message>`)
+        await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.body).toBe(body))
+        await until(() => rejected === 3)
+        server.sendStanza(chatStanza('after-durable-edit', 'I am waiting on the platform', `${carol}/phone`))
+        await vi.waitFor(async () => expect((await messageCache.getMessage('chat', carol, 'after-durable-edit'))?.body).toBe('I am waiting on the platform'))
+        expect(await readAck()).toBe(before + 2)
+        expect(server.count('resume')).toBe(0)
+        expect(shown).not.toContain(body)
+      } finally {
+        lookup.mockRestore()
+        unsubscribe()
       }
     })
 
