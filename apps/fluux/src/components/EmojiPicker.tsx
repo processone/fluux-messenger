@@ -6,6 +6,8 @@ import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
 import { useSettingsStore, type ThemeMode } from '@/stores/settingsStore'
 import data from '@emoji-mart/data'
 import { Picker } from 'emoji-mart'
+import { pickerLabels } from '@/emoji-search/labels'
+import { loadLocalizedEmojiSearch, resolveEmojiSearchLocale } from '@/emoji-search/search'
 
 interface EmojiPickerProps {
   onSelect: (emoji: string) => void
@@ -27,9 +29,9 @@ function resolveTheme(mode: ThemeMode): 'light' | 'dark' {
 
 export function EmojiPicker({ onSelect, onClose, dynamicWidth = false, maxHeight, closeOnEscape = true }: EmojiPickerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const pickerRef = useRef<InstanceType<typeof Picker> | null>(null)
   useFloatingLayerBounds(containerRef, !dynamicWidth)
   const { i18n } = useTranslation()
+  const locale = resolveEmojiSearchLocale(i18n.resolvedLanguage)
   const themeMode = useSettingsStore((s) => s.themeMode)
   const theme = resolveTheme(themeMode)
   // Only auto-focus the search on devices with a real keyboard. On touch the
@@ -63,11 +65,10 @@ export function EmojiPicker({ onSelect, onClose, dynamicWidth = false, maxHeight
       perLine: 8,
       dynamicWidth,
       maxFrequentRows: 1,
-      locale: i18n.language.split('-')[0], // e.g. 'en' from 'en-US'
+      i18n: pickerLabels(locale),
       autoFocus: hasHover,
     })
 
-    pickerRef.current = picker
     const container = containerRef.current
     const element = picker as unknown as HTMLElement
     if (dynamicWidth) element.style.width = '100%'
@@ -75,16 +76,14 @@ export function EmojiPicker({ onSelect, onClose, dynamicWidth = false, maxHeight
       element.style.minHeight = '0'
       element.style.maxHeight = `${maxHeight}px`
     }
-    container.appendChild(picker as unknown as Node)
+    container.appendChild(element)
+    void loadLocalizedEmojiSearch(locale).then(onSearch => {
+      // A late pack must not affect a replacement picker after a language switch.
+      if (onSearch && element.isConnected) picker.update({ onSearch })
+    })
 
-    return () => {
-      pickerRef.current = null
-      // Clean up: remove the picker element
-      container.replaceChildren()
-    }
-    // Re-create picker only when theme, locale, hover capability or explicit size changes —
-    // never on callback identity (see the ref indirection above).
-  }, [theme, i18n.language, hasHover, dynamicWidth, maxHeight])
+    return () => element.remove()
+  }, [theme, locale, hasHover, dynamicWidth, maxHeight])
 
   // Escape closes the picker when it is the overlay on top. Shortcut help opened over
   // the picker closes first and the picker stays (see useCloseOnEscape).

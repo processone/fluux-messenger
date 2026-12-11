@@ -89,6 +89,7 @@ const SUITES = [
   { name: 'message-code-wrap', testMatch: 'message-code-wrap.ts' },
   { name: 'code-fullscreen', testMatch: 'code-fullscreen.ts' },
   { name: 'composer', testMatch: ['composer-geometry.ts', 'composer-transition.ts', 'composer-navigation-inset.ts', 'composer-upload-spinner.ts'] },
+  { name: 'emoji-picker-search', testMatch: 'emoji-picker-search.ts' },
   { name: 'composer-send', testMatch: 'composer-send.ts' },
   { name: 'file-drop-conversation', testMatch: 'file-drop-conversation.ts' },
   { name: 'toast-placement', testMatch: ['toast-placement.ts', 'find-notice-wrap.ts'] },
