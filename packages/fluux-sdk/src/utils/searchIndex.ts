@@ -208,6 +208,8 @@ export interface SearchIndexResult {
   stanzaId: string | undefined
   originId: string | undefined
   occupantId: string | undefined
+  ownArchiveId?: string
+  ownArchiveBy?: string
   /** Delivery evidence the room `from+id` rung reads (`firstDeliveryConflict`). */
   isDelayed?: boolean
   isOutgoing?: boolean
@@ -1600,6 +1602,8 @@ function docToResult(doc: DocEntry): SearchIndexResult {
     // them so a future edit cannot drop a tier and leave the document ownerless.
     stanzaId: doc.stanzaId,
     originId: doc.originId,
+    ownArchiveId: doc.ownArchiveId,
+    ownArchiveBy: doc.ownArchiveBy,
     occupantId: doc.occupantId,
     ...(doc.isDelayed ? { isDelayed: true } : {}),
     ...(doc.isOutgoing ? { isOutgoing: true } : {}),

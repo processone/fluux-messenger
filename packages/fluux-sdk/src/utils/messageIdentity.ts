@@ -561,6 +561,14 @@ export function chatArchivePair(message: ChatRetractionIdentity): { id: string; 
   return message.ownArchiveId && message.ownArchiveBy ? { id: message.ownArchiveId, by: message.ownArchiveBy } : undefined
 }
 
+/** A legacy stanza alias can stand in for the account archive ID only until its row knows a verified pair. */
+export function selectChatArchiveRow<T extends { stanzaId?: string } & ChatRetractionIdentity>(
+  rows: readonly T[], id: string, by: string | null,
+): T | undefined {
+  return (by ? rows.find(row => row.ownArchiveId === id && row.ownArchiveBy === by) : undefined)
+    ?? rows.find(row => row.stanzaId === id && !chatArchivePair(row))
+}
+
 /** A bare stanza ID can deduplicate chat display, but does not prove a deletion. */
 export function sharesChatRetractionProof(
   message: ChatRetractionIdentity,
@@ -741,13 +749,22 @@ export function findMessageRowIndex<T extends RowIdentityFields>(
 ): number {
   const candidates: Array<{ occupantId?: string; index: number }> = []
   messages.forEach((message, index) => {
-    if (message.id === ref.id && (!ref.stanzaId || message.stanzaId === ref.stanzaId) &&
-      (!ref.originId || message.originId === ref.originId)) {
+    if (message.id === ref.id && rowDiscriminatorsMatch(message, ref)) {
       candidates.push({ occupantId: message.occupantId, index })
     }
   })
   return selectOccupantRow(ref, candidates)?.index
-    ?? messages.findIndex(message => matchesMessageRowAlias(message.localRowRef, ref))
+    ?? messages.findIndex(message => rowAliasMatches(message, ref))
+}
+
+function rowDiscriminatorsMatch(message: RowIdentityFields, ref: MessageRowRef): boolean {
+  const archive = chatArchivePair(ref)
+  return archive ? message.ownArchiveId === archive.id && message.ownArchiveBy === archive.by
+    : (!ref.stanzaId || message.stanzaId === ref.stanzaId) && (!ref.originId || message.originId === ref.originId)
+}
+
+function rowAliasMatches(message: RowIdentityFields, ref: MessageRowRef): boolean {
+  return (!chatArchivePair(ref) || rowDiscriminatorsMatch(message, ref)) && matchesMessageRowAlias(message.localRowRef, ref)
 }
 
 /**
@@ -760,9 +777,7 @@ export function isMessageRow(
   message: RowIdentityFields,
   ref: MessageRowRef
 ): boolean {
-  return message.id === ref.id && !occupantConflict(message, ref) &&
-    (!ref.stanzaId || message.stanzaId === ref.stanzaId) &&
-    (!ref.originId || message.originId === ref.originId) || matchesMessageRowAlias(message.localRowRef, ref)
+  return message.id === ref.id && !occupantConflict(message, ref) && rowDiscriminatorsMatch(message, ref) || rowAliasMatches(message, ref)
 }
 
 export function matchesMessageRowAlias(alias: MessageRowRef | undefined, ref: MessageRowRef): boolean {
@@ -772,7 +787,11 @@ export function matchesMessageRowAlias(alias: MessageRowRef | undefined, ref: Me
 /** Whether two row refs name the same row. */
 export function sameMessageRow(a: MessageRowRef | undefined, b: MessageRowRef | undefined): boolean {
   if (!a || !b) return a === b
-  return a.id === b.id && a.occupantId === b.occupantId && a.stanzaId === b.stanzaId && a.originId === b.originId
+  if (a.id !== b.id || a.occupantId !== b.occupantId) return false
+  const archiveA = chatArchivePair(a), archiveB = chatArchivePair(b)
+  return archiveA || archiveB
+    ? archiveA?.id === archiveB?.id && archiveA?.by === archiveB?.by
+    : a.stanzaId === b.stanzaId && a.originId === b.originId
 }
 
 // =============================================================================

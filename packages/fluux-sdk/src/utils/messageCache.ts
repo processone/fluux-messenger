@@ -59,6 +59,7 @@ import {
   sharesChatRetractionProof,
   coversChatRetractionProof,
   chatArchivePair,
+  selectChatArchiveRow,
   mergedChatRetractionMask,
   type ChatRetractionIdentity,
   findMessageRowIndex,
@@ -2220,6 +2221,22 @@ async function chatGetMessageByStanzaId(
 }
 
 
+/** Resolve an account archive ID, not a generic stanza reference. */
+export async function getChatMessageByArchiveId(conversationId: string, archiveId: string): Promise<Message | null> {
+  try {
+    const scope = captureStorageScope()
+    const db = await getDB(scope.jid)
+    const store = db.transaction(MESSAGES_STORE).store
+    const verified = scope.jid ? await store.index('ownArchive').getAll([conversationId, archiveId]) : []
+    const row = selectChatArchiveRow(verified, archiveId, scope.jid)
+      ?? selectChatArchiveRow(await findChatRowsForTier(store, conversationId, 'stanzaId', archiveId), archiveId, scope.jid)
+    return row && scope.isCurrent() ? deserializeMessage(row) : null
+  } catch (error) {
+    if (isIndexedDBAvailable()) console.warn('Failed to resolve account archive ID:', error)
+    return null
+  }
+}
+
 /**
  * Options for querying messages.
  */
@@ -2392,7 +2409,9 @@ async function chatGetMessagesAround(
 ): Promise<Message[]> {
   const { before = AROUND_CONTEXT_BEFORE, after } = options
 
+  const archive = chatArchivePair(anchorRow)
   let anchor = await chatGetMessage(conversationId, anchorRow.id, anchorRow)
+  if (archive && (anchor?.ownArchiveId !== archive.id || anchor?.ownArchiveBy !== archive.by)) return []
   if (!anchor && !anchorRow.stanzaId && !anchorRow.originId) anchor = await chatGetMessageByStanzaId(conversationId, anchorRow.id)
   if (!anchor) return []
 
@@ -3562,14 +3581,9 @@ async function roomCountUnreadInArchive(
 
 /**
  * Resolve a materialized archive id — including a {@link CoverageRecord}'s
- * `countBottomId` — to its position in archive order. `parseArchiveMessage`/`parseRoomArchiveMessage` (`MAM.ts`) store this
- * id as the row's `stanzaId` (`stanzaId = parsed.stanzaId || archiveId`), so
- * the lookup goes through the stanza-id path, never the client-generated
- * `id`. Rooms reuse their own per-archive id sequence, so a bare `stanzaId`
- * index lookup could return a DIFFERENT room's row — {@link
- * roomGetMessageByStanzaId} confines it to `entityId` (room-scoping
- * footgun, see that function's doc). The chat lookup is likewise confined to
- * `entityId`.
+ * `countBottomId` — to its position in archive order. In chats the MAM result's
+ * account archive pair takes precedence over the generic stanza ID. The room
+ * lookup confines stanza IDs to their own room archive.
  *
  * Returns `null` when the id is not cached (evicted, or the coverage record
  * is stale) — the caller (`resolveCoverageBottom`) turns that into
@@ -3582,7 +3596,7 @@ export async function resolveArchivePosition(
 ): Promise<ExactPosition | null> {
   const message = isRoom
     ? await roomGetMessageByStanzaId(entityId, archiveId)
-    : await chatGetMessageByStanzaId(entityId, archiveId)
+    : await getChatMessageByArchiveId(entityId, archiveId)
   if (!message) return null
   return exactPosition(message, isRoom ? 'room' : 'chat')
 }

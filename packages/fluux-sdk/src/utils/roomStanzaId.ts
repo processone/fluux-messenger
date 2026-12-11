@@ -28,6 +28,8 @@ export function withoutLegacyRoomAuthority<T extends object>(value: T): T {
 export function messageRowRef(message: RowIdentityFields): MessageRowRef {
   return {
     id: message.id,
+    ...(!message.roomJid && !message.occupantId && message.ownArchiveId && message.ownArchiveBy
+      ? { ownArchiveId: message.ownArchiveId, ownArchiveBy: message.ownArchiveBy } : {}),
     ...(message.occupantId ? { occupantId: message.occupantId } : {}),
     ...(message.stanzaId ? { stanzaId: message.stanzaId } : {}),
     ...(!message.roomJid && !message.occupantId && !message.stanzaId && message.originId ? { originId: message.originId } : {}),

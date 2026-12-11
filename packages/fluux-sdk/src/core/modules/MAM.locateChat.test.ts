@@ -1,8 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import 'fake-indexeddb/auto'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { MAM } from './MAM'
 import type { ModuleDependencies } from './BaseModule'
 import { createMockPresenceReader } from '../test-utils'
 import type { Message } from '../types'
+import { _resetDBForTesting, saveMessages } from '../../utils/messageCache'
+import { _resetStorageScopeForTesting, setStorageScopeJid } from '../../utils/storageScope'
 
 const CHAT = 'juliet@capulet.example'
 const message = (extra: Partial<Message>): Message => ({
@@ -31,6 +34,18 @@ function setup(options: { resident?: Message; cached?: Message; archiveRow?: Mes
 }
 
 describe('locateChatMessage identity', () => {
+  it('finds a Saved occurrence by its account archive pair before following weaker aliases', async () => {
+    const account = 'romeo@montague.example'
+    setStorageScopeJid(account)
+    onTestFinished(() => { _resetDBForTesting(); _resetStorageScopeForTesting() })
+    const foreign = message({ stanzaId: 'desk-37', ownArchiveId: 'north-directions', ownArchiveBy: CHAT, body: 'Use the platform entrance' })
+    const wanted = message({ stanzaId: 'desk-37', ownArchiveId: 'north-directions', ownArchiveBy: account, body: 'Use the north entrance' })
+    expect(await saveMessages('chat', [foreign, wanted])).toBe(true)
+    const { mam } = setup({ resident: foreign })
+    expect(await mam.locateChatMessage(CHAT, { id: wanted.id, stanzaId: 'north-directions', stanzaIdBy: account, from: CHAT }))
+      .toMatchObject({ kind: 'found', source: 'cache', message: { body: wanted.body, ownArchiveBy: account } })
+  })
+
   it('rejects a cached message with another sender that shares the origin id', async () => {
     const { mam } = setup({ resident: message({ from: 'mercutio@capulet.example', originId: 'same' }) })
     const result = await mam.locateChatMessage(CHAT, { originId: 'same', from: CHAT })

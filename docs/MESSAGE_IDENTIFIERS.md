@@ -235,12 +235,14 @@ points AT A ROW therefore starts with the row's client id and carries every avai
 - the viewport report that advances the read pointer, and the pointer itself.
 
 `MessageRowRef` (`core/types/messageRow.ts`, re-exported by `utils/messageIdentity.ts`) is that currency:
-a client `id`, the optional occupant-id and `stanzaId`, and an `originId` for a direct-chat row
-without an archive ID. It is deliberately **not** a wire reference. Its `id` is always the row's
-own client ID, never replaced by an archive ID.
-Resolving one (`findMessageRowIndex`) walks no tier ladder: every supplied archive discriminator
-must match the candidate. DOM handles carry that discriminator so distinct archive rows remain
-separate when one author reuses a client ID. Older references retain their selection rule.
+a client `id`, the optional occupant-id and `stanzaId`, the verified `ownArchiveId`/`ownArchiveBy`
+pair for a direct-chat archive row, and an `originId` for a chat row without an archive ID. It is
+deliberately **not** a wire reference. Its `id` is always the row's own client ID, never replaced
+by an archive ID.
+Resolving one (`findMessageRowIndex`) walks no tier ladder. A direct-chat archive pair must match
+both fields; otherwise the supplied legacy discriminators must match. DOM handles, cache windows,
+and Search and Saved jumps retain the pair, so distinct archive rows remain separate even when
+both client and generic stanza IDs are reused. Older references retain their selection rule.
 
 The deprecated `unconfirmed` property remains readable for compatibility with saved references,
 DOM handles and read pointers. Its value does not distinguish messages; `true`, `false` and an
@@ -466,7 +468,9 @@ What a caller should do with a missing archive id:
 - **Do not compare archive ids from different archives.** A message can carry several
   `<stanza-id>`; only the one stamped `by` the archive you are addressing is meaningful there
   (`messagingUtils.ts`). Comparing across archives, or across rooms, is what the room
-  scoping exists to prevent (`messageIdentity.ts`, `messageCache.ts`).
+  scoping exists to prevent (`messageIdentity.ts`, `messageCache.ts`). A MAM coverage bound or
+  displayed marker in a direct chat names the account archive. Look up its verified pair first;
+  use the generic stanza ID only for a legacy row without a known archive pair.
 - **Do not establish identity from a clock alone.** Archive or occupant disagreement separates
   occurrences. Timestamp equality only corroborates the other evidence required for legacy room
   confirmation (§2); missing proof can keep uncertain rows separate. The delivery-channel clause

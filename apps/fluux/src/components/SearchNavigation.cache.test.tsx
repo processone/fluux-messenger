@@ -1,18 +1,19 @@
 /** @vitest-environment jsdom */
 import 'fake-indexeddb/auto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { MemoryRouter } from 'react-router'
-import { clearAllMessages, saveMessages } from '@fluux/sdk/cache'
-import { roomStore } from '@fluux/sdk/stores'
+import { clearAllMessages, getMessages, getMessagesAround, saveMessages } from '@fluux/sdk/cache'
+import { chatStore, roomStore, searchStore } from '@fluux/sdk/stores'
 import { useRoomStore } from '@fluux/sdk/react'
-import { messageRowRef, useSearch, type RoomMessage, type SearchResult } from '@fluux/sdk'
+import { messageRowRef, rebuildSearchIndex, useSearch, type Message, type RoomMessage, type SearchResult } from '@fluux/sdk'
 import { roomMessageFixture } from '@/test-utils/roomMessages'
 import { useNavigateToTarget } from '@/hooks/useNavigateToTarget'
 import { scrollStateManager } from '@/utils/scrollStateManager'
 import { SearchContextView } from './SearchContextView'
 import { MessageList } from './conversation/MessageList'
+import { _resetDBForTesting as reopenMessageCache } from '../../../../packages/fluux-sdk/src/utils/messageCache'
 import { messageRowId } from './conversation/messageRowIdentity'
 
 vi.unmock('@fluux/sdk/react')
@@ -91,3 +92,63 @@ it.each(['occupant-row:["wire","peer"]', 'archive-row:["wire","peer","archive"]'
     await waitFor(() => expect(live.querySelector<HTMLElement>('.message-highlight')?.dataset.messageId).toBe(literal))
   },
 )
+
+// FLM-1236: reopening the cache and jumping on either search hit must keep both archive occurrences.
+it('renders both reopened chat rows and opens each Search hit in its own cache window', async () => {
+  const conversationId = 'travel@example.com'
+  const first: Message = { type: 'chat', conversationId, from: conversationId, id: 'rail-directions',
+    stanzaId: 'desk-37', originId: undefined, ownArchiveId: 'platform-directions', ownArchiveBy: 'romeo@montague.example',
+    body: 'Use the platform entrance', timestamp: new Date(2_000), isOutgoing: false }
+  const second: Message = { ...first, ownArchiveId: 'north-directions', body: 'Use the north entrance', timestamp: new Date(7_000) }
+  expect(await saveMessages('chat', [first, second])).toBe(true)
+  reopenMessageCache()
+  await rebuildSearchIndex()
+  searchStore.getState().search('entrance')
+  await waitFor(() => expect(searchStore.getState().results.map(hit => hit.body).sort()).toEqual([second.body, first.body]))
+  const hits = searchStore.getState().results
+  expect(hits).toEqual(expect.arrayContaining([first, second].map(row => expect.objectContaining({
+    body: row.body, ownArchiveId: row.ownArchiveId, ownArchiveBy: row.ownArchiveBy,
+  }))))
+  const reopened = await getMessages('chat', conversationId, { limit: 10 })
+  const { container, unmount } = render(<MessageList conversationId={conversationId} timeline={{ messages: reopened }}
+    renderMessage={message => <span>{message.body}</span>} />)
+  expect([...container.querySelectorAll('.message-row')].map(row => row.textContent)).toEqual([first.body, second.body])
+  unmount()
+
+  const preview = vi.fn()
+  function ChatAndPreview({ hit }: { hit: SearchResult }) {
+    vi.mocked(useSearch).mockReturnValue({ ...vi.mocked(useSearch).getMockImplementation()!(), previewResult: hit,
+      query: 'entrance', setPreviewResult: preview })
+    return <MemoryRouter><SearchContextView /></MemoryRouter>
+  }
+  const shown = render(<ChatAndPreview hit={hits[0]} />)
+  try {
+    for (const hit of hits) {
+      shown.rerender(<ChatAndPreview hit={hit} />)
+      await waitFor(() => {
+        const highlighted = shown.container.querySelectorAll('.message-row.message-highlight-persistent')
+        expect(highlighted).toHaveLength(1)
+        expect(highlighted[0].textContent).toContain(hit.body)
+      })
+      fireEvent.click(screen.getByText('search.goToMessage'))
+      const target = chatStore.getState().targetMessageId
+      expect(typeof target).toBe('object')
+      const ref = typeof target === 'string' || target === null ? { id: String(target) } : target
+      const [row] = await getMessagesAround('chat', conversationId, ref, { before: 0, after: 0 })
+      expect(row?.body).toBe(hit.body)
+    }
+
+    // Search can read the previous index entries before the deletion reaches the index.
+    expect(await saveMessages('chat', [{ ...first, body: '', isRetracted: true, retractedAt: new Date(8_000) }])).toBe(true)
+    reopenMessageCache()
+    const afterDeletion = await getMessages('chat', conversationId, { limit: 10 })
+    const deleted = afterDeletion.filter(message => message.isRetracted)
+    expect(deleted).toMatchObject([{ ownArchiveId: first.ownArchiveId, body: '' }])
+    act(() => chatStore.setState({ messages: new Map([[conversationId, deleted]]) }))
+    searchStore.getState().search('entrance')
+    await waitFor(() => expect(searchStore.getState().results.map(hit => hit.body)).toEqual([second.body]))
+  } finally {
+    chatStore.getState().reset()
+    searchStore.getState().clearSearch()
+  }
+})

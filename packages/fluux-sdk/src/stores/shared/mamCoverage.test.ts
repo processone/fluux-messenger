@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import type { Message, RoomMessage } from '../../core/types'
-import { _resetStorageScopeForTesting } from '../../utils/storageScope'
+import { _resetStorageScopeForTesting, setStorageScopeJid } from '../../utils/storageScope'
 // Must import after fake-indexeddb/auto
 import * as messageCache from '../../utils/messageCache'
 import {
@@ -413,6 +413,24 @@ describe('resolveCoverageBottom', () => {
     await messageCache.saveMessage('chat', mockMessage({ stanzaId: 'archive-42', timestamp: new Date(9000) }))
     const out = await resolveCoverageBottom(CONV, { bottomId: 'archive-42' }, false)
     expect(out).toEqual({ role: 'exact', timestamp: 9000, tiebreak: { kind: 'chat', id: 'client-id-1' } })
+  })
+
+  it('resolves an account archive bound without using a foreign stanza alias', async () => {
+    const account = 'romeo@montague.example'
+    setStorageScopeJid(account)
+    const bound = { bottomId: 'archive-42' }
+    await messageCache.saveMessages('chat', [
+      mockMessage({ id: 'foreign-alias', stanzaId: bound.bottomId, ownArchiveId: 'archive-11',
+        ownArchiveBy: account, timestamp: new Date(5000) }),
+      mockMessage({ id: 'foreign-archive', stanzaId: bound.bottomId, ownArchiveId: bound.bottomId,
+        ownArchiveBy: CONV, timestamp: new Date(6000) }),
+    ])
+    expect(await resolveCoverageBottom(CONV, bound, false)).toBe('unresolvable')
+    await messageCache.saveMessage('chat', mockMessage({ id: 'real-bound', stanzaId: 'peer-stamp',
+      ownArchiveId: bound.bottomId, ownArchiveBy: account, timestamp: new Date(9000) }))
+    expect(await resolveCoverageBottom(CONV, bound, false)).toEqual({
+      role: 'exact', timestamp: 9000, tiebreak: { kind: 'chat', id: 'real-bound' },
+    })
   })
 
   it('resolves a bottomId scoped to a room, distinct from the chat lookup', async () => {

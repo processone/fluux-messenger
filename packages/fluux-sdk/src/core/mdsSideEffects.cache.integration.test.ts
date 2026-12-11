@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { setupMdsSideEffects } from './mdsSideEffects'
-import { chatStore } from '../stores/chatStore'
+import { chatReadTracker, chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { roomStore } from '../stores/roomStore'
 import * as messageCache from '../utils/messageCache'
@@ -114,6 +114,27 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
     messageCache._resetDBForTesting()
     _resetStorageScopeForTesting()
     vi.restoreAllMocks()
+  })
+
+  it('keeps a displayed marker stashed until its own archive row is cached', async () => {
+    const archiveId = 'archive-juliet-9'
+    const foreign = { ...chatMessage(EXACT_CHAT, 'foreign-alias', archiveId, 6_000),
+      ownArchiveId: 'archive-juliet-6', ownArchiveBy: OWN_BARE }
+    const target = { ...chatMessage(EXACT_CHAT, 'message-9', 'peer-stanza-9', 9_000),
+      ownArchiveId: archiveId, ownArchiveBy: OWN_BARE }
+    const store = chatStore.getState()
+    store.addConversation({ id: EXACT_CHAT, name: 'Juliet', type: 'chat', unreadCount: 2 })
+    await messageCache.saveMessage('chat', foreign)
+    store.applyRemoteDisplayed(EXACT_CHAT, archiveId)
+    await store.resolvePendingRemoteDisplayedFromCache(EXACT_CHAT)
+    expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)).toMatchObject({ pendingRemoteDisplayedStanzaId: archiveId })
+    expect(chatStore.getState().conversationMeta.get(EXACT_CHAT)?.readPointer).toBeUndefined()
+    await messageCache.saveMessage('chat', target)
+    await store.resolvePendingRemoteDisplayedFromCache(EXACT_CHAT)
+    const meta = chatStore.getState().conversationMeta.get(EXACT_CHAT)
+    expect(meta?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+    expect(meta?.readPointer).toMatchObject({ order: { timestamp: 9_000 }, identity: { messageId: target.id, archiveId, archiveBy: OWN_BARE } })
+    expect(await chatReadTracker.resolvePublishPosition(EXACT_CHAT)).toMatchObject({ stanzaId: archiveId })
   })
 
   it('publishes exact chat, conservative chat fallback, and exact room positions from the real cache', async () => {

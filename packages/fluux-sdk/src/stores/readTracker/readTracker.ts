@@ -245,6 +245,13 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     return jid ? getBareJid(jid) : ''
   }
 
+  const publishableChatPointer = (readPointer: ReadPointer): PublishPosition | undefined => {
+    const identity = readPointer.identity
+    if (identity.state !== 'addressable' ||
+      (identity.archiveBy && identity.archiveBy !== getStorageScopeJid())) return undefined
+    return { stanzaId: identity.archiveId, readPointer }
+  }
+
   /**
    * The newest message carrying an archive id at or behind `boundary`.
    *
@@ -260,18 +267,19 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
    * anything from — unread counting excludes outgoing messages everywhere.
    */
   const newestResolvableAtOrBehind = (
-    messages: readonly { stanzaId?: string; from?: string; id: string; timestamp: Date }[],
+    messages: readonly PointerSource[],
     boundary: PointerOrder,
   ): PublishPosition | undefined => {
     let best: { pos: ExactPosition; publish: PublishPosition } | undefined
     for (const message of messages) {
-      if (!message.stanzaId) continue
+      const publish = publishableChatPointer(makeReadPointer(message, 'chat'))
+      if (!publish) continue
       const pos = exactPosition(message, 'chat')
       // A BOUNDARY test: a floor pointer reads as at-or-after its millisecond, so withhold that
       // millisecond rather than publish past it (#1173).
       if (isAfterBoundary(pos, boundary)) continue
       if (!best || compareExact(pos, best.pos) > 0) {
-        best = { pos, publish: { stanzaId: message.stanzaId, readPointer: makeReadPointer(message, 'chat') } }
+        best = { pos, publish }
       }
     }
     return best?.publish
@@ -318,11 +326,11 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
   ): Promise<PublishPosition | undefined> => {
     const seenId = pointer.identity.messageId
     const resident = view.messages.find(message => message.id === seenId)
-    if (resident?.stanzaId) return { stanzaId: resident.stanzaId, readPointer: makeReadPointer(resident, 'chat') }
     // Same eviction fallback for a backgrounded conversation, which keeps no resident rows.
     const last = view.lastMessage
-    if (last?.id === seenId && last.stanzaId) return { stanzaId: last.stanzaId, readPointer: makeReadPointer(last, 'chat') }
-    return newestResolvableAtOrBehind(view.messages, pointer.order)
+    return (resident && publishableChatPointer(makeReadPointer(resident, 'chat')))
+      ?? (last?.id === seenId ? publishableChatPointer(makeReadPointer(last, 'chat')) : undefined)
+      ?? newestResolvableAtOrBehind(view.messages, pointer.order)
       // The cache is the same archive without the memory windowing, so it closes the gap a
       // backgrounded conversation leaves (#1175).
       ?? newestResolvableAtOrBehind(await ports.loadPublishCandidates(conversationId, pointer) ?? [], pointer.order)
@@ -774,16 +782,13 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       // thing: that the id was that room's own assignment for this account, recorded when the
       // pointer was minted. Requiring a row on top would stop publishing a certain position
       // whenever the row is evicted or the cache is unavailable.
-      if (pointer.identity.state === 'addressable' && (kind === 'chat' || (
-        pointer.identity.unconfirmed === false &&
+      if (kind === 'chat') return publishableChatPointer(pointer) ?? resolveChatPublishPosition(entityId, pointer, view)
+      if (pointer.identity.state === 'addressable' && pointer.identity.unconfirmed === false &&
         pointer.identity.archiveScope?.roomJid === entityId &&
-        pointer.identity.archiveScope.accountJid === ownBareJid() && getStorageScopeJid() === ownBareJid()
-      ))) {
+        pointer.identity.archiveScope.accountJid === ownBareJid() && getStorageScopeJid() === ownBareJid()) {
         return { stanzaId: pointer.identity.archiveId, readPointer: pointer }
       }
-      return kind === 'room'
-        ? resolveRoomPublishPosition(entityId, pointer, view)
-        : resolveChatPublishPosition(entityId, pointer, view)
+      return resolveRoomPublishPosition(entityId, pointer, view)
     },
 
     /**

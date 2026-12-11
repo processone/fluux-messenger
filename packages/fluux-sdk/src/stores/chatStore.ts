@@ -24,6 +24,7 @@ import {
   type CorrectionReferences,
   chatArchiveConflict,
   sameChatMessage,
+  isMessageRow,
   sharesChatRecoveryIdentity,
   identityFieldsEqual,
   mergedChatRetractionMask,
@@ -52,7 +53,7 @@ import { derivePreviewAfterMerge } from './shared/previewState'
 import { draftConversationMaps, rebuildCompatEntry, type ConversationMapsDraft } from './shared/conversationMaps'
 import { addPendingRetraction, applyPendingRetractions, removePendingRetraction, type PendingRetraction } from './shared/pendingRetractions'
 import { persistPendingRetractionTombstones, redactSavedChatTarget, resolveRetainedChatRetraction, retractChatMessageInStorage, retractUnresidentChatTarget } from './shared/retractionStorage'
-import { rowRefOfPointer } from './shared/readPointer'
+import { pointerRowRef, rowRefOfPointer } from './shared/readPointer'
 import {
   foldPendingRemoteDisplayed,
 } from './shared/readMarkerSync'
@@ -1266,8 +1267,10 @@ function chatReadView(state: ChatState, conversationId: string): ReadStateView |
 async function withFloorPointerRow(conversationId: string, marker: Message): Promise<Message[]> {
   const pointer = chatStore.getState().conversationMeta.get(conversationId)?.readPointer
   if (pointer?.order.role !== 'floor') return [marker]
-  const pointerRow = await messageCache.getMessage('chat', conversationId, pointer.identity.messageId)
-  return sortMessagesByTimestamp(pointerRow && pointerRow.id !== marker.id ? [marker, pointerRow] : [marker], 'chat')
+  const ref = pointerRowRef(pointer)
+  if (isMessageRow(marker, ref)) return [marker]
+  const pointerRow = await messageCache.getMessage('chat', conversationId, ref.id, ref)
+  return sortMessagesByTimestamp(pointerRow && isMessageRow(pointerRow, ref) ? [marker, pointerRow] : [marker], 'chat')
 }
 
 /** Cached rows read when resolving a 1:1 read position to publish (#1175). */
@@ -1304,7 +1307,7 @@ export const chatReadTracker = createReadTracker('chat', {
     void (options ? store.recomputeUnreadForConversation(conversationId, options) : store.recomputeUnreadForConversation(conversationId))
   },
   loadStashedMarkerRows: async (conversationId, stanzaId) => {
-    const marker = await messageCache.getMessageByStanzaId('chat', conversationId, stanzaId)
+    const marker = await messageCache.getChatMessageByArchiveId(conversationId, stanzaId)
     return marker ? withFloorPointerRow(conversationId, marker) : null
   },
   captureCacheRead: captureChatCacheRead,

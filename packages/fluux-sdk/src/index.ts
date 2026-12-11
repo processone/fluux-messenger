@@ -573,6 +573,8 @@ export {
   resolveMessageReference,
   archiveReference,
   archiveIdentityConflict,
+  chatArchivePair,
+  sameChatMessage,
   canonicalReference,
   createMessageLookup,
   findMessageById,

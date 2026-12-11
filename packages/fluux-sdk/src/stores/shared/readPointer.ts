@@ -36,7 +36,7 @@
  */
 
 import { mayAdvanceTo, exactPosition, roomRowOrderEvidenceMissing } from './readState'
-import { isMessageRow, messageRowRef, type MessageRowRef } from '../../utils/messageIdentity'
+import { chatArchivePair, isMessageRow, messageRowRef, type MessageRowRef } from '../../utils/messageIdentity'
 import { getRoomModerationId } from '../../utils/roomStanzaId'
 import { getStorageScopeJid } from '../../utils/storageScope'
 import type {
@@ -100,7 +100,7 @@ export interface SerializedReadPointer {
 }
 
 /** The minimal message shape a pointer can be built from. */
-export interface PointerSource {
+export interface PointerSource extends Pick<MessageRowRef, 'ownArchiveId' | 'ownArchiveBy'> {
   localRowRef?: MessageRowRef
   roomJid?: string
   unconfirmed?: boolean
@@ -158,7 +158,8 @@ export function hasFloorResolutionEvidence(
 
   if (pointer.identity.state === 'addressable') {
     return Boolean(
-      reportedMessage.stanzaId && pointer.identity.archiveId === reportedMessage.stanzaId
+      pointer.identity.archiveBy ? reportedMessage.ownArchiveId === pointer.identity.archiveId
+        : reportedMessage.stanzaId && pointer.identity.archiveId === reportedMessage.stanzaId
     )
   }
 
@@ -214,10 +215,12 @@ export function makeReadPointer(message: PointerSource, kind: 'chat' | 'room'): 
   const localIdentity = { messageId: message.id, ...occupant, ...(unconfirmed !== undefined ? { unconfirmed } : {}) }
   const roomStanzaId = kind === 'room' && message.roomJid && message.from
     ? getRoomModerationId({ ...message, roomJid: message.roomJid, from: message.from }) : undefined
+  const archive = kind === 'chat' ? chatArchivePair(message) : undefined
+  const archiveId = archive?.id ?? message.stanzaId
   return {
     order: exactPosition(message, kind),
-    identity: message.stanzaId
-      ? { state: 'addressable', ...localIdentity, archiveId: message.stanzaId,
+    identity: archiveId
+      ? { state: 'addressable', ...localIdentity, archiveId, ...(archive ? { archiveBy: archive.by } : {}),
         ...(roomStanzaId ? { archiveScope: { roomJid: message.roomJid!, accountJid: getStorageScopeJid() } } : {}) }
       : { state: 'local', ...localIdentity },
   }
@@ -234,7 +237,9 @@ export function pointerRowRef(pointer: ReadPointer): MessageRowRef {
   return {
     id: pointer.identity.messageId,
     ...(pointer.identity.occupantId ? { occupantId: pointer.identity.occupantId } : {}),
-    ...(pointer.identity.state === 'addressable' ? { stanzaId: pointer.identity.archiveId } : {}),
+    ...(pointer.identity.state === 'addressable' ? pointer.identity.archiveBy
+      ? { ownArchiveId: pointer.identity.archiveId, ownArchiveBy: pointer.identity.archiveBy }
+      : { stanzaId: pointer.identity.archiveId } : {}),
     ...(pointer.identity.unconfirmed !== undefined ? { unconfirmed: pointer.identity.unconfirmed } : {}),
   }
 }
@@ -461,6 +466,7 @@ function hydrateNested(raw: Record<string, unknown>): ReadPointer | undefined {
   if (timestamp === undefined) return undefined
 
   const archiveId = identityFields.archiveId
+  const archiveBy = typeof identityFields.archiveBy === 'string' && identityFields.archiveBy.length ? identityFields.archiveBy : undefined
   const rawScope = identityFields.archiveScope
   const scope = rawScope && typeof rawScope === 'object' ? rawScope as Record<string, unknown> : undefined
   const archiveScope = scope && typeof scope.roomJid === 'string' && scope.roomJid.length > 0 &&
@@ -482,7 +488,7 @@ function hydrateNested(raw: Record<string, unknown>): ReadPointer | undefined {
     identity:
       identityFields.state === 'addressable' && typeof archiveId === 'string' && archiveId.length > 0
         ? { state: 'addressable', messageId, ...occupant, archiveId,
-          ...(archiveScope ? { archiveScope } : {}) }
+          ...(archiveScope ? { archiveScope } : {}), ...(archiveBy ? { archiveBy } : {}) }
         : { state: 'local', messageId, ...occupant },
   }
 }
