@@ -1,3 +1,4 @@
+import { scrollAnchorUp } from '@/test-utils/scroll'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Contact, Room } from '@fluux/sdk'
@@ -76,7 +77,7 @@ describe('issue #1790 — every sidebar long-press menu escapes the scrolling li
           {isContact ? <ContactList onStartChat={fixture.startChat} /> : <RoomsList />}
         </div>,
       )
-      const row = screen.getByText(isContact ? fixture.contact.name : fixture.room.name)
+      const row = screen.getByText(isContact ? fixture.contact.name : fixture.room.name).closest('.touch-menu-row')!
       const label = isContact ? 'contacts.startChat' : 'rooms.leaveRoom'
       expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
       const hold = () => {
@@ -105,7 +106,7 @@ describe('issue #1790 — every sidebar long-press menu escapes the scrolling li
       fireEvent.mouseDown(document.body)
       expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
       hold()
-      fireEvent.scroll(screen.getByTestId('scrolling-list'))
+      scrollAnchorUp(screen.getByTestId('scrolling-list'), row)
       expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()
       hold()
       unmount()
