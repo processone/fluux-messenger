@@ -110,10 +110,8 @@ vi.mock('@fluux/sdk', async (importOriginal) => ({
   isReadableSource: (await importOriginal<typeof import('@fluux/sdk')>()).isReadableSource,
   withoutForwardFallback: (await importOriginal<typeof import('@fluux/sdk')>()).withoutForwardFallback,
   isEncryptedSource: (await importOriginal<typeof import('@fluux/sdk')>()).isEncryptedSource,
-  messageRowRef: (message: { id: string; stanzaId?: string; originId?: string }) => ({
-    id: message.id,
-    ...(message.stanzaId ? { stanzaId: message.stanzaId } : message.originId ? { originId: message.originId } : {}),
-  }),
+  chatArchivePair: (await importOriginal<typeof import('@fluux/sdk')>()).chatArchivePair,
+  messageRowRef: (await importOriginal<typeof import('@fluux/sdk')>()).messageRowRef,
   getBareJid: (jid: string) => jid.split('/')[0],
   getLocalPart: (jid: string) => jid.split('@')[0],
   useReferencedMessage: () => undefined,
