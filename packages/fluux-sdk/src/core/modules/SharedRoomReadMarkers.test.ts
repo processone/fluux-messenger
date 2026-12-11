@@ -394,6 +394,37 @@ describe('shared marker integration', () => {
     expect(other()).toBe(false)
   })
 
+  // Intent: reserve reader-line space across focus only for rooms that could
+  // already show readers, and release it if the transport is invalidated.
+  it('reserves foreground presentation only for opted-in rooms on the same transport', async () => {
+    const server = isolatedStorageFixture()
+    let hold = false, reached!: () => void, release!: () => void
+    const started = new Promise<void>(resolve => { reached = resolve })
+    const held = new Promise<void>(resolve => { release = resolve })
+    const { markers } = setup('first', async iq => {
+      const response = server.respond(iq)
+      if (hold && iq.getChild('pubsub', PUBSUB)?.getChild('items', PUBSUB)) {
+        reached(); await held
+      }
+      return response
+    })
+    expect(await markers.setRoomEnabled(room, true)).toBe(true)
+    await markers.setRoomEnabled(replay.room, false)
+    expect(markers.sharingState(replay.room)).toMatchObject({ enabled: false, server: 'off' })
+    hold = true
+    await markers.suspendViewing()
+    const returning = markers.refreshForegroundConsent()
+    try {
+      await started
+      expect(markers.sharingState(room)).toMatchObject({ enabled: false, foregroundPending: true })
+      expect(markers.sharingState(replay.room)).toMatchObject({ enabled: false, server: 'unknown' })
+      expect(markers.sharingState(replay.room)).not.toHaveProperty('foregroundPending')
+      await markers.invalidateSession()
+      expect(markers.sharingState(room)).toMatchObject({ enabled: false, server: 'unknown' })
+      expect(markers.sharingState(room)).not.toHaveProperty('foregroundPending')
+    } finally { release(); await returning }
+  })
+
   // Intent: the fresh-return rule cannot borrow a background read begun after blur.
   it.each(['storage', 'reload'] as const)('keeps held %s refresh separate from a real return', async trigger => {
     const server = isolatedStorageFixture()
