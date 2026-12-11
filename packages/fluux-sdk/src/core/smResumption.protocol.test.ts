@@ -92,6 +92,8 @@ class ControlledServer {
   inlineAuths: Array<{ resumePrevid?: string; bindEnable: boolean; answered: 'resumed' | 'failed' | 'enabled' | 'bound'; session?: string }> = []
   /** Stanzas sent to the client since the current session was enabled: the `h` its acks must report. */
   sent = 0
+  /** Stanzas sent in the same write as confirmation of a fresh stream. */
+  afterEnable: string[] = []
   /** Stanzas queued for the client while it was away, resent right behind `<resumed/>` in the same write. */
   held: string[] = []
   /** Answer the client's stanzas; when false the server still negotiates, resends and acknowledges. */
@@ -201,7 +203,9 @@ class ControlledServer {
         this.lastSm = `sm-${this.nextId++}`
         this.inbound = 0
         this.sent = 0
-        send(ready(`id="${this.lastSm}" resume="true"`))
+        const confirmation = ready(`id="${this.lastSm}" resume="true"`)
+        if (this.afterEnable.length) sendTogether([confirmation, ...this.afterEnable.splice(0)])
+        else send(confirmation)
       } else if (el.name === 'resume') {
         if (this.resumable && el.attrs.previd === this.lastSm) {
           sendTogether([`<resumed xmlns="${SM}" previd="${this.lastSm}" h="${this.inbound}"/>`, ...this.held.splice(0)])
@@ -514,6 +518,55 @@ describe('stream management resumption against a controlled XMPP server', { time
     expect(received).toEqual(activity === 'active'
       ? ['before-crash', duringDebounce, 'while-away']
       : ['before-crash', 'while-away'])
+  })
+
+  it('keeps the recoverable prefix for messages in the same read as fresh stream enable (FLM-1236)', async () => {
+    const alice = 'alice@example.com'
+    const bob = 'bob@example.com'
+    const carol = 'carol@example.com'
+    const first = 'platform-change'
+    const second = 'arrival-time'
+    const firstBody = 'Use platform three today'
+    const secondBody = 'The train arrives at half past six'
+    stubSessionStorage(new Map())
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    messageCache._resetDBForTesting()
+    chatStore.getState().reset()
+    rosterStore.getState().switchAccount(alice)
+    rosterStore.getState().setContacts([
+      { jid: bob, name: 'Bob', presence: 'offline', subscription: 'both' },
+      { jid: carol, name: 'Carol', presence: 'offline', subscription: 'both' },
+    ])
+    const heldWrite = deferred()
+    const save = messageCache.saveMessageWithResult
+    const cacheWrite = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (_kind, message) => {
+      if (message.id === first) await heldWrite.promise
+      return 'conversationId' in message ? save('chat', message) : save('room', message)
+    })
+    server.afterEnable = [chatStanza(first, firstBody), chatStanza(second, secondBody, `${carol}/phone`)]
+    try {
+      client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter, shouldAutoReconnect: () => false })
+      await client.connect({ jid: alice, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' })
+      await vi.waitFor(async () => expect((await messageCache.getMessage('chat', carol, second))?.body).toBe(secondBody))
+      expect(await messageCache.getMessage('chat', bob, first)).toBeNull()
+      server.answering = false
+      const before = server.count('a')
+      server.requestAck()
+      await until(() => server.count('a') > before)
+      expect(server.last('a')?.attrs.h).toBe('0')
+      expect(JSON.parse(sessionStorage.getItem(inboundAckStorageKey(alice)) ?? '{}')).toEqual({ id: client.getStreamManagementState()?.id, inbound: 0 })
+
+      heldWrite.resolve()
+      await until(() => server.count('a') > before + 1)
+      expect(Number(server.last('a')?.attrs.h)).toBe(server.sent)
+      expect((await messageCache.getMessage('chat', bob, first))?.body).toBe(firstBody)
+    } finally {
+      heldWrite.resolve()
+      cacheWrite.mockRestore()
+      await client?.disconnect()
+      chatStore.getState().reset()
+      messageCache._resetDBForTesting()
+    }
   })
 
   // FLM-1236 review: later stanzas cannot make an earlier unfinished message safe to skip.

@@ -2,7 +2,7 @@
  * Stream Management monkey-patches for xmpp.js
  *
  * These patches are applied at runtime to the xmpp.js client instance created
- * in installXmppClientAdaptations(). They address six issues:
+ * in installXmppClientAdaptations(). They address seven issues:
  *
  * 1. **SM ack debouncing** (patchSmAckDebounce):
  *    xmpp.js sends an immediate <a h='N'/> for every <r/> from the server.
@@ -93,6 +93,11 @@
  *    Mechanics: such a stanza goes to the `element` listeners one by one, so the
  *    console log and the inbound count still see it, and to no `stanza` handler,
  *    because nothing can route a stanza without a valid address.
+ *
+ * 7. **Stanzas sharing the fresh enable read** (patchSmEnabledBoundary):
+ *    xmpp.js applies `<enabled/>` after its negotiation promise resolves.
+ *    Stanzas parsed first would have their counts erased by the reset and
+ *    could reach the app without recovery receipts for the new session.
  *
  * @module
  */
@@ -331,7 +336,41 @@ export function patchSmOutboundCount(xmppClient: Client): void {
 /** The element dispatch of xmpp.js's connection, which is not on the SDK-facing declaration. */
 interface ElementDispatch {
   _onElement?: (this: ElementDispatch, element: Element) => void
+  parser?: object | null
   rawListeners: (event: 'element') => ((element: Element) => void)[]
+}
+
+export function patchSmEnabledBoundary(xmppClient: Client): void {
+  const sm = xmppClient.streamManagement
+  const connection = xmppClient as unknown as ElementDispatch
+  const dispatch = connection._onElement
+  if (!Array.isArray(sm?.outbound_q) || typeof dispatch !== 'function') return
+
+  let pending: Element[] | undefined
+  connection._onElement = function (element) {
+    if (pending) {
+      pending.push(element)
+      return
+    }
+    if (!sm.enableSent || sm.enabled || !element.is('enabled', NS_SM)) {
+      dispatch.call(this, element)
+      return
+    }
+    const following: Element[] = []
+    const parser = this.parser
+    const id = element.attrs.id
+    dispatch.call(this, element)
+    pending = following
+    // Dispatch resolves xmpp.js's enable promise. Its reset runs before this
+    // microtask; count the remaining elements on that stream, not the old one.
+    queueMicrotask(() => {
+      pending = undefined
+      for (const next of following) {
+        if (this.parser !== parser || !sm.enabled || sm.id !== id) break
+        dispatch.call(this, next)
+      }
+    })
+  }
 }
 
 /**

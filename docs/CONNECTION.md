@@ -162,8 +162,10 @@ removes the mark if it did arrive. A manual disconnect marks nothing.
 
 Web Stream Management acknowledgements stop before the first message still
 waiting for decryption or a local message write. Stanzas handled later cannot
-move that count past the pending message. When the gap closes, Fluux sends an
-updated acknowledgement even if the server sent no new request. A first incoming
+move that count past the pending message. When stanzas arrive in the same read as
+`<enabled/>`, the client waits for the fresh stream's counter reset before
+handling them. When a recovery gap closes, Fluux sends an updated
+acknowledgement even if the server sent no new request. A first incoming
 message, including a reply to a locally sent message, needs saved conversation
 metadata that includes the arrival so the app can find the body and recover
 unread state after reload. Saving an outgoing preview is not enough. Chat
