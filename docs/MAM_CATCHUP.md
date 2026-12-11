@@ -369,9 +369,12 @@ Direct-chat activation first tries to resolve a pending marker from the local
 cache. On a miss, an online client with MAM locates the marked entry by archive
 ID and reads forward from that exact cursor in the peer's archive. It saves the
 entry and the bounded landing page as detached history, preserving archive gaps
-rather than inferring coverage. The usual activation then derives the divider
-and hydrates around the resolved read position. Without an available result,
-activation falls back to the local history. This does not change room activation.
+rather than inferring coverage. A publication that resolves to an earlier row
+does not cancel an unresolved marker's lookup. Activation uses one five-second
+budget and only places the unread divider within the known stretch after the
+synced anchor. If that stretch ends at a gap before any incoming row, it lands on
+the anchor instead. With no available anchor, activation falls back to local
+history. This does not change room activation.
 
 ### 3. Roster Discovery (new conversations)
 

@@ -1,0 +1,94 @@
+import 'fake-indexeddb/auto'
+import { IDBFactory } from 'fake-indexeddb'
+import { beforeEach, afterEach, describe, expect, it } from 'vitest'
+import type { Message } from '../core/types'
+import { _resetDBForTesting, saveMessages } from '../utils/messageCache'
+import { _resetStorageScopeForTesting } from '../utils/storageScope'
+import { chatStore, registerChatReadContextLoader } from './chatStore'
+import { _resetForTesting as resetThrottledStorage } from './shared/throttledStorage'
+
+const peer = 'carol@example.org'
+const account = 'me@example.org'
+const time = Date.parse('2026-01-20T10:00:00Z')
+
+function row(id: string, seconds: number, body: string, isOutgoing = false): Message {
+  return {
+    type: 'chat', id, stanzaId: `archive-${id}`, originId: undefined, conversationId: peer,
+    from: isOutgoing ? account : peer, body, timestamp: new Date(time + 1000 * seconds), isOutgoing,
+  }
+}
+
+function signal() {
+  let send!: () => void
+  const received = new Promise<void>(resolve => { send = resolve })
+  return { send, received }
+}
+
+describe('opening at a synced read position (FLM-1479 review)', () => {
+  beforeEach(() => {
+    _resetStorageScopeForTesting()
+    globalThis.indexedDB = new IDBFactory()
+    _resetDBForTesting()
+    chatStore.getState().reset()
+    chatStore.getState().addConversation({ id: peer, name: 'Carol', type: 'chat', unreadCount: 0 })
+  })
+
+  afterEach(() => {
+    resetThrottledStorage()
+    _resetDBForTesting()
+  })
+
+  it('lands after the farther marker when an older position is published during its archive lookup', async () => {
+    const earlier = row('pickup', 1, 'I can pick you up at six.')
+    const anchor = row('departure', 12, 'I’m leaving now.')
+    const unread = row('arrival', 13, 'I’m outside the station.')
+    const latest = row('entrance', 44, 'The side entrance is open.')
+    await saveMessages('chat', [earlier, latest])
+    chatStore.getState().applyRemoteDisplayed(peer, anchor.stanzaId!)
+
+    const started = signal()
+    const archiveReply = signal()
+    const unregister = registerChatReadContextLoader(() => true, async (id, marker, isCurrent) => {
+      if (marker !== anchor.stanzaId) return
+      started.send()
+      await archiveReply.received
+      if (isCurrent()) await chatStore.getState().saveDateLookupPage(id, [anchor, unread], false)
+    })
+    try {
+      const opening = chatStore.getState().activateConversation(peer)
+      await Promise.race([started.received, opening])
+      chatStore.getState().applyRemoteDisplayed(peer, earlier.stanzaId!)
+      archiveReply.send()
+      await opening
+      const state = chatStore.getState()
+      expect(state.conversationMeta.get(peer)?.readPointer?.identity.messageId).toBe('departure')
+      expect(state.firstNewMessageMarkers.get(peer)?.id).toBe('arrival')
+    } finally {
+      unregister()
+    }
+  })
+
+  it('lands on the synced anchor when a bounded archive walk leaves a gap before cached unread history', async () => {
+    const anchor = row('departure', 12, 'I’m leaving now.')
+    const outgoing = row('directions', 13, 'I’ll meet you at the side entrance.', true)
+    const latest = row('entrance', 44, 'The side entrance is open.')
+    await saveMessages('chat', [latest])
+    chatStore.getState().applyRemoteDisplayed(peer, anchor.stanzaId!)
+
+    const unregister = registerChatReadContextLoader(() => true, async (id, marker, isCurrent) => {
+      // A capped, incomplete archive walk returns only outgoing rows after its anchor.
+      if (marker === anchor.stanzaId && isCurrent()) {
+        await chatStore.getState().saveDateLookupPage(id, [anchor, outgoing], false)
+      }
+    })
+    try {
+      await chatStore.getState().activateConversation(peer)
+      const state = chatStore.getState()
+      expect(state.conversationMeta.get(peer)?.readPointer?.identity.messageId).toBe('departure')
+      expect(state.firstNewMessageMarkers.get(peer)).toBeUndefined()
+      expect(state.targetMessageId).toMatchObject({ id: 'departure' })
+    } finally {
+      unregister()
+    }
+  })
+})
