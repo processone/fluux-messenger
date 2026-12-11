@@ -244,18 +244,24 @@ async function hydrateSyncedChatReadContext(
     const attempted = new Set<string>()
     while (current()) {
       const marker = target()
-      if (!marker || attempted.has(marker)) return
-      const cached = readMeta()?.pendingRemoteDisplayedStanzaId === marker
+      if (!marker) return
+      const meta = readMeta()
+      const pointer = meta?.readPointer?.identity
+      const cached = meta?.pendingRemoteDisplayedStanzaId === marker
         ? await chatReadTracker.resolvePendingFromCache(id)
-        : await messageCache.getMessageByStanzaId('chat', id, marker)
+        : pointer?.state === 'addressable' && await messageCache.getChatMessageByArchiveId(id, marker).then(row =>
+          row?.ownArchiveId === marker && row.ownArchiveBy === pointer.archiveBy)
       if (!current()) return
       if (target() !== marker) continue
-      attempted.add(marker)
-      if (cached) continue
+      // A restored marker can use the completed in-flight write, but may not fetch twice.
+      if (cached || attempted.has(marker)) return
 
       const loader = [...readContextLoaders].reverse().find(candidate => candidate.ownsConnection())
       if (!loader) return
-      await loader.load(id, marker, () => current() && target() === marker)
+      attempted.add(marker)
+      // An earlier legacy alias can temporarily park the farther pending marker.
+      await loader.load(id, marker, () => current() &&
+        (target() === marker || readMeta()?.displacedRemoteDisplayedStanzaId === marker))
       if (!current()) return
       if (target() === marker) await chatReadTracker.resolvePendingFromCache(id, { afterWrite: true })
     }

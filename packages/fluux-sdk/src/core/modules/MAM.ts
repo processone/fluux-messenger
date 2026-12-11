@@ -930,7 +930,7 @@ export class MAM extends BaseModule {
     await this.decryptArchiveEntryIfNeeded(entry.messageEl, conversationId, 'chat', this.extractForwardedTimestamp(entry.forwarded), entry.archiveId)
     if (!isCurrent()) return
     const anchor = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
-    if (!anchor || anchor.stanzaId !== marker) return
+    if (anchor?.ownArchiveId !== marker || anchor.ownArchiveBy !== own) return
     await this.queryConversationArchive({ with: conversationId, after: marker, max: MAM_CATCHUP_BACKWARD_MAX }, { anchor, isCurrent })
   }
 

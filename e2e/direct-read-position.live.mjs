@@ -160,11 +160,16 @@ try {
     const firstArchiveFrame = b.received.findIndex(frame => frame.getChild('result', mamNode))
     assert.ok(markerFrame >= 0 && markerFrame < firstArchiveFrame, 'B receives the marker before archive discovery')
     const cacheModule = `/@fs${fileURLToPath(new URL('../packages/fluux-sdk/src/utils/messageCache.ts', import.meta.url))}`
-    const cached = await b.page.waitForFunction(async ({ cacheModule, bob, newest, marker }) => {
+    const cached = await b.page.waitForFunction(async ({ cacheModule, alice, bob, newest, marker }) => {
       const cache = await import(cacheModule)
-      if (!await cache.getMessageByStanzaId('chat', bob, newest)) return false
-      return { cachedMarker: !!await cache.getMessageByStanzaId('chat', bob, marker) }
-    }, { cacheModule, bob, newest, marker })
+      const hasArchiveRow = async (id) => {
+        const row = await cache.readChatMessageByArchiveId(bob, id)
+        return row === null ? null : row?.ownArchiveId === id && row.ownArchiveBy === alice
+      }
+      if (!await hasArchiveRow(newest)) return false
+      const cachedMarker = await hasArchiveRow(marker)
+      return cachedMarker === null ? false : { cachedMarker }
+    }, { cacheModule, alice, bob, newest, marker })
     const { cachedMarker } = await cached.jsonValue()
     await cached.dispose()
     assert.equal(cachedMarker, false, 'The acknowledged marker is outside B’s initial cache')

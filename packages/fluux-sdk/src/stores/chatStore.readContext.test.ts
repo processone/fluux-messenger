@@ -3,7 +3,7 @@ import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 import type { Message } from '../core/types'
 import * as cache from '../utils/messageCache'
-import { _resetStorageScopeForTesting } from '../utils/storageScope'
+import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/storageScope'
 import { chatStore, registerChatReadContextLoader } from './chatStore'
 import { _resetForTesting as resetThrottledStorage } from './shared/throttledStorage'
 
@@ -98,6 +98,98 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
       await opening
       expect(chatStore.getState().firstNewMessageMarkers.get(peer)?.id).toBe('arrival')
     } finally {
+      cacheReply.send()
+      heldRead.mockRestore()
+      unregister()
+    }
+  })
+
+  it.each(['exact row cached', 'only a colliding alias cached'] as const)('opens at the account marker when %s', async (scenario) => {
+    setStorageScopeJid(account)
+    const marker = 'archive-departure'
+    const anchor = { ...row('departure', 12, 'I’m leaving now.'), stanzaId: 'live-departure', ownArchiveId: marker, ownArchiveBy: account }
+    const unread = row('arrival', 13, 'I’m outside the station.')
+    const latest = { ...row('entrance', 44, 'The side entrance is open.'), stanzaId: marker, ownArchiveId: 'archive-entrance', ownArchiveBy: account }
+    const exactCached = scenario === 'exact row cached'
+    await saveMessages('chat', exactCached ? [anchor, unread] : [latest])
+    chatStore.getState().applyRemoteDisplayed(peer, marker)
+
+    const started = signal()
+    const cacheReply = signal()
+    const readMessages = cache.getMessages
+    const heldRead = vi.spyOn(cache, 'getMessages').mockImplementationOnce(async (...[kind, id, options]) => {
+      started.send()
+      await cacheReply.received
+      return readMessages(kind, id, options)
+    })
+    const load = vi.fn(async (id: string, requested: string, isCurrent: () => boolean) => {
+      if (requested === marker && isCurrent()) {
+        await chatStore.getState().saveDateLookupPage(id, [anchor, unread], false)
+      }
+    })
+    const unregister = registerChatReadContextLoader(() => true, load)
+    try {
+      const opening = chatStore.getState().activateConversation(peer)
+      await Promise.race([started.received, opening])
+      await chatStore.getState().placeRemoteDisplayedRow(peer, marker, anchor)
+      cacheReply.send()
+      await opening
+      expect(chatStore.getState().firstNewMessageMarkers.get(peer)?.id).toBe('arrival')
+      if (exactCached) expect(load).not.toHaveBeenCalled()
+    } finally {
+      cacheReply.send()
+      heldRead.mockRestore()
+      unregister()
+    }
+  })
+
+  it('lands after the farther marker when its archive reply arrives during a legacy alias probe', async () => {
+    setStorageScopeJid(account)
+    const earlier = row('pickup', 1, 'I can pick you up at six.')
+    const anchor = { ...row('departure', 12, 'I’m leaving now.'), ownArchiveId: 'archive-departure', ownArchiveBy: account }
+    const unread = row('arrival', 13, 'I’m outside the station.')
+    const latest = row('entrance', 44, 'The side entrance is open.')
+    await saveMessages('chat', [earlier, latest])
+    chatStore.getState().applyRemoteDisplayed(peer, anchor.ownArchiveId)
+
+    const archiveStarted = signal()
+    const archiveReply = signal()
+    const archiveFinished = signal()
+    const cacheStarted = signal()
+    const cacheReply = signal()
+    const readMarker = cache.readChatMessageByArchiveId
+    const heldRead = vi.spyOn(cache, 'readChatMessageByArchiveId').mockImplementation(async (id, marker) => {
+      if (marker === earlier.stanzaId) {
+        cacheStarted.send()
+        await cacheReply.received
+      }
+      return readMarker(id, marker)
+    })
+    const unregister = registerChatReadContextLoader(() => true, async (id, marker, isCurrent) => {
+      if (marker !== anchor.ownArchiveId) return
+      archiveStarted.send()
+      try {
+        await archiveReply.received
+        if (isCurrent()) await chatStore.getState().saveDateLookupPage(id, [anchor, unread], false)
+      } finally {
+        archiveFinished.send()
+      }
+    })
+    try {
+      const opening = chatStore.getState().activateConversation(peer)
+      await Promise.race([archiveStarted.received, opening])
+      chatStore.getState().applyRemoteDisplayed(peer, earlier.stanzaId!, [earlier])
+      const probe = chatStore.getState().resolvePendingRemoteDisplayedFromCache(peer)
+      await Promise.race([cacheStarted.received, opening])
+      expect(chatStore.getState().conversationMeta.get(peer)?.displacedRemoteDisplayedStanzaId).toBe(anchor.ownArchiveId)
+      archiveReply.send()
+      await archiveFinished.received
+      cacheReply.send()
+      await probe
+      await opening
+      expect(chatStore.getState().firstNewMessageMarkers.get(peer)?.id).toBe('arrival')
+    } finally {
+      archiveReply.send()
       cacheReply.send()
       heldRead.mockRestore()
       unregister()
