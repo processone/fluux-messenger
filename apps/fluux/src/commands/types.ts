@@ -33,7 +33,7 @@ export interface CommandUi {
 }
 
 export interface CommandApp {
-  sendEasterEgg(animation: string): Promise<void> | void
+  sendEasterEgg(animation: string): Promise<void>
 }
 
 export interface CommandContext {

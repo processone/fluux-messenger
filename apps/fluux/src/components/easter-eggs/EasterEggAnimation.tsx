@@ -1,15 +1,24 @@
 import type { ComponentType } from 'react'
 import { ChristmasAnimation } from './ChristmasAnimation'
 import { FireworksAnimation } from './FireworksAnimation'
+import { BirthdayAnimation } from './BirthdayAnimation'
+
+type OverlayProps = { onComplete: () => void; senderName?: string }
+
+function NewYearFireworksAnimation(props: OverlayProps) {
+  return <FireworksAnimation {...props} palette="newyear" />
+}
 
 /**
  * Wire animation name → overlay component. Adding a new easter egg means one
  * entry here plus a command in `commands/registry.ts` — the views stay
  * untouched.
  */
-const ANIMATIONS: Record<string, ComponentType<{ onComplete: () => void; senderName?: string }>> = {
+const ANIMATIONS: Record<string, ComponentType<OverlayProps>> = {
   christmas: ChristmasAnimation,
   fireworks: FireworksAnimation,
+  'newyear-fireworks': NewYearFireworksAnimation,
+  birthday: BirthdayAnimation,
 }
 
 interface EasterEggAnimationProps {
