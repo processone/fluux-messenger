@@ -91,11 +91,36 @@ describe('retracting a message that shows a forwarded copy', () => {
   ])('hides the copy on screen and clears the durable row when it is %s', async (_name, mode) => {
     const chat = wire()
     let id = 'gone'
-    if (mode === 'replayed') chat.handle(retraction(id))
-    if (mode === 'local') id = await chat.sendMessage(peer, 'Look', { forwarded: { from: `${room}/Bob`, text: 'Ship it' } })
-    else chat.handle(original(id))
-    const view = render(<MessageBubble {...props(await waitForResident(id))} />)
-    if (mode !== 'replayed') {
+    let initialRow: Message
+    if (mode === 'replayed') {
+      let firstPublished: Message | undefined
+      const unsubscribe = chatStore.subscribe(state => {
+        const candidate = state.messages.get(peer)?.find(message => message.id === id)
+        if (!firstPublished && candidate) {
+          firstPublished = { ...candidate, forwarded: candidate.forwarded && { ...candidate.forwarded } }
+        }
+      })
+      try {
+        chat.handle(retraction(id))
+        chat.handle(original(id))
+        initialRow = await vi.waitFor(() => {
+          if (!firstPublished) throw new Error('The replay did not publish its target row')
+          return firstPublished
+        })
+      } finally {
+        unsubscribe()
+      }
+    } else {
+      if (mode === 'local') id = await chat.sendMessage(peer, 'Look', { forwarded: { from: `${room}/Bob`, text: 'Ship it' } })
+      else chat.handle(original(id))
+      initialRow = await waitForResident(id)
+    }
+    const view = render(<MessageBubble {...props(initialRow)} />)
+    if (mode === 'replayed') {
+      expect(view.container.textContent, 'The first rendered row must not expose the forwarded text').not.toContain('Ship it')
+      expect(initialRow).toMatchObject({ isRetracted: true, forwarded: undefined })
+      expect(view.container.querySelector('[data-forwarded-copy]')).toBeNull()
+    } else {
       expect(view.container.querySelector('[data-forwarded-copy]')?.textContent).toContain('Ship it')
       // The arrival is written to the durable row by the store itself.
       await vi.waitFor(async () => expect((await row(id))?.forwarded).toMatchObject({ text: 'Ship it' }))
