@@ -9,6 +9,10 @@ const oid = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const id = value => Number.isSafeInteger(value) && value > 0
 const fail = message => { throw new Error(message) }
 
+export function assertMetadataContinuation(release, resumeMetadata) {
+  if (resumeMetadata && (!release || release.draft !== false)) fail('Metadata continuation requires an owned published release')
+}
+
 export function checkedReleaseSource(env = process.env) {
   try {
     const source = execFileSync('git', ['-C', env.RELEASE_SOURCE_DIRECTORY || '.', 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
@@ -165,7 +169,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
         || !(await client(asset.url, 'GET', undefined, true)).equals(bytes)) fail('Owned asset readback mismatch')
     return asset
   }
-  client.verifyInventory = async (release, { canonical = false, publisher = false } = {}) => {
+  client.verifyInventory = async (release, { canonical = false, publisher = false, onVerified } = {}) => {
     const records = await client.records()
     const expected = Object.keys(RELEASE_PRODUCERS).flatMap(producer => releaseAssets(producer, scope.tag).map(asset => ({ ...asset, producer })))
     const generated = releaseAssets('publisher', scope.tag)
@@ -183,6 +187,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
       if (!asset || asset.name !== item.finalName && (canonical || asset.name !== item.name)) fail('Required asset identity mismatch')
       const bytes = await client(asset.url, 'GET', undefined, true)
       if (bytes.length !== known.record.request.bytes || sha256(bytes) !== known.record.request.bodySha256) fail('Delivered asset digest mismatch')
+      onVerified?.(asset, bytes)
     }
   }
   return client

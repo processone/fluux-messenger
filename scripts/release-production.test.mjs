@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync, mkdirSync, renameSync, appendFileSync } from 'node:fs'
@@ -184,10 +185,10 @@ test('final uploader blocks a failed producer, then uploads all verified partiti
   } finally { process.chdir(previous) }
 })
 
-async function preparedPublisher(t) {
+async function preparedPublisher(t, existingProvider) {
   const signer = createDisposableSigner()
   t.after(() => signer.close())
-  const provider = await releaseLedgerProvider(t)
+  const provider = existingProvider || await releaseLedgerProvider(t)
   await create(provider)
   for (const [producer,owner] of Object.entries(required)) {
     const uploader = client(provider,producer,'rename-assets')
@@ -196,7 +197,7 @@ async function preparedPublisher(t) {
       await uploader.uploadOwned(name,bytes)
     }
   }
-  return {provider,options:{publicKey:signer.publicKey,repository:provider.enrollment.repository},publisher:client(provider,'publisher','rename-assets')}
+  return {provider,signer,options:{publicKey:signer.publicKey,repository:provider.enrollment.repository},publisher:client(provider,'publisher','rename-assets')}
 }
 
 // Intent: every required package, not just updater pairs, must survive with its receipt-owned ID and digest.
@@ -292,4 +293,70 @@ test('populated ledger cold read is paged once and warm appends verify only thei
   await client(provider,'publisher','rename-assets').uploadOwned('SHA512SUMS',Buffer.from('isolated ledger-cost fixture\n'))
   assert.equal(provider.observed.historyRows-warm,3)
   assert.ok(provider.observed.historyQueries-queries <= 10)
+})
+
+// The metadata-only route must stop at the creator before any producer can start.
+test('metadata continuation creator rejects absent and draft releases without mutations', async t => {
+  const provider = await releaseLedgerProvider(t)
+  for (const draft of [false,true]) {
+    if (draft) await create(provider)
+    const baseline = provider.observed.writeAttempts.length
+    await assert.rejects(createReleaseDraft(client(provider,'creator'),provider.scope.tag,notes,{resumeMetadata:true}), /Metadata continuation requires an owned published release/)
+    assert.equal(provider.observed.writeAttempts.length,baseline)
+    assert.equal(provider.observed.release?.draft,draft ? true : undefined)
+  }
+})
+
+// The publisher is also a direct entry, independent of the workflow's creator gate.
+test('metadata continuation publisher rejects absent and draft releases without mutations', async t => {
+  const provider = await releaseLedgerProvider(t)
+  for (const draft of [false,true]) {
+    const options = draft ? (await preparedPublisher(t,provider)).options : {repository:provider.enrollment.repository}
+    const baseline = provider.observed.writeAttempts.length
+    await assert.rejects(publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,resumeMetadata:true}), /Metadata continuation requires an owned published release/)
+    assert.equal(provider.observed.writeAttempts.length,baseline)
+    assert.equal(provider.observed.release?.draft,draft ? true : undefined)
+  }
+})
+
+test('metadata continuation cannot enter the final artifact uploader', async () => {
+  await assert.rejects(uploadReleaseArtifacts('unused-stage',{DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}), /Metadata continuation cannot upload release artifacts/)
+})
+
+// An inconsistent provider can return another valid signed view between inventory and derivation.
+test('publication metadata derives only from the receipt-verified package and signature view', async t => {
+  const {provider,signer,options,publisher} = await preparedPublisher(t)
+  const source = provider.observed.release.assets.find(asset => asset.name === required.creator.files[0])
+  const archive = provider.observed.release.assets.find(asset => asset.name === required['macos-aarch64'].files[1])
+  const signature = provider.observed.release.assets.find(asset => asset.name === required['macos-aarch64'].files[2])
+  const original = new Map(provider.observed.assets)
+  const alternate = Buffer.from(fixtureBytes)
+  alternate[0] ^= 1
+  const verify = publisher.verifyInventory
+  let first = true
+  publisher.verifyInventory = async (...args) => {
+    await verify(...args)
+    if (first) {
+      first = false
+      provider.observed.assets.set(source.id,alternate)
+      provider.observed.assets.set(archive.id,alternate)
+      provider.observed.assets.set(signature.id,Buffer.from(signer.sign(alternate,'0.19.1')))
+    }
+  }
+  const upload = publisher.uploadOwned
+  publisher.uploadOwned = async (...args) => {
+    for (const [id,bytes] of original) provider.observed.assets.set(id,bytes)
+    return upload(...args)
+  }
+  const before = provider.observed.assetReads.length
+  await publishRelease(publisher,provider.scope.tag,options)
+  assert.equal(provider.observed.release.draft,false)
+  const checksums = provider.observed.release.assets.find(asset => asset.name === 'SHA512SUMS')
+  const checksumText = provider.observed.assets.get(checksums.id).toString()
+  assert.equal(checksumText.split('\n').find(line => line.endsWith('  Fluux-Messenger_0.19.1_source.tar.gz')),
+    `${createHash('sha512').update(fixtureBytes).digest('hex')}  Fluux-Messenger_0.19.1_source.tar.gz`)
+  const latest = provider.observed.release.assets.find(asset => asset.name === 'latest.json')
+  const manifest = JSON.parse(provider.observed.assets.get(latest.id).toString())
+  assert.equal(manifest.platforms['darwin-aarch64'].signature,original.get(signature.id).toString().trim())
+  assert.equal(provider.observed.assetReads.length-before,2*(original.size+2))
 })

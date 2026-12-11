@@ -63,6 +63,7 @@ async function successfulJobs(client, env) {
 }
 
 export async function uploadReleaseArtifacts(root, env = process.env) {
+  if (env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true') throw new Error('Metadata continuation cannot upload release artifacts')
   directory(root)
   const source = checkedReleaseSource(env)
   const reader = productionClient('publisher', env, source)

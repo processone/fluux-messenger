@@ -67,7 +67,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
     return { enrollment: { ...enrollment, ...enrollmentOverrides }, scope: actualScope,
       token: 'disposable-local-test-token', workflow }
   }
-  const observed = { historyQueries:0, historyRows:0, ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+  const observed = { historyQueries:0, historyRows:0, assetReads:[], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
   const metadataTrees = new Map(), metadataCommits = new Map()
   let metadataHead
   const metadataCommit = (tree, parents, message) => {
@@ -220,6 +220,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
       if (assetId && observed.assets.has(Number(assetId))) {
         const asset = observed.release.assets.find(item => item.id === Number(assetId))
         if (request.method === 'GET') {
+          observed.assetReads.push(Number(assetId))
           response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
           response.end(observed.assets.get(Number(assetId)))
           return

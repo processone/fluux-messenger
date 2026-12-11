@@ -815,6 +815,9 @@ archive and regular-file release notes come from that selected checkout.
 Before publication, the writer requires every declared producer artifact, its
 receipt-owned ID and exact digest, not only the updater pairs. It reads back new
 uploads and verifies delivered bytes again against the journal before publishing.
+Checksums and the updater manifest derive from the same receipt-verified byte view;
+only updater-pair bytes remain in memory until signature verification completes.
+The final gate still checks canonical IDs and every delivered digest.
 Linux prerelease tarball and Flatpak names retain their previous download URLs.
 
 Each producer stages finalized files and a SHA-256 manifest identifying the
@@ -859,7 +862,9 @@ Publication records a metadata disposition in its journal intent. Ordinary
 published reruns perform no writes, even if activation or bridge variables have
 changed. A metadata interruption after acknowledged publication remains pending.
 Only an explicit `workflow_dispatch` with `resume_metadata: true` may continue
-the recorded parent, bridge and state/feed digests. It cannot adopt a new
+the recorded parent, bridge and state/feed digests. The creator and publisher reject
+this mode for absent or draft releases before writing; producers skip a published
+release, and the uploader refuses metadata-only mode. It cannot adopt a new
 activation plan, silently rebase a changed parent or replay an unknown write.
 The flag is an execution mechanism, not permission to publish or use credentials.
 

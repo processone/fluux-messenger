@@ -4,9 +4,9 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNewName } from './release-asset-names.mjs'
-import { productionClient, githubClient } from './release-production.mjs'
+import { productionClient, githubClient, assertMetadataContinuation } from './release-production.mjs'
 export { githubClient }
-import { releaseIdentity, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, METADATA_BRANCH } from './update-channel-contract.mjs'
+import { releaseIdentity, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, METADATA_BRANCH, PLATFORMS } from './update-channel-contract.mjs'
 
 export async function findRelease(client, tag) {
   for (let page = 1; ; page++) {
@@ -43,10 +43,27 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
   if (client.repository && client.repository !== repository) throw new Error('Repository destination mismatch')
   const identity = releaseIdentity(tag)
   let release = await client.ownedRelease()
+  assertMetadataContinuation(release, resumeMetadata)
   if (!release) throw new Error('Release draft not found')
   repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
   for (const asset of release.assets) repositoryUrl(asset.url, repository)
-  await client.verifyInventory(release)
+  const updaterNames = new Set(Object.values(PLATFORMS).flatMap(suffix => {
+    const name = `Fluux-Messenger_${identity.version}${suffix}`
+    return [name, `${name}.sig`]
+  }))
+  const verifiedBytes = new Map(), checksums = new Map()
+  await client.verifyInventory(release, {canonical:!release.draft, publisher:!release.draft, onVerified(asset, bytes) {
+    const name = getNewName(asset.name, identity.version) || asset.name
+    checksums.set(asset.id, createHash('sha512').update(bytes).digest('hex'))
+    if (updaterNames.has(name)) verifiedBytes.set(asset.id, bytes)
+  }})
+  const canonicalRelease = {...release, assets:release.assets.map(asset => ({...asset, name:getNewName(asset.name, identity.version) || asset.name}))}
+  const manifest = await completeManifest(tag, canonicalRelease, asset => {
+    const bytes = verifiedBytes.get(asset.id)
+    if (!bytes) throw new Error('Verified updater bytes missing')
+    return bytes
+  }, publicKey, repository)
+  verifiedBytes.clear()
   if (release.draft) {
     const assets = new Map()
     for (const asset of release.assets) {
@@ -54,16 +71,13 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
       if (assets.has(name)) throw new Error('Conflicting release asset names')
       assets.set(name, asset)
     }
-    await completeManifest(tag, { ...release, assets: [...assets].map(([name, asset]) => ({ ...asset, name })) }, asset => client(asset.url, 'GET', undefined, true), publicKey, repository)
     for (const [name, asset] of assets) {
       if (name !== asset.name) await client(`/releases/assets/${asset.id}`, 'PATCH', {name})
     }
     release = await client.ownedRelease()
   }
-  const manifest = await completeManifest(tag, release, asset => client(asset.url, 'GET', undefined, true), publicKey, repository)
   let plan
   if (!release.draft) {
-    await client.verifyInventory(release, {canonical:true, publisher:true})
     const records = await client.records()
     const published = records.find(claim => claim.record.request.method === 'PATCH' && claim.record.request.path === `/repos/${repository}/releases/${release.id}`)
     const disposition = published?.record.request.publication
@@ -74,12 +88,13 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
     plan = await metadataPlan(client, manifest, disposition.bridgeVersion, disposition.parent)
     if (Object.keys(plan.disposition).some(key => plan.disposition[key] !== disposition[key])) throw new Error('Publication metadata disposition changed')
   } else {
-    const checksums = []
-    for (const asset of release.assets.filter(a => !['latest.json', 'SHA512SUMS'].includes(a.name)).sort((a,b) => a.name.localeCompare(b.name))) {
-      const bytes = await client(asset.url, 'GET', undefined, true)
-      checksums.push(`${createHash('sha512').update(bytes).digest('hex')}  ${asset.name}`)
-    }
-    await upload(client, release, 'SHA512SUMS', Buffer.from(checksums.join('\n') + '\n'))
+    const lines = release.assets.filter(asset => !['latest.json', 'SHA512SUMS'].includes(asset.name)).sort((a,b) => a.name.localeCompare(b.name))
+      .map(asset => {
+        const digest = checksums.get(asset.id)
+        if (!digest) throw new Error('Verified checksum missing')
+        return `${digest}  ${asset.name}`
+      })
+    await upload(client, release, 'SHA512SUMS', Buffer.from(lines.join('\n') + '\n'))
     if (identity.kind === 'stable') await upload(client, release, 'latest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'))
     release = await client.ownedRelease()
     await client.verifyInventory(release, {canonical:true, publisher:true})

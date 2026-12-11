@@ -19,6 +19,7 @@ env:
   # Use input tag for workflow_dispatch, or ref_name for push events
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   DESKTOP_RELEASE_LEDGER: ${{ vars.DESKTOP_RELEASE_LEDGER }}
+  DESKTOP_UPDATE_METADATA_CONTINUATION: ${{ inputs.resume_metadata && 'true' || 'false' }}
 
 # Serialize publication and its watermark, including older tag runs.
 concurrency:
@@ -742,6 +743,5 @@ jobs:
         run: node scripts/rename-release-assets.js "$RELEASE_TAG"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          DESKTOP_UPDATE_METADATA_CONTINUATION: ${{ inputs.resume_metadata && 'true' || 'false' }}
           DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
           DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}

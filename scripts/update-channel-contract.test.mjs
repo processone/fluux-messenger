@@ -121,7 +121,9 @@ test('publisher ordering verifies pairs before publication and uses one guarded 
     return {}
   }
   // Receipt/inventory enforcement belongs to the real-client production integration tests.
-  client.verifyInventory = async () => {}
+  client.verifyInventory = async (release, {onVerified} = {}) => {
+    for (const asset of release.assets) onVerified?.(asset, data.get(asset.url))
+  }
   client.ownedRelease = async () => release
   client.uploadOwned = async (name, bytes) => client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
   await publishRelease(client,release.tag_name,{repository,publicKey:encodedKey,channelsEnabled:true})
@@ -176,7 +178,9 @@ test('draft rerun verifies pairs and completes an interrupted rename without del
     return {}
   }
   // Receipt/inventory enforcement belongs to the real-client production integration tests.
-  client.verifyInventory = async () => {}
+  client.verifyInventory = async (release, {onVerified} = {}) => {
+    for (const asset of release.assets) onVerified?.(asset, data.get(asset.url))
+  }
   client.ownedRelease = async () => release
   client.uploadOwned = async (name, bytes) => client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
   const original = data.get(target.url)
@@ -203,6 +207,16 @@ test('release upload configuration remains draft-only and the actual final condi
   const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
   const writers = Object.entries(workflow.jobs).filter(([,job]) => job.permissions?.contents === 'write')
   assert.deepEqual(writers.map(([name]) => name), ['create-release','rename-assets'])
+  assert.equal(workflow.env.DESKTOP_UPDATE_METADATA_CONTINUATION, "${{ inputs.resume_metadata && 'true' || 'false' }}")
+  const creator = workflow.jobs['create-release']
+  assert.equal(creator.steps.find(step => step.id === 'check_prerelease').run, 'node scripts/create-release-draft.mjs')
+  const producers = Object.entries(workflow.jobs).filter(([,job]) => job.needs === 'create-release')
+  assert.deepEqual(producers.map(([name]) => name), ['build-macos','build-windows','build-linux','build-linux-rpm','build-web'])
+  for (const [,job] of producers) {
+    const allowed = new Function('needs', `return (${job.if.replaceAll('needs.create-release', "needs['create-release']")})`)
+    assert.equal(allowed({'create-release':{outputs:{already_published:'true'}}}),false)
+    assert.equal(allowed({'create-release':{outputs:{already_published:'false'}}}),true)
+  }
   for (const [,job] of writers) {
     const checkouts = job.steps.filter(step => step.uses?.startsWith('actions/checkout@'))
     assert.equal(checkouts[0].with.ref,'${{ github.workflow_sha }}')
