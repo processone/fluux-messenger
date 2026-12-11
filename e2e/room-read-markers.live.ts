@@ -293,20 +293,49 @@ test('two real clients share only opted-in focused reading, keep identity and re
     // The headed runner can lose real focus without changing document visibility.
     // Disable its default focus emulation only for this native focus boundary.
     const focusSession = await alice.context.newCDPSession(alice.page)
+    const focusLog = await alice.page.evaluateHandle(() => {
+      const controller = new AbortController()
+      const events: ('focus' | 'blur')[] = []
+      window.addEventListener('focus', () => events.push('focus'), { signal: controller.signal })
+      window.addEventListener('blur', () => events.push('blur'), { signal: controller.signal })
+      return { controller, events }
+    })
+    const readFocus = () => focusLog.evaluate(({ events }) => ({
+      focused: document.hasFocus(), visible: document.visibilityState === 'visible', events,
+    }))
     let away: Page | undefined
     try {
       await focusSession.send('Emulation.setFocusEmulationEnabled', { enabled: false })
       away = await alice.context.newPage(); await away.goto('about:blank'); await away.bringToFront()
-      await expect.poll(() => alice.page.evaluate(() => document.hasFocus())).toBe(false)
+      await expect.poll(readFocus).toMatchObject({ focused: false })
+      const unfocused = await readFocus()
+      expect(unfocused).toMatchObject({ focused: false })
       const held = displayed(alice).length
       await say(bob, content[1])
       await expect.poll(() => alice.received.some(frame => frame.includes(content[1]))).toBe(true)
       await noPublication(alice, held, 'unfocused-window')
+      const afterQuiet = await readFocus()
+      expect(afterQuiet, 'room stays unfocused through the quiet wire window').toMatchObject({ focused: false, events: unfocused.events })
+      const afterQuietCount = displayed(alice).length
+
+      // Closing a Chromium window can change activation after bringToFront has returned.
+      await away.close()
+      const temporaryPageClosed = away.isClosed()
+      away = undefined
       await alice.page.bringToFront()
-      await expect.poll(() => alice.page.evaluate(() => document.hasFocus())).toBe(true)
-      await away.close(); away = undefined
+      await expect.poll(readFocus).toMatchObject({ focused: true, visible: true })
+      const refocused = await readFocus()
+      expect(refocused).toMatchObject({ focused: true, visible: true })
       await expect.poll(() => displayed(alice).length).toBe(held + 1)
+      const afterPublication = await readFocus()
+      expect(afterPublication, 'room stays focused through the new displayed marker').toEqual(refocused)
+      if (evidence) writeFileSync(`${evidence}/room-read-native-focus.json`, JSON.stringify({
+        unfocused, held, afterQuiet, afterQuietCount, temporaryPageClosed, refocused,
+        afterPublication, afterPublicationCount: displayed(alice).length,
+      }, null, 2))
     } finally {
+      await focusLog.evaluate(({ controller }) => controller.abort()).catch(() => {})
+      await focusLog.dispose().catch(() => {})
       await away?.close().catch(() => {})
       await focusSession.send('Emulation.setFocusEmulationEnabled', { enabled: true }).catch(() => {})
       await focusSession.detach().catch(() => {})
