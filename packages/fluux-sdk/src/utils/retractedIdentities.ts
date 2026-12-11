@@ -613,6 +613,7 @@ function rawAlias(reference: string): string {
 }
 
 export interface PendingRetractionAlias {
+  reference: string
   alias: string
   authoritative: boolean
 }
@@ -628,10 +629,9 @@ function rawAliasesOf(
     ...(m.correctionStanzaIds ?? []).map(id => [id, true] as const),
   ] as const) {
     if (!reference) continue
-    const alias = rawAlias(reference)
-    aliases.set(alias, (aliases.get(alias) ?? false) || authoritative)
+    aliases.set(reference, (aliases.get(reference) ?? false) || authoritative)
   }
-  return [...aliases].map(([alias, authoritative]) => ({ alias, authoritative }))
+  return [...aliases].map(([reference, authoritative]) => ({ reference, alias: rawAlias(reference), authoritative }))
 }
 
 /** Every verified alias a chat message is known under. */

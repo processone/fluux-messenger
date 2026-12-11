@@ -39,6 +39,8 @@ export interface CacheLoaderAdapter<M extends Row, S> {
   reachLiveEdge(state: S, entityId: string, update: Partial<S> | null): Partial<S> | null
   /** The window was moved away from the live edge, so a latest slice must not be spliced onto it. */
   parked(state: S, entityId: string): boolean
+  /** Verify rows before using them as timeline or returned history. Null means the read is inconclusive. */
+  verifyRows?: (entityId: string, rows: M[]) => Promise<M[] | null> | undefined
   /** Runs once cached rows are about to become resident (the room flushes pending occupants). */
   beforePublish?: (entityId: string) => void
   /** A newer batch made only of hidden rows moves the read on instead of ending it. */
@@ -71,7 +73,10 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
       if (!isCurrent()) return { status: 'ok', value: [] }
       const read = await messageCache.readMessages(kind, entityId, { limit, latest: true })
       if (read.status === 'unavailable') return read as messageCache.CacheRead<M[]>
-      return { status: 'ok', value: await refreshCachedCorrections(read.value as M[], isCurrent) }
+      const rows = await refreshCachedCorrections(read.value as M[], isCurrent)
+      const verifying = adapter.verifyRows?.(entityId, rows)
+      const checked = verifying ? await verifying : rows
+      return checked && isCurrent() ? { status: 'ok', value: checked } : { status: 'unavailable' }
     }) as Promise<messageCache.CacheRead<M[]>>
   }
 
@@ -84,7 +89,7 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
       if (!isCurrent() || unavailable()) return []
       try {
         // Wall clock from the read's start: the wait a reader sees when a room opens.
-        const cached = await measuredAsync(`cacheLoad:${kind}`, () => messageCache.getMessages(kind, entityId, {
+        const rows = await measuredAsync(`cacheLoad:${kind}`, () => messageCache.getMessages(kind, entityId, {
           limit: options.limit ?? 100,
           before: options.before,
           after: options.after,
@@ -93,6 +98,9 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
           latest: !options.before && !options.oldest,
         }).then(messages => refreshCachedCorrections(messages as M[], isCurrent)))
         if (!isCurrent()) return []
+        const verifying = adapter.verifyRows?.(entityId, rows)
+        const cached = verifying ? await verifying : rows
+        if (!cached || !isCurrent()) return []
         // `peek` is a pure read, used to compute a catch-up cursor for a non-active entity
         // without pulling its history into RAM; `oldest` is always one too, since the cache
         // bottom must never become the resident window and tear the UI off the live edge.
@@ -141,11 +149,14 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
             ).newestEvicted
           }))
         if (!canPublish()) return []
-        if (slice.length > 0) {
+        const verifying = adapter.verifyRows?.(entityId, slice)
+        const checked = verifying ? await verifying : slice
+        if (!checked || !canPublish()) return []
+        if (checked.length > 0) {
           adapter.beforePublish?.(entityId)
-          set((state) => !canPublish() ? state : adapter.mergeAround(state, entityId, slice, anchorRow, contextBefore, tailTruncated) ?? state)
+          set((state) => !canPublish() ? state : adapter.mergeAround(state, entityId, checked, anchorRow, contextBefore, tailTruncated) ?? state)
         }
-        return slice
+        return checked
       } catch (error) {
         adapter.failure('around', error)
         return []
@@ -160,11 +171,14 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
       try {
         const resident = adapter.residentOf(get(), entityId)
         if (unknown(entityId) || resident.length === 0) return []
-        const older = await messageCache.getMessages(kind, entityId, {
+        const rows = await messageCache.getMessages(kind, entityId, {
           limit,
           before: resident[0].timestamp,
         }).then(messages => refreshCachedCorrections(messages as M[], isCurrent))
         if (!isCurrent()) return []
+        const verifying = adapter.verifyRows?.(entityId, rows)
+        const older = verifying ? await verifying : rows
+        if (!older || !isCurrent()) return []
         if (older.length > 0) {
           adapter.beforePublish?.(entityId)
           set((state) => {
@@ -199,8 +213,11 @@ export function createCacheLoaders<M extends Row, S extends { messages: Map<stri
           // An unreadable cache says nothing about newer rows: the window stays parked
           // rather than claiming the tail.
           if (read.status === 'unavailable' || !isCurrent()) return []
-          const newer = await refreshCachedCorrections(read.value as M[], isCurrent)
+          const rows = await refreshCachedCorrections(read.value as M[], isCurrent)
           if (!isCurrent()) return []
+          const verifying = adapter.verifyRows?.(entityId, rows)
+          const newer = verifying ? await verifying : rows
+          if (!newer || !isCurrent()) return []
 
           // Fewer rows than asked means nothing newer remains in the cache, so the window has
           // reached the tail whether the batch was empty or partial.

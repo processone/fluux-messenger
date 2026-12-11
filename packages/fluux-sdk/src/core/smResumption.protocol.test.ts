@@ -1245,13 +1245,32 @@ describe('stream management resumption against a controlled XMPP server', { time
       await until(() => pendingFromDisk().includes(id))
       const before = server.sent
       expect(await readAck()).toBe(before)
-      const releaseCache = await holdStoreWrites(`fluux-message-cache:${alice}`, 'messages-canonical', id)
+      const body = 'Use the old station entrance'
+      const cacheWrite = deferred()
+      const reachedWrite = deferred()
+      const save = messageCache.saveMessageWithResult
+      const cache = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (_kind, message) => {
+        if (message.id === id && 'conversationId' in message) {
+          reachedWrite.resolve()
+          // Hold the save, not the preceding archive lookup that verifies its target.
+          await cacheWrite.promise
+        }
+        return 'conversationId' in message ? save('chat', message) : save('room', message)
+      })
+      const exposed: string[] = []
+      const unsubscribe = chatStore.subscribe(state => {
+        for (const message of [...(state.messages.get(bob) ?? []), state.conversations.get(bob)?.lastMessage]) {
+          if (message?.id === id && message.body) exposed.push(message.body)
+        }
+      })
       let releaseLedger: (() => Promise<void>) | undefined
       try {
         releaseLedger = await holdStoreWrites(`fluux-retraction-ledger:${alice}`, 'retractions', id)
         chatStore.setState({ activeConversationId: bob })
-        server.sendChat(id, 'Use the old station entrance')
-        await until(() => chatStore.getState().messages.get(bob)?.some(message => message.id === id && message.isRetracted) === true)
+        server.sendChat(id, body)
+        await reachedWrite.promise
+        expect(chatStore.getState().messages.get(bob)?.find(message => message.id === id)).toMatchObject({ isRetracted: true, body: '' })
+        expect(await messageCache.getMessage('chat', bob, id)).toBeNull()
         expect(await readAck()).toBe(before)
         chatPersistence.flush()
         expect(pendingFromDisk()).toEqual([id])
@@ -1259,11 +1278,15 @@ describe('stream management resumption against a controlled XMPP server', { time
         await until(() => !chatStore.getState().pendingRetractions.has(bob))
         chatPersistence.flush()
         expect(pendingFromDisk()).toEqual([])
-        await releaseCache()
+        expect(await readAck()).toBe(before)
+        cacheWrite.resolve()
         await vi.waitFor(async () => expect((await messageCache.getMessage('chat', bob, id))?.isRetracted).toBe(true))
         expect(await readAck()).toBe(before + 1)
+        expect(exposed).not.toContain(body)
       } finally {
-        await releaseCache()
+        unsubscribe()
+        cacheWrite.resolve()
+        cache.mockRestore()
         await releaseLedger?.()
       }
     })

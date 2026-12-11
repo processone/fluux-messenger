@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
+import { openDB } from 'idb'
 import { chatStore } from './chatStore'
 import type { Message } from '../core/types'
 import { localStorageMock } from '../core/sideEffects.testHelpers'
@@ -46,6 +47,19 @@ const lost = (overrides: Partial<Message> = {}): Message => ({
 const serverError = { type: 'cancel' as const, condition: 'service-unavailable' }
 const mark = () => chatStore.getState().markUnconfirmedDelivery(CHAT, 'lost-1')
 const saved = () => cache.getMessage('chat', CHAT, 'lost-1')
+
+async function recordRetractionBeforeTargetIsCached(reference: string) {
+  const scrub = vi.spyOn(cache, 'scrubChatArchiveSignals')
+  try {
+    chatStore.getState().recordPendingRetraction(CHAT, reference, ACCOUNT)
+    await vi.waitFor(() => expect(scrub).toHaveBeenCalled())
+    await scrub.mock.results[0].value
+    expect(chatStore.getState().pendingRetractions.get(CHAT)).toMatchObject([{ targetId: reference }])
+  } finally {
+    scrub.mockRestore()
+  }
+}
+
 const shown = () => chatStore.getState().messages.get(CHAT)?.find(row => row.id === 'lost-1')
 
 function reopenChatSnapshot() {
@@ -417,9 +431,9 @@ describe('marking a message the server never confirmed', () => {
     }
   })
 
-  it('does not settle a restored retry source from a different archived message with the same client ID', async () => {
+  it.each([undefined, 'different-trip'])('keeps a restored retry when a reused client ID belongs to an archive row with origin %s', async originId => {
     const message = await leaveDisplacedOutgoingSource()
-    await cache.saveMessages('chat', [{ ...message, originId: 'different-trip', stanzaId: 'different-trip-in-archive', body: 'I booked a later train', attachment: undefined }])
+    await cache.saveMessages('chat', [{ ...message, originId, stanzaId: 'different-trip-in-archive', body: 'I booked a later train', attachment: undefined }])
     reopenChatSnapshot()
     await vi.waitFor(() => expect(chatStore.getState().conversations.get(CHAT)?.lastMessage?.body).toBe('I will wait by the clock'))
     expect(localStorage.getItem(CHAT_SNAPSHOT)).toContain(message.body)
@@ -484,6 +498,100 @@ describe('marking a message the server never confirmed', () => {
     } finally {
       transactions.mockRestore()
     }
+  })
+
+  it('rechecks a genuine earlier miss when another renderer saves the authoritative archive row', async () => {
+    const message = lost({ body: 'Here are the train tickets', attachment: TRAVEL_ATTACHMENT })
+    const archived = lost({ id: 'alternate-travel-update', originId: 'original-archive-row', stanzaId: message.id,
+      timestamp: new Date(500), body: 'The service is running late' })
+    await saved()
+    await recordRetractionBeforeTargetIsCached(message.id)
+    // The other renderer has no in-memory pending alias, but writes to the same account cache.
+    setStorageScopeJid('carol@example.com')
+    await cache.saveMessages('chat', [archived])
+    setStorageScopeJid(ACCOUNT)
+    const writer = await openDB('fluux-message-cache:carol@example.com')
+    const reader = await openDB(`fluux-message-cache:${ACCOUNT}`)
+    try {
+      const [row] = await writer.getAll('messages-canonical')
+      await reader.put('messages-canonical', row)
+    } finally {
+      writer.close()
+      reader.close()
+    }
+    await cache.saveMessageWithResult('chat', message)
+    expect(await saved()).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+    await chatStore.getState().loadMessagesFromCache(CHAT, { limit: 1 })
+    expect(shown()).toMatchObject({ body: message.body, attachment: TRAVEL_ATTACHMENT })
+    expect(shown()?.isRetracted).not.toBe(true)
+    expect(await cache.getMessage('chat', CHAT, archived.id, archived)).toMatchObject({ isRetracted: true, body: '' })
+    expect(chatStore.getState().pendingRetractions.has(CHAT)).toBe(false)
+  })
+
+  it.each(['cache page', 'archive page', 'sidebar preview'] as const)('withholds the body and attachment while the %s checks a deferred deletion', async source => {
+    const message = lost({ stanzaId: 'archived-trip', body: 'Here are the train tickets', attachment: TRAVEL_ATTACHMENT })
+    await recordRetractionBeforeTargetIsCached(message.id)
+    reopenChatSnapshot()
+    chatStore.setState({ activeConversationId: CHAT })
+    if (source === 'cache page') await cache.saveMessageWithResult('chat', message)
+    const read = cache.readChatRetractionTargets
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    const lookup = vi.spyOn(cache, 'readChatRetractionTargets').mockImplementation(async (...args) => {
+      await gate
+      return read(...args)
+    })
+    const observed: Array<Message | undefined> = []
+    const unsubscribe = chatStore.subscribe(state => {
+      observed.push(state.messages.get(CHAT)?.find(row => row.id === message.id), state.conversationMeta.get(CHAT)?.lastMessage)
+    })
+    try {
+      const state = chatStore.getState()
+      const loading = source === 'cache page' ? state.loadMessagesFromCache(CHAT)
+        : source === 'archive page' ? state.mergeMAMMessages(CHAT, [message], {}, true, 'backward')
+          : state.updateLastMessagePreview(CHAT, message)
+      await vi.waitFor(() => expect(lookup).toHaveBeenCalled())
+      expect(shown()?.body).not.toBe(message.body)
+      expect(shown()?.attachment).toBeUndefined()
+      expect(chatStore.getState().conversations.get(CHAT)?.lastMessage?.body).not.toBe(message.body)
+      expect(chatStore.getState().conversations.get(CHAT)?.lastMessage?.attachment).toBeUndefined()
+      release()
+      await loading
+      await vi.waitFor(() => {
+        const row = source === 'sidebar preview' ? chatStore.getState().conversations.get(CHAT)?.lastMessage : shown()
+        expect(row).toMatchObject({ isRetracted: true, body: '' })
+      })
+      expect(observed.some(row => row && (row.body === message.body || row.attachment?.url === TRAVEL_ATTACHMENT.url))).toBe(false)
+    } finally {
+      release()
+      lookup.mockRestore()
+      unsubscribe()
+    }
+  })
+
+  it('does not return or save a date page whose deferred deletion lookup stays unavailable', async () => {
+    const message = lost({ stanzaId: 'archived-trip', body: 'Here are the train tickets', attachment: TRAVEL_ATTACHMENT })
+    await recordRetractionBeforeTargetIsCached(message.id)
+    reopenChatSnapshot()
+    const read = IDBDatabase.prototype.transaction
+    let rejected = 0
+    const transactions = vi.spyOn(IDBDatabase.prototype, 'transaction').mockImplementation(function (this: IDBDatabase, ...args) {
+      if (this.name === `fluux-message-cache:${ACCOUNT}` && args[0] === 'messages-canonical' && args[1] !== 'readwrite') {
+        rejected++
+        throw new DOMException('The archive could not be read', 'InvalidStateError')
+      }
+      return read.apply(this, args)
+    })
+    try {
+      await expect(chatStore.getState().reconcileHistoryMessages([message]).then(rows =>
+        chatStore.getState().saveDateLookupPage(CHAT, rows, false),
+      )).rejects.toThrow('Could not verify a pending chat retraction')
+      expect(rejected).toBe(2)
+    } finally {
+      transactions.mockRestore()
+    }
+    expect(await saved()).toBeNull()
+    expect(chatStore.getState().pendingRetractions.get(CHAT)).toMatchObject([{ targetId: message.id }])
   })
 
   it('keeps the record when the only copy cannot be saved, and still shows the mark', async () => {

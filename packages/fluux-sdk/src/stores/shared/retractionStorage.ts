@@ -217,7 +217,6 @@ export async function retractUnresidentChatTarget(
     sources: Message[]
     onConfirmed: (message: Message) => void
     isCurrent?: () => boolean
-    onMiss?: () => void
     deferHeldWrite?: (target: Message) => boolean
   },
 ): Promise<PendingRetractionOutcome | 'lookup-unavailable'> {
@@ -232,9 +231,8 @@ export async function retractUnresidentChatTarget(
     return 'consumed'
   }
   if (!target) {
-    // The raw alias may participate in later writes only after the archive check succeeds.
+    // This alias asks a future cache write to check again; a miss is not authorization.
     notePendingRetractionIdentity(scope, record.targetId, record)
-    held?.onMiss?.()
     await messageCache.scrubChatArchiveSignals(conversationId, [record.targetId], storageScope)
     return 'pending'
   }

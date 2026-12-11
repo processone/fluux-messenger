@@ -194,18 +194,21 @@ a confirmed pending record can cover a failed deletion write without dropping
 the acknowledgement. Recovery does not insert the original while that deletion
 is pending. Durable deletion or confirmed delivery removes the retained source.
 If cleanup fails after a deletion or confirmed delivery, the next restore checks
-for a verified tombstone or a matching confirmed archive row, even without the
-old tab's marker. The stream-management marker still stores only the message ID
-and destination.
+for a verified tombstone or a confirmed archive row sharing a stanza or origin
+ID, even without the old tab's marker. A reused client ID alone does not confirm
+delivery. The stream-management marker still stores only the message ID and
+destination.
 Cleanup for an inactive account also updates the saved copy if its queued
 snapshot cannot serialize or commit, while keeping the edit for the retry.
 Chat and room retractions wait for a durable deletion or a durable pending
-record. A partial chat slice cannot settle a lower-tier reference whose archive
-lookup did not complete. A failed replay lookup gets one delayed retry. When the
-missing target arrives, the pending record stays on disk until the verified
-ledger entry commits. The chat and room stores apply verified
-deletions before showing replayed messages, even if the cached target did not
-survive the crash.
+record. Chat replay checks the current archive before publishing a candidate
+with a lower-tier reference. A failed lookup gets one delayed retry; an
+inconclusive history read does not publish or save the page. A previous miss
+does not authorize deletion: cache writes check for higher-tier matches before
+adopting a raw reference. When the missing target arrives, the pending record
+stays on disk until the verified ledger entry commits. The chat and room stores
+apply verified deletions before showing replayed messages, even if the cached
+target did not survive the crash.
 If the ledger cannot be read, queued arrivals share one retry and stay hidden
 until the read succeeds. If the retry fails, they stay unacknowledged so the
 server can replay them. Search cleanup does not delay acknowledgement. Rejected
