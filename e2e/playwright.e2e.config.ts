@@ -78,6 +78,7 @@ const SUITES = [
   { name: 'scroll-reading-width', testMatch: 'scroll-reading-width.ts' },
   { name: 'scroll-reading', testMatch: 'scroll-reading.ts' },
   { name: 'scroll-live-edge', testMatch: 'scroll-live-edge.ts' },
+  { name: 'scroll-room-reentry', testMatch: 'scroll-room-reentry.ts' },
   { name: 'scroll-message-surface', testMatch: 'scroll-message-surface.ts' },
   { name: 'scroll-header-edge', testMatch: 'scroll-header-edge.ts' },
   { name: 'scroll-slow-moments', testMatch: 'scroll-slow-moments.ts' },

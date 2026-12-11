@@ -237,6 +237,8 @@ dev-server mode, which does not serve the built worker.
   navigation through cached or moderated messages.
 - `scroll-live-edge`: following new messages at the bottom and preserving that
   position through typing indicators, composer resizing, reactions, and media growth.
+- `scroll-room-reentry`: visible row positions at the bottom of an unchanged room
+  while a previously visible reply quote resolves again, with and without virtualization.
 - `scroll-message-surface`: continuous grouped-message backgrounds around link
   previews across viewport sizes, themes, and text sizes.
 - `scroll-header-edge`: opaque first-row coverage below the intact coloured divider,

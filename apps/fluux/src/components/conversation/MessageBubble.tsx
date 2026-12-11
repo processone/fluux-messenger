@@ -53,6 +53,7 @@ import { downloadAttachment } from '@/utils/download'
 import { roomMessageLinkFor } from '@/utils/roomMessageLink'
 import { copyToClipboard } from '@/utils/clipboard'
 import { useSavedMessageAction } from './useSavedMessageAction'
+import { RoomReplyQuoteLayout } from './RoomReplyQuoteLayout'
 
 type ReplyQuoteCardStyle = CSSProperties & {
   '--fluux-quote-frame-color': string
@@ -144,6 +145,8 @@ export interface MessageBubbleProps {
   readOnlyActions?: boolean
 
   // Reply context (view-specific rendering)
+  /** Only the live room timeline reserves quote geometry during cache resolution. */
+  roomQuotePending?: boolean
   replyContext?: {
     senderName: string
     senderColor: string
@@ -295,6 +298,10 @@ function arePropsEqual(prev: MessageBubbleProps, next: MessageBubbleProps): bool
   if (prev.senderRole !== next.senderRole) return false
   if (prev.senderAffiliation !== next.senderAffiliation) return false
 
+  if (prev.roomQuotePending !== next.roomQuotePending) return false
+  if (next.roomQuotePending !== undefined && (prev.message.replyTo?.id !== next.message.replyTo?.id ||
+    prev.message.replyTo?.to !== next.message.replyTo?.to)) return false
+
   // Reply context - compare by reference (parent should memoize)
   if (prev.replyContext !== next.replyContext) {
     // If references differ, do deep compare
@@ -384,6 +391,7 @@ export const MessageBubble = memo(function MessageBubble({
   onRetry,
   onMediaLoad,
   readOnlyActions,
+  roomQuotePending,
   replyContext,
   mentions,
   nickname,
@@ -688,6 +696,27 @@ export const MessageBubble = memo(function MessageBubble({
   useEffect(() => { if (!readable) messageMenu.close() }, [readable, messageMenu.close]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const showSenderHeader = showAvatar && !isActionMessage(message.body)
+  const quote = !message.isRetracted && replyContext && (
+    <button
+      type="button"
+      onClick={() => requestMessageTarget(replyContext.messageId)}
+      className="reply-quote-card flex items-start gap-1.5 py-1 pe-2 ps-2 mb-1.5 border-s-2 text-start min-w-0 max-w-full bg-fluux-bg-secondary hover:bg-fluux-hover/50 rounded-e transition-colors cursor-pointer select-none"
+      // Bulk-copy selection frames the reply card with its sender hue.
+      style={replyQuoteCardStyle(replyContext.senderColor)}
+    >
+      <CornerUpRight
+        className="rtl-mirror size-3.5 flex-shrink-0 mt-0.5"
+        style={{ color: replyContext.senderColor }}
+      />
+      <div className="text-sm text-fluux-muted min-w-0 max-w-full flex-1">
+        <span
+          className="font-medium"
+          style={{ color: replyContext.senderColor }}
+        ><NickText nick={replyContext.senderName} /></span>
+        <div className="reply-quote-preview min-w-0 max-w-full [overflow-wrap:anywhere] opacity-75 max-h-16 overflow-hidden">{renderQuotePreview(replyContext.body)}</div>
+      </div>
+    </button>
+  )
   return (
     <div
       ref={bubbleRef}
@@ -853,28 +882,9 @@ export const MessageBubble = memo(function MessageBubble({
           </div>
         )}
 
-        {/* Reply context - show what message this is replying to (hidden for retracted messages) */}
-        {!message.isRetracted && replyContext && (
-          <button
-            type="button"
-            onClick={() => requestMessageTarget(replyContext.messageId)}
-            className="reply-quote-card flex items-start gap-1.5 py-1 pe-2 ps-2 mb-1.5 border-s-2 text-start min-w-0 max-w-full bg-fluux-bg-secondary hover:bg-fluux-hover/50 rounded-e transition-colors cursor-pointer select-none"
-            // Bulk-copy selection frames the reply card with its sender hue.
-            style={replyQuoteCardStyle(replyContext.senderColor)}
-          >
-            <CornerUpRight
-              className="rtl-mirror size-3.5 flex-shrink-0 mt-0.5"
-              style={{ color: replyContext.senderColor }}
-            />
-            <div className="text-sm text-fluux-muted min-w-0 max-w-full flex-1">
-              <span
-                className="font-medium"
-                style={{ color: replyContext.senderColor }}
-              ><NickText nick={replyContext.senderName} /></span>
-              <div className="reply-quote-preview min-w-0 max-w-full [overflow-wrap:anywhere] opacity-75 max-h-16 overflow-hidden">{renderQuotePreview(replyContext.body)}</div>
-            </div>
-          </button>
-        )}
+        {roomQuotePending !== undefined && message.type === 'groupchat'
+          ? <RoomReplyQuoteLayout message={message} pending={roomQuotePending}>{quote}</RoomReplyQuoteLayout>
+          : quote}
 
         {/* Collapsible wrapper for long messages */}
         <CollapsibleContent messageId={messageRowId(message) ?? message.id} wrapIdentity={wrapIdentity} hasMedia={!!(message.attachment || message.linkPreview)}>
