@@ -235,7 +235,7 @@ test('keeps menus, dialogs and staged attachments open', async ({ page }) => {
   await page.keyboard.press('Escape')
   await expect(help).toBeHidden()
   await page.getByRole('button', { name: 'More actions' }).click()
-  const menu = page.getByRole('menuitem', { name: 'Pin to top bar', exact: true })
+  const menu = page.getByRole('menuitem', { name: 'Pin chat', exact: true })
   await expect(menu).toBeVisible()
   await page.keyboard.press('Control+KeyW')
   await expect(menu).toBeVisible()
