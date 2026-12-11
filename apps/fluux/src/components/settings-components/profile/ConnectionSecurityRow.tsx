@@ -27,17 +27,16 @@ export function ConnectionSecurityRow() {
     ) : null
   }
   const live = isConnected && connectionSecurity?.status !== 'disconnected' ? connectionSecurity : null
-  const unavailable = t('profile.tls.unavailable')
-  const algorithm = (value: TlsAlgorithm | null | undefined) => value
+  const algorithm = (value: TlsAlgorithm | null) => value
     ? `${value.name} (0x${value.id.toString(16).padStart(4, '0').toUpperCase()})`
-    : unavailable
-  const facts = [
-    ['route', t('profile.tls.route'), live ? t(`profile.tls.route_${live.route}`) : unavailable],
-    ['version', t('profile.tls.version'), algorithm(live?.version)],
-    ['suite', t('profile.tls.suite'), algorithm(live?.suite)],
-    ['group', t('profile.tls.group'), algorithm(live?.group)],
-    ['identity', t('profile.tls.identity'), live ? t(`profile.tls.identity_${live.identity}`) : unavailable],
-  ]
+    : null
+  const facts = (live ? [
+    ['route', t('profile.tls.route'), t(`profile.tls.route_${live.route}`)],
+    ['version', t('profile.tls.version'), algorithm(live.version)],
+    ['suite', t('profile.tls.suite'), algorithm(live.suite)],
+    ['group', t('profile.tls.group'), algorithm(live.group)],
+    ['identity', t('profile.tls.identity'), live.identity === 'unknown' ? null : t(`profile.tls.identity_${live.identity}`)],
+  ] as const : []).filter(([, , value]) => value !== null)
 
   return (
     <>
@@ -56,14 +55,16 @@ export function ConnectionSecurityRow() {
         <ModalShell title={t('profile.tls.details')} dialogLabel={t('profile.tls.details')} onClose={() => setDetailsOpen(false)} width="max-w-lg" panelClassName="max-h-[calc(100dvh-2rem)] flex flex-col overflow-hidden" initialFocus="panel">
           <div role="region" aria-label={t('profile.tls.details')} tabIndex={0} className="min-h-0 px-4 py-4 space-y-4 overflow-y-auto">
             <p className="text-sm font-medium text-fluux-text" role="status">{label}</p>
-            <dl className="space-y-3 text-sm">
-              {facts.map(([id, name, value]) => (
-                <div key={id} className="min-w-0">
-                  <dt className="text-fluux-muted">{name}</dt>
-                  <dd className="text-fluux-text break-all" data-testid={`tls-fact-${id}`}>{value}</dd>
-                </div>
-              ))}
-            </dl>
+            {facts.length > 0 && (
+              <dl className="space-y-3 text-sm">
+                {facts.map(([id, name, value]) => (
+                  <div key={id} className="min-w-0">
+                    <dt className="text-fluux-muted">{name}</dt>
+                    <dd className="text-fluux-text break-all" data-testid={`tls-fact-${id}`}>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            )}
             {live?.obsolete.map(warning => (
               <p key={`${warning.kind}-${warning.id}`} className="text-sm text-fluux-text break-words">
                 {t(`profile.tls.${warning.reason}`)} · 0x{warning.id.toString(16).padStart(4, '0').toUpperCase()}
