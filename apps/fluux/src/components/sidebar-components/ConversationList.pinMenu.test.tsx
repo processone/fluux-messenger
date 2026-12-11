@@ -32,6 +32,7 @@ vi.mock('@/hooks', () => ({
 }))
 vi.mock('@fluux/sdk/react', () => ({
   useConnectionStore: (selector: (s: { status: string }) => unknown) => selector({ status: 'online' }),
+  usePinnedStore: (selector: (state: ReturnType<typeof pinnedStore.getState>) => unknown) => useStore(pinnedStore, selector),
   useChatStore: (selector: (state: ReturnType<typeof chatStore.getState>) => unknown) => useStore(chatStore, selector),
   useRosterStore: (selector: (s: { contacts: Map<string, unknown> }) => unknown) => selector({ contacts: new Map() }),
   useRoomStore: (selector: (s: { getRoom: (jid: string) => undefined }) => unknown) => selector({ getRoom: () => undefined }),

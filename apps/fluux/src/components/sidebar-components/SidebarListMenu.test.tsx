@@ -1,3 +1,4 @@
+import { scrollAnchorUp } from '@/test-utils/scroll'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { useRef } from 'react'
 import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
@@ -89,7 +90,7 @@ describe('sidebar menu — issue #1790', () => {
     renderList()
     fireEvent.contextMenu(screen.getByText(conversation.name), { clientX: 215, clientY: 552 })
     expect(screen.getByRole('button', { name: 'Archiver' })).toBeInTheDocument()
-    fireEvent.scroll(screen.getByTestId('scrolling-list'))
+    scrollAnchorUp(screen.getByTestId('scrolling-list'), screen.getByRole('button', { name: conversation.name }))
     expect(screen.queryByRole('button', { name: 'Archiver' })).not.toBeInTheDocument()
   })
 
@@ -125,7 +126,7 @@ describe('sidebar menu — issue #1790', () => {
     fireEvent.touchEnd(screen.getByText(conversation.name))
     fireEvent.scroll(screen.getByTestId('message-list'))
     expect(screen.getByRole('button', { name: 'Archiver' })).toBeInTheDocument()
-    fireEvent.scroll(screen.getByTestId('scrolling-list'))
+    scrollAnchorUp(screen.getByTestId('scrolling-list'), screen.getByRole('button', { name: conversation.name }))
     expect(screen.queryByRole('button', { name: 'Archiver' })).not.toBeInTheDocument()
   })
 })

@@ -1,3 +1,4 @@
+import { scrollAnchorUp } from '@/test-utils/scroll'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { useRef, type ReactNode } from 'react'
@@ -288,7 +289,7 @@ describe('scrolling inside a context menu', () => {
     fireEvent.contextMenu(screen.getByTestId('trigger'), { clientX: 100, clientY: 100 })
     fireEvent.scroll(screen.getByTestId('menu'))
     expect(screen.getByTestId('menu')).toBeInTheDocument()
-    fireEvent.scroll(screen.getByTestId('trigger-list'))
+    scrollAnchorUp(screen.getByTestId('trigger-list'), screen.getByTestId('trigger'))
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument()
   })
 
@@ -297,7 +298,7 @@ describe('scrolling inside a context menu', () => {
     fireEvent.contextMenu(screen.getByTestId('trigger'), { clientX: 100, clientY: 100 })
     fireEvent.scroll(screen.getByTestId('menu'))
     expect(screen.getByTestId('menu')).toBeInTheDocument()
-    fireEvent.scroll(screen.getByTestId('trigger-list'))
+    scrollAnchorUp(screen.getByTestId('trigger-list'), screen.getByTestId('trigger'))
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument()
   })
 })
@@ -310,7 +311,7 @@ describe('scrolling elsewhere while a context menu is open', () => {
     fireEvent.contextMenu(screen.getByTestId('trigger'), { clientX: 100, clientY: 100 })
     fireEvent.scroll(screen.getByTestId('outside'))
     expect(screen.getByTestId('menu')).toBeInTheDocument()
-    fireEvent.scroll(document)
+    scrollAnchorUp(document, screen.getByTestId('trigger'))
     expect(screen.queryByTestId('menu')).not.toBeInTheDocument()
   })
 
@@ -323,7 +324,7 @@ describe('scrolling elsewhere while a context menu is open', () => {
       fireEvent.touchEnd(screen.getByTestId('trigger'))
       fireEvent.scroll(screen.getByTestId('outside'))
       expect(screen.getByTestId('menu')).toBeInTheDocument()
-      fireEvent.scroll(screen.getByTestId('trigger-list'))
+      scrollAnchorUp(screen.getByTestId('trigger-list'), screen.getByTestId('trigger'))
       expect(screen.queryByTestId('menu')).not.toBeInTheDocument()
     } finally {
       vi.useRealTimers()

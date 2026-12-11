@@ -236,20 +236,22 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
     list?.focus({ preventScroll: true })
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' && event.key !== 'Tab') return
-      // A dialog or menu opened from the list owns both keys.
       if (document.querySelector('[data-modal="true"], [role="dialog"], [role="menu"]')) return
+      const active = document.activeElement
       if (event.key === 'Escape') {
+        if (document.querySelector('[data-sidebar-row-menu]')) return
         event.preventDefault()
         event.stopPropagation()
         onSlideChange?.(false)
         return
       }
+      // A pointer-opened row menu has no focus trap and must not undo the slide-over's.
+      if (active?.closest('[data-sidebar-row-menu="keyboard"]')) return
       const stops = [...aside.querySelectorAll<HTMLElement>('button, a[href], input, select, textarea, [tabindex="0"]')]
         .filter((el) => !el.hasAttribute('disabled') && el.checkVisibility?.({ visibilityProperty: true }) !== false)
       if (stops.length === 0) return
       const first = stops[0]
       const last = stops[stops.length - 1]
-      const active = document.activeElement
       if (!aside.contains(active)) {
         event.preventDefault()
         first.focus()

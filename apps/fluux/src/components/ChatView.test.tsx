@@ -398,37 +398,42 @@ vi.mock('date-fns', () => ({
 }))
 
 // Mock lucide-react icons
-vi.mock('lucide-react', () => ({
-  Hash: () => <span data-testid="icon-hash">Hash</span>,
-  ArrowLeft: () => <span data-testid="icon-back">Back</span>,
-  SmilePlus: () => <span data-testid="icon-emoji">Emoji</span>,
-  Pencil: () => <span data-testid="icon-edit">Edit</span>,
-  Forward: () => <span data-testid="icon-forward">Forward</span>,
-  MoreHorizontal: () => <span data-testid="icon-more">More</span>,
-  Reply: () => <span data-testid="icon-reply">Reply</span>,
-  Copy: () => <span data-testid="icon-copy">Copy</span>,
-  Upload: () => <span data-testid="icon-upload">Upload</span>,
-  Trash2: () => <span data-testid="icon-trash">Trash</span>,
-  Loader2: () => <span data-testid="icon-loader">Loading</span>,
-  ChevronUp: () => <span data-testid="icon-chevron-up">Up</span>,
-  ChevronDown: () => <span data-testid="icon-chevron-down">Down</span>,
-  ChevronRight: () => <span data-testid="icon-chevron-right" aria-hidden="true">Right</span>,
-  Lock: () => <span data-testid="icon-lock">Lock</span>,
-  Shield: () => <span data-testid="icon-shield">Shield</span>,
-  ShieldCheck: () => <span data-testid="icon-shield-check">ShieldCheck</span>,
-  ShieldAlert: () => <span data-testid="icon-shield-alert">ShieldAlert</span>,
-  ShieldOff: () => <span data-testid="icon-shield-off">ShieldOff</span>,
-  ShieldX: () => <span data-testid="icon-shield-x">ShieldX</span>,
-  AlertTriangle: () => <span data-testid="icon-alert-triangle">AlertTriangle</span>,
-  CalendarDays: () => <span data-testid="icon-calendar">Calendar</span>,
-  Archive: () => <span data-testid="icon-archive">Archive</span>,
-  ArchiveRestore: () => <span data-testid="icon-archive-restore">Unarchive</span>,
-  User: () => <span data-testid="icon-user">User</span>,
-  UserPlus: () => <span data-testid="icon-user-plus">UserPlus</span>,
-  Ban: () => <span data-testid="icon-ban">Ban</span>,
-  MoreVertical: () => <span data-testid="icon-more-vertical">More</span>,
-  MessageCircle: () => <span data-testid="icon-message-circle">MessageCircle</span>,
-}))
+vi.mock('lucide-react', async (importOriginal) => {
+  const { Pin, PinOff } = await importOriginal<typeof import('lucide-react')>()
+  return {
+    Pin,
+    PinOff,
+    Hash: () => <span data-testid="icon-hash">Hash</span>,
+    ArrowLeft: () => <span data-testid="icon-back">Back</span>,
+    SmilePlus: () => <span data-testid="icon-emoji">Emoji</span>,
+    Pencil: () => <span data-testid="icon-edit">Edit</span>,
+    Forward: () => <span data-testid="icon-forward">Forward</span>,
+    MoreHorizontal: () => <span data-testid="icon-more">More</span>,
+    Reply: () => <span data-testid="icon-reply">Reply</span>,
+    Copy: () => <span data-testid="icon-copy">Copy</span>,
+    Upload: () => <span data-testid="icon-upload">Upload</span>,
+    Trash2: () => <span data-testid="icon-trash">Trash</span>,
+    Loader2: () => <span data-testid="icon-loader">Loading</span>,
+    ChevronUp: () => <span data-testid="icon-chevron-up">Up</span>,
+    ChevronDown: () => <span data-testid="icon-chevron-down">Down</span>,
+    ChevronRight: () => <span data-testid="icon-chevron-right" aria-hidden="true">Right</span>,
+    Lock: () => <span data-testid="icon-lock">Lock</span>,
+    Shield: () => <span data-testid="icon-shield">Shield</span>,
+    ShieldCheck: () => <span data-testid="icon-shield-check">ShieldCheck</span>,
+    ShieldAlert: () => <span data-testid="icon-shield-alert">ShieldAlert</span>,
+    ShieldOff: () => <span data-testid="icon-shield-off">ShieldOff</span>,
+    ShieldX: () => <span data-testid="icon-shield-x">ShieldX</span>,
+    AlertTriangle: () => <span data-testid="icon-alert-triangle">AlertTriangle</span>,
+    CalendarDays: () => <span data-testid="icon-calendar">Calendar</span>,
+    Archive: () => <span data-testid="icon-archive">Archive</span>,
+    ArchiveRestore: () => <span data-testid="icon-archive-restore">Unarchive</span>,
+    User: () => <span data-testid="icon-user">User</span>,
+    UserPlus: () => <span data-testid="icon-user-plus">UserPlus</span>,
+    Ban: () => <span data-testid="icon-ban">Ban</span>,
+    MoreVertical: () => <span data-testid="icon-more-vertical">More</span>,
+    MessageCircle: () => <span data-testid="icon-message-circle">MessageCircle</span>,
+  }
+})
 
 // Create hoisted mock for MessageComposer (React 19: ref is a regular prop)
 const { MockMessageComposer, mockComposerCallbacks } = vi.hoisted(() => {

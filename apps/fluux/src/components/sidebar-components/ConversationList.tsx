@@ -1,4 +1,4 @@
-import React, { useCallback, useState, useRef, useLayoutEffect, memo, useSyncExternalStore } from 'react'
+import React, { useCallback, useState, useRef, useLayoutEffect, useMemo, memo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
 import { useListKeyboardNav, useRouteSync } from '@/hooks'
@@ -12,11 +12,12 @@ import {
   isPreviewableMessage,
   type Conversation,
 } from '@fluux/sdk'
+import { getBareJid } from '@fluux/sdk/core'
 import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { conversationDecryptionKey, formatLocalizedPreview } from '@/utils/messagePreviewText'
 import { shouldReplaceOnSelect } from '@/utils/navigationHistory'
-import { useChatStore, useConnectionStore, useRosterStore, useRoomStore } from '@fluux/sdk/react'
+import { useChatStore, useConnectionStore, usePinnedStore, useRosterStore, useRoomStore } from '@fluux/sdk/react'
 import { Avatar, TypingIndicator } from '../Avatar'
 import { RoomAvatar } from '../RoomAvatar'
 import { SidebarTooltip as Tooltip } from './SidebarTooltip'
@@ -29,6 +30,8 @@ import { useConversationFileDrop } from '@/hooks/useConversationFileDrop'
 import { getNativeFileDragTarget, hasNativeFileDrop, subscribeToDragState } from '@/utils/tauriFileDrop'
 import { Trash2, Archive, ArchiveRestore, MessageCircle, Loader2, Paperclip, Pin, PinOff } from 'lucide-react'
 import { usePinAction } from '@/hooks/usePinnedConversations'
+import { messageSidebarOrder } from '@/utils/sidebarPinOrder'
+import { SidebarPinMarker } from './SidebarPinMarker'
 import { ListEmpty } from '../ui/ListEmpty'
 import { ConfirmDialog } from '../ConfirmDialog'
 import { MessageRequestsBanner } from './MessageRequestsBanner'
@@ -54,7 +57,10 @@ export function ConversationList() {
   // list on reorder / membership change, NOT on per-conversation metadata churn
   // (unread, last message) or presence churn — each ConversationItem subscribes to
   // its OWN conversation / contact / room by id. (Mirrors RoomsList.)
-  const conversationIds = useChatStore(useShallow((s) => s.conversationSidebarIds()))
+  const eligibleIds = useChatStore(useShallow((s) => s.conversationSidebarIds()))
+  const pins = usePinnedStore(useShallow((s) => s.pins.filter((pin) => pin.kind === 'chat')))
+  const conversationIds = useMemo(() => messageSidebarOrder(eligibleIds, pins), [eligibleIds, pins])
+  const pinnedJids = useMemo(() => new Set(pins.map((pin) => pin.jid)), [pins])
   const activeConversationId = useChatStore((s) => s.activeConversationId)
   const deleteConversation = useChatStore((s) => s.deleteConversation)
   const archiveConversation = useChatStore((s) => s.archiveConversation)
@@ -81,9 +87,8 @@ export function ConversationList() {
   const handleFileDrop = useConversationFileDrop(handleConversationClick)
 
   // Keyboard navigation
-  // Alt+Arrow navigation is owned by the global handler in useKeyboardShortcuts
-  // (goToPreviousItem / goToNextItem). The list reacts via `activeItemId` so the
-  // active conversation is scrolled into view regardless of where focus lives.
+  // The global shortcut activates a conversation. The list follows it and moves
+  // row focus only if the list already owns focus.
   const { selectedIndex, isKeyboardNav, getItemProps, getItemAttribute, getContainerProps } = useListKeyboardNav<string>({
     items: conversationIds,
     onSelect: (id) => handleConversationClick(id),
@@ -93,6 +98,7 @@ export function ConversationList() {
     zoneRef,
     enableBounce: true,
     activeItemId: activeConversationId,
+    focusRows: true,
   })
 
   return (
@@ -106,6 +112,7 @@ export function ConversationList() {
             <ConversationItem
               key={id}
               conversationId={id}
+              pinned={pinnedJids.has(getBareJid(id))}
               isActive={id === activeConversationId}
               isSelected={index === selectedIndex}
               isKeyboardNav={isKeyboardNav}
@@ -132,6 +139,7 @@ export function ConversationList() {
 export function ArchiveList() {
   const { t } = useTranslation()
   const archivedIds = useChatStore(useShallow((s) => s.archivedConversationSidebarIds()))
+  const pinnedJids = usePinnedStore(useShallow((s) => new Set(s.pins.filter((pin) => pin.kind === 'chat').map((pin) => pin.jid))))
   const activeConversationId = useChatStore((s) => s.activeConversationId)
   const deleteConversation = useChatStore((s) => s.deleteConversation)
   const unarchiveConversation = useChatStore((s) => s.unarchiveConversation)
@@ -166,6 +174,7 @@ export function ArchiveList() {
     zoneRef,
     enableBounce: true,
     activeItemId: activeConversationId,
+    focusRows: true,
   })
 
   if (archivedIds.length === 0) {
@@ -179,6 +188,7 @@ export function ArchiveList() {
           <ConversationItem
             key={id}
             conversationId={id}
+            pinned={pinnedJids.has(getBareJid(id))}
             isActive={id === activeConversationId}
             isSelected={index === selectedIndex}
             isKeyboardNav={isKeyboardNav}
@@ -205,6 +215,7 @@ export function ArchiveList() {
 
 interface ConversationItemProps {
   conversationId: string
+  pinned?: boolean
   isActive: boolean
   isSelected?: boolean
   isKeyboardNav?: boolean
@@ -219,6 +230,7 @@ interface ConversationItemProps {
 
 export const ConversationItem = memo(function ConversationItem({
   conversationId,
+  pinned,
   isActive,
   isSelected,
   isKeyboardNav,
@@ -276,6 +288,7 @@ export const ConversationItem = memo(function ConversationItem({
   const attachLabel = t('upload.attachFile')
   const nameLineRef = useRef<HTMLDivElement>(null)
   const nameTextRef = useRef<HTMLSpanElement>(null)
+  const pinMarkerRef = useRef<HTMLSpanElement>(null)
   const cueRef = useRef<HTMLSpanElement>(null)
   const cueLabelRef = useRef<HTMLSpanElement>(null)
   const [cuePlacement, setCuePlacement] = useState<'label' | 'name' | 'preview'>('name')
@@ -287,9 +300,12 @@ export const ConversationItem = memo(function ConversationItem({
     const cue = cueRef.current!
     const label = cueLabelRef.current!
     const icon = cue.firstElementChild!
+    const pinMarker = pinMarkerRef.current
     const measure = () => {
       // Measure the full label even when it is hidden and out of the flex flow.
-      const widthWithIcon = name.getBoundingClientRect().width + icon.getBoundingClientRect().width + parseFloat(getComputedStyle(line).columnGap)
+      const lineGap = parseFloat(getComputedStyle(line).columnGap)
+      const pinWidth = pinMarker ? pinMarker.getBoundingClientRect().width + lineGap : 0
+      const widthWithIcon = name.getBoundingClientRect().width + icon.getBoundingClientRect().width + lineGap + pinWidth
       const widthWithLabel = widthWithIcon + label.getBoundingClientRect().width + parseFloat(getComputedStyle(cue).columnGap)
       const availableWidth = line.getBoundingClientRect().width
       setCuePlacement(widthWithLabel <= availableWidth ? 'label' : widthWithIcon <= availableWidth ? 'name' : 'preview')
@@ -299,8 +315,9 @@ export const ConversationItem = memo(function ConversationItem({
     observer.observe(line)
     observer.observe(label)
     observer.observe(icon)
+    if (pinMarker) observer.observe(pinMarker)
     return () => observer.disconnect()
-  }, [showDropCue, cuePlacement, attachLabel, conversation?.name, conversation?.unreadCount])
+  }, [showDropCue, cuePlacement, attachLabel, pinned, conversation?.name, conversation?.unreadCount])
 
   if (!conversation) return null
   const isGroupChat = conversation.type === 'groupchat'
@@ -314,7 +331,7 @@ export const ConversationItem = memo(function ConversationItem({
     ? densityMode === 'compact' ? 'min-h-[calc(2rem_-_1lh)]' : 'min-h-[calc(2.5rem_-_1lh)]'
     : ''
   const dropCue = showDropCue && (
-    <span ref={cueRef} aria-hidden="true" className={`pointer-events-none relative ms-auto flex shrink-0 items-center gap-1 text-xs text-fluux-brand ${cueInPreview ? 'h-0' : ''}`}>
+    <span ref={cueRef} aria-hidden="true" className={`pointer-events-none relative flex shrink-0 items-center gap-1 text-xs text-fluux-brand ${cueInPreview ? 'ms-auto h-0' : ''}`}>
       <Paperclip className="size-3.5 shrink-0" />
       <span ref={cueLabelRef} className={`whitespace-nowrap ${cuePlacement === 'label' ? '' : 'invisible absolute end-0'}`}>{attachLabel}</span>
     </span>
@@ -374,6 +391,7 @@ export const ConversationItem = memo(function ConversationItem({
         {...rest}
         {...menuProps}
         data-file-drop-target={isDropTarget ? '' : undefined}
+        tabIndex={-1}
         onClick={handleClick}
         onDragEnter={handleDragEnter}
         onDragOver={handleDragOver}
@@ -420,7 +438,12 @@ export const ConversationItem = memo(function ConversationItem({
         <div className="sidebar-row-content flex-1 min-w-0">
           <div ref={nameLineRef} className="flex items-center gap-2">
             <p dir="auto" className={`min-w-0 truncate ${compactTimestampOnly ? 'leading-5' : ''} ${conversation.unreadCount > 0 ? 'font-semibold text-fluux-text' : 'font-medium'}`}><span ref={nameTextRef}>{conversation.name}</span></p>
-            {!cueInPreview && dropCue}
+            {(pinned || (showDropCue && !cueInPreview)) && (
+              <div className="ms-auto flex shrink-0 items-center gap-2">
+                {!cueInPreview && dropCue}
+                {pinned && <span ref={pinMarkerRef} className="flex shrink-0"><SidebarPinMarker grouped /></span>}
+              </div>
+            )}
           </div>
           <div className={`flex items-center justify-end gap-2 ${emptyPreviewSpace}`}>
             <div className="flex-1 min-w-0">
