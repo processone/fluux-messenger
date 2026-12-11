@@ -180,6 +180,10 @@ test('a touch client and desktop converge through pin, reorder, activity, reload
     await B.page.reload()
     await expect(chatRow(B.page, 'carol')).toBeVisible({ timeout: 30_000 })
     await state([carol, bob, roomPin])
+    await rooms(true)
+    await shot(B.page, 'touch-room-pin-after-reload')
+    await shot(A.page, 'desktop-matching-room-pin')
+    for (const { page } of [A, B]) await go(page, 'messages')
     const activity = 'The revised release notes are ready to review.'
     await peers.bob.say('alice', activity)
     await expect(chatRow(B.page, 'bob').getByText(activity, { exact: true })).toBeVisible()
