@@ -91,7 +91,7 @@ impl Reason {
             Self::CredentialsRefused
         } else if error.is::<xmpp::PolicyRefused>() {
             Self::PolicyRefused
-        } else if error.is::<xmpp::PolicyUnsupported>() {
+        } else if error.is::<xmpp::PolicyUnsupported>() || error.is::<xmpp::UnknownFloor>() {
             Self::PolicyUnsupported
         } else if error.is::<xmpp::PolicyRetired>() {
             Self::CapabilityRetired

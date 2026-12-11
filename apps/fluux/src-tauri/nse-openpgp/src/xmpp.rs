@@ -272,8 +272,17 @@ fn admitted(r: &Request, write: impl FnOnce() -> Result<()>) -> Result<()> {
     ensure!(ran, PolicyRetired);
     outcome.context("gated write did not run")?
 }
+#[derive(Debug)]
+pub(crate) struct UnknownFloor;
+impl std::fmt::Display for UnknownFloor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("minimum connection level is not supported")
+    }
+}
+impl std::error::Error for UnknownFloor {}
+
 fn minimum(r: &Request) -> Result<Minimum> {
-    Minimum::from_level(r.minimum).context("minimum connection level is not supported")
+    Minimum::from_level(r.minimum).context(UnknownFloor)
 }
 /// Whether this device's crypto provider can offer the floor at all, asked before any network
 /// work. An unknown level is refused like one that cannot be offered.
@@ -490,7 +499,7 @@ fn each_endpoint<T>(
             && r.user_agent_id.len() <= 64,
         Reason::InvalidRequest
     );
-    let floor = Reason::PolicyUnsupported.tag(minimum(r))?;
+    let floor = minimum(r)?;
     // Built before any socket exists: a provider that cannot offer the floor is this device's
     // limit, reported as such, and never mistaken for a server or network outcome.
     let tls = Arc::new(Reason::NegotiationFailed.tag(config(r, floor))?);
@@ -1110,8 +1119,15 @@ mod tests {
             &mut None,
             |_, _| Ok(()),
         );
-        let error = session.unwrap_err().to_string();
-        assert!(error.contains("not supported"), "{error}");
+        let error = session.unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "minimum connection level is not supported"
+        );
+        assert!(matches!(
+            Reason::failure(&error, false),
+            Reason::PolicyUnsupported
+        ));
     }
 
     // A device whose provider cannot offer the floor reports that before it touches the network,
@@ -1654,6 +1670,26 @@ mod tests {
         assert!(heard(server).contains("invalidate='true'"));
     }
 
+    fn accept_fixture(listener: std::net::TcpListener) -> TcpStream {
+        listener.set_nonblocking(true).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    stream.set_nonblocking(false).unwrap();
+                    return stream;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    let remaining = deadline
+                        .checked_duration_since(Instant::now())
+                        .expect("lookup did not connect to its fixture endpoint");
+                    std::thread::park_timeout(remaining.min(Duration::from_millis(5)));
+                }
+                Err(error) => panic!("fixture accept failed: {error}"),
+            }
+        }
+    }
+
     /// Plain-text XMPP peer answering each request ending in `until`; returns what it read.
     fn serve_plain(
         replies: Vec<(&'static str, &'static str)>,
@@ -1661,7 +1697,7 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let thread = std::thread::spawn(move || {
-            let (mut socket, _) = listener.accept().unwrap();
+            let mut socket = accept_fixture(listener);
             socket
                 .set_read_timeout(Some(Duration::from_millis(1500)))
                 .unwrap();
@@ -1748,7 +1784,7 @@ mod tests {
             direct_tls: true,
         });
         let peer = std::thread::spawn(move || {
-            let (mut socket, _) = stalled.accept().unwrap();
+            let mut socket = accept_fixture(stalled);
             socket
                 .set_read_timeout(Some(Duration::from_secs(2)))
                 .unwrap();
