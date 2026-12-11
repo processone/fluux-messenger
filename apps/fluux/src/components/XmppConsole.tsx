@@ -259,7 +259,7 @@ export function XmppConsole() {
 
   // Keyboard navigation for log entries
   const handleLogKeyDown = (e: React.KeyboardEvent) => {
-    if (filteredEntries.length === 0) return
+    if (e.defaultPrevented || filteredEntries.length === 0) return
 
     const currentIndex = selectedEntryId
       ? filteredEntries.findIndex((entry) => entry.id === selectedEntryId)

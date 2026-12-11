@@ -112,6 +112,69 @@ describe('vCard cache through avatar dispatchers', () => {
     vi.unstubAllGlobals()
   })
 
+  describe('vCard publication', () => {
+    it('aborts the write when the preservation read times out', async () => {
+      sendIQ.mockRejectedValueOnce(error('remote-server-timeout')).mockResolvedValue(card())
+      await expect(client.profile.publishOwnProfileDetails({ fullName: 'New' })).rejects.toThrow('remote-server-timeout')
+      expect(sendIQ.mock.calls.map(([iq]) => iq.attrs.type)).toEqual(['get'])
+    })
+
+    it('edits the displayed fields while retaining other values and qualifiers', async () => {
+      const secondEmail = xml('EMAIL', {}, xml('USERID', {}, 'other@example.com'))
+      sendIQ.mockResolvedValue(card(
+        xml('ADR', {}, xml('STREET', {}, 'High Street'), xml('CTRY', {}, 'UK')),
+        xml('ORG', {}, xml('ORGUNIT', {}, 'Research')),
+        xml('EMAIL', {}, xml('WORK'), xml('USERID', {}, 'old@example.com')), secondEmail,
+      ))
+      await client.profile.publishOwnProfileDetails({ country: 'France', org: 'Acme', email: 'new@example.com' })
+      const saved = sendIQ.mock.calls[1][0].getChild('vCard')!
+      expect(saved.getChild('ADR')?.getChildText('STREET')).toBe('High Street')
+      expect(saved.getChild('ADR')?.getChildText('CTRY')).toBe('France')
+      expect(saved.getChild('ORG')?.getChildText('ORGUNIT')).toBe('Research')
+      expect(saved.getChild('EMAIL')?.getChild('WORK')).toBeDefined()
+      expect(saved.getChildren('EMAIL').map(email => email.getChildText('USERID'))).toEqual(['new@example.com', 'other@example.com'])
+    })
+
+    it('exposes the remaining email after clearing the first of two addresses', async () => {
+      sendIQ.mockResolvedValue(card(
+        xml('EMAIL', {}, xml('USERID', {}, 'first@example.com')),
+        xml('EMAIL', {}, xml('USERID', {}, 'other@example.com')),
+      ))
+      const published = vi.fn()
+      client.subscribe('connection:own-profile', published)
+      await client.profile.publishOwnProfileDetails({ fullName: 'New' })
+      expect(published).toHaveBeenCalledWith({ details: { fullName: 'New', email: 'other@example.com' } })
+    })
+
+    it.each(['set', 'clear'])('preserves the room description on avatar %s', async action => {
+      sendIQ.mockResolvedValue(card(xml('DESC', {}, 'Room description'), xml('PHOTO', {}, xml('BINVAL', {}, 'old'))))
+      if (action === 'set') await client.profile.setRoomAvatar(ROOM, 'aW1hZ2U=', 'image/png')
+      else await client.profile.clearRoomAvatar(ROOM)
+      const saved = sendIQ.mock.calls.find(([iq]) => iq.attrs.type === 'set')![0]
+      expect(saved.attrs.to).toBe(ROOM)
+      expect(saved.getChild('vCard')?.getChildText('DESC')).toBe('Room description')
+      expect(saved.getChild('vCard')?.getChild('PHOTO')?.getChildText('BINVAL') || null)
+        .toBe(action === 'set' ? 'aW1hZ2U=' : null)
+    })
+  })
+
+  it('clears a restored own avatar only after explicit empty metadata', async () => {
+    const hash = await cachePictureFromPreviousPage()
+    await client.profile.restoreOwnAvatarFromCache(hash)
+    const update = vi.fn()
+    client.subscribe('connection:own-avatar', update)
+    sendIQ.mockRejectedValueOnce(error('remote-server-timeout'))
+    await client.profile.fetchOwnAvatar()
+    expect(await cache.getAvatarHash(OWN)).toBe(hash)
+    expect(update).not.toHaveBeenCalled()
+    sendIQ.mockResolvedValue(xml('iq', { type: 'result' },
+      xml('pubsub', { xmlns: 'http://jabber.org/protocol/pubsub' }, xml('items', {}, xml('item', {},
+        xml('metadata', { xmlns: 'urn:xmpp:avatar:metadata' }))))))
+    await client.profile.fetchOwnAvatar()
+    expect(update).toHaveBeenCalledWith({ avatar: null, hash: null })
+    expect(await cache.getAvatarHash(OWN)).toBeNull()
+  })
+
   it.each(['absence first', 'success first'].flatMap(order =>
     ['direct vCard', 'announced avatar'].map(route => ({ order, route }))))(
     'retains a disclosed occupant success with overlapping $route no-PHOTO: $order', async ({ order, route }) => {

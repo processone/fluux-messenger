@@ -149,12 +149,13 @@ describe('XMPPClient Own Avatar', () => {
     })
 
     it('carries id, type and bytes on <info/>', async () => {
-      await xmppClient.profile.publishOwnAvatar('data:image/png;base64,AAAAAAAA', 'image/png', 1, 1)
+      await xmppClient.profile.publishOwnAvatar('data:image/png;base64,aW1hZ2U=', 'image/png', 1, 1)
 
       const info = path(sent()[1], 'pubsub', 'publish', 'item', 'metadata', 'info')
       expect(info?.attrs.type).toBe('image/png')
-      expect(info?.attrs.id).toBeTruthy()
-      expect(Number(info?.attrs.bytes)).toBeGreaterThan(0)
+      expect(info?.attrs.id).toBe(VCARD_HASH)
+      expect(info?.attrs.bytes).toBe('5')
+      for (const iq of sent()) expect(path(iq, 'pubsub', 'publish', 'item')?.attrs.id).toBe(VCARD_HASH)
     })
 
     // XEP-0084 §4.2: disabling publishes a `<metadata/>` with no `<info/>`.
@@ -311,7 +312,7 @@ describe('XMPPClient Own Avatar', () => {
 
       // Should only make 1 request (metadata), not follow up with data request
       expect(mockXmppClientInstance.iqCaller.request).toHaveBeenCalledTimes(1)
-      expect(emitSDKSpy).not.toHaveBeenCalledWith('connection:own-avatar', expect.anything())
+      expect(emitSDKSpy).toHaveBeenCalledWith('connection:own-avatar', { avatar: null, hash: null })
     })
 
     it('should handle metadata fetch error gracefully', async () => {

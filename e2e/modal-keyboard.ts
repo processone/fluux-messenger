@@ -85,6 +85,23 @@ test.describe('XMPP Console opening focus', () => {
     await expect(page.locator('.xmpp-console-log')).toBeFocused()
   })
 
+  test('a selected packet toggles once per keyboard activation', async ({ page }) => {
+    await page.keyboard.press('F12')
+    await expect(page.locator('.xmpp-console-log')).toBeFocused()
+    await page.evaluate(() => {
+      const client = (window as unknown as { __demoClient: DemoClient }).__demoClient
+      client.emitSDK('console:packet', { direction: 'incoming', xml: '<message from="keyboard@example.com"><body>Hello</body></message>' })
+    })
+    const row = page.locator('.xmpp-console-entry').filter({ hasText: 'keyboard' })
+    await expect(row).toBeVisible()
+    await row.click()
+    await expect(row).toHaveAttribute('aria-expanded', 'true')
+    await row.press('Enter')
+    await expect(row).toHaveAttribute('aria-expanded', 'false')
+    await row.press('Space')
+    await expect(row).toHaveAttribute('aria-expanded', 'true')
+  })
+
   test('a delayed XMPP Console opening frame leaves focus inside Server Information', async ({ page }) => {
     const release = await holdAnimationFrames(page)
     await page.keyboard.press('F12')

@@ -29,19 +29,14 @@ const { mockClientFactory, mockXmlFn } = vi.hoisted(() => {
         _setInstance: (instance: MockXmppClient | any) => { clientInstance = instance },
       }
     ),
-    mockXmlFn: vi.fn((name: string, attrs?: Record<string, string>, ...children: unknown[]) => ({
-      name,
-      attrs: attrs || {},
-      children,
-      toString: () => `<${name}/>`,
-    })),
+    mockXmlFn: vi.fn(),
   }
 })
 
-vi.mock('@xmpp/client', () => ({
-  client: mockClientFactory,
-  xml: mockXmlFn,
-}))
+vi.mock('@xmpp/client', async importOriginal => {
+  const { xml } = await importOriginal<typeof import('@xmpp/client')>()
+  return { client: mockClientFactory, xml: mockXmlFn.mockImplementation(xml) }
+})
 
 vi.mock('@xmpp/debug', () => ({
   default: vi.fn(),
@@ -356,7 +351,7 @@ describe('XMPPClient publishOwnProfileDetails', () => {
   it('should emit connection:own-profile after a successful publish', async () => {
     // No existing vCard
     mockXmppClientInstance.iqCaller.request
-      .mockRejectedValueOnce(new Error('item-not-found'))
+      .mockRejectedValueOnce(Object.assign(new Error('No vCard'), { condition: 'item-not-found' }))
       .mockResolvedValueOnce(createMockElement('iq', { type: 'result' }))
 
     await xmppClient.profile.publishOwnProfileDetails({ org: 'Acme Corp', country: 'France' })
