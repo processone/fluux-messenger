@@ -1,6 +1,6 @@
 import * as messageCache from './messageCache'
 import { buildSavedMessage } from './savedMessageBuilder'
-import { sameSavedMessage } from './savedMessageKeys'
+import { matchesSavedDeletion, sameSavedMessage } from './savedMessageKeys'
 import { ensureRetractionLedger } from './retractedIdentities'
 import { getStorageScopeJid } from './storageScope'
 import type { Message } from '../core/types/chat'
@@ -30,8 +30,11 @@ export async function findLatestCopy(entry: SavedMessage, ownJid: string): Promi
   } catch {
     return undefined
   }
-  return candidates.find((message): message is Message | RoomMessage =>
-    !!message && sameSavedMessage(buildSavedMessage(message, ownJid, 0), entry))
+  return candidates.find((message): message is Message | RoomMessage => {
+    if (!message) return false
+    const probe = buildSavedMessage(message, ownJid, 0)
+    return message.isRetracted ? matchesSavedDeletion(entry, probe) : sameSavedMessage(entry, probe)
+  })
 }
 
 /**

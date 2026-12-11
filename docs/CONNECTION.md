@@ -204,12 +204,14 @@ record. Chat replay checks the current archive before publishing a candidate
 with a lower-tier reference. A failed lookup gets one delayed retry; an
 inconclusive history read does not publish or save the page. A previous miss
 does not authorize deletion: the transaction that writes a staged tombstone
-checks for higher-tier matches first. If that transaction saves the arriving
-row itself, acknowledgement needs the saved chat metadata but not a second row
-write. A detached date page records gaps against the cache before writing a
-landing tombstone. Both paths redact Saved entries for the committed target
-without waiting for republication. Chat previews and cache reads also apply
-pending deletions that name the exact archive ID. The pending record stays on
+checks for higher-tier matches first. When a compatible cached target lacked
+an archive ID, the transaction saves the newly learned ID with its tombstone.
+If the transaction saves the arriving row itself, acknowledgement needs the
+saved chat metadata but not a second row write. A detached date page records
+gaps against the cache before writing a landing tombstone. Both paths redact
+Saved entries for the committed target without waiting for republication.
+Chat previews and cache reads also apply pending deletions that name the
+exact archive ID. The pending record stays on
 disk until the verified ledger entry commits. A correction that has already
 committed does not wait for a separate display check to be acknowledged.
 If the ledger cannot be read, queued arrivals share one retry and stay hidden

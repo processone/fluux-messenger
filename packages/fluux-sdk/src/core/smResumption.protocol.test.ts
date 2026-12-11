@@ -21,7 +21,7 @@ import { connectionStore } from '../stores/connectionStore'
 import { rosterStore } from '../stores/rosterStore'
 import * as messageCache from '../utils/messageCache'
 import * as retractionLedgerStore from '../utils/retractionLedgerStore'
-import { _clearRetractedIdentitiesForTesting, ensureRetractionLedger } from '../utils/retractedIdentities'
+import { _clearRetractedIdentitiesForTesting, clearPendingRetractionIdentity, ensureRetractionLedger } from '../utils/retractedIdentities'
 import * as searchIndex from '../utils/searchIndex'
 import { setStorageScopeJid } from '../utils/storageScope'
 import { openDB } from 'idb'
@@ -1325,6 +1325,71 @@ describe('stream management resumption against a controlled XMPP server', { time
         expect(await readAck()).toBe(before + 2)
         expect([...server.sockets]).toEqual([socket])
       } finally {
+        cache.mockRestore()
+        metadata.restoreWrites()
+      }
+    })
+
+    it('saves the archive ID on a tombstone merged with an origin-only copy before acknowledging replay', async () => {
+      const id = 'station-directions'
+      const originId = 'outbound-directions'
+      const cachedId = 'local-directions-copy'
+      const archiveId = 'archive-station-directions'
+      const body = 'Use the old station entrance'
+      const stamp = new Date('2026-07-16T10:00:00Z')
+      retract(originId)
+      await until(() => new Map(savedChatState()?.pendingRetractions).has(bob))
+      const before = server.sent
+      expect(await readAck()).toBe(before)
+      const metadata = failMetadataWrites(chatKey, { held: true })
+      const enteredLookup = deferred()
+      const releaseLookup = deferred()
+      const find = messageCache.findMessageCopies
+      const duplicates = vi.spyOn(messageCache, 'findMessageCopies').mockImplementation(async (...[, entity, message, scope]) => {
+        if (!('conversationId' in message)) throw new Error('Expected only chat lookups')
+        if (message.id === id) {
+          enteredLookup.resolve()
+          await releaseLookup.promise
+        }
+        return find('chat', entity, message, scope)
+      })
+      const save = messageCache.saveMessageWithResult
+      const cache = vi.spyOn(messageCache, 'saveMessageWithResult').mockImplementation(async (_kind, message) => {
+        if (message.id === id) return false
+        return 'conversationId' in message ? save('chat', message) : save('room', message)
+      })
+      try {
+        server.held = [archivedChat(id, body, archiveId).replace('</message>',
+          `<origin-id xmlns="${NS_STANZA_ID}" id="${originId}"/><delay xmlns="urn:xmpp:delay" from="example.com" stamp="${stamp.toISOString()}"/></message>`)]
+        server.drop()
+        await enteredLookup.promise
+        const [socket] = server.sockets
+        expect(await readAck({ flushMetadata: false })).toBe(before)
+        // A second renderer shares IndexedDB but not this stream's in-memory pending alias.
+        clearPendingRetractionIdentity({ kind: 'chat', entityId: bob, accountScope: alice }, originId)
+        expect(await save('chat', {
+          type: 'chat', id: cachedId, originId, stanzaId: undefined, conversationId: bob,
+          from: bob, isOutgoing: false, timestamp: stamp, body,
+        })).toBe(true)
+        expect(await messageCache.getMessage('chat', bob, cachedId)).toMatchObject({ body, originId })
+        expect(await messageCache.getMessageByStanzaId('chat', bob, archiveId)).toBeNull()
+        releaseLookup.resolve()
+
+        await vi.waitFor(async () => expect(await messageCache.getMessageByStanzaId('chat', bob, archiveId)).toMatchObject({
+          originId, stanzaId: archiveId, ownArchiveId: archiveId, ownArchiveBy: alice, isRetracted: true, body: '',
+        }))
+        expect(await messageCache.getMessage('chat', bob, cachedId)).toMatchObject({ stanzaId: archiveId, isRetracted: true })
+        await metadata.failed
+        expect(await readAck({ flushMetadata: false })).toBe(before)
+        metadata.restoreWrites()
+        await vi.waitFor(() => expect(new Map(savedChatState()?.conversationMeta).get(bob)).toMatchObject({
+          lastMessage: { stanzaId: archiveId, isRetracted: true },
+        }), { timeout: 3000 })
+        expect(await readAck()).toBe(before + 1)
+        expect([...server.sockets]).toEqual([socket])
+      } finally {
+        releaseLookup.resolve()
+        duplicates.mockRestore()
         cache.mockRestore()
         metadata.restoreWrites()
       }

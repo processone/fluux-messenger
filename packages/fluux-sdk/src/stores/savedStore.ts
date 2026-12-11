@@ -1,5 +1,5 @@
 import { createStore } from 'zustand/vanilla'
-import { sameSavedMessage, savedCandidateKeys, savedItemId } from '../utils/savedMessageKeys'
+import { matchesSavedDeletion, sameSavedMessage, savedCandidateKeys, savedItemId } from '../utils/savedMessageKeys'
 import { buildScopedStorageKey, getStorageScopeJid } from '../utils/storageScope'
 import { retractedAtForIdentity } from '../utils/retractedIdentities'
 import { getBareJid } from '../core/jid'
@@ -160,9 +160,13 @@ function originalWasRetracted(entry: SavedMessage, known?: ReadonlySet<string>):
     const own = (record: { actorJid: string; actorOccupantId?: string; moderation?: unknown; stanzaId?: string; originId?: string }) => {
       if (entry.stanzaId && record.stanzaId && entry.stanzaId !== record.stanzaId) return false
       if (entry.originId && record.originId && entry.originId !== record.originId) return false
+      if (entry.type === 'chat') return matchesSavedDeletion(entry, {
+        type: 'chat', conversationJid: entry.conversationJid, from: record.actorJid,
+        stanzaId: record.stanzaId, originId: record.originId,
+      })
       if (record.moderation) return true
       if (record.actorOccupantId && entry.occupantId) return record.actorOccupantId === entry.occupantId
-      return entry.type === 'groupchat' ? record.actorJid === entry.from : getBareJid(record.actorJid) === getBareJid(entry.from)
+      return record.actorJid === entry.from
     }
     const scope = { kind: entry.type === 'groupchat' ? 'room' as const : 'chat' as const, entityId: entry.conversationJid, accountScope: getStorageScopeJid() }
     return retractedAtForIdentity(scope, savedCandidateKeys(entry), own) !== undefined
@@ -193,7 +197,7 @@ export function noteSavedCopyChanged(): void {
  */
 export function redactSavedCopy(probe: SavedIdentity): void {
   noteSavedCopyChanged()
-  const hit = findSavedEntry(savedStore.getState().entries, probe)
+  const hit = Object.values(savedStore.getState().entries).find(entry => matchesSavedDeletion(entry, probe))
   if (hit) savedStore.getState().markDeleted(hit.id)
 }
 

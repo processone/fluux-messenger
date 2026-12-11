@@ -1,7 +1,7 @@
 import { getBareJid } from '../core/jid'
 import type { SavedMessage } from '../core/types/saved'
 import {
-  CHAT_SCOPE, roomScope, identityKeys, occupantConflict, archiveIdentityConflict, sameChatMessage, sameLogicalMessage,
+  CHAT_SCOPE, roomScope, identityKeys, occupantConflict, archiveIdentityConflict, sameChatMessage, sameLogicalMessage, sharesChatRecoveryIdentity,
   type IdentityFields, type IdentityScope,
 } from './messageIdentity'
 
@@ -85,6 +85,11 @@ export function sameSavedMessage(a: SavedIdentity, b: SavedIdentity): boolean {
   return a.type === 'groupchat'
     ? !occupantConflict(left, right) && !archiveIdentityConflict(left, right) && sameLogicalMessage(scopeOf(a), left, right)
     : sameChatMessage(left, right)
+}
+
+/** A chat deletion cannot erase Saved text on the strength of a reusable client ID alone. */
+export function matchesSavedDeletion(entry: SavedIdentity, target: SavedIdentity): boolean {
+  return sameSavedMessage(entry, target) && (entry.type === 'groupchat' || sharesChatRecoveryIdentity(entry, target))
 }
 
 function sameAuthor(a: SavedIdentity, b: SavedIdentity): boolean {

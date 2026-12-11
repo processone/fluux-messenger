@@ -1334,10 +1334,15 @@ function roomMergeRows(a: StoredRoomMessage, b: StoredRoomMessage): StoredRoomMe
 
 /** {@link mergeCanonicalRows} bound to the chat store's conversation-scoped keys. */
 function chatMergeRows(a: StoredMessage, b: StoredMessage): StoredMessage {
-  return mergeCanonicalRows(a, b, (row) => ({
+  const merged = mergeCanonicalRows(a, b, (row) => ({
     cacheKey: chatCacheKey(row),
     identityKeys: unionSorted(row.identityKeys, [...identityKeys(CHAT_SCOPE, row), ...correctionReferenceKeys(CHAT_SCOPE, row)]),
   }))
+  // The account archive reference belongs to the identity, not to the copy that supplies the body.
+  const own = a.ownArchiveId && a.ownArchiveBy ? a : b
+  return !merged.ownArchiveId && own.ownArchiveId && own.ownArchiveBy
+    ? { ...merged, ownArchiveId: own.ownArchiveId, ownArchiveBy: own.ownArchiveBy }
+    : merged
 }
 
 /**
@@ -1872,19 +1877,28 @@ export async function commitChatReplayRetractions(
         const incoming = pageMatch?.tier === tier && pageMatch.candidates.find(row => chatMessageAuthor(row.message, record))?.message
         const target = existing ? deserializeMessage(existing) : incoming || undefined
         if (!target) break
-        const tombstone = scrubRetractedContent({ ...target, isRetracted: true, retractedAt: target.retractedAt ?? new Date(record.retractedAt) })
+        const matchesCandidate = target === candidate || (chatMessageAuthor(target, { actorJid: candidate.from }) &&
+          (sharesChatRecoveryIdentity(candidate, target) || identityFieldsEqual(candidate, target)))
+        const retractedAt = target.retractedAt ?? new Date(record.retractedAt)
+        const tombstone = scrubRetractedContent({ ...target, isRetracted: true, retractedAt })
         if (!existing && isNoLocalStore(target)) {
           if (target === candidate) message = tombstone
           break
         }
-        const change = await upsertChatRowByIdentity(store, tombstone, scopeJid, page)
+        const selected = serializeMessage(tombstone)
+        const row = matchesCandidate && target !== candidate
+          ? chatMergeRows(selected, serializeMessage(scrubRetractedContent({ ...candidate, isRetracted: true, retractedAt })))
+          : selected
+        const matches = await findChatRowsByIdentity(store, row)
+        // Promoting a cached target can change the lookup tier. Keep its aliases even if the new tier already has a copy.
+        if (existing && !matches.some(match => match.cacheKey === existing.cacheKey)) matches.push(existing)
+        const change = await upsertStoredChatRow(store, row, matches, scopeJid, undefined, page)
         changes.push(change)
         await scrubRetractedArchiveSignals(store, signals, candidate.conversationId,
           correctionReferences(change.current, change.current.ids).references, scopeJid)
         const saved = deserializeMessage(change.current)
         deletions.push({ record, target: saved })
-        if (target === candidate || (chatMessageAuthor(target, { actorJid: candidate.from }) &&
-            (sharesChatRecoveryIdentity(candidate, target) || identityFieldsEqual(candidate, target)))) {
+        if (matchesCandidate) {
           candidateCommitted = true
           message = scrubRetractedContent({ ...candidate, isRetracted: true, retractedAt: saved.retractedAt })
         }

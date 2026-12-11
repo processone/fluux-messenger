@@ -6,6 +6,7 @@ import { chatStore } from './chatStore'
 import { clearSavedLocalData, savedStore } from './savedStore'
 import type { Message } from '../core/types'
 import { buildSavedMessage } from '../utils/savedMessageBuilder'
+import { cachedDeletions } from '../utils/savedLatestCopy'
 import { localStorageMock } from '../core/sideEffects.testHelpers'
 import * as cache from '../utils/messageCache'
 import { _clearRetractedIdentitiesForTesting } from '../utils/retractedIdentities'
@@ -707,6 +708,34 @@ describe('marking a message the server never confirmed', () => {
       await vi.waitFor(() => expect(savedStore.getState().entries[deletedItem.id]).toMatchObject({ text: '', deleted: true }))
       expect(savedStore.getState().pending).toEqual({ [deletedItem.id]: 'publish' })
       expect(savedStore.getState().entries[intactItem.id]).toEqual(intactItem)
+    } finally {
+      clearSavedLocalData(ACCOUNT, false)
+    }
+  })
+
+  it('keeps an unrelated legacy Saved entry with a reused client ID on arrival and fetch', async () => {
+    const target = lost({ stanzaId: 'archive-platform', ownArchiveId: 'archive-platform', ownArchiveBy: ACCOUNT,
+      timestamp: new Date('2026-07-16T10:00:00Z'), body: 'Use the old station entrance' })
+    const legacy = buildSavedMessage(lost({ originId: undefined, timestamp: new Date('2026-07-14T10:00:00Z'),
+      body: 'Bring the printed timetable' }), ACCOUNT)
+    const qualified = buildSavedMessage(target, ACCOUNT)
+    clearSavedLocalData(ACCOUNT, false)
+    try {
+      await recordRetractionBeforeTargetIsCached(target.id)
+      reopenChatSnapshot()
+      savedStore.getState().reconcileFetch([legacy])
+      chatStore.getState().addMessage(target)
+      await vi.waitFor(async () => expect(await saved()).toMatchObject({ isRetracted: true, body: '' }))
+      await vi.waitFor(() => expect(chatStore.getState().pendingRetractions.has(CHAT)).toBe(false))
+      expect(savedStore.getState().entries[legacy.id]).toEqual(legacy)
+      expect(savedStore.getState().pending).toEqual({})
+
+      const deleted = await cachedDeletions([legacy, qualified], ACCOUNT)
+      expect([...deleted]).toEqual([qualified.id])
+      savedStore.getState().reset()
+      savedStore.getState().reconcileFetch([legacy], undefined, deleted)
+      expect(savedStore.getState().entries[legacy.id]).toEqual(legacy)
+      expect(savedStore.getState().pending).toEqual({})
     } finally {
       clearSavedLocalData(ACCOUNT, false)
     }
