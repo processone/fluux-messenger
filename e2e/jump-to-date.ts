@@ -3,7 +3,7 @@ import type { chatStore } from '@fluux/sdk/stores'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { bootDemo } from './harness/demoBoot'
-import { activateChat, navigateToStressRoom, settle } from './harness/scrollHarness'
+import { activateChat, navigateToStressRoom, settle, wheelUntil } from './harness/scrollHarness'
 
 // Approved day-pill plan: exercise the real picker and timeline, with the existing
 // disposable demo histories. These browser checks do not qualify native phone pickers.
@@ -200,9 +200,13 @@ test('narrow unread entry keeps its label clear and restores the date action whi
   const entry = { label: (await label.boundingBox())!, message: (await message.boundingBox())! }
   await shot(page, `${browserName}-unread-entry`)
 
+  const entryCapsule = (await capsule(page).boundingBox())!
+  const capsuleBottom = entryCapsule.y + entryCapsule.height
   await list(page).hover()
-  await page.mouse.wheel(0, -180)
-  await expect.poll(async () => (await label.boundingBox())?.y ?? 0).toBeGreaterThan(entry.label.y)
+  // Leave room for the virtual list's last row-height correction after the wheel movement.
+  await wheelUntil(page, -120, async () => (await label.boundingBox())?.y ?? -Infinity,
+    y => y >= capsuleBottom + 24,
+    { positionPointer: false, message: 'scrolling back did not clear the unread label from the date slot' })
   await page.mouse.move(2, 2)
   await expect(pill).toBeVisible()
   await expect(label).toBeInViewport({ ratio: 1 })
