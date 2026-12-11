@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useRoster } from '@fluux/sdk'
 import { useModalInput } from '@/hooks'
 import { ModalShell } from './ModalShell'
+import { DialogFormActions } from './DialogFormActions'
 
 interface AddContactModalProps {
   onClose: () => void
@@ -94,23 +95,12 @@ export function AddContactModal({ onClose, initialJid = '' }: AddContactModalPro
           {t('contacts.subscriptionNote')}
         </p>
 
-        {/* Actions */}
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 px-4 py-2 text-fluux-text bg-fluux-bg rounded hover:bg-fluux-hover transition-colors"
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            type="submit"
-            disabled={sending || !jid.trim()}
-            className="flex-1 px-4 py-2 text-fluux-text-on-accent bg-fluux-brand rounded hover:bg-fluux-brand/80 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            {sending ? t('contacts.sending') : t('contacts.addContact')}
-          </button>
-        </div>
+        <DialogFormActions
+          cancelLabel={t('common.cancel')}
+          submitLabel={sending ? t('contacts.sending') : t('contacts.addContact')}
+          submitDisabled={sending || !jid.trim()}
+          onCancel={onClose}
+        />
       </form>
     </ModalShell>
   )

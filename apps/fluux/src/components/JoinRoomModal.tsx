@@ -6,6 +6,7 @@ import { useChatStore } from '@fluux/sdk/react'
 import { useModalInput } from '@/hooks'
 import { useRoomJoinWarning } from '@/hooks/useRoomJoinWarning'
 import { ModalShell } from './ModalShell'
+import { DialogFormActions } from './DialogFormActions'
 import { getRoomJoinErrorMessage } from '@/utils/roomJoinError'
 
 interface JoinRoomModalProps {
@@ -180,23 +181,12 @@ export function JoinRoomModal({ onClose }: JoinRoomModalProps) {
           {t('rooms.joinRoomHint')}
         </p>
 
-        {/* Actions */}
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex-1 px-4 py-2 text-fluux-text bg-fluux-bg rounded hover:bg-fluux-hover transition-colors"
-          >
-            {t('common.cancel')}
-          </button>
-          <button
-            type="submit"
-            disabled={joining || !roomJid.trim() || !nickname.trim()}
-            className="flex-1 px-4 py-2 text-fluux-text-on-accent bg-fluux-brand rounded hover:bg-fluux-brand/80 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            {joining ? t('rooms.joining') : t('rooms.joinRoom')}
-          </button>
-        </div>
+        <DialogFormActions
+          cancelLabel={t('common.cancel')}
+          submitLabel={joining ? t('rooms.joining') : t('rooms.joinRoom')}
+          submitDisabled={joining || !roomJid.trim() || !nickname.trim()}
+          onCancel={onClose}
+        />
       </form>
     </ModalShell>
     {warningDialog}
