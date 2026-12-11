@@ -1,5 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { extractExamples } from './check-jsdoc-examples.mjs'
 
 const doc = (body) => `/**\n${body}\n */\nexport const x = 1\n`
@@ -55,4 +60,22 @@ test('reads every block in a comment that carries several', () => {
 test('leaves ordinary comments alone', () => {
   const blocks = extractExamples('// ```ts\n// const a = 1\n// ```\nexport const x = 1\n')
   assert.deepEqual(blocks, [])
+})
+
+test('the CLI does not silently skip SDK examples in a checkout path with spaces', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'fluux examples '))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const cli = 'scripts/check-jsdoc-examples.mjs'
+  mkdirSync(join(root, 'scripts'))
+  mkdirSync(join(root, 'packages/fluux-sdk'), { recursive: true })
+  copyFileSync(new URL('./check-jsdoc-examples.mjs', import.meta.url), join(root, cli))
+  symlinkSync(
+    fileURLToPath(new URL('../packages/fluux-sdk/src', import.meta.url)),
+    join(root, 'packages/fluux-sdk/src'),
+    'junction',
+  )
+
+  // List mode shares the compiler's entry point without running TypeScript twice.
+  const output = execFileSync(process.execPath, [cli, '--list'], { cwd: root, encoding: 'utf8' })
+  assert.match(output, /\n[1-9]\d* example\(s\)\s*$/)
 })
