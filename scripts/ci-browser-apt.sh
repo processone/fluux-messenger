@@ -42,18 +42,31 @@ expected_pocket() {
     esac
 }
 
-# APT reports enabled targets even with empty lists. Keep URI-bearing output out of logs.
+ubuntu_repository() {
+    local uri=${1%/}
+    [[ $uri == "mirror+file:$mirror_file" ||
+       $uri =~ ^https?://(([a-z0-9.-]+\.)?archive|security|old-releases)\.ubuntu\.com/ubuntu$ ||
+       $uri =~ ^https?://ports\.ubuntu\.com/ubuntu-ports$ ]]
+}
+
+[[ -s $keyring ]] || fail 'the installed Ubuntu archive keyring is missing or empty'
+scripts/ci-apt-prepare.sh
+
+# Suite names alone are not Ubuntu identities: third-party feeds also publish "resolute".
+# --no-release-info exposes enabled targets even before any package lists exist.
 configured=$(apt-get --no-release-info indextargets \
     --format '$(CREATED_BY)|$(ARCHITECTURE)|$(RELEASE)|$(REPO_URI)' 2>/dev/null) ||
     fail 'could not read effective APT targets; leaving Ubuntu sources unchanged'
 has_ubuntu=false
+has_other_resolute=false
 while IFS='|' read -r type target_arch pocket uri; do
     [[ $type == Packages ]] || continue
-    if expected_pocket "$pocket"; then
+    if ubuntu_repository "$uri"; then
+        expected_pocket "$pocket" ||
+            fail 'found an Ubuntu binary target for an unexpected suite; leaving sources unchanged'
         [[ $target_arch != "$arch" ]] || has_ubuntu=true
-    elif [[ $uri == mirror+file:"$mirror_file" ||
-            $uri =~ ^https?://([a-z0-9.-]+\.)?ubuntu\.com/ubuntu(-ports)?/?$ ]]; then
-        fail 'found an Ubuntu binary target for an unexpected suite; leaving sources unchanged'
+    elif [[ $target_arch == "$arch" ]] && expected_pocket "$pocket"; then
+        has_other_resolute=true
     fi
 done <<< "$configured"
 
@@ -72,10 +85,12 @@ valid_runner_mirrors() {
 
 if [[ $has_ubuntu == true ]]; then
     echo 'Browser APT preflight: enabled Ubuntu package targets found; preserving sources'
+elif [[ $has_other_resolute == true ]]; then
+    # A custom Ubuntu mirror can only be identified by its signed Release, not its URL.
+    echo 'Browser APT preflight: preserving custom sources and checking their Ubuntu signatures'
 elif [[ $state == nonempty ]]; then
     fail 'no enabled native Ubuntu package targets and the default source is nonempty; refusing to overwrite it'
 else
-    [[ -s $keyring ]] || fail 'the installed Ubuntu archive keyring is missing or empty'
     method='official Ubuntu archive and security endpoints'
     if valid_runner_mirrors; then
         archive="mirror+file:$mirror_file"
@@ -98,7 +113,6 @@ SOURCES
     echo "Browser APT preflight: restored $state default source using $method and the Ubuntu archive keyring"
 fi
 
-scripts/ci-apt-prepare.sh
 # An update can exit zero with no work, and a failed fetch can otherwise leave old indexes usable.
 # Suppress APT output because fetch failures can include credentials from runner configuration.
 sudo env -u CI_RETRY_CLEANUP scripts/ci-retry.sh 3 90 bash -c 'apt-get -o APT::Update::Error-Mode=any update >/dev/null 2>&1' ||
@@ -107,17 +121,48 @@ sudo env -u CI_RETRY_CLEANUP scripts/ci-retry.sh 3 90 bash -c 'apt-get -o APT::U
 indexes=$(apt-get indextargets \
     --format '$(CREATED_BY)|$(ARCHITECTURE)|$(RELEASE)|$(ORIGIN)|$(CODENAME)|$(TRUSTED)|$(COMPONENT)|$(FILENAME)' \
     2>/dev/null) || fail 'could not read acquired APT package indexes'
+if command -v gpgv >/dev/null; then
+    verifier=(gpgv --keyring "$keyring")
+elif command -v gpg >/dev/null; then
+    # The runner includes GnuPG even when APT uses a different verifier.
+    verify_home=$(mktemp -d)
+    trap 'rm -rf -- "$verify_home"' EXIT
+    verifier=(gpg --no-options --homedir "$verify_home" --batch --no-default-keyring
+        --keyring "$keyring" --no-auto-key-retrieve --verify)
+else
+    fail 'no OpenPGP verifier available for Ubuntu Release signatures'
+fi
 main=false
 universe=false
+declare -A verified_releases=()
 while IFS='|' read -r type target_arch pocket origin codename trusted component filename; do
     [[ $type == Packages && $target_arch == "$arch" && $origin == Ubuntu ]] || continue
     [[ $codename == resolute ]] || fail 'acquired Ubuntu package indexes for an unexpected release'
     [[ $trusted == yes && -s $filename ]] && expected_pocket "$pocket" || continue
+    [[ $component == main || $component == universe ]] || continue
+
+    # APT checks package-index hashes, but Trusted: yes alone does not establish who
+    # signed the Release. APT stores an index and its Release under the same URI prefix.
+    suffix="_${component}_binary-${arch}_Packages"
+    case "$filename" in
+        *"$suffix"|*"$suffix".*) prefix=${filename%"$suffix"*} ;;
+        *) fail 'unexpected Ubuntu package index filename' ;;
+    esac
+    if [[ ! ${verified_releases[$prefix]+verified} ]]; then
+        if [[ -f ${prefix}_InRelease ]]; then
+            "${verifier[@]}" "${prefix}_InRelease" >/dev/null 2>&1 ||
+                fail 'Ubuntu InRelease signature did not verify with the archive keyring'
+        else
+            "${verifier[@]}" "${prefix}_Release.gpg" "${prefix}_Release" >/dev/null 2>&1 ||
+                fail 'Ubuntu Release signature did not verify with the archive keyring'
+        fi
+        verified_releases[$prefix]=true
+    fi
     case "$component" in
         main) main=true ;;
         universe) universe=true ;;
     esac
 done <<< "$indexes"
 [[ $main == true && $universe == true ]] ||
-    fail "strict refresh did not produce both trusted Ubuntu resolute package indexes (main=$main, universe=$universe)"
-echo 'Browser APT preflight: strict refresh verified trusted Ubuntu resolute main and universe package indexes'
+    fail "strict refresh did not produce both authenticated Ubuntu resolute package indexes (main=$main, universe=$universe)"
+echo 'Browser APT preflight: strict refresh verified authenticated Ubuntu resolute main and universe package indexes'
