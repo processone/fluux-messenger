@@ -7,7 +7,11 @@ type UpdateFixture = {
   restartRequests: number
 }
 
-type UpdateWindow = Window & { __updateFixture: UpdateFixture }
+declare global {
+  interface Window {
+    __updateFixture?: UpdateFixture
+  }
+}
 
 export async function installUpdateIPC(page: Page) {
   // Leave the JS updater plugin, its ordered event channel, and the app's update state intact.
@@ -74,8 +78,9 @@ export async function installUpdateIPC(page: Page) {
     })
   })
 
+  // Use these controls after navigation runs the init script in the page.
   return {
-    advance: (signal: UpdateSignal) => page.evaluate(value => (window as UpdateWindow).__updateFixture.advance(value), signal),
-    restartRequests: () => page.evaluate(() => (window as UpdateWindow).__updateFixture.restartRequests),
+    advance: (signal: UpdateSignal) => page.evaluate(value => window.__updateFixture!.advance(value), signal),
+    restartRequests: () => page.evaluate(() => window.__updateFixture!.restartRequests),
   }
 }
