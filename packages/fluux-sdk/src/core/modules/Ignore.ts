@@ -3,6 +3,7 @@ import { NS_IGNORED_USERS } from '../namespaces'
 import type { ModuleDependencies } from './BaseModule'
 import { PepNode, type PepCodec, type PepFetch, type PublishOptions } from './PepNode'
 import type { IgnoredUser } from '../../stores/ignoreStore'
+import { isValidIgnoreEntry } from '../../utils/ignoredUsers'
 
 /** XEP-0223 private storage: owner-only, retained across sessions. */
 const IGNORE_NODE_OPTIONS: PublishOptions = {
@@ -17,9 +18,7 @@ export type IgnoreListRead = Exclude<PepFetch<IgnoredUser[]>, AuthoritativeRead>
 })
 
 function isValidIgnoreList(users: IgnoredUser[]): boolean {
-  return users.every(user => typeof user?.identifier === 'string' && user.identifier !== '' &&
-    typeof user.displayName === 'string' && user.displayName !== '') &&
-    new Set(users.map(user => user.identifier)).size === users.length
+  return users.every(isValidIgnoreEntry) && new Set(users.map(user => user.identifier)).size === users.length
 }
 
 /** One item per room, each holding that room's whole ignore list. */

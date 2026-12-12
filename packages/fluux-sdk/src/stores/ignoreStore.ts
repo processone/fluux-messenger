@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla'
 import { persist } from 'zustand/middleware'
 import { getResource } from '../core/jid'
 import { buildScopedStorageKey } from '../utils/storageScope'
+import { isValidIgnoreEntry } from '../utils/ignoredUsers'
 
 const STORAGE_KEY_BASE = 'fluux-ignored-users'
 const EMPTY_IGNORED_ARRAY: IgnoredUser[] = []
@@ -78,13 +79,16 @@ export const ignoreStore = createStore<IgnoreState>()(
       ignoredUsers: {},
 
       addIgnored: (roomJid, user) => {
+        if (!isValidIgnoreEntry(user)) return
         const { ignoredUsers } = get()
         const existing = ignoredUsers[roomJid] ?? EMPTY_IGNORED_ARRAY
         const cached = existing.find(entry => entry.identifier === user.identifier)
+        const retained = cached && isValidIgnoreEntry(cached) ? cached : undefined
         // Record intent before synchronous subscribers can make a newer edit.
-        ignoreEditListeners.forEach(listener => listener(roomJid, user.identifier, { user: cached ?? user }))
-        if (cached) return
-        set({ ignoredUsers: { ...ignoredUsers, [roomJid]: [...existing, user] } })
+        ignoreEditListeners.forEach(listener => listener(roomJid, user.identifier, { user: retained ?? user }))
+        if (retained) return
+        const users = cached ? existing.map(entry => entry === cached ? user : entry) : [...existing, user]
+        set({ ignoredUsers: { ...ignoredUsers, [roomJid]: users } })
       },
 
       setIgnoredForRoom: (roomJid, users) => {

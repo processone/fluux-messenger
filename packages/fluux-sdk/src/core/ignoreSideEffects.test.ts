@@ -236,6 +236,29 @@ describe('setupIgnoreSideEffects', () => {
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [flooder, cached]]])
   })
 
+  it.each([
+    { identifier: '', displayName: 'No identifier' },
+    { identifier: spammer.identifier, displayName: '' },
+  ])('does not queue an invalid add ahead of a valid one ($identifier)', async (invalid) => {
+    await open(ROOM)
+    ignoreUser(invalid)
+    ignoreUser(troll)
+    await debounce()
+
+    expect(ignored()).toEqual([troll])
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [troll]]])
+  })
+
+  it('uses a valid explicit add instead of an invalid cached entry for the same identifier', async () => {
+    ignoreStore.getState().setIgnoredForRoom(ROOM, [{ ...spammer, displayName: '' }])
+    await open(ROOM)
+    ignoreUser(spammer)
+    await debounce()
+
+    expect(ignored()).toEqual([spammer])
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
+  })
+
   it('keeps existing server metadata when an early add repeats an ignored identifier', async () => {
     const serverEntry = { ...spammer, jid: 'spammer@example.com' }
     const fetch = deferred<Read>()
