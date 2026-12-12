@@ -317,13 +317,25 @@ For a hybrid-capable candidate, run `tls` and `resume` separately on each
 physical phone. In `tls`, pair the phone's measured identity, version, suite and
 named group with the [independent socket fixture](MOBILE_HYBRID_QUALIFICATION.md):
 both final groups, direct TLS and STARTTLS, with both unpinned and pinned trust.
-Check the second group's HelloRetryRequest, the strict offer, and refusal before
-authentication for classical servers, broken STARTTLS and bad identity.
-In `resume`, drop a verified hybrid socket, leave classical TCP and usable WSS
-available, and check that the old level clears and no credentials, resume request
-or message reaches either fallback. Restore hybrid and check a fresh compliant
-TLS handshake before XMPP resumes. Run a gate-off rollback build without
-rewriting the saved floor. Simulator or emulator results do not qualify a phone.
+Check the second group's HelloRetryRequest. The Level 3 ClientHello must list
+only TLS 1.3 in `supported_versions`, the three approved TLS 1.3 cipher suites,
+and the two approved hybrid groups. For each refusal, including TLS 1.2,
+classical TLS 1.3, omitted or rejected STARTTLS, and bad identity, keep the
+server transcript through socket close. It must contain no password, token,
+XMPP resume request or message. If the fixture cannot produce missing group
+evidence or negotiate retired or unapproved groups, use the shared policy's
+`incomplete_or_unlisted_evidence_never_ranks` and
+`observed_obsolete_algorithms_and_warning_precedence` for those policy controls.
+
+In `resume`, establish a resumable foreground XMPP stream using stream
+management, then drop its verified hybrid socket. Leave classical TCP and usable
+WSS available. Check that the old level clears and neither fallback sees a
+password, token, XMPP resume request or message. Restore hybrid and verify a
+fresh compliant TLS handshake with verified or pinned identity, not a resumed
+TLS session. On that same socket, observe the server successfully resume the
+previous XMPP stream after the handshake. A new sign-in does not pass this
+check. Run a gate-off rollback build without rewriting the saved floor.
+Simulator or emulator results do not qualify a phone.
 
 For the iPhone extension, pair an unsigned simulator build of the actual extension with
 loopback XMPP evidence. Exercise a tagged SPKI snapshot after valid same-key renewal

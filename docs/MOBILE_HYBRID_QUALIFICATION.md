@@ -38,10 +38,16 @@ notification-extension binaries, deployment targets and linked provider. The
 app checks that its Cargo features and both Xcode targets agree with the
 archive-wide `TAURI_FLUUX_IOS_XMPP_TLS` mode. Tauri forwards this variable to
 Xcode and Cargo; it does not forward `XCODE_XCCONFIG_FILE`. The extension sets
-its Cargo features from the resolved Xcode mode. For rollback, omit both the
-mode and the Cargo feature. For provider linkage without Level 3, set
-`TAURI_FLUUX_IOS_XMPP_TLS=hybrid-provider` and use `--features mobile-hybrid-crypto`.
-A mismatch stops the build.
+its Cargo features from the resolved Xcode mode. A mismatch stops the build.
+
+Keep two matching controls beside the Level 3 archives. For ring rollback, omit
+both the mode and the Cargo feature. For provider-only, set
+`TAURI_FLUUX_IOS_XMPP_TLS=hybrid-provider` and use `--features mobile-hybrid-crypto`
+for the app; the Xcode mode selects `mobile-hybrid`, not `level3-qualified`, for
+the extension. Inspect the built mode and AWS-LC linkage in both binaries. In
+an isolated provider-only install, verify that the native app does not offer
+Level 3 and that the foreground proxy and preview paths refuse a saved Level 3
+before DNS or sending credentials, without rewriting the saved preference.
 
 ### Android
 
@@ -104,10 +110,12 @@ through disconnect and reconnect so the server keeps its ticket keys. Compare
 the upstream TLS result in the app with the independent version, group and
 suite records, then check `tls-session` and authentication ordering. With the
 floor still set to Level 3, switch to a classical-only fixture and verify an
-upstream refusal and a closed socket with no authentication events. Repeat the
-No minimum and Levels 1–2 controls with the approved classical baseline and
-record which app produced each transcript. The preview-only Cargo test is not
-foreground or physical-device evidence.
+upstream refusal and a closed socket with no password, token, XMPP resume request
+or message. Use a stream-management-capable peer for the positive `resume` control:
+this TLS fixture does not establish a resumable XMPP stream. Repeat the No minimum
+and Levels 1–2 controls with the approved classical baseline and record which app
+produced each transcript. The preview-only Cargo test is not foreground or
+physical-device evidence.
 
 For a standalone run, pass a disposable leaf PEM, key PEM, identity, mode, group,
 TLS version and IPv4 bind address. It reports its ephemeral port first:
