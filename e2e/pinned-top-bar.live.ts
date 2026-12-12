@@ -307,8 +307,9 @@ function isConversationListRequest(frame: string) {
   return frame.includes('<items ') && frame.includes(`node="${CONVERSATIONS}"`)
 }
 
-async function holdReconnectConversationList(page: Page) {
-  let response: string | undefined
+async function holdReconnectConversationList(page: Page, direction: 'request' | 'response') {
+  let held: string | undefined
+  let liveList: string | undefined
   let release: (() => void) | undefined
   let released = false
   const iqId = (frame: string) => /^<iq\b[^>]*\sid=(['"])([^'"]+)\1/.exec(frame)?.[2]
@@ -316,28 +317,37 @@ async function holdReconnectConversationList(page: Page) {
     const server = socket.connectToServer()
     let requestId: string | undefined
     const queued: Array<string | Buffer> = []
+    const toServer = direction === 'request'
+    // Queue subsequent frames in the same direction to preserve XEP-0198 ordering.
     socket.onMessage(frame => {
-      if (!released && typeof frame === 'string' && isConversationListRequest(frame)) requestId = iqId(frame)
-      server.send(frame)
+      if (!released && !requestId && typeof frame === 'string' && isConversationListRequest(frame)) {
+        requestId = iqId(frame)
+        if (toServer) held = frame
+      }
+      if (!released && toServer && held) queued.push(frame)
+      else server.send(frame)
     })
     server.onMessage(frame => {
-      if (!released && !response && requestId && typeof frame === 'string' && iqId(frame) === requestId) response = frame
-      // Preserve stanza order, including stream-management frames after the IQ.
-      if (!released && response) queued.push(frame)
+      if (!released && typeof frame === 'string') {
+        if (frame.includes(`${PUBSUB}#event`) && frame.includes(CONVERSATIONS)) liveList = frame
+        if (!toServer && !held && requestId && iqId(frame) === requestId) held = frame
+      }
+      if (!released && !toServer && held) queued.push(frame)
       else socket.send(frame)
     })
     release = () => {
       released = true
-      for (const frame of queued.splice(0)) socket.send(frame)
+      for (const frame of queued.splice(0)) (toServer ? server : socket).send(frame)
     }
   })
-  return { response: () => response, release: () => release?.() }
+  return { held: () => held, liveList: () => liveList, release: () => release?.() }
 }
 
-for (const timing of ['ordinary response', 'late response'] as const) {
+for (const timing of ['ordinary response', 'late response', 'live notification'] as const) {
   test(`touch Unarchive after reconnect keeps both clients in sync (${timing})`, async ({ browser }) => {
     const late = timing === 'late response'
-    const tag = late ? 'unarchive-late' : 'unarchive-ordinary'
+    const overlap = timing === 'live notification'
+    const tag = overlap ? 'unarchive-live-overlap' : late ? 'unarchive-late' : 'unarchive-ordinary'
     const jid = 'bob@localhost'
     const reader = await script('alice')
     const bob = await script('bob')
@@ -380,13 +390,16 @@ for (const timing of ['ordinary response', 'late response'] as const) {
         await expect(chatRow(page, 'bob').getByText(bobPreview, { exact: true })).toBeVisible()
         await expect(chatRow(page, 'carol').getByText(carolPreview, { exact: true })).toBeVisible()
       }
-      await chatRow(a, 'bob').click({ button: 'right' })
-      await button(a, 'Archive').click()
+      const archiveFromDesktop = async (peer: string) => {
+        await chatRow(a, peer).click({ button: 'right' })
+        await button(a, 'Archive').click()
+      }
+      await archiveFromDesktop('bob')
       await expect.poll(() => reader.archived(jid)).toBe(true)
       for (const page of [a, b]) await expect(chatRow(page, 'bob')).toHaveCount(0)
       console.log(`${timing}: both clients and ejabberd confirmed the archive`)
 
-      const delayed = late ? await holdReconnectConversationList(b) : undefined
+      const delayed = late || overlap ? await holdReconnectConversationList(b, overlap ? 'request' : 'response') : undefined
       const firstReconnect = listCheckpoint()
       await b.reload()
       if (!delayed) await waitForReconnectList(firstReconnect)
@@ -399,18 +412,28 @@ for (const timing of ['ordinary response', 'late response'] as const) {
       const unarchive = button(b, 'Unarchive')
       await openTouchRowMenu(chatRow(b, 'bob'), unarchive)
       await shot(b, `${tag}-menu`)
+      const bobArchived = /<conversation [^>]*jid=['"]bob@localhost['"][^>]*archived=['"]true['"]/
       if (delayed) {
-        await expect.poll(delayed.response).toMatch(/<conversation [^>]*jid=['"]bob@localhost['"][^>]*archived=['"]true['"]/)
+        if (overlap) await expect.poll(() => delayed.held()?.includes(CONVERSATIONS)).toBe(true)
+        else await expect.poll(delayed.held).toMatch(bobArchived)
       }
       await unarchive.tap()
       await expect(chatRow(b, 'bob')).toHaveCount(0)
       await button(b, 'Show active conversations').tap()
       await expect(messages(b)).toBeVisible()
       await expect(chatRow(b, 'bob')).toBeVisible()
-      delayed?.release()
       console.log(`${timing}: touch moved Bob to Messages${late ? ' before delivery of the archived server snapshot' : ''}`)
 
       try {
+        if (overlap && delayed) {
+          await archiveFromDesktop('carol')
+          await expect.poll(delayed.liveList).toMatch(bobArchived)
+          await expect.poll(delayed.liveList).toMatch(/<conversation [^>]*jid=['"]carol@localhost['"][^>]*archived=['"]true['"]/)
+          await expect(chatRow(b, 'carol')).toHaveCount(0)
+          console.log('live notification: desktop archived Carol; the full list still showed Bob archived')
+          await expect(chatRow(b, 'bob')).toBeVisible()
+        }
+        delayed?.release()
         if (delayed) await waitForReconnectList(firstReconnect)
         await expect.poll(() => reader.archived(jid)).toBe(false)
         for (const page of [a, b]) {
@@ -422,6 +445,24 @@ for (const timing of ['ordinary response', 'late response'] as const) {
         await shot(a, `${tag}-desktop-messages`)
       }
       console.log(`${timing}: Bob is active in the actual server item and visible once in both clients`)
+      if (overlap) {
+        await expect.poll(() => reader.archived('carol@localhost')).toBe(true)
+        for (const page of [a, b]) {
+          await expect(chatRow(page, 'carol')).toHaveCount(0)
+          await button(page, 'Show archived conversations').click()
+          await expect(chatRow(page, 'carol')).toBeVisible()
+          await expect(chatRow(page, 'bob')).toHaveCount(0)
+        }
+        await shot(b, `${tag}-touch-archive`)
+        await button(a, 'Show active conversations').click()
+        // Use the same touch session so a reload cannot mask uncleared protection.
+        await archiveFromDesktop('bob')
+        await expect.poll(() => reader.archived(jid)).toBe(true)
+        await expect(chatRow(b, 'bob')).toBeVisible()
+        await expect(chatRow(a, 'bob')).toHaveCount(0)
+        console.log('live notification: both choices synchronized; a later desktop archive of Bob applied on touch without reload')
+        return
+      }
       const secondReconnect = listCheckpoint()
       await b.reload()
       await waitForReconnectList(secondReconnect)

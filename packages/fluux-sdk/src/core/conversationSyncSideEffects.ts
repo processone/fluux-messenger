@@ -11,7 +11,7 @@
 import type { SideEffectHost } from './sideEffectHost'
 import type { SyncedConversation } from './modules/ConversationSync'
 import type { SideEffectsOptions } from './chatSideEffects'
-import { chatStore } from '../stores/chatStore'
+import { captureReconnectArchivePublication, chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { shallow } from 'zustand/shallow'
 import { logInfo, logWarn } from './logger'
@@ -79,10 +79,12 @@ export function setupConversationSyncSideEffects(
     }))
     const snapshot = buildSnapshot(conversations)
     if (snapshot === publishingBaseline.snapshot) return
+    const confirmArchiveEdits = captureReconnectArchivePublication(conversations)
 
     try {
       await client.internal.conversationSync.publishConversations(conversations)
       if (baseline === publishingBaseline) publishingBaseline.snapshot = snapshot
+      confirmArchiveEdits?.()
       failedPublishes = 0
       logInfo('ConversationSync: published conversation list')
     } catch (err) {

@@ -84,11 +84,13 @@ During fresh setup, the SDK fetches this list independently of the roster and
 merges it after both requests settle, including roster failure, so available
 roster names can be used. Server entries are added locally, shared entries take
 the server's archived status, and local-only entries are retained. If the user
-archives or unarchives a chat while this fetch is pending, the fetched list
-leaves that chat's local choice intact. The SDK still uses the unmodified
-server list as its publishing baseline, so it can publish the local choice.
-A live list notification received after the fetch was issued supersedes that
-fetched snapshot, even while the merge is waiting for the roster.
+archives or unarchives a chat while the reconnect list is pending, the choice
+survives conflicting fetched and live lists for that chat only. Untouched
+entries still take their server flags, and a live list received after the
+fetch was issued still supersedes the older response. Protection of an edited
+chat ends when publication of that choice succeeds or the server list shows
+the same flag. Later remote edits can then apply normally. The SDK compares
+against the unmodified server list when deciding what to publish.
 
 ### 4.2 Publish Conversation List
 
@@ -110,7 +112,7 @@ still describes the server list. Changes made while disconnected, or later in
 the resumed session, are then published against it. A resumption without a
 suspended baseline, because the client process restarted, fetches the list as a
 fresh session does, with the same protection for archive choices made while
-the fetch is pending.
+the reconnect list is pending.
 
 ```xml
 <iq type="set" id="conv_list_set_67890">

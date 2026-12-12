@@ -247,13 +247,10 @@ export interface ChatBindings {
   archiveConversation: (id: string) => void
   unarchiveConversation: (id: string) => void
 
-  /** Capture local archive edit identities before requesting the server list. */
-  captureLocalArchiveEdits?: () => ReadonlyMap<string, symbol>
-  /** Merge a server list, preserving choices made during its fetch when a snapshot is supplied. */
-  mergeServerConversations: (
-    convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>,
-    archiveEditsAtFetch?: ReadonlyMap<string, symbol>,
-  ) => void
+  /** Collect explicit archive edits made while the reconnect list is in flight. Returns the capture end, not a publication acknowledgement. */
+  beginReconnectArchiveCapture?: () => () => void
+  /** Batch-add/update conversations from server sync in a single state update. */
+  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>) => void
 
   // ----- Composite getters -----
 

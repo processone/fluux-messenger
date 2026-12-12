@@ -538,26 +538,22 @@ export class SessionLifecycleEngine {
     }
   }
 
-  private captureConversationListFetch() {
-    return {
-      revision: this.conversationListRevision,
-      archiveEdits: this.deps.getStores()?.chat.captureLocalArchiveEdits?.(),
-    }
-  }
-
   private async loadFreshSessionInputs(gen: number, iqTimeout: number): Promise<void> {
-    const fetch = this.captureConversationListFetch()
-    const [roster, list] = await Promise.allSettled([
-      this.deps.roster.fetchRoster(iqTimeout),
-      this.deps.conversationSync.fetchConversations(iqTimeout),
-    ])
-    if (this.isSessionSuperseded(gen, 'Fresh session aborted after loading inputs')) return
+    const revision = this.conversationListRevision
+    const finishCapture = this.deps.getStores()?.chat.beginReconnectArchiveCapture?.()
+    try {
+      const [roster, list] = await Promise.allSettled([
+        this.deps.roster.fetchRoster(iqTimeout),
+        this.deps.conversationSync.fetchConversations(iqTimeout),
+      ])
+      if (this.isSessionSuperseded(gen, 'Fresh session aborted after loading inputs')) return
 
-    if (list.status === 'fulfilled' && list.value !== null) {
-      this.mergeServerConversations(list.value, fetch)
+      if (list.status === 'fulfilled' && list.value !== null) this.mergeServerConversations(list.value, revision)
+      this.deps.emitFreshSessionInputsReady(gen)
+      if (roster.status === 'rejected') throw roster.reason
+    } finally {
+      finishCapture?.()
     }
-    this.deps.emitFreshSessionInputsReady(gen)
-    if (roster.status === 'rejected') throw roster.reason
   }
 
   /**
@@ -565,23 +561,30 @@ export class SessionLifecycleEngine {
    * without the baseline of the session it resumes.
    */
   async refreshConversationList(timeoutMs = FRESH_SESSION_IQ_TIMEOUT_MS): Promise<void> {
-    const fetch = this.captureConversationListFetch()
-    const list = await this.deps.conversationSync.fetchConversations(timeoutMs)
-    if (list !== null) this.mergeServerConversations(list, fetch)
+    const gen = this.sessionGeneration
+    const revision = this.conversationListRevision
+    const finishCapture = this.deps.getStores()?.chat.beginReconnectArchiveCapture?.()
+    try {
+      const list = await this.deps.conversationSync.fetchConversations(timeoutMs)
+      if (list !== null && !this.isSessionStale(gen)) this.mergeServerConversations(list, revision)
+    } finally {
+      finishCapture?.()
+    }
   }
 
   /**
    * Merge server-side conversation list into the local chatStore.
    *
    * Reconciliation rules live in docs/XEP-CONVERSATION_SYNC.md. A fetched
-   * snapshot carries the revision and local archive edits from before its
-   * request so a newer live list or local archive choice is not overwritten.
+   * snapshot carries the revision from before its request so it cannot
+   * overwrite a newer live list. The store protects pending local choices
+   * against both kinds of list.
    */
   mergeServerConversations(
     serverConvs: SyncedConversation[],
-    fetch?: { revision: number; archiveEdits?: ReadonlyMap<string, symbol> },
+    revision = this.conversationListRevision,
   ): void {
-    if (fetch && fetch.revision !== this.conversationListRevision) return
+    if (revision !== this.conversationListRevision) return
     this.conversationListRevision += 1
     const stores = this.deps.getStores()
     const chat = stores?.chat
@@ -600,8 +603,7 @@ export class SessionLifecycleEngine {
       }
     })
 
-    if (fetch?.archiveEdits) chat.mergeServerConversations(batch, fetch.archiveEdits)
-    else chat.mergeServerConversations(batch)
+    chat.mergeServerConversations(batch)
     this.deps.emitConversationListReady(serverConvs)
     logInfo(`Conversation sync: merged ${serverConvs.length} conversations from server`)
   }

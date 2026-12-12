@@ -91,7 +91,7 @@ export const chatBindingMethodKeys = [
   'getConversationLastTimestamp',
   'archiveConversation',
   'unarchiveConversation',
-  'captureLocalArchiveEdits',
+  'beginReconnectArchiveCapture',
   'mergeServerConversations',
 ] as const satisfies readonly (keyof StoreBindings['chat'])[]
 

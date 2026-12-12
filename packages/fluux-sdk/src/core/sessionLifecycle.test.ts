@@ -429,7 +429,7 @@ describe('SessionLifecycleEngine', () => {
     })
   })
 
-  it.each(['resumed refresh', 'fresh setup'] as const)('publishes Unarchive made during a %s without dropping untouched server flags', async (path) => {
+  it.each(['resumed refresh', 'fresh setup', 'live overlap'] as const)('publishes Unarchive made during %s without dropping untouched server flags', async (path) => {
     vi.useFakeTimers()
     chatStore.getState().reset()
     connectionStore.getState().setStatus('online')
@@ -445,7 +445,7 @@ describe('SessionLifecycleEngine', () => {
       chatStore.getState().archiveConversation(bob)
       chatStore.getState().addConversation({ id: carol, name: 'Carol', type: 'chat', unreadCount: 0 })
       const bindings = createDefaultStoreBindings()
-      stores.chat.captureLocalArchiveEdits.mockImplementation(bindings.chat.captureLocalArchiveEdits!)
+      stores.chat.beginReconnectArchiveCapture.mockImplementation(bindings.chat.beginReconnectArchiveCapture!)
       stores.chat.mergeServerConversations.mockImplementation(bindings.chat.mergeServerConversations)
       emitConversationListReady.mockImplementation(list => client._emit('conversationListReady', list))
       emitSessionPhase.mockImplementation(phase => client._emit('sessionPhase', phase))
@@ -457,7 +457,8 @@ describe('SessionLifecycleEngine', () => {
         modules.conversationSync.fetchConversations.mockResolvedValue(serverList)
         setup = engine.handleConnectionSuccess(false)
       } else {
-        modules.conversationSync.fetchConversations.mockReturnValue(delayed.then(() => serverList))
+        const fetched = path === 'live overlap' ? [{ jid: bob, archived: true }, { jid: carol, archived: false }] : serverList
+        modules.conversationSync.fetchConversations.mockReturnValue(delayed.then(() => fetched))
         setup = engine.refreshConversationList()
       }
       await vi.advanceTimersByTimeAsync(0)
@@ -472,13 +473,19 @@ describe('SessionLifecycleEngine', () => {
       }
       chatStore.getState().unarchiveConversation(bob)
       expect(chatStore.getState().conversationSidebarIds()).toContain(bob)
+      if (path === 'live overlap') {
+        engine.mergeServerConversations(serverList)
+        expect(chatStore.getState().conversationSidebarIds()).toEqual([bob])
+        expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([carol])
+      }
       finish()
       await setup
+      expect(emitConversationListReady).toHaveBeenCalledExactlyOnceWith(serverList)
+      if (path === 'live overlap') engine.mergeServerConversations(serverList)
 
       expect(chatStore.getState().conversationSidebarIds()).toEqual([bob])
       expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([carol])
       expect(chatStore.getState().conversationMeta.get(bob)?.archivedAt).toBeUndefined()
-      expect(emitConversationListReady).toHaveBeenCalledExactlyOnceWith(serverList)
       await vi.advanceTimersByTimeAsync(3_000)
       expect(publish).toHaveBeenCalledExactlyOnceWith([
         { jid: bob, archived: false }, { jid: carol, archived: true },
