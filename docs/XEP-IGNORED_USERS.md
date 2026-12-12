@@ -74,11 +74,13 @@ Retrieve the ignore list for a specific room by requesting the item whose ID mat
 </iq>
 ```
 
-An `item-not-found` condition confirms that the node or item does not exist. Clients SHOULD treat this or a valid empty result as an empty ignore list. A refused, unanswered, or malformed read leaves the server list unknown; it does not authorize either a publish or a retraction.
+An `item-not-found` condition in the XMPP stanza-error namespace confirms that the node or item does not exist. Clients SHOULD treat this or a valid empty result as an empty server list. A refused, unanswered, or malformed read leaves the server list unknown; it does not authorize either a publish or a retraction.
 
 ### 4.2 Set Ignored Users for a Room
 
 Publish the complete ignore list for a room, replacing any previous data. Fluux reads the room on first activation in a session. Before the read succeeds, ignore and unignore actions update the local view only. Once the list is known, Fluux applies those edits by identifier to the list it read, keeping unrelated entries from the server. It can retry an unsuccessful read on a later edit, room activation, or reconnect.
+
+A confirmed empty server list does not clear local-only ignores. Cached entries do not become part of the server list unless explicitly edited. The SDK's direct replace and retract methods also require a valid read; use the ignore store for per-user edits that should merge with the server list.
 
 This is not an atomic merge on the server: the protocol does not check whether another client wrote between this client's read and publish.
 

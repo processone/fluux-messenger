@@ -30,7 +30,7 @@ import type { SyncedConversation } from './modules/ConversationSync'
 import type { PinnedFetch } from './modules/PinnedConversations'
 import type { PinnedConversation } from './types/pinned'
 import type { PepFetch } from './modules/PepNode'
-import type { IgnoredUser } from '../stores/ignoreStore'
+import type { IgnoreListRead } from './modules/Ignore'
 import type { SavedMessage } from './types/saved'
 
 /** A message as the catch-up entry points read it: position, not content. */
@@ -107,9 +107,7 @@ export interface PinnedConversationsSideEffectHost {
 
 /** The per-room ignore list operations the sync side effect drives. */
 export interface IgnoreSideEffectHost {
-  readIgnoredUsersForRoom(roomJid: string): Promise<PepFetch<IgnoredUser[]>>
-  setIgnoredUsers(roomJid: string, users: IgnoredUser[]): Promise<void>
-  removeIgnoredUsers(roomJid: string): Promise<void>
+  readIgnoredUsersForRoom(roomJid: string): Promise<IgnoreListRead>
 }
 
 /** Capability discovery and search probes owned by background session preparation. */

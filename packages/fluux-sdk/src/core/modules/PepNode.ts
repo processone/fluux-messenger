@@ -14,7 +14,7 @@ import type { Element } from '@xmpp/client'
 import { getBareJid } from '../jid'
 import { generateUUID } from '../../utils/uuid'
 import { NS_PUBSUB } from '../namespaces'
-import { hasErrorCondition } from '../../utils/xmppError'
+import { hasErrorCondition, hasStanzaErrorCondition } from '../../utils/xmppError'
 import type { ModuleDependencies } from './BaseModule'
 
 /**
@@ -137,7 +137,7 @@ export class PepNode<T, TWrite = T> {
     } catch (error) {
       // For a read authorizing replacement, error text is not proof of absence.
       const hasCondition = (condition: string) => options.strictItem
-        ? (error as { condition?: string } | null)?.condition === condition
+        ? hasStanzaErrorCondition(error, condition)
         : hasErrorCondition(error, condition)
       if (hasCondition('item-not-found')) return { status: 'absent' }
       const refusal = REFUSAL_CONDITIONS.find(hasCondition)
@@ -145,13 +145,18 @@ export class PepNode<T, TWrite = T> {
       return { status: 'unavailable' }
     }
 
-    const items = result.getChild('pubsub', NS_PUBSUB)?.getChild('items')
-    // A result with no `<items/>` is malformed rather than empty: the server
-    // answered, but not the question we asked.
-    if (!items) return { status: 'unavailable' }
-    const matching = items.getChildren('item')
-    if (options.strictItem && (items.attrs.node !== this.node || matching.length > 1 ||
-      matching.some(item => item.attrs.id !== options.itemId))) return { status: 'unavailable' }
+    const pubsub = result.getChild('pubsub', NS_PUBSUB)
+    const payloadNs = options.strictItem ? NS_PUBSUB : undefined
+    const items = pubsub?.getChild('items', payloadNs)
+    // An empty result must still answer the question we asked.
+    if (!pubsub || !items) return { status: 'unavailable' }
+    const matching = items.getChildren('item', payloadNs)
+    if (options.strictItem) {
+      const payloadCount = (el: Element) => el.children.filter(child => typeof child !== 'string' || child.trim()).length
+      if (payloadCount(result) !== 1 || payloadCount(pubsub) !== 1 || items.attrs.node !== this.node ||
+        payloadCount(items) !== matching.length || matching.length > 1 ||
+        matching.some(item => item.attrs.id !== options.itemId)) return { status: 'unavailable' }
+    }
     const decoded = matching.flatMap((item) => {
       const value = this.codec.decode(item)
       return value === undefined ? [] : [value]

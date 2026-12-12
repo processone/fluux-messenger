@@ -127,8 +127,10 @@ import { getBareJid, generateConsistentColorHex } from '@fluux/sdk'
 Activating a room starts reading its ignore list from the server. Edits through
 `ignoreStore` take effect locally right away, but sync does not publish or retract
 an unread list. After a successful read it applies the pending edits by identifier
-and keeps unrelated server entries. Each bundle keeps its own stores, so with
-`@fluux/sdk/core` use the ones it exports:
+and keeps unrelated server entries. The direct `client.ignore.setIgnoredUsers`
+and `removeIgnoredUsers` methods read the room before replacing or retracting its
+whole item; use store edits to merge by identifier. Each bundle keeps its own
+stores, so with `@fluux/sdk/core` use the ones it exports:
 
 ```typescript
 import { XMPPClient, roomStore, ignoreStore } from '@fluux/sdk/core'

@@ -78,11 +78,12 @@ export const ignoreStore = createStore<IgnoreState>()(
       ignoredUsers: {},
 
       addIgnored: (roomJid, user) => {
+        // Record intent before synchronous subscribers can make a newer edit.
+        ignoreEditListeners.forEach(listener => listener(roomJid, user.identifier, { user }))
         const { ignoredUsers } = get()
         const existing = ignoredUsers[roomJid] ?? EMPTY_IGNORED_ARRAY
         if (existing.some(u => u.identifier === user.identifier)) return
         set({ ignoredUsers: { ...ignoredUsers, [roomJid]: [...existing, user] } })
-        ignoreEditListeners.forEach(listener => listener(roomJid, user.identifier, { user }))
       },
 
       setIgnoredForRoom: (roomJid, users) => {
@@ -98,6 +99,7 @@ export const ignoreStore = createStore<IgnoreState>()(
       },
 
       removeIgnored: (roomJid, identifier) => {
+        ignoreEditListeners.forEach(listener => listener(roomJid, identifier, {}))
         const { ignoredUsers } = get()
         const existing = ignoredUsers[roomJid]
         if (!existing) return
@@ -107,7 +109,6 @@ export const ignoreStore = createStore<IgnoreState>()(
         if (filtered.length === 0) delete newIgnored[roomJid]
         else newIgnored[roomJid] = filtered
         set({ ignoredUsers: newIgnored })
-        ignoreEditListeners.forEach(listener => listener(roomJid, identifier, {}))
       },
 
       isIgnored: (roomJid, identifier) => {

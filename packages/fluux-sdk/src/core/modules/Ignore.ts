@@ -10,6 +10,12 @@ const IGNORE_NODE_OPTIONS: PublishOptions = {
   accessModel: 'whitelist',
 }
 
+type AuthoritativeRead = Extract<PepFetch<IgnoredUser[]>, { status: 'ok' | 'absent' }>
+export type IgnoreListRead = Exclude<PepFetch<IgnoredUser[]>, AuthoritativeRead> | (AuthoritativeRead & {
+  /** Replace the item this read addressed, or retract it with null. */
+  replace: (users: IgnoredUser[] | null) => Promise<void>
+})
+
 interface DecodedIgnoreList {
   users: IgnoredUser[]
   complete: boolean
@@ -39,7 +45,11 @@ const ignoredUsersCodec: PepCodec<DecodedIgnoreList, IgnoredUser[]> = {
       if (userEl.attrs.jid) user.jid = userEl.attrs.jid
       return [user]
     })
-    return { users, complete: users.length === elements.length }
+    const payloadCount = (el: typeof item) => el.children.filter(child => typeof child !== 'string' || child.trim()).length
+    const complete = payloadCount(item) === 1 && payloadCount(container) === users.length &&
+      elements.every(user => user.is('user', NS_IGNORED_USERS)) &&
+      new Set(users.map(user => user.identifier)).size === users.length
+    return { users, complete }
   },
 }
 
@@ -55,7 +65,7 @@ const ignoredUsersCodec: PepCodec<DecodedIgnoreList, IgnoredUser[]> = {
 export class Ignore {
   private readonly node: PepNode<DecodedIgnoreList, IgnoredUser[]>
 
-  constructor(deps: ModuleDependencies) {
+  constructor(private readonly deps: ModuleDependencies) {
     this.node = new PepNode(deps, NS_IGNORED_USERS, ignoredUsersCodec, IGNORE_NODE_OPTIONS)
   }
 
@@ -75,25 +85,43 @@ export class Ignore {
    *
    * @internal
    */
-  async readIgnoredUsersForRoom(roomJid: string): Promise<PepFetch<IgnoredUser[]>> {
+  async readIgnoredUsersForRoom(roomJid: string): Promise<IgnoreListRead> {
+    const jid = this.deps.getCurrentJid()
     const result = await this.node.get({ itemId: roomJid, strictItem: true })
-    if (result.status !== 'ok') return result
-    if (result.items.some(item => !item.complete)) return { status: 'unavailable' }
-    return { status: 'ok', items: result.items.map(item => item.users) }
+    if (result.status === 'unavailable' || result.status === 'refused') return result
+    if (result.status === 'ok' && result.items.some(item => !item.complete)) return { status: 'unavailable' }
+    const replace = async (users: IgnoredUser[] | null) => {
+      if (this.deps.getCurrentJid() !== jid) throw new Error('Ignore list account changed')
+      if (users === null) await this.node.retract(roomJid)
+      else await this.node.publish(roomJid, users)
+    }
+    return result.status === 'absent'
+      ? { status: 'absent', replace }
+      : { status: 'ok', items: result.items.map(item => item.users), replace }
+  }
+
+  private async replaceAfterRead(roomJid: string, users: IgnoredUser[] | null): Promise<void> {
+    const transport = this.deps.getXmpp()
+    if (!transport || !this.deps.getCurrentJid()) throw new Error('Not connected')
+    const read = await this.readIgnoredUsersForRoom(roomJid)
+    if (read.status === 'refused' || read.status === 'unavailable') {
+      throw new Error(`Cannot replace an unread ignore list: read ${read.status}`)
+    }
+    if (transport !== this.deps.getXmpp()) throw new Error('Ignore list transport changed')
+    await read.replace(users)
   }
 
   /**
-   * Save ignored users for a room to private PEP storage (XEP-0223).
+   * Replace ignored users in private PEP storage (XEP-0223) after a successful read.
    */
   async setIgnoredUsers(roomJid: string, users: IgnoredUser[]): Promise<void> {
-    await this.node.publish(roomJid, users)
+    await this.replaceAfterRead(roomJid, users)
   }
 
   /**
-   * Remove ignored users list for a room from PEP storage.
-   * Called when a room's ignore list becomes empty.
+   * Retract the room's ignore list after a successful read.
    */
   async removeIgnoredUsers(roomJid: string): Promise<void> {
-    await this.node.retract(roomJid)
+    await this.replaceAfterRead(roomJid, null)
   }
 }

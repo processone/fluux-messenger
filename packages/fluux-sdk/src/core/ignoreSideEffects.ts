@@ -15,6 +15,7 @@ import { ignoreStore, subscribeIgnoreEdits, type IgnoreEdit, type IgnoredUser } 
 import { roomStore } from '../stores/roomStore'
 import { getBareJid } from './jid'
 import { logWarn } from './logger'
+import { hasStanzaErrorCondition } from '../utils/xmppError'
 
 const PUBLISH_DEBOUNCE_MS = 1_000
 const PUBLISH_RETRY_MS = 30_000
@@ -33,7 +34,7 @@ interface RoomEdits {
 
 interface RoomSync extends RoomEdits {
   /** Only a successful read can initialize this; an empty list is authoritative too. */
-  server?: IgnoredUser[]
+  server?: { users: IgnoredUser[]; replace: (users: IgnoredUser[] | null) => Promise<void> }
   reading: boolean
   publishing: boolean
   /** A write may have arrived without an answer, so even an undo may need sending. */
@@ -100,11 +101,12 @@ export function setupIgnoreSideEffects(
   }
 
   async function publish(roomJid: string, room: RoomSync): Promise<void> {
-    if (room.server === undefined || room.publishing || !room.edits.size || !sync.live || !current(roomJid, room)) return
+    const server = room.server
+    if (!server || room.publishing || !room.edits.size || !sync.live || !current(roomJid, room)) return
     const edits = new Map(room.edits)
-    const users = applyEdits(room.server, edits)
+    const users = applyEdits(server.users, edits)
     const sent = JSON.stringify(users)
-    if (!room.uncertain && sent === JSON.stringify(room.server)) {
+    if (!room.uncertain && sent === JSON.stringify(server.users)) {
       room.edits.clear()
       return
     }
@@ -113,14 +115,14 @@ export function setupIgnoreSideEffects(
     room.publishing = true
     room.uncertain = true
     try {
-      if (users.length > 0) await client.ignore.setIgnoredUsers(roomJid, users)
-      else await client.ignore.removeIgnoredUsers(roomJid).catch((error: unknown) => {
+      if (users.length > 0) await server.replace(users)
+      else await server.replace(null).catch((error: unknown) => {
         // Removing a missing item already achieved the intended result.
-        if ((error as { condition?: string } | null)?.condition !== 'item-not-found') throw error
+        if (!hasStanzaErrorCondition(error, 'item-not-found')) throw error
       })
       if (!current(roomJid, room)) return
       room.failures = 0
-      room.server = users
+      server.users = users
       room.uncertain = false
       // An acknowledgement must not consume a newer edit to the same identifier.
       for (const [id, edit] of edits) {
@@ -156,11 +158,15 @@ export function setupIgnoreSideEffects(
       logWarn(`IgnoredUsers: read ${result.status}`)
       return
     }
-    room.server = result.status === 'ok' ? result.items[0] ?? [] : []
-    const users = applyEdits(room.server, room.edits)
-    const store = ignoreStore.getState()
-    if (JSON.stringify(store.getIgnoredForRoom(roomJid)) !== JSON.stringify(users)) {
-      store.setIgnoredForRoom(roomJid, users)
+    const server = result.status === 'ok' ? result.items[0] ?? [] : []
+    room.server = { users: server, replace: result.replace }
+    // An empty server may never have received this device's ignores; keep them local only.
+    if (server.length > 0) {
+      const users = applyEdits(server, room.edits)
+      const store = ignoreStore.getState()
+      if (JSON.stringify(store.getIgnoredForRoom(roomJid)) !== JSON.stringify(users)) {
+        store.setIgnoredForRoom(roomJid, users)
+      }
     }
     await publish(roomJid, room)
   }

@@ -17,7 +17,8 @@ import { setStorageScopeJid, _resetStorageScopeForTesting } from '../utils/stora
 import type { IgnoreSideEffectHost } from './sideEffectHost'
 import { Ignore } from './modules/Ignore'
 import type { ModuleDependencies } from './modules/BaseModule'
-import { NS_IGNORED_USERS, NS_PUBSUB } from './namespaces'
+import { NS_IGNORED_USERS, NS_PUBSUB, NS_XMPP_STANZAS } from './namespaces'
+import type { PepFetch } from './modules/PepNode'
 
 const ROOM = 'room@conference.example.com'
 const OTHER_ROOM = 'other@conference.example.com'
@@ -27,11 +28,14 @@ const troll = { identifier: 'occ-troll', displayName: 'Troll' }
 const flooder = { identifier: 'occ-flood', displayName: 'Flooder' }
 const cached = { identifier: 'occ-cached', displayName: 'Cached user' }
 
-type Read = Awaited<ReturnType<IgnoreSideEffectHost['readIgnoredUsersForRoom']>>
+type Read = PepFetch<IgnoredUser[]>
 const listed = (...users: IgnoredUser[]): Read => ({ status: 'ok', items: [users] })
 const unanswered: Read = { status: 'unavailable' }
-const stanzaError = (condition: string, message = condition) =>
-  Object.assign(new Error(message), { name: 'StanzaError', condition })
+const stanzaError = (condition: string, message = condition, xmlns = NS_XMPP_STANZAS) =>
+  Object.assign(new Error(message), {
+    name: 'StanzaError', condition,
+    element: xml('error', { type: 'cancel' }, xml(condition, { xmlns })),
+  })
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -41,9 +45,18 @@ function deferred<T>() {
 
 describe('setupIgnoreSideEffects', () => {
   const ignore = {
-    readIgnoredUsersForRoom: vi.fn<IgnoreSideEffectHost['readIgnoredUsersForRoom']>(),
-    setIgnoredUsers: vi.fn<IgnoreSideEffectHost['setIgnoredUsers']>(),
-    removeIgnoredUsers: vi.fn<IgnoreSideEffectHost['removeIgnoredUsers']>(),
+    readIgnoredUsersForRoom: vi.fn<(roomJid: string) => Promise<Read>>(),
+    setIgnoredUsers: vi.fn<(roomJid: string, users: IgnoredUser[]) => Promise<void>>(),
+    removeIgnoredUsers: vi.fn<(roomJid: string) => Promise<void>>(),
+  }
+  const host: IgnoreSideEffectHost = {
+    async readIgnoredUsersForRoom(roomJid) {
+      const read = await ignore.readIgnoredUsersForRoom(roomJid)
+      if (read.status === 'refused' || read.status === 'unavailable') return read
+      return { ...read, replace: users => users === null
+        ? ignore.removeIgnoredUsers(roomJid)
+        : ignore.setIgnoredUsers(roomJid, users) }
+    },
   }
   let client: ReturnType<typeof createMockClient>
   let cleanup: () => void
@@ -77,7 +90,7 @@ describe('setupIgnoreSideEffects', () => {
     ignore.removeIgnoredUsers.mockReset().mockResolvedValue(undefined)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     client = createMockClient()
-    ;(client as unknown as { ignore: IgnoreSideEffectHost }).ignore = ignore
+    ;(client as unknown as { ignore: IgnoreSideEffectHost }).ignore = host
     cleanup = setupIgnoreSideEffects(client)
     connectionStore.getState().setJid('me@example.com/laptop')
     setStatus('online')
@@ -198,15 +211,46 @@ describe('setupIgnoreSideEffects', () => {
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [flooder, troll]]])
   })
 
-  it('does not republish a cached entry removed on the server', async () => {
+  it('keeps the local cache on an empty read without promoting it into a later publish', async () => {
     ignoreStore.getState().setIgnoredForRoom(ROOM, [cached])
     ignore.readIgnoredUsersForRoom.mockResolvedValueOnce({ status: 'absent' })
     await open(ROOM)
 
-    expect(ignored()).toEqual([])
+    expect(ignored()).toEqual([cached])
     ignoreUser(troll)
     await debounce()
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [troll]]])
+  })
+
+  it('unignores an uncached identifier and keeps an explicit addition already in the cache', async () => {
+    ignoreStore.getState().setIgnoredForRoom(ROOM, [cached])
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+    await open(ROOM)
+
+    ignoreStore.getState().removeIgnored(ROOM, spammer.identifier)
+    ignoreUser(cached)
+    fetch.resolve(listed(spammer, flooder))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [flooder, cached]]])
+  })
+
+  it('keeps the later edit when a synchronous store subscriber undoes an addition', async () => {
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+    await open(ROOM)
+    const unsubscribe = ignoreStore.subscribe(() => {
+      if (ignoreStore.getState().isIgnored(ROOM, spammer.identifier)) {
+        ignoreStore.getState().removeIgnored(ROOM, spammer.identifier)
+      }
+    })
+    try { ignoreUser(spammer) } finally { unsubscribe() }
+    fetch.resolve(listed(spammer, flooder))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(ignored()).toEqual([flooder])
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [flooder]]])
   })
 
   // Intent: "fetch a room's list lazily on its first activation per session".
@@ -420,7 +464,7 @@ describe('setupIgnoreSideEffects', () => {
     cleanup()
     roomStore.getState().setActiveRoom(ROOM)
     const running = createMockClient()
-    ;(running as unknown as { ignore: IgnoreSideEffectHost }).ignore = ignore
+    ;(running as unknown as { ignore: IgnoreSideEffectHost }).ignore = host
     cleanup = setupIgnoreSideEffects(running)
     await vi.advanceTimersByTimeAsync(0)
 
@@ -552,10 +596,11 @@ describe('setupIgnoreSideEffects', () => {
   })
 
   it.each([
-    { condition: 'item-not-found', local: [spammer, troll], writes: [[ROOM, [spammer]]] },
-    { condition: 'forbidden', local: [troll], writes: [[ROOM, [spammer]], [ROOM, [troll]]] },
-  ])('counts a retraction answered $condition as done only if the item is absent', async ({ condition, local, writes }) => {
-    ignore.removeIgnoredUsers.mockRejectedValueOnce(stanzaError(condition, `${condition}: item-not-found`))
+    { condition: 'item-not-found', xmlns: NS_XMPP_STANZAS, local: [spammer, troll], writes: [[ROOM, [spammer]]] },
+    { condition: 'item-not-found', xmlns: 'urn:example:foreign', local: [troll], writes: [[ROOM, [spammer]], [ROOM, [troll]]] },
+    { condition: 'forbidden', xmlns: NS_XMPP_STANZAS, local: [troll], writes: [[ROOM, [spammer]], [ROOM, [troll]]] },
+  ])('counts retraction error $condition in $xmlns as done only on confirmed absence', async ({ condition, xmlns, local, writes }) => {
+    ignore.removeIgnoredUsers.mockRejectedValueOnce(stanzaError(condition, `${condition}: item-not-found`, xmlns))
     await open(ROOM)
     ignoreUser(spammer)
     await debounce()
@@ -574,6 +619,7 @@ describe('setupIgnoreSideEffects', () => {
   it.each([
     { description: 'the wrong room', id: OTHER_ROOM, payload: xml('ignored-users', { xmlns: NS_IGNORED_USERS }) },
     { description: 'an unknown payload', id: ROOM, payload: xml('metadata', { xmlns: NS_IGNORED_USERS }) },
+    { description: 'an unsupported entry element', id: ROOM, payload: xml('ignored-users', { xmlns: NS_IGNORED_USERS }, xml('entry', { identifier: 'occ-unknown' })) },
     { description: 'an unreadable user', id: ROOM, payload: xml('ignored-users', { xmlns: NS_IGNORED_USERS }, xml('user', { identifier: 'occ-unknown' })) },
   ])('does not publish over a response containing $description', async ({ id, payload }) => {
     const real = new Ignore({
@@ -593,6 +639,7 @@ describe('setupIgnoreSideEffects', () => {
 
   it.each([
     stanzaError('forbidden', 'forbidden - item-not-found'),
+    stanzaError('item-not-found', 'foreign item-not-found', 'urn:example:foreign'),
     new Error('request ended before item-not-found could be confirmed'),
   ])('does not authorize a write based on item-not-found in error text ($message)', async (error) => {
     await open(ROOM)
