@@ -45,9 +45,10 @@ the build reports it (see Mobile enforcement below).
 
 ## Classification owner
 
-`apps/fluux/src-tauri/tls-trust-policy/src/lib.rs` is a dependency-free crate and
-the only owner of the explicit TLS identifier lists, warning precedence,
-classification and optional minimum predicates. Native adapters translate
+`apps/fluux/src-tauri/tls-trust-policy/src/lib.rs` owns the explicit TLS
+identifier lists, warning precedence, classification, and minimum predicates
+without requiring a TLS provider. Its optional rustls adapter intersects the
+native offer with those rules. Native adapters translate
 standard TLS identifiers; TypeScript displays the result without ranking them.
 The app and the independently built iOS notification extension both depend on this
 crate by path, so neither keeps its own level list.
@@ -137,10 +138,17 @@ preference change permits a lower level.
 iOS and Android compile the same gate as desktop and keep their own verifier: Apple
 trust on iOS, bundled Mozilla roots on Android. The iOS and Android build
 configurations enable `mobile-minimum-qualified`, so both apps offer No minimum,
-Level 1 or higher, and Level 2 or higher. No minimum remains the default. Both use
-ring, which offers no hybrid group, so Level 3 is not offered as a new choice and
-needs its own qualified hybrid build. A saved Level 3 can still appear in the
-picker so the person can replace it; it does not mean the build can use it.
+Level 1 or higher, and Level 2 or higher. No minimum remains the default and
+uses ring, the process default even when the candidate links AWS-LC. Separate
+`ios-level3-qualified` and `android-level3-qualified` flags are off by default.
+An opted-in build uses ring's provider with exactly two additional key exchange
+implementations from locked rustls AWS-LC: X25519MLKEM768 (`0x11ec`) followed by
+SecP256r1MLKEM768 (`0x11eb`). This changes only numbered native XMPP offers.
+Levels 1 and 2 still accept their classical choices; Level 3 offers only TLS 1.3,
+the approved TLS 1.3 cipher suites, and the two hybrid groups. If either group
+is unavailable or the platform gate is off, the native connector refuses Level 3
+before DNS. A saved Level 3 still appears in the picker for explicit recovery.
+See [mobile hybrid qualification](MOBILE_HYBRID_QUALIFICATION.md) for candidates.
 Before the app reports its levels, no numbered floor starts a connection. A saved
 floor the build cannot offer fails closed and stays visible for recovery.
 
@@ -157,8 +165,11 @@ write.
 
 Preview fetches run in the extension process, which cannot read the app's memory:
 its authority is the shared snapshot, and each credential write runs inside the state
-lock that the app takes to revoke or publish it. A floor change from sign-in or
-Account settings revokes that snapshot first, then moves the native generation, then
+lock that the app takes to revoke or publish it. The Level 3 snapshot carries the
+app's hybrid policy version. The extension requires a matching version and its
+own qualified offer before opening a socket. The iPhone app and extension build
+scripts require the same provider and qualification mode. A floor change from
+sign-in or Account settings revokes that snapshot first, then moves the native generation, then
 saves the floor, and finally republishes material prepared under the new generation.
 The native generation is retired even when the revocation fails, and either failure
 refuses the change rather than saving a floor the helpers may not have seen. The report
