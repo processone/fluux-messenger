@@ -36,6 +36,20 @@ export interface IgnoredUser {
   jid?: string
 }
 
+export interface IgnoreEdit {
+  /** No user means remove this identifier. */
+  user?: IgnoredUser
+}
+
+type IgnoreEditListener = (roomJid: string, identifier: string, edit: IgnoreEdit) => void
+const ignoreEditListeners = new Set<IgnoreEditListener>()
+
+/** @internal Listen for explicit edits, not changes caused by hydration or server reads. */
+export function subscribeIgnoreEdits(listener: IgnoreEditListener): () => void {
+  ignoreEditListeners.add(listener)
+  return () => { ignoreEditListeners.delete(listener) }
+}
+
 /**
  * Ignore state for managing per-room ignored users.
  *
@@ -64,17 +78,11 @@ export const ignoreStore = createStore<IgnoreState>()(
       ignoredUsers: {},
 
       addIgnored: (roomJid, user) => {
-        set((state) => {
-          const existing = state.ignoredUsers[roomJid] || []
-          // Don't add duplicates
-          if (existing.some(u => u.identifier === user.identifier)) return state
-          return {
-            ignoredUsers: {
-              ...state.ignoredUsers,
-              [roomJid]: [...existing, user],
-            },
-          }
-        })
+        const { ignoredUsers } = get()
+        const existing = ignoredUsers[roomJid] ?? EMPTY_IGNORED_ARRAY
+        if (existing.some(u => u.identifier === user.identifier)) return
+        set({ ignoredUsers: { ...ignoredUsers, [roomJid]: [...existing, user] } })
+        ignoreEditListeners.forEach(listener => listener(roomJid, user.identifier, { user }))
       },
 
       setIgnoredForRoom: (roomJid, users) => {
@@ -90,19 +98,16 @@ export const ignoreStore = createStore<IgnoreState>()(
       },
 
       removeIgnored: (roomJid, identifier) => {
-        set((state) => {
-          const existing = state.ignoredUsers[roomJid]
-          if (!existing) return state
-          const filtered = existing.filter(u => u.identifier !== identifier)
-          if (filtered.length === existing.length) return state
-          const newIgnored = { ...state.ignoredUsers }
-          if (filtered.length === 0) {
-            delete newIgnored[roomJid]
-          } else {
-            newIgnored[roomJid] = filtered
-          }
-          return { ignoredUsers: newIgnored }
-        })
+        const { ignoredUsers } = get()
+        const existing = ignoredUsers[roomJid]
+        if (!existing) return
+        const filtered = existing.filter(u => u.identifier !== identifier)
+        if (filtered.length === existing.length) return
+        const newIgnored = { ...ignoredUsers }
+        if (filtered.length === 0) delete newIgnored[roomJid]
+        else newIgnored[roomJid] = filtered
+        set({ ignoredUsers: newIgnored })
+        ignoreEditListeners.forEach(listener => listener(roomJid, identifier, {}))
       },
 
       isIgnored: (roomJid, identifier) => {

@@ -1,8 +1,9 @@
 /**
  * Ignored users sync (docs/XEP-IGNORED_USERS.md): a room's list is read on its
- * first activation in a session, nothing is published before that read has
- * settled, and local edits are published whole.
+ * first activation in a session. Only an authoritative read lets local edits
+ * replace the server's item, and unedited entries come from that read.
  */
+import { xml } from '@xmpp/client'
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { localStorageMock, createMockClient, sessionPhase } from './sideEffects.testHelpers'
 
@@ -16,12 +17,15 @@ import { setStorageScopeJid, _resetStorageScopeForTesting } from '../utils/stora
 import type { IgnoreSideEffectHost } from './sideEffectHost'
 import { Ignore } from './modules/Ignore'
 import type { ModuleDependencies } from './modules/BaseModule'
+import { NS_IGNORED_USERS, NS_PUBSUB } from './namespaces'
 
 const ROOM = 'room@conference.example.com'
 const OTHER_ROOM = 'other@conference.example.com'
 const THIRD_ROOM = 'third@conference.example.com'
 const spammer = { identifier: 'occ-spam', displayName: 'Spammer' }
 const troll = { identifier: 'occ-troll', displayName: 'Troll' }
+const flooder = { identifier: 'occ-flood', displayName: 'Flooder' }
+const cached = { identifier: 'occ-cached', displayName: 'Cached user' }
 
 type Read = Awaited<ReturnType<IgnoreSideEffectHost['readIgnoredUsersForRoom']>>
 const listed = (...users: IgnoredUser[]): Read => ({ status: 'ok', items: [users] })
@@ -96,17 +100,20 @@ describe('setupIgnoreSideEffects', () => {
     expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
   })
 
-  it('keeps and publishes an edit made while the fetch was in flight', async () => {
+  it('merges an early ignore and unignore without uploading untouched cached entries', async () => {
+    ignoreStore.getState().setIgnoredForRoom(ROOM, [spammer, cached])
     const fetch = deferred<Read>()
-    ignore.readIgnoredUsersForRoom.mockReturnValue(fetch.promise)
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
     await open(ROOM)
 
     ignoreUser(troll)
-    fetch.resolve(listed(spammer))
+    ignoreStore.getState().removeIgnored(ROOM, spammer.identifier)
+    fetch.resolve(listed(spammer, flooder))
     await vi.advanceTimersByTimeAsync(0)
 
-    expect(ignored()).toEqual([troll])
-    expect(ignore.setIgnoredUsers).toHaveBeenCalledWith(ROOM, [troll])
+    expect(ignored()).toEqual([flooder, troll])
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [flooder, troll]]])
+    expect(ignore.removeIgnoredUsers).not.toHaveBeenCalled()
   })
 
   it('lets the server list win when nothing changed locally', async () => {
@@ -144,19 +151,62 @@ describe('setupIgnoreSideEffects', () => {
     expect(ignore.setIgnoredUsers).toHaveBeenCalledTimes(2)
   })
 
-  // Intent: "keep the local list as baseline when the fetch fails".
-  it('keeps the local list as baseline when the fetch fails, and publishes only a later change', async () => {
-    ignoreUser(spammer)
-    ignore.readIgnoredUsersForRoom.mockResolvedValue(unanswered)
+  it.each<Read>([unanswered, { status: 'refused', condition: 'forbidden' }])(
+    'does not publish or retract after an unsuccessful read ($status), and merges queued edits on recovery',
+    async (failure) => {
+      ignoreStore.getState().setIgnoredForRoom(ROOM, [spammer])
+      ignore.readIgnoredUsersForRoom.mockResolvedValue(failure)
+      await open(ROOM)
+
+      ignoreStore.getState().removeIgnored(ROOM, spammer.identifier)
+      await debounce()
+      expect(ignored()).toEqual([])
+      expect(ignore.removeIgnoredUsers).not.toHaveBeenCalled()
+
+      ignoreUser(troll)
+      await debounce()
+      expect(ignored()).toEqual([troll])
+      expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+
+      ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(spammer, flooder))
+      await open(OTHER_ROOM)
+      await open(ROOM)
+      expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [flooder, troll]]])
+      expect(ignore.removeIgnoredUsers).not.toHaveBeenCalled()
+    },
+  )
+
+  it('saves an early addition after the server confirms the item is absent', async () => {
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
     await open(ROOM)
-    await vi.advanceTimersByTimeAsync(1_500)
+    ignoreUser(troll)
 
-    expect(ignored()).toEqual([spammer])
-    expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+    fetch.resolve({ status: 'absent' })
+    await vi.advanceTimersByTimeAsync(0)
 
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [troll]]])
+  })
+
+  it('keeps an edit made before the room opens without reading the unopened room', async () => {
     ignoreUser(troll)
     await debounce()
-    expect(ignore.setIgnoredUsers).toHaveBeenCalledWith(ROOM, [spammer, troll])
+    expect(ignore.readIgnoredUsersForRoom).not.toHaveBeenCalled()
+
+    ignore.readIgnoredUsersForRoom.mockResolvedValueOnce(listed(flooder))
+    await open(ROOM)
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [flooder, troll]]])
+  })
+
+  it('does not republish a cached entry removed on the server', async () => {
+    ignoreStore.getState().setIgnoredForRoom(ROOM, [cached])
+    ignore.readIgnoredUsersForRoom.mockResolvedValueOnce({ status: 'absent' })
+    await open(ROOM)
+
+    expect(ignored()).toEqual([])
+    ignoreUser(troll)
+    await debounce()
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [troll]]])
   })
 
   // Intent: "fetch a room's list lazily on its first activation per session".
@@ -280,7 +330,7 @@ describe('setupIgnoreSideEffects', () => {
 
     again.resolve(listed(troll))
     await vi.advanceTimersByTimeAsync(0)
-    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [troll, spammer]]])
   })
 
   // Intent: "let the server list win when nothing changed locally", in a fresh session too.
@@ -394,9 +444,8 @@ describe('setupIgnoreSideEffects', () => {
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]], [ROOM, [spammer, troll]]])
   })
 
-  // Intent: "keep the local list as baseline when the fetch fails", for an edit still unsent from an earlier session.
   it.each<Read>([unanswered, { status: 'refused', condition: 'forbidden' }])(
-    'does not replay an earlier edit over a list a fresh session could not read ($status)',
+    'does not replay an earlier edit until a fresh session can read its list ($status)',
     async (failure) => {
       await open(ROOM)
       setStatus('reconnecting')
@@ -408,9 +457,10 @@ describe('setupIgnoreSideEffects', () => {
       expect(ignored()).toEqual([spammer])
       expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
 
+      ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(flooder))
       ignoreUser(troll)
       await debounce()
-      expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer, troll]]])
+      expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [flooder, spammer, troll]]])
     })
 
   // Intent: "discard work from an earlier session": a read the connection cut off settles nothing.
@@ -428,8 +478,8 @@ describe('setupIgnoreSideEffects', () => {
     ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(troll))
     await connect()
 
-    expect(ignored()).toEqual([spammer])
-    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [spammer]]])
+    expect(ignored()).toEqual([troll, spammer])
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [troll, spammer]]])
   })
 
   // Intent: "fetch a room's list lazily on its first activation per session": the status turns online before the session is announced.
@@ -501,11 +551,10 @@ describe('setupIgnoreSideEffects', () => {
     expect(ignored()).toEqual([])
   })
 
-  // Intent: "retry a failed publish on the next change": only an item the server says is absent is already removed.
   it.each([
-    { condition: 'item-not-found', kept: [troll] },
-    { condition: 'forbidden', kept: [] },
-  ])('counts a retraction answered $condition as done only if the item is absent', async ({ condition, kept }) => {
+    { condition: 'item-not-found', local: [spammer, troll], writes: [[ROOM, [spammer]]] },
+    { condition: 'forbidden', local: [troll], writes: [[ROOM, [spammer]], [ROOM, [troll]]] },
+  ])('counts a retraction answered $condition as done only if the item is absent', async ({ condition, local, writes }) => {
     ignore.removeIgnoredUsers.mockRejectedValueOnce(stanzaError(condition, `${condition}: item-not-found`))
     await open(ROOM)
     ignoreUser(spammer)
@@ -513,29 +562,53 @@ describe('setupIgnoreSideEffects', () => {
     ignoreStore.getState().removeIgnored(ROOM, spammer.identifier)
     await debounce()
 
-    // A fresh session adopts the server's list over a finished removal, and keeps an unfinished one.
-    ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(troll))
+    // If the removal was refused, replay it by identifier, not as a retraction of the whole new list.
+    ignore.readIgnoredUsersForRoom.mockResolvedValue(listed(spammer, troll))
     setStatus('reconnecting')
     await connect()
 
-    expect(ignored()).toEqual(kept)
+    expect(ignored()).toEqual(local)
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual(writes)
   })
 
-  // Intent: "keep the local list as baseline when the fetch fails": the server's condition says whether it did.
-  it('does not replay an earlier edit over a refused read whose text names an absent item', async () => {
+  it.each([
+    { description: 'the wrong room', id: OTHER_ROOM, payload: xml('ignored-users', { xmlns: NS_IGNORED_USERS }) },
+    { description: 'an unknown payload', id: ROOM, payload: xml('metadata', { xmlns: NS_IGNORED_USERS }) },
+    { description: 'an unreadable user', id: ROOM, payload: xml('ignored-users', { xmlns: NS_IGNORED_USERS }, xml('user', { identifier: 'occ-unknown' })) },
+  ])('does not publish over a response containing $description', async ({ id, payload }) => {
+    const real = new Ignore({
+      sendIQ: () => Promise.resolve(xml('iq', { type: 'result' },
+        xml('pubsub', { xmlns: NS_PUBSUB }, xml('items', { node: NS_IGNORED_USERS }, xml('item', { id }, payload))),
+      )),
+      getCurrentJid: () => 'me@example.com/laptop',
+    } as unknown as ModuleDependencies)
+    ignore.readIgnoredUsersForRoom.mockImplementation((roomJid) => real.readIgnoredUsersForRoom(roomJid))
+    await open(ROOM)
+
+    ignoreUser(troll)
+    await debounce()
+    expect(ignored()).toEqual([troll])
+    expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    stanzaError('forbidden', 'forbidden - item-not-found'),
+    new Error('request ended before item-not-found could be confirmed'),
+  ])('does not authorize a write based on item-not-found in error text ($message)', async (error) => {
     await open(ROOM)
     setStatus('reconnecting')
     ignoreUser(spammer)
     const real = new Ignore({
-      sendIQ: () => Promise.reject(stanzaError('forbidden', 'forbidden - item-not-found')),
+      sendIQ: () => Promise.reject(error),
       getCurrentJid: () => 'me@example.com/laptop',
     } as unknown as ModuleDependencies)
     ignore.readIgnoredUsersForRoom.mockImplementation((roomJid) => real.readIgnoredUsersForRoom(roomJid))
 
     await connect()
+    ignoreUser(troll)
     await debounce()
 
-    expect(ignored()).toEqual([spammer])
+    expect(ignored()).toEqual([spammer, troll])
     expect(ignore.setIgnoredUsers).not.toHaveBeenCalled()
   })
 

@@ -95,6 +95,8 @@ const REFUSAL_CONDITIONS = ['forbidden', 'service-unavailable'] as const
 export interface PepGetOptions {
   /** Fetch one item by id instead of the whole node. */
   itemId?: string
+  /** Require a matching, decodable item or an authoritative empty answer before replacing it. */
+  strictItem?: boolean
   /** Cap on returned items, newest first. */
   maxItems?: number
   /** Whose node to read. Defaults to our own bare JID. */
@@ -133,10 +135,12 @@ export class PepNode<T, TWrite = T> {
     try {
       result = await this.deps.sendIQ(iq, options.timeoutMs)
     } catch (error) {
-      // Every branch here asks the same question: did the server ANSWER? An
-      // answer is actionable however unwelcome; silence is not.
-      if (hasErrorCondition(error, 'item-not-found')) return { status: 'absent' }
-      const refusal = REFUSAL_CONDITIONS.find((c) => hasErrorCondition(error, c))
+      // For a read authorizing replacement, error text is not proof of absence.
+      const hasCondition = (condition: string) => options.strictItem
+        ? (error as { condition?: string } | null)?.condition === condition
+        : hasErrorCondition(error, condition)
+      if (hasCondition('item-not-found')) return { status: 'absent' }
+      const refusal = REFUSAL_CONDITIONS.find(hasCondition)
       if (refusal) return { status: 'refused', condition: refusal }
       return { status: 'unavailable' }
     }
@@ -145,10 +149,15 @@ export class PepNode<T, TWrite = T> {
     // A result with no `<items/>` is malformed rather than empty: the server
     // answered, but not the question we asked.
     if (!items) return { status: 'unavailable' }
-    return { status: 'ok', items: items.getChildren('item').flatMap((item) => {
-      const decoded = this.codec.decode(item)
-      return decoded === undefined ? [] : [decoded]
-    }) }
+    const matching = items.getChildren('item')
+    if (options.strictItem && (items.attrs.node !== this.node || matching.length > 1 ||
+      matching.some(item => item.attrs.id !== options.itemId))) return { status: 'unavailable' }
+    const decoded = matching.flatMap((item) => {
+      const value = this.codec.decode(item)
+      return value === undefined ? [] : [value]
+    })
+    if (options.strictItem && decoded.length !== matching.length) return { status: 'unavailable' }
+    return { status: 'ok', items: decoded }
   }
 
   /** Every item, or `fallback` when the node is absent or unreachable. */

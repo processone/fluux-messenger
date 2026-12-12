@@ -10,8 +10,13 @@ const IGNORE_NODE_OPTIONS: PublishOptions = {
   accessModel: 'whitelist',
 }
 
+interface DecodedIgnoreList {
+  users: IgnoredUser[]
+  complete: boolean
+}
+
 /** One item per room, each holding that room's whole ignore list. */
-const ignoredUsersCodec: PepCodec<IgnoredUser[]> = {
+const ignoredUsersCodec: PepCodec<DecodedIgnoreList, IgnoredUser[]> = {
   encode: (users) => xml('ignored-users', { xmlns: NS_IGNORED_USERS },
     ...users.map((user) => {
       const attrs: Record<string, string> = {
@@ -25,16 +30,16 @@ const ignoredUsersCodec: PepCodec<IgnoredUser[]> = {
   decode: (item) => {
     const container = item.getChild('ignored-users', NS_IGNORED_USERS)
     if (!container) return undefined
-    const users: IgnoredUser[] = []
-    for (const userEl of container.getChildren('user')) {
+    const elements = container.getChildren('user')
+    const users = elements.flatMap((userEl): IgnoredUser[] => {
       const identifier = userEl.attrs.identifier
       const displayName = userEl.attrs.name
-      if (!identifier || !displayName) continue
+      if (!identifier || !displayName) return []
       const user: IgnoredUser = { identifier, displayName }
       if (userEl.attrs.jid) user.jid = userEl.attrs.jid
-      users.push(user)
-    }
-    return users
+      return [user]
+    })
+    return { users, complete: users.length === elements.length }
   },
 }
 
@@ -48,7 +53,7 @@ const ignoredUsersCodec: PepCodec<IgnoredUser[]> = {
  * request/response methods for fetching and publishing ignore lists.
  */
 export class Ignore {
-  private readonly node: PepNode<IgnoredUser[]>
+  private readonly node: PepNode<DecodedIgnoreList, IgnoredUser[]>
 
   constructor(deps: ModuleDependencies) {
     this.node = new PepNode(deps, NS_IGNORED_USERS, ignoredUsersCodec, IGNORE_NODE_OPTIONS)
@@ -56,12 +61,12 @@ export class Ignore {
 
   /**
    * Fetch ignored users for a specific room from private PEP storage (XEP-0223).
-   * Returns the list of ignored users for that room, or an empty array when the
-   * node, the item, or the session is missing.
+   * Returns an empty array when no list can be read. Use the ignore store's
+   * edit methods for sync; this fallback is not a basis for replacing a list.
    */
   async fetchIgnoredUsersForRoom(roomJid: string): Promise<IgnoredUser[]> {
-    const result = await this.readIgnoredUsersForRoom(roomJid)
-    return result.status === 'ok' ? result.items[0] ?? [] : []
+    const result = await this.node.get({ itemId: roomJid })
+    return result.status === 'ok' ? result.items[0]?.users ?? [] : []
   }
 
   /**
@@ -70,8 +75,11 @@ export class Ignore {
    *
    * @internal
    */
-  readIgnoredUsersForRoom(roomJid: string): Promise<PepFetch<IgnoredUser[]>> {
-    return this.node.get({ itemId: roomJid })
+  async readIgnoredUsersForRoom(roomJid: string): Promise<PepFetch<IgnoredUser[]>> {
+    const result = await this.node.get({ itemId: roomJid, strictItem: true })
+    if (result.status !== 'ok') return result
+    if (result.items.some(item => !item.complete)) return { status: 'unavailable' }
+    return { status: 'ok', items: result.items.map(item => item.users) }
   }
 
   /**
