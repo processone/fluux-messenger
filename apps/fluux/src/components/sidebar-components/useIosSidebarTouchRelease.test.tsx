@@ -8,8 +8,8 @@ function SidebarRows() {
   const events = { onTouchStart: guard, onTouchMove: guard, onTouchEnd: guard, onTouchCancel: guard }
   return (
     <>
-      <button {...events}>Emma Wilson</button>
-      <button {...events}>James Chen</button>
+      <button type="button" {...events}>Emma Wilson</button>
+      <button type="button" {...events}>James Chen</button>
     </>
   )
 }
