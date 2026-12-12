@@ -2,10 +2,14 @@ import UIKit
 import ImageIO
 
 /// Isolated receiver: no account, network, or message sending.
-@main final class AppDelegate: UIResponder, UIApplicationDelegate {
+@main final class AppDelegate: UIResponder, UIApplicationDelegate {}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    func application(_ app: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        window = UIWindow(frame: UIScreen.main.bounds)
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
         let controller = UIViewController()
         controller.view.backgroundColor = .systemBackground
         let label = UILabel(frame: CGRect(x: 20, y: 150, width: 350, height: 450))
@@ -30,8 +34,8 @@ import ImageIO
         } catch { label.text = "Import error: \(error)" }
         print("SHARE_IMPORT_RESULT \(label.text ?? "")")
         controller.view.addSubview(label)
-        window?.rootViewController = controller
-        window?.makeKeyAndVisible()
-        return true
+        window.rootViewController = controller
+        self.window = window
+        window.makeKeyAndVisible()
     }
 }

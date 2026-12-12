@@ -1,15 +1,20 @@
 import UIKit
 import UniformTypeIdentifiers
 
-@main final class AppDelegate: UIResponder, UIApplicationDelegate {
+@main final class AppDelegate: UIResponder, UIApplicationDelegate {}
+
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
-    func application(_ app: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        window = UIWindow(frame: UIScreen.main.bounds)
-        window?.rootViewController = Sender()
-        window?.makeKeyAndVisible()
-        return true
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
+        guard let windowScene = scene as? UIWindowScene else { return }
+        let window = UIWindow(windowScene: windowScene)
+        window.rootViewController = Sender()
+        self.window = window
+        window.makeKeyAndVisible()
     }
 }
+
 final class Sender: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
