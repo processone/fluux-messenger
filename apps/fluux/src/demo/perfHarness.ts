@@ -56,11 +56,9 @@ export function aggregateRenders(counts: Record<string, number>, renders: Render
  */
 export async function installPerfHarness(opts: { scan?: boolean } = {}): Promise<void> {
   let counts: Record<string, number> = {}
-  // react-scan gives per-component attribution but, combined with React Compiler +
-  // StrictMode over the full demo tree, can saturate the renderer (every eval times
-  // out — see the perf-stress-ui skill). It is therefore OPT-IN via ?perf=scan; the
-  // default ?perf=1 path relies on the always-cheap renderLoopDetector tally instead.
-  if (opts.scan) {
+  // Scanning every commit can saturate the renderer. Keep ?perf=1 cheap so a
+  // journey can finish setup before enabling per-component attribution.
+  async function startScan() {
     try {
       const reactScan = (window as unknown as { reactScan?: (o: unknown) => void }).reactScan
         ?? (await import('react-scan')).scan
@@ -69,6 +67,7 @@ export async function installPerfHarness(opts: { scan?: boolean } = {}): Promise
       console.warn('[perf] react-scan unavailable:', e)
     }
   }
+  if (opts.scan) await startScan()
   const det = await import('../utils/renderLoopDetector').catch(() => null)
 
   // ---------------------------------------------------------------------------
@@ -216,6 +215,7 @@ export async function installPerfHarness(opts: { scan?: boolean } = {}): Promise
   }
 
   ;(window as unknown as Record<string, unknown>).__perf = {
+    startScan,
     reset: () => { counts = {} },
     counts: () => ({ ...counts }),
     tally: () => det?.getRenderTally?.() ?? {},
