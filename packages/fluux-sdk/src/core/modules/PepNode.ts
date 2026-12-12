@@ -14,7 +14,7 @@ import type { Element } from '@xmpp/client'
 import { getBareJid } from '../jid'
 import { generateUUID } from '../../utils/uuid'
 import { NS_PUBSUB } from '../namespaces'
-import { hasErrorCondition } from '../../utils/xmppError'
+import { hasErrorCondition, hasStanzaErrorCondition } from '../../utils/xmppError'
 import type { ModuleDependencies } from './BaseModule'
 
 /**
@@ -95,6 +95,8 @@ const REFUSAL_CONDITIONS = ['forbidden', 'service-unavailable'] as const
 export interface PepGetOptions {
   /** Fetch one item by id instead of the whole node. */
   itemId?: string
+  /** Require a matching, decodable item or an authoritative empty answer before replacing it. */
+  strictItem?: boolean
   /** Cap on returned items, newest first. */
   maxItems?: number
   /** Whose node to read. Defaults to our own bare JID. */
@@ -133,22 +135,34 @@ export class PepNode<T, TWrite = T> {
     try {
       result = await this.deps.sendIQ(iq, options.timeoutMs)
     } catch (error) {
-      // Every branch here asks the same question: did the server ANSWER? An
-      // answer is actionable however unwelcome; silence is not.
-      if (hasErrorCondition(error, 'item-not-found')) return { status: 'absent' }
-      const refusal = REFUSAL_CONDITIONS.find((c) => hasErrorCondition(error, c))
+      // For a read authorizing replacement, error text is not proof of absence.
+      const hasCondition = (condition: string) => options.strictItem
+        ? hasStanzaErrorCondition(error, condition)
+        : hasErrorCondition(error, condition)
+      if (hasCondition('item-not-found')) return { status: 'absent' }
+      const refusal = REFUSAL_CONDITIONS.find(hasCondition)
       if (refusal) return { status: 'refused', condition: refusal }
       return { status: 'unavailable' }
     }
 
-    const items = result.getChild('pubsub', NS_PUBSUB)?.getChild('items')
-    // A result with no `<items/>` is malformed rather than empty: the server
-    // answered, but not the question we asked.
-    if (!items) return { status: 'unavailable' }
-    return { status: 'ok', items: items.getChildren('item').flatMap((item) => {
-      const decoded = this.codec.decode(item)
-      return decoded === undefined ? [] : [decoded]
-    }) }
+    const pubsub = result.getChild('pubsub', NS_PUBSUB)
+    const payloadNs = options.strictItem ? NS_PUBSUB : undefined
+    const items = pubsub?.getChild('items', payloadNs)
+    // An empty result must still answer the question we asked.
+    if (!pubsub || !items) return { status: 'unavailable' }
+    const matching = items.getChildren('item', payloadNs)
+    if (options.strictItem) {
+      const payloadCount = (el: Element) => el.children.filter(child => typeof child !== 'string' || child.trim()).length
+      if (payloadCount(result) !== 1 || payloadCount(pubsub) !== 1 || items.attrs.node !== this.node ||
+        payloadCount(items) !== matching.length || matching.length > 1 ||
+        matching.some(item => item.attrs.id !== options.itemId)) return { status: 'unavailable' }
+    }
+    const decoded = matching.flatMap((item) => {
+      const value = this.codec.decode(item)
+      return value === undefined ? [] : [value]
+    })
+    if (options.strictItem && decoded.length !== matching.length) return { status: 'unavailable' }
+    return { status: 'ok', items: decoded }
   }
 
   /** Every item, or `fallback` when the node is absent or unreachable. */
