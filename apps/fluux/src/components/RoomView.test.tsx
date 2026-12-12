@@ -5,7 +5,7 @@
  * differs between DOM environments (jsdom normalizes #hex to rgb(); happy-dom, the
  * default env, keeps the literal). These assertions/snapshots only hold under jsdom.
  */
-import { roomStore as liveRoomStore } from '@fluux/sdk/stores'
+import { flushPersistentStorage, roomStore as liveRoomStore } from '@fluux/sdk/stores'
 import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
@@ -14,6 +14,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 vi.mock('@/utils/featureFlags', () => ({ isFeatureEnabled: () => false }))
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react'
 import { RoomView } from './RoomView'
+import { DRAFT_SAVE_DELAY_MS } from '@/constants/ui'
 import { useConversationDraft } from '@/hooks/useConversationDraft'
 import { occupantsCoverRoom } from '@/hooks'
 import type { RoomMessage, Room, RoomOccupant, Contact, FileAttachment } from '@fluux/sdk'
@@ -731,6 +732,10 @@ vi.mock('./Avatar', () => ({
 
 describe('RoomView', () => {
   beforeEach(() => {
+    // RoomMessageInput uses the real stores entry point, and cases reuse the same room JID.
+    const { drafts, clearDraft } = liveRoomStore.getState()
+    for (const jid of drafts.keys()) clearDraft(jid)
+
     // Reset mock state
     mockActiveRoom = null
     mockActiveMessages = []
@@ -805,13 +810,24 @@ describe('RoomView', () => {
   })
 
   it('closes bulk moderation on Escape without replacing the room composer', async () => {
-    mockActiveRoom = createRoom({
+    const room = createRoom({
       supportsModeration: true,
       occupantsList: [createOccupant({ nick: 'Me', role: 'moderator', affiliation: 'member' })],
     })
+    mockActiveRoom = room
     render(<RoomView />)
     const composer = screen.getByTestId('message-input')
-    fireEvent.change(composer, { target: { value: 'Unsent draft' } })
+    const draft = 'Unsent draft'
+    // A quick dismissal can pass before the debounce has written a draft to the store.
+    vi.useFakeTimers()
+    try {
+      fireEvent.change(composer, { target: { value: draft } })
+      act(() => vi.advanceTimersByTime(DRAFT_SAVE_DELAY_MS))
+    } finally {
+      // Close the storage write window while its timer is still on the same clock.
+      flushPersistentStorage()
+      vi.useRealTimers()
+    }
     fireEvent.click(screen.getByLabelText('rooms.roomActions'))
     fireEvent.click(within(screen.getByRole('menu')).getByText('rooms.manageRoom'))
     fireEvent.click(screen.getByText('rooms.bulkModeration'))
@@ -819,7 +835,8 @@ describe('RoomView', () => {
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
     expect(screen.getByTestId('message-input')).toBe(composer)
-    expect(composer).toHaveValue('Unsent draft')
+    expect(composer).toHaveValue(draft)
+    expect(liveRoomStore.getState().getDraft(room.jid)).toBe(draft)
   })
 
   describe('Non-joined room', () => {
