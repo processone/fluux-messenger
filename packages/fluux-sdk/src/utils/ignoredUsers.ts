@@ -1,6 +1,4 @@
-import type { IgnoredUser } from '../stores/ignoreStore'
-
-export function isValidIgnoreEntry(user: IgnoredUser): boolean {
+export function isValidIgnoreEntry(user: { identifier?: unknown; displayName?: unknown } | null | undefined): boolean {
   return typeof user?.identifier === 'string' && user.identifier !== '' &&
     typeof user.displayName === 'string' && user.displayName !== ''
 }
