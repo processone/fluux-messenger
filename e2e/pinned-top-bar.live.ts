@@ -357,6 +357,15 @@ for (const timing of ['ordinary response', 'late response'] as const) {
     const touch = await connect(browser, true, late ? process.env.FLUUX_LIVE_VIDEO : undefined)
     const a = desktop.page
     const b = touch.page
+    let appliedLists = 0
+    b.on('console', message => {
+      if (/^\[Fluux\] Conversation sync: merged \d+ conversations from server$/.test(message.text())) appliedLists++
+    })
+    const listCheckpoint = () => ({ frames: touch.frames.length, appliedLists })
+    const waitForReconnectList = async (checkpoint: ReturnType<typeof listCheckpoint>) => {
+      await expect.poll(() => touch.frames.slice(checkpoint.frames).some(isConversationListRequest)).toBe(true)
+      await expect.poll(() => appliedLists).toBeGreaterThan(checkpoint.appliedLists)
+    }
     const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
     const messages = (page: Page) => page.getByRole('heading', { name: 'Messages', exact: true })
     const bobPreview = 'Would Thursday work for the review?'
@@ -378,8 +387,9 @@ for (const timing of ['ordinary response', 'late response'] as const) {
       console.log(`${timing}: both clients and ejabberd confirmed the archive`)
 
       const delayed = late ? await holdReconnectConversationList(b) : undefined
-      const requestStart = touch.frames.length
+      const firstReconnect = listCheckpoint()
       await b.reload()
+      if (!delayed) await waitForReconnectList(firstReconnect)
       await expect(messages(b)).toBeVisible()
       await expect(chatRow(b, 'carol')).toBeVisible()
       await expect(chatRow(b, 'bob')).toHaveCount(0)
@@ -391,8 +401,6 @@ for (const timing of ['ordinary response', 'late response'] as const) {
       await shot(b, `${tag}-menu`)
       if (delayed) {
         await expect.poll(delayed.response).toMatch(/<conversation [^>]*jid=['"]bob@localhost['"][^>]*archived=['"]true['"]/)
-      } else {
-        await expect.poll(() => touch.frames.slice(requestStart).some(isConversationListRequest)).toBe(true)
       }
       await unarchive.tap()
       await expect(chatRow(b, 'bob')).toHaveCount(0)
@@ -403,6 +411,7 @@ for (const timing of ['ordinary response', 'late response'] as const) {
       console.log(`${timing}: touch moved Bob to Messages${late ? ' before delivery of the archived server snapshot' : ''}`)
 
       try {
+        if (delayed) await waitForReconnectList(firstReconnect)
         await expect.poll(() => reader.archived(jid)).toBe(false)
         for (const page of [a, b]) {
           await expect(chatRow(page, 'bob')).toHaveCount(1)
@@ -413,10 +422,10 @@ for (const timing of ['ordinary response', 'late response'] as const) {
         await shot(a, `${tag}-desktop-messages`)
       }
       console.log(`${timing}: Bob is active in the actual server item and visible once in both clients`)
-      const nextRequestStart = touch.frames.length
+      const secondReconnect = listCheckpoint()
       await b.reload()
+      await waitForReconnectList(secondReconnect)
       await expect(messages(b)).toBeVisible()
-      await expect.poll(() => touch.frames.slice(nextRequestStart).some(isConversationListRequest)).toBe(true)
       await expect(chatRow(b, 'bob')).toBeVisible()
       await button(b, 'Show archived conversations').tap()
       await expect(chatRow(b, 'bob')).toHaveCount(0)

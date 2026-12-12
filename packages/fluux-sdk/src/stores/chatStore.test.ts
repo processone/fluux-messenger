@@ -3497,6 +3497,29 @@ describe('chatStore', () => {
       expect(chatStore.getState().archivedConversations.has('alice@example.com')).toBe(false)
     })
 
+    it('clears local archive edit identities when clearing chat data', () => {
+      const id = 'alice@example.com'
+      chatStore.getState().addConversation(createConversation(id))
+      chatStore.getState().archiveConversation(id)
+      expect(chatStore.getState().captureLocalArchiveEdits().has(id)).toBe(true)
+
+      chatStore.getState().reset()
+
+      expect(chatStore.getState().captureLocalArchiveEdits().size).toBe(0)
+    })
+
+    it('keeps an explicit Archive choice when the chat was already archived', () => {
+      const id = 'alice@example.com'
+      const conversation = createConversation(id)
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
+      const beforeFetch = chatStore.getState().captureLocalArchiveEdits()
+
+      chatStore.getState().archiveConversation(id)
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: false }], beforeFetch)
+
+      expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([id])
+    })
+
     it('should return false for non-archived conversation', () => {
       chatStore.getState().addConversation(createConversation('alice@example.com'))
 

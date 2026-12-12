@@ -2339,8 +2339,8 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
   return maps.dirty ? { ...state, ...maps.commit() } : state
 }
 
-// A fetch carries these account-local edit identities, not the archived flags:
-// toggling twice still expresses a newer choice even if the flag ends unchanged.
+// A fetch carries edit identities, not flags: a tap is a newer choice even
+// when a message or another local action has already put the chat there.
 const localArchiveEdits = new Map<string, symbol>()
 
 function invalidateChatAccountWork(): void {
@@ -2898,9 +2898,7 @@ export const chatStore = createStore<ChatState>()(
 
       archiveConversation: (id) => {
         set((state) => {
-          if (state.conversationEntities.has(id) && !state.archivedConversations.has(id)) {
-            localArchiveEdits.set(id, Symbol())
-          }
+          if (state.conversationEntities.has(id)) localArchiveEdits.set(id, Symbol())
           const newArchived = new Set(state.archivedConversations)
           newArchived.add(id)
           const draft = draftConversationMaps(state)
@@ -2913,9 +2911,7 @@ export const chatStore = createStore<ChatState>()(
 
       unarchiveConversation: (id) => {
         set((state) => {
-          if (state.conversationEntities.has(id) && state.archivedConversations.has(id)) {
-            localArchiveEdits.set(id, Symbol())
-          }
+          if (state.conversationEntities.has(id)) localArchiveEdits.set(id, Symbol())
           const newArchived = new Set(state.archivedConversations)
           newArchived.delete(id)
           const draft = draftConversationMaps(state)
@@ -4047,6 +4043,7 @@ export const chatStore = createStore<ChatState>()(
       },
 
       reset: () => {
+        localArchiveEdits.clear()
         cancelPreviewLedgerWait()
         pendingPreviewDeliveries.clear()
         clearMessageIngressVersions('chat')

@@ -463,6 +463,13 @@ describe('SessionLifecycleEngine', () => {
       await vi.advanceTimersByTimeAsync(0)
       expect(modules.conversationSync.fetchConversations).toHaveBeenCalledTimes(1)
 
+      if (path === 'resumed refresh') {
+        chatStore.getState().addMessage({
+          type: 'chat', id: 'new-message', conversationId: bob, from: bob,
+          body: 'New message', timestamp: new Date(Date.now() + 1_000), isOutgoing: false,
+        })
+        expect(chatStore.getState().conversationSidebarIds()).toContain(bob)
+      }
       chatStore.getState().unarchiveConversation(bob)
       expect(chatStore.getState().conversationSidebarIds()).toContain(bob)
       finish()
