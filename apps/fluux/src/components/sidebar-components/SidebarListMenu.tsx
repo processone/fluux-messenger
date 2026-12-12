@@ -21,6 +21,7 @@ import {
   type RefObject,
 } from 'react'
 import { SidebarMenuPortal, getKeyboardMenuPosition } from './SidebarMenuPortal'
+import { useIosSidebarTouchRelease } from './useIosSidebarTouchRelease'
 import { useClickOutside, useMenuViewportClamp } from '@/hooks'
 import { useMenuScrollDismiss } from '@/hooks/useMenuScrollDismiss'
 import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
@@ -59,8 +60,8 @@ export interface ItemMenuProps {
   onKeyDown: (e: React.KeyboardEvent<HTMLElement>) => void
   onTouchStart: (e: React.TouchEvent) => void
   onTouchEnd: (e: React.TouchEvent) => void
-  onTouchMove: () => void
-  onTouchCancel: () => void
+  onTouchMove: (e: React.TouchEvent) => void
+  onTouchCancel: (e: React.TouchEvent) => void
 }
 
 interface SidebarListMenuProviderProps {
@@ -89,6 +90,7 @@ export function SidebarListMenuProvider<T>({
   const [targetItem, setTargetItem] = useState<T | null>(null)
   const [keyboardAnchor, setKeyboardAnchor] = useState<HTMLElement | null>(null)
 
+  const guardTouchRelease = useIosSidebarTouchRelease()
   const menuRef = useRef<HTMLDivElement>(null)
   const longPressTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
   const longPressTriggered = useRef(false)
@@ -146,6 +148,7 @@ export function SidebarListMenuProvider<T>({
 
     // Long-press start (mobile)
     const handleTouchStart = (e: React.TouchEvent) => {
+      guardTouchRelease(e)
       if (longPressTimeout.current) clearTimeout(longPressTimeout.current)
       longPressTriggered.current = false
       pendingItemRef.current = null
@@ -165,8 +168,10 @@ export function SidebarListMenuProvider<T>({
       }, longPressDuration)
     }
 
-    // Cancel long-press on move or end
-    const handleTouchEnd = () => {
+    const handleTouchEnd = (event: React.TouchEvent) => {
+      guardTouchRelease(event)
+      // The release that opened the menu must not click an action underneath the finger.
+      if (event.type === 'touchend' && longPressTriggered.current) event.preventDefault()
       if (longPressTimeout.current) {
         clearTimeout(longPressTimeout.current)
         longPressTimeout.current = null
@@ -178,11 +183,7 @@ export function SidebarListMenuProvider<T>({
       onContextMenu: handleContextMenu,
       onKeyDown: handleKeyDown,
       onTouchStart: handleTouchStart,
-      onTouchEnd: (event) => {
-        // The release that opened the menu must not click an action underneath the finger.
-        if (longPressTriggered.current) event.preventDefault()
-        handleTouchEnd()
-      },
+      onTouchEnd: handleTouchEnd,
       onTouchMove: handleTouchEnd,
       onTouchCancel: handleTouchEnd,
     }

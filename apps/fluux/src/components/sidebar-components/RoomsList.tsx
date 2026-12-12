@@ -47,6 +47,7 @@ import {
 import { usePinAction } from '@/hooks/usePinnedConversations'
 import { ListEmpty } from '../ui/ListEmpty'
 import { SidebarMenuPortal, getKeyboardMenuPosition } from './SidebarMenuPortal'
+import { useIosSidebarTouchRelease } from './useIosSidebarTouchRelease'
 import { SidebarPinMarker } from './SidebarPinMarker'
 import { roomSidebarOrder } from '@/utils/sidebarPinOrder'
 
@@ -314,6 +315,7 @@ export const RoomItem = memo(function RoomItem({
   // else would re-evaluate it after midnight.
   useDayChange()
   const menu = useContextMenu()
+  const guardTouchRelease = useIosSidebarTouchRelease()
   const currentLang = i18n.language.split('-')[0]
   const timeFormat = useSettingsStore((s) => s.timeFormat)
   const densityMode = useSettingsStore((s) => s.densityMode)
@@ -358,6 +360,11 @@ export const RoomItem = memo(function RoomItem({
     onActivate(roomJid)
   }
 
+  const finishHold = (event: React.TouchEvent) => {
+    guardTouchRelease(event)
+    menu.handleTouchEnd(event)
+  }
+
   const tooltipContent = roomTooltip(room, t)
 
   return (
@@ -373,10 +380,13 @@ export const RoomItem = memo(function RoomItem({
             const position = getKeyboardMenuPosition(event)
             if (position) menu.openAt(position, event.currentTarget, true)
           }}
-          onTouchStart={menu.handleTouchStart}
-          onTouchEnd={menu.handleTouchEnd}
-          onTouchMove={menu.handleTouchEnd}
-          onTouchCancel={menu.handleTouchEnd}
+          onTouchStart={(event) => {
+            guardTouchRelease(event)
+            menu.handleTouchStart(event)
+          }}
+          onTouchEnd={finishHold}
+          onTouchMove={finishHold}
+          onTouchCancel={finishHold}
           onMouseEnter={onMouseEnter}
           onMouseMove={onMouseMove}
           className={`w-full relative px-2 sidebar-row touch-menu-row ${isSelected && isKeyboardNav ? 'keyboard-focus-row' : ''} rounded border flex items-center
