@@ -397,7 +397,7 @@ describe('setupConversationSyncSideEffects', () => {
     const archived = (id: string) => chatStore.getState().isArchived(id)
     const timeout = new RequestTimeoutError(30_000)
     function receive(list: typeof baseline, source?: 'reconnect' | 'readback') {
-      chatStore.getState().mergeServerConversations(list.map(({ jid, archived }) => ({ id: jid, name: jid, type: 'chat', archived })))
+      chatStore.getState().mergeServerConversations(list.map(({ jid, archived }) => ({ id: jid, name: jid, type: 'chat', archived })), source === 'readback' ? true : undefined)
       mockClient._emit('conversationListReady', list, source)
     }
     function start(list = baseline) {
@@ -450,6 +450,59 @@ describe('setupConversationSyncSideEffects', () => {
       receive(active)
       expect(archived(bob)).toBe(false)
     })
+
+    it.each(['queued local Archive', 'remote Archive before echo', 'remote Archive before a mixed readback'] as const)(
+      'carries a %s across the actual sent replacement', async change => {
+        const { finish, publish, read } = start()
+        const mixedReadback = change === 'remote Archive before a mixed readback'
+        const dave = { jid: 'dave@example.com', archived: true }
+        const wanted = [active[0], { jid: carol, archived: true }]
+        if (mixedReadback) wanted.push(dave)
+        let server = baseline
+        let commitFirst!: () => void
+        publish.mockImplementationOnce(list => new Promise(resolve => {
+          commitFirst = () => {
+            server = list
+            if (!mixedReadback) receive(server)
+            resolve()
+          }
+        })).mockImplementation(async list => { server = list })
+        read.mockImplementation(async () => {
+          if (mixedReadback) server = [...server, dave]
+          receive(server, 'readback')
+          return true
+        })
+
+        chatStore.getState().unarchiveConversation(bob)
+        finish()
+        await vi.advanceTimersByTimeAsync(3_000)
+        expect(publish).toHaveBeenCalledExactlyOnceWith(active)
+        if (change === 'queued local Archive') {
+          chatStore.getState().archiveConversation(carol)
+          receive(baseline)
+        } else {
+          server = [baseline[0], wanted[1]]
+          receive(server)
+        }
+        expect(archived(carol)).toBe(true)
+        await vi.advanceTimersByTimeAsync(3_000)
+        expect(publish).toHaveBeenCalledTimes(1)
+
+        commitFirst()
+        expect(server).toEqual(active)
+        expect(archived(carol)).toBe(true)
+        await vi.advanceTimersByTimeAsync(3_000)
+        expect(read).toHaveBeenCalledExactlyOnceWith('readback')
+        expect(archived(carol)).toBe(true)
+        if (mixedReadback) expect(archived(dave.jid)).toBe(true)
+        await vi.advanceTimersByTimeAsync(3_000)
+        expect(publish).toHaveBeenNthCalledWith(2, wanted)
+        expect(server).toEqual(wanted)
+        expect(archived(bob)).toBe(false)
+        receive(active)
+        expect(archived(carol)).toBe(false)
+      },
+    )
 
     it('does not let the first Unarchive reply or echo confirm the newest Unarchive tap', async () => {
       const { finish, publish, read } = start()

@@ -399,9 +399,9 @@ describe('SessionLifecycleEngine', () => {
 
       expect(await engine.refreshConversationList(source === 'readback' ? source : undefined)).toBe(true)
 
-      expect(stores.chat.mergeServerConversations).toHaveBeenCalledWith([
-        { id: 'alice@example.com', name: 'alice', type: 'chat', archived: true },
-      ])
+      const batch = [{ id: 'alice@example.com', name: 'alice', type: 'chat', archived: true }]
+      if (source === 'readback') expect(stores.chat.mergeServerConversations).toHaveBeenCalledExactlyOnceWith(batch, true)
+      else expect(stores.chat.mergeServerConversations).toHaveBeenCalledExactlyOnceWith(batch)
       expect(emitConversationListReady).toHaveBeenCalledExactlyOnceWith(list, source)
     })
 

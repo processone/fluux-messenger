@@ -606,7 +606,8 @@ export class SessionLifecycleEngine {
       }
     })
 
-    chat.mergeServerConversations(batch)
+    if (fetch?.reason === 'readback') chat.mergeServerConversations(batch, true)
+    else chat.mergeServerConversations(batch)
     if (fetch) {
       this.deps.emitConversationListReady(serverConvs, fetch.reason ?? 'reconnect')
     } else {

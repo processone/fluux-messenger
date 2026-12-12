@@ -12,7 +12,7 @@ import type { SideEffectHost } from './sideEffectHost'
 import type { SyncedConversation } from './modules/ConversationSync'
 import type { SideEffectsOptions } from './chatSideEffects'
 import {
-  captureReconnectArchiveConfirmation, chatStore, hasPendingReconnectArchiveEdits,
+  captureReconnectArchiveConfirmation, chatStore, hasPendingReconnectArchiveEdits, trackArchiveReplacement,
 } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { shallow } from 'zustand/shallow'
@@ -50,7 +50,13 @@ export function setupConversationSyncSideEffects(
   let session = Symbol()
   let operation: 'publish' | 'readback' | undefined
   let needsReadback = false
+  let replacement: ReturnType<typeof trackArchiveReplacement> | undefined
   let failures = 0
+
+  function finishReplacement(): void {
+    replacement?.finish()
+    replacement = undefined
+  }
 
   function snapshotOf(conversations: SyncedConversation[]): string {
     return JSON.stringify(conversations.map(({ jid, archived }) => [jid, archived] as const).sort(([a], [b]) => a.localeCompare(b)))
@@ -81,10 +87,11 @@ export function setupConversationSyncSideEffects(
     const hasProtectedEdits = hasPendingReconnectArchiveEdits()
     // A matching notification can be an echo, and a timed-out write may have
     // committed. Read after the write has settled before trusting either case.
-    const readback = hasProtectedEdits && (needsReadback || (unchanged && !before.verified))
+    const readback = (hasProtectedEdits || replacement?.hasLaterFlags()) && (needsReadback || (unchanged && !before.verified))
     const confirm = hasProtectedEdits ? captureReconnectArchiveConfirmation(conversations) : undefined
     if (unchanged && !readback) {
       confirm?.()
+      finishReplacement()
       return
     }
 
@@ -94,25 +101,28 @@ export function setupConversationSyncSideEffects(
       if (readback) {
         if (!await client.internal.refreshConversationList('readback')) throw new Error('No current conversation list')
       } else {
+        replacement = trackArchiveReplacement(conversations)
         await client.internal.conversationSync.publishConversations(conversations)
         if (session !== currentSession) return
         if (baseline === before || baseline?.snapshot === snapshot) {
           baseline = { snapshot }
           confirm?.()
         }
-        // If a competing list or a newer tap arrived before the reply, the next
-        // write needs the current item, not the payload of the finished write.
-        needsReadback = hasPendingReconnectArchiveEdits()
+        // Read back before folding later local or remote archive changes into
+        // a new replacement, even if the previous payload was acknowledged.
+        needsReadback = hasPendingReconnectArchiveEdits() || replacement.hasLaterFlags()
         failures = 0
         logInfo('ConversationSync: published conversation list')
       }
     } catch (err) {
+      if (!readback && (err as { name?: unknown } | null)?.name === 'StanzaError') finishReplacement()
+      else if (!readback) needsReadback = true
       if (session !== currentSession) return
-      if (!readback && (err as { name?: unknown } | null)?.name !== 'StanzaError') needsReadback = true
       failures++
       logWarn(`ConversationSync: ${operation} failed (${failures}): ${err instanceof Error ? err.message : String(err)}`)
       schedulePublish(SYNC_RETRY_MS)
     } finally {
+      if (operation === 'publish' && !replacement?.hasLaterFlags()) finishReplacement()
       operation = undefined
       // A debounce may have elapsed during the request. Re-evaluate the latest
       // store state without staging another payload while the wire is busy.
@@ -206,6 +216,7 @@ export function setupConversationSyncSideEffects(
 
   return () => {
     session = Symbol()
+    finishReplacement()
     baseline = undefined
     suspendedBaseline = undefined
     pendingListRefresh = undefined

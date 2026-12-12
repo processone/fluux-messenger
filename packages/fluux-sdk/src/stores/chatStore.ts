@@ -1035,7 +1035,7 @@ interface ChatState {
   unarchiveConversation: (id: string) => void
   beginReconnectArchiveCapture: () => { isCurrent: () => boolean; finish: () => void }
   /** Batch-add/update conversations from server sync in a single state update. */
-  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>) => void
+  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>, readback?: true) => void
   setTyping: (conversationId: string, jid: string, isTyping: boolean) => void
   clearAllTyping: () => void
   updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number) => void
@@ -2339,16 +2339,36 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
 type ArchiveFlag = { jid: string; archived: boolean }
 type ReconnectArchiveEdit = { archived: boolean }
 let reconnectArchiveCapture: symbol | undefined
+let sentArchiveFlags: Map<string, boolean> | undefined
 const pendingReconnectArchiveEdits = new Map<string, ReconnectArchiveEdit>()
 
 function clearReconnectArchiveEdits(): void {
   reconnectArchiveCapture = undefined
+  sentArchiveFlags = undefined
   pendingReconnectArchiveEdits.clear()
 }
 
 function recordReconnectArchiveEdit(state: ChatState, id: string, archived: boolean): void {
-  if ((reconnectArchiveCapture || pendingReconnectArchiveEdits.has(id)) && state.conversationEntities.has(id)) {
+  if ((reconnectArchiveCapture || sentArchiveFlags || pendingReconnectArchiveEdits.has(id)) && state.conversationEntities.has(id)) {
     pendingReconnectArchiveEdits.set(id, { archived })
+  }
+}
+
+export function trackArchiveReplacement(conversations: readonly ArchiveFlag[]) {
+  const flags = new Map(conversations.map(({ jid, archived }) => [jid, archived]))
+  sentArchiveFlags = flags
+  return {
+    hasLaterFlags() {
+      if (sentArchiveFlags !== flags) return false
+      const { conversationEntities, archivedConversations } = chatStore.getState()
+      for (const [jid, archived] of flags) {
+        if (conversationEntities.has(jid) && archivedConversations.has(jid) !== archived) return true
+      }
+      return false
+    },
+    finish() {
+      if (sentArchiveFlags === flags) sentArchiveFlags = undefined
+    },
   }
 }
 
@@ -2957,7 +2977,11 @@ export const chatStore = createStore<ChatState>()(
         }
       },
 
-      mergeServerConversations: (convs) => {
+      mergeServerConversations: (convs, readback) => {
+        const sent = sentArchiveFlags
+        // The entire payload can echo our replacement. A distinct notification
+        // still merges untouched rows immediately.
+        if (sent && convs.length === sent.size && convs.every(({ id, archived }) => sent.get(id) === archived)) return
         set((state) => {
           const draft = draftConversationMaps(state)
           let newArchived = state.archivedConversations
@@ -2980,6 +3004,10 @@ export const chatStore = createStore<ChatState>()(
                   pendingReconnectArchiveEdits.delete(serverConv.id)
                 }
               }
+              // Readback can contain flags our write overwrote along with new
+              // server rows. Carry forward only flags changed since the send.
+              if (readback && sent?.get(serverConv.id) === serverConv.archived &&
+                state.archivedConversations.has(serverConv.id) !== serverConv.archived) continue
               // Existing conversation: sync archived status. Re-asserting an
               // archive this client already holds keeps its original moment, so
               // a message delivered after the fetch but sent since the archive
