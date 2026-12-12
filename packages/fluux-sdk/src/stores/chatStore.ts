@@ -1033,9 +1033,9 @@ interface ChatState {
   hasConversation: (id: string) => boolean
   archiveConversation: (id: string) => void
   unarchiveConversation: (id: string) => void
-  beginReconnectArchiveCapture: () => { readOrder: number; isCurrent: () => boolean; finish: () => void }
+  beginReconnectArchiveCapture: () => { isCurrent: () => boolean; finish: () => void }
   /** Batch-add/update conversations from server sync in a single state update. */
-  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>, readOrder?: number) => void
+  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>) => void
   setTyping: (conversationId: string, jid: string, isTyping: boolean) => void
   clearAllTyping: () => void
   updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number) => void
@@ -2337,121 +2337,36 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
 }
 
 type ArchiveFlag = { jid: string; archived: boolean }
-type ReconnectArchiveEdit = { archived: boolean; revision: number }
-type ArchivePublication = { snapshot: string; revision: number; flags: Map<string, boolean>; session?: symbol }
-type ArchivePublicationOutcome = 'published' | 'rejected' | 'unanswered'
+type ReconnectArchiveEdit = { archived: boolean }
 let reconnectArchiveCapture: symbol | undefined
-let archiveRevision = 0
-let lastAcknowledgedArchiveWrite = 0
-let unansweredArchiveWrite: { sent: number; noticed: number } | undefined
 const pendingReconnectArchiveEdits = new Map<string, ReconnectArchiveEdit>()
-const inFlightArchivePublications = new Set<ArchivePublication>()
-// PEP has no echo identifier for this fixed item. Keep the earliest settled
-// send that could have reached the server; in-flight sends are checked separately.
-const reconnectPublicationRevisions = new Map<string, number>()
-
-export function conversationArchiveSnapshot(conversations: readonly ArchiveFlag[]): string {
-  return JSON.stringify(conversations.map(({ jid, archived }) => ({ jid, archived })).sort((a, b) => a.jid.localeCompare(b.jid)))
-}
-
-function forgetSettledArchivePublications(): void {
-  if (!reconnectArchiveCapture && !pendingReconnectArchiveEdits.size) reconnectPublicationRevisions.clear()
-}
 
 function clearReconnectArchiveEdits(): void {
   reconnectArchiveCapture = undefined
   pendingReconnectArchiveEdits.clear()
-  lastAcknowledgedArchiveWrite = 0
-  unansweredArchiveWrite = undefined
-  reconnectPublicationRevisions.clear()
-  inFlightArchivePublications.clear()
 }
 
 function recordReconnectArchiveEdit(state: ChatState, id: string, archived: boolean): void {
   if ((reconnectArchiveCapture || pendingReconnectArchiveEdits.has(id)) && state.conversationEntities.has(id)) {
-    pendingReconnectArchiveEdits.set(id, { archived, revision: ++archiveRevision })
+    pendingReconnectArchiveEdits.set(id, { archived })
   }
 }
 
-function canConfirmArchiveEdit(jid: string, edit: ReconnectArchiveEdit, revision: number | undefined, acknowledgedOrder = 0): boolean {
-  if (unansweredArchiveWrite || (revision !== undefined && revision < edit.revision)) return false
-  for (const write of inFlightArchivePublications) {
-    if (write.revision > acknowledgedOrder && write.flags.get(jid) !== edit.archived) return false
-  }
-  return true
+export function hasPendingReconnectArchiveEdits(): boolean {
+  return pendingReconnectArchiveEdits.size > 0
 }
 
-/** Returns whether the baseline needs a write even if the local list matches it. */
-export function confirmReconnectArchiveBaseline(
-  conversations: readonly ArchiveFlag[],
-  snapshot: string,
-  { acknowledgedOrder, readOrder }: { acknowledgedOrder?: number; readOrder?: number } = {},
-): boolean {
-  // Only a read requested after the uncertainty was known can resolve it.
-  const currentRead = readOrder !== undefined && readOrder > lastAcknowledgedArchiveWrite
-  if (currentRead && unansweredArchiveWrite && readOrder > unansweredArchiveWrite.noticed) unansweredArchiveWrite = undefined
-  if (!pendingReconnectArchiveEdits.size) return false
-  if (unansweredArchiveWrite || (readOrder !== undefined && !currentRead)) return true
-  const revision = currentRead || acknowledgedOrder !== undefined ? undefined : earliestPossibleArchiveEcho(snapshot)
-  let unconfirmed = false
-  for (const { jid, archived } of conversations) {
-    const edit = pendingReconnectArchiveEdits.get(jid)
-    if (edit?.archived !== archived) continue
-    if (canConfirmArchiveEdit(jid, edit, revision, acknowledgedOrder)) pendingReconnectArchiveEdits.delete(jid)
-    else unconfirmed = true
-  }
-  forgetSettledArchivePublications()
-  return unconfirmed
-}
-
-/** A successful publish can settle only the exact pending choices included in it. */
-export function captureReconnectArchivePublication(
-  conversations: readonly ArchiveFlag[], snapshot = conversationArchiveSnapshot(conversations), session?: symbol,
-): { order: number; settle: (outcome: ArchivePublicationOutcome) => void } {
-  const write = { snapshot, session, revision: ++archiveRevision, flags: new Map(conversations.map(({ jid, archived }) => [jid, archived])) }
-  inFlightArchivePublications.add(write)
-  const sent = conversations.flatMap(({ jid, archived }) => {
+/** Confirm only the choices covered by this write, not later taps of the same flag. */
+export function captureReconnectArchiveConfirmation(conversations: readonly ArchiveFlag[]): () => void {
+  const covered = conversations.flatMap(({ jid, archived }) => {
     const edit = pendingReconnectArchiveEdits.get(jid)
     return edit?.archived === archived ? [[jid, edit] as const] : []
   })
-  return {
-    order: write.revision,
-    settle(outcome) {
-      if (!inFlightArchivePublications.delete(write) || outcome === 'rejected') return
-      if (reconnectArchiveCapture || pendingReconnectArchiveEdits.size) {
-        const earliest = reconnectPublicationRevisions.get(snapshot) ?? Infinity
-        reconnectPublicationRevisions.set(snapshot, Math.min(earliest, write.revision))
-      }
-      if (outcome === 'unanswered' && write.revision > lastAcknowledgedArchiveWrite) {
-        unansweredArchiveWrite = { sent: Math.max(write.revision, unansweredArchiveWrite?.sent ?? 0), noticed: ++archiveRevision }
-      }
-      if (outcome !== 'published') return
-      lastAcknowledgedArchiveWrite = Math.max(lastAcknowledgedArchiveWrite, write.revision)
-      if (unansweredArchiveWrite && write.revision > unansweredArchiveWrite.sent) unansweredArchiveWrite = undefined
-      for (const [jid, edit] of sent) {
-        if (pendingReconnectArchiveEdits.get(jid) === edit && canConfirmArchiveEdit(jid, edit, undefined, write.revision)) {
-          pendingReconnectArchiveEdits.delete(jid)
-        }
-      }
-      forgetSettledArchivePublications()
-    },
+  return () => {
+    for (const [jid, edit] of covered) {
+      if (pendingReconnectArchiveEdits.get(jid) === edit) pendingReconnectArchiveEdits.delete(jid)
+    }
   }
-}
-
-function earliestPossibleArchiveEcho(snapshot: string): number | undefined {
-  let earliest = reconnectPublicationRevisions.get(snapshot)
-  for (const write of inFlightArchivePublications) {
-    if (write.snapshot === snapshot) earliest = Math.min(earliest ?? Infinity, write.revision)
-  }
-  return earliest
-}
-
-export function hasLatestArchivePublicationInFlight(snapshot: string, session: symbol): boolean {
-  let latest: ArchivePublication | undefined
-  for (const write of inFlightArchivePublications) latest = write
-  // An older identical write cannot replace a more recent conflicting write.
-  const settledOrder = Math.max(lastAcknowledgedArchiveWrite, unansweredArchiveWrite?.sent ?? 0)
-  return latest?.session === session && latest.snapshot === snapshot && latest.revision > settledOrder
 }
 
 function invalidateChatAccountWork(): void {
@@ -2677,7 +2592,6 @@ export const chatStore = createStore<ChatState>()(
 
       deleteConversation: (id) => {
         pendingReconnectArchiveEdits.delete(id)
-        forgetSettledArchivePublications()
         clearMessageIngressVersions('chat', id)
         // Delete messages from IndexedDB asynchronously
         void messageCache.deleteConversationMessages('chat', id)
@@ -3035,22 +2949,15 @@ export const chatStore = createStore<ChatState>()(
       beginReconnectArchiveCapture: () => {
         const capture = Symbol()
         reconnectArchiveCapture = capture
-        const readOrder = ++archiveRevision
         return {
-          readOrder,
-          isCurrent: () => reconnectArchiveCapture === capture && readOrder > lastAcknowledgedArchiveWrite,
+          isCurrent: () => reconnectArchiveCapture === capture,
           finish() {
             if (reconnectArchiveCapture === capture) reconnectArchiveCapture = undefined
-            forgetSettledArchivePublications()
           },
         }
       },
 
-      mergeServerConversations: (convs, readOrder) => {
-        if (pendingReconnectArchiveEdits.size || (readOrder !== undefined && unansweredArchiveWrite)) {
-          const flags = convs.map(({ id: jid, archived }) => ({ jid, archived }))
-          confirmReconnectArchiveBaseline(flags, conversationArchiveSnapshot(flags), { readOrder })
-        }
+      mergeServerConversations: (convs) => {
         set((state) => {
           const draft = draftConversationMaps(state)
           let newArchived = state.archivedConversations
@@ -3071,7 +2978,6 @@ export const chatStore = createStore<ChatState>()(
                   if (serverConv.archived !== localEdit.archived) continue
                 } else {
                   pendingReconnectArchiveEdits.delete(serverConv.id)
-                  forgetSettledArchivePublications()
                 }
               }
               // Existing conversation: sync archived status. Re-asserting an

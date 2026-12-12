@@ -168,9 +168,9 @@ export interface SideEffectHost extends SDKEventSource {
     readonly pinnedConversations: PinnedConversationsSideEffectHost
     /**
      * Fetches the conversation list and merges it, which raises
-     * `conversationListReady` when the server answers.
+     * `conversationListReady`. Returns false if no current list could be merged.
      */
-    readonly refreshConversationList: () => Promise<void>
+    readonly refreshConversationList: (reason?: 'readback') => Promise<boolean>
     /**
      * Resolves once the server has answered a request sent now and the
      * encrypted messages received before the answer are decrypted, or after

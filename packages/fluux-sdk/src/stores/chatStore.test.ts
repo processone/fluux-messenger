@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
-import { captureReconnectArchivePublication, chatStore, _resetChatArchiveSavesForTesting } from './chatStore'
+import { captureReconnectArchiveConfirmation, chatStore, _resetChatArchiveSavesForTesting } from './chatStore'
 import type { Message, Conversation, ConversationMetadata } from '../core/types'
 import { getLocalPart } from '../core/jid'
 import { _resetStorageScopeForTesting, setStorageScopeJid, getStorageScopeJid } from '../utils/storageScope'
@@ -3526,6 +3526,9 @@ describe('chatStore', () => {
       expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([id])
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: false }])
+      expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([id])
+      captureReconnectArchiveConfirmation([{ jid: id, archived: true }])()
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: false }])
       expect(chatStore.getState().conversationSidebarIds()).toEqual([id])
     })
 
@@ -3535,12 +3538,12 @@ describe('chatStore', () => {
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
       const capture = chatStore.getState().beginReconnectArchiveCapture()
       chatStore.getState().unarchiveConversation(id)
-      const confirmOlderPublish = captureReconnectArchivePublication([{ jid: id, archived: false }])
+      const confirmOlderPublish = captureReconnectArchiveConfirmation([{ jid: id, archived: false }])
       capture.finish()
       chatStore.getState().archiveConversation(id)
       chatStore.getState().unarchiveConversation(id)
 
-      confirmOlderPublish.settle('published')
+      confirmOlderPublish()
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
 
       expect(chatStore.getState().conversationSidebarIds()).toEqual([id])

@@ -15,6 +15,7 @@
  * transport — are getters so the engine always sees the live value.
  */
 import { xml, Element, Client } from '@xmpp/client'
+import type { ClientEvents } from './types/client'
 import type { Discovery } from './modules/Discovery'
 import type { Admin } from './modules/Admin'
 import type { Roster } from './modules/Roster'
@@ -66,7 +67,7 @@ export interface SessionLifecycleDeps {
   emitFreshSessionInputsReady: (generation: number) => void
   /** Discovery finished, including failure or a response without capability data. */
   emitFreshSessionDiscoverySettled: (generation: number) => void
-  emitConversationListReady: (conversations: SyncedConversation[], readOrder?: number) => void
+  emitConversationListReady: ClientEvents['conversationListReady']
   /** Transition the presence machine to connected (`CONNECT`). */
   connectPresence: () => void
 }
@@ -549,7 +550,7 @@ export class SessionLifecycleEngine {
       if (this.isSessionSuperseded(gen, 'Fresh session aborted after loading inputs')) return
 
       if (list.status === 'fulfilled' && list.value !== null && (!capture || capture.isCurrent())) {
-        this.mergeServerConversations(list.value, { revision, readOrder: capture?.readOrder })
+        this.mergeServerConversations(list.value, { revision })
       }
       this.deps.emitFreshSessionInputsReady(gen)
       if (roster.status === 'rejected') throw roster.reason
@@ -558,19 +559,17 @@ export class SessionLifecycleEngine {
     }
   }
 
-  /**
-   * Fetch the conversation list and merge it, for a session that resumed
-   * without the baseline of the session it resumes.
-   */
-  async refreshConversationList(timeoutMs = FRESH_SESSION_IQ_TIMEOUT_MS): Promise<void> {
+  /** Return whether the fetch established a current baseline. */
+  async refreshConversationList(reason?: 'readback', timeoutMs = FRESH_SESSION_IQ_TIMEOUT_MS): Promise<boolean> {
     const gen = this.sessionGeneration
     const revision = this.conversationListRevision
     const capture = this.deps.getStores()?.chat.beginReconnectArchiveCapture?.()
     try {
       const list = await this.deps.conversationSync.fetchConversations(timeoutMs)
       if (list !== null && !this.isSessionStale(gen) && (!capture || capture.isCurrent())) {
-        this.mergeServerConversations(list, { revision, readOrder: capture?.readOrder })
+        return this.mergeServerConversations(list, { revision, reason })
       }
+      return false
     } finally {
       capture?.finish()
     }
@@ -586,14 +585,14 @@ export class SessionLifecycleEngine {
    */
   mergeServerConversations(
     serverConvs: SyncedConversation[],
-    fetch?: { revision: number; readOrder?: number },
-  ): void {
-    if (fetch && fetch.revision !== this.conversationListRevision) return
+    fetch?: { revision: number; reason?: 'readback' },
+  ): boolean {
+    if (fetch && fetch.revision !== this.conversationListRevision) return false
     this.conversationListRevision += 1
     const stores = this.deps.getStores()
     const chat = stores?.chat
     const roster = stores?.roster
-    if (!chat) return
+    if (!chat) return false
 
     // Build batch: resolve names upfront, then apply all in a single store update
     const batch = serverConvs.map((serverConv) => {
@@ -607,14 +606,14 @@ export class SessionLifecycleEngine {
       }
     })
 
-    if (fetch?.readOrder !== undefined) {
-      chat.mergeServerConversations(batch, fetch.readOrder)
-      this.deps.emitConversationListReady(serverConvs, fetch.readOrder)
+    chat.mergeServerConversations(batch)
+    if (fetch) {
+      this.deps.emitConversationListReady(serverConvs, fetch.reason ?? 'reconnect')
     } else {
-      chat.mergeServerConversations(batch)
       this.deps.emitConversationListReady(serverConvs)
     }
-    logInfo(`Conversation sync: merged ${serverConvs.length} conversations from ${fetch ? 'reconnect fetch' : 'live notification'}`)
+    logInfo(`Conversation sync: merged ${serverConvs.length} conversations from ${fetch?.reason ?? (fetch ? 'reconnect fetch' : 'live notification')}`)
+    return true
   }
 
   private enableCarbons(): void {

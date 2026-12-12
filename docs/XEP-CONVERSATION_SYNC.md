@@ -87,16 +87,15 @@ the server's archived status, and local-only entries are retained. If the user
 archives or unarchives a chat while the reconnect list is pending, the choice
 survives conflicting fetched and live lists for that chat only. Untouched
 entries still take their server flags, and a live list received after the
-fetch was issued still supersedes the older response. Protection of an edited
-chat ends when publication of that choice succeeds or the known server list
-already confirms the flag with no conflicting write still pending. A matching
-notification that could echo an older publication does not confirm a newer
-choice, but a current reconnect read can. A publish that receives no answer
-leaves the baseline uncertain until a subsequent read or write confirms the
-server state. A rejected attempt does not count as a possible echo. The SDK
-does not repeat an identical repair while the latest write is in flight. Later
-remote edits can apply normally after confirmation. The SDK compares against
-the unmodified server list when deciding what to publish.
+fetch was issued still supersedes the older response. An acknowledged write
+confirms only the taps it included, and only if a conflicting list did not
+arrive while it was pending. A matching notification alone cannot confirm a
+tap: it might be an echo. When a reply is missing, a write overlaps a competing
+list or a newer tap, or a matching notification is the only confirmation, the
+SDK reads the current item before settling that choice. A definite rejection
+alone does not require that read. Untouched rows still take live updates while
+taps await confirmation; later remote changes to edited rows apply normally
+once the choice is confirmed.
 
 ### 4.2 Publish Conversation List
 
@@ -105,12 +104,13 @@ Publish the full conversation list, replacing any previous data. This is a compl
 The SDK withholds replacement publication until a successful fetch (including
 an authoritative empty list) or a live list notification establishes a merged
 server baseline.
-Publication deduplication compares against the actual server list, then against
-successful publishes for that same baseline, never against local state captured
-at connection time. A disconnect suspends the baseline and a new session clears
-it; locally discovered conversations remain eligible for publication when a
-later baseline lacks them. An acknowledgement for an older baseline cannot
-replace a newer one.
+The SDK sends only one write at a time and builds the next list from current
+local state rather than queuing an old payload. Deduplication compares against
+the unmodified server list or a write the server acknowledged, not local state
+captured at connection time. Reads used to resolve a write start after it
+settles. Failed sync attempts have a bounded retry delay. A disconnect suspends
+the baseline, and a new session clears it; locally discovered conversations
+remain eligible for publication when a later baseline lacks them.
 
 A stream resumed with XEP-0198 restores the suspended baseline: the resumption
 replays the list notifications sent while it was disconnected, so the baseline

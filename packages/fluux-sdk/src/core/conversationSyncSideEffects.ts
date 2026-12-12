@@ -12,8 +12,7 @@ import type { SideEffectHost } from './sideEffectHost'
 import type { SyncedConversation } from './modules/ConversationSync'
 import type { SideEffectsOptions } from './chatSideEffects'
 import {
-  captureReconnectArchivePublication, chatStore, confirmReconnectArchiveBaseline,
-  conversationArchiveSnapshot, hasLatestArchivePublicationInFlight,
+  captureReconnectArchiveConfirmation, chatStore, hasPendingReconnectArchiveEdits,
 } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { shallow } from 'zustand/shallow'
@@ -21,10 +20,8 @@ import { logInfo, logWarn } from './logger'
 
 /** Debounce interval for publishing (ms) */
 const PUBLISH_DEBOUNCE_MS = 3_000
-/** Delay before retrying a failed publish (ms) */
-const PUBLISH_RETRY_MS = 30_000
-/** Consecutive failed publishes retried before waiting for the next change */
-const MAX_PUBLISH_RETRIES = 3
+const SYNC_RETRY_MS = 30_000
+const MAX_SYNC_RETRIES = 3
 
 /**
  * Sets up conversation sync side effects for debounced PEP publishing.
@@ -44,62 +41,82 @@ export function setupConversationSyncSideEffects(
 ): () => void {
   const { debug: _debug = false } = options
 
-  type Baseline = { snapshot: string; conversations: SyncedConversation[]; acknowledgedOrder?: number; readOrder?: number }
+  type Baseline = { snapshot: string; verified?: boolean }
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
   let baseline: Baseline | undefined
   // The baseline of a session that lost its connection, kept for its resumption.
   let suspendedBaseline: Baseline | undefined
   let pendingListRefresh: object | undefined
-  let publishSession = Symbol()
-  let failedPublishes = 0
+  let session = Symbol()
+  let operation: 'publish' | 'readback' | undefined
+  let needsReadback = false
+  let failures = 0
 
-  /**
-   * Schedule a debounced publish. Resets timer on each call.
-   */
-  function schedulePublish(delayMs: number = PUBLISH_DEBOUNCE_MS): void {
-    if (debounceTimer) clearTimeout(debounceTimer)
+  function snapshotOf(conversations: SyncedConversation[]): string {
+    return JSON.stringify(conversations.map(({ jid, archived }) => [jid, archived] as const).sort(([a], [b]) => a.localeCompare(b)))
+  }
+
+  function clearTimer(): void {
+    if (debounceTimer !== undefined) clearTimeout(debounceTimer)
+    debounceTimer = undefined
+  }
+
+  function schedulePublish(delayMs = PUBLISH_DEBOUNCE_MS): void {
+    clearTimer()
+    if (failures > MAX_SYNC_RETRIES) return
     debounceTimer = setTimeout(() => {
       debounceTimer = undefined
-      void doPublish()
+      void syncList()
     }, delayMs)
   }
 
-  async function doPublish(): Promise<void> {
-    const publishingBaseline = baseline
-    if (!publishingBaseline || connectionStore.getState().status !== 'online') return
+  async function syncList(): Promise<void> {
+    const before = baseline
+    if (!before || operation || connectionStore.getState().status !== 'online') return
 
     const { conversationEntities, archivedConversations } = chatStore.getState()
-    const conversations = Array.from(conversationEntities.keys()).map(jid => ({
-      jid,
-      archived: archivedConversations.has(jid),
-    }))
-    const snapshot = conversationArchiveSnapshot(conversations)
-    const needsConfirmation = confirmReconnectArchiveBaseline(publishingBaseline.conversations, publishingBaseline.snapshot, publishingBaseline)
-    if (snapshot === publishingBaseline.snapshot && !needsConfirmation) return
-    const session = publishSession
-    if (hasLatestArchivePublicationInFlight(snapshot, session)) return
-    const publication = captureReconnectArchivePublication(conversations, snapshot, session)
+    const conversations = Array.from(conversationEntities.keys(), jid => ({ jid, archived: archivedConversations.has(jid) }))
+    const snapshot = snapshotOf(conversations)
+    const unchanged = before.snapshot === snapshot
+    const hasProtectedEdits = hasPendingReconnectArchiveEdits()
+    // A matching notification can be an echo, and a timed-out write may have
+    // committed. Read after the write has settled before trusting either case.
+    const readback = hasProtectedEdits && (needsReadback || (unchanged && !before.verified))
+    const confirm = hasProtectedEdits ? captureReconnectArchiveConfirmation(conversations) : undefined
+    if (unchanged && !readback) {
+      confirm?.()
+      return
+    }
 
+    const currentSession = session
+    operation = readback ? 'readback' : 'publish'
     try {
-      await client.internal.conversationSync.publishConversations(conversations)
-      publication.settle('published')
-      if (session !== publishSession || !baseline) return
-      if ((baseline === publishingBaseline || baseline.snapshot === snapshot) && publication.order > (baseline.acknowledgedOrder ?? 0)) {
-        Object.assign(baseline, { snapshot, conversations, acknowledgedOrder: publication.order, readOrder: undefined })
-        confirmReconnectArchiveBaseline(conversations, snapshot, baseline)
+      if (readback) {
+        if (!await client.internal.refreshConversationList('readback')) throw new Error('No current conversation list')
+      } else {
+        await client.internal.conversationSync.publishConversations(conversations)
+        if (session !== currentSession) return
+        if (baseline === before || baseline?.snapshot === snapshot) {
+          baseline = { snapshot }
+          confirm?.()
+        }
+        // If a competing list or a newer tap arrived before the reply, the next
+        // write needs the current item, not the payload of the finished write.
+        needsReadback = hasPendingReconnectArchiveEdits()
+        failures = 0
+        logInfo('ConversationSync: published conversation list')
       }
-      failedPublishes = 0
-      logInfo('ConversationSync: published conversation list')
     } catch (err) {
-      publication.settle((err as { name?: unknown } | null)?.name === 'StanzaError' ? 'rejected' : 'unanswered')
-      if (session !== publishSession) return
-      failedPublishes++
-      logWarn(`ConversationSync: publish failed (${failedPublishes}): ${err instanceof Error ? err.message : String(err)}`)
-      // A later list change schedules its own publish; the retry covers a
-      // list that stays unchanged after the failure.
-      if (baseline && !debounceTimer && failedPublishes <= MAX_PUBLISH_RETRIES) {
-        schedulePublish(PUBLISH_RETRY_MS)
-      }
+      if (session !== currentSession) return
+      if (!readback && (err as { name?: unknown } | null)?.name !== 'StanzaError') needsReadback = true
+      failures++
+      logWarn(`ConversationSync: ${operation} failed (${failures}): ${err instanceof Error ? err.message : String(err)}`)
+      schedulePublish(SYNC_RETRY_MS)
+    } finally {
+      operation = undefined
+      // A debounce may have elapsed during the request. Re-evaluate the latest
+      // store state without staging another payload while the wire is busy.
+      if (baseline && !debounceTimer) schedulePublish()
     }
   }
 
@@ -112,31 +129,33 @@ export function setupConversationSyncSideEffects(
     }),
     () => {
       if (!baseline) return
-      failedPublishes = 0
+      failures = 0
       schedulePublish()
     },
     { equalityFn: shallow }
   )
 
-  const unsubscribeListReady = client.internal.on('conversationListReady', (conversations, readOrder) => {
-    const snapshot = conversationArchiveSnapshot(conversations)
-    // Duplicate notifications must not replace the retry delay with a debounce.
-    if (readOrder === undefined && baseline?.snapshot === snapshot &&
-      (failedPublishes > 0 || hasLatestArchivePublicationInFlight(snapshot, publishSession))) return
-    baseline = { snapshot, conversations, readOrder }
-    schedulePublish()
+  const unsubscribeListReady = client.internal.on('conversationListReady', (conversations, source) => {
+    const snapshot = snapshotOf(conversations)
+    const changed = baseline?.snapshot !== snapshot
+    // Only the lane's own read can resolve a write interrupted by reconnect.
+    const verified = source === 'readback' || (source === 'reconnect' && !needsReadback && operation !== 'publish')
+    if (verified) {
+      needsReadback = false
+      captureReconnectArchiveConfirmation(conversations)()
+    }
+    baseline = { snapshot, verified }
+    if (source || (changed && failures === 0)) schedulePublish()
   })
 
   function startFreshSession(): void {
-    publishSession = Symbol()
-    failedPublishes = 0
+    session = Symbol()
+    if (operation === 'publish') needsReadback = true
+    failures = 0
     baseline = undefined
     suspendedBaseline = undefined
     pendingListRefresh = undefined
-    if (debounceTimer) {
-      clearTimeout(debounceTimer)
-      debounceTimer = undefined
-    }
+    clearTimer()
   }
 
   // A resumed stream replays the list notifications sent while it was
@@ -174,21 +193,19 @@ export function setupConversationSyncSideEffects(
     (state) => state.status,
     (status) => {
       if (status !== 'online' && previousStatus === 'online') {
-        publishSession = Symbol()
-        failedPublishes = 0
+        session = Symbol()
+        if (operation === 'publish') needsReadback = true
+        failures = 0
         suspendedBaseline = baseline
         baseline = undefined
-        if (debounceTimer) {
-          clearTimeout(debounceTimer)
-          debounceTimer = undefined
-        }
+        clearTimer()
       }
       previousStatus = status
     }
   )
 
   return () => {
-    publishSession = Symbol()
+    session = Symbol()
     baseline = undefined
     suspendedBaseline = undefined
     pendingListRefresh = undefined
@@ -196,9 +213,6 @@ export function setupConversationSyncSideEffects(
     unsubscribePhase()
     unsubscribeListReady()
     unsubscribeConnection()
-    if (debounceTimer) {
-      clearTimeout(debounceTimer)
-      debounceTimer = undefined
-    }
+    clearTimer()
   }
 }
