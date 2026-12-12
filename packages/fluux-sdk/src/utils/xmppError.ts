@@ -136,6 +136,16 @@ function elementName(el: Element): string {
   return (el as Ltx).getName?.() ?? el.name
 }
 
+/** Require one unambiguous RFC 6120 condition in the error XML, not a parsed name or message. */
+export function hasStanzaErrorCondition(error: unknown, condition: string): boolean {
+  const element = (error as { element?: Element } | null)?.element
+  if (!element || elementName(element) !== 'error') return false
+  const conditions = (element.children ?? []).filter((child): child is Element =>
+    typeof child !== 'string' && elementNs(child) === NS_XMPP_STANZAS && elementName(child) !== 'text',
+  )
+  return conditions.length === 1 && elementName(conditions[0]) === condition
+}
+
 /**
  * Order an error's children the way xmpp.js reads them: the defined condition
  * (in `ns`), then the protocol `<text/>` (in `textNs`), then everything else

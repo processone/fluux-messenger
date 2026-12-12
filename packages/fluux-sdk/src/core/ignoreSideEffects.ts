@@ -1,11 +1,9 @@
 /**
  * Ignored users sync (docs/XEP-IGNORED_USERS.md).
  *
- * Reads a room's list the first time the room is active in a session and
- * publishes that room's local edits whole after a short debounce. A fresh
- * session reads again and keeps the edits the server may not have; a resumed
- * one carries on. Disconnecting, a terminal error or another account forgets
- * everything. Nothing is published for a room before its read has settled.
+ * A room is read on first activation. A successful read, or confirmed absence,
+ * lets the client replay local edits by identifier without replacing unedited
+ * server entries. Fresh sessions read again; resumed ones keep their reads.
  *
  * @module Core/IgnoreSideEffects
  */
@@ -13,10 +11,11 @@
 import type { SideEffectHost } from './sideEffectHost'
 import type { SideEffectsOptions } from './chatSideEffects'
 import { connectionStore } from '../stores/connectionStore'
-import { ignoreStore } from '../stores/ignoreStore'
+import { ignoreStore, subscribeIgnoreEdits, type IgnoreEdit, type IgnoredUser } from '../stores/ignoreStore'
 import { roomStore } from '../stores/roomStore'
 import { getBareJid } from './jid'
 import { logWarn } from './logger'
+import { hasStanzaErrorCondition } from '../utils/xmppError'
 
 const PUBLISH_DEBOUNCE_MS = 1_000
 const PUBLISH_RETRY_MS = 30_000
@@ -27,22 +26,19 @@ function isDefinitiveRejection(error: unknown): boolean {
   return (error as { name?: unknown } | null)?.name === 'StanzaError'
 }
 
-/** What a room's local list is held against. Lists are compared serialized. */
-interface RoomBaseline {
-  /**
-   * The local list when the read began, replaced by the server's if the read
-   * returns one, then by each list the server accepts. Empty, which matches no
-   * list, after a write that may or may not have arrived.
-   */
-  baseline: string
+interface RoomEdits {
+  edits: Map<string, IgnoreEdit>
   /** The list the server refused, not to be sent again as it is. */
   refused?: string
 }
 
-interface RoomSync extends RoomBaseline {
-  /** The server read has settled. */
-  read: boolean
+interface RoomSync extends RoomEdits {
+  /** Only a successful read can initialize this; an empty list is authoritative too. */
+  server?: { users: IgnoredUser[]; replace: (users: IgnoredUser[] | null) => Promise<void> }
+  reading: boolean
   publishing: boolean
+  /** A write may have arrived without an answer, so even an undo may need sending. */
+  uncertain: boolean
   failures: number
   timer?: ReturnType<typeof setTimeout>
 }
@@ -50,8 +46,8 @@ interface RoomSync extends RoomBaseline {
 interface IgnoreSync {
   account?: string
   rooms: Map<string, RoomSync>
-  /** Rooms with edits the server may not have, waiting to be read again. */
-  carried: Map<string, RoomBaseline>
+  /** Local edits for rooms not yet read in this session. */
+  carried: Map<string, RoomEdits>
   /** The session has been announced and not lost since. The status turns online first. */
   live: boolean
   attached: boolean
@@ -59,6 +55,16 @@ interface IgnoreSync {
 
 // Kept per client: a rebind must not repeat a read or a request still in flight.
 const syncs = new WeakMap<SideEffectHost['internal'], IgnoreSync>()
+
+function applyEdits(server: IgnoredUser[], edits: ReadonlyMap<string, IgnoreEdit>): IgnoredUser[] {
+  if (!edits.size) return server
+  const users = new Map(server.map(user => [user.identifier, user]))
+  for (const [identifier, edit] of edits) {
+    if (!edit.user) users.delete(identifier)
+    else if (!users.has(identifier)) users.set(identifier, edit.user)
+  }
+  return [...users.values()]
+}
 
 export function setupIgnoreSideEffects(
   client: SideEffectHost,
@@ -74,8 +80,7 @@ export function setupIgnoreSideEffects(
   syncs.set(client.internal, sync)
   sync.attached = true
   const { rooms, carried } = sync
-  const listOf = (roomJid: string) => ignoreStore.getState().getIgnoredForRoom(roomJid)
-  const serialize = (roomJid: string) => JSON.stringify(listOf(roomJid))
+  let status = connectionStore.getState().status
 
   // An answer for a record no longer held belongs to work that was given up.
   const current = (roomJid: string, room: RoomSync) => sync.attached && rooms.get(roomJid) === room
@@ -85,97 +90,106 @@ export function setupIgnoreSideEffects(
     room.timer = undefined
   }
 
-  function schedule(roomJid: string, delayMs = PUBLISH_DEBOUNCE_MS): void {
-    const room = rooms.get(roomJid)
-    if (!room) return
+  function schedule(roomJid: string, room: RoomSync, delayMs = PUBLISH_DEBOUNCE_MS): void {
     clearTimer(room)
     room.timer = setTimeout(() => {
       room.timer = undefined
-      void publish(roomJid)
+      if (!current(roomJid, room) || !sync.live) return
+      if (room.server !== undefined) void publish(roomJid, room)
+      else if (room.edits.size) void read(roomJid, room)
     }, delayMs)
   }
 
-  async function publish(roomJid: string): Promise<void> {
-    const room = rooms.get(roomJid)
-    if (!room?.read || room.publishing || !sync.live || !sync.attached) return
-    const users = listOf(roomJid)
+  async function publish(roomJid: string, room: RoomSync): Promise<void> {
+    const server = room.server
+    if (!server || room.publishing || !room.edits.size || !sync.live || !current(roomJid, room)) return
+    const edits = new Map(room.edits)
+    const users = applyEdits(server.users, edits)
     const sent = JSON.stringify(users)
-    if (sent === room.baseline || sent === room.refused) return
-    const previous = room.baseline
+    if (!room.uncertain && sent === JSON.stringify(server.users)) {
+      room.edits.clear()
+      return
+    }
+    if (sent === room.refused) return
+    const wasUncertain = room.uncertain
     room.publishing = true
-    // Until the server answers, it may hold either list.
-    room.baseline = ''
+    room.uncertain = true
     try {
-      if (users.length > 0) await client.ignore.setIgnoredUsers(roomJid, users)
-      // Removing an item that was never stored leaves what was asked for.
-      else await client.ignore.removeIgnoredUsers(roomJid).catch((error: unknown) => {
-        // The condition alone: an error that only mentions it is another answer.
-        if ((error as { condition?: string }).condition !== 'item-not-found') throw error
+      if (users.length > 0) await server.replace(users)
+      else await server.replace(null).catch((error: unknown) => {
+        // Removing a missing item already achieved the intended result.
+        if (!hasStanzaErrorCondition(error, 'item-not-found')) throw error
       })
       if (!current(roomJid, room)) return
       room.failures = 0
-      room.baseline = sent
+      server.users = users
+      room.uncertain = false
+      // An acknowledgement must not consume a newer edit to the same identifier.
+      for (const [id, edit] of edits) {
+        if (room.edits.get(id) === edit) room.edits.delete(id)
+      }
     } catch (error) {
       if (!current(roomJid, room)) return
       logWarn(`IgnoredUsers: publish failed: ${error instanceof Error ? error.message : String(error)}`)
       if (isDefinitiveRejection(error)) {
-        room.baseline = previous
+        room.uncertain = wasUncertain
         room.refused = sent
-      } else if (++room.failures <= MAX_PUBLISH_RETRIES && !room.timer) {
-        schedule(roomJid, PUBLISH_RETRY_MS)
+      } else if (++room.failures <= MAX_PUBLISH_RETRIES && !room.timer && sync.live) {
+        schedule(roomJid, room, PUBLISH_RETRY_MS)
       }
     } finally {
       if (current(roomJid, room)) {
         room.publishing = false
-        // An edit made while this publish was in flight needs its own.
-        if (!room.timer && serialize(roomJid) !== sent) schedule(roomJid)
+        if (!room.timer && sync.live && [...room.edits].some(([id, edit]) => edits.get(id) !== edit)) {
+          schedule(roomJid, room)
+        }
       }
     }
   }
 
-  async function load(roomJid: string): Promise<void> {
-    const kept = carried.get(roomJid)
-    carried.delete(roomJid)
-    const atRead = serialize(roomJid)
-    // A carried edit counts as one made during this read.
-    const room: RoomSync = { baseline: atRead, ...kept, read: false, publishing: false, failures: 0 }
-    rooms.set(roomJid, room)
+  async function read(roomJid: string, room: RoomSync): Promise<void> {
+    if (room.reading || room.server !== undefined) return
+    room.reading = true
     const result = await client.ignore.readIgnoredUsersForRoom(roomJid)
-    // With the connection lost, the phase that follows it reads the room again.
+    // Resumption reissues reads from a transport that can no longer answer them.
     if (!current(roomJid, room) || !sync.live) return
+    room.reading = false
     if (result.status === 'refused' || result.status === 'unavailable') {
       logWarn(`IgnoredUsers: read ${result.status}`)
-      // Only a change made from here on may be written over a list nobody read.
-      room.baseline = atRead
-      room.read = true
-    } else {
-      const server = (result.status === 'ok' && result.items[0]) || []
-      // An edit made while the read was in flight is newer than the server list.
-      const adopt = server.length > 0 && serialize(roomJid) === room.baseline
-      // A local list the server does not hold stays local until it changes.
-      // The baseline comes before the adoption, which notifies the store subscriber.
-      if (server.length > 0) room.baseline = JSON.stringify(server)
-      room.read = true
-      if (adopt) ignoreStore.getState().setIgnoredForRoom(roomJid, server)
+      return
     }
-    await publish(roomJid)
+    const server = result.status === 'ok' ? result.items[0] ?? [] : []
+    room.server = { users: server, replace: result.replace }
+    // An empty server may never have received this device's ignores; keep them local only.
+    if (server.length > 0) {
+      const users = applyEdits(server, room.edits)
+      const store = ignoreStore.getState()
+      if (JSON.stringify(store.getIgnoredForRoom(roomJid)) !== JSON.stringify(users)) {
+        store.setIgnoredForRoom(roomJid, users)
+      }
+    }
+    await publish(roomJid, room)
+  }
+
+  function load(roomJid: string): void {
+    let room = rooms.get(roomJid)
+    if (!room) {
+      const kept = carried.get(roomJid)
+      carried.delete(roomJid)
+      room = { edits: new Map(), ...kept, reading: false, publishing: false, uncertain: false, failures: 0 }
+      rooms.set(roomJid, room)
+    }
+    void read(roomJid, room)
   }
 
   function loadActiveRoom(): void {
     const roomJid = roomStore.getState().activeRoomJid
-    if (roomJid && sync.live && !rooms.has(roomJid)) void load(roomJid)
+    if (roomJid && sync.live) load(roomJid)
   }
 
-  /** Reads the active room if it is new to this session, and sends what is unsent. */
-  function carryOn(): void {
-    loadActiveRoom()
-    for (const roomJid of rooms.keys()) schedule(roomJid, 0)
-  }
-
-  /** Forgets a room's read and writes, keeping an edit the server may not have. */
   function carry(roomJid: string, room: RoomSync): void {
     clearTimer(room)
-    if (serialize(roomJid) !== room.baseline) carried.set(roomJid, { baseline: room.baseline, refused: room.refused })
+    if (room.edits.size) carried.set(roomJid, { edits: room.edits, refused: room.refused })
     rooms.delete(roomJid)
   }
 
@@ -201,11 +215,14 @@ export function setupIgnoreSideEffects(
     } else {
       // A new transport never answers a request made on the old one.
       for (const [roomJid, room] of [...rooms]) {
-        if (room.read) continue
+        if (!room.reading) continue
         carry(roomJid, room)
-        void load(roomJid)
+        load(roomJid)
       }
-      carryOn()
+      loadActiveRoom()
+      for (const [roomJid, room] of rooms) {
+        if (!room.reading && room.edits.size) schedule(roomJid, room, 0)
+      }
     }
   })
 
@@ -213,17 +230,24 @@ export function setupIgnoreSideEffects(
     if (next.activeRoomJid !== previous.activeRoomJid) loadActiveRoom()
   })
 
-  const unsubscribeStore = ignoreStore.subscribe((next, previous) => {
-    for (const [roomJid, room] of rooms) {
-      if (next.ignoredUsers[roomJid] === previous.ignoredUsers[roomJid]) continue
-      room.failures = 0
-      room.refused = undefined
-      if (sync.live) schedule(roomJid)
+  const unsubscribeEdits = subscribeIgnoreEdits((roomJid, identifier, edit) => {
+    if (!sync.account || status === 'disconnected' || status === 'error') return
+    const room = rooms.get(roomJid)
+    const kept = room ?? carried.get(roomJid)
+    // Before session announcement, take edits only for rooms already tracked by this account.
+    if (!sync.live && !kept) return
+    const local: RoomEdits = kept ?? { edits: new Map() }
+    local.edits.set(identifier, edit)
+    local.refused = undefined
+    if (!room) {
+      carried.set(roomJid, local)
+      return
     }
+    room.failures = 0
+    if (sync.live && !room.reading) schedule(roomJid, room)
   })
 
   // `online` is acted on at the session phase, which says whether the session is the same one.
-  let status = connectionStore.getState().status
   const unsubscribeConnection = connectionStore.subscribe((next) => {
     followAccount(next.jid)
     if (next.status === status) return
@@ -243,7 +267,7 @@ export function setupIgnoreSideEffects(
 
   return () => {
     sync.attached = false
-    unsubscribePhase(); unsubscribeRoom(); unsubscribeStore(); unsubscribeConnection()
+    unsubscribePhase(); unsubscribeRoom(); unsubscribeEdits(); unsubscribeConnection()
     // A rebind attaches again at once and keeps its requests and timers; a teardown ends the session.
     queueMicrotask(() => {
       if (sync.attached) return
