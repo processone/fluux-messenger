@@ -463,6 +463,78 @@ describe('setupConversationSyncSideEffects', () => {
       expect(server).toEqual(active)
     })
 
+    it('does not repair an identical list after a lost reply if there is no protected choice', async () => {
+      const active = [{ jid: bob, archived: false }, baseline[1]]
+      const { finish, publish } = start(active)
+      finish()
+      publish.mockRejectedValueOnce(new RequestTimeoutError(30_000))
+      chatStore.getState().archiveConversation(bob)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenNthCalledWith(1, baseline)
+      receive(active)
+      await vi.advanceTimersByTimeAsync(33_000)
+      expect(publish).toHaveBeenCalledTimes(1)
+    })
+
+    it('coalesces an outstanding repair and keeps the bounded retry delay under repeated identical notifications', async () => {
+      const active = [{ jid: bob, archived: false }, baseline[1]]
+      const { finish, publish } = start(active)
+      const timeout = new RequestTimeoutError(30_000)
+      let loseReply!: (error: Error) => void
+      publish.mockRejectedValue(timeout)
+        .mockRejectedValueOnce(timeout)
+        .mockReturnValueOnce(new Promise<void>((_, reject) => { loseReply = reject }))
+      chatStore.getState().archiveConversation(bob)
+      await vi.advanceTimersByTimeAsync(3_000)
+      chatStore.getState().unarchiveConversation(bob)
+      receive(baseline)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenNthCalledWith(2, active)
+
+      chatStore.getState().archiveConversation(bob)
+      chatStore.getState().unarchiveConversation(bob)
+      for (let i = 0; i < 3; i++) {
+        receive(active)
+        await vi.advanceTimersByTimeAsync(3_000)
+      }
+      expect(publish).toHaveBeenCalledTimes(2)
+      finish()
+      loseReply(timeout)
+      await vi.advanceTimersByTimeAsync(0)
+
+      for (let i = 0; i < 9; i++) {
+        receive(active)
+        await vi.advanceTimersByTimeAsync(3_000)
+      }
+      expect(publish).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenNthCalledWith(3, active)
+      for (let i = 0; i < 40; i++) {
+        receive(active)
+        await vi.advanceTimersByTimeAsync(3_000)
+      }
+      expect(publish).toHaveBeenCalledTimes(5)
+    })
+
+    it.each(['only rejected', 'previously published'] as const)('distinguishes a matching notification for a payload that was %s', async previous => {
+      const active = [{ jid: bob, archived: false }, baseline[1]]
+      const { finish, publish } = start()
+      if (previous === 'previously published') {
+        chatStore.getState().unarchiveConversation(bob)
+        await vi.advanceTimersByTimeAsync(3_000)
+        receive(baseline)
+      }
+      publish.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { name: 'StanzaError' }))
+      chatStore.getState().unarchiveConversation(bob)
+      await vi.advanceTimersByTimeAsync(3_000)
+      chatStore.getState().archiveConversation(bob)
+      chatStore.getState().unarchiveConversation(bob)
+      finish()
+      receive(active)
+      receive(baseline)
+      expect(archived(bob)).toBe(previous === 'only rejected')
+    })
+
     it.each(['before', 'after'] as const)('uses the read requested %s the lost reply only if it resolves the uncertainty', async when => {
       const active = [{ jid: bob, archived: false }, baseline[1]]
       const { finish, publish } = start(active)

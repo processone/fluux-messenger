@@ -93,7 +93,8 @@ already confirms the flag with no conflicting write still pending. A matching
 notification that could echo an older publication does not confirm a newer
 choice, but a current reconnect read can. A publish that receives no answer
 leaves the baseline uncertain until a subsequent read or write confirms the
-server state. An explicit error response is not a successful write. Later
+server state. A rejected attempt does not count as a possible echo. The SDK
+does not repeat an identical repair while the latest write is in flight. Later
 remote edits can apply normally after confirmation. The SDK compares against
 the unmodified server list when deciding what to publish.
 
