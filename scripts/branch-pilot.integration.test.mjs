@@ -107,6 +107,7 @@ test('standalone keyboard inputs select their actual configured engines', async 
     'apps/fluux/src/hooks/useModalViewport.ts',
     'apps/fluux/src/components/ModalShell.tsx',
     'apps/fluux/src/components/DialogFormActions.tsx',
+    'apps/fluux/src/components/UpdateModal.tsx',
     'apps/fluux/src/index.css',
   ]) {
     assert.deepEqual(await selectProjects([file], projects), ['modal-keyboard-chromium', 'modal-keyboard-webkit'], file)
