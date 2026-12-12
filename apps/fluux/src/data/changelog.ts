@@ -76,6 +76,7 @@ export const changelog: ChangelogEntry[] = [
         'When you copy several messages, the date headings use the language and date format you use in Fluux',
         'Web: Fluux now prepares offline access on the first online visit in a fresh Chromium profile',
         'XMPP console: Enter and Space open or close the selected packet once per keypress, and Server Information keeps keyboard focus when it opens',
+        'Desktop: after you press Update Now, Tab stays inside the update dialog while the update downloads and when Restart Now appears',
       ],
     }],
   },

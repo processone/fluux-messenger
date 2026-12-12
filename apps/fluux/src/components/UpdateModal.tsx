@@ -1,3 +1,4 @@
+import { useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Download, RefreshCw, CheckCircle, AlertCircle } from 'lucide-react'
 import { Tooltip } from './Tooltip'
@@ -13,6 +14,7 @@ interface UpdateModalProps {
 
 export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: UpdateModalProps) {
   const { t } = useTranslation()
+  const headingRef = useRef<HTMLHeadingElement>(null)
 
   return (
     <ModalOverlay
@@ -24,7 +26,7 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
         <>
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-fluux-hover">
-          <h2 className="text-lg font-semibold text-fluux-text">{t('update.title')}</h2>
+          <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-fluux-text no-focus-ring">{t('update.title')}</h2>
           {!state.downloading && (
             <Tooltip content={t('common.close')}>
               <button
@@ -126,7 +128,11 @@ export function UpdateModal({ state, onDownload, onRelaunch, onDismiss }: Update
                 </button>
                 <button
                   type="button"
-                  onClick={onDownload}
+                  onClick={() => {
+                    // The focused action disappears during download; the title survives both transitions.
+                    headingRef.current?.focus({ preventScroll: true })
+                    onDownload()
+                  }}
                   className="flex-1 flex items-center justify-center gap-2 px-4 py-2 bg-fluux-brand text-fluux-text-on-accent rounded-lg hover:bg-fluux-brand/90 transition-colors"
                 >
                   <Download className="size-4" />

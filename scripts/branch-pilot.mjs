@@ -20,7 +20,7 @@ export function classify(files) {
     if (file === 'e2e/playwright.e2e.config.ts') configurationChanged = true
     if (['e2e/harness/installGuard.ts', 'scripts/check-install-lock.mjs'].includes(file)) { allBrowsers = true; modal = true }
     if (['e2e/modal-keyboard.ts', 'e2e/playwright.modal-keyboard.config.ts'].includes(file)) modal = true
-    if (file === 'apps/fluux/src/components/XmppConsole.tsx') modal = true
+    if (/^apps\/fluux\/src\/components\/(XmppConsole|UpdateModal)\.tsx$/.test(file)) modal = true
     if (file.startsWith('e2e/fixtures/media/')) suites.add('scroll-media-boxes')
     if (/^(scripts\/branch-pilot|scripts\/fixtures\/branch-pilot-projects\.json|\.github\/workflows\/branch-pilot)/.test(file)) suites.add('harness-navigate-room')
     if (!file.startsWith('apps/fluux/src/') || /\.test\.[cm]?[jt]sx?$/.test(file)) continue
