@@ -194,7 +194,7 @@ for (const virtualized of [false, true]) {
     const fixture = await openRoom(page, 1280, true, virtualized)
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByRole('button', { name: 'Privacy', exact: true }).click()
-    await expect(page.getByRole('group', { name: 'Auto-download media', exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Privacy', exact: true })).toBeVisible()
     await expect(page.getByRole('switch', { name: 'Share room read positions', exact: true })).toHaveCount(0)
     await page.locator('[data-nav="rooms"]').click()
     await expect(page.locator(`[data-conversation-thread="${LAUNCH_ROOM}"] [data-message-row-id][data-stanza-id="${fixture.old}"]`)).toBeVisible()
