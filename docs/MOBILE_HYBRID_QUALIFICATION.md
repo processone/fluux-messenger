@@ -25,8 +25,9 @@ including the ARM64 device and simulator Rust targets and `llvm-tools`.
 npm ci
 npm run tauri:ios:init
 npm run tauri:ios:icons -w @xmpp/fluux
-printf 'FLUUX_IOS_XMPP_TLS = level3\n' > "$WORK/mobile-hybrid.xcconfig"
-XCODE_XCCONFIG_FILE="$WORK/mobile-hybrid.xcconfig" npm exec -w @xmpp/fluux -- tauri ios build \
+npm run build:sdk
+npm run build -w @fluux/omemo
+TAURI_FLUUX_IOS_XMPP_TLS=level3 npm exec -w @xmpp/fluux -- tauri ios build \
   --target aarch64 --features ios-level3-qualified --ci --no-sign --archive-only
 ```
 
@@ -34,13 +35,13 @@ This selects the release profile and archives the app with its notification
 extension without signing or exporting an IPA. For a separate simulator link
 check, use `--target aarch64-sim`. Inspect the device and simulator app and
 notification-extension binaries, deployment targets and linked provider. The
-app checks that its Cargo features match the archive-wide `FLUUX_IOS_XMPP_TLS`
-setting and that the built notification extension reports the same effective
-mode. The extension sets its Cargo features from that mode. Use neither
-override for rollback. For provider linkage without enabling Level 3, set
-`FLUUX_IOS_XMPP_TLS = hybrid-provider` in the archive's xcconfig and use
-`--features mobile-hybrid-crypto`. A mismatch is a build error, not a way to run
-one iPhone process with a weaker floor.
+app checks that its Cargo features and both Xcode targets agree with the
+archive-wide `TAURI_FLUUX_IOS_XMPP_TLS` mode. Tauri forwards this variable to
+Xcode and Cargo; it does not forward `XCODE_XCCONFIG_FILE`. The extension sets
+its Cargo features from the resolved Xcode mode. For rollback, omit both the
+mode and the Cargo feature. For provider linkage without Level 3, set
+`TAURI_FLUUX_IOS_XMPP_TLS=hybrid-provider` and use `--features mobile-hybrid-crypto`.
+A mismatch stops the build.
 
 ### Android
 

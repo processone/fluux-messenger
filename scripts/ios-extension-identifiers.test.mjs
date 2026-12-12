@@ -68,11 +68,14 @@ test('rejects a notification extension whose built TLS mode differs from the app
   mkdirSync(extension)
   const plist = join(extension, 'Info.plist')
   const script = join(app, 'src-tauri/mobile/ios/check-notification-preview-tls.sh')
-  const check = mode => spawnSync('sh', [script], { encoding: 'utf8', env: { ...process.env,
-    BUILT_PRODUCTS_DIR: dir, FLUUX_IOS_XMPP_TLS: mode } })
+  const check = (mode, archive = mode) => spawnSync('sh', [script], { encoding: 'utf8', env: { ...process.env,
+    BUILT_PRODUCTS_DIR: dir, FLUUX_IOS_XMPP_TLS: mode, TAURI_FLUUX_IOS_XMPP_TLS: archive } })
   assert.notEqual(check('level3').status, 0)
   execFileSync('/usr/bin/plutil', ['-create', 'xml1', plist])
   execFileSync('/usr/bin/plutil', ['-insert', 'FluuxXmppTlsMode', '-string', 'ring', plist])
+  const weakened = check('ring', 'level3')
+  assert.equal(weakened.status, 1)
+  assert.match(weakened.stderr, /differs between archive \(level3\) and app \(ring\)/)
   for (const [mode, other] of [['ring', 'level3'], ['level3', 'ring']]) {
     execFileSync('/usr/bin/plutil', ['-replace', 'FluuxXmppTlsMode', '-string', mode, plist])
     assert.equal(check(mode).status, 0)
@@ -162,7 +165,9 @@ function generateMetadata(dir) {
   const template = readFileSync(join(app, 'src-tauri/mobile/ios/project.yml'), 'utf8')
   const version = JSON.parse(readFileSync(join(app, 'src-tauri/tauri.conf.json'))).version
   const names = ['{{app.name}}_iOS', ...targets.slice(1)]
-  let spec = 'name: fluux\ntargets:\n'
+  const settings = template.match(/^settings:\n(?:^ +[^\n]*\n)+/m)?.[0]
+  assert.ok(settings, 'Project-wide settings must be included in the generated metadata fixture')
+  let spec = `name: fluux\n${settings}targets:\n`
   for (const [index, name] of names.entries()) {
     const start = template.indexOf(`  ${name}:\n`)
     assert.notEqual(start, -1, name)
@@ -246,5 +251,26 @@ test('real XcodeGen metadata isolates demo groups and links across successful an
       assertGeneratedMetadata(dir, prod)
       assertGeneratedProject(dir, prod, prod)
     })
+  }
+})
+
+// FLM-1529: Xcode must resolve the Tauri-forwarded input for both targets.
+test('resolves one archive TLS mode for the app and notification extension', { skip: process.platform !== 'darwin' }, t => {
+  const dir = scratch(t)
+  generateMetadata(dir)
+  const project = join(dir, 'fluux.xcodeproj')
+  const modes = ['ring', 'hybrid-provider', 'level3']
+  for (const mode of modes) {
+    const env = { ...process.env }
+    delete env.XCODE_XCCONFIG_FILE
+    delete env.TAURI_FLUUX_IOS_XMPP_TLS
+    if (mode !== 'ring') env.TAURI_FLUUX_IOS_XMPP_TLS = mode
+    for (const target of ['fluux_iOS', 'FluuxNotification']) {
+      const output = execFileSync('xcodebuild', ['-project', project, '-target', target,
+        '-configuration', 'Release', '-sdk', 'iphoneos', '-showBuildSettings', '-json'],
+      { encoding: 'utf8', env, timeout: 30000 })
+      const settings = JSON.parse(output).find(row => row.target === target).buildSettings
+      assert.equal(settings.FLUUX_IOS_XMPP_TLS, mode, target)
+    }
   }
 })

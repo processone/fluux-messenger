@@ -10,7 +10,8 @@ configs:
   release: release
 settings:
   base:
-    FLUUX_IOS_XMPP_TLS: ring
+    # Tauri forwards its prefixed environment into xcodebuild and Cargo.
+    FLUUX_IOS_XMPP_TLS: "$(TAURI_FLUUX_IOS_XMPP_TLS:default=ring)"
 settingGroups:
   app:
     base:
