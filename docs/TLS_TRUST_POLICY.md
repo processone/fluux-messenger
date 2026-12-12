@@ -136,13 +136,13 @@ enforcement remain outside this desktop change.
 ## Mobile enforcement
 
 iOS and Android compile the same gate as desktop and keep their own verifier: Apple
-trust on iOS, bundled Mozilla roots on Android. Both use ring, which offers no hybrid
-group, so Level 3 refuses to build a connector there. A mobile build lists numbered
-levels only with the `mobile-minimum-qualified` feature, which stays off until the
-classical floors have device proof, and then lists Levels 1 and 2 only: Level 3 needs
-its own qualified hybrid build. Before the app reports its levels, the interface
-decides nothing; a saved floor that the build cannot offer fails closed and stays
-visible so it can be changed explicitly.
+trust on iOS, bundled Mozilla roots on Android. The iOS and Android build
+configurations enable `mobile-minimum-qualified`, so both apps list No minimum,
+Level 1 and Level 2. No minimum remains the default. Both use ring, which offers no
+hybrid group, so Level 3 is not listed and needs its own qualified hybrid build.
+Before the app reports its levels, the interface decides nothing; a saved floor
+that the build cannot offer fails closed and stays visible so it can be changed
+explicitly.
 
 Two processes act on the floor, each with its own authority. Provisioning and
 invalidation run in the app, which records each account's floor natively with a
