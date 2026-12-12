@@ -451,7 +451,7 @@ describe('SessionLifecycleEngine', () => {
       emitSessionPhase.mockImplementation(phase => client._emit('sessionPhase', phase))
       let finish!: () => void
       const delayed = new Promise<void>(resolve => { finish = resolve })
-      let setup: Promise<void>
+      let setup: Promise<void | boolean>
       if (path === 'fresh setup') {
         modules.roster.fetchRoster.mockReturnValue(delayed)
         modules.conversationSync.fetchConversations.mockResolvedValue(serverList)
