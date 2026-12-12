@@ -15,9 +15,10 @@ FLUUX_SHARE_RESULTS=/absolute/path/outside/project/share-results \
 ```
 
 The default runtime is iOS 26.5. Override `FLUUX_SHARE_RUNTIME` with an installed
-CoreSimulator runtime identifier to exercise another version. The runner creates
-and deletes only its own simulator and temporary build directory. It disables
-signing; it never invokes signing or keychain commands.
+CoreSimulator runtime identifier to exercise another version. Both fixture apps
+use the UIKit scene lifecycle required by the iOS 27 SDK. The runner creates and
+deletes only its own simulator and temporary build directory. It disables signing;
+it never invokes signing or keychain commands.
 
 The shared activity selector waits until the activity exists, is enabled, and is
 hittable before one tap. A cold share sheet can advertise its activity before it
