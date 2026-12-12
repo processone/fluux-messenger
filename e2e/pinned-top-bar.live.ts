@@ -2,14 +2,15 @@ import { readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 // @ts-expect-error @xmpp/client ships no type declarations; the live proof only needs the loose shape used below.
 import { client as xmppClient, xml } from '@xmpp/client'
-import { test, expect, type Browser, type Page } from '@playwright/test'
+import { test, expect, type Browser, type Locator, type Page } from '@playwright/test'
 
-// Live proof of synced pinned conversations against a disposable local ejabberd (loopback only):
-// two real app clients of one account and scripted peers; the private node is read back from the server.
+// Live pin and archive checks against disposable loopback ejabberd: both app clients
+// share one account, and a separate client reads the private items back from the server.
 //
 //   FLUUX_LIVE_APP=http://127.0.0.1:4395 FLUUX_LIVE_ACCOUNTS=/path/accounts.json FLUUX_LIVE_EVIDENCE=/path/dir \
 //     npx playwright test --config e2e/playwright.pinned-live.config.ts
 // accounts.json: { "ws": "ws://127.0.0.1:PORT/ws", "users": { "alice"|"bob"|"carol"|"dave": { "jid", "password" } } }
+// Set FLUUX_LIVE_VIDEO to a scratch directory to record the delayed touch journey.
 const accountsFile = process.env.FLUUX_LIVE_ACCOUNTS
 test.skip(!accountsFile, 'FLUUX_LIVE_ACCOUNTS is not set')
 const config = accountsFile ? JSON.parse(readFileSync(accountsFile, 'utf8')) as {
@@ -32,10 +33,13 @@ type Pin = { jid: string; kind: 'chat' | 'room' }
 const chatPin = (name: string): Pin => ({ jid: `${name}@localhost`, kind: 'chat' })
 const roomPin: Pin = { jid: ROOM, kind: 'room' }
 
-async function connect(browser: Browser, touch = false) {
+async function connect(browser: Browser, touch = false, videoDir?: string) {
   const { jid, password } = config!.users.alice
   const viewport = touch ? { width: 390, height: 844 } : { width: 1280, height: 800 }
-  const context = await browser.newContext({ viewport, hasTouch: touch, isMobile: touch })
+  const context = await browser.newContext({
+    viewport, hasTouch: touch, isMobile: touch,
+    ...(videoDir && { recordVideo: { dir: videoDir, size: viewport } }),
+  })
   const page = await context.newPage()
   const frames: string[] = []
   page.on('websocket', ws => ws.on('framesent', f => { if (typeof f.payload === 'string') frames.push(f.payload) }))
@@ -105,15 +109,19 @@ async function shot(page: Page, name: string) {
   if (!evidence || test.info().repeatEachIndex !== 0) return
   await sidebar(page).screenshot({ path: `${evidence}/pinned-live-${name}.png` })
 }
+async function openTouchRowMenu(row: Locator, action: Locator) {
+  await expect(row).toBeInViewport()
+  const box = (await row.boundingBox())!
+  const contact = { identifier: 1, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }
+  await row.dispatchEvent('touchstart', { touches: [contact], changedTouches: [contact] })
+  await expect(action).toBeVisible()
+  expect(await row.evaluate(el => !el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true })))).toBe(true)
+}
+
 async function pinFromRow(page: Page, row: ReturnType<typeof chatRow>, kind: Pin['kind'], touch = false) {
   const pin = page.getByRole('button', { name: `Pin ${kind}`, exact: true })
   if (touch) {
-    await expect(row).toBeInViewport()
-    const box = (await row.boundingBox())!
-    const contact = { identifier: 1, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 }
-    await row.dispatchEvent('touchstart', { touches: [contact], changedTouches: [contact] })
-    await expect(pin).toBeVisible()
-    expect(await row.evaluate(el => !el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true })))).toBe(true)
+    await openTouchRowMenu(row, pin)
     await expect(marker(row)).toHaveCount(0)
     await expect(pin).toBeVisible()
     await pin.tap()
@@ -294,3 +302,180 @@ test('a server-confirmed archived pin stays in Archive after touch reload', asyn
     await reader.stop(); await bob.stop(); await carol.stop()
   }
 })
+
+function isConversationListRequest(frame: string) {
+  return frame.includes('<items ') && frame.includes(`node="${CONVERSATIONS}"`)
+}
+
+async function holdReconnectConversationList(page: Page, direction: 'request' | 'response') {
+  let held: string | undefined
+  let liveList: string | undefined
+  let release: (() => void) | undefined
+  let released = false
+  const iqId = (frame: string) => /^<iq\b[^>]*\sid=(['"])([^'"]+)\1/.exec(frame)?.[2]
+  await page.routeWebSocket(config!.ws, socket => {
+    const server = socket.connectToServer()
+    let requestId: string | undefined
+    const queued: Array<string | Buffer> = []
+    const toServer = direction === 'request'
+    // Queue subsequent frames in the same direction to preserve XEP-0198 ordering.
+    socket.onMessage(frame => {
+      if (!released && !requestId && typeof frame === 'string' && isConversationListRequest(frame)) {
+        requestId = iqId(frame)
+        if (toServer) held = frame
+      }
+      if (!released && toServer && held) queued.push(frame)
+      else server.send(frame)
+    })
+    server.onMessage(frame => {
+      if (!released && typeof frame === 'string') {
+        if (frame.includes(`${PUBSUB}#event`) && frame.includes(CONVERSATIONS)) liveList = frame
+        if (!toServer && !held && requestId && iqId(frame) === requestId) held = frame
+      }
+      if (!released && !toServer && held) queued.push(frame)
+      else socket.send(frame)
+    })
+    release = () => {
+      released = true
+      for (const frame of queued.splice(0)) (toServer ? server : socket).send(frame)
+    }
+  })
+  return { held: () => held, liveList: () => liveList, release: () => release?.() }
+}
+
+for (const timing of ['ordinary response', 'late response', 'live notification'] as const) {
+  test(`touch Unarchive after reconnect keeps both clients in sync (${timing})`, async ({ browser }) => {
+    const late = timing === 'late response'
+    const overlap = timing === 'live notification'
+    const tag = overlap ? 'unarchive-live-overlap' : late ? 'unarchive-late' : 'unarchive-ordinary'
+    const jid = 'bob@localhost'
+    const reader = await script('alice')
+    const bob = await script('bob')
+    const carol = await script('carol')
+    const contacts = [jid, 'carol@localhost']
+    for (const jid of contacts) {
+      await reader.c.iqCaller.request(xml('iq', { type: 'set' }, xml('query', { xmlns: 'jabber:iq:roster' }, xml('item', { jid }))))
+    }
+    await reader.c.iqCaller.request(xml('iq', { type: 'set' }, xml('pubsub', { xmlns: PUBSUB },
+      xml('publish', { node: CONVERSATIONS }, xml('item', { id: 'current' }, xml('conversations', { xmlns: CONVERSATIONS },
+        ...contacts.map(jid => xml('conversation', { jid }))))),
+      xml('publish-options', {}, xml('x', { xmlns: 'jabber:x:data', type: 'submit' },
+        xml('field', { var: 'FORM_TYPE', type: 'hidden' }, xml('value', {}, `${PUBSUB}#publish-options`)),
+        xml('field', { var: 'pubsub#persist_items' }, xml('value', {}, 'true')),
+        xml('field', { var: 'pubsub#access_model' }, xml('value', {}, 'whitelist')))))))
+    const desktop = await connect(browser)
+    const touch = await connect(browser, true, late ? process.env.FLUUX_LIVE_VIDEO : undefined)
+    const a = desktop.page
+    const b = touch.page
+    let document = 0
+    let fetchedListDocument = -1
+    b.on('framenavigated', frame => { if (frame === b.mainFrame()) document++ })
+    b.on('console', message => {
+      if (/^\[Fluux\] Conversation sync: merged \d+ conversations from reconnect fetch$/.test(message.text())) fetchedListDocument = document
+    })
+    const listCheckpoint = () => ({ frames: touch.frames.length, document })
+    const waitForReconnectFetch = async (checkpoint: ReturnType<typeof listCheckpoint>) => {
+      await expect.poll(() => touch.frames.slice(checkpoint.frames).some(isConversationListRequest)).toBe(true)
+      await expect.poll(() => fetchedListDocument).toBeGreaterThan(checkpoint.document)
+    }
+    const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
+    const messages = (page: Page) => page.getByRole('heading', { name: 'Messages', exact: true })
+    const bobPreview = 'Would Thursday work for the review?'
+    const carolPreview = 'The release checklist is ready.'
+    try {
+      for (const client of [desktop, touch]) {
+        await expect.poll(() => client.frames.some(frame => /^<presence[ >]/.test(frame))).toBe(true)
+      }
+      await bob.say('alice', bobPreview)
+      await carol.say('alice', carolPreview)
+      for (const page of [a, b]) {
+        await expect(chatRow(page, 'bob').getByText(bobPreview, { exact: true })).toBeVisible()
+        await expect(chatRow(page, 'carol').getByText(carolPreview, { exact: true })).toBeVisible()
+      }
+      const archiveFromDesktop = async (peer: string) => {
+        await chatRow(a, peer).click({ button: 'right' })
+        await button(a, 'Archive').click()
+      }
+      await archiveFromDesktop('bob')
+      await expect.poll(() => reader.archived(jid)).toBe(true)
+      for (const page of [a, b]) await expect(chatRow(page, 'bob')).toHaveCount(0)
+      console.log(`${timing}: both clients and ejabberd confirmed the archive`)
+
+      const delayed = late || overlap ? await holdReconnectConversationList(b, overlap ? 'request' : 'response') : undefined
+      const firstReconnect = listCheckpoint()
+      await b.reload()
+      if (!delayed) await waitForReconnectFetch(firstReconnect)
+      await expect(messages(b)).toBeVisible()
+      await expect(chatRow(b, 'carol')).toBeVisible()
+      await expect(chatRow(b, 'bob')).toHaveCount(0)
+      await button(b, 'Show archived conversations').tap()
+      await expect(chatRow(b, 'bob')).toBeVisible()
+      await shot(b, `${tag}-archive`)
+      const unarchive = button(b, 'Unarchive')
+      await openTouchRowMenu(chatRow(b, 'bob'), unarchive)
+      await shot(b, `${tag}-menu`)
+      const bobArchived = /<conversation [^>]*jid=['"]bob@localhost['"][^>]*archived=['"]true['"]/
+      if (delayed) {
+        if (overlap) await expect.poll(() => delayed.held()?.includes(CONVERSATIONS)).toBe(true)
+        else await expect.poll(delayed.held).toMatch(bobArchived)
+      }
+      await unarchive.tap()
+      await expect(chatRow(b, 'bob')).toHaveCount(0)
+      await button(b, 'Show active conversations').tap()
+      await expect(messages(b)).toBeVisible()
+      await expect(chatRow(b, 'bob')).toBeVisible()
+      console.log(`${timing}: touch moved Bob to Messages${late ? ' before delivery of the archived server snapshot' : ''}`)
+
+      try {
+        if (overlap && delayed) {
+          await archiveFromDesktop('carol')
+          await expect.poll(delayed.liveList).toMatch(bobArchived)
+          await expect.poll(delayed.liveList).toMatch(/<conversation [^>]*jid=['"]carol@localhost['"][^>]*archived=['"]true['"]/)
+          await expect(chatRow(b, 'carol')).toHaveCount(0)
+          console.log('live notification: desktop archived Carol; the full list still showed Bob archived')
+          await expect(chatRow(b, 'bob')).toBeVisible()
+        }
+        delayed?.release()
+        if (late) await waitForReconnectFetch(firstReconnect)
+        await expect.poll(() => reader.archived(jid)).toBe(false)
+        for (const page of [a, b]) {
+          await expect(chatRow(page, 'bob')).toHaveCount(1)
+          await expect(chatRow(page, 'bob')).toBeVisible()
+        }
+      } finally {
+        await shot(b, `${tag}-touch-messages`)
+        await shot(a, `${tag}-desktop-messages`)
+      }
+      console.log(`${timing}: Bob is active in the actual server item and visible once in both clients`)
+      if (overlap) {
+        await expect.poll(() => reader.archived('carol@localhost')).toBe(true)
+        for (const page of [a, b]) {
+          await expect(chatRow(page, 'carol')).toHaveCount(0)
+          await button(page, 'Show archived conversations').click()
+          await expect(chatRow(page, 'carol')).toBeVisible()
+          await expect(chatRow(page, 'bob')).toHaveCount(0)
+        }
+        await shot(b, `${tag}-touch-archive`)
+        await button(a, 'Show active conversations').click()
+        // Use the same touch session so a reload cannot mask uncleared protection.
+        await archiveFromDesktop('bob')
+        await expect.poll(() => reader.archived(jid)).toBe(true)
+        await expect(chatRow(b, 'bob')).toBeVisible()
+        await expect(chatRow(a, 'bob')).toHaveCount(0)
+        console.log('live notification: both choices synchronized; a later desktop archive of Bob applied on touch without reload')
+        return
+      }
+      const secondReconnect = listCheckpoint()
+      await b.reload()
+      await waitForReconnectFetch(secondReconnect)
+      await expect(messages(b)).toBeVisible()
+      await expect(chatRow(b, 'bob')).toBeVisible()
+      await button(b, 'Show archived conversations').tap()
+      await expect(chatRow(b, 'bob')).toHaveCount(0)
+      await expect.poll(() => reader.archived(jid)).toBe(false)
+      console.log(`${timing}: after the second reconnect, Bob is still in Messages and not Archive`)
+    } finally {
+      await Promise.all([desktop.context.close(), touch.context.close(), reader.stop(), bob.stop(), carol.stop()])
+    }
+  })
+}

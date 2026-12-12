@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest'
-import { chatStore, _resetChatArchiveSavesForTesting } from './chatStore'
+import { captureReconnectArchiveConfirmation, chatStore, _resetChatArchiveSavesForTesting } from './chatStore'
 import type { Message, Conversation, ConversationMetadata } from '../core/types'
 import { getLocalPart } from '../core/jid'
 import { _resetStorageScopeForTesting, setStorageScopeJid, getStorageScopeJid } from '../utils/storageScope'
@@ -3495,6 +3495,58 @@ describe('chatStore', () => {
 
       expect(chatStore.getState().isArchived('alice@example.com')).toBe(false)
       expect(chatStore.getState().archivedConversations.has('alice@example.com')).toBe(false)
+    })
+
+    it('discards pending archive choices and the capture when clearing chat data', () => {
+      const id = 'alice@example.com'
+      const conversation = createConversation(id)
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
+      chatStore.getState().beginReconnectArchiveCapture()
+      chatStore.getState().unarchiveConversation(id)
+
+      chatStore.getState().reset()
+
+      chatStore.getState().addConversation(conversation)
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
+      expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([id])
+      chatStore.getState().archiveConversation(id)
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: false }])
+      expect(chatStore.getState().conversationSidebarIds()).toEqual([id])
+    })
+
+    it('protects an explicit Archive until the server confirms the choice', () => {
+      const id = 'alice@example.com'
+      const conversation = createConversation(id)
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
+      const capture = chatStore.getState().beginReconnectArchiveCapture()
+      chatStore.getState().archiveConversation(id)
+      capture.finish()
+
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: false }])
+      expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([id])
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: false }])
+      expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([id])
+      captureReconnectArchiveConfirmation([{ jid: id, archived: true }])()
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: false }])
+      expect(chatStore.getState().conversationSidebarIds()).toEqual([id])
+    })
+
+    it('does not settle a newer choice with a successful publish of an older identical flag', () => {
+      const id = 'alice@example.com'
+      const conversation = createConversation(id)
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
+      const capture = chatStore.getState().beginReconnectArchiveCapture()
+      chatStore.getState().unarchiveConversation(id)
+      const confirmOlderPublish = captureReconnectArchiveConfirmation([{ jid: id, archived: false }])
+      capture.finish()
+      chatStore.getState().archiveConversation(id)
+      chatStore.getState().unarchiveConversation(id)
+
+      confirmOlderPublish()
+      chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
+
+      expect(chatStore.getState().conversationSidebarIds()).toEqual([id])
     })
 
     it('should return false for non-archived conversation', () => {

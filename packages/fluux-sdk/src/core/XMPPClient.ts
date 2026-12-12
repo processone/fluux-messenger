@@ -167,7 +167,7 @@ interface InternalSurface {
   savedMessages: SavedMessages
   pinnedConversations: PinnedConversations
   /** Fetches and merges the conversation list outside a fresh session's setup. */
-  refreshConversationList(): Promise<void>
+  refreshConversationList(reason?: 'readback'): Promise<boolean>
   /**
    * Resolves once the server has answered a ping sent now and the encrypted
    * messages received before that answer are decrypted, or after the timeout.
@@ -819,7 +819,7 @@ export class XMPPClient {
     this.#internal = {
       on: (event, handler) => this.subscribeToBus(event, handler as ClientEvents[typeof event]),
       mam, mds, conversationSync, savedMessages, pinnedConversations, entityTime, lastActivity, pubsub,
-      refreshConversationList: () => this.sessionLifecycle.refreshConversationList(),
+      refreshConversationList: (reason) => this.sessionLifecycle.refreshConversationList(reason),
       waitForReplayIngested: (timeoutMs) => this.waitForReplayIngested(timeoutMs),
     }
     internalSurfaces.set(this, this.#internal)
@@ -845,7 +845,7 @@ export class XMPPClient {
       emitSessionPhase: (phase) => this.emit('sessionPhase', phase),
       emitFreshSessionInputsReady: (generation) => this.emit('freshSessionInputsReady', generation),
       emitFreshSessionDiscoverySettled: (generation) => this.emit('freshSessionDiscoverySettled', generation),
-      emitConversationListReady: (conversations) => this.emit('conversationListReady', conversations),
+      emitConversationListReady: (...args) => this.emit('conversationListReady', ...args),
       connectPresence: () => this.presenceActor.send({ type: 'CONNECT' }),
     })
 

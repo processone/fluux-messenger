@@ -15,6 +15,7 @@
  * transport — are getters so the engine always sees the live value.
  */
 import { xml, Element, Client } from '@xmpp/client'
+import type { ClientEvents } from './types/client'
 import type { Discovery } from './modules/Discovery'
 import type { Admin } from './modules/Admin'
 import type { Roster } from './modules/Roster'
@@ -66,7 +67,7 @@ export interface SessionLifecycleDeps {
   emitFreshSessionInputsReady: (generation: number) => void
   /** Discovery finished, including failure or a response without capability data. */
   emitFreshSessionDiscoverySettled: (generation: number) => void
-  emitConversationListReady: (conversations: SyncedConversation[]) => void
+  emitConversationListReady: ClientEvents['conversationListReady']
   /** Transition the presence machine to connected (`CONNECT`). */
   connectPresence: () => void
 }
@@ -540,46 +541,58 @@ export class SessionLifecycleEngine {
 
   private async loadFreshSessionInputs(gen: number, iqTimeout: number): Promise<void> {
     const revision = this.conversationListRevision
-    const [roster, list] = await Promise.allSettled([
-      this.deps.roster.fetchRoster(iqTimeout),
-      this.deps.conversationSync.fetchConversations(iqTimeout),
-    ])
-    if (this.isSessionSuperseded(gen, 'Fresh session aborted after loading inputs')) return
+    const capture = this.deps.getStores()?.chat.beginReconnectArchiveCapture?.()
+    try {
+      const [roster, list] = await Promise.allSettled([
+        this.deps.roster.fetchRoster(iqTimeout),
+        this.deps.conversationSync.fetchConversations(iqTimeout),
+      ])
+      if (this.isSessionSuperseded(gen, 'Fresh session aborted after loading inputs')) return
 
-    if (list.status === 'fulfilled' && list.value !== null) {
-      this.mergeServerConversations(list.value, revision)
+      if (list.status === 'fulfilled' && list.value !== null && (!capture || capture.isCurrent())) {
+        this.mergeServerConversations(list.value, { revision })
+      }
+      this.deps.emitFreshSessionInputsReady(gen)
+      if (roster.status === 'rejected') throw roster.reason
+    } finally {
+      capture?.finish()
     }
-    this.deps.emitFreshSessionInputsReady(gen)
-    if (roster.status === 'rejected') throw roster.reason
   }
 
-  /**
-   * Fetch the conversation list and merge it, for a session that resumed
-   * without the baseline of the session it resumes.
-   */
-  async refreshConversationList(timeoutMs = FRESH_SESSION_IQ_TIMEOUT_MS): Promise<void> {
+  /** Return whether the fetch established a current baseline. */
+  async refreshConversationList(reason?: 'readback', timeoutMs = FRESH_SESSION_IQ_TIMEOUT_MS): Promise<boolean> {
+    const gen = this.sessionGeneration
     const revision = this.conversationListRevision
-    const list = await this.deps.conversationSync.fetchConversations(timeoutMs)
-    if (list !== null) this.mergeServerConversations(list, revision)
+    const capture = this.deps.getStores()?.chat.beginReconnectArchiveCapture?.()
+    try {
+      const list = await this.deps.conversationSync.fetchConversations(timeoutMs)
+      if (list !== null && !this.isSessionStale(gen) && (!capture || capture.isCurrent())) {
+        return this.mergeServerConversations(list, { revision, reason })
+      }
+      return false
+    } finally {
+      capture?.finish()
+    }
   }
 
   /**
    * Merge server-side conversation list into the local chatStore.
    *
    * Reconciliation rules live in docs/XEP-CONVERSATION_SYNC.md. A fetched
-   * snapshot carries the revision from before its request so a live list
-   * received while it waited cannot be overwritten.
+   * snapshot carries the revision from before its request so it cannot
+   * overwrite a newer live list. The store protects pending local choices
+   * against both kinds of list.
    */
   mergeServerConversations(
     serverConvs: SyncedConversation[],
-    revision = this.conversationListRevision,
-  ): void {
-    if (revision !== this.conversationListRevision) return
+    fetch?: { revision: number; reason?: 'readback' },
+  ): boolean {
+    if (fetch && fetch.revision !== this.conversationListRevision) return false
     this.conversationListRevision += 1
     const stores = this.deps.getStores()
     const chat = stores?.chat
     const roster = stores?.roster
-    if (!chat) return
+    if (!chat) return false
 
     // Build batch: resolve names upfront, then apply all in a single store update
     const batch = serverConvs.map((serverConv) => {
@@ -593,9 +606,15 @@ export class SessionLifecycleEngine {
       }
     })
 
-    chat.mergeServerConversations(batch)
-    this.deps.emitConversationListReady(serverConvs)
-    logInfo(`Conversation sync: merged ${serverConvs.length} conversations from server`)
+    if (fetch?.reason === 'readback') chat.mergeServerConversations(batch, true)
+    else chat.mergeServerConversations(batch)
+    if (fetch) {
+      this.deps.emitConversationListReady(serverConvs, fetch.reason ?? 'reconnect')
+    } else {
+      this.deps.emitConversationListReady(serverConvs)
+    }
+    logInfo(`Conversation sync: merged ${serverConvs.length} conversations from ${fetch?.reason ?? (fetch ? 'reconnect fetch' : 'live notification')}`)
+    return true
   }
 
   private enableCarbons(): void {
