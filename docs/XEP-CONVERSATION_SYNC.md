@@ -107,10 +107,10 @@ server baseline.
 The SDK sends only one write at a time and builds the next list from current
 local state rather than queuing an old payload. If an archive flag changes
 while that write is outstanding, an echo or readback of its older flag does
-not replace the newer value. Distinct live notifications still merge untouched
-rows. Deduplication compares against
-the unmodified server list or a write the server acknowledged, not local state
-captured at connection time. Reads used to resolve a write start after it
+not replace the newer value. Each confirmed row accepts later remote changes
+immediately, even while other rows still need correction. Deduplication
+compares against the unmodified server list or a write the server acknowledged,
+not local state captured at connection time. Reads used to resolve a write start after it
 settles. Failed sync attempts have a bounded retry delay. A disconnect suspends
 the baseline, and a new session clears it; locally discovered conversations
 remain eligible for publication when a later baseline lacks them.

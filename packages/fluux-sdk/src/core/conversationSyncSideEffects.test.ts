@@ -504,6 +504,46 @@ describe('setupConversationSyncSideEffects', () => {
       },
     )
 
+    it.each(['alone', 'with another flag still pending'] as const)('applies a remote reversal immediately after readback confirms an Archive %s', async mode => {
+      const otherPending = mode !== 'alone'
+      const dave = { jid: 'dave@example.com', archived: false }
+      const carolArchived = { jid: carol, archived: true }
+      const initial = otherPending ? [...baseline, dave] : baseline
+      const { finish, publish, read } = start(initial)
+      let server = initial
+      let sent = initial
+      let complete!: () => void
+      publish.mockImplementationOnce(list => new Promise(resolve => {
+        sent = list
+        complete = () => resolve()
+      })).mockImplementation(async list => { server = list })
+      read.mockImplementationOnce(async () => {
+        server = [sent[0], carolArchived, ...sent.slice(2)]
+        receive(server, 'readback')
+        return true
+      })
+
+      chatStore.getState().unarchiveConversation(bob)
+      finish()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenCalledExactlyOnceWith(otherPending ? [...active, dave] : active)
+      receive([baseline[0], carolArchived, ...(otherPending ? [{ ...dave, archived: true }] : [])])
+      expect(archived(carol)).toBe(true)
+      complete()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(read).toHaveBeenCalledExactlyOnceWith('readback')
+      expect(publish).toHaveBeenCalledTimes(1)
+
+      server = sent
+      receive(server)
+      expect(archived(carol)).toBe(false)
+      if (otherPending) expect(archived(dave.jid)).toBe(true)
+      await vi.advanceTimersByTimeAsync(3_000)
+      if (otherPending) expect(publish).toHaveBeenNthCalledWith(2, [...active, { ...dave, archived: true }])
+      else expect(publish).toHaveBeenCalledTimes(1)
+      expect(server).toEqual(otherPending ? [...active, { ...dave, archived: true }] : active)
+    })
+
     it('does not let the first Unarchive reply or echo confirm the newest Unarchive tap', async () => {
       const { finish, publish, read } = start()
       let complete!: () => void

@@ -101,16 +101,18 @@ export function setupConversationSyncSideEffects(
       if (readback) {
         if (!await client.internal.refreshConversationList('readback')) throw new Error('No current conversation list')
       } else {
-        replacement = trackArchiveReplacement(conversations)
+        const sent = trackArchiveReplacement(conversations)
+        replacement = sent
         await client.internal.conversationSync.publishConversations(conversations)
         if (session !== currentSession) return
         if (baseline === before || baseline?.snapshot === snapshot) {
           baseline = { snapshot }
           confirm?.()
+          sent.confirm(conversations)
         }
         // Read back before folding later local or remote archive changes into
         // a new replacement, even if the previous payload was acknowledged.
-        needsReadback = hasPendingReconnectArchiveEdits() || replacement.hasLaterFlags()
+        needsReadback = hasPendingReconnectArchiveEdits() || sent.hasLaterFlags()
         failures = 0
         logInfo('ConversationSync: published conversation list')
       }
@@ -153,6 +155,8 @@ export function setupConversationSyncSideEffects(
     if (verified) {
       needsReadback = false
       captureReconnectArchiveConfirmation(conversations)()
+      replacement?.confirm(conversations)
+      if (!replacement?.hasLaterFlags()) finishReplacement()
     }
     baseline = { snapshot, verified }
     if (source || (changed && failures === 0)) schedulePublish()
