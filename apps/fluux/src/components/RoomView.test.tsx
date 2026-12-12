@@ -5,7 +5,7 @@
  * differs between DOM environments (jsdom normalizes #hex to rgb(); happy-dom, the
  * default env, keeps the literal). These assertions/snapshots only hold under jsdom.
  */
-import { roomStore as liveRoomStore } from '@fluux/sdk/stores'
+import { flushPersistentStorage, roomStore as liveRoomStore } from '@fluux/sdk/stores'
 import React from 'react'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
@@ -824,6 +824,8 @@ describe('RoomView', () => {
       fireEvent.change(composer, { target: { value: draft } })
       act(() => vi.advanceTimersByTime(DRAFT_SAVE_DELAY_MS))
     } finally {
+      // Close the storage write window while its timer is still on the same clock.
+      flushPersistentStorage()
       vi.useRealTimers()
     }
     fireEvent.click(screen.getByLabelText('rooms.roomActions'))
