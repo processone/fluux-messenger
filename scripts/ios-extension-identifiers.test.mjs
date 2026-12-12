@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -60,6 +60,27 @@ function assertRetargeted(saved, identifier) {
 function assertRestored(saved) {
   for (const [path, contents] of saved) assert.deepEqual(readFileSync(path), contents, path)
 }
+
+// FLM-1529: check the effective embedded product, including both mismatch directions.
+test('rejects a notification extension whose built TLS mode differs from the app', { skip: process.platform !== 'darwin' }, t => {
+  const dir = scratch(t)
+  const extension = join(dir, 'FluuxNotification.appex')
+  mkdirSync(extension)
+  const plist = join(extension, 'Info.plist')
+  const script = join(app, 'src-tauri/mobile/ios/check-notification-preview-tls.sh')
+  const check = mode => spawnSync('sh', [script], { encoding: 'utf8', env: { ...process.env,
+    BUILT_PRODUCTS_DIR: dir, FLUUX_IOS_XMPP_TLS: mode } })
+  assert.notEqual(check('level3').status, 0)
+  execFileSync('/usr/bin/plutil', ['-create', 'xml1', plist])
+  execFileSync('/usr/bin/plutil', ['-insert', 'FluuxXmppTlsMode', '-string', 'ring', plist])
+  for (const [mode, other] of [['ring', 'level3'], ['level3', 'ring']]) {
+    execFileSync('/usr/bin/plutil', ['-replace', 'FluuxXmppTlsMode', '-string', mode, plist])
+    assert.equal(check(mode).status, 0)
+    const rejected = check(other)
+    assert.equal(rejected.status, 1)
+    assert.match(rejected.stderr, /XMPP TLS mode differs/)
+  }
+})
 
 test('moves only the extension identifiers', () => {
   assert.equal(retargetExtensions(project(demo, prod), prod, demo), project(demo, demo))

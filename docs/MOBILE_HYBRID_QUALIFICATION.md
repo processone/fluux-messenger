@@ -8,7 +8,8 @@ does not qualify a phone. Keep the iOS 15 and Android API 24 floors.
 
 ## Build the candidate
 
-Start with a clean checkout at the exact candidate commit. Install locked Node
+Start with a clean checkout at the exact candidate commit. Set `WORK` to a
+fresh absolute scratch directory outside that checkout. Install locked Node
 and Rust dependencies as for the normal platform build. Do not copy `.env` files,
 change trust anchors, use code-signing credentials to build an unsigned artifact,
 or publish these builds. Record the commit, toolchain versions, Cargo feature
@@ -24,7 +25,8 @@ including the ARM64 device and simulator Rust targets and `llvm-tools`.
 npm ci
 npm run tauri:ios:init
 npm run tauri:ios:icons -w @xmpp/fluux
-FLUUX_IOS_XMPP_TLS=level3 npm exec -w @xmpp/fluux -- tauri ios build \
+printf 'FLUUX_IOS_XMPP_TLS = level3\n' > "$WORK/mobile-hybrid.xcconfig"
+XCODE_XCCONFIG_FILE="$WORK/mobile-hybrid.xcconfig" npm exec -w @xmpp/fluux -- tauri ios build \
   --target aarch64 --features ios-level3-qualified --ci --no-sign --archive-only
 ```
 
@@ -32,11 +34,13 @@ This selects the release profile and archives the app with its notification
 extension without signing or exporting an IPA. For a separate simulator link
 check, use `--target aarch64-sim`. Inspect the device and simulator app and
 notification-extension binaries, deployment targets and linked provider. The
-app checks that its Cargo features match `FLUUX_IOS_XMPP_TLS`, which the extension
-build consumes separately. Use neither override for rollback. To check just
-provider linkage without enabling Level 3, use `FLUUX_IOS_XMPP_TLS=hybrid-provider`
-with `--features mobile-hybrid-crypto`. A mismatched Xcode/Cargo setting is a
-build error, not a way to run one iPhone process with a weaker floor.
+app checks that its Cargo features match the archive-wide `FLUUX_IOS_XMPP_TLS`
+setting and that the built notification extension reports the same effective
+mode. The extension sets its Cargo features from that mode. Use neither
+override for rollback. For provider linkage without enabling Level 3, set
+`FLUUX_IOS_XMPP_TLS = hybrid-provider` in the archive's xcconfig and use
+`--features mobile-hybrid-crypto`. A mismatch is a build error, not a way to run
+one iPhone process with a weaker floor.
 
 ### Android
 
@@ -78,9 +82,25 @@ FLUUX_XMPP_FIXTURE="$WORK/xmpp-fixture" cargo test --locked \
 ```
 
 This test drives the actual Rust preview connector over loopback with its test
-CA. It compares the independently negotiated readings for both approved groups
-and both TCP modes, and checks refusals without authentication. A test CA is not
-evidence for the shipping Apple or Mozilla trust store.
+CA. It compares both parties' readings for both approved groups and both TCP
+modes. It checks refusal after observing socket closure and repeats successful
+strict handshakes against the same ticket-issuing server. Omit
+`--features level3-qualified` to run the No minimum and Levels 1–2 compatibility
+cases using the ring-only preview build. The candidate runs those cases too.
+A test CA is not evidence for the shipping Apple or Mozilla trust store.
+
+For foreground proof, connect the actual app using the fixture's ephemeral port
+and explicit `tls://` (direct TLS) or `tcp://` (STARTTLS) endpoint. Use a
+fixture leaf for the disposable account's service identity and approve its exact
+certificate in the test profile. Keep one fixture process per group and mode
+through disconnect and reconnect so the server keeps its ticket keys. Compare
+the upstream TLS result in the app with the independent version, group and
+suite records, then check `tls-session` and authentication ordering. With the
+floor still set to Level 3, switch to a classical-only fixture and verify an
+upstream refusal and a closed socket with no authentication events. Repeat the
+No minimum and Levels 1–2 controls with the approved classical baseline and
+record which app produced each transcript. The preview-only Cargo test is not
+foreground or physical-device evidence.
 
 For a standalone run, pass a disposable leaf PEM, key PEM, identity, mode, group,
 TLS version and IPv4 bind address. It reports its ephemeral port first:
@@ -96,6 +116,7 @@ with `1.3` or `1.2`. Use one connection at a time; stop the fixture and remove
 scratch keys when done. The disposable SASL1 user is `alex` with password
 `fixture-password`; never enter a real password or token. The fixture records
 ClientHello group and key share IDs, the negotiated version, group and suite,
-and event names for authentication, resumption and messages. It does not record
-credential bytes or stanza contents. The earlier three-argument direct TLS
+and event names for authentication, resumption and messages. The server can
+issue TLS tickets and reports whether a later socket resumed TLS. It does not
+record credential bytes or stanza contents. The earlier three-argument direct TLS
 invocation used by the desktop checks retains its existing behavior.

@@ -58,14 +58,20 @@ pub(super) fn builder(
         .map_err(|error| format!("Minimum connection level cannot be configured: {error}"))
 }
 
+#[cfg(target_os = "ios")]
+pub(crate) fn ios_level3_qualified() -> bool {
+    // The Xcode app target checks the embedded extension's mode; the helper
+    // linked into this process must also be able to construct the strict offer.
+    cfg!(feature = "ios-level3-qualified") && fluux_nse_openpgp::supports_minimum(3).is_ok()
+}
+
 #[cfg(any(target_os = "ios", target_os = "android"))]
 fn upstream_offer(
     provider: rustls::crypto::CryptoProvider,
     minimum: Minimum,
 ) -> Option<tls_trust_policy::rustls_offer::Offer> {
     #[cfg(target_os = "ios")]
-    let qualified = cfg!(feature = "ios-level3-qualified")
-        && fluux_nse_openpgp::supports_minimum(3).is_ok();
+    let qualified = ios_level3_qualified();
     #[cfg(target_os = "android")]
     let qualified = cfg!(feature = "android-level3-qualified");
     tls_trust_policy::rustls_offer::mobile(provider, minimum, qualified)

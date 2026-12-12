@@ -8,6 +8,9 @@ fileGroups: [{{join file-groups}}]
 configs:
   debug: debug
   release: release
+settings:
+  base:
+    FLUUX_IOS_XMPP_TLS: ring
 settingGroups:
   app:
     base:
@@ -59,6 +62,7 @@ targets:
       path: {{app.name}}_iOS/Info.plist
       properties:
         FluuxAppScheme: {{app.identifier}}
+        FluuxXmppTlsMode: $(FLUUX_IOS_XMPP_TLS)
         # XcodeGen rewrites Info.plist on init. Keep these here, not only in the
         # deep-link plugin's Cargo build script (which may already be cached).
         CFBundleURLTypes:
@@ -161,6 +165,11 @@ targets:
         discoveredDependencyFile: {{this.discovered-dependency-file}}{{/if}}
       {{~/each}}
 
+      - path: ../../mobile/ios/check-notification-preview-tls.sh
+        name: Check embedded notification extension TLS mode
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(BUILT_PRODUCTS_DIR)/FluuxNotification.appex/Info.plist
       - script: {{ tauri-binary }} {{ tauri-binary-args-str }} -v --platform ${PLATFORM_DISPLAY_NAME:?} --sdk-root ${SDKROOT:?} --framework-search-paths "${FRAMEWORK_SEARCH_PATHS:?}" --header-search-paths "${HEADER_SEARCH_PATHS:?}" --gcc-preprocessor-definitions "${GCC_PREPROCESSOR_DEFINITIONS:-}" --configuration ${CONFIGURATION:?} ${FORCE_COLOR} ${ARCHS:?}
         name: Build Rust Code
         basedOnDependencyAnalysis: false
@@ -285,6 +294,7 @@ targets:
     info:
       path: FluuxNotification/Info.plist
       properties:
+        FluuxXmppTlsMode: $(FLUUX_IOS_XMPP_TLS)
         CFBundleDisplayName: Fluux
         CFBundleShortVersionString: {{apple.bundle-version-short}}
         CFBundleVersion: "{{apple.bundle-version}}"

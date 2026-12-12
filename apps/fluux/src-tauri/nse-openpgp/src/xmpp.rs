@@ -952,7 +952,7 @@ fn archived_ox(node: &Node, r: &Request, query: &str) -> Result<Option<Archived>
     }))
 }
 
-#[cfg(all(test, feature = "level3-qualified"))]
+#[cfg(test)]
 #[path = "xmpp/openssl_fixture.rs"]
 mod openssl_fixture;
 

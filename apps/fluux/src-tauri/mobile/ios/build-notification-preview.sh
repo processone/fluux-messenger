@@ -6,7 +6,7 @@ export PATH="${HOME}/.cargo/bin:${PATH}"
 export CARGO_TARGET_DIR="${NSE_OUTPUT}/target"
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
 mkdir -p "${NSE_OUTPUT}/lib"
-case "${FLUUX_IOS_XMPP_TLS-ring}" in
+case "${FLUUX_IOS_XMPP_TLS:?Missing archive-wide XMPP TLS mode}" in
   ring) NSE_FEATURES= ;;
   hybrid-provider) NSE_FEATURES=mobile-hybrid ;;
   level3) NSE_FEATURES=level3-qualified ;;

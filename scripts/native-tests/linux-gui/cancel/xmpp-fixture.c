@@ -211,9 +211,6 @@ int main(int argc,char **argv) {
   if (!ctx || SSL_CTX_set_min_proto_version(ctx,tls_version)!=1 || SSL_CTX_set_max_proto_version(ctx,tls_version)!=1 || SSL_CTX_set1_groups_list(ctx,group)!=1 || SSL_CTX_use_certificate_file(ctx,argv[1],SSL_FILETYPE_PEM)!=1 || SSL_CTX_use_PrivateKey_file(ctx,argv[2],SSL_FILETYPE_PEM)!=1) { ERR_print_errors_fp(stderr); return 2; }
   if (observe_auth) {
     SSL_CTX_set_client_hello_cb(ctx, hello, NULL);
-    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_OFF);
-    SSL_CTX_set_options(ctx, SSL_OP_NO_TICKET);
-    SSL_CTX_set_num_tickets(ctx, 0);
   }
   int listener=socket(AF_INET,SOCK_STREAM,0); int yes=1; setsockopt(listener,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof(yes));
   struct sockaddr_in addr={.sin_family=AF_INET,.sin_addr.s_addr=htonl(INADDR_LOOPBACK),.sin_port=0};
@@ -242,6 +239,7 @@ int main(int argc,char **argv) {
     }
     if (ssl && SSL_accept(ssl)==1) {
       printf("{\"event\":\"negotiated\",\"version\":\"%s\",\"versionId\":%d,\"group\":\"%s\",\"suite\":\"%s\",\"suiteId\":%u}\n",SSL_get_version(ssl),SSL_version(ssl),SSL_get0_group_name(ssl),SSL_get_cipher_name(ssl),SSL_CIPHER_get_protocol_id(SSL_get_current_cipher(ssl))); fflush(stdout);
+      if (observe_auth) printf("{\"event\":\"tls-session\",\"resumed\":%s}\n", SSL_session_reused(ssl) ? "true" : "false");
       if (!observe_auth) { timeout.tv_sec=0; setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&timeout,sizeof(timeout)); }
       session(ssl,argv[3]);
     } else if (ssl) ERR_print_errors_fp(stderr);
