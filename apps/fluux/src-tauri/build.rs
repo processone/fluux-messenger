@@ -31,6 +31,21 @@ fn main() {
     );
     build_git_commit::emit(desktop);
 
+    // Xcode builds the extension separately. Refuse an app build whose Cargo flags
+    // do not agree with the mode the extension's build script will use.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
+        println!("cargo:rerun-if-env-changed=FLUUX_IOS_XMPP_TLS");
+        let expected = if std::env::var_os("CARGO_FEATURE_IOS_LEVEL3_QUALIFIED").is_some() {
+            "level3"
+        } else if std::env::var_os("CARGO_FEATURE_MOBILE_HYBRID_CRYPTO").is_some() {
+            "hybrid-provider"
+        } else {
+            "ring"
+        };
+        let mode = std::env::var("FLUUX_IOS_XMPP_TLS").unwrap_or_else(|_| "ring".into());
+        assert_eq!(mode, expected, "iPhone XMPP TLS features must match FLUUX_IOS_XMPP_TLS for the notification extension");
+    }
+
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android")
         && std::env::var("PROFILE").as_deref() == Ok("release")
     {

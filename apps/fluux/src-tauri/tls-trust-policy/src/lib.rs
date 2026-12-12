@@ -4,6 +4,9 @@
 #[cfg(feature = "certificate-pin")]
 pub mod certificate_pin;
 
+#[cfg(feature = "rustls-offer")]
+pub mod rustls_offer;
+
 pub const TLS12: u16 = 0x0303;
 pub const TLS13: u16 = 0x0304;
 pub const CLASSICAL_GROUPS: &[u16] = &[0x001d, 0x0017, 0x0018];

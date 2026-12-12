@@ -229,6 +229,8 @@ pub struct Endpoint {
 #[derive(Serialize)]
 pub struct Material {
     minimum: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hybrid_policy: Option<u8>,
     domain: String,
     endpoints: Vec<Endpoint>,
     secret_b64: String,
@@ -276,6 +278,7 @@ pub async fn ios_notification_preview_material(
     }
     Ok(Material {
         minimum: policy.level,
+        hybrid_policy: preview_hybrid_policy(policy.level),
         endpoints,
         domain,
         secret_b64: base64::engine::general_purpose::STANDARD.encode(secret),
@@ -384,6 +387,7 @@ async fn engine_request(
         "fast_token": fast_token,
         "endpoints": endpoints,
         "minimum": policy.level,
+        "hybrid_policy": preview_hybrid_policy(policy.level),
         "trusted_fingerprint": pin,
     }))
     .map_err(|_| "Invalid notification preview request".to_string())?;
@@ -391,6 +395,11 @@ async fn engine_request(
     // while features or a FAST verdict are pending still sends nothing.
     request.gate = Some(Arc::new(move |write| admit(&account, policy, write)));
     Ok(request)
+}
+
+#[cfg(target_os = "ios")]
+fn preview_hybrid_policy(level: u8) -> Option<u8> {
+    (level == 3).then_some(tls_trust_policy::rustls_offer::MOBILE_HYBRID_POLICY_VERSION)
 }
 
 /// Runs a blocking engine sign-in off the async runtime; a refusal is reported apart from a

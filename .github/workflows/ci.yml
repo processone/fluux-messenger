@@ -25,6 +25,8 @@ jobs:
         run: node --test scripts/test-tls-policy-selection.test.mjs
       - name: Test classification and minimum rules
         run: cargo test --locked --manifest-path apps/fluux/src-tauri/tls-trust-policy/Cargo.toml
+      - name: Test the locked mobile hybrid offer
+        run: cargo test --locked --manifest-path apps/fluux/src-tauri/tls-trust-policy/Cargo.toml --features mobile-hybrid
 
   # Decide which of the jobs below the diff can actually affect. The workflow
   # still triggers on every PR and the jobs are suppressed with `if:` rather
@@ -599,7 +601,7 @@ jobs:
         run: |
           cargo tree --locked --target all --edges normal,build,dev --prefix none > "$RUNNER_TEMP/tls-dev-tree.txt"
           if grep -E '^aws-lc-(rs|sys) ' "$RUNNER_TEMP/tls-dev-tree.txt"; then
-            echo "::error::AWS-LC must only be enabled by production-tls"
+            echo "::error::AWS-LC must not be enabled in the Dev feature graph"
             exit 1
           fi
 
@@ -611,9 +613,14 @@ jobs:
         working-directory: apps/fluux/src-tauri
         run: cargo test --locked --features production-tls
 
+      - name: Test the mobile app and extension locked provider graphs
+        run: node --test scripts/mobile-hybrid-config.test.mjs
+
       - name: Test the notification engine's independent lockfile
         working-directory: apps/fluux/src-tauri/nse-openpgp
-        run: cargo test --locked
+        run: |
+          cargo test --locked
+          cargo test --locked --features level3-qualified
 
       - name: Clippy
         working-directory: apps/fluux/src-tauri

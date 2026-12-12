@@ -282,49 +282,28 @@ impl std::fmt::Display for UnknownFloor {
 impl std::error::Error for UnknownFloor {}
 
 fn minimum(r: &Request) -> Result<Minimum> {
-    Minimum::from_level(r.minimum).context(UnknownFloor)
+    let floor = Minimum::from_level(r.minimum).context(UnknownFloor)?;
+    if floor == Minimum::Level3
+        && r.hybrid_policy != Some(tls_trust_policy::rustls_offer::MOBILE_HYBRID_POLICY_VERSION)
+    {
+        return Err(PolicyUnsupported.into());
+    }
+    Ok(floor)
 }
 /// Whether this device's crypto provider can offer the floor at all, asked before any network
 /// work. An unknown level is refused like one that cannot be offered.
 pub fn supports_minimum(level: u8) -> Result<()> {
-    offer(Minimum::from_level(level).ok_or(PolicyUnsupported)?).map(drop)
+    let (provider, versions) = offer(Minimum::from_level(level).ok_or(PolicyUnsupported)?)?;
+    rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&versions)
+        .map(drop)
+        .context(PolicyUnsupported)
 }
-type Offer = (
-    rustls::crypto::CryptoProvider,
-    Vec<&'static rustls::SupportedProtocolVersion>,
-);
-fn offer(floor: Minimum) -> Result<Offer> {
-    // rustls deprecates ring's provider because ring has no post-quantum key
-    // exchange; this extension builds with ring only.
+fn offer(floor: Minimum) -> Result<tls_trust_policy::rustls_offer::Offer> {
     #[allow(deprecated)]
-    let mut provider = rustls::crypto::ring::default_provider();
-    let versions: Vec<_> = if floor == Minimum::None {
-        rustls::DEFAULT_VERSIONS.to_vec()
-    } else {
-        rustls::ALL_VERSIONS
-            .iter()
-            .copied()
-            .filter(|v| floor.allows_version(v.version.into()))
-            .collect()
-    };
-    if floor != Minimum::None {
-        // The shared policy decides what is offered; ring's own list only bounds it.
-        provider.cipher_suites.retain(|suite| {
-            versions
-                .iter()
-                .any(|v| floor.allows_suite(v.version.into(), suite.suite().into()))
-        });
-        provider.kx_groups.retain(|group| {
-            versions
-                .iter()
-                .any(|v| floor.allows_group(v.version.into(), group.name().into()))
-        });
-        // No offer can satisfy the floor with this provider: refused locally, nothing was sent.
-        if provider.kx_groups.is_empty() || provider.cipher_suites.is_empty() {
-            return Err(PolicyUnsupported.into());
-        }
-    }
-    Ok((provider, versions))
+    let provider = rustls::crypto::ring::default_provider();
+    tls_trust_policy::rustls_offer::mobile(provider, floor, cfg!(feature = "level3-qualified"))
+        .ok_or_else(|| PolicyUnsupported.into())
 }
 fn preview_certificate_name(domain: &str) -> Result<String> {
     let encoded = idna::domain_to_ascii(domain)?;
@@ -334,6 +313,7 @@ fn preview_certificate_name(domain: &str) -> Result<String> {
 }
 
 fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
+    let (provider, versions) = offer(floor)?;
     let mut roots = rustls::RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     #[cfg(feature = "synthetic-lab")]
@@ -350,7 +330,6 @@ fn config(r: &Request, floor: Minimum) -> Result<rustls::ClientConfig> {
             .unwrap(),
         )
         .unwrap();
-    let (provider, versions) = offer(floor)?;
     let provider = Arc::new(provider);
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&versions)?;
@@ -973,6 +952,10 @@ fn archived_ox(node: &Node, r: &Request, query: &str) -> Result<Option<Archived>
     }))
 }
 
+#[cfg(all(test, feature = "level3-qualified"))]
+#[path = "xmpp/openssl_fixture.rs"]
+mod openssl_fixture;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1022,9 +1005,11 @@ mod tests {
         }
     }
 
-    fn with_minimum(minimum: u8) -> Request {
+    pub(super) fn with_minimum(minimum: u8) -> Request {
         Request {
             minimum,
+            hybrid_policy: (minimum == 3)
+                .then_some(tls_trust_policy::rustls_offer::MOBILE_HYBRID_POLICY_VERSION),
             ..request()
         }
     }
@@ -1038,7 +1023,8 @@ mod tests {
     // emits is read back rather than trusting the adapter's own configuration.
     #[test]
     fn numbered_offers_contain_only_policy_options() {
-        for level in [1u8, 2] {
+        let last = if cfg!(feature = "level3-qualified") { 3 } else { 2 };
+        for level in 1..=last {
             let floor = minimum(&with_minimum(level)).unwrap();
             let mut connection = rustls::ClientConnection::new(
                 Arc::new(config(&with_minimum(level), floor).unwrap()),
@@ -1081,6 +1067,9 @@ mod tests {
                 .iter()
                 .all(|s| versions.iter().any(|v| floor.allows_suite(*v, *s))));
             assert_eq!(versions.contains(&0x0303), level == 1);
+            if level == 3 {
+                assert_eq!(groups, tls_trust_policy::HYBRID_GROUPS);
+            }
         }
     }
 
@@ -1102,12 +1091,13 @@ mod tests {
     // and an unknown stored value must refuse the session, never become No minimum.
     #[test]
     fn unsupported_floors_refuse_the_session() {
-        assert!(config(&with_minimum(3), floor(3))
-            .unwrap_err()
-            .is::<PolicyUnsupported>());
+        // The same capability is required by the app before lookup and by the helper's config.
+        assert_eq!(supports_minimum(3).is_ok(), cfg!(feature = "level3-qualified"));
+        assert_eq!(
+            config(&with_minimum(3), floor(3)).is_ok(),
+            cfg!(feature = "level3-qualified")
+        );
         assert!(config(&with_minimum(0), floor(0)).is_ok());
-        // The same answer, asked before any lookup.
-        assert!(supports_minimum(3).unwrap_err().is::<PolicyUnsupported>());
         assert!(supports_minimum(4).unwrap_err().is::<PolicyUnsupported>());
         assert!(supports_minimum(1).is_ok() && supports_minimum(0).is_ok());
         // A valid endpoint is present, so only the floor can make this fail.
@@ -1136,25 +1126,35 @@ mod tests {
     fn an_unsupported_floor_is_reported_before_any_connection() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
-        let request = Request {
-            endpoints: vec![Endpoint {
-                address: listener.local_addr().unwrap().to_string(),
-                tls_name: "nse.invalid".into(),
-                direct_tls: true,
-            }],
-            ..with_minimum(3)
-        };
-        let error = each_endpoint(
-            &request,
-            Instant::now() + Duration::from_secs(1),
-            Arc::new(AtomicBool::new(false)),
-            sasl::Purpose::Session,
-            &mut None,
-            |_, _| Ok(()),
-        )
-        .unwrap_err();
-        assert!(error.is::<PolicyUnsupported>(), "{error:#}");
-        assert!(listener.accept().is_err(), "the endpoint was contacted");
+        let mut policies = vec![None, Some(0)];
+        if !cfg!(feature = "level3-qualified") {
+            policies.push(with_minimum(3).hybrid_policy);
+        }
+        for hybrid_policy in policies {
+            let request = Request {
+                hybrid_policy,
+                endpoints: vec![Endpoint {
+                    address: listener.local_addr().unwrap().to_string(),
+                    tls_name: "nse.invalid".into(),
+                    direct_tls: true,
+                }],
+                ..with_minimum(3)
+            };
+            let error = each_endpoint(
+                &request,
+                Instant::now() + Duration::from_secs(1),
+                Arc::new(AtomicBool::new(false)),
+                sasl::Purpose::Session,
+                &mut None,
+                |_, _| Ok(()),
+            )
+            .unwrap_err();
+            assert!(error.is::<PolicyUnsupported>(), "{error:#}");
+            assert_eq!(
+                listener.accept().unwrap_err().kind(),
+                std::io::ErrorKind::WouldBlock
+            );
+        }
     }
 
     const SASL2_FEATURES: &str = "<features xmlns='http://etherx.jabber.org/streams'><authentication xmlns='urn:xmpp:sasl:2'><mechanism>PLAIN</mechanism><inline><bind xmlns='urn:xmpp:bind:0'/><fast xmlns='urn:xmpp:fast:0'><mechanism>HT-SHA-256-NONE</mechanism></fast></inline></authentication></features>";

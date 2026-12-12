@@ -15,6 +15,9 @@ test('TLS policy and proxy changes select the independent policy suite and both 
     assert.ok(plan.steps.some(step => step.id === 'test:platform'))
     assert.ok(plan.steps.some(step => step.id === 'check:tls-build'))
     if (path.startsWith('apps/fluux/src-tauri/tls-trust-policy/')) {
+      assert.ok(cargo.some(args => args.join(' ') === `test --locked --manifest-path ${policy} --features mobile-hybrid`))
+      assert.ok(cargo.some(args => args.join(' ') === 'test --locked --manifest-path apps/fluux/src-tauri/nse-openpgp/Cargo.toml --features level3-qualified'))
+      assert.ok(plan.steps.some(step => step.args.includes('scripts/mobile-hybrid-config.test.mjs')))
       for (const id of ['full:sdk', 'full:app', 'test:tauri-features', 'test:ios-project', 'test:ios-generated-files']) {
         assert.ok(plan.steps.some(step => step.id === id), `Missing native configuration gate: ${id}`)
       }

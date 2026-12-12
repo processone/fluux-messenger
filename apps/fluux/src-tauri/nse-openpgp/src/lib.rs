@@ -74,6 +74,8 @@ pub struct Request {
     /// before a credential is sent; a value the policy does not know refuses the session.
     #[serde(default)]
     pub minimum: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hybrid_policy: Option<u8>,
     /// A native per-account leaf fingerprint from the protected snapshot, never a CA root.
     #[serde(default)]
     pub trusted_fingerprint: Option<String>,

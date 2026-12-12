@@ -1,6 +1,6 @@
 use rustls::{ClientConfig, ConfigBuilder, WantsVerifier};
 use std::sync::Arc;
-use tls_trust_policy::{classify, Evidence, Identity, Minimum, HYBRID_GROUPS};
+use tls_trust_policy::{classify, Evidence, Identity, Minimum};
 
 pub(crate) fn parse(value: u8) -> Result<Minimum, String> {
     Minimum::from_level(value).ok_or_else(|| {
@@ -48,70 +48,60 @@ pub(super) fn builder(
     if super::is_insecure_tls() {
         return Err("Minimum connection level requires server identity verification".into());
     }
-    // Mobile builds use the same policy intersection; ring offers no hybrid group,
-    // so Level 3 fails closed there until a hybrid-capable provider is qualified.
-    {
-        let mut provider = (**rustls::crypto::CryptoProvider::get_default()
-            .ok_or("TLS provider is not initialized")?)
-        .clone();
-        let versions: Vec<_> = rustls::ALL_VERSIONS
-            .iter()
-            .copied()
-            .filter(|v| minimum.allows_version(v.version.into()))
-            .collect();
-        provider.cipher_suites.retain(|suite| {
-            versions
-                .iter()
-                .any(|v| minimum.allows_suite(v.version.into(), suite.suite().into()))
-        });
-        // Production defaults omit one supported hybrid. Strict offers intersect all
-        // provider capabilities with the policy, without changing process-wide defaults.
-        #[cfg(feature = "production-tls")]
-        let supported = rustls::crypto::aws_lc_rs::ALL_KX_GROUPS;
-        #[cfg(not(feature = "production-tls"))]
-        let supported = rustls::crypto::ring::ALL_KX_GROUPS;
-        provider.kx_groups = supported
-            .iter()
-            .copied()
-            .filter(|group| {
-                versions
-                    .iter()
-                    .any(|v| minimum.allows_group(v.version.into(), group.name().into()))
-            })
-            .collect();
-        provider.kx_groups.sort_by_key(|group| {
-            HYBRID_GROUPS
-                .iter()
-                .position(|id| *id == u16::from(group.name()))
-                .unwrap_or(usize::MAX)
-        });
-        if provider.kx_groups.is_empty() || provider.cipher_suites.is_empty() {
-            return Err("Minimum connection level is unsupported by this TLS provider".into());
-        }
-        ClientConfig::builder_with_provider(Arc::new(provider))
-            .with_protocol_versions(&versions)
-            .map_err(|error| format!("Minimum connection level cannot be configured: {error}"))
-    }
+    let provider = (**rustls::crypto::CryptoProvider::get_default()
+        .ok_or("TLS provider is not initialized")?)
+    .clone();
+    let (provider, versions) = upstream_offer(provider, minimum)
+        .ok_or("Minimum connection level is unsupported by this TLS provider")?;
+    ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(&versions)
+        .map_err(|error| format!("Minimum connection level cannot be configured: {error}"))
 }
 
-/// Levels this build can actually offer, for the interface selector. The
-/// provider intersection is the capability test, so a provider update cannot
-/// advertise a level the connector then refuses. A mobile build lists nothing
-/// until it opts in after device qualification, and then only the classical
-/// levels: hybrid needs its own proof on that platform's actual build.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn upstream_offer(
+    provider: rustls::crypto::CryptoProvider,
+    minimum: Minimum,
+) -> Option<tls_trust_policy::rustls_offer::Offer> {
+    #[cfg(target_os = "ios")]
+    let qualified = cfg!(feature = "ios-level3-qualified")
+        && fluux_nse_openpgp::supports_minimum(3).is_ok();
+    #[cfg(target_os = "android")]
+    let qualified = cfg!(feature = "android-level3-qualified");
+    tls_trust_policy::rustls_offer::mobile(provider, minimum, qualified)
+}
+
+#[cfg(not(any(target_os = "ios", target_os = "android")))]
+fn upstream_offer(
+    provider: rustls::crypto::CryptoProvider,
+    minimum: Minimum,
+) -> Option<tls_trust_policy::rustls_offer::Offer> {
+    // The production default omits one supported hybrid. Strict desktop offers
+    // intersect all provider capabilities as before, not only its defaults.
+    #[cfg(feature = "production-tls")]
+    let supported = rustls::crypto::aws_lc_rs::ALL_KX_GROUPS;
+    #[cfg(not(feature = "production-tls"))]
+    let supported = rustls::crypto::ring::ALL_KX_GROUPS;
+    tls_trust_policy::rustls_offer::numbered(provider, supported, minimum)
+}
+
+/// The picker lists only floors this build's connector can offer.
 pub(crate) fn available_levels() -> Vec<u8> {
     levels_for(
         cfg!(any(target_os = "ios", target_os = "android")),
         cfg!(feature = "mobile-minimum-qualified"),
+        |level| parse(level).and_then(builder).is_ok(),
     )
 }
 
-fn levels_for(mobile: bool, qualified: bool) -> Vec<u8> {
-    if mobile && !qualified {
-        return Vec::new();
-    }
-    (1..=if mobile { 2u8 } else { 3 })
-        .filter(|level| parse(*level).and_then(builder).is_ok())
+fn levels_for(
+    mobile: bool,
+    classical_qualified: bool,
+    mut can_offer: impl FnMut(u8) -> bool,
+) -> Vec<u8> {
+    (1..=3)
+        .filter(|level| !mobile || *level == 3 || classical_qualified)
+        .filter(|level| can_offer(*level))
         .collect()
 }
 
@@ -195,6 +185,7 @@ pub(super) fn enforce(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tls_trust_policy::HYBRID_GROUPS;
 
     fn client(minimum: Minimum) -> Result<rustls::ClientConnection, String> {
         crate::tls::init_crypto_provider();
@@ -403,6 +394,7 @@ mod tests {
 
     // The approved plan exposes Level 3 only where the provider can offer a hybrid group:
     // ring has none, and production AWS-LC has both approved groups.
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
     #[test]
     fn selector_levels_follow_provider_capability() {
         crate::tls::init_crypto_provider();
@@ -411,13 +403,14 @@ mod tests {
         } else {
             &[1, 2]
         };
-        assert_eq!(levels_for(false, false), desktop);
-        // An unqualified mobile build offers nothing; a qualified one never lists Level 3.
-        assert_eq!(levels_for(true, false), Vec::<u8>::new());
-        assert_eq!(levels_for(true, true), [1, 2]);
-        // The running build's answer follows its own platform.
-        if !cfg!(any(target_os = "ios", target_os = "android")) {
-            assert_eq!(available_levels(), desktop);
-        }
+        assert_eq!(available_levels(), desktop);
+
+        let rollback_mobile_offer = |level| {
+            #[allow(deprecated)]
+            let ring = rustls::crypto::ring::default_provider();
+            tls_trust_policy::rustls_offer::mobile(ring, parse(level).unwrap(), false).is_some()
+        };
+        assert!(levels_for(true, false, rollback_mobile_offer).is_empty());
+        assert_eq!(levels_for(true, true, rollback_mobile_offer), [1, 2]);
     }
 }

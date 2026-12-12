@@ -6,6 +6,8 @@ license = "AGPL-3.0-or-later"
 
 [features]
 certificate-pin = ["dep:rustls", "dep:rustls-webpki", "dep:sha2"]
+rustls-offer = ["dep:rustls", "rustls/ring", "rustls/tls12"]
+mobile-hybrid = ["rustls-offer", "rustls/aws_lc_rs"]
 
 [dependencies]
 rustls = { version = "0.23", default-features = false, features = ["std"], optional = true }
