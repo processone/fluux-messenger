@@ -507,11 +507,13 @@ macOS binds notification authorization (`UNUserNotificationCenter`) to the app's
 ### TLS providers in development and production
 
 Local Dev builds and plain `cargo test` use rustls with **ring**, so they do not
-compile AWS-LC. Production packaging enables the Cargo feature `production-tls`
-through the base `tauri.conf.json`; it selects **AWS-LC** with rustls' hybrid
-post-quantum key exchange preference. The server must support that exchange for
-it to be negotiated. This concerns native TLS, not OpenPGP end-to-end encryption
-or the browser's TLS implementation.
+compile AWS-LC. Desktop production packaging enables `production-tls` through
+the base `tauri.conf.json`; it selects **AWS-LC** with rustls' hybrid key exchange
+preference. The server must support that exchange for it to be negotiated. On
+mobile, the process default and No minimum remain on ring, including in
+[opt-in hybrid candidates](MOBILE_HYBRID_QUALIFICATION.md). These candidates use
+AWS-LC only for the two approved hybrid groups on numbered native XMPP offers.
+Neither path changes OpenPGP end-to-end encryption or browser TLS.
 
 The Dev config replaces `build.features` with an empty list. This also applies to
 optimized local Dev bundles: Cargo's `release` profile alone does **not** select

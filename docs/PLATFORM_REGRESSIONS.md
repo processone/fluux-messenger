@@ -220,6 +220,18 @@ shell and No minimum stay usable, a numbered floor does not start), a failed rep
 and a saved floor the build cannot offer (still visible, explicit change possible),
 and repeat the recovery on the affected desktop path.
 
+For a hybrid-capable candidate, run `tls` and `resume` separately on each
+physical phone. In `tls`, pair the phone's measured identity, version, suite and
+named group with the [independent socket fixture](MOBILE_HYBRID_QUALIFICATION.md):
+both final groups, direct TLS and STARTTLS, with both unpinned and pinned trust.
+Check the second group's HelloRetryRequest, the strict offer, and refusal before
+authentication for classical servers, broken STARTTLS and bad identity.
+In `resume`, drop a verified hybrid socket, leave classical TCP and usable WSS
+available, and check that the old level clears and no credentials, resume request
+or message reaches either fallback. Restore hybrid and check a fresh compliant
+TLS handshake before XMPP resumes. Run a gate-off rollback build without
+rewriting the saved floor. Simulator or emulator results do not qualify a phone.
+
 On the iPhone, change the floor from sign-in and from Account settings while preview
 fetch, provisioning and invalidation are queued and in flight. Include a change that
 lands after the secured stream header, while the server is still sending its features,

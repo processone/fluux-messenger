@@ -19,9 +19,11 @@ macos-communication = []
 startup-recovery-lab = []
 # Disposable Windows GUI qualification; never enabled by release configuration.
 windows-gui-test = []
-# Lists Levels 1 and 2 on a mobile build once its classical floors have device
-# proof; the gate itself is always compiled and Level 3 stays unlisted there.
+# Lists Levels 1 and 2 on a mobile build after classical qualification.
 mobile-minimum-qualified = []
+mobile-hybrid-crypto = ["tls-trust-policy/mobile-hybrid", "fluux-nse-openpgp/mobile-hybrid"]
+ios-level3-qualified = ["mobile-hybrid-crypto", "fluux-nse-openpgp/level3-qualified"]
+android-level3-qualified = ["mobile-hybrid-crypto"]
 # Enabled by the production Tauri config; local Dev builds keep ring only.
 production-tls = ["rustls/aws_lc_rs", "rustls/prefer-post-quantum"]
 
@@ -30,7 +32,7 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 icu_normalizer = { version = "2.4", default-features = false, features = ["compiled_data"] }
-tls-trust-policy = { path = "tls-trust-policy", features = ["certificate-pin"] }
+tls-trust-policy = { path = "tls-trust-policy", features = ["certificate-pin", "rustls-offer"] }
 tauri = { version = "2", features = ["protocol-asset"] }
 tauri-plugin-opener = "2"
 tauri-plugin-os = "2"

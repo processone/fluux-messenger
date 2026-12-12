@@ -6,6 +6,18 @@ export PATH="${HOME}/.cargo/bin:${PATH}"
 export CARGO_TARGET_DIR="${NSE_OUTPUT}/target"
 export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-15.0}"
 mkdir -p "${NSE_OUTPUT}/lib"
+case "${FLUUX_IOS_XMPP_TLS:?Missing archive-wide XMPP TLS mode}" in
+  ring) NSE_FEATURES= ;;
+  hybrid-provider) NSE_FEATURES=mobile-hybrid ;;
+  level3) NSE_FEATURES=level3-qualified ;;
+  *) echo 'Invalid FLUUX_IOS_XMPP_TLS for notification preview' >&2; exit 1 ;;
+esac
+build_preview() {
+    if [ -n "$NSE_FEATURES" ]; then
+        set -- "$@" --features "$NSE_FEATURES"
+    fi
+    cargo build --locked --release --lib "$@"
+}
 set --
 for NSE_ARCH in ${ARCHS}; do
     case "${PLATFORM_NAME}:${NSE_ARCH}" in
@@ -14,7 +26,7 @@ for NSE_ARCH in ${ARCHS}; do
       iphonesimulator:x86_64) NSE_TARGET=x86_64-apple-ios ;;
       *) echo 'Unsupported notification-preview architecture' >&2; exit 1 ;;
     esac
-    cargo build --locked --release --lib --target "${NSE_TARGET}" --manifest-path "${NSE_SOURCE}/Cargo.toml"
+    build_preview --target "${NSE_TARGET}" --manifest-path "${NSE_SOURCE}/Cargo.toml"
     set -- "$@" "${CARGO_TARGET_DIR}/${NSE_TARGET}/release/libfluux_nse_openpgp.a"
 done
 xcrun lipo -create "$@" -output "${NSE_OUTPUT}/lib/libfluux_nse_openpgp.a"

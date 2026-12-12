@@ -190,6 +190,7 @@ pub async fn ios_notification_preview_publish(
         .ok_or("Invalid account")?;
     let domain = account_domain(jid)?;
     let policy = held(&policy_key(jid), policy_generation)?;
+    require_preview_minimum(policy.level)?;
     if values.get("minimum").and_then(|v| v.as_u64()) != Some(u64::from(policy.level)) {
         return Err(POLICY_CHANGED.to_string());
     }
@@ -229,6 +230,8 @@ pub struct Endpoint {
 #[derive(Serialize)]
 pub struct Material {
     minimum: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hybrid_policy: Option<u8>,
     domain: String,
     endpoints: Vec<Endpoint>,
     secret_b64: String,
@@ -262,12 +265,12 @@ pub async fn ios_notification_preview_material(
 ) -> Result<Material, String> {
     use base64::Engine;
     let domain = account_domain(&account_jid)?;
+    let policy_account = policy_key(&account_jid);
+    let policy = policy_of(&policy_account)?;
+    require_preview_minimum(policy.level)?;
     let secret = state
         .notification_subkeys(&account_jid)
         .map_err(|_| KEY_UNAVAILABLE.to_string())?;
-    // Fails closed unless the app has reported the saved floor, so no snapshot assumes none.
-    let policy_account = policy_key(&account_jid);
-    let policy = policy_of(&policy_account)?;
     let pinned = certificate_fingerprint(&account_jid, &domain)?.is_some();
     let endpoints = resolve_endpoints(&domain, &server, policy.level, pinned).await?;
     // A floor change during resolution makes this material stale before it exists.
@@ -276,6 +279,7 @@ pub async fn ios_notification_preview_material(
     }
     Ok(Material {
         minimum: policy.level,
+        hybrid_policy: preview_hybrid_policy(policy.level),
         endpoints,
         domain,
         secret_b64: base64::engine::general_purpose::STANDARD.encode(secret),
@@ -312,7 +316,9 @@ where
     F: std::future::Future<Output = Result<(), String>>,
 {
     let _writing = SNAPSHOT_WRITE.lock().await;
-    held(&policy_key(account), generation)?;
+    let _policy = held(&policy_key(account), generation)?;
+    #[cfg(target_os = "ios")]
+    require_preview_minimum(_policy.level)?;
     write().await
 }
 
@@ -384,6 +390,7 @@ async fn engine_request(
         "fast_token": fast_token,
         "endpoints": endpoints,
         "minimum": policy.level,
+        "hybrid_policy": preview_hybrid_policy(policy.level),
         "trusted_fingerprint": pin,
     }))
     .map_err(|_| "Invalid notification preview request".to_string())?;
@@ -391,6 +398,11 @@ async fn engine_request(
     // while features or a FAST verdict are pending still sends nothing.
     request.gate = Some(Arc::new(move |write| admit(&account, policy, write)));
     Ok(request)
+}
+
+#[cfg(target_os = "ios")]
+fn preview_hybrid_policy(level: u8) -> Option<u8> {
+    (level == 3).then_some(tls_trust_policy::rustls_offer::MOBILE_HYBRID_POLICY_VERSION)
 }
 
 /// Runs a blocking engine sign-in off the async runtime; a refusal is reported apart from a
@@ -420,15 +432,26 @@ async fn run_engine<T: Send + 'static>(
 }
 
 #[cfg(target_os = "ios")]
+fn require_preview_minimum(minimum_level: u8) -> Result<(), String> {
+    let supported = if minimum_level == 3 {
+        minimum::ios_level3_qualified()
+    } else {
+        fluux_nse_openpgp::supports_minimum(minimum_level).is_ok()
+    };
+    if !supported {
+        return Err(POLICY_UNSUPPORTED.to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "ios")]
 async fn resolve_endpoints(
     domain: &str,
     server: &str,
     minimum_level: u8,
     pinned: bool,
 ) -> Result<Vec<Endpoint>, String> {
-    // Asked before any lookup, so a floor this device cannot offer is never reported as DNS.
-    fluux_nse_openpgp::supports_minimum(minimum_level)
-        .map_err(|_| POLICY_UNSUPPORTED.to_string())?;
+    require_preview_minimum(minimum_level)?;
     let resolution = async {
         let input =
             if server.is_empty() || server.starts_with("ws://") || server.starts_with("wss://") {

@@ -113,8 +113,16 @@ export function createPlan(changes, cwd = root) {
     npm('build', reason)
     notes.add('Unknown or cross-cutting scope: review native/browser qualification in docs/PLATFORM_REGRESSIONS.md; npm test does not cover every native suite.')
   }
-  const cargo = (manifest, reason, pkg, production = false) => add(`cargo:${manifest}:${pkg ?? ''}:${production}`, 'cargo',
-    ['test', '--locked', '--manifest-path', manifest, ...(pkg ? ['-p', pkg] : []), ...(production ? ['--features', 'production-tls'] : [])], reason)
+  const cargo = (manifest, reason, pkg, feature = '') => add(`cargo:${manifest}:${pkg ?? ''}:${feature}`, 'cargo',
+    ['test', '--locked', '--manifest-path', manifest, ...(pkg ? ['-p', pkg] : []), ...(feature ? ['--features', feature] : [])], reason)
+  const mobileHybrid = reason => {
+    cargo(tlsPolicyManifest, reason, undefined, 'mobile-hybrid')
+    cargo(nseManifest, reason, undefined, 'level3-qualified')
+    nodeTest('scripts/mobile-hybrid-config.test.mjs', reason)
+  }
+  const hybridFixture = reason => add('cargo:mobile-hybrid-xmpp-fixture', 'cargo',
+    ['test', '--locked', '--manifest-path', nseManifest, '--features', 'level3-qualified',
+      'openssl_mobile_hybrid_xmpp', '--', '--ignored', '--nocapture'], reason, { requires: 'openssl-xmpp-fixture' })
   const platform = reason => {
     npm('test:platform', reason)
     notes.add('Platform contracts use mocks. Native changes still require the relevant unsigned build and isolated application/device scenario; this command never signs or installs an app.')
@@ -134,10 +142,11 @@ export function createPlan(changes, cwd = root) {
   }
   const nativeConfig = reason => {
     cargo(tlsPolicyManifest, reason)
+    mobileHybrid(reason)
     communication(reason)
     fullJs(reason); platform(reason)
     cargo(mainManifest, reason)
-    cargo(mainManifest, reason, undefined, true)
+    cargo(mainManifest, reason, undefined, 'production-tls')
     npm('test:tauri-features', reason)
     npm('check:tls-build', reason)
     iosGeneration(reason)
@@ -226,6 +235,15 @@ export function createPlan(changes, cwd = root) {
       if (path.startsWith('.cargo/')) nativeConfig(reason)
       continue
     }
+    if (path === 'scripts/mobile-hybrid-config.test.mjs') {
+      nodeTest(path, reason)
+      continue
+    }
+    if (path === 'scripts/native-tests/linux-gui/cancel/xmpp-fixture.c' ||
+        path === `${native}/nse-openpgp/src/xmpp/openssl_fixture.rs`) {
+      hybridFixture(reason)
+      if (!path.startsWith(`${native}/`)) continue
+    }
     if (path === 'scripts/macos-signature-read.test.mjs' || path === 'scripts/verify-macos-release.mjs') {
       nodeTest('scripts/macos-signature-read.test.mjs', reason, [], { requires: 'macos-reference' })
     }
@@ -287,6 +305,7 @@ export function createPlan(changes, cwd = root) {
       cargo(nseManifest, reason)
       cargo(mainManifest, reason)
       notification(reason); platform(reason)
+      mobileHybrid(reason)
       if (/Cargo\.(toml|lock)$|build\.rs$|\/\.cargo\//.test(path)) nativeConfig(reason)
       continue
     }
@@ -299,7 +318,10 @@ export function createPlan(changes, cwd = root) {
       if (['macos.rs', 'mod.rs', 'backend.rs'].some(name => path === `${native}/src/notifications/${name}`)) communication(reason)
       platform(reason)
       if (/build\.rs$/.test(path)) nativeConfig(reason)
-      if (/tls|xmpp_proxy/.test(path)) { cargo(tlsPolicyManifest, reason); cargo(mainManifest, reason, undefined, true); npm('check:tls-build', reason) }
+      if (/tls|xmpp_proxy/.test(path)) { cargo(tlsPolicyManifest, reason); cargo(mainManifest, reason, undefined, 'production-tls'); npm('check:tls-build', reason) }
+      if (path.startsWith(`${native}/src/xmpp_proxy/`) || path === `${native}/src/tls.rs` ||
+          path === `${native}/src/ios/notification_previews.rs`) mobileHybrid(reason)
+      if (path === `${native}/src/ios/notification_previews.rs`) hybridFixture(reason)
       if (/openpgp|crypto|keychain|identity|session|auth/i.test(path)) fullJs(reason)
       continue
     }
@@ -337,6 +359,8 @@ export function createPlan(changes, cwd = root) {
       continue
     }
     if (/ios|IOS/.test(path) && (path.startsWith(`${native}/`) || path.startsWith(`${app}/scripts/`) || path.startsWith('scripts/'))) {
+      if (/\/(?:build|check)-notification-preview(?:-tls)?\.sh$/.test(path) ||
+          path === `${native}/mobile/ios/project.yml`) mobileHybrid(reason)
       iosGeneration(reason)
       gate(reason)
       notes.add(`Review additional native behavior tests (including privacy/device steps if applicable): ${path}`)
@@ -425,6 +449,13 @@ export function checkRequirement(requirement, cwd, env = process.env, host = pro
   if (!requirement) return
   if (requirement === 'windows') {
     if (host !== 'win32') throw new Error('Missing native evidence: this check requires Windows Node and Windows PowerShell; run it in a Windows-local checkout, not under WSL or macOS Node')
+    return
+  }
+  if (requirement === 'openssl-xmpp-fixture') {
+    const executable = env.FLUUX_XMPP_FIXTURE
+    if (!executable || !isAbsolute(executable) || !existsSync(executable) || !statSync(executable).isFile()) {
+      throw new Error('Set FLUUX_XMPP_FIXTURE to the compiled OpenSSL XMPP fixture; see docs/MOBILE_HYBRID_QUALIFICATION.md')
+    }
     return
   }
   if (host !== 'darwin') throw new Error(`Missing native evidence: ${requirement} requires macOS/Xcode; do not count a skipped native test as passing`)

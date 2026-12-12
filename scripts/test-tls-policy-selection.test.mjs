@@ -15,11 +15,33 @@ test('TLS policy and proxy changes select the independent policy suite and both 
     assert.ok(plan.steps.some(step => step.id === 'test:platform'))
     assert.ok(plan.steps.some(step => step.id === 'check:tls-build'))
     if (path.startsWith('apps/fluux/src-tauri/tls-trust-policy/')) {
+      assert.ok(cargo.some(args => args.join(' ') === `test --locked --manifest-path ${policy} --features mobile-hybrid`))
+      assert.ok(cargo.some(args => args.join(' ') === 'test --locked --manifest-path apps/fluux/src-tauri/nse-openpgp/Cargo.toml --features level3-qualified'))
+      assert.ok(plan.steps.some(step => step.args.includes('scripts/mobile-hybrid-config.test.mjs')))
       for (const id of ['full:sdk', 'full:app', 'test:tauri-features', 'test:ios-project', 'test:ios-generated-files']) {
         assert.ok(plan.steps.some(step => step.id === id), `Missing native configuration gate: ${id}`)
       }
     }
   }
+})
+
+// FLM-1529: check the owning tests for isolated changes to the foreground,
+// app-linked helper, OpenSSL oracle or the provider-graph check itself.
+test('mobile hybrid consumers and the oracle select their own checks', () => {
+  const native = 'apps/fluux/src-tauri'
+  const plan = path => createPlan([{ path, status: 'M' }]).steps
+  for (const path of [`${native}/src/xmpp_proxy/minimum.rs`, `${native}/src/ios/notification_previews.rs`]) {
+    assert.ok(plan(path).some(step => step.args.includes('mobile-hybrid')))
+    assert.ok(plan(path).some(step => step.args.includes('level3-qualified')))
+  }
+  for (const path of ['scripts/native-tests/linux-gui/cancel/xmpp-fixture.c', `${native}/nse-openpgp/src/xmpp/openssl_fixture.rs`, `${native}/src/ios/notification_previews.rs`]) {
+    const fixture = plan(path).find(step => step.requires === 'openssl-xmpp-fixture')
+    assert.ok(fixture?.args.includes('openssl_mobile_hybrid_xmpp'))
+    assert.ok(fixture.args.includes('--ignored'))
+  }
+  const graph = 'scripts/mobile-hybrid-config.test.mjs'
+  assert.ok(plan(graph).some(step => step.args.includes(graph)))
+  assert.ok(plan(graph).every(step => step.command !== 'cargo'))
 })
 
 // The routing-policy script already runs the selector test; a changed test must not select itself again.
