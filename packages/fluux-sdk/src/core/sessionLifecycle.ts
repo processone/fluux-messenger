@@ -582,9 +582,9 @@ export class SessionLifecycleEngine {
    */
   mergeServerConversations(
     serverConvs: SyncedConversation[],
-    revision = this.conversationListRevision,
+    fetchRevision?: number,
   ): void {
-    if (revision !== this.conversationListRevision) return
+    if (fetchRevision !== undefined && fetchRevision !== this.conversationListRevision) return
     this.conversationListRevision += 1
     const stores = this.deps.getStores()
     const chat = stores?.chat
@@ -605,7 +605,7 @@ export class SessionLifecycleEngine {
 
     chat.mergeServerConversations(batch)
     this.deps.emitConversationListReady(serverConvs)
-    logInfo(`Conversation sync: merged ${serverConvs.length} conversations from server`)
+    logInfo(`Conversation sync: merged ${serverConvs.length} conversations from ${fetchRevision === undefined ? 'live notification' : 'reconnect fetch'}`)
   }
 
   private enableCarbons(): void {

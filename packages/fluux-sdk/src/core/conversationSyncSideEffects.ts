@@ -11,7 +11,7 @@
 import type { SideEffectHost } from './sideEffectHost'
 import type { SyncedConversation } from './modules/ConversationSync'
 import type { SideEffectsOptions } from './chatSideEffects'
-import { captureReconnectArchivePublication, chatStore } from '../stores/chatStore'
+import { captureReconnectArchivePublication, chatStore, confirmReconnectArchiveBaseline, conversationArchiveSnapshot } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { shallow } from 'zustand/shallow'
 import { logInfo, logWarn } from './logger'
@@ -41,18 +41,13 @@ export function setupConversationSyncSideEffects(
 ): () => void {
   const { debug: _debug = false } = options
 
+  type Baseline = { snapshot: string; conversations: SyncedConversation[]; acknowledgedOrder?: number }
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
-  let baseline: { snapshot: string } | undefined
+  let baseline: Baseline | undefined
   // The baseline of a session that lost its connection, kept for its resumption.
-  let suspendedBaseline: { snapshot: string } | undefined
+  let suspendedBaseline: Baseline | undefined
   let pendingListRefresh: object | undefined
   let failedPublishes = 0
-
-  function buildSnapshot(conversations: SyncedConversation[]): string {
-    return JSON.stringify(conversations
-      .map(({ jid, archived }) => ({ jid, archived }))
-      .sort((a, b) => a.jid.localeCompare(b.jid)))
-  }
 
   /**
    * Schedule a debounced publish. Resets timer on each call.
@@ -77,17 +72,23 @@ export function setupConversationSyncSideEffects(
       jid,
       archived: archivedConversations.has(jid),
     }))
-    const snapshot = buildSnapshot(conversations)
-    if (snapshot === publishingBaseline.snapshot) return
-    const confirmArchiveEdits = captureReconnectArchivePublication(conversations)
+    const snapshot = conversationArchiveSnapshot(conversations)
+    const needsConfirmation = confirmReconnectArchiveBaseline(
+      publishingBaseline.conversations, publishingBaseline.snapshot, publishingBaseline.acknowledgedOrder,
+    )
+    if (snapshot === publishingBaseline.snapshot && !needsConfirmation) return
+    const publication = captureReconnectArchivePublication(conversations, snapshot)
 
     try {
       await client.internal.conversationSync.publishConversations(conversations)
-      if (baseline === publishingBaseline) publishingBaseline.snapshot = snapshot
-      confirmArchiveEdits?.()
+      if (baseline === publishingBaseline && publication.order > (publishingBaseline.acknowledgedOrder ?? 0)) {
+        Object.assign(publishingBaseline, { snapshot, conversations, acknowledgedOrder: publication.order })
+      }
+      publication.settle(true)
       failedPublishes = 0
       logInfo('ConversationSync: published conversation list')
     } catch (err) {
+      publication.settle(false)
       failedPublishes++
       logWarn(`ConversationSync: publish failed (${failedPublishes}): ${err instanceof Error ? err.message : String(err)}`)
       // A later list change schedules its own publish; the retry covers a
@@ -116,7 +117,7 @@ export function setupConversationSyncSideEffects(
   )
 
   const unsubscribeListReady = client.internal.on('conversationListReady', (conversations) => {
-    baseline = { snapshot: buildSnapshot(conversations) }
+    baseline = { snapshot: conversationArchiveSnapshot(conversations), conversations }
     schedulePublish()
   })
 

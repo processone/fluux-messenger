@@ -367,14 +367,16 @@ for (const timing of ['ordinary response', 'late response', 'live notification']
     const touch = await connect(browser, true, late ? process.env.FLUUX_LIVE_VIDEO : undefined)
     const a = desktop.page
     const b = touch.page
-    let appliedLists = 0
+    let document = 0
+    let fetchedListDocument = -1
+    b.on('framenavigated', frame => { if (frame === b.mainFrame()) document++ })
     b.on('console', message => {
-      if (/^\[Fluux\] Conversation sync: merged \d+ conversations from server$/.test(message.text())) appliedLists++
+      if (/^\[Fluux\] Conversation sync: merged \d+ conversations from reconnect fetch$/.test(message.text())) fetchedListDocument = document
     })
-    const listCheckpoint = () => ({ frames: touch.frames.length, appliedLists })
-    const waitForReconnectList = async (checkpoint: ReturnType<typeof listCheckpoint>) => {
+    const listCheckpoint = () => ({ frames: touch.frames.length, document })
+    const waitForReconnectFetch = async (checkpoint: ReturnType<typeof listCheckpoint>) => {
       await expect.poll(() => touch.frames.slice(checkpoint.frames).some(isConversationListRequest)).toBe(true)
-      await expect.poll(() => appliedLists).toBeGreaterThan(checkpoint.appliedLists)
+      await expect.poll(() => fetchedListDocument).toBeGreaterThan(checkpoint.document)
     }
     const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
     const messages = (page: Page) => page.getByRole('heading', { name: 'Messages', exact: true })
@@ -402,7 +404,7 @@ for (const timing of ['ordinary response', 'late response', 'live notification']
       const delayed = late || overlap ? await holdReconnectConversationList(b, overlap ? 'request' : 'response') : undefined
       const firstReconnect = listCheckpoint()
       await b.reload()
-      if (!delayed) await waitForReconnectList(firstReconnect)
+      if (!delayed) await waitForReconnectFetch(firstReconnect)
       await expect(messages(b)).toBeVisible()
       await expect(chatRow(b, 'carol')).toBeVisible()
       await expect(chatRow(b, 'bob')).toHaveCount(0)
@@ -434,7 +436,7 @@ for (const timing of ['ordinary response', 'late response', 'live notification']
           await expect(chatRow(b, 'bob')).toBeVisible()
         }
         delayed?.release()
-        if (delayed) await waitForReconnectList(firstReconnect)
+        if (late) await waitForReconnectFetch(firstReconnect)
         await expect.poll(() => reader.archived(jid)).toBe(false)
         for (const page of [a, b]) {
           await expect(chatRow(page, 'bob')).toHaveCount(1)
@@ -465,7 +467,7 @@ for (const timing of ['ordinary response', 'late response', 'live notification']
       }
       const secondReconnect = listCheckpoint()
       await b.reload()
-      await waitForReconnectList(secondReconnect)
+      await waitForReconnectFetch(secondReconnect)
       await expect(messages(b)).toBeVisible()
       await expect(chatRow(b, 'bob')).toBeVisible()
       await button(b, 'Show archived conversations').tap()

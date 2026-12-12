@@ -388,6 +388,93 @@ describe('setupConversationSyncSideEffects', () => {
     })
   })
 
+  describe('confirmation of reconnect archive choices', () => {
+    const bob = 'bob@example.com'
+    const carol = 'carol@example.com'
+    const dave = 'dave@example.com'
+    const baseline = [{ jid: bob, archived: true }, { jid: carol, archived: false }]
+    const archived = (id: string) => chatStore.getState().isArchived(id)
+    function receive(list: typeof baseline) {
+      chatStore.getState().mergeServerConversations(list.map(({ jid, archived }) => ({ id: jid, name: jid, type: 'chat', archived })))
+      mockClient._emit('conversationListReady', list)
+    }
+    function start() {
+      cleanup = setupConversationSyncSideEffects(mockClient)
+      simulateFreshSession(mockClient, baseline)
+      receive(baseline)
+      return { finish: chatStore.getState().beginReconnectArchiveCapture(), publish: vi.mocked(mockClient.internal.conversationSync.publishConversations) }
+    }
+
+    it('releases a choice that returned to the authoritative flag without publishing', async () => {
+      const { finish, publish } = start()
+      chatStore.getState().unarchiveConversation(bob)
+      chatStore.getState().archiveConversation(bob)
+      finish()
+
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).not.toHaveBeenCalled()
+      receive([{ jid: bob, archived: false }, baseline[1]])
+
+      expect(archived(bob)).toBe(false)
+    })
+
+    it('publishes the matching choice when an older write could still change the server flag', async () => {
+      const { finish, publish } = start()
+      let completeOlder!: () => void
+      publish.mockReturnValueOnce(new Promise<void>(resolve => { completeOlder = resolve }))
+      chatStore.getState().unarchiveConversation(bob)
+      await vi.advanceTimersByTimeAsync(3_000)
+      chatStore.getState().archiveConversation(bob)
+      finish()
+
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenNthCalledWith(2, baseline)
+      completeOlder()
+      await vi.advanceTimersByTimeAsync(0)
+
+      receive([{ jid: bob, archived: false }, { jid: carol, archived: true }])
+      expect(archived(bob)).toBe(false)
+      expect(archived(carol)).toBe(true)
+    })
+
+    it.each(['before', 'after'] as const)('protects the latest tap from older echoes arriving %s IQ acknowledgement', async (when) => {
+      const { finish, publish } = start()
+      let completeFirst!: () => void
+      let completeSecond!: () => void
+      publish.mockReturnValueOnce(new Promise<void>(resolve => { completeFirst = resolve }))
+      publish.mockReturnValueOnce(new Promise<void>(resolve => { completeSecond = resolve }))
+      const first = [{ jid: bob, archived: false }, baseline[1]]
+      const second = [...baseline, { jid: dave, archived: false }]
+      chatStore.getState().unarchiveConversation(bob)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenNthCalledWith(1, first)
+      chatStore.getState().archiveConversation(bob)
+      chatStore.getState().addConversation({ id: dave, name: 'Dave', type: 'chat', unreadCount: 0 })
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenNthCalledWith(2, second)
+      chatStore.getState().unarchiveConversation(bob)
+      finish()
+
+      if (when === 'after') {
+        completeFirst()
+        completeSecond()
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      receive(first)
+      receive(second)
+      receive([second[0], { jid: carol, archived: true }, second[2]])
+      expect(archived(bob)).toBe(false)
+      expect(archived(carol)).toBe(true)
+      if (when === 'before') {
+        completeFirst()
+        completeSecond()
+      }
+
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenNthCalledWith(3, [{ jid: bob, archived: false }, { jid: carol, archived: true }, second[2]])
+    })
+  })
+
   describe('disconnect handling', () => {
     it('should cancel pending timer on disconnect', async () => {
       connectionStore.getState().setStatus('disconnected')

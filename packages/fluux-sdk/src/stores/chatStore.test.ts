@@ -3535,12 +3535,12 @@ describe('chatStore', () => {
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
       const finish = chatStore.getState().beginReconnectArchiveCapture()
       chatStore.getState().unarchiveConversation(id)
-      const confirmOlderPublish = captureReconnectArchivePublication([{ jid: id, archived: false }])!
+      const confirmOlderPublish = captureReconnectArchivePublication([{ jid: id, archived: false }])
       finish()
       chatStore.getState().archiveConversation(id)
       chatStore.getState().unarchiveConversation(id)
 
-      confirmOlderPublish()
+      confirmOlderPublish.settle(true)
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
 
       expect(chatStore.getState().conversationSidebarIds()).toEqual([id])
