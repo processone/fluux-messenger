@@ -41,7 +41,7 @@ export function setupConversationSyncSideEffects(
 ): () => void {
   const { debug: _debug = false } = options
 
-  type Baseline = { snapshot: string; conversations: SyncedConversation[]; acknowledgedOrder?: number }
+  type Baseline = { snapshot: string; conversations: SyncedConversation[]; acknowledgedOrder?: number; readOrder?: number }
   let debounceTimer: ReturnType<typeof setTimeout> | undefined
   let baseline: Baseline | undefined
   // The baseline of a session that lost its connection, kept for its resumption.
@@ -73,22 +73,20 @@ export function setupConversationSyncSideEffects(
       archived: archivedConversations.has(jid),
     }))
     const snapshot = conversationArchiveSnapshot(conversations)
-    const needsConfirmation = confirmReconnectArchiveBaseline(
-      publishingBaseline.conversations, publishingBaseline.snapshot, publishingBaseline.acknowledgedOrder,
-    )
+    const needsConfirmation = confirmReconnectArchiveBaseline(publishingBaseline.conversations, publishingBaseline.snapshot, publishingBaseline)
     if (snapshot === publishingBaseline.snapshot && !needsConfirmation) return
     const publication = captureReconnectArchivePublication(conversations, snapshot)
 
     try {
       await client.internal.conversationSync.publishConversations(conversations)
       if (baseline === publishingBaseline && publication.order > (publishingBaseline.acknowledgedOrder ?? 0)) {
-        Object.assign(publishingBaseline, { snapshot, conversations, acknowledgedOrder: publication.order })
+        Object.assign(publishingBaseline, { snapshot, conversations, acknowledgedOrder: publication.order, readOrder: undefined })
       }
-      publication.settle(true)
+      publication.settle('published')
       failedPublishes = 0
       logInfo('ConversationSync: published conversation list')
     } catch (err) {
-      publication.settle(false)
+      publication.settle((err as { name?: unknown } | null)?.name === 'StanzaError' ? 'rejected' : 'unanswered')
       failedPublishes++
       logWarn(`ConversationSync: publish failed (${failedPublishes}): ${err instanceof Error ? err.message : String(err)}`)
       // A later list change schedules its own publish; the retry covers a
@@ -116,8 +114,8 @@ export function setupConversationSyncSideEffects(
     { equalityFn: shallow }
   )
 
-  const unsubscribeListReady = client.internal.on('conversationListReady', (conversations) => {
-    baseline = { snapshot: conversationArchiveSnapshot(conversations), conversations }
+  const unsubscribeListReady = client.internal.on('conversationListReady', (conversations, readOrder) => {
+    baseline = { snapshot: conversationArchiveSnapshot(conversations), conversations, readOrder }
     schedulePublish()
   })
 

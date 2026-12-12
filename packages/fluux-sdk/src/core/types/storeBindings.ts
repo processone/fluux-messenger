@@ -247,10 +247,10 @@ export interface ChatBindings {
   archiveConversation: (id: string) => void
   unarchiveConversation: (id: string) => void
 
-  /** Collect explicit archive edits made while the reconnect list is in flight. Returns the capture end, not a publication acknowledgement. */
-  beginReconnectArchiveCapture?: () => () => void
+  /** Collect explicit archive edits during the reconnect read. Ending capture does not confirm pending edits. */
+  beginReconnectArchiveCapture?: () => { readOrder: number; isCurrent: () => boolean; finish: () => void }
   /** Batch-add/update conversations from server sync in a single state update. */
-  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>) => void
+  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>, readOrder?: number) => void
 
   // ----- Composite getters -----
 

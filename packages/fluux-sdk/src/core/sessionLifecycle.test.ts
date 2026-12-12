@@ -24,7 +24,7 @@ import { createStoreBindings } from '../bindings/storeBindings'
 import { createDefaultStoreBindings } from './defaultStoreBindings'
 import { eventsStore } from '../stores/eventsStore'
 import { roomStore } from '../stores/roomStore'
-import { chatStore } from '../stores/chatStore'
+import { captureReconnectArchivePublication, chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { setupBackgroundSyncSideEffects } from './backgroundSync'
 import { setupConversationSyncSideEffects } from './conversationSyncSideEffects'
@@ -447,7 +447,7 @@ describe('SessionLifecycleEngine', () => {
       const bindings = createDefaultStoreBindings()
       stores.chat.beginReconnectArchiveCapture.mockImplementation(bindings.chat.beginReconnectArchiveCapture!)
       stores.chat.mergeServerConversations.mockImplementation(bindings.chat.mergeServerConversations)
-      emitConversationListReady.mockImplementation(list => client._emit('conversationListReady', list))
+      emitConversationListReady.mockImplementation((list, readOrder) => client._emit('conversationListReady', list, readOrder))
       emitSessionPhase.mockImplementation(phase => client._emit('sessionPhase', phase))
       let finish!: () => void
       const delayed = new Promise<void>(resolve => { finish = resolve })
@@ -480,8 +480,12 @@ describe('SessionLifecycleEngine', () => {
       }
       finish()
       await setup
-      expect(emitConversationListReady).toHaveBeenCalledExactlyOnceWith(serverList)
-      if (path === 'live overlap') engine.mergeServerConversations(serverList)
+      if (path === 'live overlap') {
+        expect(emitConversationListReady).toHaveBeenCalledExactlyOnceWith(serverList)
+        engine.mergeServerConversations(serverList)
+      } else {
+        expect(emitConversationListReady).toHaveBeenCalledExactlyOnceWith(serverList, expect.any(Number))
+      }
 
       expect(chatStore.getState().conversationSidebarIds()).toEqual([bob])
       expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([carol])
@@ -498,6 +502,36 @@ describe('SessionLifecycleEngine', () => {
       chatStore.getState().reset()
       connectionStore.getState().reset()
       vi.useRealTimers()
+    }
+  })
+
+  it.each(['fresh', 'resumed'] as const)('lets a current %s list read confirm a pending edit even when an older publish sent identical flags', async path => {
+    const bob = 'bob@example.com'
+    const active = [{ jid: bob, archived: false }]
+    const archived = [{ jid: bob, archived: true }]
+    const bindings = createDefaultStoreBindings()
+    stores.chat.beginReconnectArchiveCapture.mockImplementation(bindings.chat.beginReconnectArchiveCapture!)
+    stores.chat.mergeServerConversations.mockImplementation(bindings.chat.mergeServerConversations)
+    chatStore.getState().reset()
+    try {
+      engine.mergeServerConversations(archived)
+      const originalCapture = chatStore.getState().beginReconnectArchiveCapture()
+      chatStore.getState().unarchiveConversation(bob)
+      captureReconnectArchivePublication(active).settle('published')
+      let answer!: (list: typeof active) => void
+      modules.conversationSync.fetchConversations.mockReturnValue(new Promise(resolve => { answer = resolve }))
+      const setup = path === 'fresh' ? engine.handleConnectionSuccess(false) : engine.refreshConversationList()
+      await vi.waitFor(() => expect(modules.conversationSync.fetchConversations).toHaveBeenCalledOnce())
+      chatStore.getState().archiveConversation(bob)
+      chatStore.getState().unarchiveConversation(bob)
+      answer(active)
+      await setup
+      originalCapture.finish()
+
+      engine.mergeServerConversations(archived)
+      expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([bob])
+    } finally {
+      chatStore.getState().reset()
     }
   })
 

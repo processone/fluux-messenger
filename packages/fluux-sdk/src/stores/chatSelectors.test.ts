@@ -33,7 +33,7 @@ function createMockState(overrides: Partial<ChatState> = {}): ChatState {
     hasConversation: () => false,
     archiveConversation: () => {},
     unarchiveConversation: () => {},
-    beginReconnectArchiveCapture: () => () => {},
+    beginReconnectArchiveCapture: () => ({ readOrder: 0, isCurrent: () => true, finish() {} }),
     setTyping: () => {},
     clearAllTyping: () => {},
     updateReactions: () => {},

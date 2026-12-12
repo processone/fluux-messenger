@@ -91,8 +91,11 @@ fetch was issued still supersedes the older response. Protection of an edited
 chat ends when publication of that choice succeeds or the known server list
 already confirms the flag with no conflicting write still pending. A matching
 notification that could echo an older publication does not confirm a newer
-choice. Later remote edits can apply normally after confirmation. The SDK
-compares against the unmodified server list when deciding what to publish.
+choice, but a current reconnect read can. A publish that receives no answer
+leaves the baseline uncertain until a subsequent read or write confirms the
+server state. An explicit error response is not a successful write. Later
+remote edits can apply normally after confirmation. The SDK compares against
+the unmodified server list when deciding what to publish.
 
 ### 4.2 Publish Conversation List
 

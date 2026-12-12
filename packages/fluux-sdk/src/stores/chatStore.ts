@@ -1033,9 +1033,9 @@ interface ChatState {
   hasConversation: (id: string) => boolean
   archiveConversation: (id: string) => void
   unarchiveConversation: (id: string) => void
-  beginReconnectArchiveCapture: () => () => void
+  beginReconnectArchiveCapture: () => { readOrder: number; isCurrent: () => boolean; finish: () => void }
   /** Batch-add/update conversations from server sync in a single state update. */
-  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>) => void
+  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>, readOrder?: number) => void
   setTyping: (conversationId: string, jid: string, isTyping: boolean) => void
   clearAllTyping: () => void
   updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number) => void
@@ -2339,8 +2339,11 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
 type ArchiveFlag = { jid: string; archived: boolean }
 type ReconnectArchiveEdit = { archived: boolean; revision: number }
 type ArchivePublication = { snapshot: string; revision: number; flags: Map<string, boolean> }
+type ArchivePublicationOutcome = 'published' | 'rejected' | 'unanswered'
 let reconnectArchiveCapture: symbol | undefined
 let archiveRevision = 0
+let lastAcknowledgedArchiveWrite = 0
+let unansweredArchiveWrite: { sent: number; noticed: number } | undefined
 const pendingReconnectArchiveEdits = new Map<string, ReconnectArchiveEdit>()
 const inFlightArchivePublications = new Set<ArchivePublication>()
 // PEP has no echo identifier for this fixed item. Retain the earliest send of
@@ -2358,6 +2361,8 @@ function forgetSettledArchivePublications(): void {
 function clearReconnectArchiveEdits(): void {
   reconnectArchiveCapture = undefined
   pendingReconnectArchiveEdits.clear()
+  lastAcknowledgedArchiveWrite = 0
+  unansweredArchiveWrite = undefined
   reconnectPublicationRevisions.clear()
   inFlightArchivePublications.clear()
 }
@@ -2369,17 +2374,26 @@ function recordReconnectArchiveEdit(state: ChatState, id: string, archived: bool
 }
 
 function canConfirmArchiveEdit(jid: string, edit: ReconnectArchiveEdit, revision: number | undefined, acknowledgedOrder = 0): boolean {
-  if (revision !== undefined && revision < edit.revision) return false
+  if (unansweredArchiveWrite || (revision !== undefined && revision < edit.revision)) return false
   for (const write of inFlightArchivePublications) {
     if (write.revision > acknowledgedOrder && write.flags.get(jid) !== edit.archived) return false
   }
   return true
 }
 
-/** Returns whether a matching flag still needs confirmation. */
-export function confirmReconnectArchiveBaseline(conversations: readonly ArchiveFlag[], snapshot: string, acknowledgedOrder?: number): boolean {
+/** Returns whether the baseline needs a write even if the local list matches it. */
+export function confirmReconnectArchiveBaseline(
+  conversations: readonly ArchiveFlag[],
+  snapshot: string,
+  { acknowledgedOrder, readOrder }: { acknowledgedOrder?: number; readOrder?: number } = {},
+): boolean {
+  // Only a read requested after the uncertainty was known can resolve it.
+  const currentRead = readOrder !== undefined && readOrder > lastAcknowledgedArchiveWrite
+  if (currentRead && unansweredArchiveWrite && readOrder > unansweredArchiveWrite.noticed) unansweredArchiveWrite = undefined
+  if (unansweredArchiveWrite) return true
   if (!pendingReconnectArchiveEdits.size) return false
-  const revision = acknowledgedOrder === undefined ? reconnectPublicationRevisions.get(snapshot) : undefined
+  if (readOrder !== undefined && !currentRead) return true
+  const revision = currentRead || acknowledgedOrder !== undefined ? undefined : reconnectPublicationRevisions.get(snapshot)
   let unconfirmed = false
   for (const { jid, archived } of conversations) {
     const edit = pendingReconnectArchiveEdits.get(jid)
@@ -2394,7 +2408,7 @@ export function confirmReconnectArchiveBaseline(conversations: readonly ArchiveF
 /** A successful publish can settle only the exact pending choices included in it. */
 export function captureReconnectArchivePublication(
   conversations: readonly ArchiveFlag[], snapshot = conversationArchiveSnapshot(conversations),
-): { order: number; settle: (succeeded: boolean) => void } {
+): { order: number; settle: (outcome: ArchivePublicationOutcome) => void } {
   const write = { snapshot, revision: ++archiveRevision, flags: new Map(conversations.map(({ jid, archived }) => [jid, archived])) }
   inFlightArchivePublications.add(write)
   if (reconnectArchiveCapture || pendingReconnectArchiveEdits.size) rememberArchivePublication(write)
@@ -2404,8 +2418,14 @@ export function captureReconnectArchivePublication(
   })
   return {
     order: write.revision,
-    settle(succeeded) {
-      if (!inFlightArchivePublications.delete(write) || !succeeded) return
+    settle(outcome) {
+      if (!inFlightArchivePublications.delete(write)) return
+      if (outcome === 'unanswered' && write.revision > lastAcknowledgedArchiveWrite) {
+        unansweredArchiveWrite = { sent: Math.max(write.revision, unansweredArchiveWrite?.sent ?? 0), noticed: ++archiveRevision }
+      }
+      if (outcome !== 'published') return
+      lastAcknowledgedArchiveWrite = Math.max(lastAcknowledgedArchiveWrite, write.revision)
+      if (unansweredArchiveWrite && write.revision > unansweredArchiveWrite.sent) unansweredArchiveWrite = undefined
       for (const [jid, edit] of sent) {
         if (pendingReconnectArchiveEdits.get(jid) === edit && canConfirmArchiveEdit(jid, edit, undefined, write.revision)) {
           pendingReconnectArchiveEdits.delete(jid)
@@ -3002,16 +3022,21 @@ export const chatStore = createStore<ChatState>()(
         const capture = Symbol()
         reconnectArchiveCapture = capture
         for (const write of inFlightArchivePublications) rememberArchivePublication(write)
-        return () => {
-          if (reconnectArchiveCapture === capture) reconnectArchiveCapture = undefined
-          forgetSettledArchivePublications()
+        const readOrder = ++archiveRevision
+        return {
+          readOrder,
+          isCurrent: () => reconnectArchiveCapture === capture && readOrder > lastAcknowledgedArchiveWrite,
+          finish() {
+            if (reconnectArchiveCapture === capture) reconnectArchiveCapture = undefined
+            forgetSettledArchivePublications()
+          },
         }
       },
 
-      mergeServerConversations: (convs) => {
-        if (pendingReconnectArchiveEdits.size) {
+      mergeServerConversations: (convs, readOrder) => {
+        if (pendingReconnectArchiveEdits.size || (readOrder !== undefined && unansweredArchiveWrite)) {
           const flags = convs.map(({ id: jid, archived }) => ({ jid, archived }))
-          confirmReconnectArchiveBaseline(flags, conversationArchiveSnapshot(flags))
+          confirmReconnectArchiveBaseline(flags, conversationArchiveSnapshot(flags), { readOrder })
         }
         set((state) => {
           const draft = draftConversationMaps(state)

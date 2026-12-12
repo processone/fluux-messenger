@@ -845,7 +845,7 @@ export class XMPPClient {
       emitSessionPhase: (phase) => this.emit('sessionPhase', phase),
       emitFreshSessionInputsReady: (generation) => this.emit('freshSessionInputsReady', generation),
       emitFreshSessionDiscoverySettled: (generation) => this.emit('freshSessionDiscoverySettled', generation),
-      emitConversationListReady: (conversations) => this.emit('conversationListReady', conversations),
+      emitConversationListReady: (...args) => this.emit('conversationListReady', ...args),
       connectPresence: () => this.presenceActor.send({ type: 'CONNECT' }),
     })
 

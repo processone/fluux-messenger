@@ -35,6 +35,7 @@ vi.mock('../utils/messageCache', () => ({
 }))
 
 import { setupConversationSyncSideEffects } from './conversationSyncSideEffects'
+import { RequestTimeoutError } from './errors'
 import { connectionStore } from '../stores/connectionStore'
 import { chatStore } from '../stores/chatStore'
 import { createMockClient, simulateFreshSession, simulateSmResumption } from './sideEffects.testHelpers'
@@ -394,15 +395,16 @@ describe('setupConversationSyncSideEffects', () => {
     const dave = 'dave@example.com'
     const baseline = [{ jid: bob, archived: true }, { jid: carol, archived: false }]
     const archived = (id: string) => chatStore.getState().isArchived(id)
-    function receive(list: typeof baseline) {
-      chatStore.getState().mergeServerConversations(list.map(({ jid, archived }) => ({ id: jid, name: jid, type: 'chat', archived })))
-      mockClient._emit('conversationListReady', list)
+    function receive(list: typeof baseline, readOrder?: number) {
+      chatStore.getState().mergeServerConversations(list.map(({ jid, archived }) => ({ id: jid, name: jid, type: 'chat', archived })), readOrder)
+      mockClient._emit('conversationListReady', list, readOrder)
     }
-    function start() {
+    function start(list = baseline) {
       cleanup = setupConversationSyncSideEffects(mockClient)
-      simulateFreshSession(mockClient, baseline)
-      receive(baseline)
-      return { finish: chatStore.getState().beginReconnectArchiveCapture(), publish: vi.mocked(mockClient.internal.conversationSync.publishConversations) }
+      simulateFreshSession(mockClient, list)
+      receive(list)
+      const { finish } = chatStore.getState().beginReconnectArchiveCapture()
+      return { finish, publish: vi.mocked(mockClient.internal.conversationSync.publishConversations) }
     }
 
     it('releases a choice that returned to the authoritative flag without publishing', async () => {
@@ -435,6 +437,71 @@ describe('setupConversationSyncSideEffects', () => {
       receive([{ jid: bob, archived: false }, { jid: carol, archived: true }])
       expect(archived(bob)).toBe(false)
       expect(archived(carol)).toBe(true)
+    })
+
+    it.each(['unanswered', 'rejected'] as const)('handles the %s result of Archive when Unarchive matches the old baseline', async outcome => {
+      const active = [{ jid: bob, archived: false }, baseline[1]]
+      const { finish, publish } = start(active)
+      let server = active
+      let failArchive!: (error: Error) => void
+      publish.mockImplementationOnce(async list => {
+        if (outcome === 'unanswered') server = list
+        await new Promise<void>((_, reject) => { failArchive = reject })
+      }).mockImplementation(async list => { server = list })
+      chatStore.getState().archiveConversation(bob)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenNthCalledWith(1, baseline)
+      chatStore.getState().unarchiveConversation(bob)
+      const rejection = Object.assign(new Error('forbidden'), { name: 'StanzaError' })
+      failArchive(outcome === 'unanswered' ? new RequestTimeoutError(30_000) : rejection)
+      finish()
+
+      await vi.advanceTimersByTimeAsync(3_000)
+
+      if (outcome === 'unanswered') expect(publish).toHaveBeenNthCalledWith(2, active)
+      else expect(publish).toHaveBeenCalledTimes(1)
+      expect(server).toEqual(active)
+    })
+
+    it.each(['before', 'after'] as const)('uses the read requested %s the lost reply only if it resolves the uncertainty', async when => {
+      const active = [{ jid: bob, archived: false }, baseline[1]]
+      const { finish, publish } = start(active)
+      let loseReply!: (error: Error) => void
+      publish.mockReturnValueOnce(new Promise<void>((_, reject) => { loseReply = reject }))
+      chatStore.getState().archiveConversation(bob)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenNthCalledWith(1, baseline)
+      chatStore.getState().unarchiveConversation(bob)
+      const readBeforeLoss = when === 'before' ? chatStore.getState().beginReconnectArchiveCapture() : undefined
+      loseReply(new RequestTimeoutError(30_000))
+      await vi.advanceTimersByTimeAsync(0)
+      const read = readBeforeLoss ?? chatStore.getState().beginReconnectArchiveCapture()
+      receive(active, read.readOrder)
+      read.finish()
+      finish()
+
+      await vi.advanceTimersByTimeAsync(3_000)
+      if (when === 'before') expect(publish).toHaveBeenNthCalledWith(2, active)
+      else expect(publish).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not republish a choice already confirmed by a current read that matches an older echo', async () => {
+      const { finish, publish } = start()
+      const active = [{ jid: bob, archived: false }, baseline[1]]
+      chatStore.getState().unarchiveConversation(bob)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenCalledExactlyOnceWith(active)
+      const capture = chatStore.getState().beginReconnectArchiveCapture()
+      receive(active, capture.readOrder)
+      chatStore.getState().archiveConversation(bob)
+      chatStore.getState().unarchiveConversation(bob)
+      capture.finish()
+      finish()
+
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenCalledTimes(1)
+      receive(baseline)
+      expect(archived(bob)).toBe(true)
     })
 
     it.each(['before', 'after'] as const)('protects the latest tap from older echoes arriving %s IQ acknowledgement', async (when) => {

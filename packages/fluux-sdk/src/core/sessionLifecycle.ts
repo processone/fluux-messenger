@@ -66,7 +66,7 @@ export interface SessionLifecycleDeps {
   emitFreshSessionInputsReady: (generation: number) => void
   /** Discovery finished, including failure or a response without capability data. */
   emitFreshSessionDiscoverySettled: (generation: number) => void
-  emitConversationListReady: (conversations: SyncedConversation[]) => void
+  emitConversationListReady: (conversations: SyncedConversation[], readOrder?: number) => void
   /** Transition the presence machine to connected (`CONNECT`). */
   connectPresence: () => void
 }
@@ -540,7 +540,7 @@ export class SessionLifecycleEngine {
 
   private async loadFreshSessionInputs(gen: number, iqTimeout: number): Promise<void> {
     const revision = this.conversationListRevision
-    const finishCapture = this.deps.getStores()?.chat.beginReconnectArchiveCapture?.()
+    const capture = this.deps.getStores()?.chat.beginReconnectArchiveCapture?.()
     try {
       const [roster, list] = await Promise.allSettled([
         this.deps.roster.fetchRoster(iqTimeout),
@@ -548,11 +548,13 @@ export class SessionLifecycleEngine {
       ])
       if (this.isSessionSuperseded(gen, 'Fresh session aborted after loading inputs')) return
 
-      if (list.status === 'fulfilled' && list.value !== null) this.mergeServerConversations(list.value, revision)
+      if (list.status === 'fulfilled' && list.value !== null && (!capture || capture.isCurrent())) {
+        this.mergeServerConversations(list.value, { revision, readOrder: capture?.readOrder })
+      }
       this.deps.emitFreshSessionInputsReady(gen)
       if (roster.status === 'rejected') throw roster.reason
     } finally {
-      finishCapture?.()
+      capture?.finish()
     }
   }
 
@@ -563,12 +565,14 @@ export class SessionLifecycleEngine {
   async refreshConversationList(timeoutMs = FRESH_SESSION_IQ_TIMEOUT_MS): Promise<void> {
     const gen = this.sessionGeneration
     const revision = this.conversationListRevision
-    const finishCapture = this.deps.getStores()?.chat.beginReconnectArchiveCapture?.()
+    const capture = this.deps.getStores()?.chat.beginReconnectArchiveCapture?.()
     try {
       const list = await this.deps.conversationSync.fetchConversations(timeoutMs)
-      if (list !== null && !this.isSessionStale(gen)) this.mergeServerConversations(list, revision)
+      if (list !== null && !this.isSessionStale(gen) && (!capture || capture.isCurrent())) {
+        this.mergeServerConversations(list, { revision, readOrder: capture?.readOrder })
+      }
     } finally {
-      finishCapture?.()
+      capture?.finish()
     }
   }
 
@@ -582,9 +586,9 @@ export class SessionLifecycleEngine {
    */
   mergeServerConversations(
     serverConvs: SyncedConversation[],
-    fetchRevision?: number,
+    fetch?: { revision: number; readOrder?: number },
   ): void {
-    if (fetchRevision !== undefined && fetchRevision !== this.conversationListRevision) return
+    if (fetch && fetch.revision !== this.conversationListRevision) return
     this.conversationListRevision += 1
     const stores = this.deps.getStores()
     const chat = stores?.chat
@@ -603,9 +607,14 @@ export class SessionLifecycleEngine {
       }
     })
 
-    chat.mergeServerConversations(batch)
-    this.deps.emitConversationListReady(serverConvs)
-    logInfo(`Conversation sync: merged ${serverConvs.length} conversations from ${fetchRevision === undefined ? 'live notification' : 'reconnect fetch'}`)
+    if (fetch?.readOrder !== undefined) {
+      chat.mergeServerConversations(batch, fetch.readOrder)
+      this.deps.emitConversationListReady(serverConvs, fetch.readOrder)
+    } else {
+      chat.mergeServerConversations(batch)
+      this.deps.emitConversationListReady(serverConvs)
+    }
+    logInfo(`Conversation sync: merged ${serverConvs.length} conversations from ${fetch ? 'reconnect fetch' : 'live notification'}`)
   }
 
   private enableCarbons(): void {

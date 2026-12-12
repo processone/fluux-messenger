@@ -3518,9 +3518,9 @@ describe('chatStore', () => {
       const id = 'alice@example.com'
       const conversation = createConversation(id)
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
-      const finish = chatStore.getState().beginReconnectArchiveCapture()
+      const capture = chatStore.getState().beginReconnectArchiveCapture()
       chatStore.getState().archiveConversation(id)
-      finish()
+      capture.finish()
 
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: false }])
       expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([id])
@@ -3533,14 +3533,14 @@ describe('chatStore', () => {
       const id = 'alice@example.com'
       const conversation = createConversation(id)
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
-      const finish = chatStore.getState().beginReconnectArchiveCapture()
+      const capture = chatStore.getState().beginReconnectArchiveCapture()
       chatStore.getState().unarchiveConversation(id)
       const confirmOlderPublish = captureReconnectArchivePublication([{ jid: id, archived: false }])
-      finish()
+      capture.finish()
       chatStore.getState().archiveConversation(id)
       chatStore.getState().unarchiveConversation(id)
 
-      confirmOlderPublish.settle(true)
+      confirmOlderPublish.settle('published')
       chatStore.getState().mergeServerConversations([{ ...conversation, archived: true }])
 
       expect(chatStore.getState().conversationSidebarIds()).toEqual([id])
