@@ -113,7 +113,7 @@ export interface InternalClientEvents {
   freshSessionInputsReady: (generation: number) => void
   /** The server discovery of the session of `generation` settled; capability data may remain unknown. */
   freshSessionDiscoverySettled: (generation: number) => void
-  conversationListReady: (conversations: SDKEvents['conversation:list-synced']['conversations']) => void
+  conversationListReady: (conversations: SDKEvents['conversation:list-synced']['conversations'], source?: 'reconnect' | 'readback') => void
 }
 
 /**

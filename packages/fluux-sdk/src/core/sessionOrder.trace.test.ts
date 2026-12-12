@@ -170,7 +170,7 @@ describe('session order trace', () => {
         open: vi.fn(async () => ({ entries: [], locked: [], rejected: [], sealedSeen: 0 })),
       },
       conversationSync: { publishConversations: record('conversationSync.publishConversations') },
-      refreshConversationList: vi.fn(async () => { trace.push('refreshConversationList') }),
+      refreshConversationList: vi.fn(async () => { trace.push('refreshConversationList'); return false }),
     })
 
     stores = createMockStores()
