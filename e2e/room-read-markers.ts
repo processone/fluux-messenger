@@ -9,7 +9,7 @@ import { installExitTimerHold } from './harness/holdExitTimer'
 import { settle, scrollToBottom, getMessageOffsetFromTop, sampleScrollTop, wheelUntil, FRAME_SAMPLE_MS } from './harness/scrollHarness'
 import { LAUNCH_ROOM } from '../apps/fluux/src/demo/showcase/constants'
 
-type Perf = { reset(): void; counts(): Record<string, number>; tally(): Record<string, number>; resetTally(): void }
+type Perf = { startScan(): Promise<void>; reset(): void; counts(): Record<string, number>; tally(): Record<string, number>; resetTally(): void }
 type Scope = { __settingsStore: { getState(): { setThemeMode(mode: 'light' | 'dark'): void; setFontSize(size: number): void } }; __demoClient: DemoClient; __roomStore: typeof roomStore; __perf: Perf; __i18n: { changeLanguage(language: string): Promise<unknown> } }
 type Box = { x: number; y: number; width: number; height: number }
 const clearOf = (a: Box, b: Box) => a.x >= b.x + b.width || a.y >= b.y + b.height
@@ -26,8 +26,8 @@ async function openRoom(page: Page, width: number, scan = false, virtualized = f
     // React must see the packaged developer-tools hook while react-dom loads.
     await page.addInitScript({ path: createRequire(import.meta.url).resolve('react-scan/dist/install-hook.global.js') })
   }
-  await bootDemo(page, `/demo.html?scene=showcase&tutorial=false&virt=${virtualized ? 1 : 0}${scan ? '&perf=scan' : ''}#/rooms/${encodeURIComponent(LAUNCH_ROOM)}`)
-  if (scan) await page.waitForFunction(() => typeof (window as unknown as Scope).__perf?.reset === 'function')
+  await bootDemo(page, `/demo.html?scene=showcase&tutorial=false&virt=${virtualized ? 1 : 0}${scan ? '&perf=1' : ''}#/rooms/${encodeURIComponent(LAUNCH_ROOM)}`)
+  if (scan) await page.waitForFunction(() => typeof (window as unknown as Scope).__perf?.startScan === 'function')
   await page.evaluate(() => document.fonts.ready.then(() => undefined))
   const fixture = await page.evaluate(async ({ roomJid, body }) => {
     const scope = window as unknown as Scope
@@ -187,17 +187,22 @@ for (const width of [1280, 320]) {
   })
 }
 
+// Source: the room-sharing consent and read-line render isolation plans; the
+// Privacy round trip must restore the previous room before marker movement.
 for (const virtualized of [false, true]) {
   test(`room read lines keep exact lists, privacy and render isolation with virtualization ${virtualized}`, async ({ page }) => {
     const fixture = await openRoom(page, 1280, true, virtualized)
     await page.getByRole('button', { name: 'Settings', exact: true }).click()
     await page.getByRole('button', { name: 'Privacy', exact: true }).click()
+    await expect(page.getByRole('heading', { name: 'Privacy', exact: true })).toBeVisible()
     await expect(page.getByRole('switch', { name: 'Share room read positions', exact: true })).toHaveCount(0)
-    await page.getByRole('button', { name: 'Rooms', exact: true }).first().click()
-    await page.evaluate(jid => { location.hash = '#/rooms/' + encodeURIComponent(jid) }, LAUNCH_ROOM)
-    await expect(page.locator(`[data-message-row-id][data-stanza-id="${fixture.old}"]`)).toBeVisible()
+    await page.locator('[data-nav="rooms"]').click()
+    await expect(page.locator(`[data-conversation-thread="${LAUNCH_ROOM}"] [data-message-row-id][data-stanza-id="${fixture.old}"]`)).toBeVisible()
     const oldMarker = page.locator(`[data-read-marker-row="${fixture.old}"]`)
     const nextMarker = page.locator(`[data-read-marker-row="${fixture.next}"]`)
+    // React Scan needs to see a commit before isolation is measured; its first
+    // commit can count existing fibers. Keep it off through room re-entry.
+    await page.evaluate(() => (window as unknown as Scope).__perf.startScan())
     await showReaders(page, fixture.actors.slice(0, 2), fixture.old)
     await expect(oldMarker.locator('[data-read-marker-names]')).toHaveText(`${fixture.names[0]} and ${fixture.names[1]}`)
     await expect(oldMarker.getByRole('button')).toHaveCount(0)
