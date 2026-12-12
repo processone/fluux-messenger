@@ -21,11 +21,13 @@ import { SessionLifecycleEngine, type SessionLifecycleDeps } from './sessionLife
 import { createMockClientWithSDKEvents, createMockRoom, createMockStoreRefs, createMockStores, type MockStoreBindings } from './test-utils'
 import type { Contact, SessionPhase, StoreBindings } from './types'
 import { createStoreBindings } from '../bindings/storeBindings'
+import { createDefaultStoreBindings } from './defaultStoreBindings'
 import { eventsStore } from '../stores/eventsStore'
 import { roomStore } from '../stores/roomStore'
 import { chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { setupBackgroundSyncSideEffects } from './backgroundSync'
+import { setupConversationSyncSideEffects } from './conversationSyncSideEffects'
 import { NS_MAM } from './namespaces'
 import { MUC } from './modules/MUC'
 import type { MAM } from './modules/MAM'
@@ -76,6 +78,7 @@ describe('SessionLifecycleEngine', () => {
   let emitSessionPhase: ReturnType<typeof vi.fn<(phase: SessionPhase) => void>>
   let emitFreshSessionInputsReady: ReturnType<typeof vi.fn>
   let emitFreshSessionDiscoverySettled: ReturnType<typeof vi.fn>
+  let emitConversationListReady: ReturnType<typeof vi.fn<SessionLifecycleDeps['emitConversationListReady']>>
   let connectPresence: ReturnType<typeof vi.fn>
   let unsubscribe: () => void
   let queueOwner: MUC
@@ -101,6 +104,7 @@ describe('SessionLifecycleEngine', () => {
     emitSessionPhase = vi.fn<(phase: SessionPhase) => void>()
     emitFreshSessionInputsReady = vi.fn()
     emitFreshSessionDiscoverySettled = vi.fn()
+    emitConversationListReady = vi.fn()
     connectPresence = vi.fn()
     const deps = {
       ...modules,
@@ -114,7 +118,7 @@ describe('SessionLifecycleEngine', () => {
       emitSessionPhase,
       emitFreshSessionInputsReady,
       emitFreshSessionDiscoverySettled,
-      emitConversationListReady: vi.fn(),
+      emitConversationListReady,
       connectPresence,
     } as unknown as SessionLifecycleDeps
     engine = new SessionLifecycleEngine(deps)
@@ -423,6 +427,64 @@ describe('SessionLifecycleEngine', () => {
 
       expect(stores.chat.mergeServerConversations).not.toHaveBeenCalled()
     })
+  })
+
+  it.each(['resumed refresh', 'fresh setup'] as const)('publishes Unarchive made during a %s without dropping untouched server flags', async (path) => {
+    vi.useFakeTimers()
+    chatStore.getState().reset()
+    connectionStore.getState().setStatus('online')
+    const client = createMockClient()
+    const publish = vi.fn().mockResolvedValue(undefined)
+    Object.assign(client.internal, { conversationSync: { publishConversations: publish } })
+    const cleanupSync = setupConversationSyncSideEffects(client)
+    const bob = 'bob@example.com'
+    const carol = 'carol@example.com'
+    const serverList = [{ jid: bob, archived: true }, { jid: carol, archived: true }]
+    try {
+      chatStore.getState().addConversation({ id: bob, name: 'Bob', type: 'chat', unreadCount: 0 })
+      chatStore.getState().archiveConversation(bob)
+      chatStore.getState().addConversation({ id: carol, name: 'Carol', type: 'chat', unreadCount: 0 })
+      const bindings = createDefaultStoreBindings()
+      stores.chat.captureLocalArchiveEdits.mockImplementation(bindings.chat.captureLocalArchiveEdits!)
+      stores.chat.mergeServerConversations.mockImplementation(bindings.chat.mergeServerConversations)
+      emitConversationListReady.mockImplementation(list => client._emit('conversationListReady', list))
+      emitSessionPhase.mockImplementation(phase => client._emit('sessionPhase', phase))
+      let finish!: () => void
+      const delayed = new Promise<void>(resolve => { finish = resolve })
+      let setup: Promise<void>
+      if (path === 'fresh setup') {
+        modules.roster.fetchRoster.mockReturnValue(delayed)
+        modules.conversationSync.fetchConversations.mockResolvedValue(serverList)
+        setup = engine.handleConnectionSuccess(false)
+      } else {
+        modules.conversationSync.fetchConversations.mockReturnValue(delayed.then(() => serverList))
+        setup = engine.refreshConversationList()
+      }
+      await vi.advanceTimersByTimeAsync(0)
+      expect(modules.conversationSync.fetchConversations).toHaveBeenCalledTimes(1)
+
+      chatStore.getState().unarchiveConversation(bob)
+      expect(chatStore.getState().conversationSidebarIds()).toContain(bob)
+      finish()
+      await setup
+
+      expect(chatStore.getState().conversationSidebarIds()).toEqual([bob])
+      expect(chatStore.getState().archivedConversationSidebarIds()).toEqual([carol])
+      expect(chatStore.getState().conversationMeta.get(bob)?.archivedAt).toBeUndefined()
+      expect(emitConversationListReady).toHaveBeenCalledExactlyOnceWith(serverList)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(publish).toHaveBeenCalledExactlyOnceWith([
+        { jid: bob, archived: false }, { jid: carol, archived: true },
+      ])
+
+      engine.mergeServerConversations(serverList)
+      expect(chatStore.getState().archivedConversationSidebarIds()).toContain(bob)
+    } finally {
+      cleanupSync()
+      chatStore.getState().reset()
+      connectionStore.getState().reset()
+      vi.useRealTimers()
+    }
   })
 
   describe('freshSessionDiscoverySettled', () => {

@@ -83,9 +83,12 @@ missing its `<items>` payload, or other error leaves the list unavailable.
 During fresh setup, the SDK fetches this list independently of the roster and
 merges it after both requests settle, including roster failure, so available
 roster names can be used. Server entries are added locally, shared entries take
-the server's archived status, and local-only entries are retained. A live list
-notification received after the fetch was issued supersedes that fetched
-snapshot, even while the merge is waiting for the roster.
+the server's archived status, and local-only entries are retained. If the user
+archives or unarchives a chat while this fetch is pending, the fetched list
+leaves that chat's local choice intact. The SDK still uses the unmodified
+server list as its publishing baseline, so it can publish the local choice.
+A live list notification received after the fetch was issued supersedes that
+fetched snapshot, even while the merge is waiting for the roster.
 
 ### 4.2 Publish Conversation List
 
@@ -106,7 +109,8 @@ replays the list notifications sent while it was disconnected, so the baseline
 still describes the server list. Changes made while disconnected, or later in
 the resumed session, are then published against it. A resumption without a
 suspended baseline, because the client process restarted, fetches the list as a
-fresh session does.
+fresh session does, with the same protection for archive choices made while
+the fetch is pending.
 
 ```xml
 <iq type="set" id="conv_list_set_67890">

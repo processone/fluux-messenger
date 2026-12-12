@@ -1033,8 +1033,12 @@ interface ChatState {
   hasConversation: (id: string) => boolean
   archiveConversation: (id: string) => void
   unarchiveConversation: (id: string) => void
+  captureLocalArchiveEdits: () => ReadonlyMap<string, symbol>
   /** Batch-add/update conversations from server sync in a single state update. */
-  mergeServerConversations: (convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>) => void
+  mergeServerConversations: (
+    convs: Array<{ id: string; name: string; type: 'chat' | 'groupchat'; archived: boolean }>,
+    archiveEditsAtFetch?: ReadonlyMap<string, symbol>,
+  ) => void
   setTyping: (conversationId: string, jid: string, isTyping: boolean) => void
   clearAllTyping: () => void
   updateReactions: (conversationId: string, messageId: ChatMessageTarget, reactorJid: string, emojis: string[], timestamp?: number) => void
@@ -2335,7 +2339,12 @@ function checkRestoredChatPreviews(state: ReturnType<typeof deserializeState>) {
   return maps.dirty ? { ...state, ...maps.commit() } : state
 }
 
+// A fetch carries these account-local edit identities, not the archived flags:
+// toggling twice still expresses a newer choice even if the flag ends unchanged.
+const localArchiveEdits = new Map<string, symbol>()
+
 function invalidateChatAccountWork(): void {
+  localArchiveEdits.clear()
   cancelPreviewLedgerWait()
   pendingPreviewDeliveries.clear()
   clearMessageIngressVersions('chat')
@@ -2556,6 +2565,7 @@ export const chatStore = createStore<ChatState>()(
       },
 
       deleteConversation: (id) => {
+        localArchiveEdits.delete(id)
         clearMessageIngressVersions('chat', id)
         // Delete messages from IndexedDB asynchronously
         void messageCache.deleteConversationMessages('chat', id)
@@ -2888,6 +2898,9 @@ export const chatStore = createStore<ChatState>()(
 
       archiveConversation: (id) => {
         set((state) => {
+          if (state.conversationEntities.has(id) && !state.archivedConversations.has(id)) {
+            localArchiveEdits.set(id, Symbol())
+          }
           const newArchived = new Set(state.archivedConversations)
           newArchived.add(id)
           const draft = draftConversationMaps(state)
@@ -2900,6 +2913,9 @@ export const chatStore = createStore<ChatState>()(
 
       unarchiveConversation: (id) => {
         set((state) => {
+          if (state.conversationEntities.has(id) && state.archivedConversations.has(id)) {
+            localArchiveEdits.set(id, Symbol())
+          }
           const newArchived = new Set(state.archivedConversations)
           newArchived.delete(id)
           const draft = draftConversationMaps(state)
@@ -2908,13 +2924,17 @@ export const chatStore = createStore<ChatState>()(
         })
       },
 
-      mergeServerConversations: (convs) => {
+      captureLocalArchiveEdits: () => new Map(localArchiveEdits),
+
+      mergeServerConversations: (convs, archiveEditsAtFetch) => {
         set((state) => {
           const draft = draftConversationMaps(state)
           const newArchived = new Set(state.archivedConversations)
 
           for (const serverConv of convs) {
             if (draft.getEntity(serverConv.id)) {
+              const localEdit = localArchiveEdits.get(serverConv.id)
+              if (archiveEditsAtFetch && localEdit !== undefined && archiveEditsAtFetch.get(serverConv.id) !== localEdit) continue
               // Existing conversation: sync archived status. Re-asserting an
               // archive this client already holds keeps its original moment, so
               // a message delivered after the fetch but sent since the archive
