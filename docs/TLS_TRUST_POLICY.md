@@ -10,18 +10,18 @@ itself and reports no level, version, suite or group to the page. Its Connection
 row shows the transport, and says Encrypted over secure WebSocket, Not encrypted over plain WebSocket and Checking
 connection while reconnecting.
 
-Desktop sign-in and Account settings also offer an optional Minimum connection
-level: No minimum, Level 1 or higher, Level 2 or higher, or Level 3 only. It is an
-advanced option: it appears while Advanced mode is on, and stays visible whenever the
-account has a saved level other than No minimum (Level 1 to 3, invalid or unreadable),
-so that level can still be changed explicitly. Turning Advanced mode off never lowers
-a saved level, and a sign-in refused by it shows the selector beside the refusal. Once
+On desktop, iPhone and Android, sign-in and Account settings offer an optional
+Minimum connection level. With Advanced mode on, the picker appears when the app
+reports at least one numbered level it can offer. It also appears when the account
+has a saved level other than No minimum, or the saved level is invalid or unreadable,
+so the choice can be changed explicitly. Turning Advanced mode off never lowers a
+saved level, and a sign-in refused by it shows the picker beside the refusal. Once
 shown for an address, it stays on that screen until the person leaves it or types
 another address. On sign-in it sits after the server field, under the Advanced mode
-switch. After sign-in it is in Profile > Account, under Connection, and Settings >
-Advanced says where to find it. The web build never shows it. The live
-level remains separate from that chosen requirement. Neither describes message
-encryption or server-to-server connections.
+switch. After sign-in it is in Settings → Profile → Account, under Connection;
+Settings → Advanced also says where to find it. The web build never shows it.
+The live level remains separate from the chosen requirement. Neither describes
+message encryption or server-to-server connections.
 
 On native apps, About TLS levels opens an inline reference immediately below the
 Connection row without replacing its technical dialog. About minimum levels follows
@@ -130,19 +130,19 @@ No minimum; a change made while the attempt waited asks for Connect. An account 
 the floor cannot be keyed on, such as one with a port or path, refuses every sign-in on
 the device, so its panel and the selector ask for the address to be corrected. Any other
 refused save says beside the selector that the earlier level still applies. Only an explicit
-preference change permits a lower level. iOS notification helpers and mobile
-enforcement remain outside this desktop change.
+preference change permits a lower level.
 
 ## Mobile enforcement
 
 iOS and Android compile the same gate as desktop and keep their own verifier: Apple
-trust on iOS, bundled Mozilla roots on Android. Both use ring, which offers no hybrid
-group, so Level 3 refuses to build a connector there. A mobile build lists numbered
-levels only with the `mobile-minimum-qualified` feature, which stays off until the
-classical floors have device proof, and then lists Levels 1 and 2 only: Level 3 needs
-its own qualified hybrid build. Before the app reports its levels, the interface
-decides nothing; a saved floor that the build cannot offer fails closed and stays
-visible so it can be changed explicitly.
+trust on iOS, bundled Mozilla roots on Android. The iOS and Android build
+configurations enable `mobile-minimum-qualified`, so both apps offer No minimum,
+Level 1 or higher, and Level 2 or higher. No minimum remains the default. Both use
+ring, which offers no hybrid group, so Level 3 is not offered as a new choice and
+needs its own qualified hybrid build. A saved Level 3 can still appear in the
+picker so the person can replace it; it does not mean the build can use it.
+Before the app reports its levels, no numbered floor starts a connection. A saved
+floor the build cannot offer fails closed and stays visible for recovery.
 
 Two processes act on the floor, each with its own authority. Provisioning and
 invalidation run in the app, which records each account's floor natively with a

@@ -3,7 +3,7 @@
   "productName": "Fluux Messenger Android Dev",
   "identifier": "net.processone.fluux",
   "build": {
-    "features": [],
+    "features": ["mobile-minimum-qualified"],
     "beforeDevCommand": "npm run dev -- --host 0.0.0.0"
   },
   "app": {
