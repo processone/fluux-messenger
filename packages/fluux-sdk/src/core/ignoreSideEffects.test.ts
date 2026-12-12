@@ -236,6 +236,20 @@ describe('setupIgnoreSideEffects', () => {
     expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [flooder, cached]]])
   })
 
+  it('keeps existing server metadata when an early add repeats an ignored identifier', async () => {
+    const serverEntry = { ...spammer, jid: 'spammer@example.com' }
+    const fetch = deferred<Read>()
+    ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)
+    await open(ROOM)
+    ignoreUser(spammer)
+    ignoreUser(troll)
+    fetch.resolve(listed(serverEntry))
+    await vi.advanceTimersByTimeAsync(0)
+
+    expect(ignored()).toEqual([serverEntry, troll])
+    expect(ignore.setIgnoredUsers.mock.calls).toEqual([[ROOM, [serverEntry, troll]]])
+  })
+
   it('keeps the later edit when a synchronous store subscriber undoes an addition', async () => {
     const fetch = deferred<Read>()
     ignore.readIgnoredUsersForRoom.mockReturnValueOnce(fetch.promise)

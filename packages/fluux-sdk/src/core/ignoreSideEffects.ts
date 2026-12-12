@@ -60,8 +60,8 @@ function applyEdits(server: IgnoredUser[], edits: ReadonlyMap<string, IgnoreEdit
   if (!edits.size) return server
   const users = new Map(server.map(user => [user.identifier, user]))
   for (const [identifier, edit] of edits) {
-    if (edit.user) users.set(identifier, edit.user)
-    else users.delete(identifier)
+    if (!edit.user) users.delete(identifier)
+    else if (!users.has(identifier)) users.set(identifier, edit.user)
   }
   return [...users.values()]
 }

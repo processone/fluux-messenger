@@ -78,11 +78,12 @@ export const ignoreStore = createStore<IgnoreState>()(
       ignoredUsers: {},
 
       addIgnored: (roomJid, user) => {
-        // Record intent before synchronous subscribers can make a newer edit.
-        ignoreEditListeners.forEach(listener => listener(roomJid, user.identifier, { user }))
         const { ignoredUsers } = get()
         const existing = ignoredUsers[roomJid] ?? EMPTY_IGNORED_ARRAY
-        if (existing.some(u => u.identifier === user.identifier)) return
+        const cached = existing.find(entry => entry.identifier === user.identifier)
+        // Record intent before synchronous subscribers can make a newer edit.
+        ignoreEditListeners.forEach(listener => listener(roomJid, user.identifier, { user: cached ?? user }))
+        if (cached) return
         set({ ignoredUsers: { ...ignoredUsers, [roomJid]: [...existing, user] } })
       },
 

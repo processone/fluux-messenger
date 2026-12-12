@@ -62,23 +62,39 @@ describe('fetchIgnoredUsersForRoom', () => {
     expect(await client.ignore.fetchIgnoredUsersForRoom(ROOM)).toEqual([])
   })
 
-  it('returns an empty display result when the item has no recognized ignore payload', async () => {
+  it('refuses a room item with no recognized ignore payload instead of returning an empty list', async () => {
     transport.iqCaller.request.mockResolvedValue(readReply(xml('item', { id: ROOM }, xml('list', { xmlns: foreignNs }))))
-    expect(await client.ignore.fetchIgnoredUsersForRoom(ROOM)).toEqual([])
+    await expect(client.ignore.fetchIgnoredUsersForRoom(ROOM)).rejects.toThrow('unread ignore list')
   })
 
-  it('skips users with a missing identifier or name for display', async () => {
+  it('refuses a partial list with a missing identifier or name', async () => {
     transport.iqCaller.request.mockResolvedValue(readList(
       xml('user', { identifier: entry.identifier, name: entry.displayName }),
       xml('user', { name: 'No identifier' }),
       xml('user', { identifier: 'no-name' }),
     ))
-    expect(await client.ignore.fetchIgnoredUsersForRoom(ROOM)).toEqual([entry])
+    await expect(client.ignore.fetchIgnoredUsersForRoom(ROOM)).rejects.toThrow('unread ignore list')
   })
 
-  it('returns an empty display result when disconnected', async () => {
+  it('rejects a fetch when disconnected', async () => {
     await client.disconnect()
-    expect(await client.ignore.fetchIgnoredUsersForRoom(ROOM)).toEqual([])
+    await expect(client.ignore.fetchIgnoredUsersForRoom(ROOM)).rejects.toThrow('unread ignore list')
+  })
+
+  it('does not turn a refused fetch into a replacement basis when the server could answer the next read', async () => {
+    const populated = readList(xml('user', { identifier: entry.identifier, name: entry.displayName }))
+    transport.iqCaller.request.mockRejectedValueOnce(stanzaError('forbidden')).mockResolvedValue(populated)
+    const newEntry = { identifier: 'carol@example.com', displayName: 'Carol' }
+    const edit = async () => {
+      const users = await client.ignore.fetchIgnoredUsersForRoom(ROOM)
+      await client.ignore.setIgnoredUsers(ROOM, [...users, newEntry])
+    }
+
+    await expect(edit()).rejects.toThrow('unread ignore list')
+    expect(writes()).toEqual([])
+    await edit()
+    const users = pubsub(writes()[0])?.getChild('publish')?.getChild('item')?.getChild('ignored-users')?.getChildren('user')
+    expect(users?.map(user => user.attrs.identifier)).toEqual([entry.identifier, newEntry.identifier])
   })
 })
 
@@ -97,6 +113,24 @@ describe('writing the room item', () => {
   ] as const)('does not replace a list after a successful IQ with a %s', async (_label, reply) => {
     transport.iqCaller.request.mockResolvedValueOnce(reply)
     await expect(client.ignore.setIgnoredUsers(ROOM, [entry])).rejects.toThrow('unread ignore list')
+    expect(writes()).toEqual([])
+  })
+
+  it.each([
+    { problem: 'missing identifier', users: [{ ...entry, identifier: '' }] },
+    { problem: 'missing name', users: [{ ...entry, displayName: '' }] },
+    { problem: 'duplicate identifiers', users: [entry, { ...entry, displayName: 'Another Bob' }] },
+  ])('does not publish an ignore list with $problem', async ({ users }) => {
+    transport.iqCaller.request.mockResolvedValueOnce(readReply()).mockResolvedValue(xml('iq', { type: 'result' }))
+    await expect(client.ignore.setIgnoredUsers(ROOM, users)).rejects.toThrow('Invalid ignore list')
+    expect(writes()).toEqual([])
+  })
+
+  it('rejects an invalid replacement from the write operation used by store sync', async () => {
+    transport.iqCaller.request.mockResolvedValueOnce(readReply()).mockResolvedValue(xml('iq', { type: 'result' }))
+    const read = await client.ignore.readIgnoredUsersForRoom(ROOM)
+    if (read.status !== 'ok') throw new Error('Expected the empty reply to authorize a write')
+    await expect(read.replace([{ ...entry, displayName: '' }])).rejects.toThrow('Invalid ignore list')
     expect(writes()).toEqual([])
   })
 
