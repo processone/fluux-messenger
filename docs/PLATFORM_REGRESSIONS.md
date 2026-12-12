@@ -31,6 +31,10 @@ scenario even when `nativeXmppProxy` itself is unchanged.
 | Android | Debug arm64 APK build | Real device: trust, lifecycle, keyboard, touch |
 | Web | Chromium/WebKit invariants on Linux; shared contracts | Firefox, Safari, mobile browsers, installed PWA |
 
+The [native iOS sidebar runner](../scripts/native-tests/ios-sidebar/README.md)
+checks trusted release behavior for Messages, Archive, and Rooms in the Tauri
+demo app. It does not replace signed-app qualification on a phone.
+
 Optional [Windows heavy-test dispatcher results](WINDOWS_HEAVY_TESTS.md) add
 shared unit/browser evidence only; they do not replace any existing check or
 qualification cell. Windows WebKit is neither Safari nor Apple's WKWebView,

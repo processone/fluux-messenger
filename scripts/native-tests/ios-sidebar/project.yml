@@ -1,0 +1,37 @@
+name: SidebarShellProbe
+settings:
+  base:
+    SWIFT_VERSION: 5.0
+    CODE_SIGNING_ALLOWED: NO
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: 1
+    INFOPLIST_KEY_NSAppTransportSecurity_NSAllowsLocalNetworking: YES
+    INFOPLIST_KEY_UILaunchScreen_Generation: YES
+targets:
+  Anchor:
+    type: application
+    platform: iOS
+    deploymentTarget: '17.0'
+    sources: [App]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.fluux.lab.sidebar.anchor
+  SidebarUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: '17.0'
+    sources: [Tests]
+    dependencies:
+      - target: Anchor
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: org.fluux.lab.sidebar.tests
+        TEST_TARGET_NAME: Anchor
+schemes:
+  SidebarShellProbe:
+    build:
+      targets:
+        Anchor: all
+        SidebarUITests: test
+    test:
+      targets: [SidebarUITests]
