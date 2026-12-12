@@ -158,10 +158,14 @@ test.describe('Update dialog keyboard focus', () => {
       await page.keyboard.press('Tab')
     }
     await expect(updateNow).toBeFocused()
+    // The tracker captures Date.now when the download starts; fix that clock without advancing app timers.
+    const downloadStart = await page.evaluate(() => Date.now())
+    await page.clock.setFixedTime(downloadStart)
     await page.keyboard.down('Enter')
 
     await expect(dialog.getByRole('button', { name: 'Downloading...', exact: true })).toBeDisabled()
     expect(await focusInside(), 'focus after entering download').toBe(true)
+    await page.clock.setFixedTime(downloadStart + 1_000)
     await updater.advance('progress')
     await expect(dialog.getByText('25%', { exact: true })).toBeVisible()
     expect(await focusInside(), 'focus after progress').toBe(true)
@@ -179,6 +183,10 @@ test.describe('Update dialog keyboard focus', () => {
     await expect(restart).not.toBeFocused()
     await page.keyboard.down('Enter')
     await page.keyboard.up('Enter')
+    for (const key of ['Tab', 'Tab', 'Shift+Tab']) {
+      await page.keyboard.press(key)
+      expect(await restart.evaluate(el => el === document.activeElement), `${key} keeps focus on Restart Now while installation is pending`).toBe(true)
+    }
 
     await updater.advance('installed')
     await expect(dialog.getByText('100%', { exact: true })).toHaveCount(0)
