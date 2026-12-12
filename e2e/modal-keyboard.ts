@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import { bootDemo } from './harness/demoBoot'
+import { installUpdateIPC } from './harness/updateIPC'
 
 // A real software keyboard needs the iOS simulator. This exercises the layout
 // response to the same VisualViewport events in both browser engines.
@@ -134,6 +135,73 @@ test.describe('XMPP Console opening focus', () => {
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(opener).toBeFocused()
+  })
+})
+
+test.describe('Update dialog keyboard focus', () => {
+  test.use({ viewport: { width: 1280, height: 900 }, hasTouch: false })
+
+  // Regression: activating Update Now used to replace the focused button and strand Tab outside the dialog.
+  test('Update Now traps focus during download and at Restart Now', async ({ page }) => {
+    const updater = await installUpdateIPC(page)
+    await bootDemo(page, '/demo.html?tutorial=false')
+    await expect(page.locator('.chrome-shell')).toBeFocused()
+    await updater.advance('available')
+
+    const dialog = page.locator('[data-modal="true"]').filter({
+      has: page.getByRole('heading', { name: 'Update Available', exact: true }),
+    })
+    const focusInside = () => dialog.evaluate(el => el.contains(document.activeElement))
+    const updateNow = dialog.getByRole('button', { name: 'Update Now', exact: true })
+    await expect(updateNow).toBeVisible()
+    for (let i = 0; i < 3 && !await updateNow.evaluate(el => el === document.activeElement); i++) {
+      await page.keyboard.press('Tab')
+    }
+    await expect(updateNow).toBeFocused()
+    // The tracker captures Date.now when the download starts; fix that clock without advancing app timers.
+    const downloadStart = await page.evaluate(() => Date.now())
+    await page.clock.setFixedTime(downloadStart)
+    await page.keyboard.down('Enter')
+
+    await expect(dialog.getByRole('button', { name: 'Downloading...', exact: true })).toBeDisabled()
+    expect(await focusInside(), 'focus after entering download').toBe(true)
+    await page.clock.setFixedTime(downloadStart + 1_000)
+    await updater.advance('progress')
+    await expect(dialog.getByText('25%', { exact: true })).toBeVisible()
+    expect(await focusInside(), 'focus after progress').toBe(true)
+    for (const key of ['Tab', 'Shift+Tab', 'Escape']) {
+      await page.keyboard.press(key)
+      await expect(dialog).toBeVisible()
+      expect(await focusInside(), `focus after ${key} during download`).toBe(true)
+    }
+
+    await updater.advance('finished')
+    const restart = dialog.getByRole('button', { name: 'Restart Now', exact: true })
+    await expect(restart).toBeVisible()
+    await expect(dialog.getByText('100%', { exact: true })).toBeVisible()
+    expect(await focusInside(), 'focus when Restart Now first appears').toBe(true)
+    await expect(restart).not.toBeFocused()
+    await page.keyboard.down('Enter')
+    await page.keyboard.up('Enter')
+    for (const key of ['Tab', 'Tab', 'Shift+Tab']) {
+      await page.keyboard.press(key)
+      expect(await restart.evaluate(el => el === document.activeElement), `${key} keeps focus on Restart Now while installation is pending`).toBe(true)
+    }
+
+    await updater.advance('installed')
+    await expect(dialog.getByText('100%', { exact: true })).toHaveCount(0)
+    expect(await focusInside(), 'focus after install completes').toBe(true)
+    for (let i = 0; i < 3 && !await restart.evaluate(el => el === document.activeElement); i++) {
+      await page.keyboard.press('Tab')
+      expect(await focusInside(), 'forward Tab at Restart Now').toBe(true)
+    }
+    await expect(restart).toBeFocused()
+    await page.keyboard.press('Tab')
+    expect(await focusInside(), 'Tab wraps past the last control').toBe(true)
+    await expect(restart).not.toBeFocused()
+    await page.keyboard.press('Shift+Tab')
+    await expect(restart).toBeFocused()
+    expect(await updater.restartRequests(), 'a repeated Enter did not request a restart').toBe(0)
   })
 })
 
