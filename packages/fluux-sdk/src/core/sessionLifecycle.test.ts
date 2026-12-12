@@ -466,7 +466,7 @@ describe('SessionLifecycleEngine', () => {
 
       if (path === 'resumed refresh') {
         chatStore.getState().addMessage({
-          type: 'chat', id: 'new-message', conversationId: bob, from: bob,
+          type: 'chat', id: 'new-message', stanzaId: undefined, originId: undefined, conversationId: bob, from: bob,
           body: 'New message', timestamp: new Date(Date.now() + 1_000), isOutgoing: false,
         })
         expect(chatStore.getState().conversationSidebarIds()).toContain(bob)
