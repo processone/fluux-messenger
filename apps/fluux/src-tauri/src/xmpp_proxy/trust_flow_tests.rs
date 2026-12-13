@@ -41,6 +41,15 @@ fn acceptor(
 /// A loopback XMPP server. `starttls` selects STARTTLS over direct TLS. It reports every
 /// byte it receives once TLS is up, so a test can prove nothing reached it earlier.
 async fn serve(
+    chain: Vec<&'static str>,
+    key: &'static Fixture,
+    starttls: bool,
+    received: Arc<StdMutex<Vec<u8>>>,
+) -> u16 {
+    serve_with_tls(acceptor(&chain, key, DEFAULT_VERSIONS), starttls, received).await
+}
+
+async fn serve_with_tls(
     tls: tokio_rustls::TlsAcceptor,
     starttls: bool,
     received: Arc<StdMutex<Vec<u8>>>,
@@ -103,11 +112,20 @@ fn target(port: u16, starttls: bool) -> String {
 enum Outcome {
     /// The WebSocket was closed with this reason before any bridge started.
     Refused(String),
-    /// The TLS report the proxy exposes to the app after the handshake.
-    Connected(serde_json::Value),
+    /// The upstream handshake succeeded and reported this identity.
+    Connected { identity: String },
 }
 
 async fn attempt(url: &str, attempt: &str) -> Outcome {
+    match attempt_report(url, attempt).await {
+        Ok(report) => Outcome::Connected {
+            identity: report["identity"].as_str().unwrap().to_owned(),
+        },
+        Err(reason) => Outcome::Refused(reason),
+    }
+}
+
+async fn attempt_report(url: &str, attempt: &str) -> Result<serde_json::Value, String> {
     let (mut socket, _) =
         tokio_tungstenite::connect_async(format!("{url}/?fluux-attempt={attempt}"))
             .await
@@ -124,13 +142,13 @@ async fn attempt(url: &str, attempt: &str) -> Outcome {
             let mut value = serde_json::to_value(&snapshot).unwrap();
             if value["phase"] == "connected" {
                 let _ = socket.close(None).await;
-                return Outcome::Connected(value["report"].take());
+                return Ok(value["report"].take());
             }
         }
         let wait = deadline.saturating_duration_since(tokio::time::Instant::now());
         match tokio::time::timeout(wait.min(std::time::Duration::from_millis(100)), socket.next()).await {
-            Ok(Some(Ok(Message::Close(Some(frame))))) => return Outcome::Refused(frame.reason.to_string()),
-            Ok(Some(Ok(Message::Close(None)))) | Ok(None) => return Outcome::Refused(String::new()),
+            Ok(Some(Ok(Message::Close(Some(frame))))) => return Err(frame.reason.to_string()),
+            Ok(Some(Ok(Message::Close(None)))) | Ok(None) => return Err(String::new()),
             // Bug: after RFC 7395 <close/>, the SDK's handshake 'close' handler (Connection.ts) fails
             // the attempt before the close reason is read, so the app never offers Review certificate.
             Ok(Some(Ok(Message::Text(text)))) => assert!(!text.contains("<close"), "{text} arrived before the close reason"),
@@ -151,7 +169,7 @@ async fn start(server: String, account: &str) -> String {
 fn refused_with(outcome: Outcome, class: &str) {
     match outcome {
         Outcome::Refused(reason) => assert!(reason.contains(class), "{reason}"),
-        Outcome::Connected(report) => panic!("connected as {}, wanted {class}", report["identity"]),
+        Outcome::Connected { identity } => panic!("connected as {identity}, wanted {class}"),
     }
 }
 
@@ -173,7 +191,8 @@ async fn trust_flow(
     version: &'static SupportedProtocolVersion,
 ) {
     let received = Arc::new(StdMutex::new(Vec::new()));
-    let port = serve(acceptor(chain, key, &[version]), starttls, received.clone()).await;
+    let tls = acceptor(chain, key, &[version]);
+    let port = serve_with_tls(tls, starttls, received.clone()).await;
     let url = start(target(port, starttls), ME).await;
 
     // 1. Native TLS refuses only for an unknown issuer, and no XMPP byte reaches the server.
@@ -190,10 +209,9 @@ async fn trust_flow(
     assert!(trusted::get(ME).unwrap().is_none(), "approval alone saves nothing");
 
     // 3. The fresh handshake proves the certificate and only then is it saved.
-    let report = match attempt(&url, "flow-2").await {
-        Outcome::Connected(report) => report,
-        Outcome::Refused(reason) => panic!("refused {version:?} after approval: {reason}"),
-    };
+    let report = attempt_report(&url, "flow-2")
+        .await
+        .unwrap_or_else(|reason| panic!("refused {version:?} after approval: {reason}"));
     assert_eq!(report["identity"], "pinned");
     assert_eq!(
         report["route"],
@@ -217,7 +235,7 @@ async fn trust_flow(
     stop_proxy().await.unwrap();
     let url = start(target(port, starttls), ME).await;
     match attempt(&url, "flow-3").await {
-        Outcome::Connected(report) => assert_eq!(report["identity"], "pinned"),
+        Outcome::Connected { identity } => assert_eq!(identity, "pinned"),
         Outcome::Refused(reason) => panic!("refused: {reason}"),
     }
 
@@ -270,8 +288,7 @@ async fn a_changed_certificate_stops_sign_in_and_keeps_both_fingerprints() {
     )
     .unwrap();
     let received = Arc::new(StdMutex::new(Vec::new()));
-    let tls = acceptor(&[fx::SECOND.cert], &fx::SECOND, DEFAULT_VERSIONS);
-    let port = serve(tls, false, received.clone()).await;
+    let port = serve(vec![fx::SECOND.cert], &fx::SECOND, false, received.clone()).await;
     let url = start(target(port, false), ME).await;
     refused_with(attempt(&url, "changed-1").await, "certificate-changed");
     assert!(received.lock().unwrap().is_empty());
@@ -295,8 +312,7 @@ async fn expired_and_wrong_name_certificates_get_no_review() {
     trusted::reset_for_tests(std::env::temp_dir().join(format!("fluux-noreview-{}.json", std::process::id())));
     for (fixture, class) in [(&fx::EXPIRED, "certificate"), (&fx::OTHER, "certificate")] {
         let received = Arc::new(StdMutex::new(Vec::new()));
-        let tls = acceptor(&[fixture.cert], fixture, DEFAULT_VERSIONS);
-        let port = serve(tls, false, received.clone()).await;
+        let port = serve(vec![fixture.cert], fixture, false, received.clone()).await;
         let url = start(target(port, false), ME).await;
         refused_with(attempt(&url, "noreview").await, class);
         assert!(trusted::refusal_for(ME, WINDOW).is_none());
@@ -313,8 +329,7 @@ async fn a_refusal_keeps_the_socket_open_until_the_client_answers_the_close() {
     let _lock = trusted::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     trusted::reset_for_tests(std::env::temp_dir().join(format!("fluux-close-{}.json", std::process::id())));
     let received = Arc::new(StdMutex::new(Vec::new()));
-    let tls = acceptor(&[fx::SELF.cert], &fx::SELF, DEFAULT_VERSIONS);
-    let port = serve(tls, false, received).await;
+    let port = serve(vec![fx::SELF.cert], &fx::SELF, false, received).await;
     let url = start(target(port, false), ME).await;
     let (mut socket, _) = tokio_tungstenite::connect_async(format!("{url}/?fluux-attempt=close"))
         .await
@@ -350,9 +365,8 @@ async fn trusting_by_domain_completes_when_the_first_srv_endpoint_refuses_first(
     }
     trusted::reset_for_tests(std::env::temp_dir().join(format!("fluux-srv-{}.json", std::process::id())));
     let received = Arc::new(StdMutex::new(Vec::new()));
-    let tls = acceptor(&[fx::SELF.cert], &fx::SELF, DEFAULT_VERSIONS);
-    let direct = serve(tls.clone(), false, received.clone()).await;
-    let starttls = serve(tls, true, received.clone()).await;
+    let direct = serve(vec![fx::SELF.cert], &fx::SELF, false, received.clone()).await;
+    let starttls = serve(vec![fx::SELF.cert], &fx::SELF, true, received.clone()).await;
     let endpoint = |port, mode| dns::XmppEndpoint {
         host: "127.0.0.1".into(),
         port,
@@ -371,7 +385,7 @@ async fn trusting_by_domain_completes_when_the_first_srv_endpoint_refuses_first(
     trusted::approve(ME, WINDOW, &review.challenge, &pin(&fx::SELF)).unwrap();
 
     match attempt(&url, "srv-2").await {
-        Outcome::Connected(report) => assert_eq!(report["identity"], "pinned"),
+        Outcome::Connected { identity } => assert_eq!(identity, "pinned"),
         Outcome::Refused(reason) => panic!("refused: {reason}"),
     }
     let saved = trusted::get(ME).unwrap().expect("saved by the approved endpoint");
