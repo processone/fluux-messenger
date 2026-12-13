@@ -949,11 +949,13 @@ export function MessageComposer({
       }
     }
 
-    // Native fallback: on Tauri (especially Linux/WebKitGTK), the web clipboard API
-    // may not expose image data. Try reading from the native system clipboard.
     const types = clipboardData.types || []
     const hasTextContent = types.includes('text/plain') || types.includes('text/html')
-    if (!hasTextContent) {
+    // Safari’s share sheet can expose only a URL. Let the iOS editor insert it.
+    const isIosLink = types.includes('text/uri-list') && platform().os === 'ios'
+    // Native fallback: on Tauri (especially Linux/WebKitGTK), the web clipboard API
+    // may not expose image data. Try reading from the native system clipboard.
+    if (!hasTextContent && !isIosLink) {
       e.preventDefault()
       void pasteNativeImage(selectFile)
     }
