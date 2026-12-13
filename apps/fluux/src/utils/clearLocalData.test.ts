@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { hasFastToken, getBareJid, connectionStore } from '@fluux/sdk'
 import { ignoreStore } from '@fluux/sdk/stores'
 import { clearAutoReconnectCredentials, clearLocalData } from './clearLocalData'
+import { readConnectionMinimum, saveConnectionMinimum } from './connectionMinimum'
+import { LAST_LOGIN_JID, loginMinimum, retainPreviousLoginMinimum } from './loginMinimum'
 
 // Exercise real store reset ordering rather than the test setup's connection facade.
 vi.unmock('@fluux/sdk')
@@ -68,6 +70,31 @@ describe('clearLocalData ignore list', () => {
 
     expect(ignoreStore.getState().ignoredUsers).toEqual({})
   })
+})
+
+// FLM-1553 preserves saved floors, not login history explicitly erased by the user.
+it('forgets only the affected history on account cleanup and all history on a full wipe', async () => {
+  const first = 'alex@xmpp.fixture.test'
+  const second = 'bea@xmpp.fixture.test'
+  const third = 'cleo@xmpp.fixture.test'
+  localStorage.clear()
+  saveConnectionMinimum(third, 2)
+  localStorage.setItem(LAST_LOGIN_JID, first)
+  retainPreviousLoginMinimum(second)
+  localStorage.setItem(LAST_LOGIN_JID, second)
+  retainPreviousLoginMinimum(third)
+  localStorage.setItem(LAST_LOGIN_JID, third)
+  expect(loginMinimum(first)).toBe(0)
+  expect(loginMinimum(second)).toBe(0)
+
+  await clearLocalData({ accountJid: `${first}/phone` })
+  expect(loginMinimum(first)).toBeNull()
+  expect(loginMinimum(second)).toBe(0)
+  expect(readConnectionMinimum(third)).toBe(2)
+
+  await clearLocalData({ allAccounts: true })
+  expect(loginMinimum(second)).toBeNull()
+  expect(readConnectionMinimum(third)).toBe(2)
 })
 
 // Source: account erasure must keep working if room-consent coordination is unavailable.

@@ -24,6 +24,8 @@ import { clearMediaCache } from '@/utils/mediaCache'
 import { clearCachedPassphrase, clearAllCachedPassphrases } from '@fluux/openpgp-plugin'
 import { endPushSession, type PushRegistrar } from '@/hooks/useNativePush'
 import { clearNotifiedEventMemory } from '@/utils/notifiedEventMemory'
+import { clearLegacyLoginHistory } from '@/utils/loginMinimum'
+import { storageKeys } from '@/utils/nativeLocalStorage'
 
 /** localStorage keys containing user data (not app preferences) */
 const USER_DATA_KEYS = [
@@ -111,14 +113,9 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
 
     // 3. Clear FAST tokens (XEP-0484) from localStorage
     if (allAccounts) {
-      const fastTokenKeys: string[] = []
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i)
-        if (key?.startsWith('fluux:fast-token:')) {
-          fastTokenKeys.push(key)
-        }
+      for (const key of storageKeys(localStorage)) {
+        if (key.startsWith('fluux:fast-token:')) localStorage.removeItem(key)
       }
-      fastTokenKeys.forEach((key) => localStorage.removeItem(key))
       // A keychain keeps the token outside localStorage; this device only
       // remembers one account.
       const lastJid = localStorage.getItem('xmpp-last-jid')
@@ -133,6 +130,7 @@ export async function clearLocalData(options: ClearLocalDataOptions = {}): Promi
     }
 
     // 4. Clear app-specific localStorage user data keys
+    clearLegacyLoginHistory(scopedJid, allAccounts)
     USER_DATA_KEYS.forEach((key) => localStorage.removeItem(key))
     if (allAccounts) clearNotifiedEventMemory()
     else if (scopedJid) clearNotifiedEventMemory(scopedJid)

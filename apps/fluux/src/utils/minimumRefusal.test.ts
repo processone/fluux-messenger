@@ -44,9 +44,9 @@ describe('minimum refusal reasons', () => {
     expect(refusalOf(() => readConnectionMinimum(account))).toBe('invalid')
   })
 
-  it('reads unavailable storage as an unreadable level', () => {
+  it('uses the storage refusal instead of asking for another level when storage cannot be read', () => {
     const spy = vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new DOMException('Storage unavailable', 'SecurityError') })
-    try { expect(refusalOf(() => readConnectionMinimum(account))).toBe('invalid') }
+    try { expect(refusalOf(() => readConnectionMinimum(account))).toBe('storage') }
     finally { spy.mockRestore() }
   })
 

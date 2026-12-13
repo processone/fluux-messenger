@@ -54,8 +54,8 @@ export function LoginErrorPanel({ kind, rawError, discoveryFailure, account, onR
   let body: string
   if (kind === 'connection-policy') {
     const refusal = minimumRefusal(rawError)
-    title = t(`connectionMinimum.refusal.${refusal}.title`)
-    body = t(`connectionMinimum.refusal.${refusal}.body`)
+    title = t(`connectionMinimum.refusal.${refusal === 'storage' ? 'invalid' : refusal}.title`)
+    body = t(refusal === 'storage' ? 'connectionMinimum.storageUnavailable' : `connectionMinimum.refusal.${refusal}.body`)
   } else if (kind === 'tls-certificate') {
     title = t('login.errors.tlsCertTitle')
     body = t(`login.errors.cert.${certBodyKey(extractTransportErrorClass(rawError))}`)

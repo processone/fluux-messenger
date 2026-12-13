@@ -1,7 +1,7 @@
 import { extractTransportErrorClass } from '@fluux/sdk'
 
 /** Why a minimum connection level refused a sign-in, as far as the person can act on it. */
-export type MinimumRefusal = 'notSaved' | 'changed' | 'account' | 'endpoint' | 'invalid' | 'unavailable' | 'server' | 'setup'
+export type MinimumRefusal = 'notSaved' | 'changed' | 'account' | 'endpoint' | 'invalid' | 'storage' | 'unavailable' | 'server' | 'setup'
 
 /**
  * The SDK carries a refusal's category through its state machine and store, but not its cause,
@@ -18,6 +18,7 @@ export function minimumRefusal(rawError: string): MinimumRefusal {
   // sign-in on this device, even with No minimum; only correcting the address helps.
   if (text.includes('valid account')) return 'account'
   if (text.includes('not websocket')) return 'endpoint'
+  if (text.includes('storage unavailable')) return 'storage'
   if (text.includes('invalid') || text.includes('could not be read')) return 'invalid'
   if (text.includes('native tcp connection') || text.includes('unsupported by this tls provider')
     || text.includes('cannot be configured') || text.includes('identity verification')) return 'unavailable'

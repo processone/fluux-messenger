@@ -44,37 +44,31 @@ pub struct StorageChange {
 
 pub struct NativeStorage {
     path: PathBuf,
-    entries: Mutex<BTreeMap<String, String>>,
+    entries: Mutex<Result<BTreeMap<String, String>, String>>,
 }
 
 impl NativeStorage {
-    /// Opens the file at `path`. An unreadable file is moved aside rather than
-    /// overwritten by the next write, so its content can still be recovered.
     pub fn open(path: PathBuf) -> Self {
+        // Leave an unreadable file in place: on the next launch its absence would look
+        // like a new profile and clear the account's security requirement.
         let entries = match fs::read(&path) {
             Ok(bytes) => match serde_json::from_slice::<StorageFile>(&bytes) {
-                Ok(file) if file.version == VERSION => file.entries,
-                Ok(file) => {
-                    tracing::warn!("native storage: unsupported version {}", file.version);
-                    set_aside(&path);
-                    BTreeMap::new()
-                }
-                Err(e) => {
-                    tracing::warn!("native storage: unreadable file ({e})");
-                    set_aside(&path);
-                    BTreeMap::new()
-                }
+                Ok(file) if file.version == VERSION => Ok(file.entries),
+                Ok(file) => Err(format!("unsupported native storage version {}", file.version)),
+                Err(e) => Err(format!("unreadable native storage: {e}")),
             },
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
-            Err(e) => {
-                tracing::warn!("native storage: could not read file ({e})");
-                BTreeMap::new()
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match path.with_extension("json.unreadable").symlink_metadata() {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+                    _ => Err("native storage was previously set aside and could not be loaded".into()),
+                }
             }
+            Err(e) => Err(format!("could not read native storage: {e}")),
         };
         Self { path, entries: Mutex::new(entries) }
     }
 
-    pub fn entries(&self) -> BTreeMap<String, String> {
+    pub fn entries(&self) -> Result<BTreeMap<String, String>, String> {
         self.entries.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
@@ -82,6 +76,7 @@ impl NativeStorage {
     /// moves when the write succeeds, so it never runs ahead of the disk.
     pub fn apply(&self, change: StorageChange) -> Result<(), String> {
         let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let entries = entries.as_mut().map_err(|error| error.clone())?;
         let mut next = if change.clear { BTreeMap::new() } else { entries.clone() };
         for key in &change.remove {
             next.remove(key);
@@ -90,13 +85,6 @@ impl NativeStorage {
         write_atomically(&self.path, &StorageFile { version: VERSION, entries: next.clone() })?;
         *entries = next;
         Ok(())
-    }
-}
-
-fn set_aside(path: &Path) {
-    let aside = path.with_extension("json.unreadable");
-    if let Err(e) = fs::rename(path, &aside) {
-        tracing::warn!("native storage: could not move unreadable file aside ({e})");
     }
 }
 
@@ -123,7 +111,7 @@ pub mod commands {
     pub async fn native_storage_load(
         storage: State<'_, Arc<NativeStorage>>,
     ) -> Result<BTreeMap<String, String>, String> {
-        Ok(storage.entries())
+        storage.entries()
     }
 
     #[tauri::command]
@@ -159,7 +147,7 @@ mod tests {
 
     #[test]
     fn starts_empty_without_a_file() {
-        assert!(NativeStorage::open(temp_path("empty")).entries().is_empty());
+        assert!(NativeStorage::open(temp_path("empty")).entries().unwrap().is_empty());
     }
 
     #[test]
@@ -178,7 +166,7 @@ mod tests {
         let path = temp_path("read");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, r#"{"version":1,"entries":{"fluux-room-drafts:alice@example.com":"{}"}}"#).unwrap();
-        let entries = NativeStorage::open(path).entries();
+        let entries = NativeStorage::open(path).entries().unwrap();
         assert_eq!(entries.get("fluux-room-drafts:alice@example.com").map(String::as_str), Some("{}"));
     }
 
@@ -190,35 +178,44 @@ mod tests {
         storage.apply(change(&[("c", "3")], &["a"])).unwrap();
 
         let reopened = NativeStorage::open(path.clone());
-        assert_eq!(reopened.entries().keys().collect::<Vec<_>>(), ["b", "c"]);
+        assert_eq!(reopened.entries().unwrap().keys().collect::<Vec<_>>(), ["b", "c"]);
 
         reopened
             .apply(StorageChange { clear: true, set: [("d".into(), "4".into())].into(), remove: vec![] })
             .unwrap();
-        assert_eq!(NativeStorage::open(path).entries().keys().collect::<Vec<_>>(), ["d"]);
+        assert_eq!(NativeStorage::open(path).entries().unwrap().keys().collect::<Vec<_>>(), ["d"]);
     }
 
+    // A cold restore must distinguish a missing floor from an unreadable store.
     #[test]
-    fn sets_aside_an_unreadable_file_instead_of_overwriting_it() {
+    fn unreadable_store_stays_unavailable_across_launches_without_losing_the_file() {
         let path = temp_path("corrupt");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "not json").unwrap();
+        let damaged = r#"{"version":1,"entries":{"fluux:tls-minimum:alice%40example.com":"1"}"#;
+        fs::write(&path, damaged).unwrap();
 
         let storage = NativeStorage::open(path.clone());
-        assert!(storage.entries().is_empty());
-        assert_eq!(fs::read_to_string(path.with_extension("json.unreadable")).unwrap(), "not json");
-
-        storage.apply(change(&[("a", "1")], &[])).unwrap();
-        assert_eq!(fs::read_to_string(path.with_extension("json.unreadable")).unwrap(), "not json");
+        assert!(storage.entries().is_err());
+        assert!(storage.apply(change(&[("fluux-theme", "dark")], &[])).is_err());
+        assert!(NativeStorage::open(path.clone()).entries().is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), damaged);
     }
 
     #[test]
-    fn sets_aside_a_file_from_a_newer_version() {
+    fn rejects_a_store_from_a_newer_version() {
         let path = temp_path("version");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, r#"{"version":2,"entries":{}}"#).unwrap();
-        assert!(NativeStorage::open(path.clone()).entries().is_empty());
-        assert!(path.with_extension("json.unreadable").exists());
+        assert!(NativeStorage::open(path.clone()).entries().is_err());
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn rejects_a_missing_store_with_a_backup_from_an_older_build() {
+        let path = temp_path("older-backup");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path.with_extension("json.unreadable"), r#"{"version":2,"entries":{}}"#).unwrap();
+        assert!(NativeStorage::open(path).entries().is_err());
     }
 
     #[test]

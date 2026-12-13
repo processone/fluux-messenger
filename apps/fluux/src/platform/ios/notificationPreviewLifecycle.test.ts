@@ -5,6 +5,7 @@ import { setPlatformForTesting } from '@/platform'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { setOpenPGPTrustView } from '@/e2ee/openpgpTrustView'
 import { canonicalAccount, commitConnectionMinimum, readConnectionMinimum, saveConnectionMinimum } from '@/utils/connectionMinimum'
+import { installPhoneStorage } from '@/test-utils/phoneStorage'
 import { useIOSPreviewSettingsStore } from './previewSettings'
 import { startIOSNotificationPreviews, setIOSNotificationPreviews, purgeIOSNotificationPreviews, resetIOSPolicyRetirementForTesting } from './notificationPreviews'
 vi.mock('@fluux/sdk', async (importOriginal) => {
@@ -85,6 +86,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: async (command: string, args: R
 } }))
 describe('account-scoped notification provisioning triggers', () => {
   let restore: () => void
+  let restoreStorage: () => Promise<void>
   let stop: (() => void) | undefined
   const peers = { 'alice@nse.invalid': [{ fingerprint: 'synthetic-key', publicArmored: 'synthetic-public' }] }
   const client = { e2ee: { getPlugin: () => ({ getOwnFingerprint: () => 'synthetic-own', notificationVerifierSnapshot: (account: string) => account === 'bob@nse.invalid' ? peers : null }) } } as unknown as XMPPClient
@@ -96,14 +98,15 @@ describe('account-scoped notification provisioning triggers', () => {
       getTrustState: () => ({ status: 'sealed' }), getOwnKeyConflict: () => null,
       getKeyDecisions: () => ({}), subscribeTrustView: () => () => {},
     }, { onConversationSecurityChanged: (listener) => { keyListeners.add(listener); return () => { keyListeners.delete(listener) } } })
-    localStorage.clear(); lab.shared = null; lab.reads = 0; lab.password = 'synthetic'; lab.sessionJid = 'bob@nse.invalid'; lab.materialError = null
+    restoreStorage = installPhoneStorage({})
+    lab.shared = null; lab.reads = 0; lab.password = 'synthetic'; lab.sessionJid = 'bob@nse.invalid'; lab.materialError = null
     lab.token = null; lab.provisionError = null; lab.provisioned = []; lab.invalidated = []; lab.policy = []; lab.materials = []; lab.order = []; lab.hold = {}; lab.published = []; lab.revokeError = null; lab.generations.clear(); lab.stored = []
     restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
     connectionStore.getState().setJid('bob@nse.invalid/fixture')
     useEncryptionSettingsStore.setState({ openpgpEnabled: true })
     useIOSPreviewSettingsStore.getState().setAccount(null)
   })
-  afterEach(async () => { stop?.(); stop = undefined; await purgeIOSNotificationPreviews(); resetIOSPolicyRetirementForTesting(); restore(); setOpenPGPTrustView(null) })
+  afterEach(async () => { stop?.(); stop = undefined; await purgeIOSNotificationPreviews(); resetIOSPolicyRetirementForTesting(); await restoreStorage(); restore(); setOpenPGPTrustView(null) })
   it('previews are on by default once OpenPGP is ready', async () => {
     stop = startIOSNotificationPreviews(client)
     await vi.waitFor(() => expect(lab.shared).toMatchObject({ account: 'bob@nse.invalid', opt_in: true, peers }))

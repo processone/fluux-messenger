@@ -5,6 +5,8 @@ const changed = 'fluux:tls-levels-changed'
 // null until the native build answers. Pending is not "supported": nothing is listed
 // from a guess, a numbered saved floor fails closed meanwhile, and the controls stay usable.
 let reported: number[] | null = null
+let discoveryStarted = false
+let discoveryFailed = false
 
 export function availableMinimumLevels(): number[] {
   return reported ?? []
@@ -24,13 +26,16 @@ export function useAvailableMinimumLevels(): number[] {
 }
 
 export async function loadNativeMinimumLevels(): Promise<void> {
+  discoveryStarted = true
+  discoveryFailed = false
+  window.dispatchEvent(new Event(changed))
   try {
     const { invoke } = await import('@tauri-apps/api/core')
     const levels = await invoke<number[]>('get_xmpp_minimum_levels')
     reported = levels.filter(level => Number.isInteger(level) && level >= 1 && level <= 3)
   } catch {
-    // An unanswered query must not advertise enforcement.
-    reported = []
+    reported = null
+    discoveryFailed = true
   }
   window.dispatchEvent(new Event(changed))
 }
@@ -58,16 +63,17 @@ export function waitForNativeLevels(answer: Promise<void>, waitMs = NATIVE_LEVEL
  * outdated.
  */
 export function whenNativeLevelsKnown(jid: string, retired?: AbortSignal): Promise<void> {
-  if (reported !== null || retired?.aborted) return Promise.resolve()
+  if (reported !== null || discoveryFailed || retired?.aborted) return Promise.resolve()
   return new Promise(resolve => {
     const done = () => {
-      window.removeEventListener(changed, done)
+      window.removeEventListener(changed, settled)
       retired?.removeEventListener('abort', done)
       stopSaving()
       stopSaved()
       resolve()
     }
-    window.addEventListener(changed, done)
+    const settled = () => { if (reported !== null || discoveryFailed) done() }
+    window.addEventListener(changed, settled)
     retired?.addEventListener('abort', done)
     const stopSaving = subscribeMinimumSaveStart(jid, done)
     const before = connectionMinimumForDisplay(jid)
@@ -77,10 +83,23 @@ export function whenNativeLevelsKnown(jid: string, retired?: AbortSignal): Promi
   })
 }
 
-/** True until the native build answers; the sign-in controls stay usable meanwhile. */
+/** True while an attempt is still waiting for a capability result. */
 export function useNativeLevelsPending(): boolean {
-  return useSyncExternalStore(subscribe, () => reported === null)
+  return useSyncExternalStore(subscribe, () => reported === null && !discoveryFailed)
+}
+
+export function useNativeLevelDiscoveryFailed(): boolean {
+  return useSyncExternalStore(subscribe, () => discoveryFailed)
+}
+
+/** A failed query is still unconfirmed; only a successful reply can establish lack of support. */
+export function nativeLevelDiscoveryUnconfirmed(): boolean {
+  return discoveryStarted && reported === null
+}
+
+export function useNativeLevelDiscoveryUnconfirmed(): boolean {
+  return useSyncExternalStore(subscribe, nativeLevelDiscoveryUnconfirmed)
 }
 
 /** Test-only: tests that share this module start before the native build has answered. */
-export function resetNativeMinimumLevelsForTesting(): void { reported = null }
+export function resetNativeMinimumLevelsForTesting(): void { reported = null; discoveryStarted = false; discoveryFailed = false }

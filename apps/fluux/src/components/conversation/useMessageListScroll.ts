@@ -1380,9 +1380,20 @@ export function useMessageListScroll({
       return
     }
     observeViewportGeometry(id)
+    const controller = positioningControllerRef.current
+    const active = controller?.snapshot().active?.request
+    const scroller = scrollerRef.current
+    const resumingAtBottom = active?.source.kind === 'ambient-live-edge' &&
+      active.source.reason === 'interaction-release' && scroller !== null && Math.abs(getDistanceFromBottom(scroller)) <= 1
     commit()
     observeViewportGeometry(id)
-    if (positioningControllerRef.current?.hasInteractionHold() && !commitInteractionQuickReaction()) reconcileMessageTargetAfterResize()
+    if (controller?.hasInteractionHold()) {
+      if (!commitInteractionQuickReaction()) reconcileMessageTargetAfterResize()
+    } else if (resumingAtBottom && controller?.snapshot().active?.request === active && getDistanceFromBottom(scroller) > 1) {
+      // A late spacer expansion can land after release but before the pin's next animation frame.
+      // Reconcile in this commit without letting geometry re-arm follow after reader takeover.
+      live.reconcileLiveEdge('interaction-release', false)
+    }
   })
 
   const reconcileReadingWidth = () => {

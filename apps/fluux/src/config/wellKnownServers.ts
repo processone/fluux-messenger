@@ -9,6 +9,7 @@
  * connection target, so an explicit target keeps its own resolution path.
  */
 import { getDomain } from '@fluux/sdk'
+import { normalizeWebSocketAddress } from '@/utils/webSocketAddress'
 
 export interface ServerConfig {
   websocketUrl: string
@@ -79,7 +80,7 @@ export interface ConnectionServerOptions {
 
 export function getConnectionServerOptions(jid: string, server: string): ConnectionServerOptions {
   const domain = getDomainFromJid(jid) || ''
-  const target = server || domain
+  const target = server ? normalizeWebSocketAddress(server) ?? server : domain
   const fallbackWebSocketUrl = domain && target.toLowerCase() === domain.toLowerCase()
     ? getFallbackWebsocketUrlForDomain(domain) || undefined
     : undefined

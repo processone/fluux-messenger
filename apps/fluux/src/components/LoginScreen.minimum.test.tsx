@@ -11,6 +11,7 @@ import { loadNativeMinimumLevels, resetNativeMinimumLevelsForTesting } from '@/u
 import { commitConnectionMinimum, connectionMinimumForSignIn } from '@/utils/connectionMinimum'
 import { LoginScreen } from './LoginScreen'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
+import { installPhoneStorage } from '@/test-utils/phoneStorage'
 
 vi.unmock('@fluux/sdk')
 
@@ -44,6 +45,7 @@ class RefusedSocket extends EventTarget {
 }
 
 let restore: () => void
+let restoreStorage: (() => Promise<void>) | undefined
 let client: XMPPClient
 const policyRead = vi.fn(readConnectionMinimum)
 beforeEach(() => {
@@ -65,6 +67,8 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup()
   await client.disconnect()
+  await restoreStorage?.()
+  restoreStorage = undefined
   restore()
 })
 
@@ -250,6 +254,8 @@ describe('LoginScreen minimum refusal', () => {
   // screen on a phone, not only through the leaf control.
   it('keeps a saved floor the phone build cannot offer visible and changeable on the sign-in screen', async () => {
     restore(); restore = setPlatformForTesting({ shell: 'mobile', os: 'ios' })
+    const floorKey = `fluux:tls-minimum:${encodeURIComponent('alex@xmpp.fixture.test')}`
+    restoreStorage = installPhoneStorage({ [floorKey]: '3' })
     native.levels = []
     await loadNativeMinimumLevels()
     const i18n = createInstance()
