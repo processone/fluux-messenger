@@ -2317,6 +2317,7 @@ mod tests {
     /// an ordinary transport-level handshake error.
     #[tokio::test]
     async fn test_upgrade_to_tls_accepts_internationalized_domain() {
+        crate::tls::init_crypto_provider();
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind peer");
         let addr = listener.local_addr().expect("peer addr");
         tokio::spawn(async move {
