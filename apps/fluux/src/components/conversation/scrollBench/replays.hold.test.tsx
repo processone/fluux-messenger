@@ -2,7 +2,7 @@
  * @vitest-environment jsdom
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { fireEvent } from '@testing-library/react'
+import { act, fireEvent } from '@testing-library/react'
 import type { BaseMessage } from '@fluux/sdk'
 import { mountBench, makeMessages, type Bench } from './mountBench'
 
@@ -105,6 +105,41 @@ it.each([0, 20])('H1a a penultimate quick reaction stays at the real bottom with
   s.frames(3)
   expect(bench.element()).toHaveAttribute('data-message-interaction', target)
   expect(s.scrollTop - start, 'a newer arrival must not spend any unused reaction growth').toBe(growth - spareRoom)
+})
+
+// FLM-1553: the reaction row grows before the virtual spacer publishes its new range.
+it.each([0, 170])('H1c late reaction measurement keeps the post-release position after %i px of reader takeover', readerMovement => {
+  const messages = makeMessages(7)
+  const target = messages.at(-2)!.id
+  const growth = 26
+  bench = mountBench({ messages, renderMessage: quickReactionRow(target) })
+  const s = bench.scroller
+  s.settle()
+  const beforeHeight = s.scrollHeight
+  const beforeTop = s.scrollTop
+  expect(bench.distanceFromEnd()).toBe(0)
+
+  clickQuickReaction(target)
+  expect(bench.element()).toHaveAttribute('data-message-interaction', target)
+  bench.update({ renderMessage: quickReactionRow(target, growth) })
+  fireEvent.mouseUp(bench.element(), { button: 0 })
+  act(() => { vi.advanceTimersToNextTimer() })
+  expect(bench.element()).not.toHaveAttribute('data-message-interaction')
+  expect(s.scrollHeight).toBe(beforeHeight)
+  expect(s.scrollTop).toBe(beforeTop)
+
+  if (readerMovement) s.wheel(-readerMovement)
+  s.setRowHeight(target, s.rowHeight(target) + growth)
+  // The frame runs its pin callback before delivering the resize that expands the spacer.
+  s.frame()
+  expect(s.scrollHeight).toBe(beforeHeight + growth)
+  if (readerMovement) {
+    expect(s.scrollTop).toBe(beforeTop - readerMovement)
+    s.settle()
+    expect(s.scrollTop).toBe(beforeTop - readerMovement)
+  } else {
+    expect(bench.distanceFromEnd()).toBeLessThanOrEqual(1)
+  }
 })
 
 // FLM-1313 review: padding that preserves a historical hold is not a live edge.

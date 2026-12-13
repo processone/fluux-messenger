@@ -266,6 +266,12 @@ After those shared steps, the platform paths differ:
 
 An account with a trusted certificate (see [Certificates you trust](TLS_TRUST_POLICY.md#certificates-you-trust)) also skips WebSocket discovery, the configured fallback and the WebSocket step: it signs in over native direct TLS or STARTTLS only, an explicit `wss://` address is refused, and a failing native start is not recovered by a WebSocket.
 
+A supported native app uses Level 1 for accounts new to that installation. It
+keeps existing choices, including implicit No minimum for known legacy accounts.
+If you enter a WebSocket address, the form offers No minimum before attempting
+sign-in. It never changes your choice or sends credentials over WebSocket under
+a numbered floor.
+
 A numbered minimum (desktop, and mobile builds that report the level) bypasses WebSocket discovery and fallback. Every sign-in,
 session restore and reconnect uses a fresh native direct TLS or STARTTLS attempt;
 explicit WebSocket endpoints and unavailable native enforcement are refused instead

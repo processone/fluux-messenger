@@ -397,9 +397,11 @@ read localStorage when their modules are imported.
 - `isWebviewOnlyKey` lists the keys that stay in the webview: the chat store
   blob, room gaps and coverage, cache markers, sync timestamps and message
   heights.
-- Native storage is the only source for those keys: a copy left in the
-  webview is never read. When native storage cannot load, the app keeps working
-  on webview storage for that launch, and what it writes there stays there.
+- When the native store loads, it supplies the native-backed keys; leftovers
+  in the webview are ignored. If it cannot load, the app can use webview
+  storage for non-policy data for that launch. The connection minimum is
+  unreadable, not absent: sign-in, reconnect and notification preview
+  authentication must not proceed under No minimum.
 
 The file is a stable contract, whatever the app uses to reach it:
 
@@ -408,8 +410,10 @@ The file is a stable contract, whatever the app uses to reach it:
 ```
 
 Keys and values are the strings the app stores in localStorage, including
-account-scoped keys (`base:<bareJid>`). A file that cannot be read is renamed
-`local-storage.json.unreadable` rather than overwritten.
+account-scoped keys (`base:<bareJid>`). The app leaves an unreadable file intact
+and refuses writes, so a later launch cannot mistake it for a new profile. If
+an older build already set aside `local-storage.json.unreadable` and no current
+file exists, the app reports the store as unreadable too.
 
 ## Troubleshooting and validation
 

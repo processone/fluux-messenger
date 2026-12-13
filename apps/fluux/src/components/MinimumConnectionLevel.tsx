@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next'
 import { connectionStore, useConnection, useXMPPContext, validateBareJid } from '@fluux/sdk'
 import { platform } from '@/platform'
 import { useAdvancedModeStore } from '@/stores/advancedModeStore'
-import { useAvailableMinimumLevels, useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
-import { canonicalAccount, commitConnectionMinimum, connectionMinimumForDisplay, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
+import { loadNativeMinimumLevels, useAvailableMinimumLevels, useNativeLevelDiscoveryFailed, useNativeLevelsPending } from '@/utils/nativeMinimumLevels'
+import { canonicalAccount, commitConnectionMinimum, connectionMinimumForDisplay, MINIMUM_STORAGE_UNAVAILABLE, subscribeConnectionMinimum } from '@/utils/connectionMinimum'
 import { minimumRefusal } from '@/utils/minimumRefusal'
 import { TlsLevelHelp } from './TlsLevelHelp'
 
@@ -20,15 +20,17 @@ export function MinimumLevelSelect({ value, onChange, disabled = false }: {
   const { t } = useTranslation()
   const id = useId()
   const available = useAvailableMinimumLevels()
+  const storageUnavailable = value === MINIMUM_STORAGE_UNAVAILABLE
   return (
     <div className="space-y-2">
       <label htmlFor={id} className="block text-sm font-medium text-fluux-text">{t('connectionMinimum.label')}</label>
-      <select id={id} value={value} onChange={event => onChange(Number(event.target.value))} disabled={disabled}
+      <select id={id} value={value} onChange={event => onChange(Number(event.target.value))} disabled={disabled || storageUnavailable}
+        aria-describedby={storageUnavailable ? `${id}-storage` : undefined}
         className="w-full rounded-lg border border-fluux-muted/30 bg-fluux-bg px-3 py-2 text-sm text-fluux-text disabled:opacity-50">
-        {value === -1 && <option value={-1} disabled>{t('connectionMinimum.invalid')}</option>}
-        {[0, 1, 2, 3].filter(level => level === 0 || level === value || available.includes(level)).map(level => <option key={level} value={level}>{level === 0 ? t('connectionMinimum.none') : level === 3 ? t('connectionMinimum.only') : t('connectionMinimum.atLeast', { level })}</option>)}
+        {value < 0 && <option value={value} disabled>{t(storageUnavailable ? 'connectionMinimum.refusal.invalid.title' : 'connectionMinimum.invalid')}</option>}
+        {!storageUnavailable && [0, 1, 2, 3].filter(level => level === 0 || level === value || available.includes(level)).map(level => <option key={level} value={level}>{level === 0 ? t('connectionMinimum.none') : level === 3 ? t('connectionMinimum.only') : t('connectionMinimum.atLeast', { level })}</option>)}
       </select>
-      <p className="text-xs text-fluux-muted">{t('connectionMinimum.description')}</p>
+      <p id={`${id}-storage`} className="text-xs text-fluux-muted">{t(storageUnavailable ? 'connectionMinimum.storageUnavailable' : 'connectionMinimum.description')}</p>
       <TlsLevelHelp minimum />
     </div>
   )
@@ -49,16 +51,47 @@ function MinimumNotSaved({ cause }: { cause: string }) {
   </div>
 }
 
-export function LoginMinimumConnectionLevel({ jid, disabled }: { jid: string; disabled: boolean }) {
-  const value = useSavedMinimum(jid)
-  const available = useMinimumSelectorAvailable(jid)
+export function LoginMinimumConnectionLevel({ jid, disabled, defaultLevel, waitingForDefault, webSocketBlocked, minimumProblem }: {
+  jid: string
+  disabled: boolean
+  defaultLevel?: 1
+  waitingForDefault?: boolean
+  webSocketBlocked?: boolean
+  minimumProblem?: number
+}) {
+  const { t } = useTranslation()
+  const saved = useSavedMinimum(jid)
+  const discoveryFailed = useNativeLevelDiscoveryFailed()
+  const value = minimumProblem ?? defaultLevel ?? saved
+  const available = useMinimumSelectorAvailable(jid, defaultLevel === 1 || waitingForDefault || minimumProblem !== undefined)
   const [error, setError] = useState('')
-  if (!available) return null
-  return <div>
-    <MinimumLevelSelect value={value} disabled={disabled || !validateBareJid(jid.trim()).valid}
-      onChange={value => {
-        commitConnectionMinimum(jid, value).then(() => setError(''), failure => setError(String(failure)))
-      }} />
+  if (!available && !defaultLevel && !waitingForDefault) return null
+  const save = (level: number) => {
+    commitConnectionMinimum(jid, level).then(() => setError(''), failure => setError(String(failure)))
+  }
+  return <div className="space-y-2">
+    {waitingForDefault ? (
+      <div className="space-y-2 text-sm">
+        <p role="status">{t(discoveryFailed ? 'connectionMinimum.levelCheckFailed' : 'connectionMinimum.checkingLevels')}</p>
+        {discoveryFailed && (
+          <button type="button" className="me-3 text-fluux-brand hover:underline" disabled={disabled} onClick={() => void loadNativeMinimumLevels()}>
+            {t('errorBoundary.retry')}
+          </button>
+        )}
+        <button type="button" className="text-fluux-brand hover:underline" disabled={disabled} onClick={() => save(0)}>
+          {t('connectionMinimum.none')}
+        </button>
+      </div>
+    ) : (
+      <>
+        <MinimumLevelSelect value={value} disabled={disabled || !validateBareJid(jid.trim()).valid} onChange={save} />
+        {value > 0 && (
+          <p role={webSocketBlocked ? 'status' : undefined} className={webSocketBlocked ? 'text-sm text-fluux-text' : 'text-xs text-fluux-muted'}>
+            {t('connectionMinimum.webSocketChoice')}
+          </p>
+        )}
+      </>
+    )}
     {error && <MinimumNotSaved cause={error} />}
   </div>
 }
@@ -79,7 +112,7 @@ export function AccountMinimumConnectionLevel() {
   return <div className="px-4 py-3 space-y-3">
     <MinimumLevelSelect value={value} disabled={!jid || busy}
       onChange={value => { if (jid) setDraft({ jid, value }) }} />
-    <button type="button" disabled={!jid || busy || value < 0 || value === saved}
+    <button type="button" disabled={!jid || busy || saved === MINIMUM_STORAGE_UNAVAILABLE || value < 0 || value === saved}
       className="rounded-lg bg-fluux-brand px-3 py-2 text-sm font-medium text-white disabled:opacity-50"
       onClick={() => {
         if (!jid || busy) return
@@ -101,8 +134,9 @@ export function AccountMinimumConnectionLevel() {
 /**
  * Whether the selector belongs on a screen for an address. The web build never applies a
  * minimum to sign-in, so it never shows one, whatever its storage holds. Elsewhere Advanced
- * mode reveals it when the build lists a numbered level, and a saved level (1-3, invalid or
- * unreadable) keeps it visible so it can be changed explicitly even with Advanced mode off.
+ * mode reveals it when the build lists a numbered level. A saved floor or malformed value
+ * stays editable with Advanced mode off; an unavailable store keeps the picker visible only
+ * to explain why it cannot be changed.
  */
 export function minimumSelectorWanted(input: { web: boolean; advancedMode: boolean; levelsListed: boolean; saved: number }): boolean {
   if (input.web) return false
@@ -114,11 +148,12 @@ export function minimumSelectorWanted(input: { web: boolean; advancedMode: boole
  * the selector from under a person who just used it. It stays until the screen unmounts or the
  * address changes. Compared by the typed address, ignoring case and outer spaces; an unfinished address cannot be canonicalized.
  */
-export function useMinimumSelectorAvailable(jid: string): boolean {
+export function useMinimumSelectorAvailable(jid: string, reveal = false): boolean {
   const available = useAvailableMinimumLevels()
   const saved = useSavedMinimum(jid)
   const advancedMode = useAdvancedModeStore((s) => s.advancedMode)
-  const wanted = minimumSelectorWanted({ web: platform().shell === 'web', advancedMode, levelsListed: available.length > 0, saved })
+  const web = platform().shell === 'web'
+  const wanted = !web && (reveal || minimumSelectorWanted({ web, advancedMode, levelsListed: available.length > 0, saved }))
   const key = jid.trim().toLowerCase()
   const [revealedFor, setRevealedFor] = useState<string | null>(null)
   if (wanted && revealedFor !== key) setRevealedFor(key)

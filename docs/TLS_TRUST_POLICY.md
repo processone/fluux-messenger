@@ -10,16 +10,29 @@ itself and reports no level, version, suite or group to the page. Its Connection
 row shows the transport, and says Encrypted over secure WebSocket, Not encrypted over plain WebSocket and Checking
 connection while reconnecting.
 
-On desktop, iPhone and Android, sign-in and Account settings offer an optional
-Minimum connection level. With Advanced mode on, the picker appears when the app
-reports at least one numbered level it can offer. It also appears when the account
-has a saved level other than No minimum, or the saved level is invalid or unreadable,
-so the choice can be changed explicitly. Turning Advanced mode off never lowers a
-saved level, and a sign-in refused by it shows the picker beside the refusal. Once
-shown for an address, it stays on that screen until the person leaves it or types
-another address. On sign-in it sits after the server field, under the Advanced mode
-switch. After sign-in it is in Settings → Profile → Account, under Connection;
-Settings → Advanced also says where to find it. The web build never shows it.
+On desktop, iPhone and Android, Fluux selects **Level 1 or higher** when you enter
+an account that is new to this installation and the build reports Level 1 support.
+The picker appears on sign-in without Advanced mode. Fluux saves the floor before
+connecting, unless you explicitly choose another level. While support is still
+being checked, you can choose No minimum rather than wait. If the check fails,
+retry it or explicitly choose No minimum. A build that confirms it cannot offer
+Level 1 does not apply the new default.
+
+Numbered floors require direct TLS or STARTTLS. If a WebSocket address is entered,
+Fluux shows the compatibility choice before enabling Connect. To sign in over
+WebSocket, choose **No minimum**. Server certificate checks still apply to
+`wss://`; plain `ws://` is unencrypted. If the network blocks native XMPP, you
+can retry the native route or enter an available
+WebSocket address and make that same explicit choice. Fluux never lowers the floor
+or retries on WebSocket on your behalf under a numbered floor.
+
+Previously used accounts keep their existing behavior: a missing preference stays
+No minimum and a saved choice stays in force. With Advanced mode on, the picker
+appears when the build reports a numbered level. A saved nonzero, invalid or
+unreadable level also keeps it visible. Once shown for an address, it stays until
+the person leaves the screen or types another address. On sign-in it sits after
+the server field, under the Advanced mode switch. After sign-in it is in
+Settings → Profile → Account, under Connection. The web build never shows it.
 The live level remains separate from the chosen requirement. Neither describes
 message encryption or server-to-server connections.
 
@@ -101,8 +114,13 @@ cannot negotiate Level 3 and refuse that requirement rather than weakening it.
 
 The preference is local to this installation, keyed by canonical bare account
 address, separate from credentials and live evidence. A missing legacy preference
-means No minimum. An invalid value or unavailable preference storage blocks sign-in;
-choose a valid value explicitly to recover. Signing out does not erase the floor.
+means No minimum. The new-account default is decided only on manual sign-in;
+restore, remembered sign-in and reconnect continue to use the saved preference.
+If all local evidence of an older account has been removed, the app cannot tell it
+apart from a new account. An invalid stored value blocks sign-in until you choose
+and save a valid level. If local storage is unavailable, the app cannot read or
+change the floor. Restart Fluux and try again once storage is readable. Signing out
+does not erase the floor.
 Changes in Account settings take effect through Save and reconnect. Changing a
 sign-in selector is an explicit persisted preference change for that account.
 
@@ -138,8 +156,8 @@ preference change permits a lower level.
 iOS and Android compile the same gate as desktop and keep their own verifier: Apple
 trust on iOS, bundled Mozilla roots on Android. The iOS and Android build
 configurations enable `mobile-minimum-qualified`, so both apps offer No minimum,
-Level 1 or higher, and Level 2 or higher. No minimum remains the default and
-uses ring, the process default even when the candidate links AWS-LC. Separate
+Level 1 or higher, and Level 2 or higher. A new account starts at Level 1 on these
+builds. No minimum keeps ring, the process default even when the candidate links AWS-LC. Separate
 `ios-level3-qualified` and `android-level3-qualified` flags are off by default.
 An opted-in build uses ring's provider with exactly two additional key exchange
 implementations from locked rustls AWS-LC: X25519MLKEM768 (`0x11ec`) followed by

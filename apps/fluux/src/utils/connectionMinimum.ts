@@ -1,6 +1,14 @@
 import { ConnectionError, getBareJid, validateBareJid } from '@fluux/sdk'
+import { platform } from '@/platform'
+import { nativeStorageReadFailed, persistNativeLocalItem } from './nativeLocalStorage'
 
 const minimumChanged = 'fluux:tls-minimum-changed'
+export const MINIMUM_STORAGE_ERROR = 'Minimum connection level could not be read: Storage unavailable'
+export const MINIMUM_STORAGE_UNAVAILABLE = -2
+
+export function minimumReadFailure(error: unknown): -1 | typeof MINIMUM_STORAGE_UNAVAILABLE {
+  return error instanceof Error && error.message === MINIMUM_STORAGE_ERROR ? MINIMUM_STORAGE_UNAVAILABLE : -1
+}
 
 export function subscribeConnectionMinimum(onChange: () => void): () => void {
   const onStorage = (event: StorageEvent) => {
@@ -29,16 +37,25 @@ function accountKey(jid: string): string {
   return `fluux:tls-minimum:${encodeURIComponent(canonicalAccount(jid))}`
 }
 
-export function readConnectionMinimum(jid: string): number {
+export function readStoredConnectionMinimum(jid: string): number | null {
   const key = accountKey(jid)
   let stored: string | null
-  try { stored = localStorage.getItem(key) }
-  catch { throw new ConnectionError('Minimum connection level could not be read: Storage unavailable', 'connection-policy') }
-  if (stored === null) return 0
+  try {
+    const storage = localStorage
+    if (nativeStorageReadFailed(storage)) throw new Error('Native storage did not load')
+    stored = storage.getItem(key)
+  } catch {
+    throw new ConnectionError(MINIMUM_STORAGE_ERROR, 'connection-policy')
+  }
+  if (stored === null) return null
   if (!/^[0-3]$/.test(stored)) {
     throw new ConnectionError('Minimum connection level is invalid or unsupported; choose a supported minimum explicitly', 'connection-policy', { settled: true })
   }
   return Number(stored)
+}
+
+export function readConnectionMinimum(jid: string): number {
+  return readStoredConnectionMinimum(jid) ?? 0
 }
 
 export function saveConnectionMinimum(jid: string, value: number): void {
@@ -136,7 +153,12 @@ export function commitConnectionMinimum(jid: string, value: number): Promise<voi
     await previous
     try {
       await retirement?.begin(account)
-      saveConnectionMinimum(jid, value)
+      if (platform().nativeLocalStorage) {
+        await persistNativeLocalItem(localStorage, accountKey(account), String(value))
+        window.dispatchEvent(new Event(minimumChanged))
+      } else {
+        saveConnectionMinimum(jid, value)
+      }
       refusedChanges.delete(account)
       retireStarted(account)
     } catch (error) {
@@ -160,7 +182,7 @@ export function connectionMinimumForDisplay(jid: string): number {
   // No level can be saved for an address the floor cannot key, so none is shown as broken; the
   // sign-in refusal asks for the address to be corrected instead.
   try { canonicalAccount(jid) } catch { return 0 }
-  try { return readConnectionMinimum(jid) } catch { return -1 }
+  try { return readConnectionMinimum(jid) } catch (error) { return minimumReadFailure(error) }
 }
 
 /** Test-only: tests that share this module start with no change pending, failed or refused. */

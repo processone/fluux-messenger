@@ -1,7 +1,7 @@
 /**
- * Browser journey for FLM-1128: the Minimum connection level appears only in Advanced mode or with
- * a saved level, after the server field on sign-in, in Profile > Account after sign-in, and never on
- * the web. The demo is a browser, so it is presented as a desktop app that lists native levels.
+ * FLM-1128 locates the legacy minimum picker after the server field and in Profile > Account.
+ * FLM-1551 makes the picker discoverable at first native sign-in and offers a WebSocket choice.
+ * The demo exercises the rendered controls, not native TLS negotiation.
  *
  * Set MINIMUM_LEVEL_SHOTS=<dir> to also save a picture of each state.
  */
@@ -59,8 +59,9 @@ const selector = (page: Page) => page.getByLabel(LABEL)
 test.describe('Minimum connection level in Advanced mode', () => {
   test.beforeEach(({ page }) => page.setViewportSize({ width: 1280, height: 800 }))
 
-  test('sign-in: hidden with Advanced mode off and no saved level', async ({ page }, info) => {
+  test('sign-in: hidden for legacy No minimum with Advanced mode off', async ({ page }, info) => {
     await boot(page, 'desktop', [1, 2, 3])
+    await page.evaluate(account => localStorage.setItem('xmpp-last-jid', account), ACCOUNT)
     await setAdvanced(page, false)
     await openSignIn(page)
     await expect(selector(page)).toHaveCount(0)
@@ -68,10 +69,33 @@ test.describe('Minimum connection level in Advanced mode', () => {
     await shot(page, 'signin-advanced-off', info)
   })
 
-  test('sign-in: Advanced mode on shows the server field, then the selector after it', async ({ page }, info) => {
+  test('sign-in: keeps the WebSocket choice in tab order at a short viewport', async ({ page }, info) => {
+    await page.setViewportSize({ width: 800, height: 320 })
     await boot(page, 'desktop', [1, 2, 3])
     await setAdvanced(page, false)
     await openSignIn(page)
+    await expect(selector(page)).toBeVisible()
+    await page.getByRole('switch', { name: 'Advanced mode' }).click()
+    await page.locator('#password').fill('fixture-password')
+    await page.locator('#server').fill('WSS://xmpp.fixture.test/xmpp-websocket')
+    const notice = page.getByRole('status').filter({ hasText: en.connectionMinimum.webSocketChoice })
+    await expect(notice).toBeVisible()
+    await notice.scrollIntoViewIfNeeded()
+    await expect(notice).toBeInViewport()
+    await expect(page.getByRole('button', { name: en.login.connect, exact: true })).toBeDisabled()
+    await shot(page, 'signin-websocket-choice', info)
+    await page.locator('#server').press('Tab')
+    await expect(selector(page)).toBeFocused()
+    await selector(page).selectOption('0')
+    await expect(page.getByRole('button', { name: en.login.connect, exact: true })).toBeEnabled()
+  })
+
+  test('sign-in: Advanced mode on shows the server field, then the selector after it', async ({ page }, info) => {
+    await boot(page, 'desktop', [1, 2, 3])
+    await page.evaluate(account => localStorage.setItem('xmpp-last-jid', account), ACCOUNT)
+    await setAdvanced(page, false)
+    await openSignIn(page)
+    await expect(selector(page)).toHaveCount(0)
     const advancedSwitch = page.getByRole('switch', { name: 'Advanced mode' })
     await advancedSwitch.click()
     await expect(advancedSwitch).toHaveAttribute('aria-checked', 'true')
@@ -150,6 +174,7 @@ test.describe('minimum level inline guide', () => {
         await page.getByRole('button', { name: locale === 'fr' ? 'Paramètres' : 'Settings', exact: true }).click()
         await page.getByRole('button', { name: locale === 'fr' ? 'Profil' : 'Profile', exact: true }).click()
       } else {
+        await saveLevel(page, 0)
         await openSignIn(page)
       }
       const select = page.getByRole('combobox', { name: copy.connectionMinimum.label })
