@@ -497,7 +497,9 @@ A changed published asset or same-version feed is refused; fix forward instead.
 
 Merging this implementation does not activate Beta. Do not initialize the metadata
 branch, change release variables, publish tags or use signing material without
-separate release approval. Native qualification remains required before that step.
+separate release approval. The normal activation path below requires native
+qualification. A limited opt-in evaluation may explicitly defer missing evidence
+under the policy described below; it does not bypass signing or release approval.
 
 1. With approval, initialize `desktop-update-metadata` in the same project with
    `state.json` containing `{"paused":false,"beta":null,"packages":{}}` and
@@ -525,7 +527,44 @@ This changes no installed version or saved channel. A cached feed may outlive th
 pause; fix forward for already installed candidates, never force a downgrade.
 Resumption must retain the watermark and publish a newer verified eligible release.
 
+### Limited opt-in Beta evaluation
+
+A separately approved, small opt-in Beta evaluation may defer the complete native
+update/preference matrix, exhaustive timing/interruption cases, the independent
+hosted failure/recovery rehearsal, and additional platform sweeps beyond normal
+CI. Record each accepted evidence gap and its residual risk; deferred evidence is
+not a passing qualification. Testers may encounter failed updates, lost local
+state or publisher recovery problems. Use backed-up or disposable test profiles;
+ordinary Beta use cannot prove continuous draft privacy or exactly-once writes.
+Known failures and unsafe write retries are not accepted evidence gaps.
+
+Keep independent code review, the changed-code local gate, renderer journeys and
+normal branch/full-batch CI. Before offering a Beta, verify each shipping package's
+identity, ordering, updater signature, launch and applicable operating-system
+signing/trust requirements. Shared checks and signing still need their own approval.
+
+Beta `0.19.1-beta.1` and `0.19.1-beta.2` must precede Stable `0.19.1` to exercise
+forward updates. The current publisher still requires a Stable bridge; Beta-first
+publication needs a separately reviewed, default-off exception for those exact
+tags, without fabricating a bridge or changing legacy Stable offers. This section
+does not implement or activate that exception. More Beta fixes need a reviewed
+extension of that scope.
+
+Fix problems by publishing corrected or known-good code as a higher signed Beta,
+not by overwriting assets or lowering the feed. A feed pause does not undo an
+installed update and cached offers may persist. If the updater cannot run, supply
+a verified newer installer for manual repair; that is not an in-app update pass.
+Before widening Beta or proposing Stable, observe the actual beta.1-to-beta.2
+installation/relaunch on Apple Silicon, Windows MSI and Windows NSIS, preserving
+account/data and the saved Beta choice. A failed repair path stops that rollout.
+Fix and retest Beta-discovered issues before proposing Stable, including the
+Beta-to-newer-Stable transition that must retain the saved Beta choice.
+
 ### Qualification before activation
+
+The complete qualification below is the normal release path. A limited evaluation
+must name its accepted missing-evidence exceptions explicitly; it cannot silently
+omit these checks or relabel historical failures as passes.
 
 Run `node --test scripts/update-channel-contract.test.mjs` for tag classification,
 Windows ordering, artifact/signature completeness, bridge/monotonic advancement,
