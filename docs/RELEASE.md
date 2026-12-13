@@ -539,7 +539,9 @@ ordinary Beta use cannot prove continuous draft privacy or exactly-once writes.
 Known failures and unsafe write retries are not accepted evidence gaps.
 
 Keep independent code review, the changed-code local gate, renderer journeys and
-normal branch/full-batch CI. Before offering a Beta, verify each shipping package's
+normal branch/full-batch CI. Before the first Beta offer, verify feed isolation
+(Beta must not become the latest Stable release or enter the legacy Stable feed)
+and a reachable repair path for testers. Also verify each shipping package's
 identity, ordering, updater signature, launch and applicable operating-system
 signing/trust requirements. Shared checks and signing still need their own approval.
 
