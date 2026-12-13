@@ -42,16 +42,17 @@ pub(super) fn matches_request(
 pub(super) fn builder(
     minimum: Minimum,
 ) -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, String> {
-    if minimum == Minimum::None {
-        return Ok(ClientConfig::builder());
-    }
-    if super::is_insecure_tls() {
+    if minimum != Minimum::None && super::is_insecure_tls() {
         return Err("Minimum connection level requires server identity verification".into());
     }
-    let provider = (**rustls::crypto::CryptoProvider::get_default()
-        .ok_or("TLS provider is not initialized")?)
-    .clone();
-    let (provider, versions) = upstream_offer(provider, minimum)
+    let provider =
+        rustls::crypto::CryptoProvider::get_default().ok_or("TLS provider is not initialized")?;
+    if minimum == Minimum::None {
+        return ClientConfig::builder_with_provider(Arc::clone(provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|error| format!("Default TLS connection cannot be configured: {error}"));
+    }
+    let (provider, versions) = upstream_offer((**provider).clone(), minimum)
         .ok_or("Minimum connection level is unsupported by this TLS provider")?;
     ClientConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&versions)
