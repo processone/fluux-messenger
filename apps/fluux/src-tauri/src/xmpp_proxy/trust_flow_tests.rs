@@ -1,6 +1,7 @@
 //! The whole trusted-certificate flow through the real proxy listener, a real WebSocket
 //! client and a loopback server presenting a fixture certificate, over direct TLS and
-//! STARTTLS. The identity-line and fingerprint-check answers own every expectation.
+//! STARTTLS. With No minimum, the proxy must retain the build's TLS 1.3
+//! key exchange and still connect to TLS 1.2-only peers.
 
 use super::pinned_fixtures::{self as fx, Fixture};
 use super::trusted;
@@ -8,6 +9,8 @@ use super::*;
 use futures_util::StreamExt;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use rustls::version::{TLS12, TLS13};
+use rustls::{NamedGroup, ProtocolVersion, SupportedProtocolVersion, DEFAULT_VERSIONS};
 use std::sync::Mutex as StdMutex;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -15,13 +18,20 @@ const DOMAIN: &str = "chat.fixture.test";
 const ME: &str = "me@chat.fixture.test";
 const WINDOW: &str = "main";
 
-fn acceptor(chain: &[&str], key: &Fixture) -> tokio_rustls::TlsAcceptor {
+fn acceptor(
+    chain: &[&str],
+    key: &Fixture,
+    versions: &[&'static SupportedProtocolVersion],
+) -> tokio_rustls::TlsAcceptor {
     crate::tls::init_crypto_provider();
+    let provider = rustls::crypto::CryptoProvider::get_default().unwrap().clone();
     let chain = chain
         .iter()
         .map(|pem| CertificateDer::from_pem_slice(pem.as_bytes()).unwrap())
         .collect();
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(versions)
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(chain, PrivateKeyDer::from_pem_slice(key.key.as_bytes()).unwrap())
         .unwrap();
@@ -31,14 +41,12 @@ fn acceptor(chain: &[&str], key: &Fixture) -> tokio_rustls::TlsAcceptor {
 /// A loopback XMPP server. `starttls` selects STARTTLS over direct TLS. It reports every
 /// byte it receives once TLS is up, so a test can prove nothing reached it earlier.
 async fn serve(
-    chain: Vec<&'static str>,
-    key: &'static Fixture,
+    tls: tokio_rustls::TlsAcceptor,
     starttls: bool,
     received: Arc<StdMutex<Vec<u8>>>,
 ) -> u16 {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let tls = acceptor(&chain, key);
     tokio::spawn(async move {
         loop {
             let Ok((mut socket, _)) = listener.accept().await else { return };
@@ -95,8 +103,8 @@ fn target(port: u16, starttls: bool) -> String {
 enum Outcome {
     /// The WebSocket was closed with this reason before any bridge started.
     Refused(String),
-    /// The upstream handshake succeeded and reported this identity.
-    Connected { identity: String },
+    /// The TLS report the proxy exposes to the app after the handshake.
+    Connected(serde_json::Value),
 }
 
 async fn attempt(url: &str, attempt: &str) -> Outcome {
@@ -113,11 +121,10 @@ async fn attempt(url: &str, attempt: &str) -> Outcome {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
     loop {
         if let Some(snapshot) = trust::snapshot(attempt) {
-            let value = serde_json::to_value(&snapshot).unwrap();
+            let mut value = serde_json::to_value(&snapshot).unwrap();
             if value["phase"] == "connected" {
-                let identity = value["report"]["identity"].as_str().unwrap().to_owned();
                 let _ = socket.close(None).await;
-                return Outcome::Connected { identity };
+                return Outcome::Connected(value["report"].take());
             }
         }
         let wait = deadline.saturating_duration_since(tokio::time::Instant::now());
@@ -144,7 +151,7 @@ async fn start(server: String, account: &str) -> String {
 fn refused_with(outcome: Outcome, class: &str) {
     match outcome {
         Outcome::Refused(reason) => assert!(reason.contains(class), "{reason}"),
-        Outcome::Connected { identity } => panic!("connected as {identity}, wanted {class}"),
+        Outcome::Connected(report) => panic!("connected as {}, wanted {class}", report["identity"]),
     }
 }
 
@@ -159,42 +166,58 @@ fn have_system_roots() -> bool {
 
 // The approved identity-line flow, per route and per certificate kind: refused as an unknown
 // issuer, approved by the exact fingerprint, trusted by a fresh handshake, then used alone.
-async fn trust_flow(chain: Vec<&'static str>, key: &'static Fixture, leaf: &Fixture, starttls: bool) {
-    if !have_system_roots() {
-        eprintln!("no system roots: the normal verifier cannot run here");
-        return;
-    }
+async fn trust_flow(
+    chain: &[&str],
+    key: &Fixture,
+    starttls: bool,
+    version: &'static SupportedProtocolVersion,
+) {
     let received = Arc::new(StdMutex::new(Vec::new()));
-    let port = serve(chain.clone(), key, starttls, received.clone()).await;
+    let port = serve(acceptor(chain, key, &[version]), starttls, received.clone()).await;
     let url = start(target(port, starttls), ME).await;
 
     // 1. Native TLS refuses only for an unknown issuer, and no XMPP byte reaches the server.
     refused_with(attempt(&url, "flow-1").await, "certificate-untrusted");
     assert!(received.lock().unwrap().is_empty());
     let review = trusted::refusal_for(ME, WINDOW).expect("a reviewable refusal");
-    assert_eq!(review.fingerprint, pin(leaf));
+    assert_eq!(review.fingerprint, pin(key));
     assert_eq!(review.route, if starttls { trusted::Route::Starttls } else { trusted::Route::DirectTls });
     assert!(trusted::get(ME).unwrap().is_none(), "nothing is saved by a refusal");
 
     // 2. A wrong fingerprint approves nothing; the exact one does, once, and still saves nothing.
     assert!(trusted::approve(ME, WINDOW, &review.challenge, &pin(&fx::OTHER)).is_err());
-    trusted::approve(ME, WINDOW, &review.challenge, &pin(leaf).to_uppercase()).unwrap();
+    trusted::approve(ME, WINDOW, &review.challenge, &pin(key).to_uppercase()).unwrap();
     assert!(trusted::get(ME).unwrap().is_none(), "approval alone saves nothing");
 
     // 3. The fresh handshake proves the certificate and only then is it saved.
-    match attempt(&url, "flow-2").await {
-        Outcome::Connected { identity } => assert_eq!(identity, "pinned"),
-        Outcome::Refused(reason) => panic!("refused: {reason}"),
+    let report = match attempt(&url, "flow-2").await {
+        Outcome::Connected(report) => report,
+        Outcome::Refused(reason) => panic!("refused {version:?} after approval: {reason}"),
+    };
+    assert_eq!(report["identity"], "pinned");
+    assert_eq!(
+        report["route"],
+        if starttls { "starttls" } else { "direct-tls" }
+    );
+    assert_eq!(report["version"]["id"], u16::from(version.version));
+    if version.version == ProtocolVersion::TLSv1_3 {
+        let group = if cfg!(feature = "production-tls") {
+            NamedGroup::X25519MLKEM768
+        } else {
+            rustls::crypto::ring::DEFAULT_KX_GROUPS[0].name()
+        };
+        assert_eq!(report["group"]["id"], u16::from(group), "{report}");
     }
+    println!("No minimum: {report}");
     let saved = trusted::get(ME).unwrap().expect("saved after the fresh handshake");
-    assert_eq!(saved.fingerprint, pin(leaf));
+    assert_eq!(saved.fingerprint, pin(key));
     assert_eq!(saved.domain, DOMAIN);
 
     // 4. A new proxy start (a restart) keeps using it without another approval.
     stop_proxy().await.unwrap();
     let url = start(target(port, starttls), ME).await;
     match attempt(&url, "flow-3").await {
-        Outcome::Connected { identity } => assert_eq!(identity, "pinned"),
+        Outcome::Connected(report) => assert_eq!(report["identity"], "pinned"),
         Outcome::Refused(reason) => panic!("refused: {reason}"),
     }
 
@@ -216,14 +239,15 @@ async fn trust_flow(chain: Vec<&'static str>, key: &'static Fixture, leaf: &Fixt
 async fn direct_tls_self_signed_and_private_authority_leaf_and_starttls() {
     let _proxy = PROXY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let _lock = trusted::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(have_system_roots(), "the normal TLS verifier needs a CA bundle");
+    let records = std::env::temp_dir().join(format!("fluux-flow-{}.json", std::process::id()));
+    trusted::reset_for_tests(records.clone());
     for starttls in [false, true] {
-        trusted::reset_for_tests(std::env::temp_dir().join(format!(
-            "fluux-flow-{}-{starttls}.json",
-            std::process::id()
-        )));
-        trust_flow(vec![fx::SELF.cert], &fx::SELF, &fx::SELF, starttls).await;
-        trust_flow(vec![fx::LEAF.cert, fx::CA_CERT], &fx::LEAF, &fx::LEAF, starttls).await;
+        trust_flow(&[fx::SELF.cert], &fx::SELF, starttls, &TLS13).await;
+        trust_flow(&[fx::LEAF.cert, fx::CA_CERT], &fx::LEAF, starttls, &TLS13).await;
+        trust_flow(&[fx::SELF.cert], &fx::SELF, starttls, &TLS12).await;
     }
+    std::fs::remove_file(records).unwrap();
 }
 
 // The approved change rule: a trusted account whose server sends another certificate, even a
@@ -246,7 +270,8 @@ async fn a_changed_certificate_stops_sign_in_and_keeps_both_fingerprints() {
     )
     .unwrap();
     let received = Arc::new(StdMutex::new(Vec::new()));
-    let port = serve(vec![fx::SECOND.cert], &fx::SECOND, false, received.clone()).await;
+    let tls = acceptor(&[fx::SECOND.cert], &fx::SECOND, DEFAULT_VERSIONS);
+    let port = serve(tls, false, received.clone()).await;
     let url = start(target(port, false), ME).await;
     refused_with(attempt(&url, "changed-1").await, "certificate-changed");
     assert!(received.lock().unwrap().is_empty());
@@ -270,7 +295,8 @@ async fn expired_and_wrong_name_certificates_get_no_review() {
     trusted::reset_for_tests(std::env::temp_dir().join(format!("fluux-noreview-{}.json", std::process::id())));
     for (fixture, class) in [(&fx::EXPIRED, "certificate"), (&fx::OTHER, "certificate")] {
         let received = Arc::new(StdMutex::new(Vec::new()));
-        let port = serve(vec![fixture.cert], fixture, false, received.clone()).await;
+        let tls = acceptor(&[fixture.cert], fixture, DEFAULT_VERSIONS);
+        let port = serve(tls, false, received.clone()).await;
         let url = start(target(port, false), ME).await;
         refused_with(attempt(&url, "noreview").await, class);
         assert!(trusted::refusal_for(ME, WINDOW).is_none());
@@ -287,7 +313,8 @@ async fn a_refusal_keeps_the_socket_open_until_the_client_answers_the_close() {
     let _lock = trusted::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     trusted::reset_for_tests(std::env::temp_dir().join(format!("fluux-close-{}.json", std::process::id())));
     let received = Arc::new(StdMutex::new(Vec::new()));
-    let port = serve(vec![fx::SELF.cert], &fx::SELF, false, received).await;
+    let tls = acceptor(&[fx::SELF.cert], &fx::SELF, DEFAULT_VERSIONS);
+    let port = serve(tls, false, received).await;
     let url = start(target(port, false), ME).await;
     let (mut socket, _) = tokio_tungstenite::connect_async(format!("{url}/?fluux-attempt=close"))
         .await
@@ -323,8 +350,9 @@ async fn trusting_by_domain_completes_when_the_first_srv_endpoint_refuses_first(
     }
     trusted::reset_for_tests(std::env::temp_dir().join(format!("fluux-srv-{}.json", std::process::id())));
     let received = Arc::new(StdMutex::new(Vec::new()));
-    let direct = serve(vec![fx::SELF.cert], &fx::SELF, false, received.clone()).await;
-    let starttls = serve(vec![fx::SELF.cert], &fx::SELF, true, received.clone()).await;
+    let tls = acceptor(&[fx::SELF.cert], &fx::SELF, DEFAULT_VERSIONS);
+    let direct = serve(tls.clone(), false, received.clone()).await;
+    let starttls = serve(tls, true, received.clone()).await;
     let endpoint = |port, mode| dns::XmppEndpoint {
         host: "127.0.0.1".into(),
         port,
@@ -343,7 +371,7 @@ async fn trusting_by_domain_completes_when_the_first_srv_endpoint_refuses_first(
     trusted::approve(ME, WINDOW, &review.challenge, &pin(&fx::SELF)).unwrap();
 
     match attempt(&url, "srv-2").await {
-        Outcome::Connected { identity } => assert_eq!(identity, "pinned"),
+        Outcome::Connected(report) => assert_eq!(report["identity"], "pinned"),
         Outcome::Refused(reason) => panic!("refused: {reason}"),
     }
     let saved = trusted::get(ME).unwrap().expect("saved by the approved endpoint");
