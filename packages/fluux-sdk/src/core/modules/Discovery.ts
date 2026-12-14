@@ -268,6 +268,7 @@ export class Discovery extends BaseModule {
   async discoverHttpUploadService(): Promise<void> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return
+    const { isAccountCurrent } = this.captureQuery()
 
     const domain = getDomain(currentJid)
     if (!domain) return
@@ -282,6 +283,7 @@ export class Discovery extends BaseModule {
         xml('query', { xmlns: NS_DISCO_INFO })
       )
       const serverInfoResult = await this.deps.sendIQ(serverInfoIq)
+      if (!isAccountCurrent()) return
       const serverQuery = serverInfoResult.getChild('query', NS_DISCO_INFO)
       const serverFeatures = serverQuery?.getChildren('feature') || []
       const serverHasUpload = serverFeatures.some((f: Element) => f.attrs.var === NS_HTTP_UPLOAD)
@@ -304,6 +306,7 @@ export class Discovery extends BaseModule {
         xml('query', { xmlns: NS_DISCO_ITEMS })
       )
       const itemsResult = await this.deps.sendIQ(itemsIq)
+      if (!isAccountCurrent()) return
 
       // 3. For each item, query disco#info to find HTTP Upload feature
       const items = itemsResult.getChild('query', NS_DISCO_ITEMS)?.getChildren('item') || []
@@ -320,6 +323,7 @@ export class Discovery extends BaseModule {
             xml('query', { xmlns: NS_DISCO_INFO })
           )
           const infoResult = await this.deps.sendIQ(infoIq)
+          if (!isAccountCurrent()) return
 
           // Check for HTTP Upload feature
           const query = infoResult.getChild('query', NS_DISCO_INFO)
@@ -337,6 +341,7 @@ export class Discovery extends BaseModule {
             return
           }
         } catch {
+          if (!isAccountCurrent()) return
           // Failed to query this item, continue to next
         }
       }
@@ -345,6 +350,7 @@ export class Discovery extends BaseModule {
       logInfo('No HTTP Upload service found')
       this.deps.emitSDK('connection:http-upload-service', { service: null })
     } catch (err) {
+      if (!isAccountCurrent()) return
       // disco#info/items not available
       logWarn(`HTTP Upload discovery failed: ${err instanceof Error ? err.message : String(err)}`)
       this.deps.emitSDK('connection:http-upload-service', { service: null })
@@ -359,8 +365,8 @@ export class Discovery extends BaseModule {
    * announces), or the namespaced fulltext field in an embedded MAM form.
    */
   async discoverMAMSearchCapability(): Promise<void> {
-    const currentJid = this.deps.getCurrentJid()
-    if (!currentJid) return
+    if (!this.deps.getCurrentJid()) return
+    const { isAccountCurrent } = this.captureQuery()
 
     try {
       const iq = xml(
@@ -370,6 +376,7 @@ export class Discovery extends BaseModule {
       )
 
       const result = await this.deps.sendIQ(iq)
+      if (!isAccountCurrent()) return
       const query = result.getChild('query', NS_DISCO_INFO)
       if (!query) {
         this.deps.emitSDK('connection:history-search', { supported: false })
@@ -395,6 +402,7 @@ export class Discovery extends BaseModule {
         logInfo('MAM fulltext search: supported')
       }
     } catch (err) {
+      if (!isAccountCurrent()) return
       // Disco query failed — assume no fulltext support
       logWarn(`MAM search capability discovery failed: ${err instanceof Error ? err.message : String(err)}`)
       this.deps.emitSDK('connection:history-search', { supported: false })

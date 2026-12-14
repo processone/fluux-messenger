@@ -35,7 +35,7 @@ import { ensureCryptoRandomUUID } from './polyfill'
 import { createStoreBindings } from '../bindings/storeBindings'
 import { setupStoreSideEffects } from './sideEffects'
 import type { SideEffectHost } from './sideEffectHost'
-import { connectionStore } from '../stores/connectionStore'
+import { connectionStore, resetConnectionAccountData } from '../stores/connectionStore'
 import { chatStore, retryUnloadedChatAccount } from '../stores/chatStore'
 import { rosterStore } from '../stores/rosterStore'
 import { roomStore } from '../stores/roomStore'
@@ -1243,15 +1243,23 @@ export class XMPPClient {
    * ```
    */
   async connect(options: ConnectOptions): Promise<void> {
-    // The request starts here: a disconnect() during the account switch and
-    // snapshot hydration below cancels it, not only the part after them.
-    const requestEpoch = this.connection.disconnectEpoch
     options = { ...options, jid: options.jid.trim() }
     const minimumRevision = this.getMinimumConnectionRevision?.(options.jid)
     const scopedJid = getBareJid(options.jid)
-    rosterStore.getState().switchAccount(scopedJid)
     const previousScope = getStorageScopeJid()
-    if (previousScope !== scopedJid) {
+    const switching = previousScope !== scopedJid
+    if (previousScope && switching && !this.connection.prepareAccountSwitch()) return
+    // Disconnect must cancel snapshot hydration as well as the transport start.
+    const requestEpoch = this.connection.disconnectEpoch
+    if (switching) {
+      // Neither account owns the reset; the snapshot writer must not persist it.
+      this.currentJid = null
+      this.avatarState.cancel()
+      this.server.resetSessionCache()
+      resetConnectionAccountData()
+    }
+    rosterStore.getState().switchAccount(scopedJid)
+    if (switching) {
       setStorageScopeJid(scopedJid)
       chatStore.getState().switchAccount(scopedJid)
       roomStore.getState().switchAccount(scopedJid)

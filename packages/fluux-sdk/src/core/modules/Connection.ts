@@ -494,6 +494,10 @@ export class Connection extends BaseModule {
     return typeof value === 'object' && 'connected' in value
   }
 
+  private isConnectActive(): boolean {
+    return this.getMachineState() === 'connecting' || this.isInConnectedState() || this.isInReconnectingState()
+  }
+
   /** Check if the machine is in a terminal state (any substate). */
   private isInTerminalState(): boolean {
     const snapshot = this.connectionActor.getSnapshot()
@@ -743,9 +747,8 @@ export class Connection extends BaseModule {
     // This prevents double-connect races (e.g., rapid button clicks, concurrent
     // auto-connect paths) that would create two XMPP sockets binding the same
     // resource, leading to a conflict ping-pong loop.
-    const currentState = this.getMachineState()
-    if (currentState === 'connecting' || this.isInConnectedState() || this.isInReconnectingState()) {
-      logInfo(`connect() ignored: already in state ${JSON.stringify(currentState)}`)
+    if (this.isConnectActive()) {
+      logInfo(`connect() ignored: already in state ${JSON.stringify(this.getMachineState())}`)
       return
     }
 
@@ -1256,6 +1259,16 @@ export class Connection extends BaseModule {
     this.retiredAttempts.abort()
     this.retiredAttempts = new AbortController()
     return ++this.disconnectOperationSeq
+  }
+
+  /** @internal */
+  prepareAccountSwitch(): boolean {
+    if (this.isConnectActive()) return false
+    this.retireAttempts()
+    // Even a terminal error can leave the old stream closing while the next account hydrates.
+    this.cleanupClient()
+    this.session = null
+    return true
   }
 
   /**
