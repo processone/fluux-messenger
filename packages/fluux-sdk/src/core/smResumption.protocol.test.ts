@@ -399,6 +399,41 @@ describe('stream management resumption against a controlled XMPP server', { time
     ])
   })
 
+  it('starts fresh when a stored stream save never becomes ready', async () => {
+    stubSessionStorage(new Map())
+    server.grant = '600'
+    let release!: () => void
+    const write = new Promise<void>(resolve => { release = resolve })
+    let started = false
+    const jid = 'alice@example.com'
+    client = new XMPPClient({ debug: false, shouldAutoReconnect: () => false, storageAdapter: {
+      ...sessionStorageAdapter,
+      setSessionState: async (account, state) => {
+        started = true
+        await write
+        await sessionStorageAdapter.setSessionState(account, state)
+      },
+    } })
+    bindStoresForTesting(client, createMockStores())
+    const options = { jid, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' }
+    try {
+      await client.connect(options)
+      await until(() => started)
+      const previous = client.getStreamManagementState()
+      expect(previous).not.toBeNull()
+      server.drop()
+      await until(() => client.connection.getConnectionActor().getSnapshot().matches('disconnected'))
+
+      await client.connect({ ...options, smState: previous! })
+
+      expect(server.count('resume')).toBe(0)
+      expect(server.count('enable')).toBe(2)
+      expect(client.getStreamManagementState()?.id).not.toBe(previous?.id)
+    } finally {
+      release()
+    }
+  })
+
   it('asks for the configured duration and keeps a 24-hour grant: the socket drop is followed by <resume previd>', async () => {
     server.grant = '86400'
     await login(86_400)

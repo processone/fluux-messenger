@@ -158,8 +158,12 @@ describe('SessionLifecycleEngine', () => {
   // Legacy snapshot refresh must survive another loss, but not retry a slice that answered.
   it('retries only unanswered legacy details when the stream resumes again', async () => {
     localStorageMock.setItem('fluux:cache-marker:me@example.com/web', '123')
-    const pending = { server: true, upload: true, avatar: true, nickname: true }
-    const refresh = { pending, read: (slice: keyof typeof pending) => { pending[slice] = false } }
+    const discovery = { server: true, upload: true }
+    const profile = { avatar: true, nickname: true }
+    const refresh = { discovery, profile, read: (check: keyof typeof discovery | keyof typeof profile) => {
+      if (check === 'server' || check === 'upload') discovery[check] = false
+      else profile[check] = false
+    } }
     let replyFromFirstStream: (() => void) | undefined
     type ProfileReads = { avatar?: () => void; nickname?: () => void }
     modules.profile.fetchOwnProfile.mockImplementationOnce((read?: ProfileReads) => {

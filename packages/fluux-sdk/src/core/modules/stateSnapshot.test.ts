@@ -465,7 +465,7 @@ describe('StateSnapshot', () => {
       if (raw !== null) sessionStorage.setItem('fluux:profile:user@example.com', raw)
       const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
 
-      await expect(stored.hydrate('user@example.com')).resolves.toBeUndefined()
+      await expect(stored.hydrate('user@example.com')).resolves.toMatchObject({ refresh: { profile: { avatar: true, nickname: true } } })
 
       expect(connectionStore.getState()).toMatchObject({ ownNickname: null, ownAvatarHash: null })
       expect(connectionStore.getState().ownResources.size).toBe(0)

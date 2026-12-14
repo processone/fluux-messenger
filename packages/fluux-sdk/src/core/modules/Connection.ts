@@ -57,6 +57,7 @@ import {
   fallbackWebSocketUrlFor,
 } from './serverResolution'
 import { SmPersistence } from './smPersistence'
+import type { AccountStorageWrites } from './accountStorageWrites'
 import { InboundRecovery } from './inboundRecovery'
 import { resolveSmRequestSeconds } from './smResumptionPolicy'
 import { ClientStateIndication } from './clientStateIndication'
@@ -364,7 +365,7 @@ export class Connection extends BaseModule {
     return deleteFastToken(jid)
   }
 
-  constructor(deps: ModuleDependencies) {
+  constructor(deps: ModuleDependencies, writes?: AccountStorageWrites) {
     super(deps)
 
     if (deps.shouldAutoReconnect) {
@@ -389,7 +390,7 @@ export class Connection extends BaseModule {
         autojoin: room.autojoin,
       })),
       console: { addEvent: (msg, cat) => this.stores.console.addEvent(msg, cat) },
-    })
+    }, writes)
 
     // Create and start the connection state machine actor
     this.connectionActor = createActor(connectionMachine).start()
@@ -729,7 +730,7 @@ export class Connection extends BaseModule {
    * state machine, and rejects with {@link ConnectionCancelledError}.
    * `requestEpoch` is the {@link disconnectEpoch} read before snapshot hydration.
    */
-  async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure, certificateApproval }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq, minimumRevision = this.deps.getMinimumConnectionRevision?.(jid)): Promise<void> {
+  async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure, certificateApproval }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq, minimumRevision = this.deps.getMinimumConnectionRevision?.(jid), skipSavedSession = false): Promise<void> {
     // One rule for the whole request: after each await, and before each step
     // that would touch the socket, the proxy or shared connection state,
     // an intervening disconnect or replacement wins.
@@ -783,19 +784,20 @@ export class Connection extends BaseModule {
 
     // Load SM state and joined rooms from storage if not provided (for session resumption across page reloads)
     // Note: Only await if storage adapter exists to avoid blocking tests using fake timers
-    let effectiveSmState = smState
+    let effectiveSmState = skipSavedSession ? undefined : smState
     let effectiveJoinedRooms = previouslyJoinedRooms
     if (this.storageAdapter) {
-      const storedState = await this.smPersistence.load(jid)
+      const storedState = skipSavedSession ? undefined : await this.smPersistence.load(jid)
       throwIfCancelled()
       this.smPersistence.restoreUnconfirmed(jid)
-      if (!effectiveSmState && storedState.smState) {
+      if (storedState?.unavailable) effectiveSmState = undefined
+      if (!effectiveSmState && storedState?.smState) {
         effectiveSmState = storedState.smState
         this.stores.console.addEvent('Loaded SM state from storage for session resumption', 'sm')
       }
       // Load joined rooms from storage if not explicitly provided
       // These are used for fallback rejoin if SM resumption fails
-      if (!effectiveJoinedRooms && storedState.joinedRooms.length > 0) {
+      if (!effectiveJoinedRooms && storedState?.joinedRooms.length) {
         effectiveJoinedRooms = storedState.joinedRooms
         this.stores.console.addEvent(
           `Loaded ${storedState.joinedRooms.length} previously joined rooms from storage`,

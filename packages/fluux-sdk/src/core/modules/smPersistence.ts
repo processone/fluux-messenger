@@ -13,6 +13,8 @@ import { DEFAULT_SM_MAX_SECONDS, isWithinSmWindow, resolveSmWindowMs } from './s
 import { NS_STANZA_ID } from '../namespaces'
 import { getResource } from '../jid'
 import { clearInboundAckCheckpoint, inboundAckStorageKey } from '../../utils/sessionStorageAdapter'
+import { raceDeadline } from '../../utils/deadline'
+import { ACCOUNT_STORAGE_WAIT_MS, AccountStorageWrites } from './accountStorageWrites'
 
 /**
  * The slice of the live xmpp.js client that SM capture reads.
@@ -129,6 +131,7 @@ export interface SmPersistenceDeps {
 export interface SmLoadResult {
   smState: SmStateCache | null
   joinedRooms: JoinedRoomInfo[]
+  unavailable?: true
 }
 
 /**
@@ -149,7 +152,7 @@ export class SmPersistence {
   private retrying = new Set<string>()
   private deps: SmPersistenceDeps
 
-  constructor(deps: SmPersistenceDeps) {
+  constructor(deps: SmPersistenceDeps, private readonly writes = new AccountStorageWrites()) {
     this.deps = deps
   }
 
@@ -464,25 +467,12 @@ export class SmPersistence {
   }
 
   private saveClaims = new Map<string, symbol>()
-  private sessionWrites = new Map<string, Promise<void>>()
 
   private claimSave(jid: string) {
     const token = Symbol()
     this.saveClaims.set(jid, token)
     const current = () => this.saveClaims.get(jid) === token
     return { current, release: () => { if (current()) this.saveClaims.delete(jid) } }
-  }
-
-  private async writeSession(jid: string, write: () => void | Promise<void>): Promise<void> {
-    // A held read can be superseded immediately; a dispatched write must finish before the next write or clear.
-    const run = async () => {
-      try { await write() } catch { /* Storage is optional. */ }
-    }
-    const previous = this.sessionWrites.get(jid)
-    const pending = previous ? previous.then(run) : run()
-    this.sessionWrites.set(jid, pending)
-    await pending
-    if (this.sessionWrites.get(jid) === pending) this.sessionWrites.delete(jid)
   }
 
   /**
@@ -498,10 +488,13 @@ export class SmPersistence {
       let joinedRooms = this.deps.getJoinedRooms()
       // SM can be enabled before bookmarks are joined; keep the saved membership in that gap.
       if (joinedRooms.length === 0) {
-        joinedRooms = (await adapter.getSessionState(jid))?.joinedRooms ?? []
+        const ready = this.writes.ready(jid)
+        if ((ready === true || await ready) && claim.current()) {
+          joinedRooms = (await adapter.getSessionState(jid))?.joinedRooms ?? []
+        }
       }
       if (!claim.current()) return
-      await this.writeSession(jid, async () => {
+      await this.writes.enqueue(jid, 'session', async () => {
         if (claim.current()) await adapter.setSessionState(jid, { ...state, joinedRooms })
       })
     } catch {
@@ -542,12 +535,12 @@ export class SmPersistence {
     }
     const claim = this.claimSave(jid)
     save()
-    if (!this.sessionWrites.has(jid)) {
+    if (!this.writes.pending(jid, 'session')) {
       claim.release()
       return
     }
     // Unload cannot wait. If the page stays alive, restate its checkpoint behind any dispatched write.
-    void this.writeSession(jid, () => { if (claim.current()) save() }).finally(claim.release)
+    void this.writes.enqueue(jid, 'session', () => { if (claim.current()) save() }).finally(claim.release)
   }
 
   /**
@@ -564,9 +557,9 @@ export class SmPersistence {
       return { smState: null, joinedRooms: [] }
     }
     try {
-      const writing = this.sessionWrites.get(jid)
-      if (writing) await writing
-      const state = await this.deps.storageAdapter.getSessionState(jid)
+      if (!await this.writes.ready(jid)) return { smState: null, joinedRooms: [], unavailable: true }
+      const state = await raceDeadline(this.deps.storageAdapter.getSessionState(jid), ACCOUNT_STORAGE_WAIT_MS, () => undefined)
+      if (state === undefined) return { smState: null, joinedRooms: [], unavailable: true }
       if (state) {
         const joinedRooms = state.joinedRooms ?? []
         // Records saved before the window was stored keep their original ten minutes.
@@ -597,6 +590,6 @@ export class SmPersistence {
     this.writeUnconfirmed(jid, [])
     clearInboundAckCheckpoint(jid)
     const adapter = this.deps.storageAdapter
-    if (adapter) await this.writeSession(jid, () => adapter.clearSessionState(jid))
+    if (adapter) await this.writes.enqueue(jid, 'session', () => adapter.clearSessionState(jid))
   }
 }

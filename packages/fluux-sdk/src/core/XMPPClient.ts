@@ -111,6 +111,7 @@ function savePresenceSnapshot(actor: PresenceActor): void {
   }
 }
 import { StateSnapshot, type SnapshotRefresh } from './modules/stateSnapshot'
+import { AccountStorageWrites } from './modules/accountStorageWrites'
 import { Chat } from './modules/Chat'
 import { Roster } from './modules/Roster'
 import { MUC } from './modules/MUC'
@@ -283,6 +284,7 @@ export class XMPPClient {
   private privacyOptions?: PrivacyOptions
   private readonly e2eePlugins?: readonly string[]
   private stateSnapshot?: StateSnapshot
+  private readonly storageWrites = new AccountStorageWrites()
   private snapshotRefresh?: SnapshotRefresh
   /**
    * Connection management module.
@@ -705,7 +707,7 @@ export class XMPPClient {
       storageAdapter: this.storageAdapter,
       getJid: () => this.currentJid ? getBareJid(this.currentJid) : null,
       getRefresh: () => this.snapshotRefresh,
-    })
+    }, this.storageWrites)
     this.stateSnapshot.start()
   }
 
@@ -795,7 +797,7 @@ export class XMPPClient {
       adoptChangedPassword: (accountJid: string, password: string) => this.connection.adoptChangedPassword(accountJid, password),
     }
 
-    this.connection = new Connection(moduleDeps)
+    this.connection = new Connection(moduleDeps, this.storageWrites)
     this.connectionActor = this.connection.getConnectionActor()
     const pubsub = new PubSub(moduleDeps)
     this.roomReadMarkers?.cancelPending()
@@ -1297,14 +1299,11 @@ export class XMPPClient {
     // to xmpp.js. SM replay delivers diffs (occupant leaves, new messages,
     // presence changes) as patches on existing state — if the stores are
     // empty on resume the diffs are silently lost.
-    if (this.stateSnapshot) {
-      const refresh = await this.stateSnapshot.hydrate(scopedJid)
-      if (refresh && searchScope.isCurrent() && this.connection.disconnectEpoch === requestEpoch) {
-        this.snapshotRefresh = refresh
-      }
+    const hydration = this.stateSnapshot && await this.stateSnapshot.hydrate(scopedJid)
+    if (hydration?.refresh && searchScope.isCurrent() && this.connection.disconnectEpoch === requestEpoch) {
+      this.snapshotRefresh = hydration.refresh
     }
-
-    return this.connection.connect(options, requestEpoch, minimumRevision)
+    return this.connection.connect(options, requestEpoch, minimumRevision, hydration?.unavailable)
   }
 
   /**

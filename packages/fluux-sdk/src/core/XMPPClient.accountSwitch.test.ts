@@ -96,8 +96,8 @@ describe('signing in as another account without logout', () => {
     expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toBeNull()
 
     await client.flushStateSnapshot()
-    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ accountJid: next.jid, nickname: null, avatarHash: null })
-    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null })
+    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ accountJid: next.jid, nickname: null, avatarHash: null, pending: { avatar: true, nickname: true } })
+    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null, pending: { server: true, upload: true } })
 
     await client.connect(previous)
     expect(connectionStore.getState()).toMatchObject({
@@ -167,7 +167,7 @@ describe('signing in as another account without logout', () => {
     }
   })
 
-  it('keeps only unanswered legacy details pending after flushing and resuming in a new client', async () => {
+  it.each(['both', 'profile', 'server'])('keeps only unanswered legacy details pending in a new client (old %s)', async legacy => {
     const handlers = vi.spyOn(Connection.prototype, 'setConnectionSuccessHandler')
     const nsPubsub = 'http://jabber.org/protocol/pubsub'
     const nickNode = 'http://jabber.org/protocol/nick'
@@ -212,8 +212,8 @@ describe('signing in as another account without logout', () => {
       return resume
     }
     localStorage.setItem(`fluux:cache-marker:${next.jid}`, 'present')
-    await sessionStorageAdapter.setProfile!(next.jid, profile)
-    await sessionStorageAdapter.setServerInfo!(next.jid, server)
+    if (legacy !== 'server') await sessionStorageAdapter.setProfile!(next.jid, profile)
+    if (legacy !== 'profile') await sessionStorageAdapter.setServerInfo!(next.jid, server)
     try {
       const firstResume = await openClient()
       await firstResume(true, undefined, 5_000)
@@ -264,8 +264,8 @@ describe('signing in as another account without logout', () => {
     await Promise.all([nick, upload])
     expect(connectionStore.getState()).toMatchObject({ ownNickname: null, httpUploadService: null })
     await client.flushStateSnapshot()
-    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ accountJid: next.jid, nickname: null, avatarHash: null })
-    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null })
+    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ accountJid: next.jid, nickname: null, avatarHash: null, pending: { avatar: true, nickname: true } })
+    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null, pending: { server: true, upload: true } })
   })
 
   // Older clients could save across a switch, so the storage key alone cannot prove ownership.

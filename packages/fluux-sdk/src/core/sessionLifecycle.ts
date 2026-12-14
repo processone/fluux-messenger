@@ -251,8 +251,8 @@ export class SessionLifecycleEngine {
     // Replay patches the live stores; it does not refresh quarantined profile or discovery snapshots.
     const profileRefresh = this.snapshotProfileReads(gen, refresh)
     if (profileRefresh) this.deps.profile.fetchOwnProfile({ ...profileRefresh, pendingOnly: true }).catch(() => {})
-    if (refresh?.pending.server) this.deps.discovery.fetchServerInfo(this.snapshotRead(gen, refresh, 'server')).catch(() => {})
-    if (refresh?.pending.upload) this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
+    if (refresh?.discovery?.server) this.deps.discovery.fetchServerInfo(this.snapshotRead(gen, refresh, 'server')).catch(() => {})
+    if (refresh?.discovery?.upload) this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
 
     // The resumed stream keeps the rooms the store already holds (see below),
     // so a link to a room can be checked against them now.
@@ -365,8 +365,9 @@ export class SessionLifecycleEngine {
     })
   }
 
-  private snapshotRead(gen: number, refresh: SnapshotRefresh | undefined, slice: keyof SnapshotRefresh['pending']): (() => void) | undefined {
-    if (!refresh?.pending[slice]) return
+  private snapshotRead(gen: number, refresh: SnapshotRefresh | undefined, slice: Parameters<SnapshotRefresh['read']>[0]): (() => void) | undefined {
+    const pending = slice === 'server' || slice === 'upload' ? refresh?.discovery?.[slice] : refresh?.profile?.[slice]
+    if (!refresh || !pending) return
     const xmpp = this.deps.getXmpp()
     return () => {
       if (!this.isSessionStale(gen) && this.deps.getXmpp() === xmpp) refresh.read(slice)
