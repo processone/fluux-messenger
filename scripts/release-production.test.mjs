@@ -12,6 +12,7 @@ import { completeManifest, releaseAssets, releaseIdentity } from './update-chann
 import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
 import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
 import { publishRelease } from './rename-release-assets.js'
+import { assertBetaFirstScope } from './beta-first-publisher.mjs'
 import { createDisposableSigner } from './fixtures/updater-signer.mjs'
 
 // These are opaque transport bytes, not qualified native installers or signatures.
@@ -242,12 +243,14 @@ async function preparedPublisher(t, existingProvider, includeAndroid = true) {
   const signer = createDisposableSigner()
   t.after(() => signer.close())
   const provider = existingProvider || await releaseLedgerProvider(t)
+  const {tag} = provider.scope
   await create(provider)
   for (const [producer,owner] of Object.entries(required)) {
     if (!includeAndroid && producer === 'android-arm64') continue
     const uploader = client(provider,producer,'rename-assets')
-    for (const name of owner.files) {
-      const bytes = name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes,'0.19.1')) : fixtureBytes
+    const names = tag === 'v0.19.1' ? owner.files : releaseAssets(producer, tag).map(asset => asset.name)
+    for (const name of names) {
+      const bytes = name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes,tag.slice(1))) : fixtureBytes
       await uploader.uploadOwned(name,bytes)
     }
   }
@@ -375,6 +378,83 @@ test('real publisher resumes the recorded metadata plan only on explicit continu
   const finished = provider.observed.writeAttempts.length
   await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,resumeMetadata:true})
   assert.equal(provider.observed.writeAttempts.length,finished)
+})
+
+async function readPilotMetadata(provider, publisher) {
+  const read = async file => {
+    const result = await publisher(`/contents/${file}.json?ref=${provider.metadataHead}`)
+    return JSON.parse(Buffer.from(result.content, 'base64').toString('utf8'))
+  }
+  return {state:await read('state'), feed:await read('beta')}
+}
+
+// Intent: FLM-1368 approved exactly two previews before a real Stable bridge.
+test('Beta-first pilot uses the existing verified publisher, receipts and metadata ref', async t => {
+  let first, second
+  await t.test('beta.1 requires explicit selection and resumes only its recorded plan', async t => {
+    const tag = 'v0.19.1-beta.1'
+    const fixture = await releaseLedgerProvider(t,{tag,latestStableTag:'v0.19.0'})
+    const {provider,options,publisher} = await preparedPublisher(t,fixture)
+    const parent = provider.initializeMetadata()
+    await assert.rejects(publishRelease(publisher,tag,{...options,channelsEnabled:true}), /Stable bridge must publish/)
+    await assert.rejects(publishRelease(publisher,tag,{...options,channelsEnabled:true,betaFirstTag:'v0.19.1-beta.2'}), /exact tag enablement/)
+    assert.throws(() => assertBetaFirstScope('disposable-owner/desktop-updater-proof',tag), /production repository/)
+    provider.mode('no-latest-stable')
+    await assert.rejects(publishRelease(publisher,tag,{...options,channelsEnabled:true,betaFirstTag:tag}), /Stable 0\.19\.0 to remain latest/)
+    assert.equal(provider.observed.release.draft,true)
+    assert.equal(provider.metadataHead,parent)
+    provider.mode('interrupt-after-publication')
+    await assert.rejects(publishRelease(publisher,tag,{...options,channelsEnabled:true,betaFirstTag:tag}), /Release read failed: 503/)
+    assert.equal(provider.metadataHead,parent)
+    assert.deepEqual(provider.observed.releaseRequests.find(entry => entry.body?.draft === false).body,
+      {draft:false, prerelease:true, make_latest:'false'})
+    assert.equal(provider.observed.release.assets.some(asset => asset.name === 'latest.json'),false)
+    provider.mode('success')
+    const publishedAttempts = provider.observed.releaseRequests.length
+    await publishRelease(publisher,tag,{...options,resumeMetadata:true})
+    assert.equal(provider.observed.releaseRequests.length,publishedAttempts)
+    first = await readPilotMetadata(provider,publisher)
+    assert.deepEqual(first.state,{paused:false,beta:first.feed,watermark:'0.19.1-beta.1',packages:{'0.19.65':'0.19.1-beta.1'}})
+    assert.equal(first.feed.version,'0.19.1-beta.1')
+  })
+  await t.test('beta.2 refuses out-of-order, inconsistent, paused and bridged state', async t => {
+    const tag = 'v0.19.1-beta.2'
+    const fixture = await releaseLedgerProvider(t,{tag,latestStableTag:'v0.19.0'})
+    const {provider,options,publisher} = await preparedPublisher(t,fixture)
+    const attempt = () => publishRelease(publisher,tag,{...options,channelsEnabled:true,betaFirstTag:tag})
+    for (const [state,feed,error] of [
+      [undefined,undefined,/Unexpected Beta-first metadata/],
+      [first.state,undefined,/Unexpected Beta-first metadata/],
+      [{...first.state,paused:true},first.feed,/Unexpected Beta-first metadata/],
+      [{...first.state,bridge:'0.19.1'},first.feed,/closed once a Stable bridge/],
+    ]) {
+      const parent = provider.initializeMetadata(state,feed)
+      await assert.rejects(attempt(),error)
+      assert.equal(provider.observed.release.draft,true)
+      assert.equal(provider.metadataHead,parent)
+    }
+    provider.initializeMetadata(first.state,first.feed)
+    await attempt()
+    second = await readPilotMetadata(provider,publisher)
+    assert.deepEqual(second.state,{paused:false,beta:second.feed,watermark:'0.19.1-beta.2',
+      packages:{'0.19.65':'0.19.1-beta.1','0.19.66':'0.19.1-beta.2'}})
+    assert.equal(second.feed.version,'0.19.1-beta.2')
+    assert.equal(provider.observed.writeAttempts.filter(entry => entry.method === 'PATCH' && entry.path.endsWith('/git/refs/heads/desktop-update-metadata')).length,1)
+  })
+  await t.test('Stable bridge uses its normal path and supersedes the pilot offer', async t => {
+    const fixture = await releaseLedgerProvider(t,{latestStableTag:'v0.19.0'})
+    const {provider,options,publisher} = await preparedPublisher(t,fixture)
+    provider.initializeMetadata(second.state,second.feed)
+    await assert.rejects(publishRelease(publisher,'v0.19.1',{...options,channelsEnabled:true,betaFirstTag:'v0.19.1'}), /two reviewed tags/)
+    await publishRelease(publisher,'v0.19.1',{...options,channelsEnabled:true,bridgeVersion:'0.19.1'})
+    const {state,feed} = await readPilotMetadata(provider,publisher)
+    assert.equal(state.bridge,'0.19.1')
+    assert.equal(state.watermark,'0.19.1')
+    assert.equal(feed.version,'0.19.1')
+    assert.equal(provider.observed.release.assets.some(asset => asset.name === 'latest.json'),true)
+    assert.deepEqual(provider.observed.releaseRequests.find(entry => entry.body?.draft === false).body,
+      {draft:false, prerelease:false, make_latest:'true'})
+  })
 })
 
 // Intent: source selection cannot substitute tag code for the token-bearing reviewed writer.

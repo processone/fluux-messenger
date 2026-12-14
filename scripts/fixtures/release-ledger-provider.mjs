@@ -30,7 +30,7 @@ export const releaseFixtureFetch = (target, options = {}) => new Promise((resolv
 
 // The conditional ref update and all object/tree readings use actual isolated Git.
 // GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
-export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
+export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19.1', latestStableTag } = {}) {
   const scratch = mkdtempSync(join(process.env.RELEASE_LEDGER_TEST_ROOT || tmpdir(), 'release-ledger-'))
   let childrenCleared = true
   t.after(() => {
@@ -66,9 +66,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
   git(['update-ref', ref, enrollment.rootOid])
   // The actual fixture source/tag is distinct from the ledger's orphan root.
   const source = commit(git(['write-tree']).toString().trim(), null, 'Isolated release source fixture')
-  git(['update-ref', 'refs/tags/v0.19.1', source])
+  git(['update-ref', `refs/tags/${tag}`, source])
   git(['update-ref', 'HEAD', source])
-  const scope = { repositoryId: enrollment.repositoryId, tag: 'v0.19.1', source, runId: '1', runAttempt: 1, producer: 'creator' }
+  const scope = { repositoryId: enrollment.repositoryId, tag, source, runId: '1', runAttempt: 1, producer: 'creator' }
   const runs = new Map()
   const argumentsFor = (overrides = {}, enrollmentOverrides = {}) => {
     const actualScope = { ...scope, ...overrides }
@@ -186,10 +186,11 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         if (mode === 'interrupt-after-publication' && observed.release?.draft === false) return json({}, 503)
         return metadataHead ? json({ref:'refs/heads/desktop-update-metadata', object:{type:'commit', sha:metadataHead}}) : json({},404)
       }
-      if (request.method === 'GET' && request.url.startsWith(`${prefix}/contents/state.json?ref=`)) {
+      const metadataFile = /^\/(state|beta)\.json\?ref=/.exec(request.url.slice(`${prefix}/contents`.length))
+      if (request.method === 'GET' && request.url.startsWith(`${prefix}/contents/`) && metadataFile) {
         const sha = new URL(`https://api.github.com${request.url}`).searchParams.get('ref')
         const tree = metadataTrees.get(metadataCommits.get(sha)?.tree.sha)
-        const entry = tree?.tree.find(entry => entry.path === 'state.json')
+        const entry = tree?.tree.find(entry => entry.path === `${metadataFile[1]}.json`)
         return entry ? json({content:git(['cat-file','blob',entry.sha]).toString('base64')}) : json({},404)
       }
       for (const [kind, values] of [['trees',metadataTrees],['commits',metadataCommits]]) {
@@ -228,7 +229,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/1/jobs?`)) return json({ jobs: new URL(`https://api.github.com${request.url}`).searchParams.get('page') === '1' ? observed.jobs : [] })
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/releases?`)) return json(observed.release ? [observed.release] : [])
       if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/releases/${observed.release?.id}`) return json(observed.release)
-      if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/releases/latest`) return observed.release && !observed.release.draft && !observed.release.prerelease ? json(observed.release) : json({},404)
+      if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/releases/latest`) {
+        if (observed.release && !observed.release.draft && !observed.release.prerelease) return json(observed.release)
+        return latestStableTag && mode !== 'no-latest-stable' ? json({tag_name:latestStableTag,draft:false,prerelease:false}) : json({},404)
+      }
       const assetId = /^\/repos\/[^/]+\/[^/]+\/releases\/assets\/([0-9]+)$/.exec(request.url)?.[1]
       if (assetId && observed.assets.has(Number(assetId))) {
         const asset = observed.release.assets.find(item => item.id === Number(assetId))
@@ -303,9 +307,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
   return {
     enrollment, scope, policy, observed, scratch,
     argumentsFor,
-    initializeMetadata(state = {paused:false,beta:null,packages:{}}) {
+    initializeMetadata(state = {paused:false,beta:null,packages:{}}, feed = {version:'0.0.0',platforms:{}}) {
       git(['read-tree','--empty'])
-      for (const [path,value] of [['state.json',state],['beta.json',{version:'0.0.0',platforms:{}}]]) {
+      for (const [path,value] of [['state.json',state],['beta.json',feed]]) {
         writeFileSync(join(scratch,path),JSON.stringify(value) + '\n')
         git(['add','--',path])
       }
