@@ -1,0 +1,10 @@
+name: Install Android release verification tools
+description: Install only the pinned Android Build Tools on a GitHub-hosted Ubuntu runner.
+runs:
+  using: composite
+  steps:
+    - name: Install Android Build Tools 36.0.0
+      shell: bash
+      run: |
+        sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+        "$sdkmanager" 'build-tools;36.0.0'

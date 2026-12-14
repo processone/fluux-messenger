@@ -32,6 +32,20 @@ function releaseFixture(version, draft = true, repository = 'processone/fluux-me
   return {release:{id:42, tag_name:`v${version}`, body:packageBytes.toString(), created_at:'2026-12-02T00:00:00Z', draft, assets, upload_url:`https://uploads.github.com/repos/${repository}/releases/42/assets{?name,label}`}, data}
 }
 
+function addFixtureAsset(release, data, name, bytes) {
+  const id = Math.max(0, ...release.assets.map(asset => asset.id)) + 1
+  const url = release.upload_url.replace(/uploads\.github\.com(.*)\/releases\/.*$/, `api.github.com$1/releases/assets/${id}`)
+  release.assets.push({id, name, size:bytes.length, url})
+  data.set(url, bytes)
+}
+
+function uploadFixture(client, release, data) {
+  return async (name, bytes) => {
+    await client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
+    addFixtureAsset(release, data, name, bytes)
+  }
+}
+
 test('approved Windows slots order successive historical previews, RC and final', () => {
   assert.equal(releaseIdentity('v0.16.0-beta.4').windows, '0.16.4')
   assert.equal(releaseIdentity('v0.16.0-beta.5').windows, '0.16.5')
@@ -105,6 +119,7 @@ test('include-stable policy guards bridge, older parallel runs, Alpha, reruns an
 test('publisher ordering verifies pairs before publication and uses one guarded metadata move', async () => {
   const repository = 'disposable-owner/desktop-updater-proof'
   const {release,data} = releaseFixture('0.20.0-beta.5',true,repository)
+  addFixtureAsset(release, data, 'Fluux-Messenger_0.20.0-beta.5_Android_arm64.apk', packageBytes)
   const state = {bridge:'0.19.0', watermark:'0.19.0', beta:null}
   const writes = []
   const client = async (path, method = 'GET', body) => {
@@ -125,7 +140,7 @@ test('publisher ordering verifies pairs before publication and uses one guarded 
     for (const asset of release.assets) onVerified?.(asset, data.get(asset.url))
   }
   client.ownedRelease = async () => release
-  client.uploadOwned = async (name, bytes) => client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
+  client.uploadOwned = uploadFixture(client, release, data)
   await publishRelease(client,release.tag_name,{repository,publicKey:encodedKey,channelsEnabled:true})
   const publication = writes.find(w => w.path === '/releases/42')
   assert.deepEqual(publication.body,{draft:false, prerelease:true,make_latest:'false'})
@@ -136,7 +151,10 @@ test('publisher ordering verifies pairs before publication and uses one guarded 
   assert.equal(JSON.parse(tree.find(f => f.path === 'state.json').content).watermark,'0.20.0-beta.5')
   assert.deepEqual(writes.at(-1),{path:'/git/refs/heads/desktop-update-metadata',method:'PATCH',body:{sha:'new-commit',force:false}})
   assert.ok(writes.findIndex(w => w.path === '/releases/42') < writes.findIndex(w => w.path === '/git/trees'))
-  release.assets.pop()
+  assert.equal(Object.keys(feed.platforms).some(platform => platform.includes('android')), false)
+  assert.equal(release.assets.some(asset => asset.name === 'latest.json'), false)
+  const missing = release.assets.findIndex(asset => asset.name.endsWith('_Windows_x64-setup.exe.sig'))
+  release.assets.splice(missing, 1)
   writes.length = 0
   await assert.rejects(publishRelease(client,release.tag_name,{repository,publicKey:encodedKey,channelsEnabled:true}), /Incomplete updater pair/)
   assert.equal(writes.length,0)
@@ -163,6 +181,7 @@ test('publisher transport rejects 404 for every mutation and required read', asy
 // Intent: the approved repair reconciles receipted names without replacing or deleting draft assets.
 test('draft rerun verifies pairs and completes an interrupted rename without deletion', async () => {
   const {release,data} = releaseFixture('0.20.0-beta.5')
+  addFixtureAsset(release, data, 'Fluux-Messenger_0.20.0-beta.5_Android_arm64.apk', packageBytes)
   const target = release.assets.find(asset => asset.name.endsWith('_macOS_x64.app.tar.gz'))
   const finalName = target.name
   target.name = 'Fluux.Messenger_0.20.0_x64.app.tar.gz'
@@ -182,7 +201,7 @@ test('draft rerun verifies pairs and completes an interrupted rename without del
     for (const asset of release.assets) onVerified?.(asset, data.get(asset.url))
   }
   client.ownedRelease = async () => release
-  client.uploadOwned = async (name, bytes) => client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
+  client.uploadOwned = uploadFixture(client, release, data)
   const original = data.get(target.url)
   data.set(target.url,Buffer.from('interrupted corrupt package'))
   await assert.rejects(publishRelease(client,release.tag_name,{repository:'processone/fluux-messenger',publicKey:encodedKey}), /Invalid updater signature/)
@@ -211,7 +230,12 @@ test('release upload configuration remains draft-only and the actual final condi
   const creator = workflow.jobs['create-release']
   assert.equal(creator.steps.find(step => step.id === 'check_prerelease').run, 'node scripts/create-release-draft.mjs')
   const producers = Object.entries(workflow.jobs).filter(([,job]) => job.needs === 'create-release')
-  assert.deepEqual(producers.map(([name]) => name), ['build-macos','build-windows','build-linux','build-linux-rpm','build-web'])
+  assert.deepEqual(producers.map(([name]) => name), ['build-macos','build-windows','build-linux','build-linux-rpm','build-web','build-android'])
+  const signerJob = workflow.jobs['sign-android']
+  assert.deepEqual(signerJob.needs, ['create-release','build-android'])
+  assert.deepEqual(signerJob.permissions, {contents:'read',actions:'read'})
+  assert.deepEqual(signerJob.steps.filter(step => Object.keys(step.env || {}).some(key => key.includes('PASSWORD'))).map(step => step.name),
+    ['Align and sign with the protected Android key'])
   for (const [,job] of producers) {
     const allowed = new Function('needs', `return (${job.if.replaceAll('needs.create-release', "needs['create-release']")})`)
     assert.equal(allowed({'create-release':{outputs:{already_published:'true'}}}),false)
@@ -222,7 +246,7 @@ test('release upload configuration remains draft-only and the actual final condi
     assert.equal(checkouts[0].with.ref,'${{ github.workflow_sha }}')
     assert.equal(checkouts[0].with['persist-credentials'],false)
     assert.equal(checkouts[1].with.path,'release-source')
-    assert.equal(checkouts[1].with.ref,'${{ env.RELEASE_TAG }}')
+    assert.equal(checkouts[1].with.ref,'refs/tags/${{ env.RELEASE_TAG }}')
     assert.equal(job.env.RELEASE_SOURCE_DIRECTORY,'release-source')
     const guard = job.steps.findIndex(step => step.name === 'Verify the reviewed writer checkout')
     const commands = job.steps.filter(step => step.env?.GITHUB_TOKEN)
@@ -230,7 +254,8 @@ test('release upload configuration remains draft-only and the actual final condi
     assert.ok(commands.length > 0)
     for (const step of commands) {
       assert.ok(job.steps.indexOf(step) > guard)
-      assert.ok(['node scripts/create-release-draft.mjs','node scripts/upload-release-artifacts.mjs release-inputs','node scripts/rename-release-assets.js "$RELEASE_TAG"'].includes(step.run))
+      assert.ok(['Verify the protected release tag and workflow','Independently bind the exact release source and unsigned build'].includes(step.name)
+        || ['node scripts/create-release-draft.mjs','node scripts/upload-release-artifacts.mjs release-inputs','node scripts/rename-release-assets.js "$RELEASE_TAG"'].includes(step.run))
     }
   }
   for (const [name,job] of Object.entries(workflow.jobs).filter(([name]) => name.startsWith('build-'))) {
@@ -252,6 +277,12 @@ test('release upload configuration remains draft-only and the actual final condi
     assert.equal(allowed(needs),false,job)
     needs[job].result = 'success'
   }
+  for (const job of ['build-android', 'sign-android']) {
+    needs[job].result = 'skipped'
+    assert.equal(allowed(needs),false,job)
+  }
+  needs['create-release'].outputs = {already_published:'true'}
+  assert.equal(allowed(needs),true)
   needs['create-release'].result = 'failure'
   assert.equal(allowed(needs),false)
 })

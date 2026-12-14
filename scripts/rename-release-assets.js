@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { getNewName } from './release-asset-names.mjs'
 import { productionClient, githubClient, assertMetadataContinuation } from './release-production.mjs'
 export { githubClient }
-import { releaseIdentity, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, METADATA_BRANCH, PLATFORMS } from './update-channel-contract.mjs'
+import { releaseIdentity, releaseAssets, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, METADATA_BRANCH, PLATFORMS } from './update-channel-contract.mjs'
 
 export async function findRelease(client, tag) {
   for (let page = 1; ; page++) {
@@ -94,10 +94,20 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
         if (!digest) throw new Error('Verified checksum missing')
         return `${digest}  ${asset.name}`
       })
-    await upload(client, release, 'SHA512SUMS', Buffer.from(lines.join('\n') + '\n'))
+    const sums = Buffer.from(lines.join('\n') + '\n')
+    await upload(client, release, 'SHA512SUMS', sums)
     if (identity.kind === 'stable') await upload(client, release, 'latest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'))
     release = await client.ownedRelease()
-    await client.verifyInventory(release, {canonical:true, publisher:true})
+    const [{finalName: apkName}] = releaseAssets('android-arm64', tag)
+    let apkDigest, deliveredSums
+    await client.verifyInventory(release, {canonical:true, publisher:true, onVerified(asset, bytes) {
+      if (asset.name === apkName) apkDigest = createHash('sha512').update(bytes).digest('hex')
+      if (asset.name === 'SHA512SUMS') deliveredSums = bytes
+    }})
+    if (!apkDigest || !deliveredSums?.equals(sums)
+        || deliveredSums.toString().split('\n').filter(line => line.endsWith(`  ${apkName}`)).join('\n') !== `${apkDigest}  ${apkName}`) {
+      throw new Error('Android APK checksum readback mismatch')
+    }
     if (channelsEnabled) {
       const branch = await client(`/git/ref/heads/${METADATA_BRANCH}`)
       if (!branch) throw new Error('Initialize empty channel metadata during the separately authorized activation step')

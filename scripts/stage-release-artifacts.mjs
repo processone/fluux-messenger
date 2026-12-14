@@ -8,7 +8,7 @@ import { releaseAssets, workflowRepository, RELEASE_PRODUCERS } from './update-c
 export { RELEASE_PRODUCERS } from './update-channel-contract.mjs'
 
 function format(name) {
-  for (const extension of ['app.tar.gz.sig', 'app.tar.gz', 'exe.sig', 'msi.sig', 'tar.gz', 'dmg', 'exe', 'msi', 'deb', 'flatpak', 'rpm', 'zip']) {
+  for (const extension of ['app.tar.gz.sig', 'app.tar.gz', 'exe.sig', 'msi.sig', 'tar.gz', 'dmg', 'exe', 'msi', 'deb', 'flatpak', 'rpm', 'zip', 'apk']) {
     if (name.endsWith(`.${extension}`)) return extension
   }
   throw new Error('Unsupported release artifact format')

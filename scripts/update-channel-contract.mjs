@@ -13,6 +13,7 @@ export const RELEASE_PRODUCERS = Object.freeze({
   'rpm-aarch64': { job: 'build-linux-rpm', name: 'Build Linux RPM (aarch64)' },
   'rpm-x86_64': { job: 'build-linux-rpm', name: 'Build Linux RPM (x86_64)' },
   web: { job: 'build-web', name: 'Build Web Static Assets' },
+  'android-arm64': { job: 'sign-android', name: 'Sign Android ARM64 release' },
 })
 export const PLATFORMS = {
   'darwin-aarch64': '_macOS_arm64.app.tar.gz',
@@ -51,6 +52,7 @@ export function releaseAssets(producer, tag) {
   const { version, base, windows } = releaseIdentity(tag)
   const pair = (name, finalName = name) => ({ name, finalName })
   if (producer === 'creator') return [pair(`fluux-messenger-${version}-source.tar.gz`, `Fluux-Messenger_${version}_source.tar.gz`)]
+  if (producer === 'android-arm64') return [pair(`Fluux-Messenger_${version}_Android_arm64.apk`)]
   if (producer === 'publisher') return [pair('SHA512SUMS'), ...(releaseIdentity(tag).kind === 'stable' ? [pair('latest.json')] : [])]
   if (producer === 'windows') return ['x64-setup.exe', 'x64-setup.exe.sig', 'x64_en-US.msi', 'x64_en-US.msi.sig'].map(suffix =>
     pair(`Fluux.Messenger_${windows}_${suffix}`, `Fluux-Messenger_${version}_Windows_${suffix.replace('_en-US', '')}`))
