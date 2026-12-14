@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { METADATA_BRANCH } from './update-channel-contract.mjs'
+import { METADATA_BRANCH, PRODUCTION_RELEASE_REPOSITORY as REPOSITORY } from './update-channel-contract.mjs'
 
-const REPOSITORY = 'processone/fluux-messenger'
 const FIRST = '0.19.1-beta.1'
 const SECOND = '0.19.1-beta.2'
 const EMPTY_FEED = {version:'0.0.0', platforms:{}}

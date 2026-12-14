@@ -3,9 +3,10 @@ import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdirSync, renameSync, appendFileSync, existsSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, appendFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { releaseLedgerProvider } from './fixtures/release-ledger-provider.mjs'
+import { releaseWriteIntent } from './release-write-transport.mjs'
 import { productionClient } from './release-production.mjs'
 import { createReleaseDraft } from './create-release-draft.mjs'
 import { completeManifest, releaseAssets, releaseIdentity } from './update-channel-contract.mjs'
@@ -32,15 +33,33 @@ const required = {
 }
 const apkName = required['android-arm64'].files[0]
 const notes = 'Stable release with channel selection.'
+function releaseWorkflow() {
+  const require = createRequire(import.meta.url)
+  const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
+  return parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
+}
+function evaluateBinding(binding, scope, context) {
+  const match = /^\$\{\{ (.+) \}\}$/.exec(binding)
+  assert.ok(match, binding)
+  const expression = match[1].replace(/\.([a-z]+(?:-[a-z]+)+)/g, (_, key) => `[${JSON.stringify(key)}]`)
+  return new Function(scope, `return (${expression})`)(context)
+}
+function creatorJobOutputs(workflow, output) {
+  const outputs = Object.fromEntries(readFileSync(output, 'utf8').trimEnd().split('\n').map(line => line.split('=')))
+  return Object.fromEntries(Object.entries(workflow.jobs['create-release'].outputs).map(([name,binding]) =>
+    [name,evaluateBinding(binding, 'steps', {check_prerelease:{outputs}})]))
+}
+const protectedOptions = provider => ({enrollment:provider.enrollment, tagRulesetId:provider.tagRulesetId})
 function context(provider, job = 'create-release') {
   const args = provider.argumentsFor()
   return { PATH: process.env.PATH, GITHUB_REPOSITORY: args.enrollment.repository,
     GITHUB_REPOSITORY_ID: String(args.enrollment.repositoryId), RELEASE_TAG: args.scope.tag,
     GITHUB_RUN_ID: args.scope.runId, GITHUB_RUN_ATTEMPT: String(args.scope.runAttempt),
     GITHUB_WORKFLOW_REF: args.workflow.ref, GITHUB_WORKFLOW_SHA: args.workflow.sha,
-    GITHUB_JOB: job, GITHUB_TOKEN: args.token, DESKTOP_RELEASE_LEDGER: JSON.stringify(args.enrollment) }
+    GITHUB_JOB: job, GITHUB_TOKEN: args.token, RELEASE_COMMIT:args.scope.source,
+    GITHUB_EVENT_NAME:'push', GITHUB_REF:`refs/tags/${args.scope.tag}`, GITHUB_REF_PROTECTED:'true' }
 }
-const client = (provider, producer = 'creator', job = 'create-release') => productionClient(producer, context(provider, job), provider.scope.source)
+const client = (provider, producer = 'creator', job = 'create-release') => productionClient(producer, context(provider, job), provider.scope.source, provider.enrollment)
 async function create(provider) { return createReleaseDraft(client(provider), provider.scope.tag, notes) }
 const attempts = provider => provider.observed.releaseRequests.length
 
@@ -188,28 +207,28 @@ test('final uploader rejects failed, missing and unverified Android inputs, then
       assert.equal(provider.metadataHead, metadataHead)
     }
     provider.observed.jobs.at(-1).conclusion = 'failure'
-    await assert.rejects(uploadReleaseArtifacts('release-inputs', env), /Successful producer job missing/)
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', env, protectedOptions(provider)), /Successful producer job missing/)
     assertUntouched()
     provider.observed.jobs.at(-1).conclusion = 'success'
     provider.observed.jobs.push({...provider.observed.jobs.at(-1), id:73})
-    await assert.rejects(uploadReleaseArtifacts('release-inputs', env), /signing job ambiguous/)
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', env, protectedOptions(provider)), /signing job ambiguous/)
     assertUntouched()
     provider.observed.jobs.pop()
     renameSync(apkPartition, 'retained-android')
-    await assert.rejects(uploadReleaseArtifacts('release-inputs', env), /Successful producer artifact missing/)
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', env, protectedOptions(provider)), /Successful producer artifact missing/)
     assertUntouched()
     renameSync('retained-android', apkPartition)
-    await assert.rejects(uploadReleaseArtifacts('release-inputs', {...env, ANDROID_SIGN_ATTEMPT: '2'}), /Signed Android artifact binding mismatch/)
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', {...env, ANDROID_SIGN_ATTEMPT: '2'}, protectedOptions(provider)), /Signed Android artifact binding mismatch/)
     assertUntouched()
     // The test double rejects at the Android verifier boundary; these transport bytes are not an APK.
-    await assert.rejects(uploadReleaseArtifacts('release-inputs', env, () => { throw new Error('Rejected Android candidate') }), /Rejected Android candidate/)
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', env, {...protectedOptions(provider), verifyAndroid() { throw new Error('Rejected Android candidate') }}), /Rejected Android candidate/)
     assertUntouched()
     const admit = path => {
       assert.equal(path, join(apkPartition, 'files', apkName))
       assert.deepEqual(readFileSync(path), fixtureBytes)
     }
     const apk = await client(provider, 'android-arm64', 'rename-assets').uploadOwned(apkName, fixtureBytes)
-    await uploadReleaseArtifacts('release-inputs', env, admit)
+    await uploadReleaseArtifacts('release-inputs', env, {...protectedOptions(provider), verifyAndroid:admit})
     assert.equal(provider.observed.release.assets.length, 21)
     assert.equal(attempts(provider), 22)
     assert.equal(provider.observed.release.draft, true)
@@ -218,6 +237,127 @@ test('final uploader rejects failed, missing and unverified Android inputs, then
     assert.deepEqual(provider.observed.release.assets.filter(asset => asset.name === apkName).map(asset => asset.id), [apk.id])
     assert.equal(provider.observed.releaseRequests.some(request => request.method === 'DELETE'), false)
   } finally { process.chdir(previous) }
+})
+
+// FLM-1374: the exact first Beta excludes Android end to end, not just from the release notes.
+test('first Beta stages and publishes the desktop inventory without Android jobs, checksums or receipts', async t => {
+  const tag = 'v0.19.1-beta.1'
+  const provider = await releaseLedgerProvider(t, {tag, latestStableTag:'v0.19.0'})
+  const signer = createDisposableSigner()
+  t.after(() => signer.close())
+  writeFileSync(join(provider.scratch, 'RELEASE_NOTES.md'), notes)
+  const output = join(provider.scratch, 'creator.output')
+  const creatorEnv = {...context(provider), RELEASE_SOURCE_DIRECTORY:provider.scratch,
+    GITHUB_OUTPUT:output, ANDROID_SIGNING_MODE:'not-enrolled'}
+  const unenrolled = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv})
+  assert.equal(unenrolled.exitCode, 1, unenrolled.stderr)
+  assert.match(unenrolled.stderr, /Release tag ruleset is not enrolled/)
+  assert.equal(existsSync(output), false)
+  assert.equal(attempts(provider), 0)
+  for (const [mode, error] of [
+    ['unprotected-main', /main ref unavailable or unprotected/],
+    ['inactive-tag-rules', /tag protection is missing or changed/],
+    ['moved-release-tag', /tag source changed/],
+  ]) {
+    provider.mode(mode)
+    const rejected = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv, withTagRules:true})
+    assert.equal(rejected.exitCode, 1, rejected.stderr)
+    assert.match(rejected.stderr, error)
+    assert.equal(existsSync(output), false)
+    assert.equal(attempts(provider), 0)
+  }
+  provider.mode('success')
+  const result = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv, withTagRules:true})
+  assert.equal(result.exitCode, 0, result.stderr)
+  const workflow = releaseWorkflow()
+  const creatorOutputs = creatorJobOutputs(workflow, output)
+  assert.equal(creatorOutputs.android_required, 'false')
+  assert.equal(creatorOutputs.release_commit, provider.scope.source)
+  const boundSource = evaluateBinding(workflow.jobs['rename-assets'].env.RELEASE_COMMIT, 'needs', {'create-release':{outputs:creatorOutputs}})
+  assert.equal(boundSource, provider.scope.source)
+
+  const previous = process.cwd()
+  try {
+    process.chdir(provider.scratch)
+    mkdirSync('release-inputs')
+    for (const [producer, owner] of Object.entries(required)) {
+      if (producer === 'android-arm64') continue
+      const directory = join('producer-input', producer)
+      mkdirSync(directory, {recursive:true})
+      const paths = owner.files.map(name => {
+        const path = join(directory, name)
+        writeFileSync(path, name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes, tag.slice(1))) : fixtureBytes)
+        return path
+      })
+      stageReleaseArtifacts(producer, paths, context(provider, owner.job))
+      renameSync(join('release-stage', producer), join('release-inputs', `release-1-1-${producer}`))
+      provider.observed.jobs.push({id:provider.observed.jobs.length + 1, run_id:1, run_attempt:1,
+        head_sha:provider.scope.source, name:owner.name, status:'completed', conclusion:'success'})
+    }
+    assert.throws(() => stageReleaseArtifacts('android-arm64', [apkName], context(provider, 'sign-android')), /Release producer\/job mismatch/)
+    const android = client(provider, 'android-arm64', 'rename-assets')
+    await assert.rejects(android.uploadOwned('Fluux-Messenger_0.19.1-beta.1_Android_arm64.apk', fixtureBytes),
+      {code:'ledger-producer-asset-forbidden'})
+    assert.equal(attempts(provider), 1)
+
+    const options = {...protectedOptions(provider), verifyAndroid() { assert.fail('Desktop-only upload called the APK verifier') }}
+    const env = {...context(provider, 'rename-assets'), RELEASE_COMMIT:boundSource}
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', {...env, RELEASE_COMMIT:provider.enrollment.rootOid}, options),
+      /source does not match the creator output/)
+    for (const [mode, error] of [
+      ['unprotected-main', /main ref unavailable or unprotected/],
+      ['inactive-tag-rules', /tag protection is missing or changed/],
+      ['moved-release-tag', /tag source changed/],
+    ]) {
+      provider.mode(mode)
+      await assert.rejects(uploadReleaseArtifacts('release-inputs', env, options), error)
+      assert.equal(attempts(provider), 1)
+    }
+    provider.mode('success')
+    const unexpected = join('release-inputs', 'release-1-1-android-arm64')
+    mkdirSync(join(unexpected, 'files'), {recursive:true})
+    const manifest = JSON.parse(readFileSync(join('release-inputs', 'release-1-1-windows', 'manifest.json'), 'utf8'))
+    writeFileSync(join(unexpected, 'manifest.json'), JSON.stringify({...manifest, producer:'android-arm64', job:'sign-android'}))
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', env, options), /Artifact provenance mismatch/)
+    assert.equal(attempts(provider), 1)
+    rmSync(unexpected, {recursive:true})
+    await uploadReleaseArtifacts('release-inputs', env, options)
+    assert.equal(provider.observed.release.assets.length, 20)
+  } finally { process.chdir(previous) }
+
+  const publisher = client(provider, 'publisher', 'rename-assets')
+  provider.initializeMetadata()
+  const publishOptions = {publicKey:signer.publicKey, repository:provider.enrollment.repository, channelsEnabled:true, betaFirstTag:tag}
+  const baseline = provider.observed.writeAttempts.length
+  const actualRecords = publisher.records
+  const request = releaseWriteIntent({repository:provider.enrollment.repository, method:'POST', contentType:'application/octet-stream',
+    url:`https://uploads.github.com/repos/${provider.enrollment.repository}/releases/${provider.observed.release.id}/assets?name=Fluux-Messenger_0.19.1-beta.1_Android_arm64.apk`,
+    body:fixtureBytes})
+  // Model an already verified APK receipt at the inventory boundary, even if the asset listing no longer contains it.
+  publisher.records = async () => [...await actualRecords(), {record:{scope:{...publisher.scope, producer:'android-arm64'}, request},
+    receipt:{kind:'asset', id:813817309, status:201, intentDigest:request.digest, requestId:provider.observed.requestIds.at(-1)}}]
+  await assert.rejects(publishRelease(publisher, tag, publishOptions), /Unexpected Android receipts/)
+  assert.equal(provider.observed.writeAttempts.length, baseline)
+  assert.equal(provider.observed.release.draft, true)
+  publisher.records = actualRecords
+  await publishRelease(publisher, tag, publishOptions)
+  const release = provider.observed.release
+  assert.equal(release.draft, false)
+  assert.equal(release.prerelease, true)
+  assert.equal(release.assets.length, 21)
+  assert.ok(release.assets.every(asset => !asset.name.endsWith('.apk') && asset.name !== 'latest.json'))
+  const sums = release.assets.find(asset => asset.name === 'SHA512SUMS')
+  const delivered = await publisher(sums.url, 'GET', undefined, true)
+  const expectedLines = await Promise.all(release.assets.filter(asset => asset !== sums).map(async asset => {
+    const bytes = await publisher(asset.url, 'GET', undefined, true)
+    return `${createHash('sha512').update(bytes).digest('hex')}  ${asset.name}`
+  }))
+  assert.ok(delivered.toString().endsWith('\n'))
+  assert.deepEqual(delivered.toString().slice(0, -1).split('\n').sort(), expectedLines.sort())
+  const uploads = (await publisher.records()).filter(({record}) => record.request.host === 'uploads.github.com')
+  assert.deepEqual(uploads.map(({receipt}) => receipt.id).sort(), release.assets.map(asset => asset.id).sort())
+  assert.ok(uploads.every(({record}) => record.scope.producer !== 'android-arm64'))
+  assert.equal((await publisher('/releases/latest')).tag_name, 'v0.19.0')
 })
 
 // Intent: the Android release plan forbids inferring upload ownership after an unknown send.
@@ -248,7 +388,7 @@ async function preparedPublisher(t, existingProvider, includeAndroid = true) {
   for (const [producer,owner] of Object.entries(required)) {
     if (!includeAndroid && producer === 'android-arm64') continue
     const uploader = client(provider,producer,'rename-assets')
-    const names = tag === 'v0.19.1' ? owner.files : releaseAssets(producer, tag).map(asset => asset.name)
+    const names = tag === 'v0.19.1' ? owner.files : releaseAssets(producer, tag, provider.enrollment.repository).map(asset => asset.name)
     for (const name of names) {
       const bytes = name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes,tag.slice(1))) : fixtureBytes
       await uploader.uploadOwned(name,bytes)
@@ -322,7 +462,7 @@ test('legacy publication can continue metadata but an identical desktop-only dra
 
   // Recreate the legacy writer's journal-owned publication, stopped after its publication receipt.
   for (const producer of Object.keys(required).filter(name => name !== 'android-arm64')) {
-    for (const {name, finalName} of releaseAssets(producer, tag)) {
+    for (const {name, finalName} of releaseAssets(producer, tag, provider.enrollment.repository)) {
       if (name === finalName) continue
       const asset = release.assets.find(item => item.name === name)
       await publisher(`/releases/assets/${asset.id}`, 'PATCH', {name:finalName})
@@ -423,7 +563,7 @@ test('Beta-first pilot advances both signed previews on one protected ledger', a
   }
 
   provider.selectTag(firstTag)
-  const first = await preparedPublisher(t,provider)
+  const first = await preparedPublisher(t,provider,false)
   const parent = provider.initializeMetadata()
   await assert.rejects(publishRelease(first.publisher,firstTag,first.options), /exact tag enablement/)
   await assert.rejects(publishRelease(first.publisher,firstTag,{...first.options,channelsEnabled:true,betaFirstTag:secondTag}), /exact tag enablement/)
@@ -451,6 +591,7 @@ test('Beta-first pilot advances both signed previews on one protected ledger', a
   assert.deepEqual(secondMeta.state,{paused:false,beta:secondMeta.feed,watermark:'0.19.1-beta.2',
     packages:{'0.19.65':'0.19.1-beta.1','0.19.66':'0.19.1-beta.2'}})
   assert.equal(secondMeta.feed.version,'0.19.1-beta.2')
+  assert.ok(provider.observed.release.assets.some(asset => asset.name === 'Fluux-Messenger_0.19.1-beta.2_Android_arm64.apk'))
   assert.equal(provider.observed.release.assets.some(asset => asset.name === 'latest.json'),false)
   assert.deepEqual(pilotWrites(provider),{publications:[prerelease,prerelease],advances:2})
   const completedAttempts = provider.observed.writeAttempts.length
@@ -476,6 +617,11 @@ test('Beta-first pilot refuses activation outside the production repository', as
   const fixture = await releaseLedgerProvider(t,{tag,repository:'disposable-owner/desktop-updater-proof',latestStableTag:'v0.19.0'})
   const {provider,options,publisher} = await preparedPublisher(t,fixture)
   const parent = provider.initializeMetadata()
+  const apk = provider.observed.release.assets.find(asset => asset.name === 'Fluux-Messenger_0.19.1-beta.1_Android_arm64.apk')
+  assert.ok(apk)
+  provider.observed.release.assets.splice(provider.observed.release.assets.indexOf(apk), 1)
+  await assert.rejects(publishRelease(publisher,tag,options), /inventory incomplete/)
+  provider.observed.release.assets.push(apk)
   await assert.rejects(publishRelease(publisher,tag,{...options,channelsEnabled:true,betaFirstTag:tag}), /restricted to the production repository/)
   assert.equal(provider.metadataHead,parent)
   assert.deepEqual(pilotWrites(provider),{publications:[],advances:0})
@@ -484,7 +630,7 @@ test('Beta-first pilot refuses activation outside the production repository', as
 test('Beta-first pilot continuation refuses a different digest or moved parent without metadata writes', async t => {
   const tag = 'v0.19.1-beta.1'
   const fixture = await releaseLedgerProvider(t,{tag,latestStableTag:'v0.19.0'})
-  const {provider,options,publisher} = await preparedPublisher(t,fixture)
+  const {provider,options,publisher} = await preparedPublisher(t,fixture,false)
   const parent = provider.initializeMetadata()
   const corruptPlan = Object.assign((path,method,body,binary,optional,disposition) => publisher(path,method,body,binary,optional,
     disposition?.mode === 'advance' ? {...disposition,betaDigest:'0'.repeat(64)} : disposition),publisher)
@@ -504,9 +650,7 @@ test('Beta-first pilot continuation refuses a different digest or moved parent w
 // Intent: source selection cannot substitute tag code for the token-bearing reviewed writer.
 test('each active writer guard executes against the actual checkout and rejects a different workflow revision', async t => {
   const provider = await releaseLedgerProvider(t)
-  const require = createRequire(import.meta.url)
-  const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
-  const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
+  const workflow = releaseWorkflow()
   for (const name of ['create-release','rename-assets']) {
     const guard = workflow.jobs[name].steps.find(step => step.name === 'Verify the reviewed writer checkout')
     const env = {PATH:process.env.PATH,GITHUB_WORKFLOW_SHA:provider.scope.source}
@@ -599,8 +743,8 @@ test('publication metadata derives only from the receipt-verified package and si
 })
 
 
-// Intent: a new or recoverable draft must pass Android tag enrollment before release writes.
-test('creator command requires Android enrollment for new and existing drafts', async t => {
+// Intent: a new or recoverable draft must pass protected tag enrollment before release writes.
+test('creator command requires protected tag enrollment for new and existing drafts', async t => {
   const provider = await releaseLedgerProvider(t)
   writeFileSync(join(provider.scratch, 'RELEASE_NOTES.md'), notes)
   const env = {...context(provider), RELEASE_SOURCE_DIRECTORY:provider.scratch,
@@ -611,10 +755,17 @@ test('creator command requires Android enrollment for new and existing drafts', 
     const baseline = provider.observed.writeAttempts.length
     const result = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv:env})
     assert.equal(result.exitCode, 1)
-    assert.match(result.stderr, /Android release tag ruleset is not enrolled/)
+    assert.match(result.stderr, /Release tag ruleset is not enrolled/)
     assert.equal(provider.observed.writeAttempts.length, baseline)
     assert.equal(existsSync(env.GITHUB_OUTPUT), false)
   }
+  const stable = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv:env, withTagRules:true})
+  assert.equal(stable.exitCode, 0, stable.stderr)
+  const outputs = creatorJobOutputs(releaseWorkflow(), env.GITHUB_OUTPUT)
+  assert.equal(outputs.already_published, 'false')
+  assert.equal(outputs.android_required, 'true')
+  assert.equal(outputs.android_signing_mode, 'github')
+  assert.equal(attempts(provider), 1)
 })
 
 // The workflow enters through this command, not the creator function's Boolean option.

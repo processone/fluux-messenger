@@ -232,16 +232,14 @@ const LEDGER_BRANCH = 'desktop-release-ledger'
 const ENTRY_PREFIX = 'release-ledger/v1\n\n'
 const MAX_LEDGER_RECORDS = 10_000
 const MAX_RECORD_BYTES = 8192
-const POLICY_FIELDS = `id allowsForcePushes allowsDeletions isAdminEnforced requiresLinearHistory restrictsPushes
-  pushAllowances(first:100) { totalCount pageInfo { hasNextPage } nodes { actor { __typename ... on App { id } ... on User { id } ... on Team { id } } } }
-  bypassForcePushAllowances(first:100) { totalCount pageInfo { hasNextPage } nodes { actor { __typename ... on App { id } ... on User { id } ... on Team { id } } } }
-  bypassPullRequestAllowances(first:100) { totalCount pageInfo { hasNextPage } nodes { actor { __typename ... on App { id } ... on User { id } ... on Team { id } } } }`
+const REQUIRED_INTEGRITY_RULES = ['deletion', 'non_fast_forward', 'required_linear_history']
+const GITHUB_WEB_FLOW_COMMITTER_ID = 'MDQ6VXNlcjE5ODY0NDQ3'
 const verifiedStates = new Map()
 const SNAPSHOT_QUERY = `query ReleaseLedgerSnapshot($owner:String!,$name:String!,$ref:String!,$head:GitObjectID!,$after:String,$count:Int!,$includeHistory:Boolean!) {
   viewer { id }
   repository(owner:$owner,name:$name) {
     databaseId
-    ref(qualifiedName:$ref) { target { oid } branchProtectionRule { ${POLICY_FIELDS} } }
+    ref(qualifiedName:$ref) { target { oid } }
     object(oid:$head) @include(if:$includeHistory) { ... on Commit { history(first:$count,after:$after) {
       pageInfo { hasNextPage endCursor }
       nodes { oid message tree { oid } parents(first:2) { totalCount nodes { oid } }
@@ -285,13 +283,13 @@ export function releaseLedgerRootManifest(enrollment) {
   if (!enrollment || typeof enrollment !== 'object' || typeof enrollment.repository !== 'string'
       || workflowRepository(enrollment.repository) !== enrollment.repository
       || !Number.isSafeInteger(enrollment.repositoryId) || enrollment.repositoryId < 1
-      || enrollment.branch !== LEDGER_BRANCH || !DIGEST.test(enrollment.protectionDigest)
-      || !DIGEST.test(enrollment.nonce) || typeof enrollment.actorNodeId !== 'string'
+      || enrollment.branch !== LEDGER_BRANCH
+      || typeof enrollment.nonce !== 'string' || !DIGEST.test(enrollment.nonce) || typeof enrollment.actorNodeId !== 'string'
       || !/^[A-Za-z0-9+/_=-]{1,200}$/.test(enrollment.actorNodeId)
       || !Number.isSafeInteger(enrollment.capacity) || enrollment.capacity < 3 || enrollment.capacity > MAX_LEDGER_RECORDS) ledgerFailure('ledger-enrollment-required')
-  return canonicalJSON({ schema: 1, repository: enrollment.repository, repositoryId: enrollment.repositoryId,
+  return canonicalJSON({ schema: 2, repository: enrollment.repository, repositoryId: enrollment.repositoryId,
     branch: LEDGER_BRANCH, capacity: enrollment.capacity, actorNodeId: enrollment.actorNodeId,
-    protectionDigest: enrollment.protectionDigest, nonce: enrollment.nonce }) + '\n'
+    nonce: enrollment.nonce }) + '\n'
 }
 
 function validateScope(scope, enrollment) {
@@ -354,23 +352,13 @@ function validateReceipt(receipt, claim) {
   const targetId = /^\/repos\/[^/]+\/[^/]+\/releases\/(?:assets\/)?([1-9][0-9]*)$/.exec(claim.request.path)?.[1]
   if (targetId && receipt.id !== Number(targetId)) ledgerFailure('ledger-receipt-identity-mismatch')
 }
-function protectedPolicy(value, expectedDigest) {
-  if (!value || value.allowsForcePushes !== false || value.allowsDeletions !== false
-      || value.isAdminEnforced !== true || value.requiresLinearHistory !== true || value.restrictsPushes !== true) ledgerFailure('ledger-protection-unverified')
-  for (const name of ['pushAllowances', 'bypassForcePushAllowances', 'bypassPullRequestAllowances']) {
-    const connection = value[name]
-    if (!connection || !Array.isArray(connection.nodes) || connection.pageInfo?.hasNextPage !== false
-        || connection.totalCount !== connection.nodes.length
-        || connection.nodes.some(node => !['App', 'User', 'Team'].includes(node?.actor?.__typename) || typeof node.actor.id !== 'string')) ledgerFailure('ledger-protection-unverified')
-    if (name !== 'pushAllowances' && connection.nodes.length) ledgerFailure('ledger-bypass-forbidden')
-  }
-  if (!value.pushAllowances.nodes.length || digestJSON(value) !== expectedDigest) ledgerFailure('ledger-protection-drift')
-}
-
-export function releaseLedgerProtectionDigest(policy) {
-  const digest = digestJSON(policy)
-  protectedPolicy(policy, digest)
-  return digest
+function verifyIntegrityRules(rules, repository) {
+  // The effective-rules response lists active rules, not bypass actors. Review the latter during enrollment.
+  if (!Array.isArray(rules)) ledgerFailure('ledger-integrity-rules-unverified')
+  const local = rules.filter(rule => rule?.ruleset_source_type === 'Repository' && rule.ruleset_source === repository
+    && Number.isSafeInteger(rule.ruleset_id) && rule.ruleset_id > 0)
+  if (!local.some(rule => REQUIRED_INTEGRITY_RULES.every(type => local.some(candidate =>
+    candidate.ruleset_id === rule.ruleset_id && candidate.type === type)))) ledgerFailure('ledger-integrity-rules-unverified')
 }
 
 function validateWorkflow(workflow, enrollment) {
@@ -395,7 +383,9 @@ export class ProtectedReleaseLedger {
 
   constructor({ enrollment, scope, token, workflow }) {
     const manifest = releaseLedgerRootManifest(enrollment)
-    if (!OID.test(enrollment.rootOid) || !OID.test(enrollment.checkpointHeadOid)
+    exactKeys(enrollment, ['repository', 'repositoryId', 'branch', 'actorNodeId', 'capacity', 'nonce', 'rootOid', 'checkpointHeadOid'])
+    if (typeof enrollment.rootOid !== 'string' || !OID.test(enrollment.rootOid)
+        || typeof enrollment.checkpointHeadOid !== 'string' || !OID.test(enrollment.checkpointHeadOid)
         || typeof token !== 'string' || !token || /[\r\n]/.test(token)) ledgerFailure('ledger-enrollment-required')
     validateScope(scope, enrollment)
     validateWorkflow(workflow, enrollment)
@@ -455,6 +445,8 @@ export class ProtectedReleaseLedger {
     const branch = await this.#api(`/repos/${e.repository}/branches/${LEDGER_BRANCH}`)
     const head = branch.value.commit?.sha
     if (branch.value.name !== LEDGER_BRANCH || branch.value.protected !== true || !OID.test(head)) ledgerFailure('ledger-head-unverified')
+    const { value: rules } = await this.#api(`/repos/${e.repository}/rules/branches/${LEDGER_BRANCH}`)
+    verifyIntegrityRules(rules, e.repository)
     const [owner, name] = e.repository.split('/')
     const cached = verifiedStates.get(this.#cacheKey)
     const rows = []
@@ -466,7 +458,6 @@ export class ProtectedReleaseLedger {
       const repo = data.repository
       if (data.viewer?.id !== e.actorNodeId || repo?.databaseId !== e.repositoryId
           || repo.ref?.target?.oid !== head) ledgerFailure('ledger-identity-or-head-drift')
-      protectedPolicy(repo.ref.branchProtectionRule, e.protectionDigest)
       if (cached?.head === head) {
         if (verifiedStates.get(this.#cacheKey)?.head !== head) ledgerFailure('ledger-head-regressed')
         this.#lastHead = head
@@ -505,7 +496,8 @@ export class ProtectedReleaseLedger {
     const claims = cached ? structuredClone(cached.claims) : new Map()
     for (let index = 1; index < chronological.length; index++) {
       const row = chronological[index]
-      if (row.author?.user?.id !== e.actorNodeId || row.committer?.user?.id !== e.actorNodeId
+      const committer = row.committer?.user?.id
+      if (row.author?.user?.id !== e.actorNodeId || (committer !== e.actorNodeId && committer !== GITHUB_WEB_FLOW_COMMITTER_ID)
           || row.signature?.isValid !== true || row.signature?.wasSignedByGitHub !== true
           || typeof row.message !== 'string' || !row.message.startsWith(ENTRY_PREFIX)) ledgerFailure('ledger-entry-authority-invalid')
       const text = row.message.slice(ENTRY_PREFIX.length).replace(/\n$/, '')
@@ -602,7 +594,7 @@ export class ProtectedReleaseLedger {
     if (releaseId && Number(releaseId) !== creator.receipt.id) ledgerFailure('ledger-release-identity-mismatch')
     if (op.key.startsWith('asset:upload:')) {
       const name = parsed.searchParams.get('name')
-      if (this.#workflow.job !== 'rename-assets' || !releaseAssets(scope.producer, scope.tag).some(asset => asset.name === name)) ledgerFailure('ledger-producer-asset-forbidden')
+      if (this.#workflow.job !== 'rename-assets' || !releaseAssets(scope.producer, scope.tag, this.#enrollment.repository).some(asset => asset.name === name)) ledgerFailure('ledger-producer-asset-forbidden')
     }
     const publication = sameRelease.find(claim => operation(claim.record.request).key === 'release:publish')
     const published = Boolean(publication)
@@ -637,7 +629,7 @@ export class ProtectedReleaseLedger {
         const payload = JSON.parse(body.toString('utf8'))
         exactKeys(payload, ['name'])
         const original = new URL(`https://${uploaded.record.request.host}${uploaded.record.request.path}`).searchParams.get('name')
-        const allowed = releaseAssets(uploaded.record.scope.producer, scope.tag).find(asset => asset.name === original)
+        const allowed = releaseAssets(uploaded.record.scope.producer, scope.tag, this.#enrollment.repository).find(asset => asset.name === original)
         if (!allowed || payload.name !== allowed.finalName) ledgerFailure('ledger-asset-rename-forbidden')
       }
     }
@@ -683,7 +675,7 @@ export class ProtectedReleaseLedger {
   async complete(grant, receipt) {
     const entry = sendGrants.get(grant)
     if (this.#held || entry?.issuer !== this || !entry.used || entry.completed) ledgerFailure('ledger-completion-grant-invalid')
-    const state = verifiedStates.get(this.#cacheKey) || await this.#readState()
+    const state = await this.#readState()
     const claim = state.claims.get(entry.key)
     if (!claim || claim.receipt || claim.commitOid !== entry.claimCommitOid
         || claim.record.invocationId !== this.#invocationId

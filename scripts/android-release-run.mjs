@@ -5,10 +5,10 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkedReleaseSource, githubClient } from './release-production.mjs'
 import { releaseIdentity } from './update-channel-contract.mjs'
+import POLICY from './android-release-policy.json' with { type: 'json' }
 
 export const BUILD_ANDROID_JOB = 'Build Android ARM64 release'
 const PYTHON = fileURLToPath(new URL('./android-release.py', import.meta.url))
-const POLICY = JSON.parse(readFileSync(new URL('./android-release-policy.json', import.meta.url), 'utf8'))
 const OID = /^[a-f0-9]{40}$/
 const SHA256 = /^[a-f0-9]{64}$/
 const ID = /^[1-9][0-9]*$/
@@ -31,12 +31,11 @@ export async function assertReviewedReleaseWorkflow(client, env, taggedSource) {
   }
 }
 
-export async function assertAndroidReleaseRef(client, env, source, tagRulesetId = POLICY.tagRulesetId) {
+export async function assertProtectedReleaseRef(client, env, source, tagRulesetId = POLICY.tagRulesetId) {
   const tag = env.RELEASE_TAG
   releaseIdentity(tag)
-  execFileSync('python3', ['-B', PYTHON, 'version', tag], { stdio: ['ignore', 'ignore', 'inherit'] })
-  if (!Number.isSafeInteger(tagRulesetId) || tagRulesetId < 1) throw new Error('Android release tag ruleset is not enrolled')
-  if (!OID.test(source)) throw new Error('Invalid Android release source')
+  if (!Number.isSafeInteger(tagRulesetId) || tagRulesetId < 1) throw new Error('Release tag ruleset is not enrolled')
+  if (!OID.test(source)) throw new Error('Invalid release source')
   await assertReviewedReleaseWorkflow(client, env, source)
   const ref = `refs/tags/${tag}`
   // The rules API exposes effective branch rules, not effective tag rules. Require a reviewed repository-local tag ruleset.
@@ -47,18 +46,24 @@ export async function assertAndroidReleaseRef(client, env, source, tagRulesetId 
       || !Array.isArray(condition?.include) || !condition.include.some(glob => glob === 'refs/tags/v*' || glob === ref)
       || !Array.isArray(condition.exclude) || condition.exclude.length !== 0
       || !['creation', 'update', 'deletion'].every(type => ruleset.rules?.some(rule => rule.type === type))) {
-    throw new Error('Android release tag protection is missing or changed')
+    throw new Error('Release tag protection is missing or changed')
   }
   const live = await client(`/git/ref/tags/${tag}`)
-  if (live.ref !== ref) throw new Error('Android release tag lookup mismatch')
+  if (live.ref !== ref) throw new Error('Release tag lookup mismatch')
   let object = live.object
   for (let depth = 0; object?.type === 'tag' && depth < 8; depth++) {
-    if (!OID.test(object.sha)) throw new Error('Invalid annotated Android release tag')
+    if (!OID.test(object.sha)) throw new Error('Invalid annotated release tag')
     const annotated = await client(`/git/tags/${object.sha}`)
-    if (annotated.sha !== object.sha) throw new Error('Android release tag object mismatch')
+    if (annotated.sha !== object.sha) throw new Error('Release tag object mismatch')
     object = annotated.object
   }
-  if (object?.type !== 'commit' || object.sha !== source) throw new Error('Android release tag source changed')
+  if (object?.type !== 'commit' || object.sha !== source) throw new Error('Release tag source changed')
+}
+
+export async function assertAndroidReleaseRef(client, env, source, tagRulesetId) {
+  releaseIdentity(env.RELEASE_TAG)
+  execFileSync('python3', ['-B', PYTHON, 'version', env.RELEASE_TAG], { stdio: ['ignore', 'ignore', 'inherit'] })
+  await assertProtectedReleaseRef(client, env, source, tagRulesetId)
 }
 
 export function apkSha256(path) {

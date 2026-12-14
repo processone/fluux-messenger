@@ -254,10 +254,14 @@ test('release upload configuration remains draft-only and the actual final condi
     ['sign-android','Align and sign with the protected Android key','FLUUX_ANDROID_KEYSTORE_PASSWORD','${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}'],
     ['sign-android','Align and sign with the protected Android key','FLUUX_ANDROID_KEY_PASSWORD','${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}'],
   ])
-  for (const [,job] of producers) {
-    const allowed = new Function('needs', `return (${job.if.replaceAll('needs.create-release', "needs['create-release']")})`)
-    assert.equal(allowed({'create-release':{outputs:{already_published:'true'}}}),false)
-    assert.equal(allowed({'create-release':{outputs:{already_published:'false'}}}),true)
+  const androidJobs = ['build-android', 'sign-android']
+  const conditionWithNeeds = expression => new Function('needs', `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)})`)
+  const createNeeds = (alreadyPublished, androidRequired) => ({'create-release':{outputs:{already_published:alreadyPublished,android_required:androidRequired}}})
+  for (const [name,job] of [...producers, ['sign-android', signerJob]]) {
+    const allowed = conditionWithNeeds(job.if)
+    assert.equal(allowed(createNeeds('true','true')),false,name)
+    assert.equal(allowed(createNeeds('false','true')),true,name)
+    assert.equal(allowed(createNeeds('false','false')),!androidJobs.includes(name),name)
   }
   const writeTokenCommands = {
     'create-release': ['node scripts/create-release-draft.mjs'],
@@ -292,19 +296,34 @@ test('release upload configuration remains draft-only and the actual final condi
   const final = workflow.jobs['rename-assets']
   const continuation = final.steps.find(step => step.run === 'node scripts/android-release-run.mjs metadata-ref')
   assert.equal(continuation.if, "env.DESKTOP_UPDATE_METADATA_CONTINUATION == 'true'")
-  const condition = final.if.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)
-  const allowed = new Function('needs', `return (${condition})`)
+  const allowed = conditionWithNeeds(final.if)
   const needs = Object.fromEntries(final.needs.map(job => [job,{result:'success'}]))
-  needs['create-release'].outputs = {already_published:'false'}
+  needs['create-release'].outputs = createNeeds('false','true')['create-release'].outputs
   assert.equal(allowed(needs),true)
   for (const job of final.needs.filter(job => job !== 'create-release')) {
     needs[job].result = 'failure'
     assert.equal(allowed(needs),false,job)
     needs[job].result = 'success'
   }
-  for (const job of ['build-android', 'sign-android']) {
+  for (const job of androidJobs) {
     needs[job].result = 'skipped'
     assert.equal(allowed(needs),false,job)
+  }
+  // FLM-1374: only the creator's explicit desktop-only decision may satisfy the skipped APK jobs.
+  needs['create-release'].outputs = createNeeds('false','false')['create-release'].outputs
+  assert.equal(allowed(needs),true)
+  for (const job of final.needs.filter(job => job !== 'create-release')) {
+    const prior = needs[job].result
+    needs[job].result = 'failure'
+    assert.equal(allowed(needs),false,job)
+    needs[job].result = prior
+  }
+  delete needs['create-release'].outputs.android_required
+  assert.equal(allowed(needs),false)
+  for (const step of final.steps.filter(step => step.name?.includes('unsigned') || step.uses === './.github/actions/setup-android-release-tools')) {
+    const enabled = conditionWithNeeds(step.if)
+    assert.equal(enabled(createNeeds('false','false')),false,step.name)
+    assert.equal(enabled(createNeeds('false','true')),true,step.name)
   }
   needs['create-release'].outputs = {already_published:'true'}
   assert.equal(allowed(needs),true)
