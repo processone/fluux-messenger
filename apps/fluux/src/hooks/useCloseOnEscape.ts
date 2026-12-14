@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 
 interface Overlay {
   modalRef?: RefObject<HTMLElement | null>
@@ -78,9 +78,11 @@ export function useCloseOnEscape(
   // Read the latest onClose at key time, so a new callback identity never re-registers the
   // overlay and moves it to the top of the stack.
   const onCloseRef = useRef(onClose)
-  useEffect(() => { onCloseRef.current = onClose }, [onClose])
+  useLayoutEffect(() => { onCloseRef.current = onClose }, [onClose])
 
-  useEffect(() => {
+  // A lazy dialog can be visible and focused before passive effects run. Change Escape
+  // ownership in the same commit, so the first press cannot fall through that gap.
+  useLayoutEffect(() => {
     if (!enabled) return
     const overlay: Overlay = { modalRef }
     openOverlays.push(overlay)

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
+import { useLayoutEffect, useState } from 'react'
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest'
-import { render, cleanup, fireEvent, act } from '@testing-library/react'
+import { render, cleanup, fireEvent, act, screen } from '@testing-library/react'
 import { ModalOverlay } from './ModalOverlay'
 import { MODAL_EXIT_MS } from '@/hooks/useModalTransition'
 import { useCloseOnEscape } from '@/hooks/useCloseOnEscape'
@@ -24,6 +25,32 @@ function open() {
 // The panel fades for MODAL_EXIT_MS on a timer that may fire late. Hand-over of focus and
 // of modal ownership must not wait for it.
 describe('ModalOverlay dismissal', () => {
+  it('dismisses the newly opened dialog on Escape before passive effects run', () => {
+    function NewlyOpenedDialog() {
+      const [open, setOpen] = useState(true)
+      useLayoutEffect(() => {
+        // Recreate the account-row race after the dialog has taken focus but before
+        // React flushes the effects of revealing the lazy What's New dialog.
+        const dialog = screen.getByRole('dialog', { name: "What's New" })
+        expect(dialog).toHaveFocus()
+        dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      }, [])
+      return open && (
+        <ModalOverlay
+          initialFocus="panel"
+          onClose={() => setOpen(false)}
+          panelProps={{ role: 'dialog', 'aria-label': "What's New" }}
+        >
+          <h2>What's New</h2>
+        </ModalOverlay>
+      )
+    }
+
+    render(<NewlyOpenedDialog />)
+    act(() => { vi.advanceTimersByTime(MODAL_EXIT_MS) })
+    expect(screen.queryByRole('heading', { name: "What's New" })).not.toBeInTheDocument()
+  })
+
   it('returns focus and releases the fading panel when Escape is pressed, before the exit timer', () => {
     const { opener, onClose, container } = open()
     fireEvent.keyDown(document, { key: 'Escape' })
