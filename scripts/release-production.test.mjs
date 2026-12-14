@@ -409,10 +409,18 @@ test('Beta-first pilot advances both signed previews on one protected ledger', a
   await assert.rejects(publishSecond(), /Unexpected Beta-first metadata/)
   assert.equal(provider.metadataHead,emptyHead)
   const unrecordedOffer = {version:'0.19.1-beta.1',notes:'Unrecorded preview',platforms:{}}
-  const unrecordedHead = provider.initializeMetadata({paused:false,beta:unrecordedOffer,packages:{'0.19.65':'0.19.1-beta.1'},watermark:'0.19.1-beta.1'},unrecordedOffer)
-  await assert.rejects(publishSecond(), /requires the recorded beta.1 publication and metadata advance/)
-  assert.equal(provider.metadataHead,unrecordedHead)
-  assert.deepEqual(pilotWrites(provider),{publications:[],advances:0})
+  const unrecordedState = {paused:false,beta:unrecordedOffer,packages:{'0.19.65':'0.19.1-beta.1'},watermark:'0.19.1-beta.1'}
+  for (const [state,feed,error] of [
+    [{...unrecordedState,paused:true},unrecordedOffer,/Unexpected Beta-first metadata/],
+    [unrecordedState,{...unrecordedOffer,notes:'Different public offer'},/Unexpected Beta-first metadata/],
+    [unrecordedState,unrecordedOffer,/requires the recorded beta.1 publication and metadata advance/],
+  ]) {
+    const head = provider.initializeMetadata(state,feed)
+    await assert.rejects(publishSecond(),error)
+    assert.equal(provider.observed.release.draft,true)
+    assert.equal(provider.metadataHead,head)
+    assert.deepEqual(pilotWrites(provider),{publications:[],advances:0})
+  }
 
   provider.selectTag(firstTag)
   const first = await preparedPublisher(t,provider)
