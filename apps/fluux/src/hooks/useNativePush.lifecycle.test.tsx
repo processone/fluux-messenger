@@ -32,6 +32,7 @@ function registrar(onIQ: (iq: Element) => Promise<void> = async () => {}) {
   const requests: Element[] = []
   const push = new Push({
     getCurrentJid: () => connectionStore.getState().jid,
+    getXmpp: () => null,
     sendIQ: async (iq: Element) => {
       requests.push(iq)
       await onIQ(iq)

@@ -1414,6 +1414,7 @@ export class MUC extends BaseModule {
   async discoverMucService(): Promise<string | null> {
     const domain = getDomain(this.deps.getCurrentJid() ?? '')
     if (!domain) return null
+    const { isAccountCurrent } = this.captureQuery()
 
     try {
       const iq = xml('iq', { type: 'get', to: domain, id: `disco_items_${generateUUID()}` },
@@ -1421,6 +1422,7 @@ export class MUC extends BaseModule {
       )
 
       const response = await this.deps.sendIQ(iq)
+      if (!isAccountCurrent()) return null
       const query = response.getChild('query', NS_DISCO_ITEMS)
       if (!query) return null
 
@@ -1434,6 +1436,7 @@ export class MUC extends BaseModule {
         )
 
         const infoResponse = await this.deps.sendIQ(infoIq)
+        if (!isAccountCurrent()) return null
         const infoQuery = infoResponse.getChild('query', NS_DISCO_INFO)
         const identity = infoQuery?.getChildren('identity').find(
           (id: Element) => id.attrs.category === 'conference'
@@ -1449,6 +1452,7 @@ export class MUC extends BaseModule {
         }
       }
     } catch (err) {
+      if (!isAccountCurrent()) return null
       logErr(`MUC service discovery failed: ${err instanceof Error ? err.message : String(err)}`)
     }
 

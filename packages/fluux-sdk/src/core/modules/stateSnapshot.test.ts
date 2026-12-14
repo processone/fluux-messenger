@@ -9,14 +9,14 @@ import { rosterStore } from '../../stores/rosterStore'
 import { roomStore } from '../../stores/roomStore'
 import { connectionStore } from '../../stores/connectionStore'
 import { makeReadPointer } from '../../stores/shared/readPointer'
-import { StateSnapshot } from './stateSnapshot'
+import { StateSnapshot, type SnapshotRefresh } from './stateSnapshot'
 import { sessionStorageAdapter } from '../../utils/sessionStorageAdapter'
 
 interface MemoryStore {
   roster?: unknown[]
   rooms?: unknown[]
   serverInfo?: unknown
-  profile?: { avatarHash: string | null; nickname: string | null } | null
+  profile?: { accountJid?: string; avatarHash: string | null; nickname: string | null } | null
   session?: SessionState
 }
 
@@ -240,7 +240,7 @@ describe('StateSnapshot', () => {
     // Intent: a corrupt saved snapshot does not stop the reload or lose the readable ones.
     it('skips a corrupt saved roster and restores the rest', async () => {
       sessionStorage.setItem('fluux:roster:user@example.com', 'invalid json{')
-      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ avatarHash: null, nickname: 'Me' }))
+      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ accountJid: 'user@example.com', avatarHash: null, nickname: 'Me' }))
       const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
 
       await stored.hydrate('user@example.com')
@@ -395,6 +395,7 @@ describe('StateSnapshot', () => {
     it('restores server info, own nickname and avatar hash', async () => {
       adapterData.store.set('user@example.com', {
         serverInfo: {
+          accountJid: 'user@example.com',
           serverInfo: {
             features: ['urn:xmpp:carbons:2'],
             identities: [],
@@ -402,7 +403,7 @@ describe('StateSnapshot', () => {
           },
           httpUploadService: { jid: 'upload.example.com', maxFileSize: 1_000_000 },
         },
-        profile: { avatarHash: 'abc123', nickname: 'Me' },
+        profile: { accountJid: 'user@example.com', avatarHash: 'abc123', nickname: 'Me' },
       })
 
       await snapshot.hydrate('user@example.com')
@@ -446,7 +447,7 @@ describe('StateSnapshot', () => {
       ['corrupt', 'invalid json{'],
     ])('leaves server settings unknown when %s and still restores the profile', async (_case, raw) => {
       if (raw !== null) sessionStorage.setItem('fluux:server-info:user@example.com', raw)
-      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ avatarHash: null, nickname: 'Me' }))
+      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ accountJid: 'user@example.com', avatarHash: null, nickname: 'Me' }))
       const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
 
       await stored.hydrate('user@example.com')
@@ -464,11 +465,42 @@ describe('StateSnapshot', () => {
       if (raw !== null) sessionStorage.setItem('fluux:profile:user@example.com', raw)
       const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
 
-      await expect(stored.hydrate('user@example.com')).resolves.toBeUndefined()
+      await expect(stored.hydrate('user@example.com')).resolves.toMatchObject({ refresh: { profile: { avatar: true, nickname: true } } })
 
       expect(connectionStore.getState()).toMatchObject({ ownNickname: null, ownAvatarHash: null })
       expect(connectionStore.getState().ownResources.size).toBe(0)
       sessionStorage.clear()
+    })
+
+    it('keeps saved reply flags pending until the matching profile and server writes finish', async () => {
+      const jid = 'user@example.com'
+      const profile = { accountJid: jid, nickname: null, avatarHash: null, pending: { avatar: true, nickname: true } }
+      const discovery = { accountJid: jid, serverInfo: null, httpUploadService: null, pending: { server: true, upload: true } }
+      adapterData.store.set(jid, { profile, serverInfo: discovery })
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const adapter: StorageAdapter = {
+        ...adapterData.adapter,
+        setProfile: async (account, value) => { await held; await adapterData.adapter.setProfile!(account, value) },
+        setServerInfo: async (account, value) => { await held; await adapterData.adapter.setServerInfo!(account, value) },
+      }
+      const refresh: { current: SnapshotRefresh | undefined } = { current: undefined }
+      snapshot = new StateSnapshot({ storageAdapter: adapter, getJid: () => jid, getRefresh: () => refresh.current })
+      refresh.current = (await snapshot.hydrate(jid))?.refresh
+      connectionStore.getState().setOwnNickname('Morgan Ellis')
+      connectionStore.getState().setHttpUploadService({ jid: 'upload.example.com', maxFileSize: 20_971_520 })
+      refresh.current?.read('nickname')
+      refresh.current?.read('upload')
+      const flushing = snapshot.flush()
+      try {
+        expect(await adapter.getProfile!(jid)).toMatchObject({ nickname: null, pending: { nickname: true } })
+        expect(await adapter.getServerInfo!(jid)).toMatchObject({ httpUploadService: null, pending: { upload: true } })
+      } finally {
+        release()
+        await flushing
+      }
+      expect(await adapter.getProfile!(jid)).toMatchObject({ nickname: 'Morgan Ellis', pending: { nickname: false } })
+      expect(await adapter.getServerInfo!(jid)).toMatchObject({ httpUploadService: { jid: 'upload.example.com' }, pending: { upload: false } })
     })
 
     it('is a no-op when storage is empty', async () => {
@@ -502,7 +534,7 @@ describe('StateSnapshot', () => {
           mentionsCount: 0,
           isBookmarked: false,
         }],
-        profile: { avatarHash: 'stale-hash', nickname: 'StaleNick' },
+        profile: { accountJid: 'user@example.com', avatarHash: 'stale-hash', nickname: 'StaleNick' },
       })
 
       await snapshot.hydrate('user@example.com')

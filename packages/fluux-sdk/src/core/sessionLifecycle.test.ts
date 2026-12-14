@@ -155,6 +155,40 @@ describe('SessionLifecycleEngine', () => {
     expect(engine.isSmResumed()).toBe(true)
   })
 
+  // Legacy snapshot refresh must survive another loss, but not retry a slice that answered.
+  it('retries only unanswered legacy details when the stream resumes again', async () => {
+    localStorageMock.setItem('fluux:cache-marker:me@example.com/web', '123')
+    const discovery = { server: true, upload: true }
+    const profile = { avatar: true, nickname: true }
+    const refresh = { discovery, profile, read: (check: keyof typeof discovery | keyof typeof profile) => {
+      if (check === 'server' || check === 'upload') discovery[check] = false
+      else profile[check] = false
+    } }
+    let replyFromFirstStream: (() => void) | undefined
+    type ProfileReads = { avatar?: () => void; nickname?: () => void }
+    modules.profile.fetchOwnProfile.mockImplementationOnce((read?: ProfileReads) => {
+      replyFromFirstStream = read?.avatar
+      read?.nickname?.()
+      return Promise.resolve()
+    }).mockImplementation(async (read?: ProfileReads) => { read?.avatar?.(); read?.nickname?.() })
+    modules.discovery.fetchServerInfo.mockImplementation(async (read?: () => void) => { read?.() })
+    modules.discovery.discoverHttpUploadService.mockImplementation(async (read?: () => void) => { read?.() })
+
+    await engine.handleConnectionSuccess(true, undefined, 5_000, refresh)
+    stores.connection.getStatus.mockReturnValue('disconnected')
+    replyFromFirstStream?.()
+    stores.connection.getStatus.mockReturnValue('online')
+    await engine.handleConnectionSuccess(true, undefined, 5_000, refresh)
+    await engine.handleConnectionSuccess(true, undefined, 5_000, refresh)
+
+    expect(engine.isSmResumed()).toBe(true)
+    expect(modules.roster.fetchRoster).not.toHaveBeenCalled()
+    expect(modules.profile.fetchOwnProfile).toHaveBeenCalledTimes(2)
+    expect(modules.profile.fetchOwnProfile).toHaveBeenLastCalledWith({ avatar: expect.any(Function), nickname: undefined, pendingOnly: true })
+    expect(modules.discovery.fetchServerInfo).toHaveBeenCalledOnce()
+    expect(modules.discovery.discoverHttpUploadService).toHaveBeenCalledOnce()
+  })
+
   it('increments the session generation on each connection so a stale run can bail', async () => {
     await engine.handleConnectionSuccess(false)
     await engine.handleConnectionSuccess(false)

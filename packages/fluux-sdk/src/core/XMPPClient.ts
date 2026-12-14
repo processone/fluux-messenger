@@ -35,7 +35,7 @@ import { ensureCryptoRandomUUID } from './polyfill'
 import { createStoreBindings } from '../bindings/storeBindings'
 import { setupStoreSideEffects } from './sideEffects'
 import type { SideEffectHost } from './sideEffectHost'
-import { connectionStore } from '../stores/connectionStore'
+import { connectionStore, resetConnectionAccountData } from '../stores/connectionStore'
 import { chatStore, retryUnloadedChatAccount } from '../stores/chatStore'
 import { rosterStore } from '../stores/rosterStore'
 import { roomStore } from '../stores/roomStore'
@@ -110,7 +110,8 @@ function savePresenceSnapshot(actor: PresenceActor): void {
     // Storage full or unavailable, ignore
   }
 }
-import { StateSnapshot } from './modules/stateSnapshot'
+import { StateSnapshot, type SnapshotRefresh } from './modules/stateSnapshot'
+import { AccountStorageWrites } from './modules/accountStorageWrites'
 import { Chat } from './modules/Chat'
 import { Roster } from './modules/Roster'
 import { MUC } from './modules/MUC'
@@ -283,6 +284,8 @@ export class XMPPClient {
   private privacyOptions?: PrivacyOptions
   private readonly e2eePlugins?: readonly string[]
   private stateSnapshot?: StateSnapshot
+  private readonly storageWrites = new AccountStorageWrites()
+  private snapshotRefresh?: SnapshotRefresh
   /**
    * Connection management module.
    * Handles connecting, disconnecting, reconnection, and Stream Management (XEP-0198).
@@ -703,7 +706,8 @@ export class XMPPClient {
     this.stateSnapshot = new StateSnapshot({
       storageAdapter: this.storageAdapter,
       getJid: () => this.currentJid ? getBareJid(this.currentJid) : null,
-    })
+      getRefresh: () => this.snapshotRefresh,
+    }, this.storageWrites)
     this.stateSnapshot.start()
   }
 
@@ -793,7 +797,7 @@ export class XMPPClient {
       adoptChangedPassword: (accountJid: string, password: string) => this.connection.adoptChangedPassword(accountJid, password),
     }
 
-    this.connection = new Connection(moduleDeps)
+    this.connection = new Connection(moduleDeps, this.storageWrites)
     this.connectionActor = this.connection.getConnectionActor()
     const pubsub = new PubSub(moduleDeps)
     this.roomReadMarkers?.cancelPending()
@@ -852,7 +856,8 @@ export class XMPPClient {
 
     // Set up post-connection handler
     this.connection.setConnectionSuccessHandler(async (isResumption, previouslyJoinedRooms, disconnectDurationMs) => {
-      await this.sessionLifecycle.handleConnectionSuccess(isResumption, previouslyJoinedRooms, disconnectDurationMs)
+      const refresh = this.snapshotRefresh
+      await this.sessionLifecycle.handleConnectionSuccess(isResumption, previouslyJoinedRooms, disconnectDurationMs, refresh)
       void this.roomReadMarkers.refreshSession(false).catch(error => console.warn('[SDK] Room consent refresh failed:', error))
     })
 
@@ -1244,15 +1249,26 @@ export class XMPPClient {
    * ```
    */
   async connect(options: ConnectOptions): Promise<void> {
-    // The request starts here: a disconnect() during the account switch and
-    // snapshot hydration below cancels it, not only the part after them.
-    const requestEpoch = this.connection.disconnectEpoch
     options = { ...options, jid: options.jid.trim() }
     const minimumRevision = this.getMinimumConnectionRevision?.(options.jid)
     const scopedJid = getBareJid(options.jid)
-    rosterStore.getState().switchAccount(scopedJid)
     const previousScope = getStorageScopeJid()
-    if (previousScope !== scopedJid) {
+    const switching = previousScope !== scopedJid
+    if (previousScope && switching && !this.connection.prepareAccountSwitch(this.currentJid ?? previousScope)) return
+    // Retirement must cover snapshot hydration as well as the transport start.
+    const requestEpoch = this.connection.disconnectEpoch
+    if (switching) {
+      this.stateSnapshot?.drainPendingWrites()
+      // Neither account owns the reset; the snapshot writer must not persist it.
+      this.currentJid = null
+      this.snapshotRefresh = undefined
+      this.avatarState.cancel()
+      this.server.resetSessionCache()
+      adminStore.getState().reset()
+      resetConnectionAccountData()
+    }
+    rosterStore.getState().switchAccount(scopedJid)
+    if (switching) {
       setStorageScopeJid(scopedJid)
       chatStore.getState().switchAccount(scopedJid)
       roomStore.getState().switchAccount(scopedJid)
@@ -1284,11 +1300,11 @@ export class XMPPClient {
     // to xmpp.js. SM replay delivers diffs (occupant leaves, new messages,
     // presence changes) as patches on existing state — if the stores are
     // empty on resume the diffs are silently lost.
-    if (this.stateSnapshot) {
-      await this.stateSnapshot.hydrate(scopedJid)
+    const hydration = this.stateSnapshot && await this.stateSnapshot.hydrate(scopedJid)
+    if (hydration?.refresh && searchScope.isCurrent() && this.connection.disconnectEpoch === requestEpoch) {
+      this.snapshotRefresh = hydration.refresh
     }
-
-    return this.connection.connect(options, requestEpoch, minimumRevision)
+    return this.connection.connect(options, requestEpoch, minimumRevision, hydration?.unavailable)
   }
 
   /**
@@ -1316,6 +1332,7 @@ export class XMPPClient {
   async disconnect(options: { invalidateFastToken?: boolean } = {}): Promise<void> {
     const accountJid = this.currentJid ? getBareJid(this.currentJid) : null
     this.currentJid = null
+    this.snapshotRefresh = undefined
     // Clear session-scoped tracking data
     this.pendingContactAvatarChecks.clear()
     this.#internal.entityTime.clearCache()

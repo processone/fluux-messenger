@@ -37,6 +37,7 @@ import { raceDeadline } from '../utils/deadline'
 import { bumpAvatarResumeCount } from '../utils/avatarCache'
 import type { StoreBindings, SessionPhase } from './types'
 import type { ModuleDependencies } from './modules/BaseModule'
+import type { SnapshotRefresh } from './modules/stateSnapshot'
 
 /**
  * Explicit collaborators for {@link SessionLifecycleEngine}. Module instances
@@ -112,7 +113,8 @@ export class SessionLifecycleEngine {
   async handleConnectionSuccess(
     isResumption: boolean,
     previouslyJoinedRooms?: Array<{ jid: string; nickname: string; password?: string; autojoin?: boolean }>,
-    disconnectDurationMs?: number
+    disconnectDurationMs?: number,
+    refresh?: SnapshotRefresh,
   ): Promise<void> {
     // Increment session generation to invalidate any in-progress handleFreshSession/handleSmResumption.
     // If the system sleeps during an await below and a reconnect fires, the new call increments
@@ -147,9 +149,9 @@ export class SessionLifecycleEngine {
     this.deps.ensureE2EEManager()
 
     if (isResumption) {
-      generation = await this.handleSmResumption(generation, previouslyJoinedRooms, disconnectDurationMs)
+      generation = await this.handleSmResumption(generation, previouslyJoinedRooms, disconnectDurationMs, refresh)
     } else {
-      await this.handleFreshSession(previouslyJoinedRooms, generation)
+      await this.handleFreshSession(previouslyJoinedRooms, generation, refresh)
     }
 
     // Only run post-session tasks if this generation is still current
@@ -220,7 +222,8 @@ export class SessionLifecycleEngine {
   private async handleSmResumption(
     gen: number,
     previouslyJoinedRooms?: Array<{ jid: string; nickname: string; password?: string; autojoin?: boolean }>,
-    disconnectDurationMs?: number
+    disconnectDurationMs?: number,
+    refresh?: SnapshotRefresh,
   ): Promise<number> {
     const stores = this.deps.getStores()
 
@@ -241,9 +244,15 @@ export class SessionLifecycleEngine {
       const upgraded = ++this.sessionGeneration
       this.deps.emitSessionPhase({ kind: 'fresh', generation: upgraded, afterResume: true })
       this.deps.emitOnline()
-      await this.handleFreshSession(previouslyJoinedRooms, upgraded)
+      await this.handleFreshSession(previouslyJoinedRooms, upgraded, refresh)
       return upgraded
     }
+
+    // Replay patches the live stores; it does not refresh quarantined profile or discovery snapshots.
+    const profileRefresh = this.snapshotProfileReads(gen, refresh)
+    if (profileRefresh) this.deps.profile.fetchOwnProfile({ ...profileRefresh, pendingOnly: true }).catch(() => {})
+    if (refresh?.discovery?.server) this.deps.discovery.fetchServerInfo(this.snapshotRead(gen, refresh, 'server')).catch(() => {})
+    if (refresh?.discovery?.upload) this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
 
     // The resumed stream keeps the rooms the store already holds (see below),
     // so a link to a room can be checked against them now.
@@ -356,6 +365,21 @@ export class SessionLifecycleEngine {
     })
   }
 
+  private snapshotRead(gen: number, refresh: SnapshotRefresh | undefined, slice: Parameters<SnapshotRefresh['read']>[0]): (() => void) | undefined {
+    const pending = slice === 'server' || slice === 'upload' ? refresh?.discovery?.[slice] : refresh?.profile?.[slice]
+    if (!refresh || !pending) return
+    const xmpp = this.deps.getXmpp()
+    return () => {
+      if (!this.isSessionStale(gen) && this.deps.getXmpp() === xmpp) refresh.read(slice)
+    }
+  }
+
+  private snapshotProfileReads(gen: number, refresh?: SnapshotRefresh) {
+    const avatar = this.snapshotRead(gen, refresh, 'avatar')
+    const nickname = this.snapshotRead(gen, refresh, 'nickname')
+    if (avatar || nickname) return { avatar, nickname }
+  }
+
   /**
    * Fresh session path (new session or SM resume failed).
    *
@@ -373,13 +397,14 @@ export class SessionLifecycleEngine {
    */
   private async handleFreshSession(
     previouslyJoinedRooms: Array<{ jid: string; nickname: string; password?: string; autojoin?: boolean }> | undefined,
-    gen: number
+    gen: number,
+    refresh?: SnapshotRefresh,
   ): Promise<void> {
     const iqTimeout = FRESH_SESSION_IQ_TIMEOUT_MS
 
     // Race the entire setup against a safety timeout to prevent hanging
     // after sleep/wake when the connection is unstable.
-    const setupWork = this.runFreshSessionSetup(previouslyJoinedRooms, gen, iqTimeout)
+    const setupWork = this.runFreshSessionSetup(previouslyJoinedRooms, gen, iqTimeout, refresh)
     const setupStart = Date.now()
     const result = await raceDeadline(
       setupWork.then(() => 'done' as const),
@@ -414,7 +439,8 @@ export class SessionLifecycleEngine {
   private async runFreshSessionSetup(
     previouslyJoinedRooms: Array<{ jid: string; nickname: string; password?: string; autojoin?: boolean }> | undefined,
     gen: number,
-    iqTimeout: number
+    iqTimeout: number,
+    refresh?: SnapshotRefresh,
   ): Promise<void> {
     const stores = this.deps.getStores()
 
@@ -437,7 +463,8 @@ export class SessionLifecycleEngine {
     // Fire-and-forget discovery calls — start immediately, independent of the serial
     // session setup chain. These must not be blocked by slow IQ responses (roster,
     // bookmarks, conversation sync) or the overall session setup timeout.
-    this.deps.discovery.fetchServerInfo().then(() => {
+    this.deps.discovery.fetchServerInfo(this.snapshotRead(gen, refresh, 'server')).then(() => {
+      if (this.isSessionStale(gen)) return
       const serverInfo = this.deps.getStores()?.connection.getServerInfo?.()
       const hasWebPush = serverInfo?.features.includes(NS_P1_PUSH_WEBPUSH)
       const pushEnabled = this.deps.getStores()?.connection.getWebPushEnabled?.() ?? true
@@ -453,8 +480,8 @@ export class SessionLifecycleEngine {
       if (!this.isSessionStale(gen)) this.deps.emitFreshSessionDiscoverySettled(gen)
     })
     this.deps.push.checkSupport().catch(() => {})
-    this.deps.discovery.discoverHttpUploadService().catch(() => {})
-    this.deps.profile.fetchOwnProfile().catch(() => {})
+    this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
+    this.deps.profile.fetchOwnProfile(this.snapshotProfileReads(gen, refresh)).catch(() => {})
 
     await this.loadFreshSessionInputs(gen, iqTimeout)
     if (this.isSessionSuperseded(gen, 'Fresh session aborted after loading inputs')) return

@@ -2,6 +2,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { xml } from '@xmpp/client'
 import { SmPersistence, type SmPersistenceDeps } from './smPersistence'
 import type { StorageAdapter, SessionState } from '../types'
+import { sessionStorageAdapter } from '../../utils/sessionStorageAdapter'
+import { ACCOUNT_STORAGE_WAIT_MS, AccountStorageWrites } from './accountStorageWrites'
 
 /** Create a mock StorageAdapter for testing. */
 function createMockStorage() {
@@ -170,6 +172,74 @@ describe('SmPersistence', () => {
   })
 
   describe('persist', () => {
+    it.each(['logout', 'switch back'] as const)('does not publish an older save after %s', async action => {
+      const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }))
+      const jid = 'morgan@alpha.test'
+      let release!: (saved: SessionState | null) => void
+      mockStorage.adapter.getSessionState.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+      sm.updateCache('alpha-before-loss', 14, 8)
+      const oldSave = sm.persist(jid, 'web')
+
+      if (action === 'logout') {
+        sm.clearCache()
+        await sm.clear(jid)
+      } else {
+        sm.retireAccount(jid)
+        sm.updateCache('beta-online', 5, 3)
+        await sm.persist('jamie@beta.test', 'web')
+        sm.retireAccount('jamie@beta.test')
+        sm.updateCache('alpha-new-sign-in', 4, 2)
+        await sm.persist(jid, 'web')
+      }
+      release(null)
+      await oldSave
+
+      if (action === 'logout') expect(mockStorage.store.has(jid)).toBe(false)
+      else expect(mockStorage.store.get(jid)).toMatchObject({ smId: 'alpha-new-sign-in', smInbound: 4, smOutbound: 2 })
+    })
+
+    it('clears storage after an already dispatched write', async () => {
+      const jid = 'morgan@alpha.test'
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      mockStorage.adapter.setSessionState.mockImplementationOnce(async (owner, state) => {
+        await held
+        mockStorage.store.set(owner, state)
+      })
+      const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter, getJoinedRooms: () => [
+        { jid: 'planning@conference.alpha.test', nickname: 'Morgan' },
+      ] }))
+      sm.updateCache('alpha-during-logout', 18, 12)
+      const saving = sm.persist(jid, 'web')
+      sm.clearCache()
+      const clearing = sm.clear(jid)
+      release()
+      await Promise.all([saving, clearing])
+
+      expect(mockStorage.store.has(jid)).toBe(false)
+    })
+
+    it('saves the original stream when the account changes during an adapter read', async () => {
+      const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }))
+      const previous = 'morgan@alpha.test'
+      const next = 'jamie@beta.test'
+      let release!: (saved: SessionState | null) => void
+      mockStorage.adapter.getSessionState.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+      const stream = (jid: string, id: string, inbound: number, outbound: number) => ({
+        jid: { toString: () => jid }, streamManagement: { id, inbound, outbound, outbound_q: [] },
+      })
+      sm.getState(stream(`${previous}/web`, 'alpha-sm-72', 24, 12))
+      const pending = sm.persist(previous, 'web')
+      sm.retireAccount(previous)
+      sm.getState(stream(`${next}/web`, 'beta-sm-13', 7, 4))
+      await sm.persist(next, 'web')
+      release(null)
+      await pending
+
+      expect(mockStorage.store.get(previous)).toMatchObject({ smId: 'alpha-sm-72', boundJid: `${previous}/web`, smInbound: 24, smOutbound: 12 })
+      expect(mockStorage.store.get(next)).toMatchObject({ smId: 'beta-sm-13', boundJid: `${next}/web`, smInbound: 7, smOutbound: 4 })
+    })
+
     it('should persist SM state and joined rooms to storage', async () => {
       const rooms = [{ jid: 'room@conf.example.com', nickname: 'me' }]
       const sm = new SmPersistence(createDeps({
@@ -250,6 +320,34 @@ describe('SmPersistence', () => {
       })
     })
 
+    it.each(['profile write', 'session read'] as const)('keeps saved rejoin rooms during a stalled %s', async stalled => {
+      vi.useFakeTimers()
+      const writes = new AccountStorageWrites()
+      const jid = 'morgan@alpha.test'
+      const rooms = [{ jid: 'planning@conference.alpha.test', nickname: 'Morgan' }]
+      const stored: SessionState = { smId: 'after-pagehide', smInbound: 12, smOutbound: 8,
+        resource: 'web', timestamp: Date.now(), joinedRooms: rooms }
+      mockStorage.store.set(jid, stored)
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const unrelated = stalled === 'profile write' ? writes.enqueue(jid, 'profile', () => held) : undefined
+      if (!unrelated) mockStorage.adapter.getSessionState.mockImplementationOnce(async () => { await held; return stored })
+      const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }), writes)
+      sm.updateCache('fresh-sign-in', 5, 2)
+      try {
+        const saving = sm.persist(jid, 'web')
+        await vi.advanceTimersByTimeAsync(ACCOUNT_STORAGE_WAIT_MS)
+        await saving
+        expect(mockStorage.store.get(jid)).toMatchObject({
+          smId: stalled === 'profile write' ? 'fresh-sign-in' : 'after-pagehide', joinedRooms: rooms,
+        })
+      } finally {
+        release()
+        await unrelated
+        vi.useRealTimers()
+      }
+    })
+
     it('should overwrite rooms when current joinedRooms is non-empty', async () => {
       const existingRooms = [
         { jid: 'room1@conf.example.com', nickname: 'me' },
@@ -316,6 +414,33 @@ describe('SmPersistence', () => {
       expect(parsed.smOutbound).toBe(11)
       expect(parsed.resource).toBe('res1')
       expect(parsed.timestamp).toEqual(expect.any(Number))
+    })
+
+    it('keeps the synchronous checkpoint ahead of a dispatched async save', async () => {
+      const jid = 'user@example.com'
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const sm = new SmPersistence(createDeps({
+        storageAdapter: {
+          ...sessionStorageAdapter,
+          setSessionState: async (account, state) => {
+            await held
+            await sessionStorageAdapter.setSessionState(account, state)
+          },
+        },
+        getJoinedRooms: () => [{ jid: 'planning@conference.example.com', nickname: 'Morgan' }],
+      }))
+      sm.updateCache('web-session', 20, 11)
+      const saving = sm.persist(jid, 'web')
+      sm.updateCache('web-session', 21, 12)
+      sm.persistNow(jid, 'web')
+      const immediate = await sessionStorageAdapter.getSessionState(jid)
+      release()
+      await saving
+      const final = await sm.load(jid)
+
+      expect(immediate).toMatchObject({ smInbound: 21, smOutbound: 12 })
+      expect(final.smState).toMatchObject({ inbound: 21, outbound: 12 })
     })
 
     it('should no-op when no cache', () => {
@@ -739,12 +864,12 @@ describe('SmPersistence', () => {
       expect(result).toEqual({ smState: null, joinedRooms: [] })
     })
 
-    it('should swallow storage errors', async () => {
-      mockStorage.adapter.getSessionState.mockRejectedValue(new Error('corrupt'))
+    it('reports an unavailable checkpoint when its read rejects', async () => {
+      mockStorage.adapter.getSessionState.mockRejectedValue(new Error('Checkpoint store is unavailable'))
       const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }))
 
       const result = await sm.load('user@example.com')
-      expect(result).toEqual({ smState: null, joinedRooms: [] })
+      expect(result).toEqual({ smState: null, joinedRooms: [], unavailable: true })
     })
   })
 
