@@ -1,8 +1,13 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import https from 'node:https'
 import { test } from 'node:test'
+import { createReleaseDraft } from './create-release-draft.mjs'
+import { githubClient } from './release-production.mjs'
 import { ProtectedReleaseLedger, ReleaseWriteError, releaseLedgerRootManifest, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
 import { releaseLedgerProvider } from './fixtures/release-ledger-provider.mjs'
+import betaRecovery from './fixtures/beta-release-recovery.json' with { type: 'json' }
 
 // Intent: the approved production repair requires conditional admission, one send and durable unknown holds.
 // Local Git and loopback TLS/HTTP are real; GitHub GraphQL, identity, rules and signature attestations are not.
@@ -373,4 +378,113 @@ test('one remaining record cannot reserve an operation without room to claim and
   assert.equal(f.head(), previous)
   assert.equal(f.observed.ledgerAppends.length, 3)
   assert.equal(f.observed.releaseRequests.length, 1)
+})
+
+// The failed Beta run's public commit and tagged notes are the input, not a mock signature verdict.
+const retiredRow = JSON.parse(betaRecovery.rest.commit.message.split('\n\n')[1])
+const betaTag = retiredRow.scope.tag
+const betaNotes = betaRecovery.notes
+const withoutVerifier = process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0
+const betaTest = (name, check) => test(name, { skip: withoutVerifier ? 'The Ubuntu writer gate requires GnuPG' : false }, check)
+const betaProvider = t => releaseLedgerProvider(t, { tag: betaTag, betaRecovery: true })
+const createBeta = (f, notes = betaNotes) => createReleaseDraft(githubClient(f.token, repository,
+  { journal: f.journal(), scope: f.scope }), betaTag, notes)
+const validateNoBetaSend = async (f, code, notes) => {
+  await assert.rejects(createBeta(f, notes), error => error.code === code || error.message === code)
+  assert.equal(f.observed.releaseRequests.length, 0)
+}
+const seedBetaRow = (f, record) => f.seedEntry(JSON.stringify(Object.fromEntries(
+  Object.entries({ schema: 1, sequence: 2, previousHead: betaRecovery.rest.sha, ...record }).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+)), 2)
+
+betaTest('Beta recovery keeps the signed reservation and creates one fresh reservation, claim, send and receipt', async t => {
+  const f = await betaProvider(t)
+  const start = await f.journal().inspect()
+  assert.equal(start.headOid, betaRecovery.rest.sha)
+  assert.deepEqual(start.claims, [])
+  const outcomes = await Promise.allSettled([createBeta(f), createBeta(f)])
+  const published = outcomes.filter(outcome => outcome.status === 'fulfilled')
+  assert.ok(published.length > 0)
+  assert.ok(published.every(({ value }) => value.releaseId === 463729693 && value.alreadyPublished === false))
+  const [reservation, claim, receipt] = f.observed.ledgerAppends
+  assert.deepEqual(f.observed.ledgerAppends.map(entry => entry.record.type), ['reservation', 'claim', 'receipt'])
+  assert.equal(reservation.record.sequence, 2)
+  assert.equal(reservation.record.previousHead, betaRecovery.rest.sha)
+  assert.equal(reservation.record.request.digest, retiredRow.request.digest)
+  assert.equal(claim.record.reservationCommitOid, reservation.oid)
+  assert.equal(receipt.record.claimCommitOid, claim.oid)
+  assert.equal(receipt.record.receipt.id, 463729693)
+  assert.equal(f.observed.releaseRequests.length, 1)
+  assert.equal(f.observed.releaseRequests[0].body.body, betaNotes)
+  assert.equal((await createBeta(f)).releaseId, 463729693)
+  assert.equal(f.observed.releaseRequests.length, 1)
+})
+
+for (const part of ['oid', 'actor', 'committer', 'tree', 'parent', 'unsigned', 'payload']) {
+  betaTest(`Beta recovery rejects drift in REST ${part} before any append or send`, async t => {
+    const f = await betaProvider(t)
+    f.mode(`recovery-rest-${part}`)
+    await validateNoBetaSend(f, 'ledger-entry-authority-invalid')
+    assert.equal(f.observed.ledgerAppends.length, 0)
+  })
+}
+
+betaTest('a newly read Beta claim with a copied signature never authorizes a send', async t => {
+  const f = await betaProvider(t)
+  f.mode('recovery-reused-signature')
+  await validateNoBetaSend(f, 'ledger-entry-authority-invalid')
+  assert.deepEqual(f.observed.ledgerAppends.map(entry => entry.record.type), ['reservation', 'claim'])
+})
+
+betaTest('Beta recovery refuses a new request digest', async t => {
+  const f = await betaProvider(t)
+  await validateNoBetaSend(f, 'ledger-operation-payload-drift', betaNotes + '\n')
+  assert.equal(f.observed.ledgerAppends.length, 0)
+})
+
+betaTest('a fresh Beta reader refuses a head missing the historical reservation', async t => {
+  const f = await betaProvider(t)
+  f.rewriteRoot()
+  await validateNoBetaSend(f, 'ledger-retired-reservation-missing')
+  assert.equal(f.observed.ledgerAppends.length, 0)
+})
+
+for (const [mode, code] of [
+  ['recovery-original-running', 'ledger-recovery-original-run-unverified'],
+  ['recovery-overlap', 'ledger-recovery-run-overlap'],
+  ['recovery-unexpected-draft', 'ledger-recovery-release-list-not-clean'],
+]) {
+  betaTest(`Beta recovery stops on ${code} before appending or sending`, async t => {
+    const f = await betaProvider(t)
+    f.mode(mode)
+    await validateNoBetaSend(f, code)
+    assert.equal(f.observed.ledgerAppends.length, 0)
+  })
+}
+
+for (const [entry, code] of [
+  [{ type: 'claim', operationKey: retiredRow.operationKey, invocationId: retiredRow.invocationId,
+    reservationCommitOid: betaRecovery.rest.sha }, 'ledger-claim-reservation-invalid'],
+  [{ type: 'receipt', operationKey: retiredRow.operationKey, claimCommitOid: betaRecovery.rest.sha,
+    receipt: { id: 463729693, intentDigest: retiredRow.request.digest, kind: 'release', requestId: 'old-recovery-request', status: 201 } },
+  'ledger-completion-not-monotonic'],
+]) {
+  betaTest(`Beta recovery rejects a historical ${entry.type} pointing to the retired row`, async t => {
+    const f = await betaProvider(t)
+    seedBetaRow(f, entry)
+    await validateNoBetaSend(f, code)
+    assert.equal(f.observed.ledgerAppends.length, 0)
+  })
+}
+
+betaTest('Beta recovery leaves a different unresolved reservation held', async t => {
+  const f = await betaProvider(t)
+  const tag = betaRecovery.releases[0].tag_name
+  const scope = { ...retiredRow.scope, tag }
+  const key = createHash('sha256').update(JSON.stringify({ operation: 'release:create', repositoryId: scope.repositoryId, tag })).digest('hex')
+  const body = Buffer.from(JSON.stringify({ tag_name: tag, name: `Fluux Messenger ${tag}`, draft: true, prerelease: false, make_latest: 'false' }))
+  const request = Object.fromEntries(Object.entries(releaseWriteIntent({ repository, url, method: 'POST', body })).sort())
+  seedBetaRow(f, { ...retiredRow, sequence: 2, previousHead: betaRecovery.rest.sha, scope, operationKey: key, request })
+  await validateNoBetaSend(f, 'Release journal has an unresolved operation')
+  assert.equal(f.observed.ledgerAppends.length, 0)
 })
