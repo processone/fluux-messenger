@@ -95,11 +95,12 @@ conversation's header menu. Choose **Pin chat** or **Pin room**. The same menu
 can unpin it. Pins are stored once per account in a [private synced list](XEP-PINNED_CONVERSATIONS.md),
 with a local copy for offline use and servers without support.
 
-Messages and Rooms mark their pinned rows and put them first, below any request
-or invitation banner. Pins scroll with the other rows. Reordering the app-bar
-chips also changes their order in each list. Archived chats keep their place in
-Archive, and an unjoined room without a bookmark does not get a row until it is
-eligible again.
+Messages puts pinned chats first, below any request banner. Rooms puts pins at
+the top of their own section: pinned joined rooms count in Joined, and pinned
+bookmarks count in Bookmarked until you join them. Pins scroll with the other
+rows. Reordering the app-bar chips also changes their order in the sidebar.
+Archived chats keep their place in Archive, and an unjoined room without a
+bookmark does not get a row until it is eligible again.
 
 ## Close the active conversation
 

@@ -5,7 +5,7 @@ import { hasOpenKeyboardOverlay } from './useCloseOnEscape'
 import { chatStore, pinnedStore, roomStore } from '@fluux/sdk'
 import { useSettingsStore } from '../stores/settingsStore'
 import { isAdvancedMode } from '@/stores/advancedModeStore'
-import { messageSidebarOrder, roomSidebarOrder } from '@/utils/sidebarPinOrder'
+import { messageSidebarOrder, roomSidebarEntries, roomSidebarOrder } from '@/utils/sidebarPinOrder'
 
 export interface ShortcutDefinition {
   key: string
@@ -247,7 +247,7 @@ export function useKeyboardShortcuts(options: UseKeyboardShortcutsOptions): Shor
     const isMessages = sidebarView === 'messages'
     const ids = isMessages
       ? messageSidebarOrder(chats.conversationSidebarIds(), pins)
-      : roomSidebarOrder(rooms.roomSidebarJids(), pins).ids.filter((jid) => rooms.getRoom(jid)?.joined)
+      : roomSidebarOrder(roomSidebarEntries(rooms, pins), pins).ids.filter((jid) => rooms.getRoom(jid)?.joined)
     const activeId = isMessages ? chats.activeConversationId : rooms.activeRoomJid
     const index = activeId === null ? -1 : ids.indexOf(activeId)
     const id = ids[index + step]

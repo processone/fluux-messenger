@@ -49,7 +49,7 @@ import { ListEmpty } from '../ui/ListEmpty'
 import { SidebarMenuPortal, getKeyboardMenuPosition } from './SidebarMenuPortal'
 import { useIosSidebarTouchRelease } from './useIosSidebarTouchRelease'
 import { SidebarPinMarker } from './SidebarPinMarker'
-import { roomSidebarOrder } from '@/utils/sidebarPinOrder'
+import { roomSidebarEntries, roomSidebarOrder } from '@/utils/sidebarPinOrder'
 
 // Stable empty reference for the ignore selector — avoids a new array identity
 // per render (which would defeat the per-row memo / trip a render loop).
@@ -64,9 +64,9 @@ export function RoomsList() {
   // per-room message, unread, or last-message-preview churn (which is the storm a
   // multi-room join produces). Each RoomItem subscribes to its own room by JID, so
   // a message to one room re-renders just that row. drafts/typing are likewise per-row.
-  const sidebarEntries = useRoomStore(useShallow((s) => s.roomSidebarJids()))
   const pins = usePinnedStore(useShallow((s) => s.pins.filter((pin) => pin.kind === 'room')))
-  const { ids: flatJids, pinned, quick, joined, bookmarked } = useMemo(() => roomSidebarOrder(sidebarEntries, pins), [sidebarEntries, pins])
+  const sidebarEntries = useRoomStore(useShallow((s) => roomSidebarEntries(s, pins)))
+  const { ids: flatJids, quick, joined, bookmarked } = useMemo(() => roomSidebarOrder(sidebarEntries, pins), [sidebarEntries, pins])
   const activeRoomJid = useRoomStore((s) => s.activeRoomJid)
   const { leaveRoom, setBookmark, removeBookmark, setActiveRoom } = useRoomActions()
   const { joinRoomWithPassword, passwordDialog } = useRoomPasswordPrompt()
@@ -226,16 +226,15 @@ export function RoomsList() {
       <div className="flex flex-col gap-0.5">
         {/* One key scope keeps the row and its interactions intact when it moves across headings. */}
         {[
-          ...pinned.map(({ jid, section }) => renderRoom(jid, section === 'quick')),
           quick.length > 0 && (
-            <h3 key="quick" className={`text-xs font-semibold text-fluux-muted uppercase px-2 mb-1.5 flex items-center gap-1 ${pinned.length > 0 ? 'mt-2' : ''}`}>
+            <h3 key="quick" className="text-xs font-semibold text-fluux-muted uppercase px-2 mb-1.5 flex items-center gap-1">
               <Zap className="size-3 text-amber-500" />
               {t('rooms.quickChatSection')} — {quick.length}
             </h3>
           ),
           ...quick.map((jid) => renderRoom(jid, true)),
           joined.length > 0 && (
-            <h3 key="joined" className={`text-xs font-semibold text-fluux-muted uppercase px-2 mb-1.5 ${quick.length > 0 ? 'mt-3.5' : pinned.length > 0 ? 'mt-2' : ''}`}>
+            <h3 key="joined" className={`text-xs font-semibold text-fluux-muted uppercase px-2 mb-1.5 ${quick.length > 0 ? 'mt-3.5' : ''}`}>
               {t('rooms.joined')} — {joined.length}
             </h3>
           ),

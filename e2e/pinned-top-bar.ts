@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import type { DemoClient } from '@fluux/sdk/demo'
 import type { chatStore, connectionStore, roomStore } from '@fluux/sdk/stores'
-import { BOARD_ROOM_JID, DESIGN_ROOM_JID, ROOM_JID } from '../apps/fluux/src/demo/constants'
+import { ANNOUNCEMENTS_ROOM_JID, BOARD_ROOM_JID, DESIGN_ROOM_JID, ROOM_JID } from '../apps/fluux/src/demo/constants'
 import { bootDemo } from './harness/demoBoot'
 
 const chips = (page: Page) => page.getByTestId('pinned-chips').locator('[data-pin-jid]')
@@ -295,6 +295,8 @@ test('shows live presence on pinned contacts in the bar and overflow, but never 
 const sidebar = (page: Page) => page.getByRole('complementary')
 const chatRows = (page: Page) => sidebar(page).locator('[data-conv-id]')
 const roomRows = (page: Page) => sidebar(page).locator('[data-room-jid]')
+const firstRoomUnder = (page: Page, heading: string) => sidebar(page).getByRole('heading', { name: heading, exact: true })
+  .locator('xpath=following-sibling::*[1]').locator('[data-room-jid]')
 const rowIds = (rows: Locator, attr: string) => rows.evaluateAll((elements, name) => elements.map((row) => row.getAttribute(name)), attr)
 const pinnedMarker = (row: Locator) => row.getByRole('img', { name: 'Pinned', exact: true })
 const pinMenuAction = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
@@ -387,26 +389,30 @@ test('keyboard pinning follows the chat through reorder and leaves it in Archive
   await expect(jamesRow).toHaveCount(1)
 })
 
-// FLM-1426: pinned bookmarks use the existing room entry but Alt+Arrow skips them until joined.
-test('room pins leave section counts and joined-only keyboard eligibility intact', async ({ page }) => {
+// FLM-1602: pinning must not move rooms out of their section or its count.
+// FLM-1426: Alt+Arrow skips unjoined bookmarks, even when pinned.
+test('room pins go first within their counted sections and navigation skips unjoined rooms', async ({ page }) => {
   await boot(page, 1280)
-  await page.locator('[data-nav="rooms"]').click()
   await page.evaluate(jid => {
     const { __roomStore } = window as unknown as { __roomStore: typeof roomStore }
-    __roomStore.getState().updateRoom(jid, { joined: false, isBookmarked: true })
-  }, BOARD_ROOM_JID)
+    __roomStore.getState().addRoom({
+      jid, name: 'Announcements', nickname: 'You', joined: false, isBookmarked: true, autojoin: false,
+      unreadCount: 0, mentionsCount: 0, typingUsers: new Set(), occupants: new Map(),
+    })
+  }, ANNOUNCEMENTS_ROOM_JID)
+  await page.locator('[data-nav="rooms"]').click()
   const rows = roomRows(page)
   const board = rows.and(page.locator(`[data-room-jid="${BOARD_ROOM_JID}"]`))
   const design = rows.and(page.locator(`[data-room-jid="${DESIGN_ROOM_JID}"]`))
-  await expect(sidebar(page).getByRole('heading', { name: 'Bookmarked — 1', exact: true })).toBeVisible()
+  await expect(firstRoomUnder(page, 'Bookmarked — 2')).toHaveAttribute('data-room-jid', ANNOUNCEMENTS_ROOM_JID)
   await board.click({ button: 'right' })
   await pinMenuAction(page, 'Pin room').click()
   await design.click({ button: 'right' })
   await pinMenuAction(page, 'Pin room').click()
-  await expect.poll(() => rowIds(rows, 'data-room-jid')).toEqual([BOARD_ROOM_JID, DESIGN_ROOM_JID, ROOM_JID])
+  await expect(firstRoomUnder(page, 'Bookmarked — 2')).toHaveAttribute('data-room-jid', BOARD_ROOM_JID)
+  await expect(firstRoomUnder(page, 'Joined — 2')).toHaveAttribute('data-room-jid', DESIGN_ROOM_JID)
+  await expect.poll(() => rowIds(rows, 'data-room-jid')).toEqual([DESIGN_ROOM_JID, ROOM_JID, BOARD_ROOM_JID, ANNOUNCEMENTS_ROOM_JID])
   await expect(pinnedMarker(board)).toHaveCount(1)
-  await expect(sidebar(page).getByRole('heading', { name: 'Joined — 1', exact: true })).toBeVisible()
-  await expect(sidebar(page).getByRole('heading', { name: /Bookmarked/ })).toHaveCount(0)
 
   await rows.and(page.locator(`[data-room-jid="${ROOM_JID}"]`)).click()
   await expect(page.getByRole('button', { name: 'Show room info: Team Chat' })).toBeVisible()
@@ -422,26 +428,53 @@ test('room pins leave section counts and joined-only keyboard eligibility intact
   await pinMenuAction(page, 'Unpin room').focus()
   await page.keyboard.press('Enter')
   await expect(board).toBeFocused()
-  await expect.poll(() => rowIds(rows, 'data-room-jid')).toEqual([DESIGN_ROOM_JID, ROOM_JID, BOARD_ROOM_JID])
-  await expect(sidebar(page).getByRole('heading', { name: 'Bookmarked — 1', exact: true })).toBeVisible()
+  await expect(firstRoomUnder(page, 'Bookmarked — 2')).toHaveAttribute('data-room-jid', ANNOUNCEMENTS_ROOM_JID)
 })
 
+type PinnedJoinDemo = { __demoClient: DemoClient; __releasePinnedJoin?: () => Promise<void> }
+
 // FLM-1426: a pinned bookmark keeps the existing password-required join flow.
-test('a pinned bookmark prompts for the room password and joins', async ({ page }, info) => {
+// FLM-1602: the pin and counts stay put until the service confirms the join.
+test('a pinned bookmark stays in its section until the room password succeeds', async ({ page }, info) => {
   await boot(page, 1280)
   await page.evaluate(jid => {
-    const { __roomStore } = window as unknown as { __roomStore: typeof roomStore }
-    __roomStore.getState().updateRoom(jid, { joined: false, isBookmarked: true })
+    const demo = window as unknown as PinnedJoinDemo
+    // Hold the first demo service response; leave the SDK's join state machine running.
+    const transport = demo.__demoClient as unknown as {
+      beginStanzaSend(stanza: { name: string; attrs: { to?: string } }): Promise<void>
+    }
+    const send = transport.beginStanzaSend.bind(transport)
+    transport.beginStanzaSend = async stanza => {
+      if (stanza.name === 'presence' && stanza.attrs.to?.startsWith(`${jid}/`)) {
+        demo.__releasePinnedJoin = () => {
+          transport.beginStanzaSend = send
+          return send(stanza)
+        }
+        return
+      }
+      return send(stanza)
+    }
   }, BOARD_ROOM_JID)
   await page.locator('[data-nav="rooms"]').click()
   const board = roomRows(page).and(page.locator(`[data-room-jid="${BOARD_ROOM_JID}"]`))
+  const joinedBeforeConfirmation = sidebar(page).getByRole('heading', { name: 'Joined — 2', exact: true })
+  const joining = board.getByText('Joining...', { exact: true })
   await board.click({ button: 'right' })
   await pinMenuAction(page, 'Pin room').click()
   await expect(pinnedMarker(board)).toHaveCount(1)
   await board.click({ button: 'right' })
   await pinMenuAction(page, 'Join room').click()
+  await page.waitForFunction(() => !!(window as unknown as PinnedJoinDemo).__releasePinnedJoin)
+  await expect(joining).toBeVisible()
+  await expect(board.locator('svg.animate-spin')).toBeVisible()
+  await expect(firstRoomUnder(page, 'Bookmarked — 1')).toHaveAttribute('data-room-jid', BOARD_ROOM_JID)
+  await expect(joinedBeforeConfirmation).toBeVisible()
+  await page.evaluate(() => (window as unknown as PinnedJoinDemo).__releasePinnedJoin!())
   const password = page.getByLabel('Password', { exact: true })
   await expect(password).toBeVisible()
+  await expect(joining).toHaveCount(0)
+  await expect(firstRoomUnder(page, 'Bookmarked — 1')).toHaveAttribute('data-room-jid', BOARD_ROOM_JID)
+  await expect(joinedBeforeConfirmation).toBeVisible()
   if (info.repeatEachIndex === 0) await page.screenshot({ path: info.outputPath('pinned-room-password.png') })
   await password.fill('fluux')
   await password.press('Enter')
@@ -449,6 +482,8 @@ test('a pinned bookmark prompts for the room password and joins', async ({ page 
     const { __roomStore } = window as unknown as { __roomStore: typeof roomStore }
     return __roomStore.getState().getRoom(jid)?.joined
   }, BOARD_ROOM_JID)).toBe(true)
+  await expect(firstRoomUnder(page, 'Joined — 3')).toHaveAttribute('data-room-jid', BOARD_ROOM_JID)
+  await expect(sidebar(page).getByRole('heading', { name: /^Bookmarked/ })).toHaveCount(0)
   await board.click()
   await expect(page.getByRole('button', { name: 'Show room info: Board' })).toBeVisible()
   await expect(page.getByRole('main').getByRole('combobox')).toBeVisible()
@@ -646,7 +681,7 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         await row.scrollIntoViewIfNeeded()
         await expect(row).toBeInViewport()
         const attr = view === 'messages' ? 'data-conv-id' : 'data-room-jid'
-        const original = await rowIds(rows, attr)
+        const original = kind === 'chat' ? await rowIds(rows, attr) : []
         const id = await row.getAttribute(attr)
         const signal = row.locator('.sidebar-row-time')
         await expect(signal).toBeVisible()
@@ -667,7 +702,12 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 844, height: 390 }
         await expect(pinnedMarker(row)).toHaveCount(0)
         await expect(pin).toBeVisible()
         await pin.tap()
-        await expect.poll(() => rowIds(rows, attr)).toEqual([id, ...original.filter(value => value !== id)])
+        if (kind === 'chat') {
+          await expect.poll(() => rowIds(rows, attr)).toEqual([id, ...original.filter(value => value !== id)])
+        } else {
+          await expect(firstRoomUnder(page, 'Joined — 2')).toHaveAttribute('data-room-jid', DESIGN_ROOM_JID)
+          await expect(sidebar(page).getByRole('heading', { name: 'Bookmarked — 1', exact: true })).toBeVisible()
+        }
         const banner = sidebar(page).getByRole('heading', { name: view === 'messages' ? /^Message requests/ : /^Invitations/ })
         expect(await row.evaluate((element, headingText) => {
           const headings = element.closest('aside')?.querySelectorAll('h3') ?? []
