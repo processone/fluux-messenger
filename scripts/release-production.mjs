@@ -130,14 +130,16 @@ export function githubClient(token, repository = workflowRepository(), { journal
     if (records.some(claim => claim.record.scope.source !== scope.source)) fail('Release source changed')
     return records
   }
+  const publicationReceipt = (records, releaseId) => records.find(({record, receipt}) =>
+    record.scope.producer === 'publisher' && record.request.method === 'PATCH'
+    && record.request.path === `/repos/${repository}/releases/${releaseId}` && receipt.id === releaseId)
   client.ownedRelease = async () => {
     const records = await client.records()
     const creator = records.find(claim => claim.record.request.path === `/repos/${repository}/releases` && claim.record.request.method === 'POST')
     if (!creator) return null
     const release = await client(`/releases/${creator.receipt.id}`)
     if (release.id !== creator.receipt.id || release.tag_name !== scope.tag || !Array.isArray(release.assets)) fail('Owned release mismatch')
-    if (!release.draft && !records.some(claim => claim.record.request.method === 'PATCH'
-        && claim.record.request.path === `/repos/${repository}/releases/${release.id}` && claim.receipt.id === release.id)) fail('Publication receipt missing')
+    if (!release.draft && !publicationReceipt(records, release.id)) fail('Publication receipt missing')
     repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
     if (new URL(release.upload_url.replace('{?name,label}', '')).pathname !== `/repos/${repository}/releases/${release.id}/assets`) fail('Owned release upload URL mismatch')
     for (const asset of release.assets) {
@@ -171,7 +173,16 @@ export function githubClient(token, repository = workflowRepository(), { journal
   }
   client.verifyInventory = async (release, { canonical = false, publisher = false, onVerified } = {}) => {
     const records = await client.records()
-    const expected = Object.keys(RELEASE_PRODUCERS).flatMap(producer => releaseAssets(producer, scope.tag).map(asset => ({ ...asset, producer })))
+    let producers = Object.keys(RELEASE_PRODUCERS)
+    if (release.draft === false) {
+      const publication = publicationReceipt(records, release.id)
+      if (!publication) fail('Publication receipt missing')
+      const android = records.filter(({record}) => record.scope.producer === 'android-arm64')
+      if (android.some(({record}) => record.sequence >= publication.record.sequence)) fail('Android upload outside publication lineage')
+      // A sealed desktop-only publication can resume metadata; a missing delivered APK cannot change its lineage.
+      if (!android.length) producers = producers.filter(producer => producer !== 'android-arm64')
+    }
+    const expected = producers.flatMap(producer => releaseAssets(producer, scope.tag).map(asset => ({ ...asset, producer })))
     const generated = releaseAssets('publisher', scope.tag)
     if (publisher) expected.push(...generated.map(asset => ({ ...asset, producer: 'publisher' })))
     const generatedNames = new Set(generated.map(asset => asset.name))

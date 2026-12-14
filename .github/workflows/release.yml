@@ -39,6 +39,8 @@ jobs:
       is_prerelease: ${{ steps.check_prerelease.outputs.is_prerelease }}
       already_published: ${{ steps.check_prerelease.outputs.already_published }}
       release_id: ${{ steps.check_prerelease.outputs.release_id }}
+      release_commit: ${{ steps.check_prerelease.outputs.release_commit }}
+      android_signing_mode: ${{ steps.check_prerelease.outputs.android_signing_mode }}
 
     steps:
       - name: Checkout
@@ -54,7 +56,7 @@ jobs:
       - name: Checkout release source as data
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           path: release-source
           persist-credentials: false
 
@@ -68,6 +70,7 @@ jobs:
         run: node scripts/create-release-draft.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_SIGNING_MODE: ${{ vars.ANDROID_RELEASE_SIGNING_MODE }}
 
       - name: Create source tarball
         if: steps.check_prerelease.outputs.already_published != 'true'
@@ -111,7 +114,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -214,7 +217,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -319,7 +322,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
       - name: Install Linux dependencies
@@ -515,7 +518,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
       - name: Install Linux dependencies
@@ -649,7 +652,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
 
       - name: Setup Node.js
@@ -687,18 +690,196 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  build-android:
+    name: Build Android ARM64 release
+    needs: create-release
+    if: needs.create-release.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      artifact_id: ${{ steps.unsigned.outputs.artifact-id }}
+      archive_digest: ${{ steps.unsigned.outputs.artifact-digest }}
+      apk_digest: ${{ steps.binding.outputs.sha256 }}
+      attempt: ${{ steps.binding.outputs.attempt }}
+    steps:
+      - name: Checkout the exact release tag and its Git ref
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build the verified unsigned ARM64 APK
+        id: build
+        uses: ./.github/actions/build-android-release
+        with:
+          tag: ${{ env.RELEASE_TAG }}
+          commit: ${{ needs.create-release.outputs.release_commit }}
+
+      - name: Bind the unsigned file bytes to this attempt
+        id: binding
+        env:
+          APK: ${{ steps.build.outputs.apk }}
+        run: |
+          digest=$(sha256sum -- "$APK")
+          printf 'sha256=%s\nattempt=%s\n' "${digest%% *}" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+
+      - name: Stage the unsigned APK for signing only
+        id: unsigned
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: android-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.build.outputs.apk }}
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  sign-android:
+    name: Sign Android ARM64 release
+    needs: [create-release, build-android]
+    if: needs.create-release.outputs.already_published != 'true'
+    runs-on: ubuntu-latest
+    environment: ${{ needs.create-release.outputs.android_signing_mode == 'offline' && 'android-offline-release' || 'android-release' }}
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      apk_digest: ${{ steps.candidate.outputs.sha256 }}
+      attempt: ${{ steps.candidate.outputs.attempt }}
+    env:
+      RELEASE_SOURCE_DIRECTORY: release-source
+      RELEASE_COMMIT: ${{ needs.create-release.outputs.release_commit }}
+      ANDROID_BUILD_ATTEMPT: ${{ needs.build-android.outputs.attempt }}
+      ANDROID_UNSIGNED_ARTIFACT_ID: ${{ needs.build-android.outputs.artifact_id }}
+      ANDROID_UNSIGNED_ARCHIVE_DIGEST: ${{ needs.build-android.outputs.archive_digest }}
+      ANDROID_UNSIGNED_SHA256: ${{ needs.build-android.outputs.apk_digest }}
+    steps:
+      - name: Checkout the reviewed signing code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Verify the reviewed signing checkout
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+
+      - name: Checkout release source as data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.create-release.outputs.release_commit }}
+          path: release-source
+          persist-credentials: false
+
+      - name: Check the release ref and successful unsigned producer
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/android-release-run.mjs tag "$RELEASE_COMMIT"
+          node scripts/android-release-run.mjs unsigned-binding
+          printf 'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Download the exact unsigned APK artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build-android.outputs.artifact_id }}
+          path: ${{ runner.temp }}/fluux-unsigned
+          merge-multiple: true
+
+      - name: Check the unsigned bytes and enrolled certificate
+        id: android_context
+        run: |
+          node scripts/android-release-run.mjs signing-context "$ANDROID_UNSIGNED_INPUT"
+          mkdir -m 700 android-candidate
+
+      - name: Receive the custodian-signed APK
+        if: needs.create-release.outputs.android_signing_mode == 'offline'
+        shell: bash
+        env:
+          HANDOFF_TOKEN: ${{ secrets.ANDROID_OFFLINE_HANDOFF_READ_TOKEN }}
+        run: |
+          url=$(node scripts/android-release-run.mjs offline-url)
+          [[ "$HANDOFF_TOKEN" =~ ^[A-Za-z0-9._~+/=-]+$ ]] || { echo 'Missing or invalid Android handoff read token' >&2; exit 1; }
+          status=$(printf 'header = "Authorization: Bearer %s"\n' "$HANDOFF_TOKEN" | \
+            curl --disable --config - --silent --show-error --proto '=https' --connect-timeout 15 --max-time 120 \
+              --max-filesize 268435456 --write-out '%{http_code}' --output android-candidate/signed.apk "$url")
+          if [[ "$status" == 404 ]]; then
+            echo 'Waiting for the custodian. Re-run this job in the same workflow run after the signed APK is available.' >&2
+            exit 1
+          fi
+          test "$status" = 200
+
+      - uses: ./.github/actions/setup-android-release-tools
+
+      - name: Recheck the live tag before signing or staging
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/android-release-run.mjs tag "$RELEASE_COMMIT"
+
+      - name: Align and sign with the protected Android key
+        if: needs.create-release.outputs.android_signing_mode == 'github'
+        shell: bash
+        env:
+          APK_CERTIFICATE_SHA256: ${{ steps.android_context.outputs.pin }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ vars.ANDROID_RELEASE_KEY_ALIAS }}
+          FLUUX_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          FLUUX_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
+        run: |
+          : "${ANDROID_KEYSTORE_BASE64:?Android keystore missing}"
+          : "${ANDROID_KEY_ALIAS:?Android key alias missing}"
+          : "${FLUUX_ANDROID_KEYSTORE_PASSWORD:?Android keystore password missing}"
+          : "${FLUUX_ANDROID_KEY_PASSWORD:?Android key password missing}"
+          encoded=$ANDROID_KEYSTORE_BASE64
+          store_password=$FLUUX_ANDROID_KEYSTORE_PASSWORD
+          key_password=$FLUUX_ANDROID_KEY_PASSWORD
+          unset ANDROID_KEYSTORE_BASE64 FLUUX_ANDROID_KEYSTORE_PASSWORD FLUUX_ANDROID_KEY_PASSWORD
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/fluux-keystore.XXXXXXXX")
+          trap 'rm -f -- "$keystore"' EXIT
+          printf '%s' "$encoded" | base64 --decode > "$keystore"
+          unset encoded
+          test -s "$keystore"
+          FLUUX_ANDROID_KEYSTORE_PASSWORD=$store_password FLUUX_ANDROID_KEY_PASSWORD=$key_password \
+            python3 -B scripts/android-release.py sign "$ANDROID_HOME/build-tools/36.0.0" "$RELEASE_TAG" \
+            "$ANDROID_UNSIGNED_INPUT/unsigned.apk" android-candidate/signed.apk "$APK_CERTIFICATE_SHA256" "$keystore" "$ANDROID_KEY_ALIAS"
+
+      - name: Verify and stage only the signed APK
+        id: candidate
+        run: |
+          node scripts/android-release-run.mjs verify "$ANDROID_UNSIGNED_INPUT" android-candidate/signed.apk
+          node scripts/android-release-run.mjs hash android-candidate/signed.apk
+          node scripts/stage-release-artifacts.mjs android-arm64 android-candidate/signed.apk
+
+      - name: Keep the signed Android producer partition
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release-${{ github.run_id }}-${{ github.run_attempt }}-android-arm64
+          path: release-stage/android-arm64/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
   # Only this job uploads release assets, after every producer has passed its complete gate.
   rename-assets:
     if: >-
       always() && needs.create-release.result == 'success' &&
       (needs.create-release.outputs.already_published == 'true' ||
       (needs.build-macos.result == 'success' && needs.build-windows.result == 'success' &&
-      needs.build-linux.result == 'success' && needs.build-linux-rpm.result == 'success' && needs.build-web.result == 'success'))
+      needs.build-linux.result == 'success' && needs.build-linux-rpm.result == 'success' && needs.build-web.result == 'success' &&
+      needs.build-android.result == 'success' && needs.sign-android.result == 'success'))
     name: Verify and Publish Release Assets
     runs-on: ubuntu-latest
-    needs: [create-release, build-macos, build-windows, build-linux, build-linux-rpm, build-web]
+    needs: [create-release, build-macos, build-windows, build-linux, build-linux-rpm, build-web, build-android, sign-android]
     env:
       RELEASE_SOURCE_DIRECTORY: release-source
+      RELEASE_COMMIT: ${{ needs.create-release.outputs.release_commit }}
+      ANDROID_BUILD_ATTEMPT: ${{ needs.build-android.outputs.attempt }}
+      ANDROID_UNSIGNED_ARTIFACT_ID: ${{ needs.build-android.outputs.artifact_id }}
+      ANDROID_UNSIGNED_ARCHIVE_DIGEST: ${{ needs.build-android.outputs.archive_digest }}
+      ANDROID_UNSIGNED_SHA256: ${{ needs.build-android.outputs.apk_digest }}
+      ANDROID_SIGN_ATTEMPT: ${{ needs.sign-android.outputs.attempt }}
+      ANDROID_SIGNED_SHA256: ${{ needs.sign-android.outputs.apk_digest }}
     permissions:
       contents: write
       actions: read
@@ -717,7 +898,7 @@ jobs:
       - name: Checkout release source as data
         uses: actions/checkout@v7
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           path: release-source
           persist-credentials: false
 
@@ -725,6 +906,26 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '26'
+
+      - name: Independently bind the exact release source and unsigned build
+        if: needs.create-release.outputs.already_published != 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/android-release-run.mjs tag "$RELEASE_COMMIT"
+          node scripts/android-release-run.mjs unsigned-binding
+          printf 'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+
+      - name: Read the exact unsigned APK for independent verification
+        if: needs.create-release.outputs.already_published != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build-android.outputs.artifact_id }}
+          path: ${{ runner.temp }}/fluux-unsigned
+          merge-multiple: true
+
+      - uses: ./.github/actions/setup-android-release-tools
+        if: needs.create-release.outputs.already_published != 'true'
 
       - name: Read producer artifacts from this workflow run
         if: needs.create-release.outputs.already_published != 'true'
@@ -738,6 +939,12 @@ jobs:
         run: node scripts/upload-release-artifacts.mjs release-inputs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the reviewed metadata continuation workflow
+        if: env.DESKTOP_UPDATE_METADATA_CONTINUATION == 'true'
+        run: node scripts/android-release-run.mjs metadata-ref
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
 
       - name: Verify complete artifacts and publish channels
         run: node scripts/rename-release-assets.js "$RELEASE_TAG"

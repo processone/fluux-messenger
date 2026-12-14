@@ -323,22 +323,31 @@ git add -A
 git commit -m "chore: release v0.9.0"
 ```
 
-### 7. Create and Push the Tag
+### 7. Merge the Release Branch, Then Push the Protected Tag
+
+Open and merge the release branch through the normal review and check process.
+Use the exact reviewed release commit on protected `main` for the tag. A release
+branch that is only pushed, not merged, is not an eligible workflow source for
+an automatic tag release.
 
 For the first release carrying the communication profile, complete the
-[local signed macOS test](#local-signed-macos-test-before-tagging) on its candidate
-commit first. The tag workflow publishes automatically; it does
-not wait for a later manual test.
+[local signed macOS test](#local-signed-macos-test-before-tagging) on the tagged
+candidate before pushing the tag. The tag workflow publishes automatically; it
+does not wait for a later manual test.
 
-Push the release branch first so the tag has somewhere to live, then the tag:
+Set `RELEASE_COMMIT` to the exact reviewed release commit on `main`:
 
 ```bash
-git push origin release/0.9.0
-git tag -a v0.9.0 -m "Release v0.9.0"
-git push origin v0.9.0
+git fetch origin main
+git tag -a v0.9.0 "${RELEASE_COMMIT:?Set the reviewed release commit}" -m "Release v0.9.0"
+git push origin refs/tags/v0.9.0
 ```
 
-The tag push triggers the GitHub Actions release workflow.
+The tag push triggers GitHub Actions. If you need to run the reviewed workflow
+for an existing eligible protected tag, dispatch **Release** from protected
+`main` and enter the tag explicitly. Normal dispatch uses
+`resume_metadata: false`; metadata-only continuation is not a new release. The
+selected tag still supplies the build commit, not the dispatch branch.
 
 ### 8. Verify the Release
 
@@ -346,26 +355,19 @@ Wait for GitHub Actions to finish (~15-25 min), then verify:
 
 - [ ] The workflow run for the tag is green (check https://github.com/processone/fluux-messenger/actions)
 - [ ] A GitHub Release was created at `https://github.com/processone/fluux-messenger/releases/tag/vX.Y.Z`
-- [ ] All platform binaries (macOS `.dmg`, Windows `.msi`/`.exe`, Linux `.AppImage`/`.deb`) are attached
-- [ ] `latest.json` is attached (for stable releases only, beta/RC tags skip this)
+- [ ] All platform binaries (macOS `.dmg`, Windows `.msi`/`.exe`, Linux `.deb` and other packages) are attached
+- [ ] One `Fluux-Messenger_<full-version>_Android_arm64.apk` is attached; its downloaded bytes match its single entry in `SHA512SUMS`
+- [ ] `latest.json` is attached for Stable only; Alpha, Beta and RC tags skip it
 - [ ] Release notes render correctly on the GitHub Release page
 - [ ] `latest.json` version matches the tag (download it and inspect)
 - [ ] Install one of the binaries and confirm it launches and connects
 
 If the workflow failed, see the [Troubleshooting](#troubleshooting) section before retrying. Do not delete the tag without a good reason. Fix forward with the next patch version; nonstandard tag suffixes are rejected.
 
-### 9. Merge the Release Branch Back to `main`
+### 9. Clean Up the Release Branch
 
-Once the release is verified, the release branch's commits (version bumps, changelog updates, regenerated screenshots, hero images) need to land on `main` so the next cycle starts from the new version.
-
-```bash
-git checkout main
-git pull origin main
-git merge --no-ff release/0.9.0 -m "chore: merge release/0.9.0 into main"
-git push origin main
-```
-
-Then delete the release branch:
+Once the release is verified and its branch is already merged into `main`, delete
+the release branch:
 
 ```bash
 git branch -d release/0.9.0
@@ -381,9 +383,9 @@ git push origin --delete release/0.9.0
 
 ## What Happens After Tagging
 
-1. **GitHub Actions** builds the app for macOS, Windows, and Linux
-2. The receipted draft creator reads `RELEASE_NOTES.md` as the GitHub Release body
-3. Binaries are signed with the Tauri signing key while the release remains a draft
+1. The receipted draft creator reads `RELEASE_NOTES.md` as the GitHub Release body
+2. GitHub Actions builds macOS, Windows, Linux, web and a non-debug ARM64 Android APK
+3. Desktop updater assets and the APK use separate signing identities while the release remains a draft
 4. `rename-release-assets.js` verifies all updater pairs and creates Stable `latest.json` with:
    - Version number
    - Tag-specific release notes (from the draft body)
@@ -484,7 +486,8 @@ against the configured public key for both Mac archives and both Windows
 installers, creates tag-specific metadata and checksums, and only then publishes.
 It includes `windows-x86_64-msi`, `windows-x86_64-nsis` and the legacy
 `windows-x86_64` alias. Existing Mac and Windows platform verification still gates
-this job. A failed platform cannot publish the draft.
+this job. The Android APK also gates publication, but does not enter desktop
+updater metadata. A failed platform cannot publish the draft.
 
 Stable keeps `releases/latest/download/latest.json`. Only a newer complete Stable
 can become GitHub's latest release. Beta and RC never become latest; Alpha is a
@@ -872,6 +875,75 @@ is eligible. Missing, ambiguous, changed or untrusted inputs stop the job.
 Artifact manifests are provenance checks within the reviewed workflow, not an
 independent attestation of the build or signing environment.
 
+### Android release APK
+
+New releases require one `Fluux-Messenger_<full-version>_Android_arm64.apk`,
+including the suffix on Alpha, Beta and RC tags. The publisher independently
+verifies the APK certificate, alignment, package and payload against the exact
+unsigned build before sending any assets. After upload, it reads back both that
+APK and `SHA512SUMS` using the journal-owned IDs and verified digests. The sums
+must contain exactly one line for the APK, with its SHA-512 hash, two spaces and
+the canonical filename. No unsigned APK, APK signature sidecar or signing
+artifact belongs in the release downloads. There is no Android updater feed or
+backfill of previously published releases.
+
+The tag push uses the protected release tag. Manual dispatch uses the reviewed
+workflow on protected `main` and an explicit, independently protected tag. The
+writer verifies the live peeled tag before using it; every platform's artifact
+must belong to that same source commit. The workflow run and the selected tag
+can refer to different commits on manual dispatch. The tag must satisfy both
+desktop packaging and Android version limits (see
+[Android development](ANDROID_DEVELOPMENT.md)).
+
+GitHub signing is the default (`ANDROID_RELEASE_SIGNING_MODE` unset or `github`).
+The build job has no signing credentials or release-write access. The signer
+uses the separately protected `android-release` environment and a short-lived
+unsigned artifact identified by run, build attempt, artifact ID and digests.
+Only the signing step receives `ANDROID_RELEASE_KEYSTORE_BASE64`,
+`ANDROID_RELEASE_KEYSTORE_PASSWORD` and `ANDROID_RELEASE_KEY_PASSWORD`; configure
+`ANDROID_RELEASE_KEY_ALIAS` as a variable. The signer does not build the app or
+write assets to GitHub Releases. It decodes the keystore into a restricted runner
+file and removes it when the signing step exits.
+
+Before enabling the workflow for a new release, enroll the public certificate
+SHA-256 and repository-local tag ruleset ID in `scripts/android-release-policy.json`
+through review. The workflow requires an active `refs/tags/v*` ruleset without
+exclusions and with creation, update and deletion rules. Independently confirm
+its effective bypass actors and the environment's allowed deployment refs and
+reviewers; the read-only workflow token does not establish who can bypass them.
+Confirm the established signing identity before enrolling anything. Keep an
+encrypted, recoverable backup under project custody outside GitHub, and verify
+that it can be restored. Do not generate a replacement identity to work around an
+unavailable key: Android will reject updates signed with a different certificate.
+Leave the enrollment empty until the protected setup is separately authorized.
+
+For custodian-only signing, set `ANDROID_RELEASE_SIGNING_MODE` to `offline`
+before starting the release. Provision an approved private HTTPS handoff store
+and review its base URL into `offlineHandoffBaseUrl`. Give the
+`android-offline-release` environment only the scoped read credential
+`ANDROID_OFFLINE_HANDOFF_READ_TOKEN`, not the signing key. The handoff URL does
+not follow redirects and is limited to the reviewed origin. For each run:
+
+1. Download `android-unsigned-<run-id>-<build-attempt>` by its recorded artifact
+   ID and confirm the build attempt and APK SHA-256. Do not rebuild it locally.
+2. Sign that exact `unsigned.apk` with the established key using the
+   [offline signing procedure](ANDROID_DEVELOPMENT.md). Stage only the signed
+   APK in the private handoff at
+   `<repository-id>/<run-id>/<artifact-id>/<unsigned-sha256>/signed.apk`.
+3. If the signer reports that it is waiting, rerun the **Sign Android ARM64
+   release** job in the same workflow run after the signed APK is ready. This
+   reuses the successful unsigned build rather than holding a runner open.
+   Remove the private handoff copy under the store's retention procedure.
+
+If a known-safe step failed, reuse the same draft ID, tag and source. Rerun the
+failed job with its eligible, retained artifacts while they still exist. A
+receipted APK is read back and reused without a second upload. If newly staged
+bytes differ from the APK the draft already owns, stop; use the retained verified
+inputs instead of assuming rebuilt packages are reproducible. A fresh dispatch
+cannot borrow a prior run's APK. If a send has no verified completion, follow the
+journal hold below. Do not delete the draft, replace an asset or move a tag to
+force a retry. `resume_metadata: true` cannot recover a draft or an APK upload.
+
 ### Pre-existing protected GitHub record
 
 `DESKTOP_RELEASE_LEDGER` must contain the reviewed enrollment JSON for the
@@ -902,11 +974,15 @@ Published releases cannot receive replacement assets.
 Publication records a metadata disposition in its journal intent. Ordinary
 published reruns perform no writes, even if activation or bridge variables have
 changed. A metadata interruption after acknowledged publication remains pending.
-Only an explicit `workflow_dispatch` with `resume_metadata: true` may continue
-the recorded parent, bridge and state/feed digests. The creator and publisher reject
+Only an explicit `workflow_dispatch` from protected `main` with
+`resume_metadata: true` may continue the recorded parent, bridge and state/feed
+digests. The creator and publisher reject
 this mode for absent or draft releases before writing; producers skip a published
-release, and the uploader refuses metadata-only mode. It cannot adopt a new
-activation plan, silently rebase a changed parent or replay an unknown write.
+release, and the uploader refuses metadata-only mode. A receipt-owned
+publication that recorded only desktop and web assets keeps its original inventory
+and metadata recovery path; it does not gain an APK. A missing APK from an
+Android publication is not a desktop-only release. Continuation cannot adopt a
+new activation plan, silently rebase a changed parent or replay an unknown write.
 The flag is an execution mechanism, not permission to publish or use credentials.
 
 Inside one command, verified ledger prefixes are reused across producer clients.
