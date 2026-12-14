@@ -51,7 +51,7 @@ export const changelog: ChangelogEntry[] = [
         'iOS: sidebar tooltips no longer get in the way when you tap sidebar controls',
         'Your picture returns when you reload Fluux on Settings → Profile and the session resumes',
         'Editing your profile details or a room\'s picture now keeps the other information stored with them on the server, including details set by other apps. If Fluux cannot read what is stored, it saves nothing instead of overwriting it',
-        'The picture you publish now carries the fingerprint and size other XMPP apps expect, and Fluux stops showing your old picture once it has been removed',
+        'The picture you publish now carries the fingerprint and size other XMPP apps expect. If you remove your picture on another device, Fluux clears it when the live notice arrives or when it next reads your profile',
         'Reacting to a message above the newest one no longer pushes the newest message out of view when you were at the bottom of the conversation',
         'Keyboard Shortcuts, Server Information, updates, avatar editing and previews, and Reactions now open with focus on their heading, preview or selected reaction instead of the close icon. Existing keyboard dismissal and Tab stops are unchanged',
         'A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once',
