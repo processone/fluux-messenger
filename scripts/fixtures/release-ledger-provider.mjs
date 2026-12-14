@@ -30,7 +30,7 @@ export const releaseFixtureFetch = (target, options = {}) => new Promise((resolv
 
 // The conditional ref update and all object/tree readings use actual isolated Git.
 // GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
-export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
+export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19.1', latestStableTag, repository = 'processone/fluux-messenger' } = {}) {
   const scratch = mkdtempSync(join(process.env.RELEASE_LEDGER_TEST_ROOT || tmpdir(), 'release-ledger-'))
   let childrenCleared = true
   t.after(() => {
@@ -51,7 +51,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
     requiresLinearHistory: true, restrictsPushes: true,
     pushAllowances: { totalCount: 1, pageInfo: { hasNextPage: false }, nodes: [{ actor: { __typename: 'App', id: 'A_release_fixture' } }] },
     bypassForcePushAllowances: structuredClone(allowance), bypassPullRequestAllowances: structuredClone(allowance) }
-  const enrollment = { repository: 'processone/fluux-messenger', repositoryId: 1, branch: 'desktop-release-ledger', actorNodeId, capacity,
+  const enrollment = { repository, repositoryId: 1, branch: 'desktop-release-ledger', actorNodeId, capacity,
     protectionDigest: createHash('sha256').update(canonical(policy)).digest('hex'), nonce: randomBytes(32).toString('hex') }
   const ref = `refs/heads/${enrollment.branch}`
   const commit = (tree, parent, message) => {
@@ -66,9 +66,11 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
   git(['update-ref', ref, enrollment.rootOid])
   // The actual fixture source/tag is distinct from the ledger's orphan root.
   const source = commit(git(['write-tree']).toString().trim(), null, 'Isolated release source fixture')
-  git(['update-ref', 'refs/tags/v0.19.1', source])
+  git(['update-ref', `refs/tags/${tag}`, source])
   git(['update-ref', 'HEAD', source])
-  const scope = { repositoryId: enrollment.repositoryId, tag: 'v0.19.1', source, runId: '1', runAttempt: 1, producer: 'creator' }
+  const scope = { repositoryId: enrollment.repositoryId, tag, source, runId: '1', runAttempt: 1, producer: 'creator' }
+  const releaseRuns = new Map([[tag,{tag,source,runId:'1'}]])
+  const releases = new Map()
   const runs = new Map()
   const argumentsFor = (overrides = {}, enrollmentOverrides = {}) => {
     const actualScope = { ...scope, ...overrides }
@@ -119,8 +121,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         if (mode === 'missing-ledger') return json({ message: 'Not Found' }, 404)
         return json({ name: enrollment.branch, protected: true, commit: { sha: head() } })
       }
-      if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/git/ref/tags/${scope.tag}`) {
-        return json({ ref: `refs/tags/${scope.tag}`, object: { type: 'commit', sha: git(['rev-parse', `refs/tags/${scope.tag}`]).toString().trim() } })
+      const refTag = request.url.slice(`/repos/${enrollment.repository}/git/ref/tags/`.length)
+      if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/git/ref/tags/`) && releaseRuns.has(refTag)) {
+        return json({ ref: `refs/tags/${refTag}`, object: { type: 'commit', sha: git(['rev-parse', `refs/tags/${refTag}`]).toString().trim() } })
       }
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/`) && /^\d+$/.test(request.url.split('/').at(-1))) {
         const run = structuredClone(runs.get(request.url.split('/').at(-1)))
@@ -186,10 +189,11 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         if (mode === 'interrupt-after-publication' && observed.release?.draft === false) return json({}, 503)
         return metadataHead ? json({ref:'refs/heads/desktop-update-metadata', object:{type:'commit', sha:metadataHead}}) : json({},404)
       }
-      if (request.method === 'GET' && request.url.startsWith(`${prefix}/contents/state.json?ref=`)) {
+      const metadataFile = /^\/(state|beta)\.json\?ref=/.exec(request.url.slice(`${prefix}/contents`.length))
+      if (request.method === 'GET' && request.url.startsWith(`${prefix}/contents/`) && metadataFile) {
         const sha = new URL(`https://api.github.com${request.url}`).searchParams.get('ref')
         const tree = metadataTrees.get(metadataCommits.get(sha)?.tree.sha)
-        const entry = tree?.tree.find(entry => entry.path === 'state.json')
+        const entry = tree?.tree.find(entry => entry.path === `${metadataFile[1]}.json`)
         return entry ? json({content:git(['cat-file','blob',entry.sha]).toString('base64')}) : json({},404)
       }
       for (const [kind, values] of [['trees',metadataTrees],['commits',metadataCommits]]) {
@@ -226,12 +230,18 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         return json({ref:'refs/heads/desktop-update-metadata',object:{type:'commit',sha:metadataHead}})
       }
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/1/jobs?`)) return json({ jobs: new URL(`https://api.github.com${request.url}`).searchParams.get('page') === '1' ? observed.jobs : [] })
-      if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/releases?`)) return json(observed.release ? [observed.release] : [])
-      if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/releases/${observed.release?.id}`) return json(observed.release)
-      if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/releases/latest`) return observed.release && !observed.release.draft && !observed.release.prerelease ? json(observed.release) : json({},404)
+      if (request.method === 'GET' && request.url.startsWith(`${prefix}/releases?`)) return json([...releases.values()])
+      if (request.method === 'GET' && request.url === `${prefix}/releases/latest`) {
+        const latest = [...releases.values()].find(release => !release.draft && release.make_latest === 'true')
+        if (latest) return json(latest)
+        return latestStableTag && mode !== 'no-latest-stable' ? json({tag_name:latestStableTag,draft:false,prerelease:false}) : json({},404)
+      }
+      const releaseId = /^\/releases\/([0-9]+)(?:\/assets\?|$)/.exec(request.url.slice(prefix.length))?.[1]
+      const targetRelease = releases.get(Number(releaseId))
+      if (request.method === 'GET' && targetRelease && request.url === `${prefix}/releases/${releaseId}`) return json(targetRelease)
       const assetId = /^\/repos\/[^/]+\/[^/]+\/releases\/assets\/([0-9]+)$/.exec(request.url)?.[1]
       if (assetId && observed.assets.has(Number(assetId))) {
-        const asset = observed.release.assets.find(item => item.id === Number(assetId))
+        const asset = [...releases.values()].flatMap(release => release.assets).find(item => item.id === Number(assetId))
         if (request.method === 'GET') {
           observed.assetReads.push(Number(assetId))
           response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
@@ -245,14 +255,14 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
           return json(asset)
         }
       }
-      if (request.method === 'POST' && request.url.startsWith(`/repos/${enrollment.repository}/releases/${observed.release?.id}/assets?`)) {
+      if (request.method === 'POST' && targetRelease && request.url.startsWith(`${prefix}/releases/${releaseId}/assets?`)) {
         const name = new URL(`https://uploads.github.com${request.url}`).searchParams.get('name')
         const asset = { id: 813817235 + observed.assets.size, name, size: bytes.length, state:'uploaded',
           url:`https://api.github.com/repos/${enrollment.repository}/releases/assets/${813817235 + observed.assets.size}` }
         const delivered = Buffer.from(bytes)
         if (mode === 'corrupt-upload-readback') delivered[0] ^= 1
         observed.assets.set(asset.id,delivered)
-        observed.release.assets.push(asset)
+        targetRelease.assets.push(asset)
         observed.releaseRequests.push({ method: request.method, path: request.url, bodyDigest:createHash('sha256').update(bytes).digest('hex') })
         if (mode === 'lost-android-upload-response' && name.endsWith('_Android_arm64.apk')) { request.socket.destroy(); return }
         return json(asset,201)
@@ -261,9 +271,11 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         const payload = JSON.parse(bytes.toString())
         observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
         // The release shape uses the observed public release ID; this is only an isolated provider namespace.
-        observed.release = { id: 463729693, tag_name: payload.tag_name, draft: payload.draft, name: payload.name,
+        const id = 463729693 + releases.size
+        observed.release = { id, tag_name: payload.tag_name, draft: payload.draft, name: payload.name,
           body: payload.body || '', prerelease: payload.prerelease, assets: [], created_at: '2026-12-02T00:00:00Z',
-          upload_url: `https://uploads.github.com/repos/${enrollment.repository}/releases/463729693/assets{?name,label}` }
+          upload_url: `https://uploads.github.com/repos/${enrollment.repository}/releases/${id}/assets{?name,label}` }
+        releases.set(id,observed.release)
         received()
         if (mode === 'lost-release-response') { request.socket.destroy(); return }
         if (mode === 'hang') return
@@ -273,11 +285,11 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         if (mode === 'missing-request-id') response.removeHeader('X-GitHub-Request-Id')
         return json(observed.release, 201)
       }
-      if (request.method === 'PATCH' && request.url === `/repos/${enrollment.repository}/releases/${observed.release?.id}`) {
+      if (request.method === 'PATCH' && targetRelease && request.url === `${prefix}/releases/${releaseId}`) {
         const payload = JSON.parse(bytes.toString())
         observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
-        observed.release = { ...observed.release, ...payload }
-        return json(observed.release)
+        Object.assign(targetRelease,payload)
+        return json(targetRelease)
       }
       json({ message: 'Not Found' }, 404)
     }
@@ -303,9 +315,18 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
   return {
     enrollment, scope, policy, observed, scratch,
     argumentsFor,
-    initializeMetadata(state = {paused:false,beta:null,packages:{}}) {
+    selectTag(tag) {
+      if (!releaseRuns.has(tag)) {
+        const nextSource = commit(git(['rev-parse',`${source}^{tree}`]).toString().trim(), source, `Isolated source for ${tag}`)
+        git(['update-ref', `refs/tags/${tag}`, nextSource])
+        releaseRuns.set(tag,{tag,source:nextSource,runId:String(releaseRuns.size + 1)})
+      }
+      Object.assign(scope,releaseRuns.get(tag))
+      observed.release = [...releases.values()].find(release => release.tag_name === tag) ?? null
+    },
+    initializeMetadata(state = {paused:false,beta:null,packages:{}}, feed = {version:'0.0.0',platforms:{}}, parent) {
       git(['read-tree','--empty'])
-      for (const [path,value] of [['state.json',state],['beta.json',{version:'0.0.0',platforms:{}}]]) {
+      for (const [path,value] of [['state.json',state],['beta.json',feed]]) {
         writeFileSync(join(scratch,path),JSON.stringify(value) + '\n')
         git(['add','--',path])
       }
@@ -315,7 +336,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         return {mode,type,sha:oid,path}
       })
       metadataTrees.set(sha,{sha,tree,truncated:false})
-      metadataHead = metadataCommit(sha,[], 'Initialize isolated metadata fixture').sha
+      metadataHead = metadataCommit(sha,parent ? [parent] : [], 'Set isolated metadata fixture').sha
       git(['update-ref','refs/heads/desktop-update-metadata',metadataHead])
       return metadataHead
     },
