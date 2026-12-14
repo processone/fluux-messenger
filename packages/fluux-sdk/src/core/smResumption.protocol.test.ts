@@ -481,8 +481,13 @@ describe('stream management resumption against a controlled XMPP server', { time
     }
   })
 
-  it.each(['room snapshot rejected', 'session checkpoint rejected', 'session checkpoint absent'] as const)
-    ('distinguishes an unavailable saved session from an absent checkpoint (%s)', async failure => {
+  it.each([
+    'room snapshot rejected',
+    'session checkpoint rejected',
+    'session checkpoint absent',
+  ] as const)(
+    'distinguishes an unavailable saved session from an absent checkpoint (%s)',
+    async failure => {
       stubSessionStorage(new Map())
       server.grant = '600'
       roomStore.getState().reset()
@@ -517,7 +522,8 @@ describe('stream management resumption against a controlled XMPP server', { time
       const absent = failure === 'session checkpoint absent'
       expect(server.count('resume')).toBe(absent ? 1 : 0)
       expect(server.count('enable')).toBe(absent ? 1 : 2)
-    })
+    },
+  )
 
   it('asks for the configured duration and keeps a 24-hour grant: the socket drop is followed by <resume previd>', async () => {
     server.grant = '86400'

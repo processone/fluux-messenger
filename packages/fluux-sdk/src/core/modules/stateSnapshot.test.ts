@@ -484,13 +484,13 @@ describe('StateSnapshot', () => {
         setProfile: async (account, value) => { await held; await adapterData.adapter.setProfile!(account, value) },
         setServerInfo: async (account, value) => { await held; await adapterData.adapter.setServerInfo!(account, value) },
       }
-      let refresh: SnapshotRefresh | undefined
-      snapshot = new StateSnapshot({ storageAdapter: adapter, getJid: () => jid, getRefresh: () => refresh })
-      refresh = (await snapshot.hydrate(jid))?.refresh
+      const refresh: { current: SnapshotRefresh | undefined } = { current: undefined }
+      snapshot = new StateSnapshot({ storageAdapter: adapter, getJid: () => jid, getRefresh: () => refresh.current })
+      refresh.current = (await snapshot.hydrate(jid))?.refresh
       connectionStore.getState().setOwnNickname('Morgan Ellis')
       connectionStore.getState().setHttpUploadService({ jid: 'upload.example.com', maxFileSize: 20_971_520 })
-      refresh?.read('nickname')
-      refresh?.read('upload')
+      refresh.current?.read('nickname')
+      refresh.current?.read('upload')
       const flushing = snapshot.flush()
       try {
         expect(await adapter.getProfile!(jid)).toMatchObject({ nickname: null, pending: { nickname: true } })
