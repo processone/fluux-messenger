@@ -3,7 +3,7 @@ import type { DemoClient } from '@fluux/sdk/demo'
 import type { roomStore } from '@fluux/sdk/stores'
 import { bootDemo } from './harness/demoBoot'
 import { activateChat } from './harness/scrollHarness'
-import { arrive, waitForActions } from './harness/messageInteraction'
+import { arrive, keepJson, stableFrames, waitForActions } from './harness/messageInteraction'
 import { ROOM_JID as ROOM } from '../apps/fluux/src/demo/constants'
 
 // Room links (docs/URL_SCHEMES.md): copy a link, receive it in another chat, click
@@ -115,44 +115,69 @@ test.describe('mobile message links', () => {
 
   test('releasing the opening touch leaves Copy message link ready for a deliberate tap', async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'Browser-native held touch requires Chromium input dispatch; geometry is covered in both engines.')
-    let copied = ''
-    await page.exposeFunction('__captureMessageLink', (value: string) => { copied = value })
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
-        writeText: (text: string) => (window as unknown as { __captureMessageLink: (text: string) => Promise<void> }).__captureMessageLink(text),
-      } })
-      localStorage.setItem('i18nextLng', 'en')
-    })
+    await page.addInitScript(() => localStorage.setItem('i18nextLng', 'en'))
     await bootDemo(page, `/demo.html?tutorial=false#/rooms/${encodeURIComponent(ROOM)}`)
     const targetId = 'demo-room-whisper-pub'
-    const stanzaId = await page.evaluate(async ({ roomJid, targetId }) => {
+    const target = await page.evaluate(async ({ roomJid, targetId }) => {
       const scope = window as unknown as { __demoClient: DemoClient; __roomStore: typeof roomStore }
       scope.__demoClient.stopAnimation()
       await scope.__roomStore.getState().activateRoom(roomJid)
-      return scope.__roomStore.getState().messages.get(roomJid)!.find(row => row.id === targetId)!.stanzaId!
+      const row = scope.__roomStore.getState().messages.get(roomJid)!.find(row => row.id === targetId)!
+      return { stanzaId: row.stanzaId!, body: row.body }
     }, { roomJid: ROOM, targetId })
     const row = page.locator(`[data-message-id="${targetId}"][data-message-body]`)
-    await row.scrollIntoViewIfNeeded()
-    const content = row.locator('[class~="touch:select-none"]').first()
-    // A low message forces the portal upward, potentially beneath the finger.
-    await content.evaluate(element => {
-      const list = element.closest('[data-message-list]')!
-      const box = element.getBoundingClientRect()
-      list.scrollTop += box.y + box.height / 2 - (list.getBoundingClientRect().bottom - 22)
-    })
-    const box = (await content.boundingBox())!
-    const touch = await page.context().newCDPSession(page)
+    const content = row.locator('[data-msg-chrome]')
     const sheet = page.getByRole('dialog', { name: 'More options', exact: true })
+    const copyLink = sheet.getByRole('button', { name: 'Copy message link', exact: true })
+    const touch = await page.context().newCDPSession(page)
+    const observation = await page.evaluateHandle(() => {
+      const observed = { openingTouch: null as { trusted: boolean; messageId: string | null } | null, clipboardWrites: [] as string[] }
+      document.addEventListener('touchstart', event => {
+        const row = event.target instanceof Element ? event.target.closest('[data-message-id][data-message-body]') : null
+        observed.openingTouch = { trusted: event.isTrusted, messageId: row?.getAttribute('data-message-id') ?? null }
+      }, { capture: true, passive: true, once: true })
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async (text: string) => { observed.clipboardWrites.push(text) },
+      } })
+      return observed
+    })
     try {
-      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] })
+      await row.scrollIntoViewIfNeeded()
+      // A stale point during virtual-list realignment can hit the neighboring poll.
+      await stableFrames(page, targetId)
+      await content.evaluate(element => {
+        const list = element.closest('[data-message-list]')!
+        const box = element.getBoundingClientRect()
+        list.scrollBy({ top: box.y + box.height / 2 - (list.getBoundingClientRect().bottom - 22), behavior: 'instant' })
+      })
+      await stableFrames(page, targetId)
+      const point = await content.evaluate(element => {
+        const { x, y, width, height } = element.getBoundingClientRect()
+        return { x: x + width / 2, y: y + height / 2 }
+      })
+      await touch.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
       await expect(sheet).toBeVisible()
+      expect((await observation.jsonValue()).openingTouch).toEqual({ trusted: true, messageId: targetId })
+      const preview = sheet.locator('[data-message-preview] [data-msg-chrome]')
+      await expect(preview).toHaveCSS('opacity', '1')
+      await expect(preview.getByText(target.body, { exact: true })).toBeVisible()
+      // The portaled Copy action must receive a hit here if release is misinterpreted as a tap.
+      await expect(copyLink).toBeEnabled()
+      await expect.poll(() => copyLink.evaluate((button, { x, y }) =>
+        button.contains(document.elementFromPoint(x, y)), point), { message: 'Copy message link covers the release point' }).toBe(true)
       await touch.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
       await expect(sheet).toBeVisible()
-      expect(copied).toBe('')
-      await sheet.getByRole('button', { name: 'Copy message link', exact: true }).tap()
-      await expect.poll(() => copied).toBe(`xmpp:${ROOM}?join;msg=${encodeURIComponent(stanzaId)}`)
+      const afterRelease = await observation.jsonValue()
+      expect(afterRelease.clipboardWrites).toEqual([])
+
+      await copyLink.tap()
       await expect(sheet).toBeHidden()
+      const afterTap = await observation.jsonValue()
+      const expectedLink = `xmpp:${ROOM}?join;msg=${encodeURIComponent(target.stanzaId)}`
+      expect(afterTap.clipboardWrites).toEqual([expectedLink])
+      await keepJson('held-touch-copy', { point, expectedLink, afterRelease, afterTap })
     } finally {
+      await observation.dispose()
       await touch.detach()
     }
   })
