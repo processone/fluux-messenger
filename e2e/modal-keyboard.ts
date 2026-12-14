@@ -175,20 +175,27 @@ test.describe('Update dialog keyboard focus', () => {
       expect(await focusInside(), `focus after ${key} during download`).toBe(true)
     }
 
+    await page.screenshot({ path: test.info().outputPath('update-download-progress.png') })
     await updater.advance('finished')
     const restart = dialog.getByRole('button', { name: 'Restart Now', exact: true })
-    await expect(restart).toBeVisible()
     await expect(dialog.getByText('100%', { exact: true })).toBeVisible()
-    expect(await focusInside(), 'focus when Restart Now first appears').toBe(true)
+    await expect(dialog.getByRole('button', { name: 'Downloading...', exact: true })).toBeDisabled()
+    await expect(restart).toHaveCount(0)
+    expect(await focusInside(), 'focus while native installation is pending').toBe(true)
+    await page.keyboard.down('Enter')
+    for (const key of ['Tab', 'Tab', 'Shift+Tab']) {
+      await page.keyboard.press(key)
+      expect(await focusInside(), `${key} stays inside while installation is pending`).toBe(true)
+    }
+    await expect(restart).toHaveCount(0)
+    expect(await updater.restartRequests(), 'a repeated Enter during installation did not request a restart').toBe(0)
+    await page.screenshot({ path: test.info().outputPath('update-native-install-pending.png') })
+
+    await updater.advance('installed')
+    await expect(restart).toBeVisible()
     await expect(restart).not.toBeFocused()
     await page.keyboard.down('Enter')
     await page.keyboard.up('Enter')
-    for (const key of ['Tab', 'Tab', 'Shift+Tab']) {
-      await page.keyboard.press(key)
-      expect(await restart.evaluate(el => el === document.activeElement), `${key} keeps focus on Restart Now while installation is pending`).toBe(true)
-    }
-
-    await updater.advance('installed')
     await expect(dialog.getByText('100%', { exact: true })).toHaveCount(0)
     expect(await focusInside(), 'focus after install completes').toBe(true)
     for (let i = 0; i < 3 && !await restart.evaluate(el => el === document.activeElement); i++) {
@@ -202,6 +209,7 @@ test.describe('Update dialog keyboard focus', () => {
     await page.keyboard.press('Shift+Tab')
     await expect(restart).toBeFocused()
     expect(await updater.restartRequests(), 'a repeated Enter did not request a restart').toBe(0)
+    await page.screenshot({ path: test.info().outputPath('update-restart-keyboard-focus.png') })
   })
 })
 

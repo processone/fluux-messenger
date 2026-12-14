@@ -1,0 +1,382 @@
+import { test } from 'node:test'
+import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync, mkdirSync, renameSync, appendFileSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { releaseLedgerProvider } from './fixtures/release-ledger-provider.mjs'
+import { productionClient } from './release-production.mjs'
+import { createReleaseDraft } from './create-release-draft.mjs'
+import { releaseIdentity } from './update-channel-contract.mjs'
+import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
+import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
+import { publishRelease } from './rename-release-assets.js'
+import { createDisposableSigner } from './fixtures/updater-signer.mjs'
+
+// These are opaque transport bytes, not qualified native installers or signatures.
+const fixtureBytes = readFileSync(new URL('../apps/fluux/src-tauri/nse-openpgp/tests/fixtures/ca.pem', import.meta.url))
+// Intent: the existing release ships all nine producer partitions, not a set inferred from the implementation.
+const required = {
+  creator:{job:'create-release',name:'Create Release',files:['fluux-messenger-0.19.1-source.tar.gz']},
+  'macos-aarch64':{job:'build-macos',name:'Build macOS (aarch64)',files:['Fluux.Messenger_0.19.1_aarch64.dmg','Fluux.Messenger_0.19.1_aarch64.app.tar.gz','Fluux.Messenger_0.19.1_aarch64.app.tar.gz.sig']},
+  'macos-x86_64':{job:'build-macos',name:'Build macOS (x86_64)',files:['Fluux.Messenger_0.19.1_x64.dmg','Fluux.Messenger_0.19.1_x64.app.tar.gz','Fluux.Messenger_0.19.1_x64.app.tar.gz.sig']},
+  windows:{job:'build-windows',name:'Build Windows',files:['Fluux.Messenger_0.19.127_x64-setup.exe','Fluux.Messenger_0.19.127_x64-setup.exe.sig','Fluux.Messenger_0.19.127_x64_en-US.msi','Fluux.Messenger_0.19.127_x64_en-US.msi.sig']},
+  'linux-aarch64':{job:'build-linux',name:'Build Linux (aarch64)',files:['Fluux-Messenger_0.19.1_Linux_arm64.tar.gz','Fluux-Messenger_0.19.1_Linux_arm64.deb','Fluux-Messenger_0.19.1_Linux_arm64.flatpak']},
+  'linux-x86_64':{job:'build-linux',name:'Build Linux (x86_64)',files:['Fluux-Messenger_0.19.1_Linux_x64.tar.gz','Fluux-Messenger_0.19.1_Linux_x64.deb','Fluux-Messenger_0.19.1_Linux_x64.flatpak']},
+  'rpm-aarch64':{job:'build-linux-rpm',name:'Build Linux RPM (aarch64)',files:['Fluux-Messenger_0.19.1_Linux_arm64.rpm']},
+  'rpm-x86_64':{job:'build-linux-rpm',name:'Build Linux RPM (x86_64)',files:['Fluux-Messenger_0.19.1_Linux_x64.rpm']},
+  web:{job:'build-web',name:'Build Web Static Assets',files:['fluux-messenger-0.19.1-web.zip']},
+}
+const notes = 'Stable release with channel selection.'
+function context(provider, job = 'create-release') {
+  const args = provider.argumentsFor()
+  return { PATH: process.env.PATH, GITHUB_REPOSITORY: args.enrollment.repository,
+    GITHUB_REPOSITORY_ID: String(args.enrollment.repositoryId), RELEASE_TAG: args.scope.tag,
+    GITHUB_RUN_ID: args.scope.runId, GITHUB_RUN_ATTEMPT: String(args.scope.runAttempt),
+    GITHUB_WORKFLOW_REF: args.workflow.ref, GITHUB_WORKFLOW_SHA: args.workflow.sha,
+    GITHUB_JOB: job, GITHUB_TOKEN: args.token, DESKTOP_RELEASE_LEDGER: JSON.stringify(args.enrollment) }
+}
+const client = (provider, producer = 'creator', job = 'create-release') => productionClient(producer, context(provider, job), provider.scope.source)
+async function create(provider) { return createReleaseDraft(client(provider), provider.scope.tag, notes) }
+const attempts = provider => provider.observed.releaseRequests.length
+
+// Intent: the production creator resumes only its acknowledged release ID, never a matching listing.
+test('actual production creator returns its owned draft and reruns without another mutation', async t => {
+  const provider = await releaseLedgerProvider(t)
+  const created = await create(provider)
+  assert.equal(created.releaseId, 463729693)
+  assert.equal(created.alreadyPublished, false)
+  assert.equal(attempts(provider), 1)
+  assert.deepEqual(await create(provider), created)
+  assert.equal(attempts(provider), 1)
+  assert.equal(provider.observed.ledgerAppends.length, 3)
+})
+
+test('a producer job cannot invoke the production draft creator', async t => {
+  const provider = await releaseLedgerProvider(t)
+  await assert.rejects(createReleaseDraft(client(provider, 'creator', 'build-windows'), provider.scope.tag, notes), { code: 'ledger-creator-scope-invalid' })
+  assert.equal(attempts(provider), 0)
+  assert.equal(provider.observed.ledgerAppends.length, 0)
+})
+
+test('creator refuses an existing unowned draft rather than adopting it', async t => {
+  const provider = await releaseLedgerProvider(t)
+  await fetch(`https://api.github.com/repos/${provider.enrollment.repository}/releases`, {
+    method: 'POST', body: JSON.stringify({ tag_name: provider.scope.tag, draft: true, prerelease: false, body: notes }),
+  })
+  await assert.rejects(create(provider), /unowned|not owned|ownership|receipt/i)
+  assert.equal(attempts(provider), 1)
+  assert.equal(provider.observed.ledgerAppends.length, 0)
+})
+
+// Intent: upload recovery binds the receipt-owned asset ID to its exact original bytes.
+test('production uploader reuses a completed upload and rejects changed bytes', async t => {
+  const provider = await releaseLedgerProvider(t)
+  await create(provider)
+  const uploader = client(provider, 'creator', 'rename-assets')
+  const name = 'fluux-messenger-0.19.1-source.tar.gz'
+  const asset = await uploader.uploadOwned(name, fixtureBytes)
+  assert.equal(asset.id, 813817235)
+  assert.equal((await uploader.uploadOwned(name, fixtureBytes)).id, asset.id)
+  await assert.rejects(uploader.uploadOwned(name, Buffer.concat([fixtureBytes, Buffer.from('\n')])), /bytes changed/)
+  assert.equal(attempts(provider), 2)
+  assert.equal(provider.observed.ledgerAppends.length, 6)
+})
+
+// Intent: the approved uploader repair verifies newly delivered bytes and never reuploads an acknowledged bad delivery.
+test('new upload and completed resume reject different delivered bytes without repeating the write', async t => {
+  const provider = await releaseLedgerProvider(t)
+  await create(provider)
+  provider.mode('corrupt-upload-readback')
+  const name = 'fluux-messenger-0.19.1-source.tar.gz'
+  await assert.rejects(client(provider, 'creator', 'rename-assets').uploadOwned(name, fixtureBytes), /Owned asset readback mismatch/)
+  assert.equal(attempts(provider), 2)
+  provider.mode('success')
+  await assert.rejects(client(provider, 'creator', 'rename-assets').uploadOwned(name, fixtureBytes), /Owned asset readback mismatch/)
+  assert.equal(attempts(provider), 2)
+})
+
+test('a matching unreceipted asset blocks the production uploader', async t => {
+  const provider = await releaseLedgerProvider(t)
+  await create(provider)
+  await fetch(`https://uploads.github.com/repos/${provider.enrollment.repository}/releases/463729693/assets?name=fluux-messenger-0.19.1-source.tar.gz`, {
+    method: 'POST', body: fixtureBytes,
+  })
+  await assert.rejects(client(provider, 'creator', 'rename-assets').uploadOwned('fluux-messenger-0.19.1-source.tar.gz', fixtureBytes), /Unowned release asset/)
+  assert.equal(attempts(provider), 2)
+  assert.equal(provider.observed.ledgerAppends.length, 3)
+})
+
+test('receipted rename retains the original upload identity without delete or replacement', async t => {
+  const provider = await releaseLedgerProvider(t)
+  await create(provider)
+  const uploader = client(provider, 'creator', 'rename-assets')
+  const asset = await uploader.uploadOwned('fluux-messenger-0.19.1-source.tar.gz', fixtureBytes)
+  await client(provider, 'publisher', 'rename-assets')(`/releases/assets/${asset.id}`, 'PATCH', { name: 'Fluux-Messenger_0.19.1_source.tar.gz' })
+  const recovered = await uploader.uploadOwned('fluux-messenger-0.19.1-source.tar.gz', fixtureBytes)
+  assert.equal(recovered.id, 813817235)
+  assert.equal(recovered.name, 'Fluux-Messenger_0.19.1_source.tar.gz')
+  assert.equal(attempts(provider), 3)
+  assert.equal(provider.observed.releaseRequests.some(request => request.method === 'DELETE'), false)
+})
+
+test('lost creation response keeps the actual production creator held on a fresh invocation', async t => {
+  const provider = await releaseLedgerProvider(t)
+  provider.mode('lost-release-response')
+  await assert.rejects(create(provider), { code: 'write-transport-unknown' })
+  provider.mode('success')
+  await assert.rejects(create(provider), /unresolved operation/)
+  assert.equal(attempts(provider), 1)
+  assert.equal(provider.observed.ledgerAppends.length, 2)
+})
+
+// Intent: staging fixes producer filenames and rejects altered artifacts before release writes.
+test('Windows staging binds both installer/signature formats and detects changed bytes', async t => {
+  const provider = await releaseLedgerProvider(t)
+  const previous = process.cwd()
+  try {
+    process.chdir(provider.scratch)
+    const paths = ['setup.exe', 'setup.exe.sig', 'installer.msi', 'installer.msi.sig']
+    for (const path of paths) writeFileSync(path, fixtureBytes)
+    const env = context(provider, 'build-windows')
+    const staged = stageReleaseArtifacts('windows', paths, env)
+    const version = releaseIdentity(provider.scope.tag).windows
+    assert.deepEqual(staged.files.map(file => file.name), ['x64-setup.exe', 'x64-setup.exe.sig', 'x64_en-US.msi', 'x64_en-US.msi.sig'].map(suffix => `Fluux.Messenger_${version}_${suffix}`))
+    const folder = join(provider.scratch, 'release-stage/windows')
+    assert.equal(readStagedArtifact(folder, env, provider.scope.source).manifest.source, provider.scope.source)
+    appendFileSync(join(folder, 'files', staged.files[0].name), '\n')
+    assert.throws(() => readStagedArtifact(folder, env, provider.scope.source), /Artifact bytes mismatch/)
+    assert.equal(attempts(provider), 0)
+  } finally { process.chdir(previous) }
+})
+
+// Intent: the final writer admits the complete successful producer set before any asset upload.
+test('final uploader blocks a failed producer, then uploads all verified partitions once', async t => {
+  const provider = await releaseLedgerProvider(t)
+  await create(provider)
+  const previous = process.cwd()
+  try {
+    process.chdir(provider.scratch)
+    mkdirSync('release-inputs')
+    for (const [producer, owner] of Object.entries(required)) {
+      const directory = join('producer-input', producer)
+      mkdirSync(directory, { recursive: true })
+      const paths = owner.files.map(name => {
+        const path = join(directory, name)
+        writeFileSync(path, fixtureBytes)
+        return path
+      })
+      stageReleaseArtifacts(producer, paths, context(provider, owner.job))
+      renameSync(join('release-stage', producer), join('release-inputs', `release-1-1-${producer}`))
+      provider.observed.jobs.push({ id: provider.observed.jobs.length + 1, run_id: 1, run_attempt: 1,
+        head_sha: provider.scope.source, name: owner.name, status: 'completed', conclusion: 'success' })
+    }
+    const env = context(provider, 'rename-assets')
+    provider.observed.jobs.at(-1).conclusion = 'failure'
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', env), /Successful producer job missing/)
+    assert.equal(attempts(provider), 1)
+    provider.observed.jobs.at(-1).conclusion = 'success'
+    await uploadReleaseArtifacts('release-inputs', env)
+    const count = Object.values(required).reduce((sum, producer) => sum + producer.files.length, 0)
+    assert.equal(provider.observed.release.assets.length, count)
+    assert.equal(attempts(provider), 1 + count)
+    assert.equal(provider.observed.release.draft, true)
+  } finally { process.chdir(previous) }
+})
+
+async function preparedPublisher(t, existingProvider) {
+  const signer = createDisposableSigner()
+  t.after(() => signer.close())
+  const provider = existingProvider || await releaseLedgerProvider(t)
+  await create(provider)
+  for (const [producer,owner] of Object.entries(required)) {
+    const uploader = client(provider,producer,'rename-assets')
+    for (const name of owner.files) {
+      const bytes = name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes,'0.19.1')) : fixtureBytes
+      await uploader.uploadOwned(name,bytes)
+    }
+  }
+  return {provider,signer,options:{publicKey:signer.publicKey,repository:provider.enrollment.repository},publisher:client(provider,'publisher','rename-assets')}
+}
+
+// Intent: every required package, not just updater pairs, must survive with its receipt-owned ID and digest.
+test('real publisher refuses each missing required artifact and changed delivered bytes before mutation', async t => {
+  const {provider,options,publisher} = await preparedPublisher(t)
+  const baseline = provider.observed.writeAttempts.length
+  for (const asset of [...provider.observed.release.assets]) {
+    const position = provider.observed.release.assets.indexOf(asset)
+    provider.observed.release.assets.splice(position,1)
+    await assert.rejects(publishRelease(publisher,provider.scope.tag,options), /inventory incomplete/)
+    provider.observed.release.assets.splice(position,0,asset)
+    const original = provider.observed.assets.get(asset.id)
+    const damaged = Buffer.from(original)
+    damaged[0] ^= 1
+    provider.observed.assets.set(asset.id,damaged)
+    await assert.rejects(publishRelease(publisher,provider.scope.tag,options), /Delivered asset digest mismatch/)
+    provider.observed.assets.set(asset.id,original)
+    assert.equal(provider.observed.writeAttempts.length,baseline)
+    assert.equal(provider.observed.release.draft,true)
+  }
+  const original = provider.observed.release.assets[1]
+  provider.observed.release.assets[1] = {...provider.observed.release.assets[0]}
+  await assert.rejects(publishRelease(publisher,provider.scope.tag,options), /inventory incomplete/)
+  provider.observed.release.assets[1] = original
+  assert.equal(provider.observed.writeAttempts.length,baseline)
+  assert.equal(provider.observed.release.draft,true)
+})
+
+// Intent: a completed publication without activation must not acquire metadata writes on any ordinary rerun.
+test('real published rerun ignores later activation variables and sends zero mutations', async t => {
+  const {provider,options,publisher} = await preparedPublisher(t)
+  const parent = provider.initializeMetadata()
+  await publishRelease(publisher,provider.scope.tag,options)
+  assert.equal(provider.observed.release.draft,false)
+  assert.equal(provider.observed.release.assets.length,Object.values(required).reduce((n,p) => n+p.files.length,0)+2)
+  const baseline = provider.observed.writeAttempts.length
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1'})
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1',resumeMetadata:true})
+  assert.equal(provider.observed.writeAttempts.length,baseline)
+  assert.equal(provider.metadataHead,parent)
+})
+
+// Intent: only explicit continuation may finish exactly the metadata plan acknowledged with publication.
+test('real publisher resumes the recorded metadata plan only on explicit continuation', async t => {
+  const {provider,options,publisher} = await preparedPublisher(t)
+  const parent = provider.initializeMetadata()
+  provider.mode('interrupt-after-publication')
+  await assert.rejects(publishRelease(publisher,provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1'}), /Release read failed: 503/)
+  assert.equal(provider.observed.release.draft,false)
+  assert.equal(provider.metadataHead,parent)
+  provider.mode('success')
+  const baseline = provider.observed.writeAttempts.length
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:false,bridgeVersion:'9.0.0'})
+  assert.equal(provider.observed.writeAttempts.length,baseline)
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:false,bridgeVersion:'9.0.0',resumeMetadata:true})
+  assert.notEqual(provider.metadataHead,parent)
+  const reader = client(provider,'publisher','rename-assets')
+  const file = await reader(`/contents/state.json?ref=${provider.metadataHead}`)
+  const state = JSON.parse(Buffer.from(file.content,'base64').toString())
+  assert.equal(state.bridge,'0.19.1')
+  assert.equal(state.watermark,'0.19.1')
+  const finished = provider.observed.writeAttempts.length
+  await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,resumeMetadata:true})
+  assert.equal(provider.observed.writeAttempts.length,finished)
+})
+
+// Intent: source selection cannot substitute tag code for the token-bearing reviewed writer.
+test('each active writer guard executes against the actual checkout and rejects a different workflow revision', async t => {
+  const provider = await releaseLedgerProvider(t)
+  const require = createRequire(import.meta.url)
+  const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
+  const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
+  for (const name of ['create-release','rename-assets']) {
+    const guard = workflow.jobs[name].steps.find(step => step.name === 'Verify the reviewed writer checkout')
+    const env = {PATH:process.env.PATH,GITHUB_WORKFLOW_SHA:provider.scope.source}
+    execFileSync('/bin/bash',['-e','-c',guard.run],{cwd:provider.scratch,env,stdio:'pipe'})
+    assert.throws(() => execFileSync('/bin/bash',['-e','-c',guard.run],{cwd:provider.scratch,env:{...env,GITHUB_WORKFLOW_SHA:'0000000000000000000000000000000000000000'},stdio:'pipe'}))
+  }
+  assert.equal(provider.observed.writeAttempts.length,0)
+})
+
+// Intent: a populated ledger is read once per command, not once per inspection or mutation phase.
+test('populated ledger cold read is paged once and warm appends verify only their new rows', async t => {
+  const {provider} = await preparedPublisher(t)
+  const entries = provider.observed.ledgerAppends.length
+  assert.ok(entries > 50)
+  const before = provider.observed.historyRows
+  const duplicate = await provider.invoke(Buffer.from(JSON.stringify(provider.observed.releaseRequests[0].body)),{runId:'2',runAttempt:2})
+  assert.equal(duplicate.result.code,'ledger-operation-already-recorded')
+  assert.equal(provider.observed.historyRows-before,entries+1)
+  const warm = provider.observed.historyRows
+  const queries = provider.observed.historyQueries
+  await client(provider,'publisher','rename-assets').uploadOwned('SHA512SUMS',Buffer.from('isolated ledger-cost fixture\n'))
+  assert.equal(provider.observed.historyRows-warm,3)
+  assert.ok(provider.observed.historyQueries-queries <= 10)
+})
+
+// The metadata-only route must stop at the creator before any producer can start.
+test('metadata continuation creator rejects absent and draft releases without mutations', async t => {
+  const provider = await releaseLedgerProvider(t)
+  for (const draft of [false,true]) {
+    if (draft) await create(provider)
+    const baseline = provider.observed.writeAttempts.length
+    await assert.rejects(createReleaseDraft(client(provider,'creator'),provider.scope.tag,notes,{resumeMetadata:true}), /Metadata continuation requires an owned published release/)
+    assert.equal(provider.observed.writeAttempts.length,baseline)
+    assert.equal(provider.observed.release?.draft,draft ? true : undefined)
+  }
+})
+
+// The publisher is also a direct entry, independent of the workflow's creator gate.
+test('metadata continuation publisher rejects absent and draft releases without mutations', async t => {
+  const provider = await releaseLedgerProvider(t)
+  for (const draft of [false,true]) {
+    const options = draft ? (await preparedPublisher(t,provider)).options : {repository:provider.enrollment.repository}
+    const baseline = provider.observed.writeAttempts.length
+    await assert.rejects(publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,resumeMetadata:true}), /Metadata continuation requires an owned published release/)
+    assert.equal(provider.observed.writeAttempts.length,baseline)
+    assert.equal(provider.observed.release?.draft,draft ? true : undefined)
+  }
+})
+
+test('metadata continuation cannot enter the final artifact uploader', async () => {
+  await assert.rejects(uploadReleaseArtifacts('unused-stage',{DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}), /Metadata continuation cannot upload release artifacts/)
+})
+
+// An inconsistent provider can return another valid signed view between inventory and derivation.
+test('publication metadata derives only from the receipt-verified package and signature view', async t => {
+  const {provider,signer,options,publisher} = await preparedPublisher(t)
+  const source = provider.observed.release.assets.find(asset => asset.name === required.creator.files[0])
+  const archive = provider.observed.release.assets.find(asset => asset.name === required['macos-aarch64'].files[1])
+  const signature = provider.observed.release.assets.find(asset => asset.name === required['macos-aarch64'].files[2])
+  const original = new Map(provider.observed.assets)
+  const alternate = Buffer.from(fixtureBytes)
+  alternate[0] ^= 1
+  const verify = publisher.verifyInventory
+  let first = true
+  publisher.verifyInventory = async (...args) => {
+    await verify(...args)
+    if (first) {
+      first = false
+      provider.observed.assets.set(source.id,alternate)
+      provider.observed.assets.set(archive.id,alternate)
+      provider.observed.assets.set(signature.id,Buffer.from(signer.sign(alternate,'0.19.1')))
+    }
+  }
+  const upload = publisher.uploadOwned
+  publisher.uploadOwned = async (...args) => {
+    for (const [id,bytes] of original) provider.observed.assets.set(id,bytes)
+    return upload(...args)
+  }
+  const before = provider.observed.assetReads.length
+  await publishRelease(publisher,provider.scope.tag,options)
+  assert.equal(provider.observed.release.draft,false)
+  const checksums = provider.observed.release.assets.find(asset => asset.name === 'SHA512SUMS')
+  const checksumText = provider.observed.assets.get(checksums.id).toString()
+  assert.equal(checksumText.split('\n').find(line => line.endsWith('  Fluux-Messenger_0.19.1_source.tar.gz')),
+    `${createHash('sha512').update(fixtureBytes).digest('hex')}  Fluux-Messenger_0.19.1_source.tar.gz`)
+  const latest = provider.observed.release.assets.find(asset => asset.name === 'latest.json')
+  const manifest = JSON.parse(provider.observed.assets.get(latest.id).toString())
+  assert.equal(manifest.platforms['darwin-aarch64'].signature,original.get(signature.id).toString().trim())
+  assert.equal(provider.observed.assetReads.length-before,2*(original.size+2))
+})
+
+
+// The workflow enters through this command, not the creator function's Boolean option.
+test('creator command propagates metadata continuation before release or journal mutations', async t => {
+  const provider = await releaseLedgerProvider(t)
+  writeFileSync(join(provider.scratch,'RELEASE_NOTES.md'),notes)
+  for (const draft of [false,true]) {
+    if (draft) await create(provider)
+    const output = join(provider.scratch,`creator-${draft}.output`)
+    const baseline = {all:provider.observed.writeAttempts.length,release:provider.observed.releaseRequests.length,journal:provider.observed.ledgerAppends.length}
+    const result = await provider.invoke(Buffer.alloc(0),{}, {creatorEnv:{...context(provider),
+      RELEASE_SOURCE_DIRECTORY:provider.scratch,GITHUB_OUTPUT:output,DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}})
+    assert.equal(result.exitCode,1)
+    assert.equal(result.stdout,'')
+    assert.equal(result.stderr.trim(),'Metadata continuation requires an owned published release')
+    assert.equal(existsSync(output),false)
+    assert.deepEqual({all:provider.observed.writeAttempts.length,release:provider.observed.releaseRequests.length,journal:provider.observed.ledgerAppends.length},baseline)
+    assert.equal(provider.observed.release?.draft,draft ? true : undefined)
+  }
+})

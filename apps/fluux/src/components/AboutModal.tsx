@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { Code, Copy, Check } from 'lucide-react'
 import { Tooltip } from './Tooltip'
 import { ModalShell } from './ModalShell'
+import { useAutoUpdate } from '@/hooks/useAutoUpdate'
 
 interface AboutModalProps {
   onClose: () => void
@@ -10,10 +11,12 @@ interface AboutModalProps {
 
 export function AboutModal({ onClose }: AboutModalProps) {
   const { t } = useTranslation()
+  const update = useAutoUpdate()
+  const version = update.updaterEnabled ? update.installedVersion : __APP_VERSION__
   const [copied, setCopied] = useState(false)
 
   const copyVersionInfo = async () => {
-    const info = `Fluux Messenger ${__APP_VERSION__}\nCommit: ${__GIT_COMMIT__}`
+    const info = `Fluux Messenger ${version}\nCommit: ${__GIT_COMMIT__}`
     try {
       await navigator.clipboard.writeText(info)
       setCopied(true)
@@ -33,7 +36,7 @@ export function AboutModal({ onClose }: AboutModalProps) {
         />
         <h3 className="text-xl font-bold text-fluux-text mb-1">Fluux Messenger</h3>
         <p className="text-fluux-muted text-sm mb-1">
-          {t('about.version', { version: __APP_VERSION__ })}
+          {t('about.version', { version })}
         </p>
         <p className="text-fluux-brand text-xs font-medium mb-2">
           {t('about.edition')}

@@ -11,6 +11,18 @@ For the separate Windows MSIX distribution, see the [Microsoft Store release
 brief](store/MICROSOFT_STORE.md) for listing, certification and Stable update
 checks. GitHub installers retain their own update path.
 
+## Windows production signing
+
+Public release jobs require Windows code signing unconditionally. The release
+workflow sets `WINDOWS_CODE_SIGNING_REQUIRED=true`; a repository variable cannot
+turn this gate off. Missing signing credentials, an unavailable signing service,
+unsigned artifacts, invalid signatures or missing timestamps must fail the job
+before upload. Verify the application and both MSI and NSIS installers.
+
+Authenticode trust is separate from the full-version Tauri updater signatures;
+both are required. The separate unsigned Windows Test Build workflow is not a
+production release or evidence of trusted signing.
+
 ## macOS communication profile and update check
 
 macOS releases alone pass `src-tauri/tauri.release-macos.conf.json`, retaining
@@ -34,8 +46,9 @@ certificate membership before release. Do not replace it with an iOS, developmen
 Dev-identity or communication-prototype profile; do not create a new certificate
 or alter keychain sharing as part of renewal.
 
-After the existing signing/notarization action, each macOS job downloads its exact
-uploaded `.app.tar.gz` and runs `scripts/verify-macos-release.mjs`. This verifies
+After the build-only signing/notarization action, each macOS job binds the full
+release version into its local `.app.tar.gz` signature and runs
+`scripts/verify-macos-release.mjs` before staging any upload. This verifies
 strict signatures, communication/application/team entitlements covered by the
 embedded profile, signing-certificate membership, the unchanged 0.18.1 designated
 requirement, stapled notarization and `INSendMessageIntent`. The widget and Share
@@ -48,14 +61,15 @@ uses disposable extraction/home folders and never installs the app. Its `--launc
 option is enabled only in the disposable release runner. Local archive-only
 verification omits that option: a scratch HOME does not isolate personal keychains. A failure
 fails the macOS job; `rename-assets` cannot update `latest.json` because it needs
-all build jobs to succeed. Uploaded downloads can already exist before this check;
-this gate protects updater metadata, not release-page visibility.
+all build jobs to succeed. The final writer uploads assets only after every
+producer passes; failures can leave only the creator's empty private draft.
 
 The bundler notarizes the app but only signs the `.dmg` around it. Each macOS job
-then downloads its uploaded disk image, notarizes it with `notarytool` using the
-same `APPLE_ID`, `APPLE_PASSWORD` and `APPLE_TEAM_ID` secrets, staples the ticket,
-checks it with `stapler validate` and Gatekeeper (`spctl`), and re-uploads it in place.
-A rejected submission fails the job before the image is replaced.
+then notarizes its local disk image with `notarytool` using the same `APPLE_ID`,
+`APPLE_PASSWORD` and `APPLE_TEAM_ID` secrets, staples the ticket, and checks it
+with `stapler validate` and Gatekeeper (`spctl`). A rejected submission fails the
+job before staging. The disk image is uploaded only after finalization; there is
+no replace-after-upload cycle.
 
 The feature is marked **Unreleased** until the next release is cut. Perform the
 local signed test before tagging the first release that carries the communication
@@ -338,7 +352,7 @@ Wait for GitHub Actions to finish (~15-25 min), then verify:
 - [ ] `latest.json` version matches the tag (download it and inspect)
 - [ ] Install one of the binaries and confirm it launches and connects
 
-If the workflow failed, see the [Troubleshooting](#troubleshooting) section before retrying. Do not delete the tag without a good reason. Retag with a suffix (e.g. `v0.9.0-redo`) if you need a replacement build, or fix forward with the next patch version.
+If the workflow failed, see the [Troubleshooting](#troubleshooting) section before retrying. Do not delete the tag without a good reason. Fix forward with the next patch version; nonstandard tag suffixes are rejected.
 
 ### 9. Merge the Release Branch Back to `main`
 
@@ -368,13 +382,13 @@ git push origin --delete release/0.9.0
 ## What Happens After Tagging
 
 1. **GitHub Actions** builds the app for macOS, Windows, and Linux
-2. Each build reads `RELEASE_NOTES.md` and uses it as the GitHub Release body
-3. Binaries are signed with the Tauri signing key
-4. `generate-update-manifest.js` creates `latest.json` with:
+2. The receipted draft creator reads `RELEASE_NOTES.md` as the GitHub Release body
+3. Binaries are signed with the Tauri signing key while the release remains a draft
+4. `rename-release-assets.js` verifies all updater pairs and creates Stable `latest.json` with:
    - Version number
-   - Release notes (from GitHub release body)
+   - Tag-specific release notes (from the draft body)
    - Download URLs and signatures for each platform
-5. `latest.json` is uploaded to the GitHub Release
+5. Complete metadata and checksums are uploaded to the draft before publication; enabled Beta metadata advances atomically afterward
 
 Release builds use the base Tauri config, whose `build.features` enables
 `production-tls` (AWS-LC with hybrid post-quantum key exchange support). Do not pass
@@ -386,8 +400,8 @@ include `--features production-tls`; `--release` alone only selects optimization
 
 For GitHub-distributed installations with the native updater enabled:
 
-1. On launch, the app fetches `latest.json` from GitHub Releases
-2. Compares the manifest version with the installed version
+1. On launch, native code checks the saved channel (Stable by default)
+2. Compares the manifest with the full installed semantic version, not its numeric package version
 3. If newer, shows an update modal with the release notes
 4. User can download and install the update
 5. Tauri verifies the signature before installing
@@ -417,61 +431,404 @@ Check that:
 
 ### Auto-updater doesn't see the new version
 
-- Verify `latest.json` was uploaded to the GitHub Release
-- Check that the release is published (not a draft)
-- The manifest URL in `tauri.conf.json` must match the release location
+- In Settings → Updates, check the selected channel and full installed version.
+- Stable uses the fixed native source `https://github.com/processone/fluux-messenger/releases/latest/download/latest.json`; verify that the complete Stable release is published and contains `latest.json`.
+- Beta uses the fixed native source `https://raw.githubusercontent.com/processone/fluux-messenger/desktop-update-metadata/beta.json`; check activation, pause state and the eligible version in that feed.
+- Both channels require a newer eligible version and verified artifact pairs. Native code selects these sources, not the updater URL in `tauri.conf.json`.
 
-## Beta / Pre-release
+## Desktop update channels
 
-Beta releases follow the same step-by-step flow above, with a few differences. They are published to GitHub but **do not trigger Tauri autoupdate** for existing users: tested rollouts, not forced upgrades.
+macOS and Windows share one local Stable/Beta preference in `update-channel.json`
+in the existing app configuration directory. Stable is the default. A channel-aware
+Beta or release-candidate installer seeds Beta only when no preference file exists;
+corrupt preferences resolve to Stable. Settings → Updates shows the full installed
+version, asks before selecting Beta, and immediately checks after saving a choice.
+Beta also receives newer Stable releases without changing the saved preference.
+Switching back is forward-only: an older Stable never replaces a newer preview.
+Linux, web and mobile do not expose this control.
 
-### How it works
+Rust selects fixed HTTPS endpoints and owns the candidate. A channel switch
+invalidates old checks and offers across Settings, startup, modal and sidebar.
+Installation checks the same channel again, requires the same version, signature
+and artifact URL, and retains Tauri package verification and the existing key. Updater signatures bind
+the full semantic version in their authenticated trusted comment; release jobs
+re-sign updater artifacts with `--app-version` after numeric packaging. The native
+updater requires this binding, preventing an older signed package from being
+paired with a newer version in metadata.
+Switching is locked during installation and until restart. A failed or empty check
+clears the previous offer rather than leaving an installable stale handle.
 
-1. Tags containing `-alpha.`, `-beta.`, or `-rc.` (e.g. `v0.14.0-beta.1`) are detected as prereleases
-2. The GitHub Release is marked as **prerelease**, so it doesn't appear under `/releases/latest/`
-3. The `latest.json` updater manifest is **not generated**, so the Tauri autoupdater never sees it
-4. All platform binaries are still built, signed, and uploaded normally
+### Version identity and installer ordering
 
-Testers download the beta from the GitHub Releases page directly.
+Only `vX.Y.Z`, `vX.Y.Z-beta.N`, `vX.Y.Z-rc.N` and `vX.Y.Z-alpha.N`
+are valid release tags, with no leading zeroes, build suffix or extra components.
+`desktop-release.json` carries the full desktop semantic version for Updates,
+About and native comparisons. Release preparation writes it alongside the numeric
+marketing version. The desktop release jobs run
+`node scripts/desktop-release-identity.mjs "$RELEASE_TAG"` before packaging.
 
-### Differences from the stable flow
+macOS keeps numeric `X.Y.Z` marketing and bundle versions. Both Windows installer
+types use `X.Y.(64*Z + slot)` from the Stable bridge onward: Beta slots 1–31,
+release-candidate slots 32–62, final slot 63. Overflow is rejected. The metadata
+ledger rejects assigning an already used package number to another eligible
+version. Alpha stays manual and retains legacy base-version packaging; it is not
+an updater candidate. App identifiers, Windows upgrade code and data paths do not
+change. Never remove the Windows mapping when pausing Beta.
 
-- **Version string**: use a pre-release suffix, e.g. `0.14.0-beta.1`, `0.14.0-rc.2`. The release-prepare script accepts this as-is: `npm run release:prepare 0.14.0-beta.1`.
-- **Changelog entry**: the script reads the base-version entry (e.g. `0.14.0` for `0.14.0-beta.1`). Set its date by hand for the prerelease being prepared, then set the actual stable release date when promoting to stable.
-- **Branch**: the release branch is typically named after the *target stable* version (`release/0.14.0`), and hosts every beta/rc leading up to it.
-- **Skip Step 9** (merge back to `main`) for intermediate betas. Only merge when you cut the stable release.
+### Draft-first publication
 
-### Local build verification (optional)
+The release workflow serializes publishers. It validates the tag before creating
+a draft, then builds and verifies all existing platform outputs while the release
+remains a draft. The final job renames artifacts, verifies the updater signature
+against the configured public key for both Mac archives and both Windows
+installers, creates tag-specific metadata and checksums, and only then publishes.
+It includes `windows-x86_64-msi`, `windows-x86_64-nsis` and the legacy
+`windows-x86_64` alias. Existing Mac and Windows platform verification still gates
+this job. A failed platform cannot publish the draft.
 
-For a production-identity test before pushing the tag, follow
-[Local signed macOS test before tagging](#local-signed-macos-test-before-tagging).
-The Dev build/install helpers do not qualify a production release.
+Stable keeps `releases/latest/download/latest.json`. Only a newer complete Stable
+can become GitHub's latest release. Beta and RC never become latest; Alpha is a
+manual prerelease only. An ordinary rerun does not rebuild, overwrite or mutate a
+published release: it re-verifies the immutable artifacts without writing metadata.
+Only explicit continuation can finish the metadata plan recorded at publication.
+A changed published asset or same-version feed is refused; fix forward instead.
 
-For a separate Dev-only smoke test, configure the
-[Dev profile and explicit Developer ID inputs](DEVELOPER.md#bundled-dev-communication-notifications)
-first, then run:
+### Activation is a separate release operation
 
-```bash
-npm run tauri:build
-# or for a specific architecture:
-./apps/fluux/scripts/tauri-build.sh --arm
-```
+Merging this implementation does not activate Beta. Do not initialize the metadata
+branch, change release variables, publish tags or use signing material without
+separate release approval. The normal activation path below requires native
+qualification. A limited opt-in evaluation may explicitly defer missing evidence
+under the policy described below; it does not bypass signing or release approval.
 
-Launch the built Dev app and verify basic functionality (connect, send a message,
-etc.). These helpers now stop if the required Dev profile or signing inputs are
-missing; they do not fall back to ad-hoc or self-signed builds.
+1. With approval, initialize `desktop-update-metadata` in the same project with
+   `state.json` containing `{"paused":false,"beta":null,"packages":{}}` and
+   `beta.json` containing `{"version":"0.0.0","platforms":{}}`.
+   The empty sentinel is not an installable release.
+2. Select the next normal Stable as the bridge. Set
+   `DESKTOP_UPDATE_BRIDGE_VERSION` to its full version without `v` and
+   `DESKTOP_UPDATE_CHANNELS_ENABLED` to `true` for that separately approved
+   release. Publish the verified Stable bridge through the existing Stable URL.
+   Do not backfill historical previews. Older installations first receive this
+   bridge; a legacy manual Beta may need a clearly labeled current installer.
+3. Publish the first qualified Beta only after the bridge is recorded. Beta
+   metadata advances to the greatest verified Stable/Beta/RC version. An older
+   parallel maintenance release cannot replace a newer preview.
 
-### Promoting a beta to stable
+The publisher writes the ledger, bridge, Beta watermark and
+public `beta.json` in one non-forced metadata-branch commit. A competing writer
+fails rather than overwriting a newer head. Installers always come from
+version-specific GitHub Release URLs; clients never query the release-list API.
 
-Once the beta is stable enough for general release, follow steps 1-10 of the main flow with the final version number:
+An authorized pause is one atomic commit on the metadata branch setting
+`state.json.paused` to `true`, `state.json.beta` to `null` and `beta.json` to the
+empty sentinel above, preserving the watermark, package ledger and bridge.
+This changes no installed version or saved channel. A cached feed may outlive the
+pause; fix forward for already installed candidates, never force a downgrade.
+Resumption must retain the watermark and publish a newer verified eligible release.
 
-1. On the same `release/0.14.0` branch, finalize the changelog entry for the stable version (`0.14.0`) and set its actual release date by hand.
-2. Run `npm run release:prepare 0.14.0`.
-3. Commit, tag (`v0.14.0`), push the tag.
-4. Verify the release (step 8), merge back to `main` (step 9), delete the release branch.
-5. Announce (step 10).
+### Limited opt-in Beta evaluation
 
-This creates a normal release with `latest.json`, and all users will be prompted to update.
+A separately approved, small opt-in Beta evaluation may defer the complete native
+update/preference matrix, exhaustive timing/interruption cases, the independent
+hosted failure/recovery rehearsal, and additional platform sweeps beyond normal
+CI. Record each accepted evidence gap and its residual risk; deferred evidence is
+not a passing qualification. Testers may encounter failed updates, lost local
+state or publisher recovery problems. Use backed-up or disposable test profiles;
+ordinary Beta use cannot prove continuous draft privacy or exactly-once writes.
+Known failures and unsafe write retries are not accepted evidence gaps.
+
+Keep independent code review, the changed-code local gate, renderer journeys and
+normal branch/full-batch CI. Before the first Beta offer, verify feed isolation
+(Beta must not become the latest Stable release or enter the legacy Stable feed)
+and a reachable repair path for testers. Also verify each shipping package's
+identity, ordering, updater signature, launch and applicable operating-system
+signing/trust requirements. Shared checks and signing still need their own approval.
+
+Beta `0.19.1-beta.1` and `0.19.1-beta.2` must precede Stable `0.19.1` to exercise
+forward updates. The current publisher still requires a Stable bridge; Beta-first
+publication needs a separately reviewed, default-off exception for those exact
+tags, without fabricating a bridge or changing legacy Stable offers. This section
+does not implement or activate that exception. More Beta fixes need a reviewed
+extension of that scope.
+
+Fix problems by publishing corrected or known-good code as a higher signed Beta,
+not by overwriting assets or lowering the feed. A feed pause does not undo an
+installed update and cached offers may persist. If the updater cannot run, supply
+a verified newer installer for manual repair; that is not an in-app update pass.
+Before widening Beta or proposing Stable, observe the actual beta.1-to-beta.2
+installation/relaunch on Apple Silicon, Windows MSI and Windows NSIS, preserving
+account/data and the saved Beta choice. A failed repair path stops that rollout.
+Fix and retest Beta-discovered issues before proposing Stable, including the
+Beta-to-newer-Stable transition that must retain the saved Beta choice.
+
+### Qualification before activation
+
+The complete qualification below is the normal release path. A limited evaluation
+must name its accepted missing-evidence exceptions explicitly; it cannot silently
+omit these checks or relabel historical failures as passes.
+
+Run `node --test scripts/update-channel-contract.test.mjs` for tag classification,
+Windows ordering, artifact/signature completeness, bridge/monotonic advancement,
+reruns and publisher protocol integration. The publisher integration uses an
+isolated API stand-in and disposable Ed25519 keys; it is not GitHub or OS signing
+qualification. Run `npm run test:updates` for the renderer-only Chromium/WebKit journey
+(native IPC and preference persistence are stand-ins there). Run the local selector, platform contracts, workspace type/build
+checks and the branch light check; the approved batch still runs the full checks.
+
+After independent code/scenario review, qualify exact disposable candidates on
+Apple Silicon and Intel Macs plus Windows x64 MSI and NSIS: existing Stable →
+bridge → two Betas → final, returning to Stable before the final is available.
+Check replacement, relaunch, local preference and fixture-account continuity,
+late checks, withdrawn handles, malformed feeds and rejected signatures. Record
+binary provenance and application evidence under
+[Platform regression coverage](PLATFORM_REGRESSIONS.md). Disposable keys and
+ad-hoc/unsigned packages cannot establish production signing, Gatekeeper or
+Authenticode qualification. Shared/manual workflows require their own approval;
+no workflow is dispatched by release-plan acceptance.
+
+A separate required native journey keeps the saved channel on Beta while installing
+an eligible newer Stable. On Apple Silicon macOS and Windows MSI and NSIS,
+confirm the Stable offer explicitly, install and relaunch. Verify the installed
+Stable full version, the still-saved Beta choice and unchanged fixture account/data.
+This does not replace the switch-back journey above or authorize any native run.
+
+Fresh Beta seeding is a separate required native control: install a channel-aware
+Beta in a clean disposable profile and verify Beta after restart. Repeat with a
+saved Stable choice, which must remain Stable, and a corrupt choice, which must
+resolve to Stable. Run these controls on both Mac architectures and Windows
+MSI/NSIS; an existing-Stable upgrade journey does not cover initial seeding.
+
+Hosted draft lifecycle is also required, after exact-effect review and consent
+for an isolated destination. Exercise the actual upload jobs with disposable
+artifacts and keys, fail one platform, verify every intermediate upload remains
+private and final publication is blocked, then rerun the same draft. Check
+ID-based recovery, interrupted names, rejected writes and complete final metadata.
+The publisher binds API calls and artifact URLs to the workflow repository.
+A disposable workflow must run in its approved isolated repository; mismatched
+asset or upload destinations are rejected before writes. The production client
+still uses its fixed production feeds.
+Only the verified final publisher may publish. Local API stand-ins and YAML checks
+do not qualify real hosting or upload-action behavior. No production release or
+signing material is part of this disposable check.
+
+The existing manual `platform-native.yml` workflow, with
+`desktop_update_candidates=true`, builds and exercises bridge/two-Beta/RC/final
+packages on Intel macOS (`macos-15-intel`), Apple Silicon macOS (`macos-15`)
+and Windows (`windows-latest`) hosted runners, using a disposable updater
+key and ad-hoc macOS or unsigned Windows packages. It accepts a JSON array with
+a Stable bridge, two Betas, optional RCs and a final release. Disposable journeys
+require `expected_commit`, the full reviewed source commit. Before checkout or
+setup, every job refuses a different selected workflow commit; checkout pins that
+commit and the proof controller checks it again before claiming resources.
+Build every candidate for one journey in the same invocation: all share one throwaway updater key.
+The builder refuses an existing output directory rather than mix keys across runs.
+Mac fixtures share an explicit identifier-only ad-hoc signing requirement, so
+upgrades retain access to their disposable keychain without authorizing every
+new binary. This permissive fixture identity is not production signing or
+Gatekeeper qualification and does not change release-signing requirements.
+The disposable build overlay disables hardened runtime so the owned Mac renderer
+can receive its debugger-driven endpoint probe; production configuration and
+release hardening remain unchanged.
+
+The workflow also rebuilds the pinned existing Stable source with that same
+throwaway key before preparing the bridge. The legacy fixture installs its own
+locked dependencies and keeps its original numeric package version. Its Cargo
+compilation directory is isolated from the new candidates and discarded after
+package and provenance collection, before the bridge build starts. Its provenance
+labels it as recompiled legacy source, not the publicly signed production binary;
+no historical release is published. An optional `CANDIDATE_BASELINE_COMMIT` selects
+this exact-source control when invoking the builder directly.
+
+The builder synchronizes Cargo's numeric package version for each new candidate
+and restores the source configuration after building. Packages, the disposable public key and
+source/version/hash provenance remain available for seven days.
+The workflow then runs `scripts/run-desktop-update-proof.mjs` against the real
+installed app for channel selection, native authority, replacement/account
+continuity and fresh Beta preference seeding. Windows repeats the journeys with
+MSI and NSIS packages. Each native format runs three consecutive rounds without
+retries. Candidate-build success alone is never a journey pass.
+The workflow publishes no release or feed and uses no production signing inputs.
+Obtain separate consent before dispatching it. Each of the three jobs has a
+90-minute cancellation trigger, not an all-in elapsed-time bound. The always-run
+proof and candidate uploads and job finalization can continue after cancellation.
+Any future reviewed runner limit must account for setup, builds, native journeys,
+restoration, artifact uploads and job finalization across all three jobs. Do not
+use the sum of job timeouts as a guaranteed combined runner-use cap, or dispatch
+until the reviewed execution and finalization allowance fits the approved limit.
+Provider job elapsed time and reported billable usage are separate observations;
+a zero billable-duration response does not establish that the run was free.
+
+For first-failure diagnosis only, the same dispatch workflow accepts exactly one
+`desktop_update_diagnostic`: `arm64-bootstrap` or `windows-pre-services`.
+Do not combine it with `desktop_update_candidates`. Both the workflow source and
+checkout must match `expected_commit` on a temporary diagnostic branch. All other
+jobs are skipped; no candidate rebuild, full journey or Intel diagnostic starts.
+The arm64 check builds only the tiny owned XCTest driver and compares its
+bootstrap with an unresolved application-identifier proxy. File-open failures
+retain only bounded error codes, fixed domain and metadata/ownership flags, and
+agreement with the stage path the host actually created. The test still opens
+the original configuration-derived path; the extra injection never redirects an
+open. Agreement compares path values, not file identity, permissions or effective
+entitlements. A non-reproduction with the new throwing open describes the
+instrumented run, not the cause of the earlier failure.
+
+Access evidence requires exactly one complete record from the expected failed
+bootstrap XCTest case, with a matching failure token and operation. Every token
+bound to that case must agree, regardless of order; the legacy first-token
+classification does not authorize an access observation. Missing, clipped,
+contradictory or duplicate markers (even malformed duplicates) retain no access
+fact and never change the existing failure classification.
+
+The controller keeps the supervisor's overflow flag and phase progress facts.
+It suppresses access events on overflow, timeout, missing/zero/signalled exit,
+explicit before-case runner signals, unreadable or invalid stages,
+authenticated-connection contradictions, or progress beyond the claimed failed
+operation. Suppression keeps the existing runner signal and legacy classification. A stage-open failure requires no recorded progress;
+a configuration-read failure requires only the preceding test-entry stage.
+Suppression does not erase the retained case/token/stage facts or make the
+phase successful. The selected
+journal boundary requires every access field; unknown numeric codes are explicit
+`unknown` values, never zero or an inferred success. Raw paths, account identifiers,
+error descriptions and configuration contents stay private.
+
+Process-clearance failures retain fixed reason codes. Pending or failed phase
+clearance is latched before journal writes can reject, independently of whether
+the phase reaches its summary. A later zero process count cannot permit staging
+deletion after unverified clearance. Direct-child exit and owned-process-sweep
+requirements remain unchanged; the launcher's receipt separately accounts for
+outer cleanup. Missing details remain unknown, never successful access or cleanup.
+
+The shared Swift file-access implementation also has a separately invoked,
+non-root Apple Silicon regression fixture. It uses disposable missing, denied,
+successful and mismatched paths, without AppKit, XCTest, an app launch, saved
+signing material or a Keychain command. Its controller compiles once, runs ten
+fresh file-fixture rounds without retries, and checks safe journal projections.
+Those projections use protocol scaffolding; they do not prove that XCTest ran.
+Unavailable Swift/native prerequisites or a denied open that cannot be reproduced
+leave the check incomplete. This local fixture is not a hosted diagnostic,
+product qualification or authorization to execute it.
+
+The Windows check
+hashes the pinned retained archive, verifies its twelve packages, observes inspect
+through actual child exit, and adds/removes only its own disposable CurrentUser
+Root authority. It does not claim, install, reset or uninstall anything, map hosts,
+start services, access credentials or use production signing material.
+
+These diagnostics require independent source review and separate consent per
+check. Read the selected attempt's exact-head provider job start before native
+setup; checkout and tool setup do not reset its clock. Active work stops by job
+minute 10, with five seconds inside that cutoff reserved for child termination.
+Generator preparation and archive retrieval use that same cutoff, including a
+watchdog for setup that never settles.
+Only explicit process reads, authority reads and untrust may use the restoration
+window ending at minute 13. A new Mac phase or Windows trust operation must fit
+its remaining active time, and trust must also leave room for verified removal.
+Inspection must complete cleanly before trust. A process sweep cannot extend
+later active work. The monitor uses the supervisor's effective cutoff, not an
+unclipped nominal timeout.
+
+The launcher watchdog starts final shutdown at minute 13:25, targeting exit by
+minute 13:30. This reserves one upload minute and thirty seconds for in-job
+finalization before the 15-minute cancellation trigger. Missing or
+failed setup stays incomplete even if scratch cleanup succeeds. An unverified
+runner sweep holds private staging at both cleanup layers, without uploading it.
+An unreported direct-child exit also stops later Mac phases and holds staging,
+even when the derived-directory sweep is clear. A clean Windows inspection with
+trust never attempted retains its finding but reports partial execution.
+The 15-minute trigger is still not an all-in spending cap: account separately for
+provider provisioning and post-cancellation finalization in each approved figure.
+An extra provider reserve is an estimate, not a demonstrated guaranteed ceiling.
+The diagnostic lane has no cancellation-immune jobs;
+its one-minute selected-facts upload is skipped after cancellation. A cancellation
+may therefore leave no retained diagnostic evidence, which remains incomplete,
+not a reason to retry without approval. Only allowlisted facts and a receipt are
+retained for seven days; raw native output, private configuration, keys and
+xcresult are excluded. Neither a clean diagnostic nor VM disposal establishes
+installer qualification, historical root cause or the earlier runs' resource
+restoration. A Windows result may establish removal of its own disposable
+certificate only when the exact-thumbprint check confirms absence.
+
+Publish diagnostic source only with an atomic expected-absent lease on the exact
+temporary ref. A successful read does not reserve the name. Require a successful
+porcelain new-ref creation receipt before claiming ownership; an up-to-date ref
+grants none. Delete only a ref this process recorded as newly created, with an
+expected-head lease. Refuse an occupied or unknown ref and reconcile unknown
+writes without replaying them. Neither diagnostic nor ref operation starts
+without its separately reviewed effect and consent.
+
+The hosted-only lifecycle claims previously absent application profiles and
+Windows credential namespaces. Mac launches use a private persistent default
+keychain and search list, including LaunchServices relaunches. The lifecycle
+restores both settings before deleting its keychain. It temporarily trusts a
+new local HTTPS authority (Mac system trust or Windows current-user trust) and
+maps the two fixed feed hosts to loopback; product endpoints remain unchanged.
+Owned installers, credentials, trust entries, host mappings and temporary files
+must be removed or restored before a run can finish successfully. Windows refuses
+pre-existing related MSI or NSIS registrations before claiming resources. Cleanup
+accepts only candidate MSI product codes whose registered executable component
+resolves to the fixture, or NSIS registrations with the exact fixture installation
+and uninstaller paths; an ownership mismatch stops cleanup without uninstalling.
+
+The real renderer receives an adversarial endpoint through its native command
+bridge: Windows uses loopback WebView2 debugging; Mac uses a debugger attached
+only to the fixture process. Native recordings encode window-only native captures
+without audio. Mac captures select the verified fixture window ID; Windows
+renders the verified fixture HWND with PrintWindow. Captures keep their observed
+timestamps, including native capture latency, rather than claiming a fixed capture rate. Capture overlaps the
+controlled download advance: the fixture withholds bytes at one quarter, then at
+three quarters (one half for an interrupted transfer), until the recording ends.
+The recorder matches both holds to the same live package request. Only HTTPS
+advancement runs concurrently; native progress observations and captures are
+serialized through the single-command driver. Held phase starts are paced for
+the unchanged renderer throttle, and the recorder accepts an actual rendered
+increase instead of requiring a percentage calculated from server bytes.
+A later frame must follow that observation. The recorder revalidates the live
+hold and rendered progress before encoding; unverified frames stay private.
+Only then may final delivery, rejection or Windows installer replacement begin.
+Relaunch and installed-version observations follow that boundary; the recorder
+does not require an app window while the installer replaces it. Raw frames,
+incomplete movies and posters stay in private staging. Only completed,
+dimension-checked and media-validated movies and posters enter the artifact folder. Screenshots use the
+same window-only sources; no desktop-wide recording input is retained.
+Unavailable debugging, recording or UI capabilities fail qualification rather
+than becoming skipped passes. Windows also checks both channel directions and
+rejects a foreign-process foreground window, even when that popup names the
+fixture as its owner.
+
+Selected screenshots, recordings, redacted event journals and result summaries
+are retained for seven days with the candidate artifacts. Private configurations,
+passwords, CA keys, raw driver/debugger logs and test result bundles are excluded
+from uploads. Windows resource failures retain their action, available native
+exception chain and numeric error codes in the result; missing or invalid
+diagnostics are explicit. A candidate MSI claim rejection also retains its exact
+signed 32-bit product-state result and canonical product GUID. An invalid or
+absent product identity is recorded as null, never arbitrary package text; the
+numeric state remains available to distinguish a query failure from a registration.
+Only script-owned error messages
+are public; arbitrary native exception text remains in private logs. The
+controller uses one safe failure projection for its result, reason and journal.
+Fixed reason codes distinguish driver exit, driver timeout and account readiness
+even after successful cleanup removes the private log. Early driver exits retain
+available process status and signals. Native result journal entries retain only
+selected booleans and nonnegative whole numbers. Returned labels, values and native
+error text stay out of those entries.
+An account deadline requests one read-only state snapshot; Mac accessibility
+counts are read only for that diagnostic request after checking fixture ownership.
+A failed snapshot stays a cause of the original deadline, not a successful check.
+The controller atomically writes a non-passing checkpoint before restoration and staging
+deletion, then publishes completion only after deletion succeeds. Before each restoration
+action, the controller attempts to persist its zero-based index as `cleanupAction`: stop the
+installed app, close the driver, close services, restore profiles, restore credentials/trust,
+remove the owned installation, then restore host mappings. The field is the last successfully
+persisted restoration attempt marker, not proof of the active action or its restoration.
+Restoration continues after a failed checkpoint write, which can leave the preceding marker
+on disk. The loop removes the index after all restoration attempts. Interrupted or failed
+writes leave the previous checkpoint intact. An unresolved setup rollback
+remains failed even without a returned resource handle and preserves private
+staging; a pending or failed restoration never qualifies as complete proof.
+These disposable fixtures do not qualify production Gatekeeper,
+notarization, Authenticode or the separate hosted draft-publication lifecycle.
 
 ## Version Numbering
 
@@ -482,6 +839,98 @@ We follow [Semantic Versioning](https://semver.org/):
 - **PATCH** (0.0.X): Bug fixes, backwards compatible
 
 Pre-release versions: `0.9.0-beta.1`, `0.9.0-rc.1`
+
+## Release write ownership and recovery
+
+The release workflow uses the project-owned `release-production.mjs` client and
+`release-write-transport.mjs` writer for release creation, asset uploads and
+renames, publication, and update-metadata writes. Build-only Tauri invocations
+receive no release ID or tag input. Platform jobs have read-only repository
+contents permission; only the creator and final publisher can write contents.
+There is no Softprops upload, `gh --clobber`, or asset-replacement path.
+Both write-enabled jobs check out and verify `github.workflow_sha` before
+executing the writer. They check out the selected tag separately as data in
+`release-source`; neither token-bearing step executes its scripts. The source
+archive and regular-file release notes come from that selected checkout.
+
+Before publication, the writer requires every declared producer artifact, its
+receipt-owned ID and exact digest, not only the updater pairs. It reads back new
+uploads and verifies delivered bytes again against the journal before publishing.
+Checksums and the updater manifest derive from the same receipt-verified byte view;
+only updater-pair bytes remain in memory until signature verification completes.
+The final gate still checks canonical IDs and every delivered digest.
+Linux prerelease tarball and Flatpak names retain their previous download URLs.
+
+Each producer stages finalized files and a SHA-256 manifest identifying the
+repository, checked-out source, workflow, run, attempt and producer partition.
+The GitHub Actions artifacts contain only those files and manifests, with
+seven-day retention. The final job validates every partition against successful
+producer-job evidence before sequential release uploads. A failed producer
+blocks all asset uploads and publication; it may leave the creator's empty draft.
+On a partial workflow rerun, only the latest successful attempt for each producer
+is eligible. Missing, ambiguous, changed or untrusted inputs stop the job.
+Artifact manifests are provenance checks within the reviewed workflow, not an
+independent attestation of the build or signing environment.
+
+### Pre-existing protected GitHub record
+
+`DESKTOP_RELEASE_LEDGER` must contain the reviewed enrollment JSON for the
+pre-existing `desktop-release-ledger` branch: repository and numeric identity,
+actor identity, exact protection digest, capacity, enrollment nonce, root object
+ID and checkpoint head. It contains no token. The writer neither creates nor
+resets this branch. Missing, unreadable, inconsistent or detectably divergent
+history stops release writes. Root setup, effective protection, bypass rights
+and actual workflow-token compatibility must be qualified before release use;
+local Git/HTTPS fixtures do not establish any of them.
+
+The writer validates the protected append-only history and conditionally appends
+using the expected head. Each operation reserves capacity for three records:
+a reservation, a claim, and its completion receipt. Only verified claim readback
+issues an in-process, exact-request, single-use transmission grant. The sender
+and journal share the same credential binding. A successful response must supply
+an identity-checked result and provider request ID before completion is recorded.
+
+An unknown reservation, claim, transmission or completion stops that invocation.
+A visible incomplete reservation or claim holds later operations, including in
+new processes. Do not replay an unknown write, delete a claim, recreate the root,
+or infer ownership from matching names, bytes, object IDs, listings or a 404.
+Recovery requires reconciliation and separately reviewed authority, not a retry.
+An acknowledged immutable asset or Git object can be reused only through its
+completion receipt and readback. Asset-name conflicts stop without deletion.
+Published releases cannot receive replacement assets.
+
+Publication records a metadata disposition in its journal intent. Ordinary
+published reruns perform no writes, even if activation or bridge variables have
+changed. A metadata interruption after acknowledged publication remains pending.
+Only an explicit `workflow_dispatch` with `resume_metadata: true` may continue
+the recorded parent, bridge and state/feed digests. The creator and publisher reject
+this mode for absent or draft releases before writing; producers skip a published
+release, and the uploader refuses metadata-only mode. It cannot adopt a new
+activation plan, silently rebase a changed parent or replay an unknown write.
+The flag is an execution mechanism, not permission to publish or use credentials.
+
+Inside one command, verified ledger prefixes are reused across producer clients.
+Fresh identity, protection and head checks plus conditional appends verify new
+rows without rereading the prefix at every operation. A new process still
+validates its whole prefix and checkpoint. Populated-history request counts and
+actual token/rate-limit qualification remain part of the separately approved
+hosted rehearsal; local counts do not establish the provider's allowance.
+
+### GitHub-only limits
+
+This provides at-most-once transmission under intact effectively protected
+history and use of the reviewed writer, not exactly-once publication. There is
+no independent freshness authority. A fresh process cannot detect every rollback
+to an older valid prefix beyond its configured checkpoint. If an initial
+reservation never becomes visible, a fresh reader cannot infer the attempt.
+GitHub administrators or authorized direct writers can also bypass this
+application protocol. Do not describe the record as unconditional cross-run
+no-replay protection after history loss, rollback or bypass.
+
+Real workflow-token reads, disposable conditional appends, protection/root setup,
+and the actual-writer publishing rehearsal require their own reviewed execution
+scope. Local tests are not substitutes for hosted privacy, recovery, signing,
+platform, exact-candidate or publication gates.
 
 ## Related Documentation
 

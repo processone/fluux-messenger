@@ -1,0 +1,702 @@
+import https from 'node:https'
+import { createHash, randomBytes } from 'node:crypto'
+import { releaseAssets, releaseIdentity, workflowRepository } from './update-channel-contract.mjs'
+
+const METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE'])
+const KINDS = new Set(['release', 'asset', 'asset-delete', 'blob', 'tree', 'commit', 'ref'])
+const MAX_RESPONSE_BYTES = 1024 * 1024
+const sendGrants = new WeakMap()
+const ledgerInvocations = new WeakMap()
+const issuedClaims = new Set()
+
+export class ReleaseWriteError extends Error {
+  constructor(code) {
+    super(code)
+    this.name = 'ReleaseWriteError'
+    this.code = code
+  }
+}
+
+function grantAfterCommittedClaim(intent, acknowledgement) {
+  if (acknowledgement?.committed !== true || acknowledgement.kind !== 'createCommitOnBranch'
+      || acknowledgement.intentDigest !== intent.digest
+      || !/^[a-f0-9]{40}$/.test(acknowledgement.commitOid)
+      || !/^[a-f0-9]{40}$/.test(acknowledgement.expectedHeadOid)
+      || acknowledgement.commitOid === acknowledgement.expectedHeadOid) {
+    throw new ReleaseWriteError('committed-claim-required')
+  }
+  const identity = `${acknowledgement.commitOid}:${intent.digest}`
+  if (issuedClaims.has(identity)) throw new ReleaseWriteError('claim-grant-already-issued')
+  issuedClaims.add(identity)
+  // Only the verified conditional-append path below issues this opaque, non-serializable capability.
+  const grant = Object.freeze({})
+  sendGrants.set(grant, { intentDigest: intent.digest, used: false })
+  return grant
+}
+
+function consumeSendGrant(grant, intent, journal) {
+  const entry = sendGrants.get(grant)
+  if (!entry || entry.used || entry.issuer !== journal) throw new ReleaseWriteError('exact-one-use-send-grant-required')
+  entry.used = true
+  if (entry.intentDigest !== intent.digest) throw new ReleaseWriteError('exact-one-use-send-grant-required')
+}
+
+function destination(repository, value) {
+  if (typeof repository !== 'string' || typeof value !== 'string'
+      || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)
+      || repository.split('/').some(part => part === '.' || part === '..')) {
+    throw new ReleaseWriteError('invalid-repository')
+  }
+  let url
+  try { url = new URL(value) } catch { throw new ReleaseWriteError('invalid-destination') }
+  const prefix = `/repos/${repository}/`
+  if (url.protocol !== 'https:' || !['api.github.com', 'uploads.github.com'].includes(url.host)
+      || url.username || url.password || url.hash
+      || !url.pathname.startsWith(prefix)
+      || /%(?:2f|5c|2e)/i.test(url.pathname)) {
+    throw new ReleaseWriteError('repository-destination-mismatch')
+  }
+  if (url.host === 'uploads.github.com') {
+    if (!/^releases\/[1-9][0-9]*\/assets$/.test(url.pathname.slice(prefix.length))
+        || [...url.searchParams.keys()].some(key => key !== 'name')
+        || url.searchParams.getAll('name').length !== 1 || !url.searchParams.get('name')) {
+      throw new ReleaseWriteError('invalid-asset-destination')
+    }
+  } else if (url.search) {
+    throw new ReleaseWriteError('unexpected-write-query')
+  }
+  return url
+}
+
+export function releaseWriteIntent({ repository, url, method, body, contentType = 'application/json', publication }) {
+  if (!METHODS.has(method) || !Buffer.isBuffer(body)
+      || !['application/json', 'application/octet-stream'].includes(contentType)) {
+    throw new ReleaseWriteError('invalid-write-intent')
+  }
+  const target = destination(repository, url)
+  const route = target.pathname.slice(`/repos/${repository}/`.length)
+  const permitted = target.host === 'uploads.github.com'
+    ? method === 'POST' && contentType === 'application/octet-stream'
+    : contentType === 'application/json' && (
+      method === 'POST' && /^(?:releases|git\/(?:blobs|trees|commits|refs))$/.test(route)
+      || method === 'PATCH' && /^(?:releases\/[1-9][0-9]*|releases\/assets\/[1-9][0-9]*|git\/refs\/heads\/desktop-update-metadata)$/.test(route)
+      || method === 'DELETE' && /^releases\/assets\/[1-9][0-9]*$/.test(route)
+    )
+  if (!permitted) throw new ReleaseWriteError('release-write-route-not-permitted')
+  if (target.host === 'api.github.com' && method !== 'DELETE') {
+    let payload
+    try { payload = JSON.parse(body.toString('utf8')) } catch {
+      throw new ReleaseWriteError('invalid-write-json')
+    }
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw new ReleaseWriteError('invalid-write-json')
+    }
+    if (method === 'POST' && route === 'releases' && (payload.draft !== true || payload.make_latest !== 'false')) {
+      throw new ReleaseWriteError('draft-creation-required')
+    }
+    if (route === 'git/refs' && payload.ref !== 'refs/heads/desktop-update-metadata'
+        || route === 'git/refs/heads/desktop-update-metadata' && payload.force !== false) {
+      throw new ReleaseWriteError('metadata-ref-guard-required')
+    }
+  }
+  const intent = {
+    repository, host: target.host, path: `${target.pathname}${target.search}`, method, contentType,
+    bytes: body.length, bodySha256: createHash('sha256').update(body).digest('hex'),
+  }
+  if (publication !== undefined) {
+    if (operation(intent).key !== 'release:publish') ledgerFailure('publication-disposition-invalid')
+    validatePublication(publication)
+    intent.publication = structuredClone(publication)
+  }
+  return { ...intent, digest: digestJSON(intent) }
+}
+
+function responseIdentity(value) {
+  if (!value || !KINDS.has(value.kind)) throw new ReleaseWriteError('unverified-write-response')
+  if (['release', 'asset', 'asset-delete'].includes(value.kind)) {
+    if (!Number.isSafeInteger(value.id) || value.id <= 0) throw new ReleaseWriteError('unverified-write-response')
+    return { kind: value.kind, id: value.id }
+  }
+  if (!/^[a-f0-9]{40}$/.test(value.sha)) throw new ReleaseWriteError('unverified-write-response')
+  return { kind: value.kind, sha: value.sha }
+}
+
+function transmit({ url, method, token, body, contentType, timeoutMs }) {
+  return new Promise((resolve, reject) => {
+    let settled = false
+    let timer
+    let request
+    const finish = (error, value) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      if (error) reject(new ReleaseWriteError(error))
+      else resolve(value)
+    }
+    try {
+      // A fresh agent avoids sharing a socket; this layer never reissues or follows a redirect.
+      request = https.request(url, {
+        method, agent: false,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28',
+          'User-Agent': 'fluux-messenger-release',
+          'Content-Type': contentType,
+          'Content-Length': body.length,
+        },
+      }, response => {
+        let size = 0
+        const chunks = []
+        response.on('data', chunk => {
+          size += chunk.length
+          if (size > MAX_RESPONSE_BYTES) {
+            finish('write-response-too-large')
+            response.destroy()
+            request.destroy()
+          } else chunks.push(chunk)
+        })
+        response.once('error', () => finish('write-response-interrupted'))
+        response.once('aborted', () => finish('write-response-interrupted'))
+        response.once('end', () => {
+          if (!response.complete) return finish('write-response-interrupted')
+          finish(null, {
+            status: response.statusCode,
+            requestId: response.headers['x-github-request-id'],
+            bytes: Buffer.concat(chunks),
+          })
+        })
+      })
+      request.once('error', () => finish('write-transport-unknown'))
+      // Socket inactivity alone does not bound DNS, TLS or a trickling response.
+      timer = setTimeout(() => {
+        finish('write-deadline-unknown')
+        request.destroy()
+      }, timeoutMs)
+      request.end(body)
+    } catch {
+      finish('write-transport-unknown')
+      request?.destroy()
+    }
+  })
+}
+
+export async function sendReleaseWrite({
+  repository, url, method, body, token, journal, verifyResponse, publication,
+  contentType = 'application/json', timeoutMs = 60_000,
+}) {
+  if (!Buffer.isBuffer(body) || typeof token !== 'string' || !token || /[\r\n]/.test(token)
+      || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300_000
+      || typeof verifyResponse !== 'function'
+      || !['claim', 'complete', 'hold'].every(key => typeof journal?.[key] === 'function')) {
+    throw new ReleaseWriteError('write-configuration-required')
+  }
+  const bytes = Buffer.from(body)
+  const intent = releaseWriteIntent({ repository, url, method, body: bytes, contentType, publication })
+  const invocation = ledgerInvocations.get(journal)
+  if (!invocation || invocation.repository !== repository || invocation.credentialSha256 !== createHash('sha256').update(token).digest('hex')) {
+    throw new ReleaseWriteError('ledger-invocation-token-required')
+  }
+  const claim = await journal.claim(intent, bytes)
+  try {
+    consumeSendGrant(claim, intent, journal)
+    const response = await transmit({ url, method, token, body: bytes, contentType, timeoutMs })
+    if (!Number.isInteger(response.status) || response.status < 200 || response.status >= 300) {
+      throw new ReleaseWriteError('write-provider-response-held')
+    }
+    if (typeof response.requestId !== 'string' || !/^[A-Za-z0-9:-]{1,200}$/.test(response.requestId)) {
+      throw new ReleaseWriteError('write-receipt-missing-request-id')
+    }
+    let value = null
+    if (response.bytes.length) {
+      try { value = JSON.parse(response.bytes.toString('utf8')) } catch {
+        throw new ReleaseWriteError('write-response-not-json')
+      }
+    }
+    const identity = responseIdentity(await verifyResponse({ status: response.status, body: value }))
+    const receipt = { intentDigest: intent.digest, status: response.status, requestId: response.requestId, ...identity }
+    await journal.complete(claim, receipt)
+    return { receipt, body: value }
+  } catch (error) {
+    const code = error instanceof ReleaseWriteError ? error.code : 'write-receipt-unknown'
+    try { await journal.hold(claim, code) } catch {
+      throw new ReleaseWriteError('write-hold-persistence-unknown')
+    }
+    throw new ReleaseWriteError(code)
+  }
+}
+
+const OID = /^[a-f0-9]{40}$/
+const DIGEST = /^[a-f0-9]{64}$/
+const LEDGER_BRANCH = 'desktop-release-ledger'
+const ENTRY_PREFIX = 'release-ledger/v1\n\n'
+const MAX_LEDGER_RECORDS = 10_000
+const MAX_RECORD_BYTES = 8192
+const POLICY_FIELDS = `id allowsForcePushes allowsDeletions isAdminEnforced requiresLinearHistory restrictsPushes
+  pushAllowances(first:100) { totalCount pageInfo { hasNextPage } nodes { actor { __typename ... on App { id } ... on User { id } ... on Team { id } } } }
+  bypassForcePushAllowances(first:100) { totalCount pageInfo { hasNextPage } nodes { actor { __typename ... on App { id } ... on User { id } ... on Team { id } } } }
+  bypassPullRequestAllowances(first:100) { totalCount pageInfo { hasNextPage } nodes { actor { __typename ... on App { id } ... on User { id } ... on Team { id } } } }`
+const verifiedStates = new Map()
+const SNAPSHOT_QUERY = `query ReleaseLedgerSnapshot($owner:String!,$name:String!,$ref:String!,$head:GitObjectID!,$after:String,$count:Int!,$includeHistory:Boolean!) {
+  viewer { id }
+  repository(owner:$owner,name:$name) {
+    databaseId
+    ref(qualifiedName:$ref) { target { oid } branchProtectionRule { ${POLICY_FIELDS} } }
+    object(oid:$head) @include(if:$includeHistory) { ... on Commit { history(first:$count,after:$after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { oid message tree { oid } parents(first:2) { totalCount nodes { oid } }
+        author { user { id } } committer { user { id } } signature { isValid wasSignedByGitHub } }
+    } } }
+  }
+}`
+const APPEND_MUTATION = `mutation AppendReleaseLedger($input:CreateCommitOnBranchInput!) {
+  createCommitOnBranch(input:$input) { clientMutationId commit { oid message tree { oid } parents(first:2) { totalCount nodes { oid } } } }
+}`
+
+function canonicalJSON(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value)
+  if (Array.isArray(value)) return `[${value.map(canonicalJSON).join(',')}]`
+  return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonicalJSON(value[key])}`).join(',')}}`
+}
+function digestJSON(value) {
+  return createHash('sha256').update(canonicalJSON(value)).digest('hex')
+}
+function ledgerFailure(code) { throw new ReleaseWriteError(code) }
+function exactKeys(value, keys) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+      || Object.keys(value).sort().join(',') !== [...keys].sort().join(',')) ledgerFailure('ledger-record-shape')
+}
+function gitObject(type, bytes) {
+  return createHash('sha1').update(`${type} ${bytes.length}\0`).update(bytes).digest('hex')
+}
+function gitTree(entries) {
+  const sorted = [...entries].sort((a, b) => Buffer.compare(Buffer.from(a.name + (a.mode === '40000' ? '/' : '')), Buffer.from(b.name + (b.mode === '40000' ? '/' : ''))))
+  return gitObject('tree', Buffer.concat(sorted.map(entry => Buffer.concat([
+    Buffer.from(`${entry.mode} ${entry.name}\0`), Buffer.from(entry.oid, 'hex'),
+  ]))))
+}
+function ledgerTree(rootBlob, files) {
+  const entries = [{ mode: '100644', name: 'ledger-root.json', oid: rootBlob }]
+  if (files.length) entries.push({ mode: '40000', name: 'entries', oid: gitTree(files) })
+  return gitTree(entries)
+}
+
+export function releaseLedgerRootManifest(enrollment) {
+  if (!enrollment || typeof enrollment !== 'object' || typeof enrollment.repository !== 'string'
+      || workflowRepository(enrollment.repository) !== enrollment.repository
+      || !Number.isSafeInteger(enrollment.repositoryId) || enrollment.repositoryId < 1
+      || enrollment.branch !== LEDGER_BRANCH || !DIGEST.test(enrollment.protectionDigest)
+      || !DIGEST.test(enrollment.nonce) || typeof enrollment.actorNodeId !== 'string'
+      || !/^[A-Za-z0-9+/_=-]{1,200}$/.test(enrollment.actorNodeId)
+      || !Number.isSafeInteger(enrollment.capacity) || enrollment.capacity < 3 || enrollment.capacity > MAX_LEDGER_RECORDS) ledgerFailure('ledger-enrollment-required')
+  return canonicalJSON({ schema: 1, repository: enrollment.repository, repositoryId: enrollment.repositoryId,
+    branch: LEDGER_BRANCH, capacity: enrollment.capacity, actorNodeId: enrollment.actorNodeId,
+    protectionDigest: enrollment.protectionDigest, nonce: enrollment.nonce }) + '\n'
+}
+
+function validateScope(scope, enrollment) {
+  exactKeys(scope, ['repositoryId', 'tag', 'source', 'runId', 'runAttempt', 'producer'])
+  releaseIdentity(scope.tag)
+  if (scope.repositoryId !== enrollment.repositoryId || !OID.test(scope.source)
+      || typeof scope.runId !== 'string' || !/^[1-9][0-9]{0,29}$/.test(scope.runId)
+      || !Number.isSafeInteger(scope.runAttempt) || scope.runAttempt < 1
+      || typeof scope.producer !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(scope.producer)) ledgerFailure('ledger-scope-invalid')
+}
+function validateIntent(intent, enrollment) {
+  exactKeys(intent, ['repository', 'host', 'path', 'method', 'contentType', 'bytes', 'bodySha256', 'digest', ...(intent.publication === undefined ? [] : ['publication'])])
+  if (intent.publication !== undefined) {
+    if (operation(intent).key !== 'release:publish') ledgerFailure('publication-disposition-invalid')
+    validatePublication(intent.publication)
+  }
+  const { digest, ...fields } = intent
+  if (intent.repository !== enrollment.repository || !DIGEST.test(digest) || digestJSON(fields) !== digest
+      || !DIGEST.test(intent.bodySha256) || !Number.isSafeInteger(intent.bytes) || intent.bytes < 0
+      || intent.bytes > 2_147_483_648 || !METHODS.has(intent.method)
+      || typeof intent.path !== 'string' || intent.path.length > 2048
+      || !['application/json', 'application/octet-stream'].includes(intent.contentType)) ledgerFailure('ledger-intent-invalid')
+  destination(intent.repository, `https://${intent.host}${intent.path}`)
+  operation(intent)
+}
+function operation(intent) {
+  const url = new URL(`https://${intent.host}${intent.path}`)
+  const route = url.pathname.slice(`/repos/${intent.repository}/`.length)
+  if (intent.host === 'uploads.github.com' && intent.method === 'POST') return { key: `asset:upload:${url.searchParams.get('name')}`, kind: 'asset' }
+  if (route === 'releases' && intent.method === 'POST') return { key: 'release:create', kind: 'release' }
+  if (/^releases\/[1-9][0-9]*$/.test(route) && intent.method === 'PATCH') return { key: 'release:publish', kind: 'release' }
+  if (/^releases\/assets\/[1-9][0-9]*$/.test(route) && ['PATCH', 'DELETE'].includes(intent.method)) {
+    return { key: `asset:${intent.method === 'PATCH' ? 'rename' : 'delete'}:${route.split('/').at(-1)}`, kind: intent.method === 'PATCH' ? 'asset' : 'asset-delete' }
+  }
+  for (const [path, key, kind, method] of [
+    ['git/blobs', 'metadata:blob', 'blob', 'POST'], ['git/trees', 'metadata:tree', 'tree', 'POST'],
+    ['git/commits', 'metadata:commit', 'commit', 'POST'], ['git/refs', 'metadata:create-ref', 'ref', 'POST'],
+    ['git/refs/heads/desktop-update-metadata', 'metadata:advance-ref', 'ref', 'PATCH'],
+  ]) if (route === path && intent.method === method) return { key: kind === 'blob' ? `${key}:${intent.bodySha256}` : key, kind }
+  ledgerFailure('ledger-operation-not-permitted')
+}
+function operationKey(scope, intent) {
+  // Runs, attempts, source changes and producer names cannot make an unresolved effect a new operation.
+  return digestJSON({ repositoryId: scope.repositoryId, tag: scope.tag, operation: operation(intent).key })
+}
+function validatePublication(value) {
+  if (value?.mode === 'none') return exactKeys(value, ['mode'])
+  exactKeys(value, ['mode', 'parent', 'bridgeVersion', 'stateDigest', 'betaDigest'])
+  if (value.mode !== 'advance' || !OID.test(value.parent) || !DIGEST.test(value.stateDigest) || !DIGEST.test(value.betaDigest)
+      || value.bridgeVersion !== null && typeof value.bridgeVersion !== 'string') ledgerFailure('publication-disposition-invalid')
+  if (value.bridgeVersion !== null) releaseIdentity(`v${value.bridgeVersion}`)
+}
+function validateReceipt(receipt, claim) {
+  const identity = responseIdentity(receipt)
+  const fields = ['intentDigest', 'status', 'requestId', 'kind', identity.id ? 'id' : 'sha']
+  exactKeys(receipt, fields)
+  if (receipt.intentDigest !== claim.request.digest || receipt.kind !== operation(claim.request).kind
+      || receipt.status !== (claim.request.method === 'POST' ? 201 : claim.request.method === 'DELETE' ? 204 : 200)
+      || typeof receipt.requestId !== 'string' || !/^[A-Za-z0-9:-]{1,200}$/.test(receipt.requestId)) ledgerFailure('ledger-receipt-invalid')
+  const targetId = /^\/repos\/[^/]+\/[^/]+\/releases\/(?:assets\/)?([1-9][0-9]*)$/.exec(claim.request.path)?.[1]
+  if (targetId && receipt.id !== Number(targetId)) ledgerFailure('ledger-receipt-identity-mismatch')
+}
+function protectedPolicy(value, expectedDigest) {
+  if (!value || value.allowsForcePushes !== false || value.allowsDeletions !== false
+      || value.isAdminEnforced !== true || value.requiresLinearHistory !== true || value.restrictsPushes !== true) ledgerFailure('ledger-protection-unverified')
+  for (const name of ['pushAllowances', 'bypassForcePushAllowances', 'bypassPullRequestAllowances']) {
+    const connection = value[name]
+    if (!connection || !Array.isArray(connection.nodes) || connection.pageInfo?.hasNextPage !== false
+        || connection.totalCount !== connection.nodes.length
+        || connection.nodes.some(node => !['App', 'User', 'Team'].includes(node?.actor?.__typename) || typeof node.actor.id !== 'string')) ledgerFailure('ledger-protection-unverified')
+    if (name !== 'pushAllowances' && connection.nodes.length) ledgerFailure('ledger-bypass-forbidden')
+  }
+  if (!value.pushAllowances.nodes.length || digestJSON(value) !== expectedDigest) ledgerFailure('ledger-protection-drift')
+}
+
+export function releaseLedgerProtectionDigest(policy) {
+  const digest = digestJSON(policy)
+  protectedPolicy(policy, digest)
+  return digest
+}
+
+function validateWorkflow(workflow, enrollment) {
+  exactKeys(workflow, ['ref', 'sha', 'job'])
+  if (typeof workflow.ref !== 'string' || !workflow.ref.startsWith(`${enrollment.repository}/.github/workflows/release.yml@refs/`)
+      || !/^refs\/(heads|tags)\/[^\s]+$/.test(workflow.ref.split('@').at(-1))
+      || workflow.ref.length > 1024 || !OID.test(workflow.sha)
+      || typeof workflow.job !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(workflow.job)) ledgerFailure('ledger-workflow-context-invalid')
+}
+
+export class ProtectedReleaseLedger {
+  #enrollment
+  #scope
+  #token
+  #rootBlob
+  #lastHead
+  #held = false
+  #attempted = new Set()
+  #workflow
+  #invocationId
+  #cacheKey
+
+  constructor({ enrollment, scope, token, workflow }) {
+    const manifest = releaseLedgerRootManifest(enrollment)
+    if (!OID.test(enrollment.rootOid) || !OID.test(enrollment.checkpointHeadOid)
+        || typeof token !== 'string' || !token || /[\r\n]/.test(token)) ledgerFailure('ledger-enrollment-required')
+    validateScope(scope, enrollment)
+    validateWorkflow(workflow, enrollment)
+    this.#enrollment = JSON.parse(JSON.stringify(enrollment))
+    this.#scope = JSON.parse(JSON.stringify(scope))
+    this.#workflow = JSON.parse(JSON.stringify(workflow))
+    this.#token = token
+    this.#invocationId = digestJSON({ scope: this.#scope, workflow: this.#workflow, nonce: randomBytes(32).toString('hex') })
+    ledgerInvocations.set(this, { repository: enrollment.repository,
+      credentialSha256: createHash('sha256').update(token).digest('hex'), invocationId: this.#invocationId })
+    this.#cacheKey = digestJSON({ enrollment, credential: createHash('sha256').update(token).digest('hex') })
+    this.#rootBlob = gitObject('blob', Buffer.from(manifest))
+  }
+
+  async #verifyRun() {
+    const { value: run } = await this.#api(`/repos/${this.#enrollment.repository}/actions/runs/${this.#scope.runId}`)
+    const ref = this.#workflow.ref.split('@').at(-1)
+    if (String(run.id) !== this.#scope.runId || run.run_attempt !== this.#scope.runAttempt
+        || run.repository?.id !== this.#enrollment.repositoryId || run.repository?.full_name !== this.#enrollment.repository
+        || run.head_sha !== this.#workflow.sha || run.path !== '.github/workflows/release.yml'
+        || run.head_branch !== ref.replace(/^refs\/(heads|tags)\//, '')
+        || !['push', 'workflow_dispatch'].includes(run.event)) ledgerFailure('ledger-workflow-run-unverified')
+  }
+
+  async #api(path, method = 'GET', value) {
+    const body = value === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(value))
+    const response = await transmit({ url: `https://api.github.com${path}`, method, token: this.#token,
+      body, contentType: 'application/json', timeoutMs: 60_000 })
+    if (response.status !== 200 || typeof response.requestId !== 'string'
+        || !/^[A-Za-z0-9:-]{1,200}$/.test(response.requestId)) ledgerFailure('ledger-provider-response-held')
+    let decoded
+    try { decoded = JSON.parse(response.bytes.toString('utf8')) } catch { ledgerFailure('ledger-provider-json-invalid') }
+    return { value: decoded, requestId: response.requestId }
+  }
+
+  async #graphql(query, variables) {
+    const reply = await this.#api('/graphql', 'POST', { query, variables })
+    if (!reply.value?.data || reply.value.errors !== undefined) ledgerFailure('ledger-graphql-outcome-held')
+    return { data: reply.value.data, requestId: reply.requestId }
+  }
+
+  async #tagSource() {
+    const { repository } = this.#enrollment
+    const ref = await this.#api(`/repos/${repository}/git/ref/tags/${encodeURIComponent(this.#scope.tag)}`)
+    if (ref.value.ref !== `refs/tags/${this.#scope.tag}`) ledgerFailure('ledger-tag-source-drift')
+    let object = ref.value.object
+    if (object?.type === 'tag' && OID.test(object.sha)) {
+      const tag = await this.#api(`/repos/${repository}/git/tags/${object.sha}`)
+      if (tag.value.tag !== this.#scope.tag || tag.value.sha !== object.sha) ledgerFailure('ledger-tag-source-drift')
+      object = tag.value.object
+    }
+    if (object?.type !== 'commit' || object.sha !== this.#scope.source) ledgerFailure('ledger-tag-source-drift')
+  }
+
+  async #readState() {
+    const e = this.#enrollment
+    const branch = await this.#api(`/repos/${e.repository}/branches/${LEDGER_BRANCH}`)
+    const head = branch.value.commit?.sha
+    if (branch.value.name !== LEDGER_BRANCH || branch.value.protected !== true || !OID.test(head)) ledgerFailure('ledger-head-unverified')
+    const [owner, name] = e.repository.split('/')
+    const cached = verifiedStates.get(this.#cacheKey)
+    const rows = []
+    let reachedCache = false
+    let after = null
+    const cursors = new Set()
+    while (true) {
+      const { data } = await this.#graphql(SNAPSHOT_QUERY, { owner, name, ref: `refs/heads/${LEDGER_BRANCH}`, head, after, count:cached ? 1 : 50, includeHistory:!cached || cached.head !== head })
+      const repo = data.repository
+      if (data.viewer?.id !== e.actorNodeId || repo?.databaseId !== e.repositoryId
+          || repo.ref?.target?.oid !== head) ledgerFailure('ledger-identity-or-head-drift')
+      protectedPolicy(repo.ref.branchProtectionRule, e.protectionDigest)
+      if (cached?.head === head) {
+        if (verifiedStates.get(this.#cacheKey)?.head !== head) ledgerFailure('ledger-head-regressed')
+        this.#lastHead = head
+        return cached
+      }
+      const history = repo.object?.history
+      if (!Array.isArray(history?.nodes) || history.nodes.length < 1 || history.nodes.length > 50) ledgerFailure('ledger-history-missing')
+      for (const row of history.nodes) {
+        if (!OID.test(row?.oid) || !OID.test(row.tree?.oid) || !Array.isArray(row.parents?.nodes)
+            || row.parents.totalCount !== row.parents.nodes.length || row.parents.totalCount > 1
+            || row.parents.nodes.some(parent => !OID.test(parent.oid))) ledgerFailure('ledger-history-invalid')
+        if (rows.length === 0 ? row.oid !== head : rows.at(-1).parents.nodes[0]?.oid !== row.oid) ledgerFailure('ledger-history-not-linear')
+        rows.push(row)
+        if (rows.length > e.capacity + 1) ledgerFailure('ledger-history-capacity-held')
+      }
+      if (cached && rows.at(-1).parents.nodes[0]?.oid === cached.head) { reachedCache = true; break }
+      if (rows.at(-1).oid === e.rootOid) {
+        if (cached) ledgerFailure('ledger-head-regressed')
+        if (history.pageInfo?.hasNextPage !== false || rows.at(-1).parents.totalCount !== 0) ledgerFailure('ledger-root-not-orphan')
+        break
+      }
+      if (history.pageInfo?.hasNextPage !== true || typeof history.pageInfo.endCursor !== 'string'
+          || cursors.has(history.pageInfo.endCursor)) ledgerFailure('ledger-root-unreachable')
+      after = history.pageInfo.endCursor
+      cursors.add(after)
+    }
+    if (cached && !reachedCache) ledgerFailure('ledger-head-regressed')
+    const allRows = cached ? [...rows, ...cached.rows] : rows
+    // A checkpoint is a static floor, not cross-run evidence that GitHub has never shown a newer head.
+    for (const requiredHead of [e.checkpointHeadOid, this.#lastHead].filter(Boolean)) {
+      if (!allRows.some(row => row.oid === requiredHead)) ledgerFailure('ledger-head-regressed')
+    }
+    const chronological = cached ? [cached.rows[0], ...[...rows].reverse()] : [...rows].reverse()
+    if (!cached && chronological[0].tree.oid !== ledgerTree(this.#rootBlob, [])) ledgerFailure('ledger-root-content-mismatch')
+    const files = cached ? [...cached.files] : []
+    const claims = cached ? structuredClone(cached.claims) : new Map()
+    for (let index = 1; index < chronological.length; index++) {
+      const row = chronological[index]
+      if (row.author?.user?.id !== e.actorNodeId || row.committer?.user?.id !== e.actorNodeId
+          || row.signature?.isValid !== true || row.signature?.wasSignedByGitHub !== true
+          || typeof row.message !== 'string' || !row.message.startsWith(ENTRY_PREFIX)) ledgerFailure('ledger-entry-authority-invalid')
+      const text = row.message.slice(ENTRY_PREFIX.length).replace(/\n$/, '')
+      if (Buffer.byteLength(text) > MAX_RECORD_BYTES) ledgerFailure('ledger-record-too-large')
+      let record
+      try { record = JSON.parse(text) } catch { ledgerFailure('ledger-record-invalid') }
+      const sequence = files.length + 1
+      if (canonicalJSON(record) !== text || record.schema !== 1 || record.sequence !== sequence
+          || record.previousHead !== chronological[index - 1].oid) ledgerFailure('ledger-record-chain-invalid')
+      files.push({ mode: '100644', name: `${String(sequence).padStart(16, '0')}.json`, oid: gitObject('blob', Buffer.from(text + '\n')) })
+      // Reconstructing every committed tree rejects rewrites, deletions and unrecorded files, not just a plausible latest snapshot.
+      if (ledgerTree(this.#rootBlob, files) !== row.tree.oid) ledgerFailure('ledger-history-not-append-only')
+      if (record.type === 'reservation') {
+        exactKeys(record, ['schema', 'type', 'sequence', 'previousHead', 'scope', 'workflow', 'invocationId', 'operationKey', 'request'])
+        if (!DIGEST.test(record.invocationId)) ledgerFailure('ledger-invocation-invalid')
+        validateScope(record.scope, e)
+        validateWorkflow(record.workflow, e)
+        validateIntent(record.request, e)
+        if (operationKey(record.scope, record.request) !== record.operationKey || claims.has(record.operationKey)) ledgerFailure('ledger-operation-reclaimed')
+        claims.set(record.operationKey, { record, reservationCommitOid: row.oid, commitOid: null, receipt: null })
+      } else if (record.type === 'claim') {
+        exactKeys(record, ['schema', 'type', 'sequence', 'previousHead', 'operationKey', 'reservationCommitOid', 'invocationId'])
+        const claim = claims.get(record.operationKey)
+        if (!claim || claim.commitOid || claim.receipt || claim.reservationCommitOid !== record.reservationCommitOid
+            || claim.record.invocationId !== record.invocationId) ledgerFailure('ledger-claim-reservation-invalid')
+        claim.commitOid = row.oid
+      } else if (record.type === 'receipt') {
+        exactKeys(record, ['schema', 'type', 'sequence', 'previousHead', 'operationKey', 'claimCommitOid', 'receipt'])
+        const claim = claims.get(record.operationKey)
+        if (!claim || !claim.commitOid || claim.receipt || claim.commitOid !== record.claimCommitOid) ledgerFailure('ledger-completion-not-monotonic')
+        validateReceipt(record.receipt, claim.record)
+        claim.receipt = record.receipt
+      } else ledgerFailure('ledger-record-type-invalid')
+    }
+    this.#lastHead = head
+    const state = { head, rows:allRows, files, claims, sequence:files.length }
+    const newest = verifiedStates.get(this.#cacheKey)
+    if (newest && !allRows.some(row => row.oid === newest.head)) ledgerFailure('ledger-head-regressed')
+    verifiedStates.set(this.#cacheKey, state)
+    return state
+  }
+
+  async #append(state, fields) {
+    if (this.#held || state.sequence >= this.#enrollment.capacity) ledgerFailure('ledger-held')
+    const record = { schema: 1, sequence: state.sequence + 1, previousHead: state.head, ...fields }
+    const text = canonicalJSON(record)
+    if (Buffer.byteLength(text) > MAX_RECORD_BYTES) ledgerFailure('ledger-record-too-large')
+    const expectedTree = ledgerTree(this.#rootBlob, [...state.files, {
+      mode: '100644', name: `${String(record.sequence).padStart(16, '0')}.json`, oid: gitObject('blob', Buffer.from(text + '\n')),
+    }])
+    // Correlation is not idempotency: GitHub does not deduplicate clientMutationId, and this append has no retry.
+    const clientMutationId = digestJSON(record)
+    try {
+      const reply = await this.#graphql(APPEND_MUTATION, { input: {
+        branch: { repositoryNameWithOwner: this.#enrollment.repository, branchName: LEDGER_BRANCH },
+        expectedHeadOid: state.head, clientMutationId,
+        message: { headline: 'release-ledger/v1', body: text },
+        fileChanges: { additions: [{ path: `entries/${String(record.sequence).padStart(16, '0')}.json`, contents: Buffer.from(text + '\n').toString('base64') }] },
+      } })
+      const result = reply.data.createCommitOnBranch
+      const commit = result?.commit
+      if (result?.clientMutationId !== clientMutationId || !OID.test(commit?.oid) || commit.oid === state.head
+          || commit.tree?.oid !== expectedTree || commit.parents?.totalCount !== 1 || commit.parents.nodes?.length !== 1
+          || commit.parents.nodes[0].oid !== state.head || commit.message?.replace(/\n$/, '') !== ENTRY_PREFIX + text) ledgerFailure('ledger-append-receipt-unverified')
+      const readback = await this.#readState()
+      if (!readback.rows.some(row => row.oid === commit.oid)) ledgerFailure('ledger-append-head-unverified')
+      return { commitOid: commit.oid, state: readback, requestId: reply.requestId }
+    } catch (error) {
+      this.#held = true
+      throw error instanceof ReleaseWriteError ? error : new ReleaseWriteError('ledger-append-unknown')
+    }
+  }
+
+  #checkPrerequisites(state, intent, body) {
+    const scope = this.#scope
+    const sameRelease = [...state.claims.values()].filter(claim => claim.record.scope.tag === scope.tag)
+    if (sameRelease.some(claim => claim.record.scope.source !== scope.source)) ledgerFailure('ledger-release-source-drift')
+    if ([...state.claims.values()].some(claim => !claim.receipt)) ledgerFailure('ledger-release-held')
+    const op = operation(intent)
+    if (op.key === 'release:publish' && intent.publication === undefined) ledgerFailure('publication-disposition-required')
+    const old = state.claims.get(operationKey(scope, intent))
+    if (old) ledgerFailure(old.record.request.digest === intent.digest ? 'ledger-operation-already-recorded' : 'ledger-operation-payload-drift')
+    if (body.length !== intent.bytes || createHash('sha256').update(body).digest('hex') !== intent.bodySha256) ledgerFailure('ledger-request-bytes-drift')
+    if (op.key === 'release:create') {
+      const payload = JSON.parse(body.toString('utf8'))
+      if (scope.producer !== 'creator' || this.#workflow.job !== 'create-release' || payload.tag_name !== scope.tag || payload.prerelease !== (releaseIdentity(scope.tag).kind !== 'stable')) ledgerFailure('ledger-creator-scope-invalid')
+      return
+    }
+    const creator = sameRelease.find(claim => operation(claim.record.request).key === 'release:create')
+    if (!creator?.receipt || creator.receipt.kind !== 'release') ledgerFailure('ledger-owned-release-required')
+    const parsed = new URL(`https://${intent.host}${intent.path}`)
+    const route = parsed.pathname.slice(`/repos/${intent.repository}/`.length)
+    const releaseId = /^releases\/([1-9][0-9]*)(?:\/assets)?$/.exec(route)?.[1]
+    if (releaseId && Number(releaseId) !== creator.receipt.id) ledgerFailure('ledger-release-identity-mismatch')
+    if (op.key.startsWith('asset:upload:')) {
+      const name = parsed.searchParams.get('name')
+      if (this.#workflow.job !== 'rename-assets' || !releaseAssets(scope.producer, scope.tag).some(asset => asset.name === name)) ledgerFailure('ledger-producer-asset-forbidden')
+    }
+    const publication = sameRelease.find(claim => operation(claim.record.request).key === 'release:publish')
+    const published = Boolean(publication)
+    if (op.key.startsWith('metadata:')) {
+      const plan = publication?.record.request.publication
+      if (!publication?.receipt || plan?.mode !== 'advance') ledgerFailure('metadata-disposition-required')
+      const payload = JSON.parse(body.toString('utf8'))
+      if (op.kind === 'tree') {
+        if (!Array.isArray(payload.tree) || payload.tree.length !== 2) ledgerFailure('metadata-disposition-mismatch')
+        for (const [path, expected] of [['state.json', plan.stateDigest], ['beta.json', plan.betaDigest]]) {
+          const entry = payload.tree.find(entry => entry.path === path)
+          if (entry?.mode !== '100644' || entry.type !== 'blob' || typeof entry.content !== 'string'
+              || createHash('sha256').update(entry.content).digest('hex') !== expected) ledgerFailure('metadata-disposition-mismatch')
+        }
+      } else if (op.kind === 'commit') {
+        const tree = sameRelease.find(claim => operation(claim.record.request).key === 'metadata:tree')
+        if (!tree?.receipt || payload.tree !== tree.receipt.sha || JSON.stringify(payload.parents) !== JSON.stringify([plan.parent])) ledgerFailure('metadata-disposition-mismatch')
+      } else if (op.kind === 'ref') {
+        const commit = sameRelease.find(claim => operation(claim.record.request).key === 'metadata:commit')
+        if (!commit?.receipt || payload.sha !== commit.receipt.sha) ledgerFailure('metadata-disposition-mismatch')
+      } else ledgerFailure('metadata-disposition-mismatch')
+    }
+    if (published && !op.key.startsWith('metadata:')) ledgerFailure('ledger-published-assets-immutable')
+    if (op.key.startsWith('metadata:') || op.key === 'release:publish' || /^asset:(rename|delete):/.test(op.key)) {
+      if (scope.producer !== 'publisher' || this.#workflow.job !== 'rename-assets') ledgerFailure('ledger-publisher-scope-required')
+    }
+    if (/^asset:(rename|delete):/.test(op.key)) {
+      const assetId = Number(route.split('/').at(-1))
+      const uploaded = sameRelease.find(claim => operation(claim.record.request).key.startsWith('asset:upload:') && claim.receipt?.id === assetId)
+      if (!uploaded) ledgerFailure('ledger-owned-asset-required')
+      if (intent.method === 'PATCH') {
+        const payload = JSON.parse(body.toString('utf8'))
+        exactKeys(payload, ['name'])
+        const original = new URL(`https://${uploaded.record.request.host}${uploaded.record.request.path}`).searchParams.get('name')
+        const allowed = releaseAssets(uploaded.record.scope.producer, scope.tag).find(asset => asset.name === original)
+        if (!allowed || payload.name !== allowed.finalName) ledgerFailure('ledger-asset-rename-forbidden')
+      }
+    }
+  }
+
+  async inspect({ fresh = true } = {}) {
+    const state = !fresh && verifiedStates.has(this.#cacheKey) ? verifiedStates.get(this.#cacheKey) : await this.#readState()
+    return { headOid: state.head, rootOid: this.#enrollment.rootOid,
+      checkpointHeadOid: this.#enrollment.checkpointHeadOid,
+      claims: [...state.claims.values()].map(claim => JSON.parse(JSON.stringify(claim))) }
+  }
+
+  async claim(intent, body) {
+    if (this.#held || !Buffer.isBuffer(body)) ledgerFailure('ledger-held')
+    validateIntent(intent, this.#enrollment)
+    const key = operationKey(this.#scope, intent)
+    if (this.#attempted.has(key)) ledgerFailure('ledger-claim-already-attempted')
+    this.#attempted.add(key)
+    await this.#verifyRun()
+    await this.#tagSource()
+    const state = await this.#readState()
+    this.#checkPrerequisites(state, intent, body)
+    if (state.sequence + 3 > this.#enrollment.capacity) ledgerFailure('ledger-capacity-completion-required')
+    // The verified reservation survives an uncertain claim append, even when that append never becomes visible.
+    const reservation = await this.#append(state, { type: 'reservation', scope: this.#scope, workflow: this.#workflow,
+      invocationId: this.#invocationId, operationKey: key, request: intent })
+    const reserved = reservation.state.claims.get(key)
+    if (!reserved || reserved.reservationCommitOid !== reservation.commitOid || reserved.commitOid
+        || reserved.record.invocationId !== this.#invocationId) ledgerFailure('ledger-reservation-not-owned')
+    const appended = await this.#append(reservation.state, { type: 'claim', reservationCommitOid: reservation.commitOid,
+      invocationId: this.#invocationId, operationKey: key })
+    const owned = appended.state.claims.get(key)
+    if (!owned || owned.commitOid !== appended.commitOid || owned.receipt || owned.record.request.digest !== intent.digest) {
+      this.#held = true
+      ledgerFailure('ledger-claim-not-owned')
+    }
+    const grant = grantAfterCommittedClaim(intent, { committed: true, kind: 'createCommitOnBranch',
+      intentDigest: intent.digest, expectedHeadOid: reservation.commitOid, commitOid: appended.commitOid })
+    Object.assign(sendGrants.get(grant), { issuer: this, key, claimCommitOid: appended.commitOid, completed: false })
+    return grant
+  }
+
+  async complete(grant, receipt) {
+    const entry = sendGrants.get(grant)
+    if (this.#held || entry?.issuer !== this || !entry.used || entry.completed) ledgerFailure('ledger-completion-grant-invalid')
+    const state = verifiedStates.get(this.#cacheKey) || await this.#readState()
+    const claim = state.claims.get(entry.key)
+    if (!claim || claim.receipt || claim.commitOid !== entry.claimCommitOid
+        || claim.record.invocationId !== this.#invocationId
+        || canonicalJSON(claim.record.workflow) !== canonicalJSON(this.#workflow)
+        || canonicalJSON(claim.record.scope) !== canonicalJSON(this.#scope)) ledgerFailure('ledger-completion-claim-invalid')
+    validateReceipt(receipt, claim.record)
+    const appended = await this.#append(state, { type: 'receipt', operationKey: entry.key, claimCommitOid: entry.claimCommitOid, receipt })
+    if (canonicalJSON(appended.state.claims.get(entry.key)?.receipt) !== canonicalJSON(receipt)) ledgerFailure('ledger-completion-readback-invalid')
+    entry.completed = true
+  }
+
+  async hold() {
+    // Every admitted send already has an incomplete GitHub claim; never manufacture a missing provider receipt.
+    this.#held = true
+  }
+}

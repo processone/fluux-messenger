@@ -75,6 +75,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -104,6 +106,9 @@ jobs:
 
       - name: SDK unit tests
         run: npm run test:run --workspace=@fluux/sdk
+
+      - name: Desktop update contracts
+        run: npm run test:desktop-updates
 
       - name: App unit tests
         run: npm run test:run --workspace=@xmpp/fluux

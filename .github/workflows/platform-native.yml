@@ -8,6 +8,24 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      desktop_update_candidates:
+        description: 'Isolated Desktop updater journeys with disposable signing; no production signing or publication'
+        type: boolean
+        default: false
+      desktop_update_diagnostic:
+        description: 'One separately consented diagnostic; never a full updater journey'
+        type: choice
+        options: ['', arm64-bootstrap, windows-pre-services]
+        default: ''
+      expected_commit:
+        description: 'Exact reviewed commit required for disposable Desktop updater journeys'
+        type: string
+        default: ''
+      versions:
+        description: 'JSON array: Stable bridge, two Betas, optional RCs, final'
+        type: string
+        default: '["0.19.1","0.20.0-beta.2","0.20.0-beta.10","0.20.0-rc.1","0.20.0"]'
   schedule:
     - cron: '37 3 * * 1'
 
@@ -16,6 +34,7 @@ permissions:
 
 jobs:
   macos:
+    if: inputs.desktop_update_candidates != true && !inputs.desktop_update_diagnostic
     name: macOS native tests
     runs-on: macos-latest
     timeout-minutes: 45
@@ -82,6 +101,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   ios:
+    if: inputs.desktop_update_candidates != true && !inputs.desktop_update_diagnostic
     name: iOS simulator build (not runtime validation)
     runs-on: macos-latest
     timeout-minutes: 60
@@ -146,6 +166,7 @@ jobs:
           if-no-files-found: error
 
   android:
+    if: inputs.desktop_update_candidates != true && !inputs.desktop_update_diagnostic
     name: Android APK build (not runtime validation)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -184,3 +205,158 @@ jobs:
           name: android-debug-${{ github.sha }}
           path: apps/fluux/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
           if-no-files-found: error
+
+  desktop-update-candidates:
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop_update_candidates == true && !inputs.desktop_update_diagnostic
+    name: Disposable updater journeys (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, windows-latest]
+        include:
+          - os: macos-15-intel
+            arch: x64
+          - os: macos-15
+            arch: arm64
+          - os: windows-latest
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - name: Require the reviewed dispatch source before setup
+        id: reviewed-source
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          SELECTED_COMMIT: ${{ github.sha }}
+        run: |
+          if [[ ! "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || [[ "$SELECTED_COMMIT" != "$EXPECTED_COMMIT" ]]; then
+            echo 'The selected workflow source is not the reviewed commit; no build or fixture setup is allowed.' >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.expected_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/fluux/src-tauri
+          save-if: false
+      - run: npm ci
+      - run: npm run build:sdk
+      - name: Install disposable Mac proof utilities
+        if: runner.os == 'macOS'
+        run: brew install xcodegen ffmpeg
+      - name: Ensure the Windows recording utility is available
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Could not install the disposable recording utility' }
+          }
+          ffmpeg -version
+          ffprobe -version
+      - name: Unit and publication protocol checks
+        run: npm run test:desktop-updates
+      - name: Build one-key legacy, bridge, preview and final candidates without production credentials
+        run: node scripts/build-disposable-update-candidates.mjs
+        env:
+          CANDIDATE_VERSIONS: ${{ inputs.versions }}
+          CANDIDATE_BASELINE_COMMIT: 904de3b3e9b4c75c7c908efa3b67b8b9f21e2421
+          CANDIDATE_OUTPUT: ${{ runner.temp }}/desktop-update-candidates
+      - name: Exercise all four native updater scenarios and restore owned resources
+        run: node scripts/run-desktop-update-proof.mjs
+        env:
+          CANDIDATE_VERSIONS: ${{ inputs.versions }}
+          CANDIDATE_OUTPUT: ${{ runner.temp }}/desktop-update-candidates
+          PROOF_OUTPUT: ${{ runner.temp }}/desktop-update-proof
+          EXPECTED_PROOF_HEAD: ${{ inputs.expected_commit }}
+          EXPECTED_PROOF_ARCH: ${{ matrix.arch }}
+      - name: Keep selected native proof only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-update-proof-${{ matrix.os }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/desktop-update-proof/*.png
+            ${{ runner.temp }}/desktop-update-proof/*.mp4
+            ${{ runner.temp }}/desktop-update-proof/*.json
+            ${{ runner.temp }}/desktop-update-proof/*.jsonl
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Keep candidate packages and exact-source provenance
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-update-candidates-${{ matrix.os }}-${{ github.sha }}
+          path: ${{ runner.temp }}/desktop-update-candidates
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop-update-diagnostic:
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop_update_diagnostic != ''
+    name: ${{ inputs.desktop_update_diagnostic }} diagnostic only
+    runs-on: ${{ inputs.desktop_update_diagnostic == 'arm64-bootstrap' && 'macos-15' || 'windows-latest' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Require the exact reviewed single diagnostic before setup
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          SELECTED_COMMIT: ${{ github.sha }}
+          SELECTED_CHECK: ${{ inputs.desktop_update_diagnostic }}
+          FULL_JOURNEY: ${{ inputs.desktop_update_candidates }}
+        run: |
+          if [[ ! "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || [[ "$SELECTED_COMMIT" != "$EXPECTED_COMMIT" ]] || [[ "$FULL_JOURNEY" == 'true' ]]; then
+            echo 'A diagnostic requires exact reviewed source and no full journey.' >&2
+            exit 1
+          fi
+          case "$SELECTED_CHECK" in arm64-bootstrap|windows-pre-services) ;; *) exit 1 ;; esac
+          case "$GITHUB_REF" in refs/heads/tmp/check-updater-diagnostics-*) ;; *) exit 1 ;; esac
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.expected_commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - name: Read the current attempt's provider job clock before native setup
+        timeout-minutes: 1
+        run: node scripts/native-tests/desktop-updates/diagnostics/run-diagnostic.mjs --clock
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DESKTOP_UPDATE_DIAGNOSTIC: ${{ inputs.desktop_update_diagnostic }}
+          EXPECTED_DIAGNOSTIC_HEAD: ${{ inputs.expected_commit }}
+      - name: Prepare only the selected diagnostic inside the active cutoff
+        timeout-minutes: 4
+        run: node scripts/native-tests/desktop-updates/diagnostics/run-diagnostic.mjs --prepare
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          DESKTOP_UPDATE_DIAGNOSTIC: ${{ inputs.desktop_update_diagnostic }}
+          EXPECTED_DIAGNOSTIC_HEAD: ${{ inputs.expected_commit }}
+      - name: Run only the selected owned diagnostic with private child output
+        timeout-minutes: 14
+        run: node scripts/native-tests/desktop-updates/diagnostics/run-diagnostic.mjs
+        env:
+          DESKTOP_UPDATE_DIAGNOSTIC: ${{ inputs.desktop_update_diagnostic }}
+          EXPECTED_DIAGNOSTIC_HEAD: ${{ inputs.expected_commit }}
+      - name: Retain allowlisted diagnostic facts only
+        if: ${{ !cancelled() }}
+        timeout-minutes: 1
+        uses: actions/upload-artifact@v7
+        with:
+          name: desktop-update-diagnostic-${{ inputs.desktop_update_diagnostic }}-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/desktop-update-diagnostic-evidence/receipt.json
+            ${{ runner.temp }}/desktop-update-diagnostic-evidence/events.jsonl
+          if-no-files-found: warn
+          retention-days: 7
