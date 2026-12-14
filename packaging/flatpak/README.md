@@ -50,3 +50,35 @@ Only submit the generated YAML, JSON source lists and modules directory.
 Keep the GitHub binary packaging path until both architectures pass and the
 source bundles have been tested. After Flathub accepts the application,
 stable releases can open update PRs in its packaging repository.
+
+## Test an installed bundle on Linux or WSL2
+
+The smoke job uses the same script on both Ubuntu architectures and locally.
+Use a normal user in Ubuntu 24.04 on Linux or WSL2, with a checkout on the
+Linux filesystem. No running desktop or WSLg display is required. Install
+the test tools once:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y flatpak dbus-daemon xvfb xauth xdotool imagemagick tesseract-ocr tesseract-ocr-eng python3
+```
+
+Download the matching `fluux-source-X64` or `fluux-source-ARM64` artifact
+from a trusted Flatpak source build. Extract it into `candidate/` and run
+from the repository root with a new output directory:
+
+```sh
+scripts/native-tests/flatpak/run.sh candidate/fluux-source.flatpak evidence
+```
+
+Allow space and network access to install the GNOME runtime from Flathub.
+Each run creates a temporary user installation and home, a private D-Bus
+session and an Xvfb display. The test checks a visible Fluux window and
+reads the English login form from its pixels with Tesseract. It stops that
+Flatpak instance, starts the installed app again with the same profile and
+repeats the check. It requires no account. This covers X11 startup and
+restart. It does not exercise sign-in, graceful quit, Wayland or the tray.
+
+Inspect `startup.png`, `restart.png`, the recognized text and the application,
+session and Xvfb logs in the output directory. GitHub Actions uploads these
+as `flatpak-smoke-X64` and `flatpak-smoke-ARM64` even on test failure.

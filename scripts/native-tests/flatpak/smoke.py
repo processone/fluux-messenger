@@ -1,4 +1,5 @@
 """Exercise a production Flatpak on the private X11 display created by run.sh."""
+from contextlib import suppress
 import os
 from pathlib import Path
 import subprocess as sp
@@ -53,7 +54,8 @@ def launch(out, name):
             raise RuntimeError(f"{name}: no rendered login form within 60 seconds")
         finally:
             if sys.exc_info()[0]:
-                sp.run(["import", "-window", "root", str(out / f"{name}-failure.png")], timeout=8)
+                with suppress(OSError, sp.TimeoutExpired):
+                    sp.run(["import", "-window", "root", str(out / f"{name}-failure.png")], timeout=8)
             if proc.poll() is None:
                 ident = instance.read_text().strip()
                 if ident.isdecimal():

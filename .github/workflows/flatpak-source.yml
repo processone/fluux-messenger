@@ -33,14 +33,14 @@ jobs:
       - run: node --test scripts/flatpak.test.mjs
       - run: node scripts/flatpak-source.mjs submission
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name != 'pull_request'
         with:
           name: flatpak-submission
           path: submission/
           if-no-files-found: error
 
   build:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name != 'pull_request'
     needs: recipe
     strategy:
       fail-fast: false
@@ -73,11 +73,7 @@ jobs:
           if-no-files-found: error
 
   smoke:
-    if: github.event_name == 'push'
-    needs: recipe
-    permissions:
-      contents: read
-      actions: read
+    needs: build
     strategy:
       fail-fast: false
       matrix:
@@ -90,14 +86,12 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
-          github-token: ${{ github.token }}
-          run-id: 49296357399
           name: fluux-source-${{ runner.arch }}
           path: candidate
       - name: Install smoke test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y flatpak dbus-daemon xvfb xauth xdotool imagemagick tesseract-ocr tesseract-ocr-eng
+          sudo apt-get install -y flatpak dbus-daemon xvfb xauth xdotool imagemagick tesseract-ocr tesseract-ocr-eng python3
       - name: Check startup and restart of installed Flatpak
         run: scripts/native-tests/flatpak/run.sh candidate/fluux-source.flatpak evidence
       - uses: actions/upload-artifact@v7
