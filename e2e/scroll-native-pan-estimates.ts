@@ -29,10 +29,10 @@ type Observation = {
   inputs: { at: number; trusted: boolean }[]
   scrolls: Scroll[]
   /** The content column's width when the pan begins, and whether an older incoming row has mounted. */
-  column: number | null; reachedOlder: boolean
+  column: number | null; reachedOlder: boolean; reachedContinuation: boolean
   final?: Metrics
 }
-type Capture = { read: () => { refreshes: Refresh[]; top: number; reachedOlder: boolean }; begin: () => Observation; stop: () => Observation }
+type Capture = { read: () => { refreshes: Refresh[]; top: number; reachedOlder: boolean; reachedContinuation: boolean }; begin: () => Observation; stop: () => Observation }
 type CaptureWindow = Window & { estimatePanCapture: Capture }
 
 const LONG = 'Older context that wraps across several lines at the full reading width, so its estimated height depends on the sampled content width. '
@@ -129,13 +129,16 @@ function installCapture(trigger: Trigger) {
   const lib = core, rowMetrics = metrics
   const readMetrics = () => ({ contentWidthPx: rowMetrics.current.contentWidthPx,
     header: rowMetrics.current.chrome.header, continuation: rowMetrics.current.chrome.continuation })
-  const sample = (): PanSample => {
+  const sample = (): PanSample & { continuation: boolean } => {
     const view = list.getBoundingClientRect()
     const anchors = [...list.querySelectorAll<HTMLElement>('.message-row')].map(row => {
       const rect = row.getBoundingClientRect()
-      return { id: row.dataset.messageRowId!, order: Number(row.closest<HTMLElement>('[data-index]')?.dataset.index), top: rect.top - view.top, bottom: rect.bottom - view.top }
+      return { row, id: row.dataset.messageRowId!, order: Number(row.closest<HTMLElement>('[data-index]')?.dataset.index), top: rect.top - view.top, bottom: rect.bottom - view.top }
     }).filter(row => row.top >= -1 && row.bottom <= view.height + 1).sort((a, b) => a.top - b.top)
-    return { at: performance.now(), top: list.scrollTop, height: list.scrollHeight, client: list.clientHeight, anchor: anchors[0] ?? null }
+    const first = anchors[0]
+    return { at: performance.now(), top: list.scrollTop, height: list.scrollHeight, client: list.clientHeight,
+      anchor: first ? { id: first.id, order: first.order, top: first.top, bottom: first.bottom } : null,
+      continuation: first?.row.querySelector('[data-msg-chrome="cont"]') != null }
   }
   // The latest window leaves the trigger's rows to the pan.
   const incoming = [...list.querySelectorAll<HTMLElement>('[data-msg-chrome]')].filter(row => !row.hasAttribute('data-msg-outgoing'))
@@ -164,13 +167,20 @@ function installCapture(trigger: Trigger) {
   list.addEventListener('scroll', onScroll, true)
   document.addEventListener('mousemove', onInput, true)
   const tick = () => {
-    if (active && data) { data.samples.push(sample()); data.reachedOlder ||= olderMounted(); frame = requestAnimationFrame(tick) }
+    if (active && data) {
+      const reading = sample()
+      data.samples.push(reading)
+      data.reachedOlder ||= olderMounted()
+      data.reachedContinuation ||= reading.continuation
+      frame = requestAnimationFrame(tick)
+    }
   }
   ;(window as unknown as CaptureWindow).estimatePanCapture = {
-    read: () => ({ refreshes: data?.refreshes ?? [], top: list.scrollTop, reachedOlder: data?.reachedOlder ?? false }),
+    read: () => ({ refreshes: data?.refreshes ?? [], top: list.scrollTop, reachedOlder: data?.reachedOlder ?? false,
+      reachedContinuation: data?.reachedContinuation ?? false }),
     begin: () => {
       data = { start: sample(), initial: readMetrics(), samples: [], refreshes: [], inputs: [], scrolls: [],
-        column: list.querySelector<HTMLElement>('[data-msg-column]')?.clientWidth ?? null, reachedOlder: olderMounted() }
+        column: list.querySelector<HTMLElement>('[data-msg-column]')?.clientWidth ?? null, reachedOlder: olderMounted(), reachedContinuation: false }
       lastTop = list.scrollTop; active = true; tick(); return data
     },
     stop: () => {
@@ -213,11 +223,14 @@ for (const kind of ['chat', 'room'] as const) {
       // Hold the button and pull upward: Chromium's own autoscroll moves the list. The newly
       // mounted row is measured by the virtualizer's own observer; nothing is resized or scrolled
       // by script.
-      await page.mouse.move(x, y - 60, { steps: 5 })
+      // The dense continuation rows are only 26 px tall in the room. Keep native motion slow
+      // enough that a catch-up step on a loaded runner does not outrun the same row budget.
+      await page.mouse.move(x, y - (trigger === 'chrome' ? 36 : 60), { steps: 5 })
       await expect.poll(async () => {
         const progress = await page.evaluate(() => (window as unknown as CaptureWindow).estimatePanCapture.read())
-        const done = trigger === 'chrome' ? chromeRecalibrations(initial, progress.refreshes).complete : progress.reachedOlder
-        return done || progress.top <= 0
+        return trigger === 'chrome'
+          ? chromeRecalibrations(initial, progress.refreshes).complete && progress.reachedContinuation
+          : progress.reachedOlder || progress.top <= 0
       }, { timeout: 60_000, intervals: [50] }).toBe(true)
       await frames(page, 60)
       const result = await page.evaluate(() => (window as unknown as CaptureWindow).estimatePanCapture.stop())
@@ -227,6 +240,7 @@ for (const kind of ['chat', 'room'] as const) {
       if (trigger === 'chrome') {
         const { changes, complete } = chromeRecalibrations(initial, result.refreshes)
         expect(complete, 'the chrome recalibration must refresh estimates during the pan').toBe(true)
+        expect(result.reachedContinuation, 'the pan reaches a fully visible continuation as its first message').toBe(true)
         for (const refresh of changes) {
           // The library's own direction flag reads null between its offset poll's idle frames, so
           // the native scroll events on both sides of the refresh carry the backward motion. One
