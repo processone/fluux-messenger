@@ -864,12 +864,12 @@ describe('SmPersistence', () => {
       expect(result).toEqual({ smState: null, joinedRooms: [] })
     })
 
-    it('should swallow storage errors', async () => {
-      mockStorage.adapter.getSessionState.mockRejectedValue(new Error('corrupt'))
+    it('reports an unavailable checkpoint when its read rejects', async () => {
+      mockStorage.adapter.getSessionState.mockRejectedValue(new Error('Checkpoint store is unavailable'))
       const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }))
 
       const result = await sm.load('user@example.com')
-      expect(result).toEqual({ smState: null, joinedRooms: [] })
+      expect(result).toEqual({ smState: null, joinedRooms: [], unavailable: true })
     })
   })
 

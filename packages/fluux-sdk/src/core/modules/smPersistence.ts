@@ -582,7 +582,7 @@ export class SmPersistence {
         return { smState: loaded, joinedRooms }
       }
     } catch {
-      // Storage errors are non-fatal
+      return { smState: null, joinedRooms: [], unavailable: true }
     }
     return { smState: null, joinedRooms: [] }
   }

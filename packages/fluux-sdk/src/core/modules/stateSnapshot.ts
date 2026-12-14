@@ -402,20 +402,22 @@ export class StateSnapshot {
       }
     }
 
+    let ready: boolean | undefined
     try {
-      const ready = await raceDeadline(hydrate(), ACCOUNT_STORAGE_WAIT_MS, () => {
+      ready = await raceDeadline(hydrate(), ACCOUNT_STORAGE_WAIT_MS, () => {
         expired = true
         return false
       })
-      if (ready === false) {
-        if (adapter.getServerInfo) discovery ??= { server: true, upload: true }
-        if (adapter.getProfile) profile ??= { avatar: true, nickname: true }
-        return result(true)
-      }
     } catch (err) {
       logInfo(`StateSnapshot: hydrate failed: ${err instanceof Error ? err.message : String(err)}`)
+      ready = false
     } finally {
       if (this.hydrating === hydration) this.hydrating = undefined
+    }
+    if (ready === false) {
+      if (adapter.getServerInfo) discovery ??= { server: true, upload: true }
+      if (adapter.getProfile) profile ??= { avatar: true, nickname: true }
+      return result(true)
     }
     return result()
   }

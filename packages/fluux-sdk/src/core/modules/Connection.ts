@@ -790,7 +790,12 @@ export class Connection extends BaseModule {
       const storedState = skipSavedSession ? undefined : await this.smPersistence.load(jid)
       throwIfCancelled()
       this.smPersistence.restoreUnconfirmed(jid)
-      if (storedState?.unavailable) effectiveSmState = undefined
+      if (skipSavedSession || storedState?.unavailable) {
+        effectiveSmState = undefined
+        effectiveJoinedRooms ??= (this.stores.room.joinedRooms() ?? [])
+          .filter(room => !room.isQuickChat)
+          .map(({ jid, nickname, password, autojoin }) => ({ jid, nickname, password, autojoin }))
+      }
       if (!effectiveSmState && storedState?.smState) {
         effectiveSmState = storedState.smState
         this.stores.console.addEvent('Loaded SM state from storage for session resumption', 'sm')

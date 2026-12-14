@@ -434,11 +434,14 @@ describe('stream management resumption against a controlled XMPP server', { time
     }
   })
 
-  it('starts fresh when a snapshot read stalls and ignores the late profile', async () => {
+  it('starts fresh and rejoins a saved room when a snapshot read stalls', async () => {
     stubSessionStorage(new Map())
     server.grant = '600'
     connectionStore.getState().setOwnNickname(null)
     const jid = 'alice@example.com'
+    const room = 'planning@conference.example.com'
+    roomStore.getState().reset()
+    const joins = () => server.seen.filter(event => event.name === 'presence' && event.attrs.to === `${room}/alice`).length
     const hold = deferred()
     const lateProfile = hold.promise.then(() => ({ accountJid: jid, nickname: 'Alice from yesterday', avatarHash: null }))
     let reading = false
@@ -446,14 +449,18 @@ describe('stream management resumption against a controlled XMPP server', { time
     client = new XMPPClient({ debug: false, shouldAutoReconnect: () => false, storageAdapter: {
       ...sessionStorageAdapter, getProfile,
     } })
-    bindStoresForTesting(client, createMockStores())
     const options = { jid, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' }
     try {
       await client.connect(options)
+      await client.rooms.joinRoom(room, 'alice')
+      await until(() => roomStore.getState().rooms.get(room)?.joined === true)
+      expect(joins()).toBe(1)
+      await client.flushStateSnapshot()
       const previous = client.getStreamManagementState()
       expect(previous).not.toBeNull()
       server.drop()
       await until(() => client.connection.getConnectionActor().getSnapshot().matches('disconnected'))
+      roomStore.getState().reset()
       reading = true
       getProfile.mockClear()
 
@@ -461,6 +468,8 @@ describe('stream management resumption against a controlled XMPP server', { time
       expect(getProfile).toHaveBeenCalledWith(jid)
       expect(server.count('resume')).toBe(0)
       expect(server.count('enable')).toBe(2)
+      await until(() => joins() >= 2, 2_000)
+      expect(joins()).toBe(2)
 
       hold.resolve()
       await lateProfile
@@ -468,8 +477,47 @@ describe('stream management resumption against a controlled XMPP server', { time
     } finally {
       hold.resolve()
       connectionStore.getState().setOwnNickname(null)
+      roomStore.getState().reset()
     }
   })
+
+  it.each(['room snapshot rejected', 'session checkpoint rejected', 'session checkpoint absent'] as const)
+    ('distinguishes an unavailable saved session from an absent checkpoint (%s)', async failure => {
+      stubSessionStorage(new Map())
+      server.grant = '600'
+      roomStore.getState().reset()
+      let returning = false
+      const getRooms = vi.fn(async () => {
+        if (returning && failure === 'room snapshot rejected') throw new Error('Room snapshot unavailable')
+        return null
+      })
+      const getSessionState = vi.fn(async (jid: string) => {
+        if (!returning || failure === 'room snapshot rejected') return sessionStorageAdapter.getSessionState(jid)
+        if (failure === 'session checkpoint rejected') throw new Error('Session checkpoint unavailable')
+        return null
+      })
+      client = new XMPPClient({ debug: false, shouldAutoReconnect: () => false, storageAdapter: {
+        ...sessionStorageAdapter, getRooms, getSessionState,
+      } })
+      bindStoresForTesting(client, createMockStores())
+      const options = { jid: 'alice@example.com', password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' }
+      await client.connect(options)
+      const previous = client.getStreamManagementState()
+      expect(previous).not.toBeNull()
+      server.drop()
+      await until(() => client.connection.getConnectionActor().getSnapshot().matches('disconnected'))
+      returning = true
+      getRooms.mockClear()
+      getSessionState.mockClear()
+
+      await client.connect({ ...options, smState: previous! })
+
+      expect(getRooms).toHaveBeenCalledWith(options.jid)
+      if (failure !== 'room snapshot rejected') expect(getSessionState).toHaveBeenCalledWith(options.jid)
+      const absent = failure === 'session checkpoint absent'
+      expect(server.count('resume')).toBe(absent ? 1 : 0)
+      expect(server.count('enable')).toBe(absent ? 1 : 2)
+    })
 
   it('asks for the configured duration and keeps a 24-hour grant: the socket drop is followed by <resume previd>', async () => {
     server.grant = '86400'
