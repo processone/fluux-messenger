@@ -6,9 +6,9 @@ export default defineConfig({
     index: 'src/index.ts',
     // React-only bundle (provider, hooks)
     'react/index': 'src/react/index.ts',
-    // Core-only bundle (XMPPClient, types - for bots/CLI)
+    // Core-only bundle (XMPPClient and the stores its default bindings update)
     'core/index': 'src/core/index.ts',
-    // Stores bundle (direct Zustand access)
+    // Standalone stores bundle (separate instances from the core client)
     'stores/index': 'src/stores/index.ts',
     // Demo bundle (dev-only DemoClient + seed helpers)
     'demo/index': 'src/demo/index.ts',
