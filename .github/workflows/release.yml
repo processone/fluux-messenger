@@ -453,7 +453,6 @@ jobs:
           # Install flatpak-builder
           sudo apt-get install -y flatpak flatpak-builder
           flatpak remote-add --user --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          flatpak install --user -y flathub org.gnome.Platform//49 org.gnome.Sdk//49
 
           VERSION="${RELEASE_TAG#v}"
           ARCH="${{ matrix.arch }}"
@@ -470,16 +469,15 @@ jobs:
 
           # Build Flatpak
           cd flatpak-build
-          flatpak-builder --user --force-clean --disable-updates --repo=repo build-dir net.processone.fluux.yaml
+          flatpak-builder --user --install-deps-from=flathub --force-clean --disable-updates --repo=repo build-dir net.processone.fluux.yaml
 
           # Create single-file bundle
           # --runtime-repo lets `flatpak install <bundle>.flatpak` auto-pull the GNOME
-          # runtime from Flathub (in the user's chosen scope) when it is missing, instead
-          # of failing with "missing org.gnome.Platform//49".
+          # runtime from Flathub (in the user's chosen scope) when it is missing.
           flatpak build-bundle --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo repo "fluux-messenger-${VERSION}-linux-${ARCH}.flatpak" net.processone.fluux
 
           # Move to dist
-          mv *.flatpak ../dist/
+          mv ./*.flatpak ../dist/
 
       - name: Stage verified release artifacts
         shell: bash

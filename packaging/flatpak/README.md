@@ -2,8 +2,8 @@
 
 GitHub Releases still uses `net.processone.fluux.yaml` to package the Linux
 executable, desktop file and icons staged by `.github/workflows/release.yml`.
-That job currently uses GNOME 49. Keep its runtime install and manifest in
-sync when upgrading it. The source build has no release credentials or
+Flatpak Builder installs the runtime and SDK specified in the manifest.
+Both builds inherit that version. The source build has no release credentials or
 publication step and does not gate GitHub releases.
 
 ## Build a Flathub candidate
@@ -27,7 +27,7 @@ cd flatpak-candidate
 The generator reads the packaging files from the checkout. It pins the
 application to HEAD and reads both lockfiles from that commit. It reuses the
 release permissions, tray modules and install commands. The generated recipe
-uses GNOME 51, Node 24 and Rust stable. Flatpak Builder downloads the
+adds Node 24 and Rust stable. Flatpak Builder downloads the
 checksum-pinned npm tarballs and crates before the offline build. Regenerate
 both source lists for every release. Unsupported registries or integrity
 formats should be reviewed before adding support.

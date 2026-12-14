@@ -60,7 +60,6 @@ const cargo = cargoSources(toml.parse(git('show', commit + ':apps/fluux/src-taur
 const base = 'packaging/flatpak'
 const filename = 'net.processone.fluux.yaml'
 const { modules, ...manifest } = YAML.parse(readFileSync(join(base, filename), 'utf8'))
-manifest['runtime-version'] = '51'
 delete manifest['appstream-compose']
 manifest['sdk-extensions'] = [
   'org.freedesktop.Sdk.Extension.node24',

@@ -16,7 +16,7 @@ test('GitHub still packages its existing binary independently', () => {
   for (const { path } of legacy.modules.at(-1).sources) {
     assert.ok(release.includes(`flatpak-build/${path}`) || release.includes(`/${path} flatpak-build/`))
   }
-  assert.ok(release.includes(`org.gnome.Platform//${legacy['runtime-version']}`))
+  assert.match(release, /flatpak-builder --user --install-deps-from=flathub .*net\.processone\.fluux\.yaml/)
   assert.ok(release.includes(`--repo=repo build-dir ${id}.yaml`))
   assert.ok(!release.includes('flatpak-source.mjs'))
 })
@@ -28,6 +28,7 @@ test('Flathub gets a standalone, commit-pinned recipe with offline dependencies'
   execFileSync(process.execPath, ['scripts/flatpak-source.mjs', output])
   const manifest = YAML.parse(read(join(output, `${id}.yaml`)))
   assert.equal(manifest['app-id'], id)
+  for (const key of ['runtime', 'runtime-version', 'sdk']) assert.equal(manifest[key], legacy[key])
   assert.deepEqual(manifest['finish-args'], legacy['finish-args'])
   assert.notEqual(manifest['appstream-compose'], false)
   assert.ok(existsSync(join(output, manifest.modules[0])))

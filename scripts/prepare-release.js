@@ -485,7 +485,7 @@ console.log(`  Generated ${CHANGELOG_MD} with ${entries.length} releases`)
 console.log('\nGenerating RELEASE_NOTES.md for auto-updater...')
 const currentEntry = entries.find(e => e.version === baseVersion)
 if (currentEntry) {
-  let releaseNotes = `## What's New in v${baseVersion}\n\n`
+  let releaseNotes = `## What's New in v${version}\n\n`
 
   for (const section of currentEntry.sections) {
     const title = sectionTitles[section.type] || section.type
