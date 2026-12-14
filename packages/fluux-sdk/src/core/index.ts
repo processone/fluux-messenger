@@ -1,8 +1,10 @@
 // Core XMPP client for advanced usage
 export { XMPPClient } from './XMPPClient'
 
-// The stores this bundle's client watches. Each bundle has its own copy, so a
-// headless consumer activates a room and edits its ignore list through these.
+// The core client's default bindings update these instances, not the ones in
+// the standalone stores bundle.
+export { connectionStore } from '../stores/connectionStore'
+export { chatStore } from '../stores/chatStore'
 export { roomStore } from '../stores/roomStore'
 export { ignoreStore } from '../stores/ignoreStore'
 export type { IgnoredUser } from '../stores/ignoreStore'

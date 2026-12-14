@@ -15,8 +15,8 @@
  *
  * - **`@fluux/sdk`** - Full SDK with React bindings (this bundle)
  * - **`@fluux/sdk/react`** - React-only: Provider, hooks (smaller bundle)
- * - **`@fluux/sdk/core`** - Core-only: XMPPClient, types (for bots/CLI/other frameworks)
- * - **`@fluux/sdk/stores`** - Direct Zustand store access
+ * - **`@fluux/sdk/core`** - XMPPClient, its exposed stores, and types (for bots/CLI/other frameworks)
+ * - **`@fluux/sdk/stores`** - Standalone Zustand stores, separate from the core client's stores
  *
  * Everything the SDK observes reaches you through one bus: `client.subscribe`,
  * or the hooks built on it. Raw stanzas have their own named door,

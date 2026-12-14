@@ -2,6 +2,8 @@
  * # Fluux SDK Stores
  *
  * Framework-agnostic state management using Zustand vanilla stores.
+ * The standalone entry point has its own store instances. When using the
+ * headless client, import its exposed stores from `@fluux/sdk/core` instead.
  *
  * ## Usage Patterns
  *

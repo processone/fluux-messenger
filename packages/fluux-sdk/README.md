@@ -108,8 +108,8 @@ The SDK is split into focused bundles for optimal tree-shaking:
 |--------|-------------|-------------|----------|
 | **Full** | `@fluux/sdk` | Complete SDK with React | React apps (default) |
 | **React** | `@fluux/sdk/react` | Provider + hooks only | Smaller React bundle |
-| **Core** | `@fluux/sdk/core` | XMPPClient + types | Bots, CLI, other frameworks |
-| **Stores** | `@fluux/sdk/stores` | Direct Zustand stores | Advanced state access |
+| **Core** | `@fluux/sdk/core` | XMPPClient, its exposed stores, and types | Bots, CLI, other frameworks |
+| **Stores** | `@fluux/sdk/stores` | Separate Zustand store instances | Standalone state access |
 
 ### React Apps
 
@@ -124,6 +124,10 @@ import { getBareJid, generateConsistentColorHex } from '@fluux/sdk'
 
 ### Headless Usage (Bots, CLI, Non-React)
 
+Import `XMPPClient` and its stores from `@fluux/sdk/core`. The standalone
+`@fluux/sdk/stores` entry point has separate instances that the core client
+does not update.
+
 Activating a room starts reading its ignore list from the server. Edits through
 `ignoreStore` take effect locally right away, but sync does not publish or retract
 an unread list. After a successful read it applies the pending edits by identifier
@@ -131,8 +135,7 @@ and keeps unrelated server entries. `client.ignore.fetchIgnoredUsersForRoom`
 rejects failed reads instead of returning an empty list. Handle that error before
 building a replacement. The direct `setIgnoredUsers` and `removeIgnoredUsers`
 methods read the room before replacing or retracting its whole item; use store
-edits to merge by identifier. Each bundle keeps its own stores, so with
-`@fluux/sdk/core` use the ones it exports:
+edits to merge by identifier:
 
 ```typescript
 import { XMPPClient, roomStore, ignoreStore } from '@fluux/sdk/core'
@@ -155,8 +158,7 @@ function ignoreSpammer() {
 ```
 
 ```typescript
-import { XMPPClient } from '@fluux/sdk/core'
-import { connectionStore, chatStore } from '@fluux/sdk/stores'
+import { XMPPClient, connectionStore, chatStore } from '@fluux/sdk/core'
 
 // Create client and connect
 const client = new XMPPClient()
@@ -166,12 +168,13 @@ await client.connect({
   server: 'example.com'
 })
 
-// Use client API
-await client.messages.sendMessage('user@example.com', 'Hello from bot!')
+// Send a message through the client API
+const recipient = 'user@example.com'
+await client.messages.sendMessage(recipient, 'Hello from bot!')
 
-// Or access stores directly
+// Read the connection status and messages from the stores the client updates
 const status = connectionStore.getState().status
-const conversations = chatStore.getState().conversations
+const messages = chatStore.getState().messages.get(recipient) ?? []
 ```
 
 FAST authentication tokens persist in `localStorage` in browsers and in
@@ -577,7 +580,10 @@ interface XmppPacket {
 
 ## Advanced: Direct Store Access
 
-For advanced use cases, you can access Zustand stores directly:
+Read the stores from the same entry point as your client or provider. For a
+headless client, see [Headless Usage](#headless-usage-bots-cli-non-react).
+If you use `XMPPProvider` from `@fluux/sdk`, import the stores from that same
+entry point. With `@fluux/sdk/react`, use its store hooks instead.
 
 ```typescript
 import {
@@ -585,7 +591,7 @@ import {
   chatStore,
   rosterStore,
   consoleStore,
-} from '@fluux/sdk/stores'
+} from '@fluux/sdk'
 
 // Access store state directly
 const status = connectionStore.getState().status
