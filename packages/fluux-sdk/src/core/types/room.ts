@@ -9,6 +9,7 @@ import type { PresenceShow } from './roster'
 import type { MentionReference } from './chat'
 import type { BaseMessage } from './message-base'
 import type { ReadPointer } from './readState'
+import type { JoinHistoryOrder } from './roomHistoryOrder'
 
 /**
  * Room affiliation level (XEP-0045).
@@ -159,6 +160,8 @@ export interface RoomMessage extends Omit<BaseMessage, 'type'> {
    * field existed, which leaves that rung as permissive as it always was.
    */
   receivedAt?: Date
+  /** XEP-0045 discussion history order within the message's displayed millisecond. */
+  joinHistoryOrder?: JoinHistoryOrder
   /**
    * XEP-0045 §7.5: true if this is a private message ("whisper") exchanged
    * with a single room occupant rather than a public room message.

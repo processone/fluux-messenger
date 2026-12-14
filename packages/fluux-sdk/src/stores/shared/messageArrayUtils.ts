@@ -6,6 +6,7 @@
  */
 
 import { compareExact, exactPosition } from './readState'
+import type { JoinHistoryOrder } from '../../core/types/roomHistoryOrder'
 import { isUnconfirmedDelivery, type XMPPStanzaError } from '../../utils/xmppError'
 import { mergedChatRetractionMask } from '../../utils/messageIdentity'
 
@@ -13,18 +14,15 @@ import { mergedChatRetractionMask } from '../../utils/messageIdentity'
  * Generic interface for messages with a timestamp.
  * Both Message and RoomMessage satisfy this interface.
  *
- * `id` and `from` are required for the timestamp-tiebreak sort below — the
- * resident array must break same-millisecond ties with the SAME total order
- * as the archive (`readState.ts`'s `compareExact`), or the two can disagree
- * about which message came second. `occupantId` is the room key's third
- * component: drop it and two occupants under one reassigned nick sort as one
- * position again.
+ * The resident array must use the same positions as the archive. Keep the
+ * room's replay order and identity discriminators when sorting its rows.
  */
 export interface TimestampedMessage {
   timestamp: Date
   id: string
   from?: string
   occupantId?: string
+  joinHistoryOrder?: JoinHistoryOrder
 }
 
 /**
@@ -199,11 +197,11 @@ export interface ArchiveIdentifiableMessage {
   stanzaId?: string
   originId?: string
   deliveryError?: XMPPStanzaError
+  joinHistoryOrder?: JoinHistoryOrder
 }
 
 /**
- * Backfill missing `stanzaId`, `originId` and personal-archive identity fields
- * onto existing in-memory messages from their archived/echoed duplicates.
+ * Merge archive identities or room history positions into in-memory duplicates.
  *
  * Outgoing messages are created with only a client `originId` and no server
  * `stanzaId` (the server assigns it on archiving). When their archived copy
@@ -228,8 +226,7 @@ export function backfillArchiveIds<T extends ArchiveIdentifiableMessage>(
   getMergeCandidates?: (incoming: T, candidates: readonly T[]) => T[],
   mergeIdentity?: (current: T, donor: T) => T,
 ): { messages: T[]; patched: T[] } {
-  // Only incoming messages that carry a stanzaId can donate one.
-  const donors = incoming.filter((m) => m.stanzaId)
+  const donors = incoming.filter(m => m.stanzaId || (mergeIdentity && m.type === 'groupchat' && m.joinHistoryOrder))
   if (donors.length === 0) return { messages: existing, patched: [] }
 
   // Index every identity key of each donor so an existing message can find its
@@ -267,14 +264,14 @@ export function backfillArchiveIds<T extends ArchiveIdentifiableMessage>(
         }
       }
     }
-    if (!donor?.stanzaId) continue
+    if (!donor) continue
     // A donor names one message: it backfills only a resident it would itself
     // be de-duplicated against.
     if (getMergeCandidates && !getMergeCandidates(donor, findMessagesSharingIdentity(existing, donor, getKeys, residentIndex)).includes(current)) continue
 
     const ownArchive = (!current.ownArchiveId || !current.ownArchiveBy) && donor.ownArchiveId && donor.ownArchiveBy
       ? { ownArchiveId: donor.ownArchiveId, ownArchiveBy: donor.ownArchiveBy } : undefined
-    const nowConfirmed = isUnconfirmedDelivery(current.deliveryError)
+    const nowConfirmed = donor.stanzaId && isUnconfirmedDelivery(current.deliveryError)
     if (current.stanzaId && !mergeIdentity && !ownArchive && !nowConfirmed) continue
     const merged: T = mergeIdentity ? mergeIdentity(current, donor) : {
       ...current,
@@ -298,19 +295,12 @@ export function backfillArchiveIds<T extends ArchiveIdentifiableMessage>(
 /**
  * Sort messages by timestamp in ascending order (oldest first).
  *
- * Same-millisecond ties break by the message cache's own tie-break key
- * (`readState.ts`'s `compareExact`), kind-discriminated: chat by `id` only,
- * room by `from`, then `id`, then the occupant-id. This is deliberately NOT a
- * generic `from`-then-`id` comparator — chat messages carry `from` too, so
- * inferring the tiebreak from field presence would silently apply the room rule
- * to chat. The resident array and archive adjudicator must agree on this order;
- * the room IndexedDB cursor stops at `id`, and every row it visits is compared
- * again here. Otherwise the read pointer (positioned in cache order) and the
- * viewport observer (walking this resident order) can disagree about which
- * message came second.
+ * {@link compareExact} uses the cache's kind-specific tie-breaks. The resident
+ * array and archive must agree so a viewport-derived read pointer names the
+ * same position in both.
  *
  * @param messages - Array of messages to sort
- * @param kind - Which tie-break rule applies (`'chat'` = id only, `'room'` = from, id, occupant)
+ * @param kind - Which cache order applies
  * @returns New sorted array (does not mutate input)
  */
 export function sortMessagesByTimestamp<T extends TimestampedMessage>(
@@ -446,9 +436,8 @@ export function prependOlderMessages<T extends TimestampedMessage>(
 
   // A backward page IS older than the resident window, but only to the
   // millisecond. A same-millisecond group can straddle the page boundary — MAM
-  // pages by archive id, not by time — and the cache breaks those ties by `id`
-  // for chat and `(from, id)` for room. Prepending without a full sort places
-  // such a sibling ahead of a resident one the cache orders first, so the
+  // pages by archive id, not by time. Prepending without the shared cache sort
+  // can place a sibling ahead of a resident one the cache orders first, so the
   // resident array stops agreeing with the cache walk. Two things then go wrong:
   // the viewport observer advances the read pointer by RESIDENT INDEX, so it can
   // move past a message the cache still counts as unread (a silent under-count,

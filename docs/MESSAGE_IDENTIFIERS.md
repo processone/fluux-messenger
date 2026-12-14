@@ -336,11 +336,22 @@ Their persisted ordering keys differ.
 `CacheOrderKey` (`packages/fluux-sdk/src/core/types/readState.ts`) is discriminated by kind.
 XEP-0313 §6.2 makes archive IDs opaque and unique only per archive; their values do not establish
 server chronology. Chat breaks same-millisecond ties by
-`id` alone; room breaks them by `from`, then `id`, the XEP-0421 occupant-id, and a final local row component. Chat
-messages also carry `from`, so a single "from then id" comparator would be wrong for chat — hence
-the discriminant. Do not generalise the two shapes into one.
+`id` alone. In a room without MAM, XEP-0045 discussion history first uses any sub-millisecond
+digits from the room's delay stamp, then wire receipt order for identical stamps. This evidence
+is captured before asynchronous processing and kept on the local row and read position. An
+identified duplicate teaches a legacy row its replay position. A later replay may refine the
+position when it actually sends a tied predecessor first; a singleton cannot replace established
+order. The join and its subject delimit that relative evidence. A saved read boundary adopts a new
+position only from its own unique row. Rows lacking replay evidence follow the replay rows at
+that millisecond. Remaining room ties compare `from`, then `id`,
+the XEP-0421 occupant-id, and a final local row component. Chat messages also carry `from`, so
+a single "from then id" comparator would be wrong for chat.
 
-The room key's third rung is §4's row/message split reaching the ORDER. `(from, id)` names a
+The extra history order does not change timestamps or make replays count as arrivals. It cannot
+reconstruct the order of already cached ties unless a later replay supplies the evidence. A bounded room cache read
+consumes the entire last timestamp group before choosing the newest or oldest rows of a replay.
+
+The occupant-id rung is §4's row/message split reaching the ORDER. `(from, id)` names a
 message, not a row: a reassigned nick puts two occupants under one `from`, and a client id carries
 no uniqueness guarantee, so two rows can share a millisecond, a `from` and an id. Without the
 occupant they compare EQUAL, and a read pointer on one silently drops the other from the unread

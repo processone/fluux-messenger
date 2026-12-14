@@ -132,7 +132,7 @@ export function appendLive<T extends TimelineMessage>(
       config.mergeIdentity,
     )
     if (patched.length === 0) return { kind: 'duplicate-unchanged', matched }
-    // A backfilled archive id can change a row's same-millisecond position, so restore cache order.
+    // Learning an archive id or replay position can move a duplicate within its millisecond.
     return { kind: 'duplicate-backfilled', messages: sortMessagesByTimestamp(backfilled, config.kind), patched }
   }
 
@@ -140,9 +140,8 @@ export function appendLive<T extends TimelineMessage>(
 
   // Sort before trimming.
   // Live arrivals land in ARRIVAL order, but the cache orders same-millisecond
-  // rows by the shared comparator (id for chat, (from, id, occupantId) for room
-  // — see `compareExact`/`makeCacheOrderKey`). The viewport observer advances the
-  // read pointer by RESIDENT INDEX, so an unsorted resident array can place a
+  // rows by the shared `compareExact` / `makeCacheOrderKey` comparator. The
+  // viewport observer advances the read pointer by index, so an unsorted array can place a
   // same-ms sibling later than the cache would — the pointer then advances
   // past it while the cache walk still counts it as unread: a silent
   // under-count, the unrecoverable direction. `sortMessagesByTimestamp` is the
@@ -230,8 +229,7 @@ export function mergeArchive<T extends TimelineMessage>(
       config.mergeIdentity,
     )
 
-    // A backfill can move a row among its same-millisecond neighbours (the archive id is part
-    // of the room order key), so restore cache order before anything relies on it.
+    // Archive identity and replay evidence can move a row within its millisecond.
     const existing = patched.length > 0 ? sortMessagesByTimestamp(backfilledExisting, config.kind) : backfilledExisting
 
     // Fetch-latest pages land at the LIVE edge and may sit entirely ABOVE the
