@@ -2,8 +2,6 @@ name: Flatpak source build
 
 on:
   workflow_dispatch:
-  push:
-    branches: [flatpak-update]
   pull_request:
     paths:
       - '.github/workflows/flatpak-source.yml'
@@ -31,14 +29,14 @@ jobs:
       - run: node --test scripts/flatpak.test.mjs
       - run: node scripts/flatpak-source.mjs submission
       - uses: actions/upload-artifact@v7
-        if: github.event_name != 'pull_request'
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: flatpak-submission
           path: submission/
           if-no-files-found: error
 
   build:
-    if: github.event_name != 'pull_request'
+    if: github.event_name == 'workflow_dispatch'
     needs: recipe
     strategy:
       fail-fast: false
