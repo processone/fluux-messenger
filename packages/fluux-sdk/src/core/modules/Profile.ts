@@ -899,18 +899,14 @@ export class Profile extends BaseModule {
   /**
    * Fetch own profile data (avatar and nickname) from PEP.
    */
-  async fetchOwnProfile(onRead?: () => void): Promise<void> {
-    const currentJid = this.deps.getCurrentJid()
-    if (!currentJid) return
+  async fetchOwnProfile(refresh?: { avatar?: () => void; nickname?: () => void; pendingOnly?: boolean }): Promise<void> {
+    if (!this.deps.getCurrentJid()) return
 
-    let avatarRead = false
-    let nicknameRead = false
     await Promise.allSettled([
-      this.fetchOwnAvatar(onRead && (() => { avatarRead = true })),
-      this.fetchOwnNickname(onRead && (() => { nicknameRead = true })),
-      this.fetchOwnProfileDetails(),
+      !refresh?.pendingOnly || refresh.avatar ? this.fetchOwnAvatar(refresh?.avatar) : undefined,
+      !refresh?.pendingOnly || refresh.nickname ? this.fetchOwnNickname(refresh?.nickname) : undefined,
+      !refresh?.pendingOnly ? this.fetchOwnProfileDetails() : undefined,
     ])
-    if (avatarRead && nicknameRead) onRead?.()
   }
 
   /**

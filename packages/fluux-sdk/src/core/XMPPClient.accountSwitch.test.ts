@@ -85,7 +85,6 @@ describe('signing in as another account without logout', () => {
     expect(connectionStore.getState()).toMatchObject({ jid: previous.jid, ownNickname: profile.nickname })
   })
 
-  // FLM-1629: retain the latest queued state, not just the preceding saved version.
   it('keeps pending snapshot writes out of the next account and restores the previous account’s saved data', async () => {
     await loadPreviousAccount()
     await client.flushStateSnapshot()
@@ -108,7 +107,6 @@ describe('signing in as another account without logout', () => {
     expect([...connectionStore.getState().ownResources.keys()]).toEqual(['MorganPhone'])
   })
 
-  // Switching away must not wait for storage, while switching back must read the newest data.
   it('waits for the outgoing profile save only when that account returns', async () => {
     await loadPreviousAccount()
     await client.flushStateSnapshot()
@@ -133,7 +131,6 @@ describe('signing in as another account without logout', () => {
     expect(connectionStore.getState().ownNickname).toBe('Morgan E.')
   })
 
-  // A Stream Management resume is not a fresh sign-in: retain the outstanding refresh across it.
   it('refreshes quarantined profile details after a second transport loss', async () => {
     client.destroy()
     const handlers = vi.spyOn(Connection.prototype, 'setConnectionSuccessHandler')
@@ -170,10 +167,89 @@ describe('signing in as another account without logout', () => {
     }
   })
 
+  it('keeps only unanswered legacy details pending after flushing and resuming in a new client', async () => {
+    const handlers = vi.spyOn(Connection.prototype, 'setConnectionSuccessHandler')
+    const nsPubsub = 'http://jabber.org/protocol/pubsub'
+    const nickNode = 'http://jabber.org/protocol/nick'
+    const metadataNode = 'urn:xmpp:avatar:metadata'
+    const uploadNs = 'urn:xmpp:http:upload:0'
+    const requested: { avatar: number; nickname: number; server: number; upload: number } = { avatar: 0, nickname: 0, server: 0, upload: 0 }
+    let answerAll = false
+    const openClient = async () => {
+      client.destroy()
+      connectionStore.getState().reset()
+      _resetStorageScopeForTesting()
+      client = new ClientWithHeldReplies({ debug: false, storageAdapter: sessionStorageAdapter })
+      vi.spyOn(client.connection, 'connect').mockResolvedValue(undefined)
+      vi.spyOn(client.contacts, 'sendInitialPresence').mockResolvedValue(undefined)
+      vi.spyOn(client.contacts, 'sendPresenceProbes').mockResolvedValue(undefined)
+      client.sendIQ.mockImplementation(async iq => {
+        const node = iq.getChild('pubsub')?.getChild('items')?.attrs.node
+        if (node === nickNode) {
+          requested.nickname++
+          return xml('iq', { type: 'result' }, xml('pubsub', { xmlns: nsPubsub }, xml('items', { node },
+            xml('item', { id: 'current' }, xml('nick', { xmlns: node }, 'Jamie Ross')))))
+        }
+        if (node === metadataNode) {
+          requested.avatar++
+          if (!answerAll) throw new Error('Transport lost before avatar metadata')
+          return xml('iq', { type: 'result' }, xml('pubsub', { xmlns: nsPubsub }, xml('items', { node })))
+        }
+        if (String(iq.attrs.id).startsWith('disco_')) {
+          requested.server++
+          return xml('iq', { type: 'result' }, xml('query', { xmlns: NS_DISCO_INFO }, xml('feature', { var: 'urn:xmpp:mam:2' })))
+        }
+        if (String(iq.attrs.id).startsWith('info_')) {
+          requested.upload++
+          if (!answerAll) throw new Error('Transport lost before upload discovery')
+          return xml('iq', { type: 'result' }, xml('query', { xmlns: NS_DISCO_INFO }, xml('feature', { var: uploadNs })))
+        }
+        return xml('iq', { type: 'result' })
+      })
+      const resume = handlers.mock.calls.at(-1)![0]
+      await client.connect(next)
+      connectionStore.getState().setStatus('online')
+      return resume
+    }
+    localStorage.setItem(`fluux:cache-marker:${next.jid}`, 'present')
+    await sessionStorageAdapter.setProfile!(next.jid, profile)
+    await sessionStorageAdapter.setServerInfo!(next.jid, server)
+    try {
+      const firstResume = await openClient()
+      await firstResume(true, undefined, 5_000)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connectionStore.getState()).toMatchObject({ ownNickname: 'Jamie Ross', ownAvatarHash: null,
+        serverInfo: { domain: 'beta.test' }, httpUploadService: null })
+      await client.flushStateSnapshot()
+
+      answerAll = true
+      const secondResume = await openClient()
+      expect(connectionStore.getState()).toMatchObject({ ownNickname: 'Jamie Ross', ownAvatarHash: null,
+        serverInfo: { domain: 'beta.test' }, httpUploadService: null })
+      await secondResume(true, undefined, 5_000)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connectionStore.getState().httpUploadService?.jid).toBe('beta.test')
+      expect(requested).toEqual({ nickname: 1, server: 1, avatar: 2, upload: 2 })
+      await client.flushStateSnapshot()
+
+      const thirdResume = await openClient()
+      await thirdResume(true, undefined, 5_000)
+      expect(requested).toEqual({ nickname: 1, server: 1, avatar: 2, upload: 2 })
+      expect(connectionStore.getState()).toMatchObject({ ownNickname: 'Jamie Ross', ownAvatarHash: null,
+        httpUploadService: { jid: 'beta.test' } })
+    } finally {
+      localStorage.removeItem(`fluux:cache-marker:${next.jid}`)
+    }
+  })
+
   it('discards nickname and upload discovery replies initiated by the previous account', async () => {
     await client.connect(previous)
     const replies = new Map<string, (reply: Element) => void>()
-    client.sendIQ.mockImplementation(iq => new Promise(resolve => { replies.set(iq.getChildElements()[0].name, resolve) }))
+    client.sendIQ.mockImplementation(iq => new Promise(resolve => {
+      const stanza = iq.getChild('pubsub') ?? iq.getChild('query')
+      if (!stanza) throw new Error('Expected a profile or discovery IQ')
+      replies.set(stanza.name, resolve)
+    }))
     const nick = client.profile.fetchOwnNickname()
     const upload = client.server.discoverHttpUploadService()
     await vi.advanceTimersByTimeAsync(0)
@@ -192,12 +268,13 @@ describe('signing in as another account without logout', () => {
     expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null })
   })
 
-  // FLM-1629: unmarked snapshots from older builds cannot prove ownership.
+  // Older clients could save across a switch, so the storage key alone cannot prove ownership.
   it.each([undefined, previous.jid])('does not hydrate or resave an unowned snapshot (%s)', async (accountJid) => {
     await client.connect(previous)
-    await sessionStorageAdapter.setProfile!(next.jid, {
+    const savedProfile = {
       ...(accountJid && { accountJid }), ...profile, ownResources: [['MorganPhone', { show: 'away', priority: 3 }]],
-    })
+    }
+    await sessionStorageAdapter.setProfile!(next.jid, savedProfile)
     await sessionStorageAdapter.setServerInfo!(next.jid, { ...(accountJid && { accountJid }), ...server })
 
     await client.connect(next)
@@ -207,11 +284,10 @@ describe('signing in as another account without logout', () => {
     })
     expect(connectionStore.getState().ownResources.size).toBe(0)
     await client.flushStateSnapshot()
-    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ accountJid: next.jid, nickname: null, avatarHash: null })
-    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null })
+    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ accountJid: next.jid, nickname: null, avatarHash: null, pending: { avatar: true, nickname: true } })
+    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null, pending: { server: true, upload: true } })
   })
 
-  // FLM-1629: completed and in-flight work from the outgoing server must not update admin state.
   it('resets admin state and ignores late admin and room-service discovery results', async () => {
     await client.connect(previous)
     const roomService = 'conference.alpha.test'
@@ -266,7 +342,6 @@ describe('signing in as another account without logout', () => {
     expect(client.sendIQ).toHaveBeenCalledOnce()
   })
 
-  // FLM-1629: discovering or registering on A must not set the next account's push state.
   it('ignores late push discovery, registration and disable replies', async () => {
     await client.connect(previous)
     const held: ((reply: Element) => void)[] = []

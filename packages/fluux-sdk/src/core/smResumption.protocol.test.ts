@@ -359,7 +359,6 @@ describe('stream management resumption against a controlled XMPP server', { time
     vi.unstubAllGlobals()
   })
 
-  // FLM-1629: a terminal loss followed by another sign-in retires only the outgoing queue.
   it('keeps unacknowledged sends under the outgoing account after a terminal loss', async () => {
     const stored = new Map<string, string>()
     stubSessionStorage(stored)

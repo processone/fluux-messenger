@@ -158,12 +158,15 @@ describe('SessionLifecycleEngine', () => {
   // Legacy snapshot refresh must survive another loss, but not retry a slice that answered.
   it('retries only unanswered legacy details when the stream resumes again', async () => {
     localStorageMock.setItem('fluux:cache-marker:me@example.com/web', '123')
-    const refresh = { server: true, upload: true, profile: true }
+    const pending = { server: true, upload: true, avatar: true, nickname: true }
+    const refresh = { pending, read: (slice: keyof typeof pending) => { pending[slice] = false } }
     let replyFromFirstStream: (() => void) | undefined
-    modules.profile.fetchOwnProfile.mockImplementationOnce((read?: () => void) => {
-      replyFromFirstStream = read
+    type ProfileReads = { avatar?: () => void; nickname?: () => void }
+    modules.profile.fetchOwnProfile.mockImplementationOnce((read?: ProfileReads) => {
+      replyFromFirstStream = read?.avatar
+      read?.nickname?.()
       return Promise.resolve()
-    }).mockImplementation(async (read?: () => void) => { read?.() })
+    }).mockImplementation(async (read?: ProfileReads) => { read?.avatar?.(); read?.nickname?.() })
     modules.discovery.fetchServerInfo.mockImplementation(async (read?: () => void) => { read?.() })
     modules.discovery.discoverHttpUploadService.mockImplementation(async (read?: () => void) => { read?.() })
 
@@ -177,6 +180,7 @@ describe('SessionLifecycleEngine', () => {
     expect(engine.isSmResumed()).toBe(true)
     expect(modules.roster.fetchRoster).not.toHaveBeenCalled()
     expect(modules.profile.fetchOwnProfile).toHaveBeenCalledTimes(2)
+    expect(modules.profile.fetchOwnProfile).toHaveBeenLastCalledWith({ avatar: expect.any(Function), nickname: undefined, pendingOnly: true })
     expect(modules.discovery.fetchServerInfo).toHaveBeenCalledOnce()
     expect(modules.discovery.discoverHttpUploadService).toHaveBeenCalledOnce()
   })

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useCallback } from 'react'
-import { connectionStore, useXMPPContext, type WebPushService, type XMPPClient } from '@fluux/sdk'
+import { connectionStore, useXMPPContext, type WebPushService } from '@fluux/sdk'
+import type { XMPPClient } from '@fluux/sdk/core'
 import { platform } from '@/platform'
 
 /**

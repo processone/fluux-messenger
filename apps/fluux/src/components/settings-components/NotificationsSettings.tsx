@@ -1,7 +1,8 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Bell, BellOff, Download, ExternalLink, Send } from 'lucide-react'
-import { useConnection, useXMPPContext, connectionStore, getDomain, type XMPPClient } from '@fluux/sdk'
+import { useConnection, useXMPPContext, connectionStore, getDomain } from '@fluux/sdk'
+import type { XMPPClient } from '@fluux/sdk/core'
 import { isMacOSDesktop } from '@/utils/tauriPlatform'
 import {
   refreshNotificationPermission,

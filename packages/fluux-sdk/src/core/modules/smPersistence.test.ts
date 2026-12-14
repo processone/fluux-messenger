@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { xml } from '@xmpp/client'
 import { SmPersistence, type SmPersistenceDeps } from './smPersistence'
 import type { StorageAdapter, SessionState } from '../types'
+import { sessionStorageAdapter } from '../../utils/sessionStorageAdapter'
 
 /** Create a mock StorageAdapter for testing. */
 function createMockStorage() {
@@ -171,6 +172,53 @@ describe('SmPersistence', () => {
 
   describe('persist', () => {
     // A held adapter read must not pair the new stream's counters with the previous account's key.
+    it.each(['logout', 'switch back'] as const)('does not publish an older save after %s', async action => {
+      const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }))
+      const jid = 'morgan@alpha.test'
+      let release!: (saved: SessionState | null) => void
+      mockStorage.adapter.getSessionState.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+      sm.updateCache('alpha-before-loss', 14, 8)
+      const oldSave = sm.persist(jid, 'web')
+
+      if (action === 'logout') {
+        sm.clearCache()
+        await sm.clear(jid)
+      } else {
+        sm.retireAccount(jid)
+        sm.updateCache('beta-online', 5, 3)
+        await sm.persist('jamie@beta.test', 'web')
+        sm.retireAccount('jamie@beta.test')
+        sm.updateCache('alpha-new-sign-in', 4, 2)
+        await sm.persist(jid, 'web')
+      }
+      release(null)
+      await oldSave
+
+      if (action === 'logout') expect(mockStorage.store.has(jid)).toBe(false)
+      else expect(mockStorage.store.get(jid)).toMatchObject({ smId: 'alpha-new-sign-in', smInbound: 4, smOutbound: 2 })
+    })
+
+    it('clears storage after an already dispatched write', async () => {
+      const jid = 'morgan@alpha.test'
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      mockStorage.adapter.setSessionState.mockImplementationOnce(async (owner, state) => {
+        await held
+        mockStorage.store.set(owner, state)
+      })
+      const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter, getJoinedRooms: () => [
+        { jid: 'planning@conference.alpha.test', nickname: 'Morgan' },
+      ] }))
+      sm.updateCache('alpha-during-logout', 18, 12)
+      const saving = sm.persist(jid, 'web')
+      sm.clearCache()
+      const clearing = sm.clear(jid)
+      release()
+      await Promise.all([saving, clearing])
+
+      expect(mockStorage.store.has(jid)).toBe(false)
+    })
+
     it('saves the original stream when the account changes during an adapter read', async () => {
       const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }))
       const previous = 'morgan@alpha.test'
@@ -338,6 +386,33 @@ describe('SmPersistence', () => {
       expect(parsed.smOutbound).toBe(11)
       expect(parsed.resource).toBe('res1')
       expect(parsed.timestamp).toEqual(expect.any(Number))
+    })
+
+    it('keeps the synchronous checkpoint ahead of a dispatched async save', async () => {
+      const jid = 'user@example.com'
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const sm = new SmPersistence(createDeps({
+        storageAdapter: {
+          ...sessionStorageAdapter,
+          setSessionState: async (account, state) => {
+            await held
+            await sessionStorageAdapter.setSessionState(account, state)
+          },
+        },
+        getJoinedRooms: () => [{ jid: 'planning@conference.example.com', nickname: 'Morgan' }],
+      }))
+      sm.updateCache('web-session', 20, 11)
+      const saving = sm.persist(jid, 'web')
+      sm.updateCache('web-session', 21, 12)
+      sm.persistNow(jid, 'web')
+      const immediate = await sessionStorageAdapter.getSessionState(jid)
+      release()
+      await saving
+      const final = await sm.load(jid)
+
+      expect(immediate).toMatchObject({ smInbound: 21, smOutbound: 12 })
+      expect(final.smState).toMatchObject({ inbound: 21, outbound: 12 })
     })
 
     it('should no-op when no cache', () => {

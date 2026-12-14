@@ -249,9 +249,10 @@ export class SessionLifecycleEngine {
     }
 
     // Replay patches the live stores; it does not refresh quarantined profile or discovery snapshots.
-    if (refresh?.profile) this.deps.profile.fetchOwnProfile(this.snapshotRead(gen, refresh, 'profile')).catch(() => {})
-    if (refresh?.server) this.deps.discovery.fetchServerInfo(this.snapshotRead(gen, refresh, 'server')).catch(() => {})
-    if (refresh?.upload) this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
+    const profileRefresh = this.snapshotProfileReads(gen, refresh)
+    if (profileRefresh) this.deps.profile.fetchOwnProfile({ ...profileRefresh, pendingOnly: true }).catch(() => {})
+    if (refresh?.pending.server) this.deps.discovery.fetchServerInfo(this.snapshotRead(gen, refresh, 'server')).catch(() => {})
+    if (refresh?.pending.upload) this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
 
     // The resumed stream keeps the rooms the store already holds (see below),
     // so a link to a room can be checked against them now.
@@ -364,12 +365,18 @@ export class SessionLifecycleEngine {
     })
   }
 
-  private snapshotRead(gen: number, refresh: SnapshotRefresh | undefined, slice: keyof SnapshotRefresh): (() => void) | undefined {
-    if (!refresh?.[slice]) return
+  private snapshotRead(gen: number, refresh: SnapshotRefresh | undefined, slice: keyof SnapshotRefresh['pending']): (() => void) | undefined {
+    if (!refresh?.pending[slice]) return
     const xmpp = this.deps.getXmpp()
     return () => {
-      if (!this.isSessionStale(gen) && this.deps.getXmpp() === xmpp) refresh[slice] = false
+      if (!this.isSessionStale(gen) && this.deps.getXmpp() === xmpp) refresh.read(slice)
     }
+  }
+
+  private snapshotProfileReads(gen: number, refresh?: SnapshotRefresh) {
+    const avatar = this.snapshotRead(gen, refresh, 'avatar')
+    const nickname = this.snapshotRead(gen, refresh, 'nickname')
+    if (avatar || nickname) return { avatar, nickname }
   }
 
   /**
@@ -473,7 +480,7 @@ export class SessionLifecycleEngine {
     })
     this.deps.push.checkSupport().catch(() => {})
     this.deps.discovery.discoverHttpUploadService(this.snapshotRead(gen, refresh, 'upload')).catch(() => {})
-    this.deps.profile.fetchOwnProfile(this.snapshotRead(gen, refresh, 'profile')).catch(() => {})
+    this.deps.profile.fetchOwnProfile(this.snapshotProfileReads(gen, refresh)).catch(() => {})
 
     await this.loadFreshSessionInputs(gen, iqTimeout)
     if (this.isSessionSuperseded(gen, 'Fresh session aborted after loading inputs')) return

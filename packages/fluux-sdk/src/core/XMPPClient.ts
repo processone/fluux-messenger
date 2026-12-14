@@ -704,6 +704,7 @@ export class XMPPClient {
     this.stateSnapshot = new StateSnapshot({
       storageAdapter: this.storageAdapter,
       getJid: () => this.currentJid ? getBareJid(this.currentJid) : null,
+      getRefresh: () => this.snapshotRefresh,
     })
     this.stateSnapshot.start()
   }
