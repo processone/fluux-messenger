@@ -65,17 +65,16 @@ jobs:
           scripts/ci-changed-scopes.sh < changed-files.txt | tee -a "$GITHUB_OUTPUT"
 
   light:
-    name: Light check (build, typecheck, lint, unit tests)
+    name: Light check (build, typecheck, lint, SDK tests)
     needs: changes
     if: needs.changes.outputs.js == 'true'
     runs-on: ubuntu-latest
-    # Usually 10 to 14 minutes, and about 16 on a slow runner. This leaves room
-    # for a slow runner and still stops a hung run.
     timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
+          ref: ${{ github.sha }}
           fetch-depth: 0
 
       - name: Setup Node.js
@@ -107,14 +106,70 @@ jobs:
       - name: SDK unit tests
         run: npm run test:run --workspace=@fluux/sdk
 
+      - name: Windows GUI harness provenance contracts
+        run: node --test scripts/native-tests/windows-gui/common.test.mjs scripts/native-tests/windows-gui/paths.test.mjs scripts/native-tests/windows-gui/workspace.test.mjs scripts/native-tests/windows-gui/launcher.test.mjs scripts/native-tests/windows-gui/daily-logs.test.mjs scripts/native-tests/linux-gui/webdriver.test.mjs scripts/test-local-windows.test.mjs
+
+      - name: Test JavaScript branch admission
+        run: node --test scripts/branch-check.test.mjs
+
+  app:
+    name: Light check (app and updater tests)
+    needs: changes
+    if: needs.changes.outputs.js == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          # Updater contracts read the real parent and a historical baseline.
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build SDK
+        run: npm run build:sdk
+
       - name: Desktop update contracts
         run: npm run test:desktop-updates
 
       - name: App unit tests
         run: npm run test:run --workspace=@xmpp/fluux
 
-      - name: Windows GUI harness provenance contracts
-        run: node --test scripts/native-tests/windows-gui/common.test.mjs scripts/native-tests/windows-gui/paths.test.mjs scripts/native-tests/windows-gui/workspace.test.mjs scripts/native-tests/windows-gui/launcher.test.mjs scripts/native-tests/windows-gui/daily-logs.test.mjs scripts/native-tests/linux-gui/webdriver.test.mjs scripts/test-local-windows.test.mjs
+  javascript-result:
+    name: Light check (JavaScript result)
+    needs: [changes, light, app]
+    # GitHub treats skipped jobs as successful checks. Read the actual outcomes
+    # even when an upstream job fails or skips, so a selected peer cannot vanish.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require both selected JavaScript jobs
+        shell: bash
+        env:
+          SCOPE_RESULT: ${{ needs.changes.result }}
+          JS_SCOPE: ${{ needs.changes.outputs.js }}
+          BUILD_RESULT: ${{ needs.light.result }}
+          APP_RESULT: ${{ needs.app.result }}
+        run: |
+          if [[ "$SCOPE_RESULT" != success || ! "$JS_SCOPE" =~ ^(true|false)$ ]]; then
+            echo 'JavaScript scope was not determined successfully.' >&2
+            exit 1
+          fi
+          if [[ "$JS_SCOPE" == true && ( "$BUILD_RESULT" != success || "$APP_RESULT" != success ) ]]; then
+            printf 'Both JavaScript checks must succeed (build and SDK: %s; app and updater: %s).\n' \
+              "${BUILD_RESULT:-missing}" "${APP_RESULT:-missing}" >&2
+            exit 1
+          fi
 
   # Informational: lists rewritten test expectations, removed protection and
   # growth of files over 2,000 lines in the job summary. It is its own job and

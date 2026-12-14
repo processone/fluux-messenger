@@ -168,9 +168,9 @@ function clearBrowserReports(groups) {
   }
 }
 
-// Feedback may arrive at most three minutes after the light check, whose JavaScript job alone
-// takes about twelve. Counting from the light run's start also charges queueing and setup.
-// Keep below the browser job's timeout-minutes, which kills the run without a test report.
+// The deadline counts queueing and setup from the light run's start. It does not
+// guarantee the feedback budget, which is measured from the last required light job.
+// Keep below the browser job's timeout, which kills the run without a test report.
 const FEEDBACK_DEADLINE_MS = 13 * 60_000
 
 function runOptions(shard, lightStarted) {
