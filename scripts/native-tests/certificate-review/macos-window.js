@@ -35,8 +35,7 @@ function run(argv) {
   const must = (condition, message) => { if (!condition) throw new Error(message) }
   const win = () => { proc.frontmost = true; return proc.windows[0] }
   const attr = (el, name) => { try { return el[name]() } catch (e) { return null } }
-  // Attributes are asked for all children of an element at once: one Apple event per element and attribute is too slow, and the app
-  // reloads itself when a first sign-in comes more than three minutes after launch.
+  // Batch Apple events so reading a large accessibility tree does not spend the driver's deadline on per-attribute round trips.
   function walk(el, found, depth) {
     if (depth > 25) return
     const kids = el.uiElements
@@ -114,8 +113,8 @@ function run(argv) {
   const reloads = () => logged(/\[Auth\] Reconnecting on page reload/)
   const record = who => { try { return JSON.stringify(JSON.parse(read(records)).entries[who] || null) } catch (e) { return 'null' } }
 
-  // A reload by the app's own wake detector signs in once more. It is counted against the server that instance was signed in to,
-  // from the app's log, so the servers' logs can still be compared exactly.
+  // The log marks attempts, not completed sign-ins. Include them in the expected count so verification still catches missing
+  // server authentications.
   let instance = null
   function quit() {
     if (!instance) return
@@ -131,8 +130,7 @@ function run(argv) {
     instance = { pid, reloads: reloads(), server: null, started: Date.now() }
     waitFor('login form', () => hasButton(T.connect), 60)
   }
-  // The wake detector's first check runs ten seconds after sign-in and measures from launch: when it can fire, let it, so the page
-  // does not reload in the middle of the next step.
+  // On older builds the first heartbeat could reload the page after a late sign-in. Let that finish before driving the next step.
   const countSignIn = name => {
     signedIn[name] = (signedIn[name] || 0) + 1
     instance.server = name

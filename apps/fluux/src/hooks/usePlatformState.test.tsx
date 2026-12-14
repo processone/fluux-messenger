@@ -130,37 +130,38 @@ vi.mock('@fluux/sdk/react', () => ({
   useContactTime: () => null, useLastActivity: vi.fn(),
 }))
 
-vi.mock('@fluux/sdk', () => ({
-  useXMPP: () => ({
-    client: {
-      notifySystemState: mockClientNotifySystemState,
-      roomReadMarkers: { refreshForegroundConsent: mockRefreshRoomConsent, suspendViewing: mockSuspendRoomViewing },
-      setClientState: mockClientSetClientState,
-      nudgeReconnect: mockClientNudgeReconnect,
-      verifyConnectionHealth: mockClientVerifyConnectionHealth,
-      handleKeepaliveTick: mockClientHandleKeepaliveTick,
-    },
-  }),
-  useSystemState: () => ({
-    notifyIdle: mockNotifyIdle,
-    notifyActive: mockNotifyActive,
-    notifySystemState: mockNotifySystemState,
-    autoAwayConfig: {
-      enabled: true,
-      idleThresholdMs: 5 * 60 * 1000,
-      checkIntervalMs: 30 * 1000,
-    },
-  }),
-  usePresence: () => ({
-    connect: mockPresenceConnect,
-    disconnect: mockPresenceDisconnect,
-  }),
-  consoleStore: {
-    getState: () => ({
-      addEvent: vi.fn(),
+vi.mock('@fluux/sdk', () => {
+  const client = {
+    notifySystemState: mockClientNotifySystemState,
+    roomReadMarkers: { refreshForegroundConsent: mockRefreshRoomConsent, suspendViewing: mockSuspendRoomViewing },
+    setClientState: mockClientSetClientState,
+    nudgeReconnect: mockClientNudgeReconnect,
+    verifyConnectionHealth: mockClientVerifyConnectionHealth,
+    handleKeepaliveTick: mockClientHandleKeepaliveTick,
+  }
+  return {
+    useXMPP: () => ({ client }),
+    useSystemState: () => ({
+      notifyIdle: mockNotifyIdle,
+      notifyActive: mockNotifyActive,
+      notifySystemState: mockNotifySystemState,
+      autoAwayConfig: {
+        enabled: true,
+        idleThresholdMs: 5 * 60 * 1000,
+        checkIntervalMs: 30 * 1000,
+      },
     }),
-  },
-}))
+    usePresence: () => ({
+      connect: mockPresenceConnect,
+      disconnect: mockPresenceDisconnect,
+    }),
+    consoleStore: {
+      getState: () => ({
+        addEvent: vi.fn(),
+      }),
+    },
+  }
+})
 
 vi.mock('@/utils/reconnectIntent', () => ({
   getReconnectIntent: () => mockGetReconnectIntent(),
@@ -455,7 +456,72 @@ describe('usePlatformState', () => {
     })
   })
 
-  describe('heartbeat during reconnecting status', () => {
+  describe('heartbeat wake detection', () => {
+    beforeEach(() => clearReloadMarker())
+    afterEach(() => clearReloadMarker())
+
+    const advanceClock = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+
+    // A signed-out wait is not a gap between active heartbeat checks.
+    it.each(['disconnected', 'online'])('does not reload after a long signed-out wait (initially %s)', async (initialStatus) => {
+      installTauriIpc()
+      mockConnectionStatus.current = initialStatus
+      const { rerender } = renderHook(() => usePlatformState())
+      if (initialStatus === 'online') {
+        await advanceClock(10_000)
+        mockConnectionStatus.current = 'disconnected'
+        rerender()
+      }
+
+      await advanceClock(200_000)
+      mockConnectionStatus.current = 'connecting'
+      rerender()
+      mockConnectionStatus.current = 'online'
+      rerender()
+      await advanceClock(10_000)
+
+      expect(readReloadMarker()).toBe(0)
+    })
+
+    // The first tick must still measure time spent actively monitoring, even if the
+    // existing connection recovered between arming and that tick.
+    it.each(['online', 'reconnecting'])('reloads after an active gap before the first tick (initially %s)', async (initialStatus) => {
+      installTauriIpc()
+      mockConnectionStatus.current = initialStatus
+      const { rerender } = renderHook(() => usePlatformState())
+
+      vi.setSystemTime(Date.now() + 200_000)
+      if (initialStatus === 'reconnecting') {
+        mockConnectionStatus.current = 'online'
+        rerender()
+      }
+      await advanceClock(10_000)
+
+      expect(readReloadMarker()).toBe(Date.now())
+    })
+
+    it('reloads on window return when reconnecting starts just before the overdue tick', async () => {
+      installTauriIpc()
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      try {
+        const { rerender } = renderHook(() => usePlatformState())
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+        await advanceClock(9_000)
+
+        vi.setSystemTime(Date.now() + 200_000)
+        mockConnectionStatus.current = 'reconnecting'
+        rerender()
+        await advanceClock(1_000)
+        expect(readReloadMarker()).toBe(0)
+
+        hidden.mockReturnValue(false)
+        await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+        expect(readReloadMarker()).toBe(Date.now())
+      } finally {
+        hidden.mockRestore()
+      }
+    })
+
     it('should NOT re-fire notifySystemState("awake") while already reconnecting', async () => {
       // Regression: previously, during a reconnect attempt the heartbeat
       // would observe macOS JS throttling as a >180s time gap and re-enter
