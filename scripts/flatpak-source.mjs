@@ -58,7 +58,7 @@ const commit = git('rev-parse', 'HEAD').trim()
 const npm = npmSources(JSON.parse(git('show', commit + ':package-lock.json')))
 const cargo = cargoSources(toml.parse(git('show', commit + ':apps/fluux/src-tauri/Cargo.lock')))
 const base = 'packaging/flatpak'
-const filename = 'net.processone.fluux.yaml'
+const filename = 'net.process_one.fluux.yaml'
 const { modules, ...manifest } = YAML.parse(readFileSync(join(base, filename), 'utf8'))
 delete manifest['appstream-compose']
 manifest['sdk-extensions'] = [
@@ -85,7 +85,7 @@ app['build-commands'].unshift(
   'cp packaging/debian/fluux-messenger.desktop .',
   'cp apps/fluux/src-tauri/icons/128x128.png fluux-messenger.png',
   'cp apps/fluux/src-tauri/icons/256x256.png fluux-messenger-256.png',
-  'cp packaging/flatpak/net.processone.fluux.metainfo.xml .',
+  'cp packaging/flatpak/net.process_one.fluux.metainfo.xml .',
 )
 
 mkdirSync(output)

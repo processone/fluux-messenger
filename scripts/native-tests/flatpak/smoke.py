@@ -6,7 +6,7 @@ import subprocess as sp
 import sys
 import time
 
-APP = "net.processone.fluux"
+APP = "net.process_one.fluux"
 
 
 def login_visible(text):

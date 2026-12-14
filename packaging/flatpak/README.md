@@ -1,6 +1,6 @@
 # Fluux Flatpak builds
 
-GitHub Releases still uses `net.processone.fluux.yaml` to package the Linux
+GitHub Releases still uses `net.process_one.fluux.yaml` to package the Linux
 executable, desktop file and icons staged by `.github/workflows/release.yml`.
 Flatpak Builder installs the runtime and SDK specified in the manifest.
 Both builds inherit that version. The source build has no release credentials or
@@ -36,13 +36,13 @@ On Linux with Flathub and org.flatpak.Builder installed, follow the
 [Flathub submission checks](https://docs.flathub.org/docs/for-app-authors/submission).
 
 ```sh
-flatpak run --command=flathub-build org.flatpak.Builder net.processone.fluux.yaml
-flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest net.processone.fluux.yaml
+flatpak run --command=flathub-build org.flatpak.Builder net.process_one.fluux.yaml
+flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest net.process_one.fluux.yaml
 flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
 ```
 
 Use a disposable Linux account or VM for testing. Both builds use
-`net.processone.fluux` and share the same application data. Check launch,
+`net.process_one.fluux` and share the same application data. Check launch,
 XMPP links, sign-in after restart, tray, notifications, uploads and downloads.
 Review the permissions including legacy data migration before submission.
 

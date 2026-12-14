@@ -90,7 +90,17 @@ pub fn renames(roots: &[PathBuf], legacy: &str, current: &str) -> Vec<Transfer> 
         .collect()
 }
 
-/// Copies out of the sandbox of the Flatpak published as `legacy`.
+/// Flatpak app IDs this app was published under before, newest first, each
+/// with the app identifier its directories inside that sandbox are named after.
+/// The Flatpak app ID differs from the app identifier because Flathub requires
+/// an ID derived from a domain the publisher controls (`process-one.net`).
+pub const PREVIOUS_FLATPAKS: [(&str, &str); 2] = [
+    ("net.processone.fluux", "net.processone.fluux"),
+    ("com.processone.fluux", "com.processone.fluux"),
+];
+
+/// Copies out of the sandbox of the Flatpak published as `app_id`, whose
+/// directories are named after `identifier`.
 ///
 /// A Flatpak only sees its own `~/.var/app/<app-id>`, so the renamed Flatpak
 /// reads the previous one's directory through a read-only `--filesystem`
@@ -98,20 +108,42 @@ pub fn renames(roots: &[PathBuf], legacy: &str, current: &str) -> Vec<Transfer> 
 /// Flatpak keeps its copy until the user uninstalls it.
 pub fn flatpak_copies(
     home: &Path,
-    legacy: &str,
+    app_id: &str,
+    identifier: &str,
     current: &str,
     data_dir: &Path,
     config_dir: &Path,
 ) -> Vec<Transfer> {
-    let previous = home.join(".var/app").join(legacy);
+    let previous = home.join(".var/app").join(app_id);
     [("data", data_dir), ("config", config_dir)]
         .into_iter()
         .map(|(sub, root)| Transfer {
-            from: previous.join(sub).join(legacy),
+            from: previous.join(sub).join(identifier),
             to: root.join(current),
             copy: true,
         })
         .collect()
+}
+
+/// Copies from the newest previous Flatpak that left data behind.
+///
+/// Only one sandbox is used: every copy targets the same directories, and a
+/// newer sandbox already holds what was migrated out of an older one.
+pub fn previous_flatpak_copies(
+    home: &Path,
+    running_app_id: &str,
+    current: &str,
+    data_dir: &Path,
+    config_dir: &Path,
+) -> Vec<Transfer> {
+    PREVIOUS_FLATPAKS
+        .iter()
+        .filter(|(app_id, _)| *app_id != running_app_id)
+        .map(|(app_id, identifier)| {
+            flatpak_copies(home, app_id, identifier, current, data_dir, config_dir)
+        })
+        .find(|copies| copies.iter().any(|transfer| transfer.from.is_dir()))
+        .unwrap_or_default()
 }
 
 /// Carries every transfer over, once.
@@ -207,6 +239,12 @@ fn copy_completed_dir(from: &Path, to: &Path, legacy: &str, timestamp: u64) -> i
     fs::create_dir(&staged)?;
     let result = (|| {
         copy_dir(from, &staged)?;
+        // A source that is itself the result of an earlier migration carries
+        // that migration's completion marker; this copy writes its own.
+        match fs::remove_file(staged.join(COPY_MARKER)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
         let mut marker = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -251,11 +289,17 @@ pub fn migrate_platform_dirs(current: &str) -> Option<DirsReport> {
         .unwrap_or_default();
 
     let mut transfers = Vec::new();
-    if std::env::var_os("FLATPAK_ID").is_some() {
+    if let Some(running_app_id) = std::env::var_os("FLATPAK_ID") {
         if let (Some(home), Some(data), Some(config)) =
             (dirs::home_dir(), dirs::data_dir(), dirs::config_dir())
         {
-            transfers.extend(flatpak_copies(&home, &legacy, current, &data, &config));
+            transfers.extend(previous_flatpak_copies(
+                &home,
+                &running_app_id.to_string_lossy(),
+                current,
+                &data,
+                &config,
+            ));
         }
     }
     transfers.extend(renames(&platform_roots(), &legacy, current));
@@ -449,7 +493,7 @@ mod tests {
         let (data, config) = (sandbox.join("data"), sandbox.join("config"));
         let marker = data.join(CURRENT);
 
-        let transfers = flatpak_copies(&home, LEGACY, CURRENT, &data, &config);
+        let transfers = flatpak_copies(&home, LEGACY, LEGACY, CURRENT, &data, &config);
         let report = migrate_dirs(&transfers, LEGACY, &marker, 3);
 
         assert!(report.errors.is_empty(), "{:?}", report.errors);
@@ -462,6 +506,103 @@ mod tests {
             "idb"
         );
         assert!(marker.join(DIRS_MARKER).exists());
+    }
+
+    const FLATHUB: &str = "net.process_one.fluux";
+
+    #[test]
+    fn copies_from_the_newest_previous_flatpak_including_an_earlier_migration_marker() {
+        let tmp = TempDir::new();
+        let home = tmp.0.join("home");
+        let apps = home.join(".var/app");
+        let newest = apps.join(CURRENT).join("data").join(CURRENT);
+        // This sandbox was itself filled by the migration out of the oldest one.
+        write(&newest.join("storage/idb"), "current messages");
+        write(&newest.join(COPY_MARKER), LEGACY);
+        write(&newest.join(DIRS_MARKER), LEGACY);
+        write(
+            &apps.join(CURRENT).join("config").join(CURRENT).join("settings"),
+            "current settings",
+        );
+        write(
+            &apps.join(LEGACY).join("data").join(LEGACY).join("storage/idb"),
+            "old messages",
+        );
+        let sandbox = apps.join(FLATHUB);
+        let (data, config) = (sandbox.join("data"), sandbox.join("config"));
+        let marker = data.join(CURRENT);
+
+        let transfers = previous_flatpak_copies(&home, FLATHUB, CURRENT, &data, &config);
+        let report = migrate_dirs(&transfers, LEGACY, &marker, 4);
+
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(read(&data.join(CURRENT).join("storage/idb")), "current messages");
+        assert_eq!(read(&config.join(CURRENT).join("settings")), "current settings");
+        assert_eq!(read(&data.join(CURRENT).join(COPY_MARKER)), LEGACY);
+        assert!(marker.join(DIRS_MARKER).exists());
+        assert_eq!(read(&newest.join("storage/idb")), "current messages");
+    }
+
+    #[test]
+    fn falls_back_to_the_oldest_flatpak_when_the_newer_one_left_nothing() {
+        let tmp = TempDir::new();
+        let home = tmp.0.join("home");
+        let apps = home.join(".var/app");
+        fs::create_dir_all(apps.join(CURRENT).join("cache")).unwrap();
+        write(
+            &apps.join(LEGACY).join("data").join(LEGACY).join("storage/idb"),
+            "old messages",
+        );
+        let sandbox = apps.join(FLATHUB);
+        let (data, config) = (sandbox.join("data"), sandbox.join("config"));
+
+        let transfers = previous_flatpak_copies(&home, FLATHUB, CURRENT, &data, &config);
+        let report = migrate_dirs(&transfers, LEGACY, &data.join(CURRENT), 5);
+
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
+        assert_eq!(read(&data.join(CURRENT).join("storage/idb")), "old messages");
+    }
+
+    #[test]
+    fn never_copies_from_the_running_flatpak_itself() {
+        let tmp = TempDir::new();
+        let home = tmp.0.join("home");
+        let apps = home.join(".var/app");
+        write(&apps.join(CURRENT).join("data").join(CURRENT).join("a"), "own");
+        write(&apps.join(LEGACY).join("data").join(LEGACY).join("a"), "old");
+        let sandbox = apps.join(CURRENT);
+
+        let transfers = previous_flatpak_copies(
+            &home,
+            CURRENT,
+            CURRENT,
+            &sandbox.join("data"),
+            &sandbox.join("config"),
+        );
+
+        assert_eq!(
+            transfers.iter().map(|t| t.from.clone()).collect::<Vec<_>>(),
+            vec![
+                apps.join(LEGACY).join("data").join(LEGACY),
+                apps.join(LEGACY).join("config").join(LEGACY),
+            ]
+        );
+    }
+
+    #[test]
+    fn copies_nothing_without_a_previous_flatpak() {
+        let tmp = TempDir::new();
+        let sandbox = tmp.0.join("home/.var/app").join(FLATHUB);
+
+        let transfers = previous_flatpak_copies(
+            &tmp.0.join("home"),
+            FLATHUB,
+            CURRENT,
+            &sandbox.join("data"),
+            &sandbox.join("config"),
+        );
+
+        assert!(transfers.is_empty());
     }
 
     #[test]
@@ -547,10 +688,14 @@ mod tests {
         }];
 
         let report = migrate_dirs(&transfers, LEGACY, &marker, 1);
+        assert!(report.errors.is_empty(), "{:?}", report.errors);
         assert_eq!(read(&unrelated), "untouched");
-        assert_eq!(report.errors.len(), 1);
-        assert_eq!(read(&to.join("data")), "current");
-        assert!(!marker.join(DIRS_MARKER).exists());
+        assert!(!fs::symlink_metadata(to.join(COPY_MARKER))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert_eq!(read(&to.join(COPY_MARKER)), LEGACY);
+        assert_eq!(read(&to.join("data")), "legacy");
     }
 
     #[cfg(unix)]

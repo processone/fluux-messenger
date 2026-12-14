@@ -7,16 +7,27 @@ import test from 'node:test'
 import toml from '@iarna/toml'
 import YAML from 'yaml'
 
-const id = 'net.processone.fluux'
+const id = 'net.process_one.fluux'
 const read = path => readFileSync(path, 'utf8')
 const legacy = YAML.parse(read(`packaging/flatpak/${id}.yaml`))
+
+test('source build, desktop entry and smoke test use the published Flatpak ID', () => {
+  const workflow = read('.github/workflows/flatpak-source.yml')
+  assert.equal(legacy['app-id'], id)
+  assert.ok(workflow.includes(`fluux-source.flatpak ${id}`))
+  assert.ok(workflow.includes(`flathub-build org.flatpak.Builder ${id}.yaml`))
+  assert.ok(read('scripts/native-tests/flatpak/smoke.py').includes(`APP = "${id}"`))
+  const metadata = read(`packaging/flatpak/${id}.metainfo.xml`)
+  assert.ok(metadata.includes(`<id>${id}</id>`))
+  assert.ok(metadata.includes(`<launchable type="desktop-id">${id}.desktop</launchable>`))
+})
 
 test('GitHub still packages its existing binary independently', () => {
   const release = read('.github/workflows/release.yml')
   for (const { path } of legacy.modules.at(-1).sources) {
     assert.ok(release.includes(`flatpak-build/${path}`) || release.includes(`/${path} flatpak-build/`))
   }
-  assert.match(release, /flatpak-builder --user --install-deps-from=flathub .*net\.processone\.fluux\.yaml/)
+  assert.match(release, /flatpak-builder --user --install-deps-from=flathub .*net\.process_one\.fluux\.yaml/)
   assert.ok(release.includes(`--repo=repo build-dir ${id}.yaml`))
   assert.ok(!release.includes('flatpak-source.mjs'))
 })

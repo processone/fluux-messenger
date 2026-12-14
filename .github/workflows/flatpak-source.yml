@@ -62,10 +62,10 @@ jobs:
       - name: Build and lint the candidate
         working-directory: submission
         run: |
-          dbus-run-session -- flatpak run --command=flathub-build org.flatpak.Builder net.processone.fluux.yaml
-          dbus-run-session -- flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest net.processone.fluux.yaml
+          dbus-run-session -- flatpak run --command=flathub-build org.flatpak.Builder net.process_one.fluux.yaml
+          dbus-run-session -- flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest net.process_one.fluux.yaml
           dbus-run-session -- flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
-          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo fluux-source.flatpak net.processone.fluux
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo fluux-source.flatpak net.process_one.fluux
       - uses: actions/upload-artifact@v7
         with:
           name: fluux-source-${{ runner.arch }}
