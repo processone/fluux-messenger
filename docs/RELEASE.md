@@ -470,8 +470,10 @@ marketing version. The desktop release jobs run
 `node scripts/desktop-release-identity.mjs "$RELEASE_TAG"` before packaging.
 
 macOS keeps numeric `X.Y.Z` marketing and bundle versions. Both Windows installer
-types use `X.Y.(64*Z + slot)` from the Stable bridge onward: Beta slots 1–31,
-release-candidate slots 32–62, final slot 63. Overflow is rejected. The metadata
+types use `X.Y.(64*Z + slot)` for channel-aware releases: Beta slots 1–31,
+release-candidate slots 32–62, final slot 63. The pre-bridge pilot already uses
+this mapping: `0.19.1-beta.1` uses `0.19.65`, `0.19.1-beta.2` uses `0.19.66`,
+and the Stable bridge uses `0.19.127`. Overflow is rejected. The metadata
 ledger rejects assigning an already used package number to another eligible
 version. Alpha stays manual and retains legacy base-version packaging; it is not
 an updater candidate. App identifiers, Windows upgrade code and data paths do not
@@ -549,11 +551,30 @@ identity, ordering, updater signature, launch and applicable operating-system
 signing/trust requirements. Shared checks and signing still need their own approval.
 
 Beta `0.19.1-beta.1` and `0.19.1-beta.2` must precede Stable `0.19.1` to exercise
-forward updates. The current publisher still requires a Stable bridge; Beta-first
-publication needs a separately reviewed, default-off exception for those exact
-tags, without fabricating a bridge or changing legacy Stable offers. This section
-does not implement or activate that exception. More Beta fixes need a reviewed
-extension of that scope.
+forward updates. The publisher has a default-off exception restricted to those
+exact tags in the production repository. For each separately approved release,
+set `DESKTOP_UPDATE_BETA_FIRST_TAG` to its exact `v`-prefixed tag and enable
+`DESKTOP_UPDATE_CHANNELS_ENABLED`. Leave `DESKTOP_UPDATE_BRIDGE_VERSION` unset.
+Do not set the next tag until the first release and its metadata are verified.
+
+The first tag requires the empty initialized metadata and Stable `0.19.0` as
+GitHub latest. The second requires the first Beta offer, its watermark and its
+sole Windows package ledger entry. The protected beta.1 publication and ref
+receipts must match the current metadata commit and both file digests.
+The pilot refuses paused or unexpected state, a wrong repository or tag
+selection, and any recorded bridge. Other releases ignore the pilot selection.
+Both releases use the normal verified draft publisher,
+never become GitHub latest, and never write a Stable manifest or bridge record.
+
+If publication succeeded but the metadata ref did not advance, reconcile the
+release and receipts before using explicit metadata continuation. It uses the
+reviewed scope and the original parent and file digests, not the current
+configuration; never
+rewind the metadata branch or retry an uncertain write. Clear
+`DESKTOP_UPDATE_BETA_FIRST_TAG` before the separately approved Stable bridge and
+use the normal bridge procedure above. Once the bridge is recorded, pilot
+activation is refused even if the variable is later set again. A further Beta
+before the bridge needs separate review and is not covered by this exception.
 
 Fix problems by publishing corrected or known-good code as a higher signed Beta,
 not by overwriting assets or lowering the feed. A feed pause does not undo an

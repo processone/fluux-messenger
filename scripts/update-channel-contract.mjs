@@ -111,7 +111,7 @@ export async function completeManifest(tag, release, readAsset, publicKey, repos
   return {version: identity.version, notes: release.body || '', pub_date: release.created_at, platforms}
 }
 
-export function advanceMetadata(current, manifest, bridgeVersion) {
+export function advanceMetadata(current, manifest, bridgeVersion, {betaFirst = false} = {}) {
   const candidate = releaseIdentity(`v${manifest.version}`)
   if (candidate.kind === 'alpha') return current
   const next = structuredClone(current)
@@ -121,7 +121,7 @@ export function advanceMetadata(current, manifest, bridgeVersion) {
   next.packages[candidate.windows] = candidate.version
   // Recording a Stable bridge is explicit; merely merging the implementation activates nothing.
   if (bridgeVersion && candidate.version === bridgeVersion && candidate.kind === 'stable') next.bridge = bridgeVersion
-  if (!next.bridge) return next
+  if (!next.bridge && !betaFirst) return next
   if (!next.watermark || compareVersions(candidate.version, next.watermark) > 0) {
     next.watermark = candidate.version
     if (!next.paused) next.beta = manifest
