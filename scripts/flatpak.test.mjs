@@ -1,0 +1,59 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+import toml from '@iarna/toml'
+import YAML from 'yaml'
+
+const id = 'net.processone.fluux'
+const read = path => readFileSync(path, 'utf8')
+const legacy = YAML.parse(read(`packaging/flatpak/${id}.yaml`))
+
+test('GitHub still packages its existing binary independently', () => {
+  const release = read('.github/workflows/release.yml')
+  for (const { path } of legacy.modules.at(-1).sources) {
+    assert.ok(release.includes(`flatpak-build/${path}`) || release.includes(`/${path} flatpak-build/`))
+  }
+  assert.ok(release.includes(`org.gnome.Platform//${legacy['runtime-version']}`))
+  assert.ok(release.includes(`--repo=repo build-dir ${id}.yaml`))
+  assert.ok(!release.includes('flatpak-source.mjs'))
+})
+
+test('Flathub gets a standalone, commit-pinned recipe with offline dependencies', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'fluux-flatpak-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const output = join(dir, 'submission')
+  execFileSync(process.execPath, ['scripts/flatpak-source.mjs', output])
+  const manifest = YAML.parse(read(join(output, `${id}.yaml`)))
+  assert.equal(manifest['app-id'], id)
+  assert.deepEqual(manifest['finish-args'], legacy['finish-args'])
+  assert.notEqual(manifest['appstream-compose'], false)
+  assert.ok(existsSync(join(output, manifest.modules[0])))
+  const app = manifest.modules.at(-1)
+  assert.deepEqual(app.sources, [
+    { type: 'git', url: 'https://github.com/processone/fluux-messenger.git',
+      commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() },
+    'npm-sources.json', 'cargo-sources.json',
+  ])
+  const commands = app['build-commands'].join('\n')
+  assert.match(commands, /npm ci --offline/)
+  assert.match(commands, /tauri build -- --no-bundle/)
+  assert.ok(commands.endsWith(legacy.modules.at(-1)['build-commands'].join('\n')))
+  const npm = JSON.parse(read(join(output, 'npm-sources.json')))
+  const pinned = file => execFileSync('git', ['show', 'HEAD:' + file], { encoding: 'utf8' })
+  const packages = Object.values(JSON.parse(pinned('package-lock.json')).packages)
+  assert.deepEqual(new Set(npm.map(x => x.url)), new Set(packages.filter(x => x.integrity).map(x => x.resolved)))
+  for (const file of npm) {
+    const integrity = packages.find(pkg => pkg.resolved === file.url).integrity
+    const hash = Buffer.from(integrity.slice(7), 'base64').toString('hex')
+    assert.equal(file.sha512, hash)
+    assert.equal(file.dest + '/' + file['dest-filename'],
+      `.npm/_cacache/content-v2/sha512/${hash.slice(0, 2)}/${hash.slice(2, 4)}/${hash.slice(4)}`)
+  }
+  const cargo = JSON.parse(read(join(output, 'cargo-sources.json')))
+  const crates = toml.parse(pinned('apps/fluux/src-tauri/Cargo.lock')).package
+  assert.deepEqual(cargo.filter(x => x.type === 'archive').map(x => x.sha256),
+    crates.filter(x => x.source).map(x => x.checksum))
+})
