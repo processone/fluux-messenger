@@ -772,10 +772,13 @@ export class Profile extends BaseModule {
   /**
    * Fetch own nickname from PEP (XEP-0172 User Nickname).
    */
-  async fetchOwnNickname(): Promise<string | null> {
+  async fetchOwnNickname(onRead?: () => void): Promise<string | null> {
     if (!this.deps.getCurrentJid()) return null
-    const nicks = await this.nickNode.getOr([], { maxItems: 1 })
-    const nick = nicks[0]
+    const { isAccountCurrent } = this.captureQuery()
+    const answer = await this.nickNode.get({ maxItems: 1 })
+    if (!isAccountCurrent()) return null
+    if (answer.status !== 'unavailable') onRead?.()
+    const nick = answer.status === 'ok' ? answer.items[0] : undefined
     if (!nick) return null
     this.deps.emitSDK('connection:own-nickname', { nickname: nick })
     return nick
@@ -792,16 +795,18 @@ export class Profile extends BaseModule {
       throw new Error('Nickname cannot be empty')
     }
 
+    const { isAccountCurrent } = this.captureQuery()
     await this.nickNode.publish(CURRENT_ITEM_ID, trimmedNickname)
-    this.deps.emitSDK('connection:own-nickname', { nickname: trimmedNickname })
+    if (isAccountCurrent()) this.deps.emitSDK('connection:own-nickname', { nickname: trimmedNickname })
   }
 
   /**
    * Clear/remove own nickname from PEP (XEP-0172).
    */
   async clearOwnNickname(): Promise<void> {
+    const { isAccountCurrent } = this.captureQuery()
     await this.nickNode.retract(CURRENT_ITEM_ID)
-    this.deps.emitSDK('connection:own-nickname', { nickname: null })
+    if (isAccountCurrent()) this.deps.emitSDK('connection:own-nickname', { nickname: null })
   }
 
   /**
@@ -894,14 +899,13 @@ export class Profile extends BaseModule {
   /**
    * Fetch own profile data (avatar and nickname) from PEP.
    */
-  async fetchOwnProfile(): Promise<void> {
-    const currentJid = this.deps.getCurrentJid()
-    if (!currentJid) return
+  async fetchOwnProfile(refresh?: { avatar?: () => void; nickname?: () => void; pendingOnly?: boolean }): Promise<void> {
+    if (!this.deps.getCurrentJid()) return
 
     await Promise.allSettled([
-      this.fetchOwnAvatar(),
-      this.fetchOwnNickname(),
-      this.fetchOwnProfileDetails(),
+      !refresh?.pendingOnly || refresh.avatar ? this.fetchOwnAvatar(refresh?.avatar) : undefined,
+      !refresh?.pendingOnly || refresh.nickname ? this.fetchOwnNickname(refresh?.nickname) : undefined,
+      !refresh?.pendingOnly ? this.fetchOwnProfileDetails() : undefined,
     ])
   }
 
@@ -909,17 +913,23 @@ export class Profile extends BaseModule {
    * Fetch own avatar from PEP (XEP-0084).
    * First queries metadata to get the hash, then fetches data.
    */
-  async fetchOwnAvatar(): Promise<void> {
+  async fetchOwnAvatar(onRead?: () => void): Promise<void> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return
 
     const bareJid = getBareJid(currentJid)
 
     let version = this.avatarState.capture(bareJid)
-    const meta = (await this.avatarMetadataNode.getOr([], { maxItems: 1 }))[0]
-    if (!version.current() || meta === undefined) return
+    const answer = await this.avatarMetadataNode.get({ maxItems: 1 })
+    if (!version.current() || answer.status === 'unavailable') return
+    const meta = answer.status === 'ok' ? answer.items[0] : undefined
+    if (meta === undefined) {
+      onRead?.()
+      return
+    }
     if (meta === null) {
       await this.applyOwnAvatarRemoval(bareJid)
+      onRead?.()
       return
     }
     version = this.avatarState.capture(bareJid, meta.hash)
@@ -929,6 +939,7 @@ export class Profile extends BaseModule {
     if (!version.current()) return
     if (cachedUrl) {
       await this.completeProfileUpdate({ event: 'connection:own-avatar', accountJid: bareJid, payload: { avatar: cachedUrl, hash: meta.hash } }, version)
+      onRead?.()
       return
     }
 
@@ -940,6 +951,7 @@ export class Profile extends BaseModule {
     const sniffedType = sniffImageMimeType(base64) ?? meta.mimeType ?? 'image/png'
     const blobUrl = await cacheAvatar(meta.hash, base64, sniffedType)
     await this.completeProfileUpdate({ event: 'connection:own-avatar', accountJid: bareJid, payload: { avatar: blobUrl, hash: meta.hash } }, version)
+    onRead?.()
   }
 
   /**

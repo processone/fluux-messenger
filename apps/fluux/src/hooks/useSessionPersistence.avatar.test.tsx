@@ -86,7 +86,7 @@ describe('cached own avatar during session reload', () => {
     vi.spyOn(client.profile, 'refreshAllAvatarBlobUrls')
     vi.spyOn(client.profile, 'fetchOwnProfile')
     saveSession(OWN, 'password', 'wss://example.com/ws')
-    await sessionStorageAdapter.setProfile!(OWN, { avatarHash: HASH, nickname: 'Me' })
+    await sessionStorageAdapter.setProfile!(OWN, { accountJid: OWN, avatarHash: HASH, nickname: 'Me' })
     localStorage.setItem(`fluux:cache-marker:${OWN}`, 'present')
   })
 

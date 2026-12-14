@@ -8,10 +8,14 @@ import { useAdmin } from './useAdmin'
 import { adminStore } from '../stores'
 import { XMPPProvider } from '../provider'
 import type { AdminCommand, AdminSession } from '../core/types'
+import { setStorageScopeJid } from '../utils/storageScope'
 import { createMockXMPPClientForHooks } from '../core/test-utils'
 
 // Create shared mock client
-const mockClient = createMockXMPPClientForHooks()
+const baseClient = createMockXMPPClientForHooks()
+const mockClient = { ...baseClient, admin: { ...baseClient.admin,
+  fetchAllUsers: vi.fn(), fetchOnlineUserJids: vi.fn(), fetchLastActivity: vi.fn(),
+} }
 
 vi.mock('../provider', async () => {
   const actual = await vi.importActual('../provider')
@@ -31,6 +35,44 @@ describe('useAdmin hook', () => {
     // Reset store state before each test
     adminStore.getState().reset()
     vi.clearAllMocks()
+  })
+
+  // The account boundary also owns paged lists, full directories and background activity updates.
+  it('keeps outgoing list replies and activity results out of the replacement admin store', async () => {
+    const previous = 'morgan@alpha.test'
+    const next = 'jamie@beta.test'
+    let users!: (reply: { users: { jid: string; username: string }[]; pagination: { count: number } }) => void
+    let rooms!: (reason: Error) => void
+    let activity!: (reply: { seconds: number; unsupported: boolean }) => void
+    mockClient.admin.fetchUserList.mockImplementationOnce(() => new Promise(resolve => { users = resolve }))
+    mockClient.admin.fetchAllUsers.mockImplementationOnce(async () => ({ users: [{ jid: 'morgan@alpha.test', username: 'morgan' }], truncated: true }))
+    mockClient.admin.fetchRoomList.mockImplementationOnce(() => new Promise((_, reject) => { rooms = reject }))
+    mockClient.admin.fetchLastActivity.mockImplementationOnce(() => new Promise(resolve => { activity = resolve }))
+    setStorageScopeJid(previous)
+    mockClient.getJid.mockReturnValue(`${previous}/web`)
+    const { result } = renderHook(() => useAdmin(), { wrapper })
+    try {
+      await act(async () => {
+        const userList = result.current.fetchUsers().catch(() => undefined)
+        const roomList = result.current.fetchRooms().catch(() => undefined)
+        const fullList = result.current.fetchAllUsers()
+        result.current.requestLastActivity('morgan@alpha.test')
+        setStorageScopeJid(next)
+        mockClient.getJid.mockReturnValue(`${next}/web`)
+        adminStore.getState().reset()
+        users({ users: [{ jid: 'morgan@alpha.test', username: 'morgan' }], pagination: { count: 1 } })
+        rooms(new Error('The previous conference service is unavailable'))
+        activity({ seconds: 731, unsupported: false })
+        await Promise.all([userList, roomList, fullList])
+      })
+      expect(result.current.userList).toMatchObject({ items: [], isLoading: false, error: null, hasFetched: false })
+      expect(result.current.roomList).toMatchObject({ items: [], isLoading: false, error: null, hasFetched: false })
+      expect(adminStore.getState().lastActivity.size).toBe(0)
+      expect(adminStore.getState().usersTruncated).toBe(false)
+    } finally {
+      setStorageScopeJid(null)
+      mockClient.getJid.mockReturnValue('user@example.com/resource')
+    }
   })
 
   describe('state reactivity', () => {

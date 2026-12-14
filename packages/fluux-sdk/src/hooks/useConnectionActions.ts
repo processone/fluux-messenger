@@ -45,8 +45,8 @@ export function useConnectionActions() {
         await client.connect(options)
         return authenticated
       } catch (err) {
-        // A request that disconnect() cancelled is not a failure of the
-        // connection: the store already says 'disconnected' and stays there.
+        // Retirement is not a connection failure. The disconnect or replacement
+        // sign-in now owns the store, including the status and error.
         if (!(err instanceof ConnectionCancelledError)) {
           const message = err instanceof Error ? err.message : 'Connection failed'
           connectionStore.getState().setStatus('error')

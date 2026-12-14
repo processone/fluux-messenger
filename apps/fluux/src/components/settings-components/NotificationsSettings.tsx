@@ -2,12 +2,13 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Bell, BellOff, Download, ExternalLink, Send } from 'lucide-react'
 import { useConnection, useXMPPContext, connectionStore, getDomain } from '@fluux/sdk'
+import type { XMPPClient } from '@fluux/sdk/core'
 import { isMacOSDesktop } from '@/utils/tauriPlatform'
 import {
   refreshNotificationPermission,
   requestNotificationPermission,
 } from '@/hooks/useNotificationPermission'
-import { isWebPushSupported, requestWebPushRegistration } from '@/hooks/useWebPush'
+import { captureWebPushService, isWebPushSupported, matchesWebPushService, requestWebPushRegistration } from '@/hooks/useWebPush'
 import { NotificationSoundSetting } from '@/platform/ios/NotificationSoundSetting'
 import { NotificationPreviewSetting } from '@/platform/ios/NotificationPreviewSetting'
 import { IosNotificationsCard } from './IosNotificationsCard'
@@ -82,15 +83,17 @@ async function openNotificationSettings(): Promise<boolean> {
   }
 }
 
-async function disableWebPush(client: any): Promise<void> {
+async function disableWebPush(client: XMPPClient): Promise<void> {
   try {
     const { webPushServices } = connectionStore.getState()
     const service = webPushServices[0]
     if (!service) return
+    const isCurrent = captureWebPushService(client, service)
 
     const swReg = await navigator.serviceWorker.ready
+    if (!isCurrent()) return
     const subscription = await swReg.pushManager.getSubscription()
-    if (!subscription) return
+    if (!subscription || !isCurrent() || !matchesWebPushService(subscription, service)) return
 
     const json = subscription.toJSON()
     const p256dh = json.keys?.p256dh
@@ -100,13 +103,13 @@ async function disableWebPush(client: any): Promise<void> {
     const notificationId = `${json.endpoint ?? subscription.endpoint}#${p256dh}#${auth}`
 
     await client.push.disableSubscription(service.appId, 'webpush', notificationId)
-    connectionStore.getState().setWebPushEnabled(false)
+    if (isCurrent()) connectionStore.getState().setWebPushEnabled(false)
   } catch (err) {
     console.error('[WebPush] Disable failed:', err)
   }
 }
 
-async function enableWebPush(client: any): Promise<void> {
+async function enableWebPush(client: XMPPClient): Promise<void> {
   connectionStore.getState().setWebPushEnabled(true)
   // If services are already known, register directly; otherwise trigger discovery first
   const { webPushServices } = connectionStore.getState()

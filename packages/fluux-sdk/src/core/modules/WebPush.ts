@@ -53,6 +53,7 @@ export class WebPush extends BaseModule {
   async queryServices(): Promise<WebPushService[]> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return []
+    const { isAccountCurrent } = this.captureQuery()
 
     const iq = xml(
       'iq',
@@ -62,6 +63,7 @@ export class WebPush extends BaseModule {
 
     try {
       const result = await this.deps.sendIQ(iq)
+      if (!isAccountCurrent()) return []
       const servicesEl = result.getChild('services', NS_P1_PUSH_WEBPUSH)
       if (!servicesEl) return []
 
@@ -81,6 +83,7 @@ export class WebPush extends BaseModule {
 
       return services
     } catch (err) {
+      if (!isAccountCurrent()) return []
       logWarn(`Web Push service query failed: ${err instanceof Error ? err.message : String(err)}`)
       this.deps.emitSDK('connection:webpush-services', { services: [] })
       return []
@@ -104,6 +107,7 @@ export class WebPush extends BaseModule {
   ): Promise<void> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) throw new Error('Not connected')
+    const { isAccountCurrent } = this.captureQuery()
 
     const iq = xml(
       'iq',
@@ -119,6 +123,7 @@ export class WebPush extends BaseModule {
 
     try {
       await this.deps.sendIQ(iq)
+      if (!isAccountCurrent()) return
       this.deps.emitSDK('connection:webpush-status', { status: 'disabled' })
       logInfo('Web Push: subscription disabled on server')
       this.deps.emitSDK('console:event', {
@@ -151,6 +156,7 @@ export class WebPush extends BaseModule {
   ): Promise<void> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) throw new Error('Not connected')
+    const { isAccountCurrent } = this.captureQuery()
 
     // Build the notification ID as endpoint#p256dh#auth
     const notificationId = `${endpoint}#${p256dh}#${auth}`
@@ -171,6 +177,7 @@ export class WebPush extends BaseModule {
 
     try {
       await this.deps.sendIQ(iq)
+      if (!isAccountCurrent()) return
       this.deps.emitSDK('connection:webpush-status', { status: 'registered' })
       logInfo('Web Push: subscription registered with server')
       this.deps.emitSDK('console:event', {

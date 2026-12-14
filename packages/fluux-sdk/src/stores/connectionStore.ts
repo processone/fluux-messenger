@@ -138,21 +138,8 @@ interface ConnectionState {
   reset: () => void
 }
 
-const initialState = {
-  status: 'disconnected' as ConnectionStatus,
-  isVerifying: false,
-  isCatchingUp: false,
-  replayOwners: 0,
-  updates: {} as ConnectionState['updates'],
-  catchUpStartedAt: null as number | null,
-  catchUpOwners: 0,
-  catchUpEpoch: 0,
-  jid: null,
-  error: null,
-  errorKind: null as ConnectionErrorKind | null,
+const initialAccountData = {
   discoveryFailure: null as DiscoveryFailure | null,
-  reconnectAttempt: 0,
-  reconnectTargetTime: null,
   serverInfo: null as ServerInfo | null,
   connectionMethod: null as ConnectionMethod | null,
   connectionSecurity: null as ConnectionSecurity | null,
@@ -167,13 +154,30 @@ const initialState = {
   webPushStatus: 'unavailable' as WebPushStatus,
   webPushServices: [] as WebPushService[],
   pushStatus: 'unknown' as PushStatus,
+  mamFulltextSearch: false,
+}
+
+const initialState = {
+  ...initialAccountData,
+  status: 'disconnected' as ConnectionStatus,
+  isVerifying: false,
+  isCatchingUp: false,
+  replayOwners: 0,
+  updates: {} as ConnectionState['updates'],
+  catchUpStartedAt: null as number | null,
+  catchUpOwners: 0,
+  catchUpEpoch: 0,
+  jid: null,
+  error: null,
+  errorKind: null as ConnectionErrorKind | null,
+  reconnectAttempt: 0,
+  reconnectTargetTime: null,
   webPushEnabled: (() => {
     try {
       const stored = localStorage.getItem('fluux-webpush-enabled')
       return stored !== null ? stored === 'true' : true
     } catch { return true }
   })(),
-  mamFulltextSearch: false,
   windowVisible: true, // Assume visible on startup
 }
 
@@ -337,5 +341,9 @@ export const connectionStore = createStore<ConnectionState>()(
     }))
   },
 })))
+
+export function resetConnectionAccountData(): void {
+  connectionStore.setState({ ...initialAccountData, ownResources: new Map() })
+}
 
 export type { ConnectionState }

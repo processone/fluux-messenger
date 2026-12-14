@@ -41,6 +41,7 @@ export class Push extends WebPush {
   async checkSupport(): Promise<boolean> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return false
+    const { isAccountCurrent } = this.captureQuery()
 
     const iq = xml(
       'iq',
@@ -56,6 +57,7 @@ export class Push extends WebPush {
     } catch (err) {
       logWarn(`Push support query failed: ${err instanceof Error ? err.message : String(err)}`)
     }
+    if (!isAccountCurrent()) return false
     this.deps.emitSDK('connection:push-status', { status: supported ? 'available' : 'unsupported' })
     return supported
   }
@@ -65,6 +67,7 @@ export class Push extends WebPush {
    * answers with the node (and secret) to pass to {@link enable}.
    */
   async registerDevice(request: PushDeviceRegistrationRequest): Promise<PushAppServerRegistration> {
+    const { isAccountCurrent } = this.captureQuery()
     const iq = xml(
       'iq',
       { type: 'set', to: request.appServer, id: `push_reg_${generateUUID()}` },
@@ -74,11 +77,13 @@ export class Push extends WebPush {
     )
 
     try {
-      const registration = parseRegistration(await this.deps.sendIQ(iq), request.appServer)
+      const result = await this.deps.sendIQ(iq)
+      if (!isAccountCurrent()) throw new DOMException('Push account changed', 'AbortError')
+      const registration = parseRegistration(result, request.appServer)
       logInfo(`Push: device registered with ${request.appServer}`)
       return registration
     } catch (err) {
-      this.reportFailure(`Push registration with ${request.appServer} failed`, err)
+      if (isAccountCurrent()) this.reportFailure(`Push registration with ${request.appServer} failed`, err)
       throw err
     }
   }
@@ -125,6 +130,7 @@ export class Push extends WebPush {
 
   /** Asks the user's server to publish notifications to the app server node. */
   async enable(registration: PushAppServerRegistration): Promise<void> {
+    const { isAccountCurrent } = this.captureQuery()
     const options = registration.secret
       ? [buildDataFormSubmit({ secret: registration.secret }, NS_PUBSUB_PUBLISH_OPTIONS)]
       : []
@@ -137,9 +143,10 @@ export class Push extends WebPush {
     try {
       await this.deps.sendIQ(iq)
     } catch (err) {
-      this.reportFailure(`Push enable via ${registration.jid} failed`, err)
+      if (isAccountCurrent()) this.reportFailure(`Push enable via ${registration.jid} failed`, err)
       throw err
     }
+    if (!isAccountCurrent()) return
     this.deps.emitSDK('connection:push-status', { status: 'enabled' })
     this.deps.emitSDK('console:event', { message: `Push enabled via ${registration.jid}`, category: 'connection' })
   }
@@ -156,6 +163,7 @@ export class Push extends WebPush {
    * Use `preserveStatus` when retiring an obsolete node while another node remains enabled.
    */
   async disable(registration: PushAppServerRegistration, timeoutMs?: number, options?: { preserveStatus?: boolean }): Promise<void> {
+    const { isAccountCurrent } = this.captureQuery()
     const iq = xml(
       'iq',
       { type: 'set', id: `push_disable_${generateUUID()}` },
@@ -163,6 +171,7 @@ export class Push extends WebPush {
     )
 
     await this.deps.sendIQ(iq, timeoutMs)
+    if (!isAccountCurrent()) return
     if (!options?.preserveStatus) this.deps.emitSDK('connection:push-status', { status: 'available' })
     this.deps.emitSDK('console:event', { message: `Push disabled via ${registration.jid}`, category: 'connection' })
   }

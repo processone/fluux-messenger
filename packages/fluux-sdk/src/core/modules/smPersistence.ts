@@ -7,12 +7,14 @@
  */
 
 import type { Client, SmOutboundQueueItem } from '@xmpp/client'
-import type { StorageAdapter, JoinedRoomInfo, SmResumptionState } from '../types'
+import type { StorageAdapter, JoinedRoomInfo, SessionState, SmResumptionState } from '../types'
 import type { ResolutionLogger } from './serverResolution'
 import { DEFAULT_SM_MAX_SECONDS, isWithinSmWindow, resolveSmWindowMs } from './smResumptionPolicy'
 import { NS_STANZA_ID } from '../namespaces'
 import { getResource } from '../jid'
 import { clearInboundAckCheckpoint, inboundAckStorageKey } from '../../utils/sessionStorageAdapter'
+import { raceDeadline } from '../../utils/deadline'
+import { ACCOUNT_STORAGE_WAIT_MS, AccountStorageWrites } from './accountStorageWrites'
 
 /**
  * The slice of the live xmpp.js client that SM capture reads.
@@ -129,6 +131,7 @@ export interface SmPersistenceDeps {
 export interface SmLoadResult {
   smState: SmStateCache | null
   joinedRooms: JoinedRoomInfo[]
+  unavailable?: true
 }
 
 /**
@@ -149,7 +152,7 @@ export class SmPersistence {
   private retrying = new Set<string>()
   private deps: SmPersistenceDeps
 
-  constructor(deps: SmPersistenceDeps) {
+  constructor(deps: SmPersistenceDeps, private readonly writes = new AccountStorageWrites()) {
     this.deps = deps
   }
 
@@ -390,6 +393,13 @@ export class SmPersistence {
     this.cache = null
   }
 
+  retireAccount(jid: string): void {
+    if (this.unacknowledged || this.unconfirmed.length > 0) {
+      this.saveUnconfirmed(jid, null)
+    }
+    this.clearCache()
+  }
+
   /** Clear cache (manual disconnect → fresh session next time). */
   clearCache(): void {
     this.cache = null
@@ -456,77 +466,88 @@ export class SmPersistence {
     return 0
   }
 
+  private saveClaims = new Map<string, symbol>()
+
+  private claimSave(jid: string) {
+    const token = Symbol()
+    this.saveClaims.set(jid, token)
+    const current = () => this.saveClaims.get(jid) === token
+    return { current, release: () => { if (current()) this.saveClaims.delete(jid) } }
+  }
+
   /**
    * Persist SM state + joined rooms to async storage.
    * Called after SM enabled/resumed events.
    */
   async persist(jid: string, resource: string): Promise<void> {
-    if (!this.deps.storageAdapter || !this.cache) {
-      return
-    }
+    const adapter = this.deps.storageAdapter
+    const state = this.sessionSnapshot(resource)
+    if (!adapter || !state) return
+    const claim = this.claimSave(jid)
     try {
-      const joinedRooms = this.deps.getJoinedRooms()
-
-      // If current joinedRooms is empty, preserve previously persisted rooms.
-      // This avoids overwriting valid room data during SM negotiation when
-      // rooms haven't joined yet (e.g. SM enabled fires before bookmark join).
-      let roomsToSave = joinedRooms
+      let joinedRooms = this.deps.getJoinedRooms()
+      // SM can be enabled before bookmarks are joined; keep the saved membership in that gap.
       if (joinedRooms.length === 0) {
-        const existing = await this.deps.storageAdapter.getSessionState(jid)
-        if (existing?.joinedRooms && existing.joinedRooms.length > 0) {
-          roomsToSave = existing.joinedRooms
-        }
+        const saved = await this.readSession(jid)
+        if (saved === undefined) return
+        joinedRooms = saved?.joinedRooms ?? []
       }
-
-      await this.deps.storageAdapter.setSessionState(jid, {
-        smId: this.cache.id,
-        ...(this.cache.boundJid ? { boundJid: this.cache.boundJid } : {}),
-        smInbound: this.cache.inbound,
-        smOutbound: this.cache.outbound,
-        smWindowMs: this.cache.windowMs,
-        smInterruptedAt: this.cache.interruptedAt,
-        resource: resource || '',
-        timestamp: this.cache.timestamp,
-        joinedRooms: roomsToSave,
+      if (!claim.current()) return
+      await this.writes.enqueue(jid, 'session', async () => {
+        if (claim.current()) await adapter.setSessionState(jid, { ...state, joinedRooms })
       })
     } catch {
       // Storage errors are non-fatal
+    } finally {
+      claim.release()
     }
   }
 
-  /**
-   * Persist SM state synchronously via sessionStorage.
-   * Used in beforeunload handler where async writes may not complete.
-   *
-   * @param jid - The user's JID (used as storage key)
-   * @param resource - The XMPP resource
-   * @param getJoinedRooms - Callback that returns rooms to persist
-   *        (may differ from deps.getJoinedRooms — beforeunload filters quickchat rooms)
-   */
+  private sessionSnapshot(resource: string): Omit<SessionState, 'joinedRooms'> | undefined {
+    const cache = this.cache
+    if (!cache) return
+    // Both the key and stream payload must be fixed before any adapter read can yield.
+    return {
+      smId: cache.id,
+      ...(cache.boundJid ? { boundJid: cache.boundJid } : {}),
+      smInbound: cache.inbound,
+      smOutbound: cache.outbound,
+      smWindowMs: cache.windowMs,
+      smInterruptedAt: cache.interruptedAt,
+      resource: resource || '',
+      timestamp: cache.timestamp,
+    }
+  }
+
+  /** Persist SM state synchronously where unload will not wait for an async save. */
   persistNow(jid: string, resource: string, joinedRooms?: JoinedRoomInfo[]): void {
-    if (!this.deps.storageAdapter || !this.cache) {
+    if (!this.deps.storageAdapter) return
+    const state = this.sessionSnapshot(resource)
+    if (!state) return
+    const data = { ...state, joinedRooms: joinedRooms ?? this.deps.getJoinedRooms() }
+    const save = () => {
+      try {
+        sessionStorage.setItem(`fluux:session:${jid}`, JSON.stringify(data))
+      } catch {
+        // Storage errors are non-fatal
+      }
+    }
+    const claim = this.claimSave(jid)
+    save()
+    if (!this.writes.pending(jid, 'session')) {
+      claim.release()
       return
     }
+    // Unload cannot wait. If the page stays alive, restate its checkpoint behind any dispatched write.
+    void this.writes.enqueue(jid, 'session', () => { if (claim.current()) save() }).finally(claim.release)
+  }
 
-    const rooms = joinedRooms ?? this.deps.getJoinedRooms()
-
-    const state = {
-      smId: this.cache.id,
-      ...(this.cache.boundJid ? { boundJid: this.cache.boundJid } : {}),
-      smInbound: this.cache.inbound,
-      smOutbound: this.cache.outbound,
-      smWindowMs: this.cache.windowMs,
-      smInterruptedAt: this.cache.interruptedAt,
-      resource: resource || '',
-      timestamp: this.cache.timestamp,
-      joinedRooms: rooms,
-    }
-    try {
-      // Direct synchronous write for beforeunload reliability
-      sessionStorage.setItem(`fluux:session:${jid}`, JSON.stringify(state))
-    } catch {
-      // Storage errors are non-fatal
-    }
+  private async readSession(jid: string): Promise<SessionState | null | undefined> {
+    const adapter = this.deps.storageAdapter
+    if (!adapter) return null
+    const ready = this.writes.ready(jid, 'session')
+    if (ready !== true && !await ready) return
+    return raceDeadline(adapter.getSessionState(jid), ACCOUNT_STORAGE_WAIT_MS, () => undefined)
   }
 
   /**
@@ -539,11 +560,9 @@ export class SmPersistence {
    * to save an empty room list, stranding the rejoin path.
    */
   async load(jid: string): Promise<SmLoadResult> {
-    if (!this.deps.storageAdapter) {
-      return { smState: null, joinedRooms: [] }
-    }
     try {
-      const state = await this.deps.storageAdapter.getSessionState(jid)
+      const state = await this.readSession(jid)
+      if (state === undefined) return { smState: null, joinedRooms: [], unavailable: true }
       if (state) {
         const joinedRooms = state.joinedRooms ?? []
         // Records saved before the window was stored keep their original ten minutes.
@@ -563,22 +582,17 @@ export class SmPersistence {
         return { smState: loaded, joinedRooms }
       }
     } catch {
-      // Storage errors are non-fatal
+      return { smState: null, joinedRooms: [], unavailable: true }
     }
     return { smState: null, joinedRooms: [] }
   }
 
   /** Clear SM state from storage (manual disconnect). */
   async clear(jid: string): Promise<void> {
+    this.saveClaims.delete(jid)
     this.writeUnconfirmed(jid, [])
     clearInboundAckCheckpoint(jid)
-    if (!this.deps.storageAdapter) {
-      return
-    }
-    try {
-      await this.deps.storageAdapter.clearSessionState(jid)
-    } catch {
-      // Storage errors are non-fatal
-    }
+    const adapter = this.deps.storageAdapter
+    if (adapter) await this.writes.enqueue(jid, 'session', () => adapter.clearSessionState(jid))
   }
 }
