@@ -3,6 +3,7 @@ import { xml } from '@xmpp/client'
 import { SmPersistence, type SmPersistenceDeps } from './smPersistence'
 import type { StorageAdapter, SessionState } from '../types'
 import { sessionStorageAdapter } from '../../utils/sessionStorageAdapter'
+import { ACCOUNT_STORAGE_WAIT_MS, AccountStorageWrites } from './accountStorageWrites'
 
 /** Create a mock StorageAdapter for testing. */
 function createMockStorage() {
@@ -317,6 +318,34 @@ describe('SmPersistence', () => {
         timestamp: expect.any(Number),
         joinedRooms: existingRooms,
       })
+    })
+
+    it.each(['profile write', 'session read'] as const)('keeps saved rejoin rooms during a stalled %s', async stalled => {
+      vi.useFakeTimers()
+      const writes = new AccountStorageWrites()
+      const jid = 'morgan@alpha.test'
+      const rooms = [{ jid: 'planning@conference.alpha.test', nickname: 'Morgan' }]
+      const stored: SessionState = { smId: 'after-pagehide', smInbound: 12, smOutbound: 8,
+        resource: 'web', timestamp: Date.now(), joinedRooms: rooms }
+      mockStorage.store.set(jid, stored)
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const unrelated = stalled === 'profile write' ? writes.enqueue(jid, 'profile', () => held) : undefined
+      if (!unrelated) mockStorage.adapter.getSessionState.mockImplementationOnce(async () => { await held; return stored })
+      const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }), writes)
+      sm.updateCache('fresh-sign-in', 5, 2)
+      try {
+        const saving = sm.persist(jid, 'web')
+        await vi.advanceTimersByTimeAsync(ACCOUNT_STORAGE_WAIT_MS)
+        await saving
+        expect(mockStorage.store.get(jid)).toMatchObject({
+          smId: stalled === 'profile write' ? 'fresh-sign-in' : 'after-pagehide', joinedRooms: rooms,
+        })
+      } finally {
+        release()
+        await unrelated
+        vi.useRealTimers()
+      }
     })
 
     it('should overwrite rooms when current joinedRooms is non-empty', async () => {

@@ -434,6 +434,43 @@ describe('stream management resumption against a controlled XMPP server', { time
     }
   })
 
+  it('starts fresh when a snapshot read stalls and ignores the late profile', async () => {
+    stubSessionStorage(new Map())
+    server.grant = '600'
+    connectionStore.getState().setOwnNickname(null)
+    const jid = 'alice@example.com'
+    const hold = deferred()
+    const lateProfile = hold.promise.then(() => ({ accountJid: jid, nickname: 'Alice from yesterday', avatarHash: null }))
+    let reading = false
+    const getProfile = vi.fn(() => reading ? lateProfile : Promise.resolve(null))
+    client = new XMPPClient({ debug: false, shouldAutoReconnect: () => false, storageAdapter: {
+      ...sessionStorageAdapter, getProfile,
+    } })
+    bindStoresForTesting(client, createMockStores())
+    const options = { jid, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web' }
+    try {
+      await client.connect(options)
+      const previous = client.getStreamManagementState()
+      expect(previous).not.toBeNull()
+      server.drop()
+      await until(() => client.connection.getConnectionActor().getSnapshot().matches('disconnected'))
+      reading = true
+      getProfile.mockClear()
+
+      await client.connect({ ...options, smState: previous! })
+      expect(getProfile).toHaveBeenCalledWith(jid)
+      expect(server.count('resume')).toBe(0)
+      expect(server.count('enable')).toBe(2)
+
+      hold.resolve()
+      await lateProfile
+      expect(connectionStore.getState().ownNickname).toBeNull()
+    } finally {
+      hold.resolve()
+      connectionStore.getState().setOwnNickname(null)
+    }
+  })
+
   it('asks for the configured duration and keeps a 24-hour grant: the socket drop is followed by <resume previd>', async () => {
     server.grant = '86400'
     await login(86_400)

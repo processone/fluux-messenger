@@ -29,7 +29,8 @@ import { rosterStore } from '../../stores/rosterStore'
 import { roomStore } from '../../stores/roomStore'
 import { connectionStore } from '../../stores/connectionStore'
 import { captureStorageScope } from '../../utils/storageScope'
-import { AccountStorageWrites, type SnapshotBucket } from './accountStorageWrites'
+import { ACCOUNT_STORAGE_WAIT_MS, AccountStorageWrites, type SnapshotBucket } from './accountStorageWrites'
+import { raceDeadline } from '../../utils/deadline'
 import {
   deserializeReadPointer,
   serializeReadPointer,
@@ -308,7 +309,7 @@ export class StateSnapshot {
    * stanzas are patches on existing state, not full snapshots, so any occupant
    * leave / presence change / message for a non-populated room is lost.
    *
-   * A stalled save leaves no safe snapshot for SM replay, so the caller starts fresh.
+   * A stalled snapshot read or save leaves no safe snapshot for SM replay, so the caller starts fresh.
    */
   async hydrate(jid: string): Promise<{ refresh?: SnapshotRefresh; unavailable?: true } | undefined> {
     const adapter = this.deps.storageAdapter
@@ -316,13 +317,15 @@ export class StateSnapshot {
     let { discovery, profile } = this.deps.getRefresh?.() ?? {}
     const hydration = this.hydrating = { jid }
     const scope = captureStorageScope()
-    const current = () => scope.isCurrent() && this.deps.getJid() === jid
+    let expired = false
+    const owns = () => scope.isCurrent() && this.deps.getJid() === jid
+    const current = () => !expired && this.hydrating === hydration && owns()
 
     const result = (unavailable?: true) => {
-      if (!current()) return
+      if (!owns()) return
       if (!discovery && !profile) return unavailable ? { unavailable } : undefined
       return { unavailable, refresh: { discovery, profile, read: (check: RefreshCheck) => {
-        if (!current()) return
+        if (!owns()) return
         // An authoritative absence can leave the store unchanged; its completion still needs saving.
         if (check === 'server' || check === 'upload') {
           if (!discovery?.[check]) return
@@ -336,12 +339,8 @@ export class StateSnapshot {
       } } }
     }
 
-    try {
-      if (!await this.writes.ready(jid)) {
-        if (adapter.getServerInfo) discovery ??= { server: true, upload: true }
-        if (adapter.getProfile) profile ??= { avatar: true, nickname: true }
-        return result(true)
-      }
+    const hydrate = async () => {
+      if (!await this.writes.ready(jid)) return false
       if (!current()) return
 
       if (adapter.getRoster && !rosterStore.getState().isLoaded) {
@@ -375,7 +374,7 @@ export class StateSnapshot {
         if (saved?.accountJid === jid) {
           if (saved.serverInfo) conn.setServerInfo(saved.serverInfo)
           if (saved.httpUploadService) conn.setHttpUploadService(saved.httpUploadService)
-          discovery ??= saved.pending ?? (saved.serverInfo ? undefined : { server: true, upload: true })
+          discovery ??= saved.pending ? { ...saved.pending } : saved.serverInfo ? undefined : { server: true, upload: true }
         } else {
           discovery ??= { server: true, upload: true }
         }
@@ -396,10 +395,22 @@ export class StateSnapshot {
               conn.updateOwnResource(resource, p.show, p.priority, p.status, p.lastInteraction, p.client)
             }
           }
-          profile ??= saved.pending ?? (saved.nickname || saved.avatarHash ? undefined : { avatar: true, nickname: true })
+          profile ??= saved.pending ? { ...saved.pending } : (saved.nickname || saved.avatarHash ? undefined : { avatar: true, nickname: true })
         } else {
           profile ??= { avatar: true, nickname: true }
         }
+      }
+    }
+
+    try {
+      const ready = await raceDeadline(hydrate(), ACCOUNT_STORAGE_WAIT_MS, () => {
+        expired = true
+        return false
+      })
+      if (ready === false) {
+        if (adapter.getServerInfo) discovery ??= { server: true, upload: true }
+        if (adapter.getProfile) profile ??= { avatar: true, nickname: true }
+        return result(true)
       }
     } catch (err) {
       logInfo(`StateSnapshot: hydrate failed: ${err instanceof Error ? err.message : String(err)}`)

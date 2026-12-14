@@ -9,7 +9,7 @@ import { rosterStore } from '../../stores/rosterStore'
 import { roomStore } from '../../stores/roomStore'
 import { connectionStore } from '../../stores/connectionStore'
 import { makeReadPointer } from '../../stores/shared/readPointer'
-import { StateSnapshot } from './stateSnapshot'
+import { StateSnapshot, type SnapshotRefresh } from './stateSnapshot'
 import { sessionStorageAdapter } from '../../utils/sessionStorageAdapter'
 
 interface MemoryStore {
@@ -470,6 +470,37 @@ describe('StateSnapshot', () => {
       expect(connectionStore.getState()).toMatchObject({ ownNickname: null, ownAvatarHash: null })
       expect(connectionStore.getState().ownResources.size).toBe(0)
       sessionStorage.clear()
+    })
+
+    it('keeps saved reply flags pending until the matching profile and server writes finish', async () => {
+      const jid = 'user@example.com'
+      const profile = { accountJid: jid, nickname: null, avatarHash: null, pending: { avatar: true, nickname: true } }
+      const discovery = { accountJid: jid, serverInfo: null, httpUploadService: null, pending: { server: true, upload: true } }
+      adapterData.store.set(jid, { profile, serverInfo: discovery })
+      let release!: () => void
+      const held = new Promise<void>(resolve => { release = resolve })
+      const adapter: StorageAdapter = {
+        ...adapterData.adapter,
+        setProfile: async (account, value) => { await held; await adapterData.adapter.setProfile!(account, value) },
+        setServerInfo: async (account, value) => { await held; await adapterData.adapter.setServerInfo!(account, value) },
+      }
+      let refresh: SnapshotRefresh | undefined
+      snapshot = new StateSnapshot({ storageAdapter: adapter, getJid: () => jid, getRefresh: () => refresh })
+      refresh = (await snapshot.hydrate(jid))?.refresh
+      connectionStore.getState().setOwnNickname('Morgan Ellis')
+      connectionStore.getState().setHttpUploadService({ jid: 'upload.example.com', maxFileSize: 20_971_520 })
+      refresh?.read('nickname')
+      refresh?.read('upload')
+      const flushing = snapshot.flush()
+      try {
+        expect(await adapter.getProfile!(jid)).toMatchObject({ nickname: null, pending: { nickname: true } })
+        expect(await adapter.getServerInfo!(jid)).toMatchObject({ httpUploadService: null, pending: { upload: true } })
+      } finally {
+        release()
+        await flushing
+      }
+      expect(await adapter.getProfile!(jid)).toMatchObject({ nickname: 'Morgan Ellis', pending: { nickname: false } })
+      expect(await adapter.getServerInfo!(jid)).toMatchObject({ httpUploadService: { jid: 'upload.example.com' }, pending: { upload: false } })
     })
 
     it('is a no-op when storage is empty', async () => {

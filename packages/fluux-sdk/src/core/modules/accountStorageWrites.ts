@@ -30,13 +30,20 @@ export class AccountStorageWrites {
     return pending
   }
 
-  ready(jid: string): boolean | Promise<boolean> {
+  ready(jid: string, bucket?: Bucket): boolean | Promise<boolean> {
     jid = getBareJid(jid)
-    if (!this.accounts.has(jid)) return true
+    const tail = () => {
+      const writes = this.accounts.get(jid)
+      return bucket ? writes?.get(bucket) : writes && Promise.all(writes.values())
+    }
+    let pending = tail()
+    if (!pending) return true
     let waiting = true
     const drain = async () => {
-      let buckets: Map<Bucket, Promise<void>> | undefined
-      while (waiting && (buckets = this.accounts.get(jid))) await Promise.all(buckets.values())
+      while (waiting && pending) {
+        await pending
+        pending = tail()
+      }
       return waiting
     }
     return raceDeadline(drain(), ACCOUNT_STORAGE_WAIT_MS, () => (waiting = false))

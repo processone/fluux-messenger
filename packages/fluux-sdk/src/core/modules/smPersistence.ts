@@ -488,10 +488,9 @@ export class SmPersistence {
       let joinedRooms = this.deps.getJoinedRooms()
       // SM can be enabled before bookmarks are joined; keep the saved membership in that gap.
       if (joinedRooms.length === 0) {
-        const ready = this.writes.ready(jid)
-        if ((ready === true || await ready) && claim.current()) {
-          joinedRooms = (await adapter.getSessionState(jid))?.joinedRooms ?? []
-        }
+        const saved = await this.readSession(jid)
+        if (saved === undefined) return
+        joinedRooms = saved?.joinedRooms ?? []
       }
       if (!claim.current()) return
       await this.writes.enqueue(jid, 'session', async () => {
@@ -543,6 +542,14 @@ export class SmPersistence {
     void this.writes.enqueue(jid, 'session', () => { if (claim.current()) save() }).finally(claim.release)
   }
 
+  private async readSession(jid: string): Promise<SessionState | null | undefined> {
+    const adapter = this.deps.storageAdapter
+    if (!adapter) return null
+    const ready = this.writes.ready(jid, 'session')
+    if (ready !== true && !await ready) return
+    return raceDeadline(adapter.getSessionState(jid), ACCOUNT_STORAGE_WAIT_MS, () => undefined)
+  }
+
   /**
    * Load SM state + joined rooms from storage.
    * Returns stale rooms even if SM state is expired (useful for rejoin).
@@ -553,12 +560,8 @@ export class SmPersistence {
    * to save an empty room list, stranding the rejoin path.
    */
   async load(jid: string): Promise<SmLoadResult> {
-    if (!this.deps.storageAdapter) {
-      return { smState: null, joinedRooms: [] }
-    }
     try {
-      if (!await this.writes.ready(jid)) return { smState: null, joinedRooms: [], unavailable: true }
-      const state = await raceDeadline(this.deps.storageAdapter.getSessionState(jid), ACCOUNT_STORAGE_WAIT_MS, () => undefined)
+      const state = await this.readSession(jid)
       if (state === undefined) return { smState: null, joinedRooms: [], unavailable: true }
       if (state) {
         const joinedRooms = state.joinedRooms ?? []
