@@ -30,24 +30,30 @@ describe('sidebar pin order', () => {
     expect(order()).toEqual([emma, james, ava])
   })
 
-  it('moves room rows out of their original sections without adding left rooms or chat pins', () => {
+  // FLM-1602: each room pin goes first in its own section, not ahead of the other sections.
+  it('keeps pins in their room sections and uses the same order for navigation', () => {
     const design = 'design@conference.fluux.chat'
     const board = 'board@conference.fluux.chat'
     const team = 'team@conference.fluux.chat'
+    const announcements = 'announcements@conference.fluux.chat'
     const engineering = 'engineering@conference.fluux.chat'
     const quick = 'quickchat-emma-tidy-deck-a4r7@conference.fluux.chat'
-    const entries = [`quick ${quick}`, `joined ${team}`, `joined ${board}`, `joined ${design}`, `bookmarked ${engineering}`]
+    const entries = [
+      `quick ${quick}`, `joined ${team}`, `joined ${board}`, `joined ${design}`,
+      `bookmarked ${announcements}`, `bookmarked ${engineering}`,
+    ]
     const pins: PinnedConversation[] = [
       { jid: engineering, kind: 'room' },
       { jid: design, kind: 'room' },
+      { jid: board, kind: 'room' },
+      { jid: quick, kind: 'room' },
       { jid: 'alumni@conference.fluux.chat', kind: 'room' },
-      { jid: board, kind: 'chat' },
+      { jid: team, kind: 'chat' },
     ]
     expect(roomSidebarOrder(entries, pins)).toEqual({
-      ids: [engineering, design, quick, team, board],
-      pinned: [{ jid: engineering, section: 'bookmarked' }, { jid: design, section: 'joined' }],
-      quick: [quick], joined: [team, board], bookmarked: [],
+      ids: [quick, design, board, team, engineering, announcements],
+      quick: [quick], joined: [design, board, team], bookmarked: [engineering, announcements],
     })
-    expect(roomSidebarOrder(entries, pins.slice(1)).bookmarked).toEqual([engineering])
+    expect(roomSidebarOrder(entries, pins.slice(1)).bookmarked).toEqual([announcements, engineering])
   })
 })

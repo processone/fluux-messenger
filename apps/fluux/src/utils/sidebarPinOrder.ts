@@ -1,4 +1,4 @@
-import type { PinnedConversation } from '@fluux/sdk'
+import type { PinnedConversation, roomStore } from '@fluux/sdk'
 import { getBareJid } from '@fluux/sdk/core'
 
 /** Project pins onto eligible rows; the store's order and the list's eligibility are independent. */
@@ -35,18 +35,30 @@ export function messageSidebarOrder(ids: string[], pins: readonly PinnedConversa
 
 type RoomSection = 'quick' | 'joined' | 'bookmarked'
 
-/** Decode the SDK's section-encoded rows without changing the order within each section. */
+export function roomSidebarEntries(
+  rooms: Pick<ReturnType<typeof roomStore.getState>, 'roomSidebarJids' | 'getRoom'>,
+  pins: readonly PinnedConversation[],
+): string[] {
+  const entries = rooms.roomSidebarJids()
+  const pendingFavorites = new Map<string, string>()
+  for (const pin of pins) {
+    if (pin.kind !== 'room') continue
+    const room = rooms.getRoom(getBareJid(pin.jid))
+    // The store groups pending joins with Joined; a pinned favorite stays put until confirmation.
+    if (room?.isBookmarked && room.isJoining && !room.joined) {
+      pendingFavorites.set(`joined ${room.jid}`, `bookmarked ${room.jid}`)
+    }
+  }
+  return pendingFavorites.size ? entries.map((entry) => pendingFavorites.get(entry) ?? entry) : entries
+}
+
 export function roomSidebarOrder(entries: string[], pins: readonly PinnedConversation[]) {
   const rows = entries.map((entry) => {
     const separator = entry.indexOf(' ')
     return { section: entry.slice(0, separator) as RoomSection, jid: entry.slice(separator + 1) }
   })
   const { pinned, remaining } = partitionByPins(rows, pins, 'room', (row) => row.jid)
-  return {
-    ids: [...pinned, ...remaining].map((row) => row.jid),
-    pinned,
-    quick: remaining.filter((row) => row.section === 'quick').map((row) => row.jid),
-    joined: remaining.filter((row) => row.section === 'joined').map((row) => row.jid),
-    bookmarked: remaining.filter((row) => row.section === 'bookmarked').map((row) => row.jid),
-  }
+  const sections: Record<RoomSection, string[]> = { quick: [], joined: [], bookmarked: [] }
+  for (const { section, jid } of [...pinned, ...remaining]) sections[section].push(jid)
+  return { ids: [...sections.quick, ...sections.joined, ...sections.bookmarked], ...sections }
 }
