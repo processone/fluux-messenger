@@ -13,7 +13,6 @@ vi.mock('./SidebarListMenu', () => ({
   useSidebarListMenu: () => ({
     getItemMenuProps: () => ({}),
     isOpen: false,
-    longPressTriggered: { current: false },
     targetItem: null,
     close: vi.fn(),
   }),
@@ -100,15 +99,12 @@ vi.mock('@/hooks', () => ({
     getItemAttribute: () => ({}),
     getContainerProps: () => ({}),
   }),
-  useRouteSync: () => ({
-    navigateToMessages: vi.fn(),
-    navigateToArchive: vi.fn(),
-  }),
+  useRouteSync: () => ({ navigateToMessages: vi.fn() }),
 }))
 
 describe('ConversationList empty state', () => {
   it('shows the noConversations key when list is empty', () => {
-    render(<ConversationList />)
+    render(<ConversationList onSelect={vi.fn()} />)
     expect(screen.getByText('conversations.noConversations')).toBeInTheDocument()
   })
 })

@@ -82,7 +82,7 @@ interface SidebarProps {
   // Active contact JID for highlighting in directory view
   activeContactJid?: string | null
   // Handler for view changes - ensures all state cleanup happens in one place
-  onViewChange: (view: SidebarView) => void
+  onViewChange: (view: SidebarView, targetJid?: string) => void
   /** Opens saved messages. Owned above the sidebar and the Saved pane, so a pending room join outlives both. */
   savedOpener: SavedOpener
 }
@@ -92,6 +92,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
   const { t } = useTranslation()
   // Get current view from URL
   const { sidebarView, settingsCategory, navigateToSettings, navigateToContacts } = useRouteSync()
+  const openConversation = useCallback((jid: string) => onViewChange('messages', jid), [onViewChange])
   // Use focused selectors instead of useConnection() to avoid re-renders when unrelated values change
   // (e.g., ownResources updates shouldn't re-render the entire sidebar)
   const jid = useConnectionStore((s) => s.jid)
@@ -444,7 +445,7 @@ export function Sidebar({ savedOpener, mobileRailOnly = false, slideOver, onSele
               <div key={sidebarView} className={sidebarView === 'contacts' ? 'h-full' : 'h-full multi-pane:h-auto'} style={{ animation: 'sidebar-view-enter var(--fluux-duration-fast) var(--fluux-ease-standard)' }}>
               <RegionErrorBoundary region="sidebar-list">
               {sidebarView === 'messages' ? (
-                showArchived ? <ArchiveList /> : <ConversationList />
+                showArchived ? <ArchiveList onSelect={openConversation} /> : <ConversationList onSelect={openConversation} />
               ) : sidebarView === 'contacts' ? (
                 <ContactList onStartChat={onStartChat} onSelectContact={onSelectContact} onManageUser={onManageUser} activeContactJid={activeContactJid} />
               ) : sidebarView === 'rooms' ? (

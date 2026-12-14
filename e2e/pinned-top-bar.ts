@@ -607,6 +607,194 @@ for (const list of ['Messages', 'Archive'] as const) {
   })
 }
 
+// FLM-1652: compare both entry points at the real cache boundary, including cross-entry retries.
+for (const firstOpen of ['sidebar', 'top bar'] as const) {
+  test(`${firstOpen} shares a pending chat open with the other entry point`, async ({ page }, info) => {
+    await boot(page, 1280)
+    await page.locator('[data-nav="messages"]').click()
+    const avaJid = 'ava@fluux.chat'
+    const ava = panelRow(chatRows(page), page, 'Ava Martinez')
+    const emma = panelRow(chatRows(page), page, 'Emma Wilson')
+    const james = panelRow(chatRows(page), page, 'James Chen')
+    const chip = chips(page).and(page.locator(`[data-pin-jid="${avaJid}"]`))
+    const heading = (name: string) => page.getByRole('main').getByRole('heading', { name, exact: true })
+    await emma.click()
+    await expect(heading('Emma Wilson')).toBeVisible()
+    await ava.click({ button: 'right' })
+    await pinMenuAction(page, 'Pin chat').click()
+    const cache = await page.evaluateHandle(heldJid => {
+      const { __chatStore: store } = window as unknown as { __chatStore: typeof chatStore }
+      const { activateConversation, loadMessagesFromCache } = store.getState()
+      let release!: () => void
+      const gate = new Promise<void>(resolve => { release = resolve })
+      const starts: string[] = []
+      const reads: string[] = []
+      const held: Promise<void>[] = []
+      store.setState({
+        activateConversation: id => {
+          if (id) starts.push(id)
+          const activation = activateConversation(id)
+          if (id === heldJid) held.push(activation)
+          return activation
+        },
+        loadMessagesFromCache: async (id, opts) => {
+          reads.push(id)
+          if (id === heldJid) await gate
+          return loadMessagesFromCache(id, opts)
+        },
+      })
+      return { starts, reads, release: async () => { release(); await Promise.all(held) } }
+    }, avaJid)
+    const log = () => cache.evaluate(({ starts, reads }) => ({ starts, reads }))
+    try {
+      const [first, other] = firstOpen === 'sidebar' ? [ava, chip] : [chip, ava]
+      await first.click()
+      await expect(page).toHaveURL(url => url.hash === `#/messages/${encodeURIComponent(avaJid)}`)
+      await expect(heading('Emma Wilson')).toBeVisible()
+      await first.click()
+      await other.click()
+      await ava.focus()
+      await page.keyboard.press('Enter')
+      expect(await log()).toEqual({ starts: [avaJid], reads: [avaJid] })
+
+      await james.click()
+      await expect(heading('James Chen')).toBeVisible()
+      await cache.evaluate(observation => observation.release())
+      await expect(heading('James Chen')).toBeVisible()
+      await page.goBack()
+      await expect(heading('Ava Martinez')).toBeVisible()
+      await expect(page.getByRole('main').locator('[data-message-id]').first()).toBeVisible()
+      await page.goBack()
+      await expect(heading('Emma Wilson')).toBeVisible()
+    } finally {
+      await info.attach('open-order', { body: JSON.stringify(await log(), null, 2), contentType: 'application/json' })
+      await cache.dispose()
+    }
+  })
+}
+
+// FLM-1652: reselecting a chat is not leaving the Admin tab, which is still ahead in history.
+test('reselecting a Messages row preserves the Admin category ahead in history', async ({ page }) => {
+  await boot(page, 1280)
+  await page.locator('[data-nav="messages"]').click()
+  const emma = panelRow(chatRows(page), page, 'Emma Wilson')
+  const heading = page.getByRole('main').getByRole('heading', { name: 'Emma Wilson', exact: true })
+  const category = page.getByRole('navigation', { name: 'breadcrumb' }).locator('[aria-current="page"]')
+  await emma.click()
+  await expect(heading).toBeVisible()
+  await page.locator('[data-nav="admin"]').click()
+  await sidebar(page).getByRole('button', { name: /^Users\b/ }).click()
+  await expect(category).toHaveText('Users')
+  await page.goBack()
+  await expect(heading).toBeVisible()
+  await emma.click()
+  await page.goForward()
+  await expect(category).toHaveText('Users')
+})
+
+// FLM-1652: an explicit sidebar open must honor a one-to-one read pointer, not just load rows.
+test('opening a Messages row lands at its saved unread boundary', async ({ page }, info) => {
+  await boot(page, 1280)
+  await page.locator('[data-nav="messages"]').click()
+  await panelRow(chatRows(page), page, 'Emma Wilson').click()
+  await expect(page.getByRole('main').getByRole('heading', { name: 'Emma Wilson', exact: true })).toBeVisible()
+  const jid = 'ava@fluux.chat'
+  await page.evaluate(jid => {
+    const { __demoClient: client, __chatStore: store } = window as unknown as {
+      __demoClient: { emitSDK(event: string, payload: unknown): void }
+      __chatStore: typeof chatStore
+    }
+    const bodies = ['I have checked the staging instructions.', 'Can you review the deployment checklist?', 'The test environment is available now.']
+    const now = Date.now()
+    for (const [index, body] of bodies.entries()) {
+      const id = `deployment-review-${index + 1}`
+      client.emitSDK('chat:message', {
+        message: { type: 'chat', conversationId: jid, from: jid, id, body, timestamp: new Date(now - (3 - index) * 1000), isOutgoing: false },
+        isLiveArrival: true,
+      })
+      if (index === 0) store.getState().advanceReadPointer(jid, { id })
+    }
+  }, jid)
+
+  await panelRow(chatRows(page), page, 'Ava Martinez').click()
+  const main = page.getByRole('main')
+  await expect(main.getByRole('heading', { name: 'Ava Martinez', exact: true })).toBeVisible()
+  const firstUnread = main.locator('[data-message-id="deployment-review-2"]')
+  const divider = firstUnread.locator('[data-new-message-marker]')
+  await expect(divider).toHaveText('2 new messages')
+  await expect(divider).toBeInViewport()
+  await expect(firstUnread.getByText('Can you review the deployment checklist?', { exact: true })).toBeInViewport()
+  if (info.repeatEachIndex === 0) await page.screenshot({ path: info.outputPath('sidebar-saved-read-boundary.png') })
+})
+
+// FLM-1652: use browser input, not a row dispatch or a fresh touch that resets the hold state.
+test.describe('held touch followed by a fresh row selection', () => {
+  test.use({ hasTouch: true })
+  test('release does not open a chat; the next mouse click or tap does', async ({ page, browserName }, info) => {
+    test.skip(browserName !== 'chromium', 'Browser-native held touch uses Chromium input dispatch.')
+    await boot(page, 1280)
+    const ava = panelRow(chatRows(page), page, 'Ava Martinez')
+    const emma = panelRow(chatRows(page), page, 'Emma Wilson')
+    const heading = (name: string) => page.getByRole('main').getByRole('heading', { name, exact: true })
+    await emma.tap()
+    await expect(heading('Emma Wilson')).toBeVisible()
+
+    const observed = await page.evaluateHandle(() => {
+      const events: { type: string; row: string | null; trusted: boolean; canceled: boolean }[] = []
+      for (const type of ['touchstart', 'touchend', 'click']) {
+        window.addEventListener(type, event => {
+          const row = (event.target as Element).closest?.('[data-conv-id]')
+          if (row) events.push({ type, row: row.getAttribute('data-conv-id'), trusted: event.isTrusted, canceled: event.defaultPrevented })
+        })
+      }
+      return events
+    })
+    const input = await page.context().newCDPSession(page)
+    const hold = async (row: Locator, action: string) => {
+      await row.scrollIntoViewIfNeeded()
+      const box = (await row.boundingBox())!
+      await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] })
+      await expect(pinMenuAction(page, action)).toBeVisible()
+    }
+    const release = () => input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+    try {
+      await hold(ava, 'Pin chat')
+      await release()
+      await expect(heading('Emma Wilson')).toBeVisible()
+      await expect(pinnedMarker(ava)).toHaveCount(0)
+      await pinMenuAction(page, 'Pin chat').click()
+      await expect(pinnedMarker(ava)).toBeVisible()
+      await input.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await ava.click()
+      await expect(heading('Ava Martinez')).toBeVisible()
+
+      await input.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+      await hold(emma, 'Pin chat')
+      await page.keyboard.press('Escape')
+      await expect(pinMenuAction(page, 'Pin chat')).toBeHidden()
+      await release()
+      await expect(heading('Ava Martinez')).toBeVisible()
+      await input.send('Emulation.setTouchEmulationEnabled', { enabled: false })
+      await emma.click()
+      await expect(heading('Emma Wilson')).toBeVisible()
+
+      await input.send('Emulation.setTouchEmulationEnabled', { enabled: true })
+      await hold(ava, 'Unpin chat')
+      await release()
+      await page.keyboard.press('Escape')
+      await ava.tap()
+      await expect(heading('Ava Martinez')).toBeVisible()
+      const events = await observed.jsonValue()
+      expect(events.filter(event => event.type === 'touchend' && event.trusted && event.canceled).map(event => event.row))
+        .toEqual(['ava@fluux.chat', 'emma@fluux.chat', 'ava@fluux.chat'])
+    } finally {
+      await info.attach('row-input', { body: JSON.stringify(await observed.jsonValue(), null, 2), contentType: 'application/json' })
+      await observed.dispose()
+      await input.detach()
+    }
+  })
+})
+
 // FLM-1426: a portaled row menu acts before the compact-landscape sidebar closes.
 test.describe('compact slide-over row menu', () => {
   test.use({ hasTouch: true, isMobile: true })

@@ -734,11 +734,17 @@ function ChatLayoutContent() {
     }
   }
 
-  // A pinned conversation opens the way a command-palette result does.
-  // Stable identity: AppBar is memoized and must not re-render with every layout render.
-  const latestSidebarViewChange = useRef(handleSidebarViewChange)
-  useLayoutEffect(() => { latestSidebarViewChange.current = handleSidebarViewChange })
-  const openPinned = useCallback((view: 'messages' | 'rooms', jid: string) => latestSidebarViewChange.current(view, jid), [])
+  // AppBar and memoized sidebar rows need the latest committed navigation actions without changing callback identity.
+  const sidebarNavigation = useRef({ handleSidebarViewChange, navigateToView })
+  useLayoutEffect(() => { sidebarNavigation.current = { handleSidebarViewChange, navigateToView } })
+  const openPinned = useCallback((view: 'messages' | 'rooms', jid: string) => {
+    sidebarNavigation.current.handleSidebarViewChange(view, jid)
+  }, [])
+  const selectInSidebar = useCallback((view: SidebarView, jid?: string) => {
+    // A row selection must leave the Admin category intact for Forward navigation.
+    if (view === 'messages' && jid) sidebarNavigation.current.navigateToView('messages', jid)
+    else sidebarNavigation.current.handleSidebarViewChange(view, jid)
+  }, [])
   const openPinnedByIndex = (index: number) => {
     const pin = pinnedStore.getState().pins[index]
     if (pin) openPinned(pin.kind === 'room' ? 'rooms' : 'messages', pin.jid)
@@ -1262,7 +1268,7 @@ function ChatLayoutContent() {
             sidebarListRef={focusZoneRefs.sidebarList}
             accountRef={accountRef}
             activeContactJid={selectedContact?.jid}
-            onViewChange={handleSidebarViewChange}
+            onViewChange={selectInSidebar}
             savedOpener={savedOpener}
           />
           </RegionErrorBoundary>

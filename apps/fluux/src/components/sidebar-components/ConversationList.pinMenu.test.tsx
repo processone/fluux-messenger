@@ -3,7 +3,7 @@
  * and stays when the person cancels the confirmation.
  */
 import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { chatStore, pinnedStore } from '@fluux/sdk'
 import { useStore } from 'zustand'
 
@@ -28,7 +28,6 @@ vi.mock('@/hooks', () => ({
   useClickOutside: () => {},
   useMenuViewportClamp: () => ({ x: 0, y: 0 }),
   useListKeyboardNav: () => ({ selectedIndex: -1, isKeyboardNav: false, getItemProps: () => ({}), getItemAttribute: () => ({}), getContainerProps: () => ({}) }),
-  useRouteSync: () => ({ navigateToMessages: vi.fn(), navigateToArchive: vi.fn() }),
 }))
 vi.mock('@fluux/sdk/react', () => ({
   useConnectionStore: (selector: (s: { status: string }) => unknown) => selector({ status: 'online' }),
@@ -52,7 +51,7 @@ describe('ConversationList delete and pins', () => {
   })
 
   const openDeleteConfirm = () => {
-    render(<ConversationList />)
+    render(<ConversationList onSelect={vi.fn()} />)
     fireEvent.contextMenu(screen.getByText('Emma Wilson'))
     fireEvent.click(screen.getByText('conversations.delete'))
   }
@@ -64,9 +63,11 @@ describe('ConversationList delete and pins', () => {
     expect(pinnedStore.getState().pins).toEqual([])
   })
 
-  it('keeps the pin when the deletion is cancelled', () => {
+  it('keeps the pin when the deletion is cancelled', async () => {
     openDeleteConfirm()
-    fireEvent.click(screen.getByText('common.cancel'))
+    const cancel = screen.getByRole('button', { name: 'common.cancel' })
+    fireEvent.click(cancel)
+    await waitFor(() => expect(cancel).not.toBeInTheDocument())
     expect(pinnedStore.getState().pins.map((p) => p.jid)).toEqual([ID])
   })
 })
