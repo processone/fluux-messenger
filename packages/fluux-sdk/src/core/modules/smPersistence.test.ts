@@ -171,7 +171,6 @@ describe('SmPersistence', () => {
   })
 
   describe('persist', () => {
-    // A held adapter read must not pair the new stream's counters with the previous account's key.
     it.each(['logout', 'switch back'] as const)('does not publish an older save after %s', async action => {
       const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }))
       const jid = 'morgan@alpha.test'
