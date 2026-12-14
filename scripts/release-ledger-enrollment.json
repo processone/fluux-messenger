@@ -1,1 +1,10 @@
-null
+{
+  "repository": "processone/fluux-messenger",
+  "repositoryId": 1142496791,
+  "branch": "desktop-release-ledger",
+  "actorNodeId": "MDM6Qm90NDE4OTgyODI=",
+  "capacity": 1024,
+  "nonce": "90cd7dd11df8046a573a7ffaae1094ca2a5819f28b5fa1ab9d9857cae978e158",
+  "rootOid": "48b651cdf6ec5d712a85b8adacb28c1852f93038",
+  "checkpointHeadOid": "48b651cdf6ec5d712a85b8adacb28c1852f93038"
+}
