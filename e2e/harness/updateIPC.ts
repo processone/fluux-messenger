@@ -14,7 +14,7 @@ declare global {
 }
 
 export async function installUpdateIPC(page: Page) {
-  // Leave the JS updater plugin, its ordered event channel, and the app's update state intact.
+  // Native installation can remain pending after the download's Finished event.
   await page.addInitScript(() => {
     localStorage.setItem('i18nextLng', 'en')
     Object.defineProperty(Navigator.prototype, 'platform', { get: () => 'MacIntel', configurable: true })
@@ -61,10 +61,18 @@ export async function installUpdateIPC(page: Page) {
         convertFileSrc: (file: string) => file,
         invoke: async (command: string, args?: { onEvent?: { id: number } }) => {
           switch (command) {
-            case 'plugin:updater|check':
-              await offered
-              return { rid: 1, currentVersion: '0.19.0', version: '0.19.1', body: 'Bug fixes and stability improvements.' }
-            case 'plugin:updater|download_and_install':
+            case 'desktop_update_state':
+            case 'desktop_update_check': {
+              if (command === 'desktop_update_check') await offered
+              const available = command === 'desktop_update_check'
+              return {
+                channel: 'stable', installedVersion: '0.19.1',
+                version: available ? '0.19.2' : null,
+                releaseNotes: available ? 'Bug fixes and stability improvements.' : null,
+                waitingForStable: false, noRelease: false, downloaded: false,
+              }
+            }
+            case 'desktop_update_install':
               deliver = args?.onEvent ? callbacks.get(args.onEvent.id) : undefined
               emit({ event: 'Started', data: { contentLength: 16 * 1024 * 1024 } })
               return installed

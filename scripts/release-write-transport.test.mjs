@@ -1,0 +1,348 @@
+import assert from 'node:assert/strict'
+import https from 'node:https'
+import { test } from 'node:test'
+import { ProtectedReleaseLedger, ReleaseWriteError, releaseLedgerRootManifest, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
+import { releaseLedgerProvider } from './fixtures/release-ledger-provider.mjs'
+
+// Intent: the approved production repair requires conditional admission, one send and durable unknown holds.
+// Local Git and loopback TLS/HTTP are real; GitHub GraphQL, identity, rules and signature attestations are not.
+const repository = 'processone/fluux-messenger'
+const url = `https://api.github.com/repos/${repository}/releases`
+const payload = Buffer.from(JSON.stringify({ tag_name: 'v0.19.1', name: 'Fluux Messenger v0.19.1', draft: true, prerelease: false, make_latest: 'false' }))
+const intent = () => releaseWriteIntent({ repository, url, method: 'POST', body: payload })
+const createRelease = (journal, extra = {}) => sendReleaseWrite({ repository, url, method: 'POST', body: payload,
+  token: 'disposable-local-test-token', journal,
+  verifyResponse({ status, body }) {
+    assert.equal(status, 201)
+    assert.equal(body.tag_name, 'v0.19.1')
+    assert.equal(body.draft, true)
+    return { kind: 'release', id: body.id }
+  }, ...extra })
+
+// This test owns the empty-body digest pin; later tests consume request digests rather than retyping them.
+test('write intent binds the scoped target, method and exact payload', () => {
+  const path = `/repos/${repository}/releases/assets/813817235`
+  const value = releaseWriteIntent({ repository, url: `https://api.github.com${path}`, method: 'DELETE', body: Buffer.alloc(0) })
+  assert.equal(value.host, 'api.github.com')
+  assert.equal(value.path, path)
+  assert.equal(value.method, 'DELETE')
+  assert.equal(value.bytes, 0)
+  assert.equal(value.bodySha256, 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
+})
+
+test('root enrollment has a canonical public manifest without an inferred root or checkpoint', async t => {
+  const f = await releaseLedgerProvider(t)
+  const e = f.enrollment
+  assert.equal(releaseLedgerRootManifest(e), JSON.stringify({ actorNodeId: e.actorNodeId, branch: 'desktop-release-ledger', capacity: e.capacity,
+    nonce: e.nonce, protectionDigest: e.protectionDigest, repository, repositoryId: e.repositoryId, schema: 1 }) + '\n')
+  assert.throws(() => new ProtectedReleaseLedger({ enrollment: { ...e, rootOid: undefined }, scope: f.scope, token: 'fixture' }), { code: 'ledger-enrollment-required' })
+  assert.throws(() => new ProtectedReleaseLedger({ enrollment: { ...e, checkpointHeadOid: undefined }, scope: f.scope, token: 'fixture' }), { code: 'ledger-enrollment-required' })
+  assert.equal(f.observed.ledgerAppends.length, 0)
+  assert.equal(f.observed.releaseRequests.length, 0)
+})
+
+test('invalid destinations and public creation stop before claiming or transmitting', async t => {
+  let claims = 0
+  let transmissions = 0
+  t.mock.method(https, 'request', () => { transmissions++; throw new Error('network prohibited') })
+  const journal = { claim() { claims++ }, complete() {}, hold() {} }
+  for (const invalid of [
+    { url: url.replace('https:', 'http:') },
+    { url: 'https://api.github.com/repos/other/project/releases' },
+    { url: `${url}?access_token=not-a-credential` },
+    { url: `https://api.github.com/repos/${repository}/issues/1` },
+    { url: `https://api.github.com/repos/${repository}/git/refs/heads/main`, method: 'PATCH' },
+    { url: `https://api.github.com/repos/${repository}/git/refs`, body: Buffer.from('{"ref":"refs/heads/main"}') },
+    { url: `https://api.github.com/repos/${repository}/git/refs/heads/desktop-update-metadata`, method: 'PATCH', body: Buffer.from('{"force":true}') },
+    { body: Buffer.from('{"draft":false,"make_latest":"false"}') },
+    { body: Buffer.from('{"draft":true,"make_latest":"true"}') },
+    { body: 'not bytes' }, { method: 'GET' },
+  ]) await assert.rejects(createRelease(journal, invalid), ReleaseWriteError)
+  assert.equal(claims, 0)
+  assert.equal(transmissions, 0)
+})
+
+test('a verified conditional claim precedes the provider mutation and durable receipt', async t => {
+  const f = await releaseLedgerProvider(t)
+  const result = await createRelease(f.journal())
+  assert.equal(f.observed.releaseRequests.length, 1)
+  assert.equal(f.observed.releaseRequests[0].path, `/repos/${repository}/releases`)
+  assert.deepEqual(f.observed.releaseRequests[0].body, JSON.parse(payload))
+  assert.deepEqual(f.observed.ledgerAppends.map(entry => entry.record.type), ['reservation', 'claim', 'receipt'])
+  assert.equal(result.receipt.status, 201)
+  assert.equal(result.receipt.id, f.observed.release.id)
+  const state = await f.journal({ runAttempt: 2 }).inspect()
+  assert.equal(state.claims.length, 1)
+  assert.deepEqual(state.claims[0].receipt, result.receipt)
+  await assert.rejects(createRelease(f.journal({ runAttempt: 2 })), { code: 'ledger-operation-already-recorded' })
+  assert.equal(f.observed.releaseRequests.length, 1)
+  assert.equal(f.observed.ledgerAppends.length, 3)
+})
+
+test('a producer cannot create a fallback release', async t => {
+  const f = await releaseLedgerProvider(t)
+  await assert.rejects(createRelease(f.journal({ producer: 'windows' })), { code: 'ledger-creator-scope-invalid' })
+  assert.equal(f.observed.ledgerAppends.length, 0)
+  assert.equal(f.observed.releaseRequests.length, 0)
+})
+
+test('competing run identities cannot both obtain send authority for the same operation', async t => {
+  const f = await releaseLedgerProvider(t)
+  const outcomes = await Promise.allSettled([createRelease(f.journal()), createRelease(f.journal({ runId: '2' }))])
+  assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1)
+  assert.equal(outcomes.filter(result => result.status === 'rejected').length, 1)
+  assert.equal(f.observed.releaseRequests.length, 1)
+  assert.deepEqual(f.observed.ledgerAppends.map(entry => entry.record.type), ['reservation', 'claim', 'receipt'])
+})
+
+for (const mode of ['missing-ledger', 'protection-drift', 'identity-drift', 'cas-conflict']) {
+  test(`${mode} fails closed without a release send or recreated ledger`, async t => {
+    const f = await releaseLedgerProvider(t)
+    f.mode(mode)
+    await assert.rejects(createRelease(f.journal()), ReleaseWriteError)
+    assert.equal(f.observed.releaseRequests.length, 0)
+    assert.equal(f.observed.ledgerAppends.length, 0)
+    assert.equal(f.head(), f.enrollment.rootOid)
+    assert.equal(f.observed.writeAttempts.length, mode === 'cas-conflict' ? 1 : 0)
+  })
+}
+
+for (const mode of ['lost-claim-response', 'partial-append-response']) {
+  test(`${mode} leaves a claimed hold and a new invocation sends nothing`, async t => {
+    const f = await releaseLedgerProvider(t)
+    f.mode(mode)
+    await assert.rejects(createRelease(f.journal()), ReleaseWriteError)
+    f.mode('success')
+    await assert.rejects(createRelease(f.journal({ runId: '2', runAttempt: 2 })), { code: 'ledger-release-held' })
+    assert.equal(f.observed.releaseRequests.length, 0)
+    assert.equal(f.observed.ledgerAppends.length, 2)
+    const state = await f.journal().inspect()
+    assert.equal(state.claims[0].receipt, null)
+  })
+}
+
+for (const [mode, code] of [
+  ['lost-release-response', 'write-transport-unknown'], ['redirect', 'write-provider-response-held'],
+  ['provider-error', 'write-provider-response-held'], ['invalid-response', 'write-response-not-json'],
+  ['missing-request-id', 'write-receipt-missing-request-id'], ['receipt-failure', 'ledger-provider-response-held'],
+]) {
+  test(`${mode} after mutation remains held for another run without replay`, async t => {
+    const f = await releaseLedgerProvider(t)
+    f.mode(mode)
+    await assert.rejects(createRelease(f.journal()), { code })
+    assert.equal(f.observed.release.draft, true)
+    f.mode('success')
+    await assert.rejects(createRelease(f.journal({ runId: '2', runAttempt: 2 })), { code: 'ledger-release-held' })
+    assert.equal(f.observed.releaseRequests.length, 1)
+    assert.equal(f.observed.ledgerAppends.length, 2)
+  })
+}
+
+for (const mode of ['lost-claim-response', 'lost-release-response']) {
+  test(`${mode} stays held across separate command processes and run identities`, async t => {
+    const f = await releaseLedgerProvider(t)
+    f.mode(mode)
+    const first = await f.invoke(payload)
+    assert.equal(first.exitCode, 1)
+    assert.equal(first.result.complete, false)
+    f.mode('success')
+    const second = await f.invoke(payload, { runId: '2', runAttempt: 2 })
+    assert.equal(second.exitCode, 1)
+    assert.equal(second.result.code, 'ledger-release-held')
+    assert.equal(f.observed.ledgerAppends.length, 2)
+    assert.equal(f.observed.releaseRequests.length, mode === 'lost-release-response' ? 1 : 0)
+  })
+}
+
+test('an uncertain receipt append never replays the release even when its completion committed', async t => {
+  const f = await releaseLedgerProvider(t)
+  f.mode('lost-receipt-response')
+  await assert.rejects(createRelease(f.journal()), ReleaseWriteError)
+  f.mode('success')
+  await assert.rejects(createRelease(f.journal({ runAttempt: 2 })), { code: 'ledger-operation-already-recorded' })
+  const state = await f.journal().inspect()
+  assert.notEqual(state.claims[0].receipt, null)
+  assert.deepEqual(f.observed.ledgerAppends.map(entry => entry.record.type), ['reservation', 'claim', 'receipt'])
+  assert.equal(f.observed.releaseRequests.length, 1)
+})
+
+test('a cached head and an explicitly pinned checkpoint reject rollback', async t => {
+  const f = await releaseLedgerProvider(t)
+  const journal = f.journal()
+  await createRelease(journal)
+  const independent = f.journal({}, { checkpointHeadOid: f.head() })
+  f.rewriteRoot()
+  await assert.rejects(journal.inspect(), { code: 'ledger-head-regressed' })
+  await assert.rejects(independent.inspect(), { code: 'ledger-head-regressed' })
+  assert.equal(f.observed.releaseRequests.length, 1)
+})
+
+test('an unrecorded committed tree change is rejected despite a plausible append response', async t => {
+  const f = await releaseLedgerProvider(t)
+  f.mode('unrecorded-tree-change')
+  await assert.rejects(createRelease(f.journal()), { code: 'ledger-history-not-append-only' })
+  assert.equal(f.observed.releaseRequests.length, 0)
+})
+
+test('missing or serialized capabilities cannot transmit', async t => {
+  const f = await releaseLedgerProvider(t)
+  for (const value of [undefined, null, {}, JSON.parse('{}')]) {
+    const journal = f.journal()
+    t.mock.method(journal, 'claim', async () => value)
+    await assert.rejects(createRelease(journal), { code: 'exact-one-use-send-grant-required' })
+  }
+  assert.equal(f.observed.releaseRequests.length, 0)
+  assert.equal(f.observed.ledgerAppends.length, 0)
+})
+
+test('a real admitted capability is bound to the exact request and cannot be consumed twice', async t => {
+  const f = await releaseLedgerProvider(t)
+  const journal = f.journal()
+  const claim = journal.claim.bind(journal)
+  let replay = false
+  let grant
+  t.mock.method(journal, 'claim', async (...args) => {
+    if (replay) return grant
+    grant = await claim(...args)
+    return grant
+  })
+  await createRelease(journal)
+  replay = true
+  await assert.rejects(createRelease(journal), { code: 'exact-one-use-send-grant-required' })
+  assert.equal(f.observed.releaseRequests.length, 1)
+  assert.equal(f.observed.ledgerAppends.length, 3)
+})
+
+test('a grant for different bytes is burned without a release send', async t => {
+  const f = await releaseLedgerProvider(t)
+  const journal = f.journal()
+  const different = Buffer.from(JSON.stringify({ ...JSON.parse(payload), name: 'Different release name' }))
+  const grant = await journal.claim(releaseWriteIntent({ repository, url, method: 'POST', body: different }), different)
+  t.mock.method(journal, 'claim', async () => grant)
+  await assert.rejects(createRelease(journal), { code: 'exact-one-use-send-grant-required' })
+  assert.equal(f.observed.releaseRequests.length, 0)
+  assert.equal(f.observed.ledgerAppends.length, 2)
+})
+
+test('the overall request deadline ends an unanswered write without retransmission', async t => {
+  const f = await releaseLedgerProvider(t)
+  f.mode('hang')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const rejected = assert.rejects(createRelease(f.journal()), { code: 'write-deadline-unknown' })
+  await f.requestReceived
+  t.mock.timers.tick(60_000)
+  await rejected
+  assert.equal(f.observed.releaseRequests.length, 1)
+  assert.equal(f.observed.ledgerAppends.length, 2)
+})
+
+test('a different release credential is rejected before any admission or mutation', async t => {
+  const f = await releaseLedgerProvider(t)
+  await assert.rejects(createRelease(f.journal(), { token: 'different-disposable-token' }), { code: 'ledger-invocation-token-required' })
+  assert.equal(f.observed.writeAttempts.length, 0)
+  assert.equal(f.observed.releaseRequests.length, 0)
+})
+
+for (const mode of ['workflow-source-drift', 'workflow-path-drift', 'workflow-attempt-drift']) {
+  test(`${mode} cannot obtain ledger admission`, async t => {
+    const f = await releaseLedgerProvider(t)
+    f.mode(mode)
+    await assert.rejects(createRelease(f.journal()), { code: 'ledger-workflow-run-unverified' })
+    assert.equal(f.observed.writeAttempts.length, 0)
+    assert.equal(f.observed.releaseRequests.length, 0)
+  })
+}
+
+// Intent: the GitHub-only scope retains holds after a recorded reservation,
+// but cannot independently detect an older valid history after process loss.
+test('a fresh GitHub-only reader cannot detect rollback beyond its static checkpoint', async t => {
+  const f = await releaseLedgerProvider(t)
+  await createRelease(f.journal())
+  f.rewriteRoot()
+  const child = await f.invoke(Buffer.alloc(0), {}, { inspect: true })
+  assert.equal(child.exitCode, 0)
+  assert.equal(child.result.complete, true)
+  assert.equal(child.result.state.headOid, f.enrollment.rootOid)
+  assert.equal(child.result.state.claims.length, 0)
+  assert.equal(f.observed.releaseRequests.length, 1)
+})
+
+test('an uncertain claim with no visible claim record stays held across commands', async t => {
+  const f = await releaseLedgerProvider(t)
+  f.mode('lost-claim-before-commit')
+  assert.equal((await f.invoke(payload)).exitCode, 1)
+  assert.equal(f.observed.ledgerAppends.length, 1)
+  assert.equal(f.observed.ledgerAppends[0].record.type, 'reservation')
+  f.mode('success')
+  const next = await f.invoke(payload, { runId: '2', runAttempt: 2 })
+  assert.equal(next.exitCode, 1)
+  assert.equal(next.result.code, 'ledger-release-held')
+  const state = await f.journal().inspect()
+  assert.equal(state.claims.length, 1)
+  assert.equal(state.claims[0].commitOid, null)
+  assert.equal(state.claims[0].receipt, null)
+  assert.equal(f.observed.writeAttempts.filter(attempt => attempt.path === '/graphql').length, 2)
+  assert.equal(f.observed.releaseRequests.length, 0)
+})
+
+test('an unrecorded reservation outcome stops its caller but is not inferable from a new reader', async t => {
+  const f = await releaseLedgerProvider(t)
+  const journal = f.journal()
+  f.mode('lost-reservation-before-commit')
+  await assert.rejects(createRelease(journal), ReleaseWriteError)
+  await assert.rejects(createRelease(journal), { code: 'ledger-held' })
+  f.mode('success')
+  const state = await f.journal().inspect()
+  assert.equal(state.claims.length, 0)
+  assert.equal(f.observed.writeAttempts.length, 1)
+  assert.equal(f.observed.ledgerAppends.length, 0)
+  assert.equal(f.observed.releaseRequests.length, 0)
+})
+
+for (const mode of ['nullable-author', 'different-committer', 'invalid-signature', 'unsupported-signature']) {
+  test(`${mode} remains unqualified and cannot issue a grant`, async t => {
+    const f = await releaseLedgerProvider(t)
+    f.mode(mode)
+    await assert.rejects(createRelease(f.journal()), { code: 'ledger-entry-authority-invalid' })
+    assert.equal(f.observed.ledgerAppends.length, 1)
+    assert.equal(f.observed.releaseRequests.length, 0)
+  })
+}
+
+test('unreadable protection remains a hold, never an inferred permission', async t => {
+  const f = await releaseLedgerProvider(t)
+  f.mode('protection-unreadable')
+  await assert.rejects(createRelease(f.journal()), { code: 'ledger-protection-unverified' })
+  assert.equal(f.observed.writeAttempts.length, 0)
+})
+
+async function publishFixture(f) {
+  return sendReleaseWrite({ repository, url: `${url}/${f.observed.release.id}`, method: 'PATCH',
+    body: Buffer.from('{"draft":false,"prerelease":false,"make_latest":"false"}'), publication:{mode:'none'},
+    token: 'disposable-local-test-token', journal: f.journal({ producer: 'publisher' }),
+    verifyResponse({ status, body }) {
+      assert.equal(status, 200)
+      assert.equal(body.draft, false)
+      return { kind: 'release', id: body.id }
+    } })
+}
+
+test('the last reservation, claim and receipt all fit and complete', async t => {
+  const f = await releaseLedgerProvider(t, { capacity: 6 })
+  await createRelease(f.journal())
+  await publishFixture(f)
+  assert.deepEqual(f.observed.ledgerAppends.map(entry => entry.record.sequence), [1, 2, 3, 4, 5, 6])
+  assert.equal(f.observed.releaseRequests.length, 2)
+  const state = await f.journal().inspect()
+  assert.ok(state.claims.every(claim => claim.receipt !== null))
+})
+
+test('one remaining record cannot reserve an operation without room to claim and complete', async t => {
+  const f = await releaseLedgerProvider(t, { capacity: 4 })
+  await createRelease(f.journal())
+  const previous = f.head()
+  await assert.rejects(publishFixture(f), { code: 'ledger-capacity-completion-required' })
+  assert.equal(f.head(), previous)
+  assert.equal(f.observed.ledgerAppends.length, 3)
+  assert.equal(f.observed.releaseRequests.length, 1)
+})

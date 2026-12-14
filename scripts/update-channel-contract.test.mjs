@@ -1,0 +1,339 @@
+import { test, after } from 'node:test'
+import { createRequire } from 'node:module'
+import assert from 'node:assert/strict'
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { releaseIdentity, compareVersions, completeManifest, releaseAssets, advanceMetadata, PLATFORMS, verifyUpdaterSignature } from './update-channel-contract.mjs'
+import { configureDesktopRelease } from './desktop-release-identity.mjs'
+import { publishRelease, findRelease, githubClient } from './rename-release-assets.js'
+import { createReleaseDraft } from './create-release-draft.mjs'
+import { createDisposableSigner } from './fixtures/updater-signer.mjs'
+
+// Use the shipped signer so fixture generation cannot repeat the verifier's hash choice.
+const signer = createDisposableSigner()
+after(() => signer.close())
+const encodedKey = signer.publicKey
+const packageBytes = readFileSync(new URL('../RELEASE_NOTES.md', import.meta.url))
+const signed = (bytes, version = '0.16.0-beta.5') => signer.sign(bytes, version)
+function releaseFixture(version, draft = true, repository = 'processone/fluux-messenger') {
+  const data = new Map()
+  const assets = []
+  for (const suffix of Object.values(PLATFORMS)) {
+    const name = `Fluux-Messenger_${version}${suffix}`
+    for (const [assetName, bytes] of [[name, packageBytes], [`${name}.sig`, Buffer.from(signed(packageBytes, version))]]) {
+      const id = assets.length + 1
+      const url = `https://api.github.com/repos/${repository}/releases/assets/${id}`
+      assets.push({id, name:assetName, size:bytes.length, url})
+      data.set(url, bytes)
+    }
+  }
+  return {release:{id:42, tag_name:`v${version}`, body:packageBytes.toString(), created_at:'2026-12-02T00:00:00Z', draft, assets, upload_url:`https://uploads.github.com/repos/${repository}/releases/42/assets{?name,label}`}, data}
+}
+
+test('approved Windows slots order successive historical previews, RC and final', () => {
+  assert.equal(releaseIdentity('v0.16.0-beta.4').windows, '0.16.4')
+  assert.equal(releaseIdentity('v0.16.0-beta.5').windows, '0.16.5')
+  assert.equal(releaseIdentity('v0.16.0-rc.1').windows, '0.16.32')
+  assert.equal(releaseIdentity('v0.16.0').windows, '0.16.63')
+  assert.equal(releaseIdentity('v0.19.1').windows, '0.19.127')
+  assert.equal(compareVersions('0.16.0-beta.10','0.16.0-beta.5'), 1)
+  assert.equal(compareVersions('0.16.0','0.16.0-rc.31'), 1)
+  for (const tag of ['v0.16.0-beta.32','v0.16.0-rc.32','v0.16.1024','v256.0.0','v0.16.0-redo','v0.16.0+build','v00.16.0']) assert.throws(() => releaseIdentity(tag))
+})
+
+test('Desktop build config preserves identities while mapping both Windows installers', () => {
+  const root = mkdtempSync(join(tmpdir(), 'fluux-channel-'))
+  try {
+    mkdirSync(join(root, 'apps/fluux/src-tauri'),{recursive:true})
+    const original = JSON.parse(readFileSync(new URL('../apps/fluux/src-tauri/tauri.conf.json',import.meta.url)))
+    const file = join(root, 'apps/fluux/src-tauri/tauri.conf.json')
+    writeFileSync(file, JSON.stringify(original))
+    configureDesktopRelease(root, 'v0.16.0-beta.5','win32')
+    const windows = JSON.parse(readFileSync(file))
+    assert.equal(windows.version, '0.16.5')
+    assert.equal(windows.bundle.windows.wix.version, '0.16.5')
+    assert.equal(windows.identifier, original.identifier)
+    assert.equal(windows.bundle.windows.wix.upgradeCode, original.bundle.windows.wix.upgradeCode)
+    assert.equal(windows.plugins.updater.pubkey, original.plugins.updater.pubkey)
+    configureDesktopRelease(root, 'v0.16.0-beta.5','darwin')
+    const mac = JSON.parse(readFileSync(file))
+    assert.equal(mac.version, '0.16.0')
+    assert.equal(mac.bundle.macOS.bundleVersion, '0.16.0')
+  } finally { rmSync(root,{recursive:true,force:true}) }
+})
+
+test('complete metadata verifies real Ed25519 signatures and all four package pairs', async () => {
+  const {release,data} = releaseFixture('0.16.0-beta.5')
+  const manifest = await completeManifest(release.tag_name, release, async asset => data.get(asset.url), encodedKey, 'processone/fluux-messenger')
+  assert.equal(Object.keys(manifest.platforms).length,5)
+  assert.equal(manifest.platforms['windows-x86_64'].url, 'https://github.com/processone/fluux-messenger/releases/download/v0.16.0-beta.5/Fluux-Messenger_0.16.0-beta.5_Windows_x64.msi')
+  assert.equal(manifest.notes, packageBytes.toString())
+  verifyUpdaterSignature(packageBytes, signed(packageBytes), encodedKey)
+  assert.throws(() => verifyUpdaterSignature(packageBytes, Buffer.from(signed(packageBytes), 'base64').toString('utf8'), encodedKey), /Base64/)
+  assert.throws(() => verifyUpdaterSignature(Buffer.concat([packageBytes,Buffer.from('changed')]),signed(packageBytes),encodedKey), /Invalid updater signature/)
+  assert.throws(() => verifyUpdaterSignature(packageBytes, signed(packageBytes, '0.16.0-beta.4'), encodedKey, '0.16.0-beta.5'), /Signed version mismatch/)
+  for (const asset of release.assets) {
+    await assert.rejects(completeManifest(release.tag_name,{...release, assets:release.assets.filter(a => a.id !== asset.id)},async a => data.get(a.url),encodedKey,'processone/fluux-messenger'), /Incomplete updater pair/)
+  }
+})
+
+test('include-stable policy guards bridge, older parallel runs, Alpha, reruns and pause', () => {
+  const manifest = version => ({version, notes:'Tag-specific release notes', platforms:{}})
+  const empty = {paused:false, beta:null}
+  const beforeBridge = advanceMetadata(empty,manifest('0.19.0-beta.1'))
+  assert.equal(beforeBridge.beta,null)
+  let state = advanceMetadata(empty,manifest('0.19.0'),'0.19.0')
+  assert.equal(state.beta.version,'0.19.0')
+  state = advanceMetadata(state,manifest('0.20.0-beta.4'))
+  state = advanceMetadata(state,manifest('0.20.0-beta.5'))
+  assert.deepEqual(advanceMetadata(state,manifest('0.20.0-beta.5')),state)
+  assert.throws(() => advanceMetadata(state,{...manifest('0.20.0-beta.5'), notes:'Changed'}), /Repeated publication/)
+  state = advanceMetadata(state,manifest('0.19.1'))
+  assert.equal(state.beta.version,'0.20.0-beta.5')
+  assert.equal('stable' in state, false)
+  assert.equal(advanceMetadata(state,manifest('0.21.0-alpha.1')),state)
+  state = advanceMetadata(state,manifest('0.20.0'))
+  assert.equal(state.beta.version,'0.20.0')
+  const paused = advanceMetadata({...state, paused:true,beta:null},manifest('0.21.0-beta.1'))
+  assert.equal(paused.beta,null)
+  assert.equal(paused.watermark,'0.21.0-beta.1')
+  assert.throws(() => advanceMetadata({...state,packages:{'0.20.63':'0.20.0-beta.1'}},manifest('0.20.0')), /already assigned/)
+})
+
+test('publisher ordering verifies pairs before publication and uses one guarded metadata move', async () => {
+  const repository = 'disposable-owner/desktop-updater-proof'
+  const {release,data} = releaseFixture('0.20.0-beta.5',true,repository)
+  const state = {bridge:'0.19.0', watermark:'0.19.0', beta:null}
+  const writes = []
+  const client = async (path, method = 'GET', body) => {
+    if (method !== 'GET') writes.push({path,method,body})
+    if (data.has(path)) return data.get(path)
+    if (path === '/releases?per_page=100&page=1') return [release]
+    if (path === '/releases/42') return release
+    if (path === '/releases/latest') return {tag_name:'v0.19.0'}
+    if (path === '/git/ref/heads/desktop-update-metadata') return {object:{sha:'parent'}}
+    if (path === '/contents/state.json?ref=parent') return {content:Buffer.from(JSON.stringify(state)).toString('base64')}
+    if (path === '/git/commits/parent') return {tree:{sha:'base-tree'}}
+    if (path === '/git/trees') return {sha:'new-tree'}
+    if (path === '/git/commits') return {sha:'new-commit'}
+    return {}
+  }
+  // Receipt/inventory enforcement belongs to the real-client production integration tests.
+  client.verifyInventory = async (release, {onVerified} = {}) => {
+    for (const asset of release.assets) onVerified?.(asset, data.get(asset.url))
+  }
+  client.ownedRelease = async () => release
+  client.uploadOwned = async (name, bytes) => client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
+  await publishRelease(client,release.tag_name,{repository,publicKey:encodedKey,channelsEnabled:true})
+  const publication = writes.find(w => w.path === '/releases/42')
+  assert.deepEqual(publication.body,{draft:false, prerelease:true,make_latest:'false'})
+  const tree = writes.find(w => w.path === '/git/trees').body.tree
+  const feed = JSON.parse(tree.find(f => f.path === 'beta.json').content)
+  assert.equal(feed.version,'0.20.0-beta.5')
+  assert.equal(feed.platforms['darwin-aarch64'].url, `https://github.com/${repository}/releases/download/v0.20.0-beta.5/Fluux-Messenger_0.20.0-beta.5_macOS_arm64.app.tar.gz`)
+  assert.equal(JSON.parse(tree.find(f => f.path === 'state.json').content).watermark,'0.20.0-beta.5')
+  assert.deepEqual(writes.at(-1),{path:'/git/refs/heads/desktop-update-metadata',method:'PATCH',body:{sha:'new-commit',force:false}})
+  assert.ok(writes.findIndex(w => w.path === '/releases/42') < writes.findIndex(w => w.path === '/git/trees'))
+  release.assets.pop()
+  writes.length = 0
+  await assert.rejects(publishRelease(client,release.tag_name,{repository,publicKey:encodedKey,channelsEnabled:true}), /Incomplete updater pair/)
+  assert.equal(writes.length,0)
+})
+
+test('draft discovery uses an authenticated release ID and rejects a mismatched read', async () => {
+  const {release} = releaseFixture('0.20.0-beta.5')
+  const client = async path => path.startsWith('/releases?') ? [release] : release
+  assert.equal((await findRelease(client,release.tag_name)).id,42)
+  await assert.rejects(findRelease(async path => path.startsWith('/releases?') ? [release] : {...release,tag_name:'v0.19.0'}, release.tag_name), /tag mismatch/)
+  assert.equal(await findRelease(async () => [],release.tag_name),null)
+})
+
+test('publisher transport rejects 404 for every mutation and required read', async t => {
+  t.mock.method(globalThis,'fetch',async () => new Response('',{status:404}))
+  const client = githubClient('disposable-test-token', 'processone/fluux-messenger')
+  for (const method of ['POST','PATCH','DELETE']) {
+    await assert.rejects(client('/releases/42',method,undefined,false,true), /Journal-backed release writer required/)
+  }
+  await assert.rejects(client('/releases/42'), /Release read failed: 404/)
+  assert.equal(await client('/releases/latest','GET',undefined,false,true),null)
+})
+
+// Intent: the approved repair reconciles receipted names without replacing or deleting draft assets.
+test('draft rerun verifies pairs and completes an interrupted rename without deletion', async () => {
+  const {release,data} = releaseFixture('0.20.0-beta.5')
+  const target = release.assets.find(asset => asset.name.endsWith('_macOS_x64.app.tar.gz'))
+  const finalName = target.name
+  target.name = 'Fluux.Messenger_0.20.0_x64.app.tar.gz'
+  const writes = []
+  const client = async (path, method = 'GET', body) => {
+    if (method === 'GET') {
+      if (data.has(path)) return data.get(path)
+      if (path === '/releases/latest') return {tag_name:'v0.19.0'}
+    }
+    writes.push({path,method,body})
+    if (method === 'PATCH' && path.startsWith('/releases/assets/')) Object.assign(release.assets.find(asset => path === `/releases/assets/${asset.id}`),body)
+    if (method === 'PATCH' && path === '/releases/42') Object.assign(release,body)
+    return {}
+  }
+  // Receipt/inventory enforcement belongs to the real-client production integration tests.
+  client.verifyInventory = async (release, {onVerified} = {}) => {
+    for (const asset of release.assets) onVerified?.(asset, data.get(asset.url))
+  }
+  client.ownedRelease = async () => release
+  client.uploadOwned = async (name, bytes) => client(release.upload_url.replace('{?name,label}', `?name=${encodeURIComponent(name)}`), 'POST', bytes)
+  const original = data.get(target.url)
+  data.set(target.url,Buffer.from('interrupted corrupt package'))
+  await assert.rejects(publishRelease(client,release.tag_name,{repository:'processone/fluux-messenger',publicKey:encodedKey}), /Invalid updater signature/)
+  assert.equal(writes.length,0)
+  data.set(target.url,original)
+  release.assets.push({...target, id:101, name:finalName})
+  await assert.rejects(publishRelease(client,release.tag_name,{repository:'processone/fluux-messenger',publicKey:encodedKey}), /Conflicting release asset names/)
+  assert.equal(writes.length,0)
+  release.assets.pop()
+  await publishRelease(client,release.tag_name,{repository:'processone/fluux-messenger',publicKey:encodedKey})
+  assert.equal(target.name, finalName)
+  assert.deepEqual(writes.filter(write => write.path.startsWith('/releases/assets/')),
+    [{path:`/releases/assets/${target.id}`, method:'PATCH', body:{name:finalName}}])
+  assert.equal(writes.some(write => write.method === 'DELETE'),false)
+  assert.equal(release.draft,false)
+})
+
+// Approved draft-first plan: uploader inputs and the final job gate share this configuration owner.
+test('release upload configuration remains draft-only and the actual final condition blocks a failed platform', () => {
+  const require = createRequire(import.meta.url)
+  const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
+  const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
+  const writers = Object.entries(workflow.jobs).filter(([,job]) => job.permissions?.contents === 'write')
+  assert.deepEqual(writers.map(([name]) => name), ['create-release','rename-assets'])
+  assert.equal(workflow.env.DESKTOP_UPDATE_METADATA_CONTINUATION, "${{ inputs.resume_metadata && 'true' || 'false' }}")
+  const creator = workflow.jobs['create-release']
+  assert.equal(creator.steps.find(step => step.id === 'check_prerelease').run, 'node scripts/create-release-draft.mjs')
+  const producers = Object.entries(workflow.jobs).filter(([,job]) => job.needs === 'create-release')
+  assert.deepEqual(producers.map(([name]) => name), ['build-macos','build-windows','build-linux','build-linux-rpm','build-web'])
+  for (const [,job] of producers) {
+    const allowed = new Function('needs', `return (${job.if.replaceAll('needs.create-release', "needs['create-release']")})`)
+    assert.equal(allowed({'create-release':{outputs:{already_published:'true'}}}),false)
+    assert.equal(allowed({'create-release':{outputs:{already_published:'false'}}}),true)
+  }
+  for (const [,job] of writers) {
+    const checkouts = job.steps.filter(step => step.uses?.startsWith('actions/checkout@'))
+    assert.equal(checkouts[0].with.ref,'${{ github.workflow_sha }}')
+    assert.equal(checkouts[0].with['persist-credentials'],false)
+    assert.equal(checkouts[1].with.path,'release-source')
+    assert.equal(checkouts[1].with.ref,'${{ env.RELEASE_TAG }}')
+    assert.equal(job.env.RELEASE_SOURCE_DIRECTORY,'release-source')
+    const guard = job.steps.findIndex(step => step.name === 'Verify the reviewed writer checkout')
+    const commands = job.steps.filter(step => step.env?.GITHUB_TOKEN)
+    assert.ok(guard >= 0)
+    assert.ok(commands.length > 0)
+    for (const step of commands) {
+      assert.ok(job.steps.indexOf(step) > guard)
+      assert.ok(['node scripts/create-release-draft.mjs','node scripts/upload-release-artifacts.mjs release-inputs','node scripts/rename-release-assets.js "$RELEASE_TAG"'].includes(step.run))
+    }
+  }
+  for (const [name,job] of Object.entries(workflow.jobs).filter(([name]) => name.startsWith('build-'))) {
+    assert.equal(job.permissions.contents,'read',name)
+    for (const step of job.steps.filter(step => step.uses?.startsWith('tauri-apps/tauri-action@'))) {
+      assert.equal(step.with.releaseId,undefined)
+      assert.equal(step.with.tagName,undefined)
+      assert.equal(step.env.GITHUB_TOKEN,undefined)
+    }
+  }
+  const final = workflow.jobs['rename-assets']
+  const condition = final.if.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)
+  const allowed = new Function('needs', `return (${condition})`)
+  const needs = Object.fromEntries(final.needs.map(job => [job,{result:'success'}]))
+  needs['create-release'].outputs = {already_published:'false'}
+  assert.equal(allowed(needs),true)
+  for (const job of final.needs.filter(job => job !== 'create-release')) {
+    needs[job].result = 'failure'
+    assert.equal(allowed(needs),false,job)
+    needs[job].result = 'success'
+  }
+  needs['create-release'].result = 'failure'
+  assert.equal(allowed(needs),false)
+})
+
+
+test('workflow-scoped transport and draft creation reject cross-repository writes', async t => {
+  const repository = 'disposable-owner/desktop-updater-proof'
+  const requests = []
+  t.mock.method(globalThis,'fetch',async (url,options) => {
+    requests.push({url,method:options.method || 'GET'})
+    return new Response(JSON.stringify((!options.method || options.method === 'GET') ? [] : {id:42}),{status:200})
+  })
+  const client = githubClient('disposable-test-token',repository)
+  await client('/releases')
+  assert.equal(requests[0].url,`https://api.github.com/repos/${repository}/releases`)
+  for (const url of ['https://api.github.com/repos/processone/fluux-messenger/releases/42','https://uploads.github.com/repos/processone/fluux-messenger/releases/42/assets']) {
+    await assert.rejects(client(url,'POST',Buffer.from('disposable')), /destination mismatch/)
+  }
+  assert.equal(requests.length,1)
+  await assert.rejects(client('/releases','POST',{draft:true}), /Journal-backed release writer required/)
+  const creation = []
+  const draftClient = async (path, method = 'GET', body) => {
+    if (method === 'GET') return []
+    creation.push({path, method, body})
+    return {id:42, ...body}
+  }
+  draftClient.ownedRelease = async () => null
+  const created = await createReleaseDraft(draftClient, 'v0.20.0-beta.5', packageBytes.toString())
+  assert.equal(created.releaseId,42)
+  assert.equal(creation.length,1)
+  assert.equal(creation[0].path,'/releases')
+  assert.equal(creation[0].body.draft,true)
+  const {release} = releaseFixture('0.20.0-beta.5')
+  const writes = []
+  const mismatched = async (path,method = 'GET') => {
+    if (method !== 'GET') writes.push(path)
+    return path.startsWith('/releases?') ? [release] : release
+  }
+  mismatched.ownedRelease = async () => release
+  await assert.rejects(publishRelease(mismatched,release.tag_name,{repository,publicKey:encodedKey}), /destination mismatch/)
+  assert.deepEqual(writes,[])
+})
+
+// Intent: finalization uses the actual local archive and preserves the architecture-specific launch gate.
+// This executes shell wiring only; it does not qualify signatures, notarization or native launch.
+test('actual local Mac recipe passes one archive to the signer and architecture verifier', {skip: !['darwin', 'linux'].includes(process.platform)}, () => {
+  const require = createRequire(import.meta.url)
+  const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
+  const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
+  const bind = workflow.jobs['build-macos'].steps.find(step => step.name === 'Bind and verify the local macOS update archive')
+  for (const [arch,target] of [['arm64','aarch64-apple-darwin'],['x86_64','x86_64-apple-darwin']]) {
+    const root = mkdtempSync(join(tmpdir(),'fluux-mac-local-'))
+    try {
+      const record = join(root,'calls.jsonl')
+      const rawDirectory = join(root,'apps/fluux/src-tauri/target',target,'release/bundle/macos')
+      mkdirSync(rawDirectory,{recursive:true})
+      const archive = join(rawDirectory,'Fluux Messenger.app.tar.gz')
+      writeFileSync(archive,packageBytes)
+      writeFileSync(join(root,'node'),`#!${process.execPath}
+const fs=require('node:fs');const args=process.argv.slice(2);fs.readFileSync(args[1]);fs.appendFileSync(process.env.RECORDED,JSON.stringify(args)+'\\n');`,{mode:0o755})
+      execFileSync('/bin/bash',['-e','-c',bind.run],{cwd:root,env:{PATH:`${root}:${process.env.PATH}`,MACH_ARCH:arch,UPDATE_DIR:rawDirectory,RECORDED:record}})
+      const calls = readFileSync(record,'utf8').trim().split('\n').map(line => JSON.parse(line))
+      assert.deepEqual(calls, [
+        ['scripts/sign-desktop-updater.mjs', archive],
+        ['scripts/verify-macos-release.mjs', archive, arch, '--launch'],
+      ])
+    } finally { rmSync(root,{recursive:true,force:true}) }
+  }
+})
+
+// Intent: the channel plan preserves existing Linux prerelease download URLs.
+test('Linux preview archives and Flatpaks keep the prior names on both architectures', () => {
+  for (const suffix of ['alpha.1','beta.1','rc.1']) {
+    assert.deepEqual(releaseAssets('linux-x86_64',`v0.20.0-${suffix}`).map(asset => asset.finalName), [
+      `fluux-messenger-0.20.0-${suffix}-linux-x86_64.tar.gz`,
+      `Fluux-Messenger_0.20.0-${suffix}_Linux_x64.deb`,
+      `fluux-messenger-0.20.0-${suffix}-linux-x86_64.flatpak`,
+    ])
+    assert.deepEqual(releaseAssets('linux-aarch64',`v0.20.0-${suffix}`).map(asset => asset.finalName), [
+      `fluux-messenger-0.20.0-${suffix}-linux-aarch64.tar.gz`,
+      `Fluux-Messenger_0.20.0-${suffix}_Linux_arm64.deb`,
+      `fluux-messenger-0.20.0-${suffix}-linux-aarch64.flatpak`,
+    ])
+  }
+})
