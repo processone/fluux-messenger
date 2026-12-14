@@ -26,7 +26,7 @@ export const releaseFixtureFetch = (target, options = {}) => new Promise((resolv
 // The conditional ref update and all object/tree readings use actual isolated Git.
 // GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
 export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19.1', latestStableTag,
-  repository = 'processone/fluux-messenger', betaRecovery = false } = {}) {
+  repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning } = {}) {
   const scratch = mkdtempSync(join(process.env.RELEASE_LEDGER_TEST_ROOT || tmpdir(), 'release-ledger-'))
   let childrenCleared = true
   t.after(() => {
@@ -97,7 +97,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     return { enrollment: { ...enrollment, ...enrollmentOverrides }, scope: actualScope,
       token, workflow }
   }
-  const observed = { historyQueries:0, historyRows:0, assetReads:[], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+  const observed = { historyQueries:0, historyRows:0, assetReads:[], restCommitReads:[], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
   const metadataTrees = new Map(), metadataCommits = new Map()
   let metadataHead
   const metadataCommit = (tree, parents, message) => {
@@ -116,15 +116,15 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     const split = raw.indexOf('\n\n')
     const headers = raw.slice(0, split).split('\n')
     const parents = headers.filter(line => line.startsWith('parent ')).map(line => ({ oid: line.slice(7) }))
-    const restoredOnlyByRest = betaRecovery && (oid === recovery.rest.sha || freshRest.has(oid))
+    const restoredOnlyByRest = betaRecovery && (!recoverySigning && oid === recovery.rest.sha || freshRest.has(oid))
     return { oid, tree: { oid: headers.find(line => line.startsWith('tree ')).slice(5) }, message: raw.slice(split + 2),
       parents: { totalCount: parents.length, nodes: parents },
       author: { user: restoredOnlyByRest || mode === 'nullable-author' ? null : { id: mode === 'wrong-author' ? webFlow : actorNodeId } },
       committer: { user: { id: mode === 'different-committer' ? 'MDQ6VXNlcjE=' :
         ['captured-web-flow', 'wrong-author', 'missing-signature', 'invalid-signature', 'unsupported-signature'].includes(mode) ? webFlow : actorNodeId } },
-      signature: mode === 'missing-signature' ? null : { isValid: mode !== 'invalid-signature', wasSignedByGitHub: mode !== 'unsupported-signature' } }
+      signature: restoredOnlyByRest || mode === 'missing-signature' ? null : { isValid: mode !== 'invalid-signature', wasSignedByGitHub: mode !== 'unsupported-signature' } }
   }
-  const appendEntry = (path, text, message, parent, invalidSignature = false) => {
+  const appendEntry = async (path, text, message, parent, invalidSignature = false) => {
     git(['read-tree', parent])
     mkdirSync(dirname(join(scratch, path)), { recursive: true })
     writeFileSync(join(scratch, path), text)
@@ -136,14 +136,15 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     }
     const tree = git(['write-tree']).toString().trim()
     let oid
-    if (invalidSignature) {
-      const { signature } = recovery.rest.commit.verification
+    if (recoverySigning || invalidSignature) {
       const headers = `tree ${tree}\nparent ${parent}\nauthor Release Fixture <release-fixture@example.invalid> 1 +0000\ncommitter Release Fixture <release-fixture@example.invalid> 1 +0000`
+      const payload = `${headers}\n\n${message}`
+      // The copied historical signature gives Git a valid object encoding, not authority to sign this payload.
+      const signature = invalidSignature ? recovery.rest.commit.verification.signature : await recoverySigning(payload)
       const armor = signature.split('\n').join('\n ')
       oid = git(['hash-object', '-t', 'commit', '-w', '--stdin'], `${headers}\ngpgsig ${armor}\n\n${message}`).toString().trim()
-      // Git accepts these bytes as an object, but the historical signature cannot authenticate a new payload.
       freshRest.set(oid, { ...recovery.rest, sha: oid, parents: [{ sha: parent }], commit: {
-        tree: { sha: tree }, message, verification: { verified: true, reason: 'valid', payload: `${headers}\n\n${message}`, signature },
+        tree: { sha: tree }, message, verification: { verified: true, reason: 'valid', payload, signature },
       } })
     } else oid = commit(tree, parent, message)
     git(['update-ref', ref, oid, parent])
@@ -184,7 +185,8 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       }
       const refTag = request.url.slice(`/repos/${enrollment.repository}/git/ref/tags/`.length)
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/git/ref/tags/`) && releaseRuns.has(refTag)) {
-        return json({ ref: `refs/tags/${refTag}`, object: { type: 'commit', sha: mode === 'moved-release-tag' ? enrollment.rootOid : releaseRuns.get(refTag).source } })
+        const taggedSource = betaRecovery ? releaseRuns.get(refTag).source : git(['rev-parse', `refs/tags/${refTag}`]).toString().trim()
+        return json({ ref: `refs/tags/${refTag}`, object: { type: 'commit', sha: mode === 'moved-release-tag' ? enrollment.rootOid : taggedSource } })
       }
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/`) && /^\d+$/.test(request.url.split('/').at(-1))) {
         const runId = request.url.split('/').at(-1)
@@ -205,6 +207,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         if (target.pathname === `${base}/actions/workflows/release.yml/runs`) {
           const listed = structuredClone([...runs.values(), ...recovery.runs])
           if (mode === 'recovery-overlap') listed[20].status = 'queued'
+          const captured = listed.find(run => run.id === originalRun.id)
+          if (mode === 'recovery-listed-attempt-drift') captured.run_attempt++
+          if (mode === 'recovery-listed-conclusion-drift') captured.conclusion = 'success'
           return json({ total_count: listed.length, workflow_runs: paginate(listed) })
         }
         if (target.pathname === `${base}/releases`) {
@@ -214,6 +219,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         }
         if (target.pathname.startsWith(`${base}/commits/`)) {
           const oid = target.pathname.split('/').at(-1)
+          observed.restCommitReads.push(oid)
           const reply = structuredClone(oid === recovery.rest.sha ? recovery.rest : freshRest.get(oid))
           if (!reply) return json({ message: 'Not Found' }, 404)
           if (mode === 'recovery-rest-oid') reply.sha = enrollment.rootOid
@@ -253,7 +259,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
           if (mode === 'lost-claim-before-commit' && record.type === 'claim'
               || mode === 'lost-reservation-before-commit' && record.type === 'reservation') { request.socket.destroy(); return }
           if (mode === 'receipt-failure' && record.type === 'receipt') return json({ message: 'Internal Server Error' }, 500)
-          const { oid, expectedTree } = appendEntry(addition.path, text, input.message.headline + '\n\n' + input.message.body,
+          const { oid, expectedTree } = await appendEntry(addition.path, text, input.message.headline + '\n\n' + input.message.body,
             input.expectedHeadOid, mode === 'recovery-reused-signature' && record.type === 'claim')
           observed.ledgerAppends.push({ oid, record })
           if (mode === 'lost-claim-response' && record.type === 'claim' || mode === 'lost-receipt-response' && record.type === 'receipt') {
@@ -397,8 +403,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
   return {
     enrollment, scope, observed, scratch, tagRulesetId, token,
     argumentsFor,
-    seedEntry(text, sequence) {
-      return appendEntry(`entries/${String(sequence).padStart(16, '0')}.json`, text + '\n', `release-ledger/v1\n\n${text}`, head()).oid
+    async seedEntry(text, sequence) {
+      const { oid } = await appendEntry(`entries/${String(sequence).padStart(16, '0')}.json`, text + '\n', `release-ledger/v1\n\n${text}`, head())
+      return oid
     },
     selectTag(tag) {
       if (!releaseRuns.has(tag)) {

@@ -1,8 +1,12 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { readFileSync, writeFileSync } from 'node:fs'
 import https from 'node:https'
+import { registerHooks } from 'node:module'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { createMessage, generateKey, sign } from 'openpgp'
 import { createReleaseDraft } from './create-release-draft.mjs'
 import { githubClient } from './release-production.mjs'
 import { ProtectedReleaseLedger, ReleaseWriteError, releaseLedgerRootManifest, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
@@ -386,7 +390,7 @@ const betaTag = retiredRow.scope.tag
 const betaNotes = betaRecovery.notes
 const withoutVerifier = process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0
 const betaTest = (name, check) => test(name, { skip: withoutVerifier ? 'The Ubuntu writer gate requires GnuPG' : false }, check)
-const betaProvider = t => releaseLedgerProvider(t, { tag: betaTag, betaRecovery: true })
+const betaProvider = (t, recoverySigning) => releaseLedgerProvider(t, { tag: betaTag, betaRecovery: true, recoverySigning })
 const createBeta = (f, notes = betaNotes) => createReleaseDraft(githubClient(f.token, repository,
   { journal: f.journal(), scope: f.scope }), betaTag, notes)
 const validateNoBetaSend = async (f, code, notes) => {
@@ -417,6 +421,54 @@ betaTest('Beta recovery keeps the signed reservation and creates one fresh reser
   assert.equal(f.observed.releaseRequests.length, 1)
   assert.equal(f.observed.releaseRequests[0].body.body, betaNotes)
   assert.equal((await createBeta(f)).releaseId, 463729693)
+  assert.equal(f.observed.releaseRequests.length, 1)
+})
+
+async function loadFixtureWriter(instance, keyring, fingerprint) {
+  const writer = new URL('./release-write-transport.mjs', import.meta.url)
+  const isolated = new URL(`?fixture=${instance}`, writer).href
+  const client = new URL(`./release-production.mjs?fixture=${instance}`, import.meta.url).href
+  // Use real gpgv in an isolated module instance; production has no way to supply another trust pin.
+  const hook = registerHooks({
+    resolve(specifier, context, next) {
+      if (specifier === './release-write-transport.mjs' && context.parentURL === client) return next(isolated, context)
+      return next(specifier, context)
+    },
+    load(url, context, next) {
+      if (url !== isolated) return next(url, context)
+      const source = readFileSync(writer, 'utf8')
+        .replace(/^const GITHUB_WEB_FLOW_SIGNER = .+$/m, `const GITHUB_WEB_FLOW_SIGNER = ${JSON.stringify(fingerprint)}`)
+        .replace(/^const GITHUB_WEB_FLOW_KEYRING = .+$/m, `const GITHUB_WEB_FLOW_KEYRING = ${JSON.stringify(keyring)}`)
+      return { format: 'module', source, shortCircuit: true }
+    },
+  })
+  try { return { ...await import(client), ...await import(isolated) } } finally { hook.deregister() }
+}
+
+betaTest('Beta recovery verifies every newly signed row through REST, including receipt in a fresh reader', async t => {
+  const { privateKey, publicKey } = await generateKey({ format: 'object', type: 'rsa', rsaBits: 2048,
+    userIDs: [{ name: 'Disposable ledger fixture', email: 'release-fixture@example.invalid' }] })
+  const f = await betaProvider(t, async payload => sign({ message: await createMessage({ binary: Buffer.from(payload) }),
+    signingKeys: privateKey, detached: true }))
+  const keyring = join(f.scratch, 'fixture-signers.gpg')
+  const fingerprint = (await publicKey.getSigningKey()).getFingerprint().toUpperCase()
+  writeFileSync(keyring, publicKey.write())
+  const writer = await loadFixtureWriter('append', keyring, fingerprint)
+  const journal = new writer.ProtectedReleaseLedger(f.argumentsFor())
+  const draft = await createReleaseDraft(writer.githubClient(f.token, repository, { journal, scope: f.scope }), betaTag, betaNotes)
+  assert.equal(draft.releaseId, 463729693)
+  const appended = f.observed.ledgerAppends
+  assert.deepEqual(appended.map(({ record }) => record.type), ['reservation', 'claim', 'receipt'])
+  const expectedReads = appended.map(({ oid }) => oid)
+  assert.deepEqual(f.observed.restCommitReads, expectedReads)
+  const reader = await loadFixtureWriter('fresh', keyring, fingerprint)
+  const state = await new reader.ProtectedReleaseLedger(f.argumentsFor()).inspect()
+  assert.deepEqual(f.observed.restCommitReads, [...expectedReads, ...expectedReads])
+  assert.equal(state.headOid, appended[2].oid)
+  assert.equal(state.claims.length, 1)
+  assert.equal(state.claims[0].reservationCommitOid, appended[0].oid)
+  assert.equal(state.claims[0].commitOid, appended[1].oid)
+  assert.equal(state.claims[0].receipt.id, draft.releaseId)
   assert.equal(f.observed.releaseRequests.length, 1)
 })
 
@@ -451,10 +503,12 @@ betaTest('a fresh Beta reader refuses a head missing the historical reservation'
 
 for (const [mode, code] of [
   ['recovery-original-running', 'ledger-recovery-original-run-unverified'],
+  ['recovery-listed-attempt-drift', 'ledger-recovery-original-run-unverified'],
+  ['recovery-listed-conclusion-drift', 'ledger-recovery-original-run-unverified'],
   ['recovery-overlap', 'ledger-recovery-run-overlap'],
   ['recovery-unexpected-draft', 'ledger-recovery-release-list-not-clean'],
 ]) {
-  betaTest(`Beta recovery stops on ${code} before appending or sending`, async t => {
+  betaTest(`Beta recovery stops on ${mode} before appending or sending`, async t => {
     const f = await betaProvider(t)
     f.mode(mode)
     await validateNoBetaSend(f, code)
@@ -471,7 +525,7 @@ for (const [entry, code] of [
 ]) {
   betaTest(`Beta recovery rejects a historical ${entry.type} pointing to the retired row`, async t => {
     const f = await betaProvider(t)
-    seedBetaRow(f, entry)
+    await seedBetaRow(f, entry)
     await validateNoBetaSend(f, code)
     assert.equal(f.observed.ledgerAppends.length, 0)
   })
@@ -484,7 +538,7 @@ betaTest('Beta recovery leaves a different unresolved reservation held', async t
   const key = createHash('sha256').update(JSON.stringify({ operation: 'release:create', repositoryId: scope.repositoryId, tag })).digest('hex')
   const body = Buffer.from(JSON.stringify({ tag_name: tag, name: `Fluux Messenger ${tag}`, draft: true, prerelease: false, make_latest: 'false' }))
   const request = Object.fromEntries(Object.entries(releaseWriteIntent({ repository, url, method: 'POST', body })).sort())
-  seedBetaRow(f, { ...retiredRow, sequence: 2, previousHead: betaRecovery.rest.sha, scope, operationKey: key, request })
+  await seedBetaRow(f, { ...retiredRow, sequence: 2, previousHead: betaRecovery.rest.sha, scope, operationKey: key, request })
   await validateNoBetaSend(f, 'Release journal has an unresolved operation')
   assert.equal(f.observed.ledgerAppends.length, 0)
 })

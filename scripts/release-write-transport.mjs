@@ -491,6 +491,9 @@ export class ProtectedReleaseLedger {
             || candidate.repository?.id !== pin.repositoryId || candidate.path !== '.github/workflows/release.yml'
             || (candidate.id === run.id ? candidate.status !== 'in_progress' || candidate.run_attempt !== run.run_attempt
               : candidate.status !== 'completed')) ledgerFailure('ledger-recovery-run-overlap')
+        if (candidate.id === Number(pin.run) && (candidate.run_attempt !== original.run_attempt || candidate.conclusion !== original.conclusion)) {
+          ledgerFailure('ledger-recovery-original-run-unverified')
+        }
         seen.add(candidate.id)
       }
       if (seen.size > total) ledgerFailure('ledger-recovery-run-list-unverified')

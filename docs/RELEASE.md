@@ -1026,8 +1026,10 @@ run committed it before acquiring a send claim. Its exact row must remain in the
 verified history and cannot be claimed. A new draft attempt must use the same
 request digest. Before reserving it, the writer checks the exact ledger head,
 the failed run’s completion, other Release runs and the authenticated paginated
-release list for overlap or an existing draft. The new reservation still needs
-its own verified claim and completion receipt.
+release list for overlap or an existing draft. Start only attempt 1 of a fresh,
+separately approved Release dispatch from protected `main` for the existing tag,
+with `resume_metadata: false`; do not rerun the failed tag-push workflow. The new
+reservation still needs its own verified claim and completion receipt.
 An acknowledged immutable asset or Git object can be reused only through its
 completion receipt and readback. Asset-name conflicts stop without deletion.
 Published releases cannot receive replacement assets.
