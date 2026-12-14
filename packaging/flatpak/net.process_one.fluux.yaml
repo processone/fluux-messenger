@@ -1,4 +1,4 @@
-app-id: net.processone.fluux
+app-id: net.process_one.fluux
 runtime: org.gnome.Platform
 runtime-version: "51"
 sdk: org.gnome.Sdk
@@ -31,9 +31,10 @@ finish-args:
   # File access for file uploads/downloads
   - --filesystem=xdg-download
 
-  # Read-only access to the data of the Flatpak previously published as
-  # com.processone.fluux, which the app copies on first launch
-  # (src-tauri/src/identity_migration.rs).
+  # Read-only access to the data of the Flatpaks previously published as
+  # net.processone.fluux and com.processone.fluux, which the app copies on
+  # first launch (src-tauri/src/identity_migration.rs).
+  - --filesystem=~/.var/app/net.processone.fluux:ro
   - --filesystem=~/.var/app/com.processone.fluux:ro
 
 modules:
@@ -47,16 +48,16 @@ modules:
       - install -Dm755 fluux-messenger -t /app/bin/
 
       # Install desktop file with correct app ID
-      - install -Dm644 fluux-messenger.desktop /app/share/applications/net.processone.fluux.desktop
-      - sed -i 's|Icon=fluux-messenger|Icon=net.processone.fluux|g' /app/share/applications/net.processone.fluux.desktop
-      - sed -i 's|Exec=fluux-messenger|Exec=fluux-messenger|g' /app/share/applications/net.processone.fluux.desktop
+      - install -Dm644 fluux-messenger.desktop /app/share/applications/net.process_one.fluux.desktop
+      - sed -i 's|Icon=fluux-messenger|Icon=net.process_one.fluux|g' /app/share/applications/net.process_one.fluux.desktop
+      - sed -i 's|Exec=fluux-messenger|Exec=fluux-messenger|g' /app/share/applications/net.process_one.fluux.desktop
 
       # Install icons
-      - install -Dm644 fluux-messenger.png /app/share/icons/hicolor/128x128/apps/net.processone.fluux.png
-      - install -Dm644 fluux-messenger-256.png /app/share/icons/hicolor/256x256/apps/net.processone.fluux.png
+      - install -Dm644 fluux-messenger.png /app/share/icons/hicolor/128x128/apps/net.process_one.fluux.png
+      - install -Dm644 fluux-messenger-256.png /app/share/icons/hicolor/256x256/apps/net.process_one.fluux.png
 
       # Install metainfo
-      - install -Dm644 net.processone.fluux.metainfo.xml /app/share/metainfo/net.processone.fluux.metainfo.xml
+      - install -Dm644 net.process_one.fluux.metainfo.xml /app/share/metainfo/net.process_one.fluux.metainfo.xml
 
     sources:
       # Binary and assets (copied by workflow before build)
@@ -69,4 +70,4 @@ modules:
       - type: file
         path: fluux-messenger-256.png
       - type: file
-        path: net.processone.fluux.metainfo.xml
+        path: net.process_one.fluux.metainfo.xml
