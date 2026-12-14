@@ -39,8 +39,8 @@ jobs:
       is_prerelease: ${{ steps.check_prerelease.outputs.is_prerelease }}
       already_published: ${{ steps.check_prerelease.outputs.already_published }}
       release_id: ${{ steps.check_prerelease.outputs.release_id }}
-      release_commit: ${{ steps.android_context.outputs.source }}
-      android_signing_mode: ${{ steps.android_context.outputs.mode }}
+      release_commit: ${{ steps.check_prerelease.outputs.release_commit }}
+      android_signing_mode: ${{ steps.check_prerelease.outputs.android_signing_mode }}
 
     steps:
       - name: Checkout
@@ -65,18 +65,12 @@ jobs:
         with:
           node-version: '26'
 
-      - name: Verify the protected release tag and workflow
-        id: android_context
-        run: node scripts/android-release-run.mjs tag
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          ANDROID_SIGNING_MODE: ${{ vars.ANDROID_RELEASE_SIGNING_MODE }}
-
       - name: Validate tag and create draft
         id: check_prerelease
         run: node scripts/create-release-draft.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ANDROID_SIGNING_MODE: ${{ vars.ANDROID_RELEASE_SIGNING_MODE }}
 
       - name: Create source tarball
         if: steps.check_prerelease.outputs.already_published != 'true'
@@ -781,7 +775,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          test "$(git -C "$RELEASE_SOURCE_DIRECTORY" rev-parse HEAD)" = "$RELEASE_COMMIT"
           node scripts/android-release-run.mjs tag "$RELEASE_COMMIT"
           node scripts/android-release-run.mjs unsigned-binding
           printf 'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -919,7 +912,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          test "$(git -C "$RELEASE_SOURCE_DIRECTORY" rev-parse HEAD)" = "$RELEASE_COMMIT"
           node scripts/android-release-run.mjs tag "$RELEASE_COMMIT"
           node scripts/android-release-run.mjs unsigned-binding
           printf 'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"

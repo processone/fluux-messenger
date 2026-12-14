@@ -2,15 +2,18 @@ import { appendFileSync, readFileSync, lstatSync, realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findRelease } from './rename-release-assets.js'
-import { productionClient, assertMetadataContinuation } from './release-production.mjs'
+import { productionClient, assertMetadataContinuation, checkedReleaseSource } from './release-production.mjs'
 import { releaseIdentity } from './update-channel-contract.mjs'
+import { assertAndroidReleaseRef } from './android-release-run.mjs'
 
-export async function createReleaseDraft(client, tag, notes, { resumeMetadata = false } = {}) {
+export async function createReleaseDraft(client, tag, notes, { resumeMetadata = false, beforeDraft } = {}) {
   const identity = releaseIdentity(tag)
   const payload = { tag_name: tag, name: `Fluux Messenger ${tag}`, body: notes,
     draft: true, prerelease: identity.kind !== 'stable', make_latest: 'false' }
   let release = await client.ownedRelease()
   assertMetadataContinuation(release, resumeMetadata)
+  // Only a receipt-owned publication may use the pre-Android recovery path.
+  if (release?.draft !== false) await beforeDraft?.()
   if (!release) {
     // Discovery can block an unsafe second creator; it can never supply ownership.
     if (await findRelease(client, tag)) throw new Error('Existing release has no journal ownership')
@@ -26,9 +29,18 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const root = realpathSync(process.env.RELEASE_SOURCE_DIRECTORY || '.')
     const notes = resolve(root, 'RELEASE_NOTES.md')
     if (!lstatSync(notes).isFile() || !realpathSync(notes).startsWith(root + sep)) throw new Error('Release notes must be a regular source file')
-    const result = await createReleaseDraft(productionClient('creator'), process.env.RELEASE_TAG, readFileSync(notes, 'utf8'), {
-      resumeMetadata: process.env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true',
+    const env = process.env
+    const source = checkedReleaseSource(env)
+    const client = productionClient('creator', env, source)
+    let mode = ''
+    const result = await createReleaseDraft(client, env.RELEASE_TAG, readFileSync(notes, 'utf8'), {
+      resumeMetadata: env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true',
+      async beforeDraft() {
+        mode = env.ANDROID_SIGNING_MODE || 'github'
+        if (!['github', 'offline'].includes(mode)) throw new Error('Unsupported Android signing mode')
+        await assertAndroidReleaseRef(client, env, source)
+      },
     })
-    appendFileSync(process.env.GITHUB_OUTPUT, `release_id=${result.releaseId}\nis_prerelease=${result.prerelease}\nalready_published=${result.alreadyPublished}\n`)
+    appendFileSync(env.GITHUB_OUTPUT, `release_id=${result.releaseId}\nis_prerelease=${result.prerelease}\nalready_published=${result.alreadyPublished}\nrelease_commit=${source}\nandroid_signing_mode=${mode}\n`)
   } catch (error) { console.error(error.message); process.exitCode = 1 }
 }

@@ -126,13 +126,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const [command, ...args] = process.argv.slice(2)
     switch (command) {
       case 'tag': {
-        const source = args[0] || checkedReleaseSource(env)
+        const source = checkedReleaseSource(env)
+        if (source !== args[0]) throw new Error('Android release source does not match the creator output')
         await assertAndroidReleaseRef(githubClient(env.GITHUB_TOKEN), env, source)
-        if (!args.length) {
-          const mode = env.ANDROID_SIGNING_MODE || 'github'
-          if (!['github', 'offline'].includes(mode)) throw new Error('Unsupported Android signing mode')
-          appendFileSync(env.GITHUB_OUTPUT, `source=${source}\nmode=${mode}\n`)
-        }
         break
       }
       case 'unsigned-binding':

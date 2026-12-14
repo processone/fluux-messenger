@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { releaseLedgerProvider } from './fixtures/release-ledger-provider.mjs'
 import { productionClient } from './release-production.mjs'
 import { createReleaseDraft } from './create-release-draft.mjs'
-import { releaseIdentity } from './update-channel-contract.mjs'
+import { completeManifest, releaseAssets, releaseIdentity } from './update-channel-contract.mjs'
 import { stageReleaseArtifacts } from './stage-release-artifacts.mjs'
 import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-artifacts.mjs'
 import { publishRelease } from './rename-release-assets.js'
@@ -238,12 +238,13 @@ test('an APK present after a lost response does not authorize an Android resend 
   assert.equal(provider.metadataHead, metadataHead)
 })
 
-async function preparedPublisher(t, existingProvider) {
+async function preparedPublisher(t, existingProvider, includeAndroid = true) {
   const signer = createDisposableSigner()
   t.after(() => signer.close())
   const provider = existingProvider || await releaseLedgerProvider(t)
   await create(provider)
   for (const [producer,owner] of Object.entries(required)) {
+    if (!includeAndroid && producer === 'android-arm64') continue
     const uploader = client(provider,producer,'rename-assets')
     for (const name of owner.files) {
       const bytes = name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes,'0.19.1')) : fixtureBytes
@@ -297,8 +298,59 @@ test('real published rerun ignores later activation variables and sends zero mut
   const baseline = provider.observed.writeAttempts.length
   await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1'})
   await publishRelease(client(provider,'publisher','rename-assets'),provider.scope.tag,{...options,channelsEnabled:true,bridgeVersion:'0.19.1',resumeMetadata:true})
+  const index = provider.observed.release.assets.indexOf(apk)
+  provider.observed.release.assets.splice(index, 1)
+  await assert.rejects(publishRelease(publisher,provider.scope.tag,options), /inventory incomplete/)
+  provider.observed.release.assets.splice(index, 0, apk)
   assert.equal(provider.observed.writeAttempts.length,baseline)
   assert.equal(provider.metadataHead,parent)
+})
+
+// Intent: the Android requirement applies to new drafts without invalidating older, receipted desktop publications.
+test('legacy publication can continue metadata but an identical desktop-only draft cannot publish', async t => {
+  const {provider,options,publisher} = await preparedPublisher(t, undefined, false)
+  const release = provider.observed.release
+  const tag = provider.scope.tag
+  const parent = provider.initializeMetadata()
+  const baseline = attempts(provider)
+  await assert.rejects(publishRelease(publisher, tag, options), /inventory incomplete/)
+  assert.equal(attempts(provider), baseline)
+  assert.equal(release.draft, true)
+
+  // Recreate the legacy writer's journal-owned publication, stopped after its publication receipt.
+  for (const producer of Object.keys(required).filter(name => name !== 'android-arm64')) {
+    for (const {name, finalName} of releaseAssets(producer, tag)) {
+      if (name === finalName) continue
+      const asset = release.assets.find(item => item.name === name)
+      await publisher(`/releases/assets/${asset.id}`, 'PATCH', {name:finalName})
+    }
+  }
+  const manifest = await completeManifest(tag, release, asset => provider.observed.assets.get(asset.id), options.publicKey, options.repository)
+  const sums = release.assets.map(asset => `${createHash('sha512').update(provider.observed.assets.get(asset.id)).digest('hex')}  ${asset.name}`)
+  await publisher.uploadOwned('SHA512SUMS', Buffer.from(sums.join('\n') + '\n'))
+  await publisher.uploadOwned('latest.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'))
+  const state = {paused:false,beta:manifest,packages:{'0.19.127':'0.19.1'},bridge:'0.19.1',watermark:'0.19.1'}
+  const digest = value => createHash('sha256').update(JSON.stringify(value, null, 2) + '\n').digest('hex')
+  await publisher(`/releases/${release.id}`, 'PATCH', {draft:false, prerelease:false, make_latest:'true'}, false, false,
+    {mode:'advance', parent, bridgeVersion:'0.19.1', stateDigest:digest(state), betaDigest:digest(manifest)})
+  const published = attempts(provider)
+
+  writeFileSync(join(provider.scratch, 'RELEASE_NOTES.md'), notes)
+  const output = join(provider.scratch, 'legacy-creator.output')
+  const result = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv:{...context(provider),
+    RELEASE_SOURCE_DIRECTORY:provider.scratch, GITHUB_OUTPUT:output, DESKTOP_UPDATE_METADATA_CONTINUATION:'true',
+    ANDROID_SIGNING_MODE:'not-enrolled'}})
+  assert.equal(result.exitCode, 0, result.stderr)
+  assert.match(readFileSync(output, 'utf8'), /^already_published=true$/m)
+  await publishRelease(publisher, tag, {...options, channelsEnabled:true})
+  assert.equal(provider.metadataHead, parent)
+  await publishRelease(publisher, tag, {...options, resumeMetadata:true})
+  assert.notEqual(provider.metadataHead, parent)
+  const file = await publisher(`/contents/state.json?ref=${provider.metadataHead}`)
+  assert.deepEqual(JSON.parse(Buffer.from(file.content, 'base64')), state)
+  assert.equal(attempts(provider), published)
+  assert.equal(provider.observed.release.assets.length, 22)
+  assert.equal(provider.observed.release.assets.some(asset => asset.name.endsWith('.apk')), false)
 })
 
 // Intent: only explicit continuation may finish exactly the metadata plan acknowledged with publication.
@@ -422,6 +474,24 @@ test('publication metadata derives only from the receipt-verified package and si
   assert.equal(provider.observed.assetReads.length-before,2*(original.size+2))
 })
 
+
+// Intent: a new or recoverable draft must pass Android tag enrollment before release writes.
+test('creator command requires Android enrollment for new and existing drafts', async t => {
+  const provider = await releaseLedgerProvider(t)
+  writeFileSync(join(provider.scratch, 'RELEASE_NOTES.md'), notes)
+  const env = {...context(provider), RELEASE_SOURCE_DIRECTORY:provider.scratch,
+    GITHUB_OUTPUT:join(provider.scratch, 'unapproved-creator.output'), GITHUB_REF_PROTECTED:'true',
+    GITHUB_EVENT_NAME:'push', GITHUB_REF:`refs/tags/${provider.scope.tag}`}
+  for (const draft of [false, true]) {
+    if (draft) await create(provider)
+    const baseline = provider.observed.writeAttempts.length
+    const result = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv:env})
+    assert.equal(result.exitCode, 1)
+    assert.match(result.stderr, /Android release tag ruleset is not enrolled/)
+    assert.equal(provider.observed.writeAttempts.length, baseline)
+    assert.equal(existsSync(env.GITHUB_OUTPUT), false)
+  }
+})
 
 // The workflow enters through this command, not the creator function's Boolean option.
 test('creator command propagates metadata continuation before release or journal mutations', async t => {

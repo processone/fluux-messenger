@@ -323,22 +323,31 @@ git add -A
 git commit -m "chore: release v0.9.0"
 ```
 
-### 7. Create and Push the Tag
+### 7. Merge the Release Branch, Then Push the Protected Tag
+
+Open and merge the release branch through the normal review and check process.
+Use the exact reviewed release commit on protected `main` for the tag. A release
+branch that is only pushed, not merged, is not an eligible workflow source for
+an automatic tag release.
 
 For the first release carrying the communication profile, complete the
-[local signed macOS test](#local-signed-macos-test-before-tagging) on its candidate
-commit first. The tag workflow publishes automatically; it does
-not wait for a later manual test.
+[local signed macOS test](#local-signed-macos-test-before-tagging) on the tagged
+candidate before pushing the tag. The tag workflow publishes automatically; it
+does not wait for a later manual test.
 
-Push the release branch first so the tag has somewhere to live, then the tag:
+Set `RELEASE_COMMIT` to the exact reviewed release commit on `main`:
 
 ```bash
-git push origin release/0.9.0
-git tag -a v0.9.0 -m "Release v0.9.0"
-git push origin v0.9.0
+git fetch origin main
+git tag -a v0.9.0 "${RELEASE_COMMIT:?Set the reviewed release commit}" -m "Release v0.9.0"
+git push origin refs/tags/v0.9.0
 ```
 
-The tag push triggers the GitHub Actions release workflow.
+The tag push triggers GitHub Actions. If you need to run the reviewed workflow
+for an existing eligible protected tag, dispatch **Release** from protected
+`main` and enter the tag explicitly. Normal dispatch uses
+`resume_metadata: false`; metadata-only continuation is not a new release. The
+selected tag still supplies the build commit, not the dispatch branch.
 
 ### 8. Verify the Release
 
@@ -346,26 +355,19 @@ Wait for GitHub Actions to finish (~15-25 min), then verify:
 
 - [ ] The workflow run for the tag is green (check https://github.com/processone/fluux-messenger/actions)
 - [ ] A GitHub Release was created at `https://github.com/processone/fluux-messenger/releases/tag/vX.Y.Z`
-- [ ] All platform binaries (macOS `.dmg`, Windows `.msi`/`.exe`, Linux `.AppImage`/`.deb`) are attached
-- [ ] `latest.json` is attached (for stable releases only, beta/RC tags skip this)
+- [ ] All platform binaries (macOS `.dmg`, Windows `.msi`/`.exe`, Linux `.deb` and other packages) are attached
+- [ ] One `Fluux-Messenger_<full-version>_Android_arm64.apk` is attached; its downloaded bytes match its single entry in `SHA512SUMS`
+- [ ] `latest.json` is attached for Stable only; Alpha, Beta and RC tags skip it
 - [ ] Release notes render correctly on the GitHub Release page
 - [ ] `latest.json` version matches the tag (download it and inspect)
 - [ ] Install one of the binaries and confirm it launches and connects
 
 If the workflow failed, see the [Troubleshooting](#troubleshooting) section before retrying. Do not delete the tag without a good reason. Fix forward with the next patch version; nonstandard tag suffixes are rejected.
 
-### 9. Merge the Release Branch Back to `main`
+### 9. Clean Up the Release Branch
 
-Once the release is verified, the release branch's commits (version bumps, changelog updates, regenerated screenshots, hero images) need to land on `main` so the next cycle starts from the new version.
-
-```bash
-git checkout main
-git pull origin main
-git merge --no-ff release/0.9.0 -m "chore: merge release/0.9.0 into main"
-git push origin main
-```
-
-Then delete the release branch:
+Once the release is verified and its branch is already merged into `main`, delete
+the release branch:
 
 ```bash
 git branch -d release/0.9.0
@@ -975,8 +977,11 @@ changed. A metadata interruption after acknowledged publication remains pending.
 Only an explicit `workflow_dispatch` with `resume_metadata: true` may continue
 the recorded parent, bridge and state/feed digests. The creator and publisher reject
 this mode for absent or draft releases before writing; producers skip a published
-release, and the uploader refuses metadata-only mode. It cannot adopt a new
-activation plan, silently rebase a changed parent or replay an unknown write.
+release, and the uploader refuses metadata-only mode. A receipt-owned
+publication that recorded only desktop and web assets keeps its original inventory
+and metadata recovery path; it does not gain an APK. A missing APK from an
+Android publication is not a desktop-only release. Continuation cannot adopt a
+new activation plan, silently rebase a changed parent or replay an unknown write.
 The flag is an execution mechanism, not permission to publish or use credentials.
 
 Inside one command, verified ledger prefixes are reused across producer clients.

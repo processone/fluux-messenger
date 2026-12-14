@@ -234,14 +234,36 @@ test('release upload configuration remains draft-only and the actual final condi
   const signerJob = workflow.jobs['sign-android']
   assert.deepEqual(signerJob.needs, ['create-release','build-android'])
   assert.deepEqual(signerJob.permissions, {contents:'read',actions:'read'})
-  assert.deepEqual(signerJob.steps.filter(step => Object.keys(step.env || {}).some(key => key.includes('PASSWORD'))).map(step => step.name),
-    ['Align and sign with the protected Android key'])
+  const protectedSecrets = {
+    ANDROID_RELEASE_KEYSTORE_BASE64: 'ANDROID_KEYSTORE_BASE64',
+    ANDROID_RELEASE_KEYSTORE_PASSWORD: 'FLUUX_ANDROID_KEYSTORE_PASSWORD',
+    ANDROID_RELEASE_KEY_PASSWORD: 'FLUUX_ANDROID_KEY_PASSWORD',
+    ANDROID_OFFLINE_HANDOFF_READ_TOKEN: 'HANDOFF_TOKEN',
+  }
+  const exposures = Object.entries(workflow.jobs).flatMap(([job, {steps}]) => steps.flatMap(step =>
+    Object.entries(step.env || {}).filter(([key, value]) => Object.values(protectedSecrets).includes(key)
+      || Object.keys(protectedSecrets).some(secret => String(value).includes(`secrets.${secret}`)))
+      .map(([key, value]) => [job, step.name, key, value])))
+  assert.deepEqual(exposures, [
+    ['sign-android','Receive the custodian-signed APK','HANDOFF_TOKEN','${{ secrets.ANDROID_OFFLINE_HANDOFF_READ_TOKEN }}'],
+    ['sign-android','Align and sign with the protected Android key','ANDROID_KEYSTORE_BASE64','${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}'],
+    ['sign-android','Align and sign with the protected Android key','FLUUX_ANDROID_KEYSTORE_PASSWORD','${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}'],
+    ['sign-android','Align and sign with the protected Android key','FLUUX_ANDROID_KEY_PASSWORD','${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}'],
+  ])
   for (const [,job] of producers) {
     const allowed = new Function('needs', `return (${job.if.replaceAll('needs.create-release', "needs['create-release']")})`)
     assert.equal(allowed({'create-release':{outputs:{already_published:'true'}}}),false)
     assert.equal(allowed({'create-release':{outputs:{already_published:'false'}}}),true)
   }
-  for (const [,job] of writers) {
+  const writeTokenCommands = {
+    'create-release': ['node scripts/create-release-draft.mjs'],
+    'rename-assets': [
+      'node scripts/android-release-run.mjs tag "$RELEASE_COMMIT"\nnode scripts/android-release-run.mjs unsigned-binding\nprintf \'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\\n\' "$RUNNER_TEMP" >> "$GITHUB_ENV"',
+      'node scripts/upload-release-artifacts.mjs release-inputs',
+      'node scripts/rename-release-assets.js "$RELEASE_TAG"',
+    ],
+  }
+  for (const [name,job] of writers) {
     const checkouts = job.steps.filter(step => step.uses?.startsWith('actions/checkout@'))
     assert.equal(checkouts[0].with.ref,'${{ github.workflow_sha }}')
     assert.equal(checkouts[0].with['persist-credentials'],false)
@@ -251,12 +273,8 @@ test('release upload configuration remains draft-only and the actual final condi
     const guard = job.steps.findIndex(step => step.name === 'Verify the reviewed writer checkout')
     const commands = job.steps.filter(step => step.env?.GITHUB_TOKEN)
     assert.ok(guard >= 0)
-    assert.ok(commands.length > 0)
-    for (const step of commands) {
-      assert.ok(job.steps.indexOf(step) > guard)
-      assert.ok(['Verify the protected release tag and workflow','Independently bind the exact release source and unsigned build'].includes(step.name)
-        || ['node scripts/create-release-draft.mjs','node scripts/upload-release-artifacts.mjs release-inputs','node scripts/rename-release-assets.js "$RELEASE_TAG"'].includes(step.run))
-    }
+    assert.deepEqual(commands.map(step => step.run.trim()), writeTokenCommands[name])
+    for (const step of commands) assert.ok(job.steps.indexOf(step) > guard)
   }
   for (const [name,job] of Object.entries(workflow.jobs).filter(([name]) => name.startsWith('build-'))) {
     assert.equal(job.permissions.contents,'read',name)

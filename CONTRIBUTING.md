@@ -294,11 +294,9 @@ virtualized scrolling, lifecycle, and platform boundaries.
 
 ### Releases
 
-- When ready to release, tag directly on `main`:
-  ```bash
-  git tag -a v0.9.0 -m "Release v0.9.0"
-  git push origin v0.9.0
-  ```
+- Merge the release preparation through the normal review and check process,
+  then tag the reviewed release commit on protected `main`. Follow the
+  [release guide](docs/RELEASE.md) for protected tags and manual dispatch.
 
 ### Hotfixes
 
@@ -309,18 +307,9 @@ If a critical fix is needed for a released version:
    git checkout -b hotfix/0.9.1 v0.9.0
    ```
 
-2. Apply the fix and tag:
-   ```bash
-   git commit -m "fix: critical bug description"
-   git tag -a v0.9.1 -m "Release v0.9.1"
-   git push origin v0.9.1
-   ```
-
-3. Merge the fix back to `main`:
-   ```bash
-   git checkout main
-   git merge hotfix/0.9.1
-   ```
+2. Apply the fix and submit it for review and checks before merging into `main`.
+3. Tag the reviewed release commit on protected `main`, not the unmerged hotfix
+   branch, using the [release guide](docs/RELEASE.md).
 
 ## Getting Help
 
