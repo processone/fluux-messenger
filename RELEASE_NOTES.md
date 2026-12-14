@@ -3,8 +3,8 @@
 ### Added
 
 - Desktop and mobile: open About TLS levels under Connection for a guide to the security levels, or About minimum levels below the minimum picker to see what each choice accepts. The guides explain the connection to your server, not message encryption, without changing your settings
-- Desktop and mobile: set a minimum connection level for each account, and Fluux refuses to sign in over a weaker connection. It is an advanced option: turn on Advanced mode to see it on the sign-in screen and in Profile › Account. Only the levels this device can check are offered, and a level you saved stays visible and enforced with Advanced mode off. When Fluux refuses, it says why and what can help. On iPhone, notification previews also sign in only when the level is met
-- Desktop and web: pin chats and rooms to the top bar from a row menu or the conversation menu, reorder them by dragging or from a menu, and pin or unpin the open conversation with Alt+P (Option+P on macOS). Pinned contacts show their current presence. On desktop, open the first nine pins with Ctrl/Cmd+1 to 9; each pinned tab shows its shortcut if it has one. Keyboard Shortcuts lists the available pin commands together. Pins sync across your devices
+- Desktop and mobile: new accounts start with Level 1 or higher on builds that support it. You can see the minimum on the sign-in screen without Advanced mode. Existing accounts keep their choices, and Fluux asks you to choose No minimum before you can sign in to a WebSocket address. Turn on Advanced mode to find the picker in Profile › Account. On iPhone, notification previews also honor the account’s minimum
+- Pin chats and rooms from their row or conversation menus on phones, tablets and desktops. Pinned chats appear at the top of Messages. Pinned rooms appear first in their own section in Rooms and count toward its total. Pins scroll with the list. The desktop app bar uses the same pins, so reordering its chips also changes their sidebar order. Where the app bar shows, Alt+P (Option+P on macOS) still toggles the open conversation’s pin. The desktop app opens the first nine pins with Ctrl/Cmd+1 to 9. Pins sync across your devices
 - Desktop and mobile: Profile settings now show the live connection security level and measured TLS details where available. Over a WebSocket, a secure connection shows an unknown level instead of a guess and a plain one shows Not encrypted; sign-in and encryption negotiation are unchanged. The web version shows no level: over a secure WebSocket it shows Encrypted beside the transport, because the browser does not report the TLS it negotiates, and a plain WebSocket shows Not encrypted
 - Desktop: when a server's certificate has an unknown issuer (self-signed or a private authority), the sign-in screen offers Review certificate. Check its fingerprint against the one your server administrator gave you, or trust it on your own answer, and Fluux trusts that one certificate for the account, over native TLS only. If the server later sends a different certificate, sign-in stops and shows both fingerprints; Forget certificate in Profile › Account or on the sign-in screen returns to the usual checks
 - iPhone and Android: review a self-signed server certificate at sign-in and verify its fingerprint to trust it for one account. iPhone notification previews honor the certificate that account trusts
@@ -26,11 +26,16 @@
 
 ### Fixed
 
+- When you start editing a message, the caret starts at the end and no longer jumps back there after you move it
+- Dragging a file over a chat in the sidebar highlights that chat without covering the open conversation. When uploads are available, a paperclip marks where dropping will attach the file without sending it
+- iOS and Android: sidebar tooltips no longer get in the way when you tap sidebar controls
 - Your picture returns when you reload Fluux on Settings → Profile and the session resumes
 - Editing your profile details or a room's picture now keeps the other information stored with them on the server, including details set by other apps. If Fluux cannot read what is stored, it saves nothing instead of overwriting it
 - The picture you publish now carries the fingerprint and size other XMPP apps expect, and Fluux stops showing your old picture once it has been removed
 - Reacting to a message above the newest one no longer pushes the newest message out of view when you were at the bottom of the conversation
+- Keyboard Shortcuts, Server Information, updates, avatar editing and previews, and Reactions now open with focus on their heading, preview or selected reaction instead of the close icon. Existing keyboard dismissal and Tab stops are unchanged
 - A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once
+- Desktop: waiting more than three minutes on the sign-in screen no longer causes Fluux to reload and sign in a second time
 - Desktop: pressing Cancel reconnection beside your account now leaves you on the login screen with your saved details kept, instead of signing you straight back in
 - Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one
 - Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them, or when you switch to or away from the Fluux window as one arrives
@@ -40,7 +45,9 @@
 - Desktop: after you switch accounts or servers, a sign-in or reconnect that falls back from WebSocket to a direct connection now goes to the new account's own server, instead of through a connection set up for the previous one
 - Signing in with a remembered session now stops when the server cannot prove it knows this device's sign-in token, or answers that token with an unexpected error; Fluux then forgets that token so the next sign-in uses your password, or says in the error that it could not. After a temporary server failure, Fluux keeps the token for the next sign-in
 - Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive
+- Chats open at the first unread message after the position you reached on another device, even when that position is older than the messages already loaded
 - Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect
+- Web: a crashed tab can recover messages it was still receiving. Messages already saved no longer come back as unread when the resumed connection later ends
 - File cards and the notice in replies with no original message now use the language you selected in Fluux
 - Signing in with a password over SCRAM now checks the server's proof that it knows your password. If the proof is wrong or missing, Fluux stops and says so instead of connecting
 - Previews of closed polls and of attachments without a file name, and a contact's idle time, now appear in your language instead of partly in English
@@ -52,6 +59,7 @@
 - When you copy several messages, the date headings use the language and date format you use in Fluux
 - Web: Fluux now prepares offline access on the first online visit in a fresh Chromium profile
 - XMPP console: Enter and Space open or close the selected packet once per keypress, and Server Information keeps keyboard focus when it opens
+- Desktop: after you press Update Now, Tab stays inside the update dialog while the update downloads and when Restart Now appears
 
 ---
-[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md) | [All changes](https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1)
+[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md) | [All changes](https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1-beta.1)
