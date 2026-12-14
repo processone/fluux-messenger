@@ -32,6 +32,20 @@ test('GitHub still packages its existing binary independently', () => {
   assert.ok(!release.includes('flatpak-source.mjs'))
 })
 
+test('Flatpak keeps desktop integrations and only migrates the recent Flatpak ID', () => {
+  const permissions = legacy['finish-args']
+  for (const permission of [
+    '--filesystem=~/.var/app/net.processone.fluux:ro',
+    '--talk-name=org.freedesktop.secrets',
+    '--talk-name=org.freedesktop.Notifications',
+    '--talk-name=org.kde.StatusNotifierWatcher',
+    '--filesystem=xdg-run/tray-icon:create',
+  ]) assert.ok(permissions.includes(permission), permission)
+  assert.ok(!permissions.some(arg => arg.startsWith('--filesystem=xdg-download')))
+  assert.ok(!permissions.some(arg => arg.includes('com.processone.fluux')))
+  assert.ok(!read(`packaging/flatpak/${id}.metainfo.xml`).includes('com.processone.fluux'))
+})
+
 test('Flathub gets a standalone, commit-pinned recipe with offline dependencies', t => {
   const dir = mkdtempSync(join(tmpdir(), 'fluux-flatpak-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

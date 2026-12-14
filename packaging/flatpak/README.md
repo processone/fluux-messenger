@@ -44,7 +44,7 @@ flatpak run --command=flatpak-builder-lint org.flatpak.Builder repo repo
 Use a disposable Linux account or VM for testing. Both builds use
 `net.process_one.fluux` and share the same application data. Check launch,
 XMPP links, sign-in after restart, tray, notifications, uploads and downloads.
-Review the permissions including legacy data migration before submission.
+Review the permission notes below before submission.
 
 Only submit the generated YAML, JSON source lists and modules directory.
 Keep the GitHub binary packaging path until both architectures pass and the
@@ -82,3 +82,40 @@ restart. It does not exercise sign-in, graceful quit, Wayland or the tray.
 Inspect `startup.png`, `restart.png`, the recognized text and the application,
 session and Xvfb logs in the output directory. GitHub Actions uploads these
 as `flatpak-smoke-X64` and `flatpak-smoke-ARM64` even on test failure.
+
+## Permission notes for the Flathub submission
+
+Both packages use `net.process_one.fluux`. The internal Tauri identifier
+remains `net.processone.fluux` on all desktop platforms.
+
+- `--filesystem=~/.var/app/net.processone.fluux:ro` allows a first-launch
+  copy of data and configuration from the preceding GitHub Flatpak. The
+  old files remain untouched. Review this permission with Flathub before
+  submission. The older `com.processone.fluux` sandbox is not requested.
+- `--share=network` connects to XMPP servers and transfers attachments over HTTP.
+- `--socket=wayland` and `--socket=fallback-x11` support Wayland and X11
+  desktops. `--share=ipc` supports X11 shared memory and `--device=dri`
+  allows accelerated WebKitGTK rendering.
+- `--socket=pulseaudio` plays notification sounds and audio attachments.
+- `--talk-name=org.freedesktop.secrets` lets the Linux keyring backend
+  store and retrieve credentials when the user chooses to remember them.
+- `--talk-name=org.freedesktop.Notifications` lets the current Linux backend
+  open the relevant conversation on a notification click, including while
+  hidden in the tray, and dismiss notifications when messages are read.
+- `--talk-name=org.kde.StatusNotifierWatcher` lets Fluux check for a tray
+  host before hiding the window. `--filesystem=xdg-run/tray-icon:create`
+  lets AppIndicator share icon files with that host.
+
+Attachment downloads use a Save dialog. Keep `--filesystem=xdg-download`
+disabled unless direct saving requires directory access. Before submission,
+verify that the installed Flatpak can save an attachment through the file
+chooser and that cancelling leaves no file.
+
+### Notification portal review
+
+[Flathub requires portals where suitable](https://docs.flathub.org/docs/for-app-authors/requirements#permissions).
+The [notification portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Notification.html)
+supports default actions, action targets and removal by ID. Switching requires
+adapting the Linux notification backend and testing click routing while hidden
+and dismissal per conversation. Removing the D-Bus permission alone would
+break the current backend.
