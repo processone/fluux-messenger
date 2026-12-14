@@ -99,18 +99,20 @@ test('a changed project filter condition selects all invariant projects', () => 
   assert.deepEqual(configurationImpact(current, edited), { allBrowsers: true, suites: [], projects: [] })
 })
 
+// docs/BRANCH_PILOT.md requires new browser files to have a configured owner.
 test('standalone keyboard inputs select their actual configured engines', async () => {
-  // The keyboard inputs in docs/BRANCH_PILOT.md each affect the journey on their own.
+  const configured = discoverProjects()
   for (const file of [
-    'e2e/modal-keyboard.ts',
-    'e2e/playwright.modal-keyboard.config.ts',
-    'apps/fluux/src/hooks/useModalViewport.ts',
-    'apps/fluux/src/components/ModalShell.tsx',
+    'e2e/modal-keyboard.ts', 'e2e/modal-opening.ts', 'e2e/playwright.modal-keyboard.config.ts',
+    'apps/fluux/src/hooks/useModalViewport.ts', 'apps/fluux/src/components/ModalShell.tsx', 'apps/fluux/src/index.css',
     'apps/fluux/src/components/DialogFormActions.tsx',
-    'apps/fluux/src/components/UpdateModal.tsx',
-    'apps/fluux/src/index.css',
+    'apps/fluux/src/components/JoinRoomModal.tsx', 'apps/fluux/src/components/RoomMembersModal.tsx',
+    'apps/fluux/src/components/ShortcutHelp.tsx', 'apps/fluux/src/components/UpdateModal.tsx',
+    'apps/fluux/src/components/AvatarCropModal.tsx', 'apps/fluux/src/components/AvatarLightbox.tsx',
+    'apps/fluux/src/components/conversation/MessageReactorsSheet.tsx', 'apps/fluux/src/components/XmppConsole.tsx',
+    'apps/fluux/src/components/ui/BottomSheet.tsx', 'apps/fluux/src/demo/ModalOpeningFixture.tsx',
   ]) {
-    assert.deepEqual(await selectProjects([file], projects), ['modal-keyboard-chromium', 'modal-keyboard-webkit'], file)
+    assert.deepEqual(await selectProjects([file], configured), ['modal-keyboard-chromium', 'modal-keyboard-webkit'], file)
   }
 })
 

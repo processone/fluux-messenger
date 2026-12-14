@@ -135,12 +135,12 @@ selection.
 - The existing standalone modal-keyboard configuration runs its Chromium and
   WebKit projects for edits to its tests/configuration, ModalOverlay,
   useModalViewport, ModalShell, the shared application stylesheet (including its
-  keyboard panel bounds/scrolling rules), JoinRoomModal, DialogFormActions,
-  RoomMembersModal, XmppConsole or UpdateModal. The console journey checks keyboard
-  focus in Server Information when the console's opening frame is delayed. The
-  Update journey checks focus through download and restart readiness with native
-  updater IPC replaced. The dev-server path and simulated VisualViewport events
-  do not qualify a real phone keyboard. Shared
+  keyboard panel bounds/scrolling rules), JoinRoomModal, DialogFormActions, RoomMembersModal,
+  ShortcutHelp, UpdateModal, AvatarCropModal, AvatarLightbox, MessageReactorsSheet,
+  XmppConsole, ui/BottomSheet or demo/ModalOpeningFixture. The opening-focus cases
+  load components dynamically, so these explicit production contracts keep their
+  keyboard coverage selected when a dialog changes. Its dev-server path and
+  simulated VisualViewport events do not qualify a real phone keyboard. Shared
   install-guard changes select these projects too. Each engine runs any selected
   invariant and standalone groups sequentially, retaining both reports.
 

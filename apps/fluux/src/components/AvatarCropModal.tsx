@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react'
+import React, { useState, useRef, useEffect, useCallback, useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X, Upload, ZoomIn, ZoomOut, RotateCcw, Camera, Video, VideoOff } from 'lucide-react'
 import { Tooltip } from './Tooltip'
@@ -17,6 +17,8 @@ const MAX_ZOOM = 3
 
 export function AvatarCropModal({ isOpen, onClose, onSave }: AvatarCropModalProps) {
   const { t } = useTranslation()
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const headingId = useId()
   const [, setSelectedFile] = useState<File | null>(null)
   const [imageUrl, setImageUrl] = useState<string | null>(null)
   const [zoom, setZoom] = useState(1)
@@ -375,6 +377,8 @@ export function AvatarCropModal({ isOpen, onClose, onSave }: AvatarCropModalProp
 
   return (
     <ModalOverlay
+      focusRef={headingRef}
+      panelProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': headingId }}
       onClose={onClose}
       width="max-w-md"
       panelClassName="max-h-[calc(100vh-2rem)] flex flex-col overflow-hidden"
@@ -384,10 +388,11 @@ export function AvatarCropModal({ isOpen, onClose, onSave }: AvatarCropModalProp
         <>
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-fluux-bg">
-          <h2 className="text-lg font-semibold text-fluux-text">{t('avatar.uploadTitle')}</h2>
+          <h2 ref={headingRef} id={headingId} tabIndex={-1} className="no-focus-ring text-lg font-semibold text-fluux-text">{t('avatar.uploadTitle')}</h2>
           <Tooltip content={t('common.close')}>
             <button
               type="button"
+              aria-label={t('common.close')}
               onClick={close}
               className="p-1 text-fluux-muted hover:text-fluux-text rounded"
             >
