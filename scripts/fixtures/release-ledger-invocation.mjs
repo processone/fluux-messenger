@@ -1,5 +1,6 @@
 import https from 'node:https'
 import { releaseFixtureFetch } from './release-ledger-provider.mjs'
+import { registerHooks } from 'node:module'
 import { readFileSync } from 'node:fs'
 import { ProtectedReleaseLedger, ReleaseWriteError, sendReleaseWrite } from '../release-write-transport.mjs'
 
@@ -17,6 +18,16 @@ https.request = (target, options, callback) => {
     lookup: (_hostname, options, done) => options.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4) }, callback)
 }
 if (config.creatorCommand === true) {
+  const enrollmentUrl = new URL('../release-ledger-enrollment.json', import.meta.url).href
+  const policyUrl = new URL('../android-release-policy.json', import.meta.url).href
+  registerHooks({ load(url, context, next) {
+    if (url === enrollmentUrl) return { format: 'json', source: JSON.stringify(config.enrollment), shortCircuit: true }
+    if (url === policyUrl) {
+      const policy = JSON.parse(readFileSync(new URL(policyUrl), 'utf8'))
+      return {format:'json', source:JSON.stringify({...policy, tagRulesetId:config.tagRulesetId}), shortCircuit:true}
+    }
+    return next(url, context)
+  } })
   globalThis.fetch = releaseFixtureFetch
 } else {
 try {

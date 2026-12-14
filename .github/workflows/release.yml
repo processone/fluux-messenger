@@ -18,7 +18,6 @@ on:
 env:
   # Use input tag for workflow_dispatch, or ref_name for push events
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
-  DESKTOP_RELEASE_LEDGER: ${{ vars.DESKTOP_RELEASE_LEDGER }}
   DESKTOP_UPDATE_METADATA_CONTINUATION: ${{ inputs.resume_metadata && 'true' || 'false' }}
 
 # Serialize publication and its watermark, including older tag runs.
@@ -40,6 +39,7 @@ jobs:
       already_published: ${{ steps.check_prerelease.outputs.already_published }}
       release_id: ${{ steps.check_prerelease.outputs.release_id }}
       release_commit: ${{ steps.check_prerelease.outputs.release_commit }}
+      android_required: ${{ steps.check_prerelease.outputs.android_required }}
       android_signing_mode: ${{ steps.check_prerelease.outputs.android_signing_mode }}
 
     steps:
@@ -691,7 +691,7 @@ jobs:
   build-android:
     name: Build Android ARM64 release
     needs: create-release
-    if: needs.create-release.outputs.already_published != 'true'
+    if: needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -736,7 +736,7 @@ jobs:
   sign-android:
     name: Sign Android ARM64 release
     needs: [create-release, build-android]
-    if: needs.create-release.outputs.already_published != 'true'
+    if: needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
     runs-on: ubuntu-latest
     environment: ${{ needs.create-release.outputs.android_signing_mode == 'offline' && 'android-offline-release' || 'android-release' }}
     permissions:
@@ -865,7 +865,8 @@ jobs:
       (needs.create-release.outputs.already_published == 'true' ||
       (needs.build-macos.result == 'success' && needs.build-windows.result == 'success' &&
       needs.build-linux.result == 'success' && needs.build-linux-rpm.result == 'success' && needs.build-web.result == 'success' &&
-      needs.build-android.result == 'success' && needs.sign-android.result == 'success'))
+      ((needs.create-release.outputs.android_required == 'true' && needs.build-android.result == 'success' && needs.sign-android.result == 'success') ||
+      (needs.create-release.outputs.android_required == 'false' && needs.build-android.result == 'skipped' && needs.sign-android.result == 'skipped'))))
     name: Verify and Publish Release Assets
     runs-on: ubuntu-latest
     needs: [create-release, build-macos, build-windows, build-linux, build-linux-rpm, build-web, build-android, sign-android]
@@ -906,7 +907,7 @@ jobs:
           node-version: '26'
 
       - name: Independently bind the exact release source and unsigned build
-        if: needs.create-release.outputs.already_published != 'true'
+        if: needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -915,7 +916,7 @@ jobs:
           printf 'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Read the exact unsigned APK for independent verification
-        if: needs.create-release.outputs.already_published != 'true'
+        if: needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           artifact-ids: ${{ needs.build-android.outputs.artifact_id }}
@@ -923,7 +924,7 @@ jobs:
           merge-multiple: true
 
       - uses: ./.github/actions/setup-android-release-tools
-        if: needs.create-release.outputs.already_published != 'true'
+        if: needs.create-release.outputs.already_published != 'true' && needs.create-release.outputs.android_required == 'true'
 
       - name: Read producer artifacts from this workflow run
         if: needs.create-release.outputs.already_published != 'true'

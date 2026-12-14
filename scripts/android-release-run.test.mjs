@@ -106,12 +106,14 @@ test('unsigned admission joins exact build-attempt and artifact records and chec
   assert.throws(() => offlineAndroidRequest(env, {offlineHandoffBaseUrl:'http://handoff.example.invalid/android/'}), /not enrolled/)
 })
 
-// Intent: every released channel gets the public APK, with no Android updater or signature sidecar.
+// Intent: keep one versioned APK on all required channels; FLM-1645 limits the exception to production.
 test('Android partition keeps the full version in the single public filename', () => {
   for (const [tag, name] of [
     ['v0.19.1', 'Fluux-Messenger_0.19.1_Android_arm64.apk'],
     ['v0.19.1-alpha.1', 'Fluux-Messenger_0.19.1-alpha.1_Android_arm64.apk'],
+    ['v0.19.1-beta.1', 'Fluux-Messenger_0.19.1-beta.1_Android_arm64.apk'],
     ['v0.19.1-beta.2', 'Fluux-Messenger_0.19.1-beta.2_Android_arm64.apk'],
     ['v0.19.1-rc.3', 'Fluux-Messenger_0.19.1-rc.3_Android_arm64.apk'],
-  ]) assert.deepEqual(releaseAssets('android-arm64', tag), [{name, finalName:name}])
+  ]) assert.deepEqual(releaseAssets('android-arm64', tag, repository), [{name, finalName:name}])
+  assert.deepEqual(releaseAssets('android-arm64', 'v0.19.1-beta.1', 'processone/fluux-messenger'), [])
 })

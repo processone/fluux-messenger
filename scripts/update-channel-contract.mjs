@@ -2,8 +2,9 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 
 const NUMBER = '(0|[1-9][0-9]*)'
 const TAG = new RegExp(`^v${NUMBER}\\.${NUMBER}\\.${NUMBER}(?:-(alpha|beta|rc)\\.([1-9][0-9]*))?$`)
+export const PRODUCTION_RELEASE_REPOSITORY = 'processone/fluux-messenger'
 export const METADATA_BRANCH = 'desktop-update-metadata'
-export const RELEASE_PRODUCERS = Object.freeze({
+const RELEASE_PRODUCERS = Object.freeze({
   creator: { job: 'create-release', name: 'Create Release' },
   'macos-aarch64': { job: 'build-macos', name: 'Build macOS (aarch64)' },
   'macos-x86_64': { job: 'build-macos', name: 'Build macOS (x86_64)' },
@@ -48,11 +49,22 @@ export function releaseIdentity(tag) {
     order: [major, minor, patch, {alpha: 0, beta: 1, rc: 2, stable: 3}[kind], sequence] }
 }
 
-export function releaseAssets(producer, tag) {
+export function requiresAndroidRelease(tag, repository) {
+  releaseIdentity(tag)
+  return repository !== PRODUCTION_RELEASE_REPOSITORY || tag !== 'v0.19.1-beta.1'
+}
+
+export function releaseProducers(tag, repository) {
+  if (requiresAndroidRelease(tag, repository)) return RELEASE_PRODUCERS
+  const { 'android-arm64': _android, ...desktop } = RELEASE_PRODUCERS
+  return desktop
+}
+
+export function releaseAssets(producer, tag, repository) {
   const { version, base, windows } = releaseIdentity(tag)
   const pair = (name, finalName = name) => ({ name, finalName })
   if (producer === 'creator') return [pair(`fluux-messenger-${version}-source.tar.gz`, `Fluux-Messenger_${version}_source.tar.gz`)]
-  if (producer === 'android-arm64') return [pair(`Fluux-Messenger_${version}_Android_arm64.apk`)]
+  if (producer === 'android-arm64') return requiresAndroidRelease(tag, repository) ? [pair(`Fluux-Messenger_${version}_Android_arm64.apk`)] : []
   if (producer === 'publisher') return [pair('SHA512SUMS'), ...(releaseIdentity(tag).kind === 'stable' ? [pair('latest.json')] : [])]
   if (producer === 'windows') return ['x64-setup.exe', 'x64-setup.exe.sig', 'x64_en-US.msi', 'x64_en-US.msi.sig'].map(suffix =>
     pair(`Fluux.Messenger_${windows}_${suffix}`, `Fluux-Messenger_${version}_Windows_${suffix.replace('_en-US', '')}`))

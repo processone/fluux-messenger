@@ -3,9 +3,7 @@ import { createHash } from 'node:crypto'
 import { basename, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkedReleaseSource } from './release-production.mjs'
-import { releaseAssets, workflowRepository, RELEASE_PRODUCERS } from './update-channel-contract.mjs'
-
-export { RELEASE_PRODUCERS } from './update-channel-contract.mjs'
+import { releaseAssets, workflowRepository, releaseProducers } from './update-channel-contract.mjs'
 
 function format(name) {
   for (const extension of ['app.tar.gz.sig', 'app.tar.gz', 'exe.sig', 'msi.sig', 'tar.gz', 'dmg', 'exe', 'msi', 'deb', 'flatpak', 'rpm', 'zip', 'apk']) {
@@ -15,8 +13,10 @@ function format(name) {
 }
 
 export function stageReleaseArtifacts(producer, paths, env = process.env) {
-  if (!RELEASE_PRODUCERS[producer] || env.GITHUB_JOB !== RELEASE_PRODUCERS[producer].job) throw new Error('Release producer/job mismatch')
-  const expected = releaseAssets(producer, env.RELEASE_TAG)
+  const producers = releaseProducers(env.RELEASE_TAG, env.GITHUB_REPOSITORY)
+  const owner = Object.hasOwn(producers, producer) && producers[producer]
+  if (!owner || env.GITHUB_JOB !== owner.job) throw new Error('Release producer/job mismatch')
+  const expected = releaseAssets(producer, env.RELEASE_TAG, env.GITHUB_REPOSITORY)
   if (paths.length !== expected.length) throw new Error('Release producer artifact count mismatch')
   const root = resolve('.')
   const files = []

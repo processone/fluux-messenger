@@ -34,7 +34,7 @@ test('root enrollment has a canonical public manifest without an inferred root o
   const f = await releaseLedgerProvider(t)
   const e = f.enrollment
   assert.equal(releaseLedgerRootManifest(e), JSON.stringify({ actorNodeId: e.actorNodeId, branch: 'desktop-release-ledger', capacity: e.capacity,
-    nonce: e.nonce, protectionDigest: e.protectionDigest, repository, repositoryId: e.repositoryId, schema: 1 }) + '\n')
+    nonce: e.nonce, repository, repositoryId: e.repositoryId, schema: 2 }) + '\n')
   assert.throws(() => new ProtectedReleaseLedger({ enrollment: { ...e, rootOid: undefined }, scope: f.scope, token: 'fixture' }), { code: 'ledger-enrollment-required' })
   assert.throws(() => new ProtectedReleaseLedger({ enrollment: { ...e, checkpointHeadOid: undefined }, scope: f.scope, token: 'fixture' }), { code: 'ledger-enrollment-required' })
   assert.equal(f.observed.ledgerAppends.length, 0)
@@ -95,7 +95,7 @@ test('competing run identities cannot both obtain send authority for the same op
   assert.deepEqual(f.observed.ledgerAppends.map(entry => entry.record.type), ['reservation', 'claim', 'receipt'])
 })
 
-for (const mode of ['missing-ledger', 'protection-drift', 'identity-drift', 'cas-conflict']) {
+for (const mode of ['missing-ledger', 'protection-drift', 'foreign-integrity-rules', 'split-integrity-rules', 'identity-drift', 'cas-conflict']) {
   test(`${mode} fails closed without a release send or recreated ledger`, async t => {
     const f = await releaseLedgerProvider(t)
     f.mode(mode)
@@ -299,7 +299,19 @@ test('an unrecorded reservation outcome stops its caller but is not inferable fr
   assert.equal(f.observed.releaseRequests.length, 0)
 })
 
-for (const mode of ['nullable-author', 'different-committer', 'invalid-signature', 'unsupported-signature']) {
+// FLM-1374 accepted only the author/committer split captured by FLM-1634, with both signature flags.
+test('captured GitHub web-flow split produces a signed receipt after the expected-head append', async t => {
+  const f = await releaseLedgerProvider(t)
+  f.mode('captured-web-flow')
+  const result = await createRelease(f.journal())
+  assert.deepEqual(f.observed.ledgerAppends.map(entry => entry.record.type), ['reservation', 'claim', 'receipt'])
+  assert.equal(f.observed.ledgerAppends[0].record.previousHead, f.enrollment.rootOid)
+  assert.equal(f.observed.releaseRequests.length, 1)
+  const { claims } = await f.journal({}, { checkpointHeadOid: f.head() }).inspect()
+  assert.deepEqual(claims[0].receipt, result.receipt)
+})
+
+for (const mode of ['nullable-author', 'wrong-author', 'different-committer', 'missing-signature', 'invalid-signature', 'unsupported-signature']) {
   test(`${mode} remains unqualified and cannot issue a grant`, async t => {
     const f = await releaseLedgerProvider(t)
     f.mode(mode)
@@ -312,8 +324,24 @@ for (const mode of ['nullable-author', 'different-committer', 'invalid-signature
 test('unreadable protection remains a hold, never an inferred permission', async t => {
   const f = await releaseLedgerProvider(t)
   f.mode('protection-unreadable')
-  await assert.rejects(createRelease(f.journal()), { code: 'ledger-protection-unverified' })
+  await assert.rejects(createRelease(f.journal()), { code: 'ledger-provider-response-held' })
   assert.equal(f.observed.writeAttempts.length, 0)
+})
+
+// FLM-1374: cached history cannot authorize a receipt after the integrity rules disappear.
+test('lost runtime integrity after the provider write holds receipt and prevents replay', async t => {
+  const f = await releaseLedgerProvider(t)
+  await assert.rejects(createRelease(f.journal(), {
+    verifyResponse({body}) {
+      f.mode('protection-drift')
+      return {kind:'release', id:body.id}
+    },
+  }), {code:'ledger-integrity-rules-unverified'})
+  assert.deepEqual(f.observed.ledgerAppends.map(entry => entry.record.type), ['reservation', 'claim'])
+  assert.equal(f.observed.releaseRequests.length, 1)
+  f.mode('success')
+  await assert.rejects(createRelease(f.journal({runAttempt:2})), {code:'ledger-release-held'})
+  assert.equal(f.observed.releaseRequests.length, 1)
 })
 
 async function publishFixture(f) {

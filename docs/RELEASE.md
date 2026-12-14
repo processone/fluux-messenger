@@ -356,7 +356,7 @@ Wait for GitHub Actions to finish (~15-25 min), then verify:
 - [ ] The workflow run for the tag is green (check https://github.com/processone/fluux-messenger/actions)
 - [ ] A GitHub Release was created at `https://github.com/processone/fluux-messenger/releases/tag/vX.Y.Z`
 - [ ] All platform binaries (macOS `.dmg`, Windows `.msi`/`.exe`, Linux `.deb` and other packages) are attached
-- [ ] One `Fluux-Messenger_<full-version>_Android_arm64.apk` is attached; its downloaded bytes match its single entry in `SHA512SUMS`
+- [ ] For `v0.19.1-beta.1` in the production repository only, no APK or APK checksum entry is present. For every other new release, the one signed `Fluux-Messenger_<full-version>_Android_arm64.apk` is attached and its downloaded bytes match its single `SHA512SUMS` entry.
 - [ ] `latest.json` is attached for Stable only; Alpha, Beta and RC tags skip it
 - [ ] Release notes render correctly on the GitHub Release page
 - [ ] `latest.json` version matches the tag (download it and inspect)
@@ -384,8 +384,8 @@ git push origin --delete release/0.9.0
 ## What Happens After Tagging
 
 1. The receipted draft creator reads `RELEASE_NOTES.md` as the GitHub Release body
-2. GitHub Actions builds macOS, Windows, Linux, web and a non-debug ARM64 Android APK
-3. Desktop updater assets and the APK use separate signing identities while the release remains a draft
+2. GitHub Actions builds macOS, Windows, Linux, web and, except for `v0.19.1-beta.1` in the production repository, a non-debug ARM64 Android APK
+3. Desktop updater assets and any required APK use separate signing identities while the release remains a draft
 4. `rename-release-assets.js` verifies all updater pairs and creates Stable `latest.json` with:
    - Version number
    - Tag-specific release notes (from the draft body)
@@ -488,8 +488,10 @@ against the configured public key for both Mac archives and both Windows
 installers, creates tag-specific metadata and checksums, and only then publishes.
 It includes `windows-x86_64-msi`, `windows-x86_64-nsis` and the legacy
 `windows-x86_64` alias. Existing Mac and Windows platform verification still gates
-this job. The Android APK also gates publication, but does not enter desktop
-updater metadata. A failed platform cannot publish the draft.
+this job. For exactly `v0.19.1-beta.1` in the production repository, the Android jobs must be skipped and no
+Android artifact enters its inventory, checksums or ledger receipts. Every other
+new release still requires a verified signed APK, which never enters desktop
+updater metadata. A failed required platform cannot publish the draft.
 
 Stable keeps `releases/latest/download/latest.json`. Only a newer complete Stable
 can become GitHub's latest release. Beta and RC never become latest; Alpha is a
@@ -898,6 +900,13 @@ independent attestation of the build or signing environment.
 
 ### Android release APK
 
+The Android package checks do not apply to `v0.19.1-beta.1` in the production
+repository. Protected release tags and reviewed workflow source remain mandatory
+for every new release, including that Beta. Before creating a draft and before
+uploading assets, the writer checks the reviewed repository-local tag ruleset
+(`tagRulesetId` in `scripts/android-release-policy.json`), exact live tag and
+protected workflow ancestry.
+
 New releases require one `Fluux-Messenger_<full-version>_Android_arm64.apk`,
 including the suffix on Alpha, Beta and RC tags. The publisher independently
 verifies the APK certificate, alignment, package and payload against the exact
@@ -912,9 +921,9 @@ The tag push uses the protected release tag. Manual dispatch uses the reviewed
 workflow on protected `main` and an explicit, independently protected tag. The
 writer verifies the live peeled tag before using it; every platform's artifact
 must belong to that same source commit. The workflow run and the selected tag
-can refer to different commits on manual dispatch. The tag must satisfy both
-desktop packaging and Android version limits (see
-[Android development](ANDROID_DEVELOPMENT.md)).
+can refer to different commits on manual dispatch. The tag must satisfy
+desktop packaging limits and, when an APK is required, the
+[Android version limits](ANDROID_DEVELOPMENT.md).
 
 GitHub signing is the default (`ANDROID_RELEASE_SIGNING_MODE` unset or `github`).
 The build job has no signing credentials or release-write access. The signer
@@ -926,13 +935,15 @@ Only the signing step receives `ANDROID_RELEASE_KEYSTORE_BASE64`,
 write assets to GitHub Releases. It decodes the keystore into a restricted runner
 file and removes it when the signing step exits.
 
-Before enabling the workflow for a new release, enroll the public certificate
-SHA-256 and repository-local tag ruleset ID in `scripts/android-release-policy.json`
-through review. The workflow requires an active `refs/tags/v*` ruleset without
-exclusions and with creation, update and deletion rules. Independently confirm
-its effective bypass actors and the environment's allowed deployment refs and
-reviewers; the read-only workflow token does not establish who can bypass them.
-Confirm the established signing identity before enrolling anything. Keep an
+Before enabling the workflow for a new release, enroll the repository-local
+tag ruleset ID in `scripts/android-release-policy.json` through review. The
+workflow requires an active ruleset covering `refs/tags/v*` or the exact tag,
+without exclusions and with creation, update and deletion rules. Independently
+confirm its effective bypass actors; the read-only workflow token does not
+establish who can bypass the rules. Where the APK is required, also enroll the
+public certificate SHA-256 through review, confirm the established signing
+identity, and verify the signing environment's allowed deployment refs and
+reviewers. Keep an
 encrypted, recoverable backup under project custody outside GitHub, and verify
 that it can be restored. Do not generate a replacement identity to work around an
 unavailable key: Android will reject updates signed with a different certificate.
@@ -967,14 +978,30 @@ force a retry. `resume_metadata: true` cannot recover a draft or an APK upload.
 
 ### Pre-existing protected GitHub record
 
-`DESKTOP_RELEASE_LEDGER` must contain the reviewed enrollment JSON for the
-pre-existing `desktop-release-ledger` branch: repository and numeric identity,
-actor identity, exact protection digest, capacity, enrollment nonce, root object
-ID and checkpoint head. It contains no token. The writer neither creates nor
-resets this branch. Missing, unreadable, inconsistent or detectably divergent
-history stops release writes. Root setup, effective protection, bypass rights
-and actual workflow-token compatibility must be qualified before release use;
-local Git/HTTPS fixtures do not establish any of them.
+The reviewed workflow source pins enrollment in `scripts/release-ledger-enrollment.json`.
+It must name the repository (`repository`, `repositoryId`), `branch` (`desktop-release-ledger`),
+`actorNodeId`, `capacity`, `nonce`, `rootOid` and `checkpointHeadOid`. It contains no token.
+`null` means no writer is enrolled and release writes stop. A variable cannot override the
+reviewed root or checkpoint. The writer neither creates nor resets the ledger branch.
+
+Under separately authorized setup, configure an active repository branch ruleset for
+exactly `refs/heads/desktop-release-ledger`, without exclusions or bypass actors.
+Require deletion prevention, non-fast-forward prevention and linear history in that one
+ruleset. The writer checks those active rules on the exact branch through REST. It does
+not require GitHub to restrict ordinary fast-forward appends to the release token. Other
+repository writers may append invalid records and halt publication; they do not get a
+receipt for their changes. The effective rules endpoint does not expose bypass actors.
+Setup review must inspect the full ruleset, including the bypass list, and separately
+qualify the actual workflow token. A missing bypass list does not prove there is no bypass.
+
+Verify the reviewed, parentless schema-2 root and its canonical manifest, then pin it
+and the reviewed checkpoint. For a genuinely fresh ledger, the checkpoint is the root.
+Do not infer enrollment from the live head or reset existing history. The writer stops if
+it cannot read the rules or history, establish the enrolled repository and viewer, or verify
+the root and checkpoint. Runtime GraphQL still reads signatures and performs conditional
+appends; it no longer reads or hashes classic branch protection. A ledger entry must have
+the enrolled viewer as author and a valid GitHub signature. Its committer must match the
+viewer or GitHub’s exact `web-flow` node ID; a display name is not an identity.
 
 The writer validates the protected append-only history and conditionally appends
 using the expected head. Each operation reserves capacity for three records:

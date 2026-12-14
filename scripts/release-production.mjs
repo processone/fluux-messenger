@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { devNull } from 'node:os'
 import { ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
-import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, RELEASE_PRODUCERS } from './update-channel-contract.mjs'
+import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease } from './update-channel-contract.mjs'
+import reviewedEnrollment from './release-ledger-enrollment.json' with { type: 'json' }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
 const oid = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
@@ -23,13 +24,12 @@ export function checkedReleaseSource(env = process.env) {
   } catch { fail('Release source unavailable') }
 }
 
-export function productionClient(producer, env = process.env, source = checkedReleaseSource(env)) {
+export function productionClient(producer, env = process.env, source = checkedReleaseSource(env), enrollment = reviewedEnrollment) {
   const repository = workflowRepository(env.GITHUB_REPOSITORY)
   const tag = env.RELEASE_TAG
   releaseIdentity(tag)
-  let enrollment
-  try { enrollment = JSON.parse(env.DESKTOP_RELEASE_LEDGER) } catch { fail('Release ledger configuration required') }
-  if (!enrollment || typeof enrollment !== 'object' || enrollment.repository !== repository || String(enrollment.repositoryId) !== env.GITHUB_REPOSITORY_ID
+  if (!enrollment) fail('Reviewed release ledger enrollment required')
+  if (typeof enrollment !== 'object' || enrollment.repository !== repository || String(enrollment.repositoryId) !== env.GITHUB_REPOSITORY_ID
       || !/^[1-9][0-9]*$/.test(env.GITHUB_RUN_ATTEMPT || '')) fail('Release ledger context mismatch')
   const scope = { repositoryId: enrollment.repositoryId, tag, source, runId: env.GITHUB_RUN_ID,
     runAttempt: Number(env.GITHUB_RUN_ATTEMPT), producer }
@@ -178,17 +178,18 @@ export function githubClient(token, repository = workflowRepository(), { journal
   }
   client.verifyInventory = async (release, { canonical = false, publisher = false, onVerified } = {}) => {
     const records = await client.records()
-    let producers = Object.keys(RELEASE_PRODUCERS)
+    let producers = Object.keys(releaseProducers(scope.tag, repository))
+    const android = records.filter(({record}) => record.scope.producer === 'android-arm64')
+    if (!requiresAndroidRelease(scope.tag, repository) && android.length) fail('Unexpected Android receipts for desktop-only release')
     if (release.draft === false) {
       const publication = publicationReceipt(records, release.id)
       if (!publication) fail('Publication receipt missing')
-      const android = records.filter(({record}) => record.scope.producer === 'android-arm64')
       if (android.some(({record}) => record.sequence >= publication.record.sequence)) fail('Android upload outside publication lineage')
       // A sealed desktop-only publication can resume metadata; a missing delivered APK cannot change its lineage.
       if (!android.length) producers = producers.filter(producer => producer !== 'android-arm64')
     }
-    const expected = producers.flatMap(producer => releaseAssets(producer, scope.tag).map(asset => ({ ...asset, producer })))
-    const generated = releaseAssets('publisher', scope.tag)
+    const expected = producers.flatMap(producer => releaseAssets(producer, scope.tag, repository).map(asset => ({ ...asset, producer })))
+    const generated = releaseAssets('publisher', scope.tag, repository)
     if (publisher) expected.push(...generated.map(asset => ({ ...asset, producer: 'publisher' })))
     const generatedNames = new Set(generated.map(asset => asset.name))
     const actual = publisher ? release.assets : release.assets.filter(asset => !generatedNames.has(asset.name))
