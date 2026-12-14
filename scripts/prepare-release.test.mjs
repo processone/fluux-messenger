@@ -116,6 +116,8 @@ for (const { version, date, tag = false } of [
     assert.equal(changelog.find((entry) => entry.version === '0.17.4').date, '2026-09-15')
     assert.ok(read('CHANGELOG.md').includes(`## [0.18.0] - ${releaseDate}\n`))
     assert.ok(read('CHANGELOG.md').includes('## [0.19.0] - Unreleased\n'))
+    // Exact Beta preparation: public notes identify the prerelease, not its future stable release.
+    assert.equal(read('RELEASE_NOTES.md').split('\n')[0], `## What's New in v${version}`)
     assert.ok(read('RELEASE_NOTES.md').includes('Fix for 0.18.0'))
     assert.ok(!read('RELEASE_NOTES.md').includes('Fix for 0.19.0'))
     const compare = (from, to) => `https://github.com/processone/fluux-messenger/compare/${from}...${to}`
