@@ -1,3 +1,4 @@
+import { useId, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { X } from 'lucide-react'
 import { Tooltip } from './Tooltip'
@@ -11,7 +12,8 @@ interface ShortcutHelpProps {
 
 export function ShortcutHelp({ shortcuts, onClose }: ShortcutHelpProps) {
   const { t } = useTranslation()
-  // Note: Escape to close is handled by the global escape hierarchy in useKeyboardShortcuts
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const headingId = useId()
 
   const groupedShortcuts = shortcuts.filter((shortcut) => !shortcut.hidden).reduce((acc, shortcut) => {
     const section = shortcut.helpSection ?? shortcut.category
@@ -36,6 +38,8 @@ export function ShortcutHelp({ shortcuts, onClose }: ShortcutHelpProps) {
     // stack: opened over a context menu, it closes first and the menu stays (see
     // useCloseOnEscape).
     <ModalOverlay
+      focusRef={headingRef}
+      panelProps={{ role: 'dialog', 'aria-modal': true, 'aria-labelledby': headingId }}
       onClose={onClose}
       width="max-w-lg"
       panelClassName="max-h-[80vh] overflow-hidden flex flex-col"
@@ -44,7 +48,7 @@ export function ShortcutHelp({ shortcuts, onClose }: ShortcutHelpProps) {
         <>
         {/* Header */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-fluux-border">
-          <h2 className="text-lg font-semibold text-fluux-text">{t('shortcuts.title')}</h2>
+          <h2 ref={headingRef} id={headingId} tabIndex={-1} className="no-focus-ring text-lg font-semibold text-fluux-text">{t('shortcuts.title')}</h2>
           <Tooltip content={t('common.close')} position="left">
             <button
               type="button"

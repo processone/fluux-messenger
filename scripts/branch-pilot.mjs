@@ -19,7 +19,7 @@ export function classify(files) {
         /^(package(-lock)?\.json|tsconfig[^/]*\.json|patches\/|scripts\/branch-pilot|scripts\/fixtures\/branch-pilot-projects\.json|\.github\/workflows\/branch-pilot)/.test(file)) omemo = true
     if (file === 'e2e/playwright.e2e.config.ts') configurationChanged = true
     if (['e2e/harness/installGuard.ts', 'scripts/check-install-lock.mjs'].includes(file)) { allBrowsers = true; modal = true }
-    if (['e2e/modal-keyboard.ts', 'e2e/playwright.modal-keyboard.config.ts'].includes(file)) modal = true
+    if (['e2e/modal-keyboard.ts', 'e2e/modal-opening.ts', 'e2e/playwright.modal-keyboard.config.ts'].includes(file)) modal = true
     if (/^apps\/fluux\/src\/components\/(XmppConsole|UpdateModal)\.tsx$/.test(file)) modal = true
     if (file.startsWith('e2e/fixtures/media/')) suites.add('scroll-media-boxes')
     if (/^(scripts\/branch-pilot|scripts\/fixtures\/branch-pilot-projects\.json|\.github\/workflows\/branch-pilot)/.test(file)) suites.add('harness-navigate-room')
@@ -27,7 +27,7 @@ export function classify(files) {
     if (/navigat|useKeyboardShortcuts|useListKeyboardNav|Sidebar\.|ChatLayout\./i.test(file)) navigation.forEach(suite => suites.add(suite))
     if (/focus|useModalInput|ModalOverlay\.|AccountMenu\.|ContactSelector\.|useCloseOnEscape\./i.test(file)) focus.forEach(suite => suites.add(suite))
     if (/composer|MessageInput|useModalInput/i.test(file)) composer.forEach(suite => suites.add(suite))
-    if (/ModalOverlay\.|ModalShell\.|useModalViewport\.|JoinRoomModal\.|DialogFormActions\.|RoomMembersModal\.|^apps\/fluux\/src\/index\.css$/.test(file)) modal = true
+    if (/ModalOverlay\.|ModalShell\.|useModalViewport\.|JoinRoomModal\.|DialogFormActions\.|RoomMembersModal\.|ShortcutHelp\.|UpdateModal\.|AvatarCropModal\.|AvatarLightbox\.|MessageReactorsSheet\.|XmppConsole\.|ui\/BottomSheet\.|demo\/ModalOpeningFixture\.|^apps\/fluux\/src\/index\.css$/.test(file)) modal = true
   }
   return { omemo, browser: allBrowsers || configurationChanged || modal || suites.size > 0 || files.some(file => file.startsWith('e2e/')), allBrowsers, configurationChanged, modal, suites: [...suites].sort() }
 }

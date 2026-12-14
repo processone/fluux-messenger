@@ -21,6 +21,7 @@ interface MessageReactorsSheetProps {
 export function MessageReactorsSheet({ reactions, initialEmoji, getReactorName, getReactorDetails, onClose }: MessageReactorsSheetProps) {
   const { t } = useTranslation()
   const id = useId()
+  const initialFocusRef = useRef<HTMLElement>(null)
   const tabsRef = useRef<HTMLDivElement>(null)
   const focusedTab = useRef<HTMLElement | null>(null)
   const [selectedEmoji, setSelectedEmoji] = useState(initialEmoji)
@@ -38,9 +39,9 @@ export function MessageReactorsSheet({ reactions, initialEmoji, getReactorName, 
   }, [selectedEmoji])
 
   return (
-    <BottomSheet open onClose={onClose} ariaLabel={t('chat.reactions')}>
+    <BottomSheet open onClose={onClose} ariaLabel={t('chat.reactions')} initialFocusRef={initialFocusRef}>
       <div className="flex items-center justify-between px-4 pb-2">
-        <h2 className="text-base font-semibold text-fluux-text">{t('chat.reactions')}</h2>
+        <h2 ref={entries.length ? undefined : node => { initialFocusRef.current = node }} tabIndex={-1} className="no-focus-ring text-base font-semibold text-fluux-text">{t('chat.reactions')}</h2>
         <button type="button" onClick={onClose} aria-label={t('common.close')} className="flex size-11 items-center justify-center rounded-lg text-fluux-muted hover:bg-fluux-hover">
           <X className="size-5" />
         </button>
@@ -49,6 +50,7 @@ export function MessageReactorsSheet({ reactions, initialEmoji, getReactorName, 
         {entries.map(([tabEmoji, users], index) => (
           <button
             key={tabEmoji}
+            ref={tabEmoji === emoji ? node => { initialFocusRef.current = node } : undefined}
             type="button"
             role="tab"
             aria-label={`${tabEmoji} ${users.length}`}
@@ -75,7 +77,8 @@ export function MessageReactorsSheet({ reactions, initialEmoji, getReactorName, 
           </button>
         ))}
       </div>
-      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-tab-${selectedIndex}`} tabIndex={0} className="px-4 py-2">
+      <div role="tabpanel" id={`${id}-panel`} aria-labelledby={entries.length ? `${id}-tab-${selectedIndex}` : undefined}
+        aria-label={entries.length ? undefined : t('chat.reactions')} tabIndex={0} className="px-4 py-2">
         <ul>
           {reactors.map((reactor) => {
             const details = getReactorDetails?.(reactor) ?? { name: getReactorName(reactor), avatarIdentifier: reactor }

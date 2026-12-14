@@ -49,7 +49,7 @@ beforeEach(() => {
 })
 afterEach(() => delete document.documentElement.dataset.motion)
 
-describe.each(lightboxes)('$name keyboard isolation', ({ render: lightbox }) => {
+describe.each(lightboxes)('$name keyboard isolation', ({ name, render: lightbox }) => {
   it('keeps Tab, Shift+Tab and arrow navigation inside the lightbox', () => {
     render(<Background />)
     screen.getByText('Composer').focus()
@@ -57,7 +57,9 @@ describe.each(lightboxes)('$name keyboard isolation', ({ render: lightbox }) => 
     const buttons = screen.getAllByRole('button')
     const first = buttons[0]
     const last = buttons[buttons.length - 1]
-    expect(first).toHaveFocus()
+    // ModalOpeningFocus owns the avatar's exact opening target; this test owns isolation.
+    if (name === 'AvatarLightbox') expect(screen.getByRole('dialog')).toContainElement(document.activeElement as HTMLElement)
+    else expect(first).toHaveFocus()
 
     first.focus()
     fireEvent.keyDown(first, { key: 'Tab' })
