@@ -772,12 +772,14 @@ export class Profile extends BaseModule {
   /**
    * Fetch own nickname from PEP (XEP-0172 User Nickname).
    */
-  async fetchOwnNickname(): Promise<string | null> {
+  async fetchOwnNickname(onRead?: () => void): Promise<string | null> {
     if (!this.deps.getCurrentJid()) return null
     const { isAccountCurrent } = this.captureQuery()
-    const nicks = await this.nickNode.getOr([], { maxItems: 1 })
-    const nick = nicks[0]
-    if (!nick || !isAccountCurrent()) return null
+    const answer = await this.nickNode.get({ maxItems: 1 })
+    if (!isAccountCurrent()) return null
+    if (answer.status !== 'unavailable') onRead?.()
+    const nick = answer.status === 'ok' ? answer.items[0] : undefined
+    if (!nick) return null
     this.deps.emitSDK('connection:own-nickname', { nickname: nick })
     return nick
   }
@@ -897,32 +899,41 @@ export class Profile extends BaseModule {
   /**
    * Fetch own profile data (avatar and nickname) from PEP.
    */
-  async fetchOwnProfile(): Promise<void> {
+  async fetchOwnProfile(onRead?: () => void): Promise<void> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return
 
+    let avatarRead = false
+    let nicknameRead = false
     await Promise.allSettled([
-      this.fetchOwnAvatar(),
-      this.fetchOwnNickname(),
+      this.fetchOwnAvatar(onRead && (() => { avatarRead = true })),
+      this.fetchOwnNickname(onRead && (() => { nicknameRead = true })),
       this.fetchOwnProfileDetails(),
     ])
+    if (avatarRead && nicknameRead) onRead?.()
   }
 
   /**
    * Fetch own avatar from PEP (XEP-0084).
    * First queries metadata to get the hash, then fetches data.
    */
-  async fetchOwnAvatar(): Promise<void> {
+  async fetchOwnAvatar(onRead?: () => void): Promise<void> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return
 
     const bareJid = getBareJid(currentJid)
 
     let version = this.avatarState.capture(bareJid)
-    const meta = (await this.avatarMetadataNode.getOr([], { maxItems: 1 }))[0]
-    if (!version.current() || meta === undefined) return
+    const answer = await this.avatarMetadataNode.get({ maxItems: 1 })
+    if (!version.current() || answer.status === 'unavailable') return
+    const meta = answer.status === 'ok' ? answer.items[0] : undefined
+    if (meta === undefined) {
+      onRead?.()
+      return
+    }
     if (meta === null) {
       await this.applyOwnAvatarRemoval(bareJid)
+      onRead?.()
       return
     }
     version = this.avatarState.capture(bareJid, meta.hash)
@@ -932,6 +943,7 @@ export class Profile extends BaseModule {
     if (!version.current()) return
     if (cachedUrl) {
       await this.completeProfileUpdate({ event: 'connection:own-avatar', accountJid: bareJid, payload: { avatar: cachedUrl, hash: meta.hash } }, version)
+      onRead?.()
       return
     }
 
@@ -943,6 +955,7 @@ export class Profile extends BaseModule {
     const sniffedType = sniffImageMimeType(base64) ?? meta.mimeType ?? 'image/png'
     const blobUrl = await cacheAvatar(meta.hash, base64, sniffedType)
     await this.completeProfileUpdate({ event: 'connection:own-avatar', accountJid: bareJid, payload: { avatar: blobUrl, hash: meta.hash } }, version)
+    onRead?.()
   }
 
   /**

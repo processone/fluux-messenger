@@ -854,7 +854,6 @@ export class XMPPClient {
     // Set up post-connection handler
     this.connection.setConnectionSuccessHandler(async (isResumption, previouslyJoinedRooms, disconnectDurationMs) => {
       const refresh = this.snapshotRefresh
-      this.snapshotRefresh = undefined
       await this.sessionLifecycle.handleConnectionSuccess(isResumption, previouslyJoinedRooms, disconnectDurationMs, refresh)
       void this.roomReadMarkers.refreshSession(false).catch(error => console.warn('[SDK] Room consent refresh failed:', error))
     })
@@ -1299,7 +1298,7 @@ export class XMPPClient {
     // empty on resume the diffs are silently lost.
     if (this.stateSnapshot) {
       const refresh = await this.stateSnapshot.hydrate(scopedJid)
-      if (searchScope.isCurrent() && this.connection.disconnectEpoch === requestEpoch) {
+      if (refresh && searchScope.isCurrent() && this.connection.disconnectEpoch === requestEpoch) {
         this.snapshotRefresh = refresh
       }
     }

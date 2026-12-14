@@ -112,6 +112,7 @@ interface SerializedProfile {
 }
 
 export interface SnapshotRefresh {
+  upload: boolean
   server: boolean
   profile: boolean
 }
@@ -289,6 +290,8 @@ export class StateSnapshot {
   private unsubscribers: Array<() => void> = []
   private pendingWrites = new Map<Bucket, { timer: ReturnType<typeof setTimeout>; write: () => Promise<void> }>()
 
+  private writes = new Map<string, Map<Bucket, Promise<void>>>()
+
   constructor(private deps: StateSnapshotDeps) {}
 
   /**
@@ -303,11 +306,15 @@ export class StateSnapshot {
   async hydrate(jid: string): Promise<SnapshotRefresh | undefined> {
     const adapter = this.deps.storageAdapter
     if (!adapter) return
-    const refresh = { server: false, profile: false }
+    const refresh = { server: false, upload: false, profile: false }
     const scope = captureStorageScope()
     const current = () => scope.isCurrent() && this.deps.getJid() === jid
 
     try {
+      const writes = this.writes.get(jid)
+      if (writes) await Promise.all(writes.values())
+      if (!current()) return
+
       if (adapter.getRoster && !rosterStore.getState().isLoaded) {
         const saved = (await adapter.getRoster(jid)) as SerializedContact[] | null
         if (!current()) return
@@ -341,6 +348,7 @@ export class StateSnapshot {
           if (saved.httpUploadService) conn.setHttpUploadService(saved.httpUploadService)
         }
         refresh.server = saved != null && (saved.accountJid !== jid || !saved.serverInfo)
+        refresh.upload = refresh.server
       }
 
       if (adapter.getProfile && !conn.ownNickname && !conn.ownAvatarHash) {
@@ -390,7 +398,7 @@ export class StateSnapshot {
           this.schedule('roster', () => {
             if (rosterStore.getState().accountJid !== jid || !adapter.setRoster) return
             const serialized = Array.from(state.contacts.values()).map(serializeContact)
-            return adapter.setRoster(jid, serialized)
+            return () => adapter.setRoster!(jid, serialized)
           })
         })
       )
@@ -407,7 +415,7 @@ export class StateSnapshot {
             const serialized = Array.from(rooms.values())
               .filter((r) => !r.isQuickChat)
               .map((r) => serializeRoom(r, windows.get(r.jid) ?? []))
-            return adapter.setRooms(jid, serialized)
+            return () => adapter.setRooms!(jid, serialized)
           })
         )
       )
@@ -417,7 +425,8 @@ export class StateSnapshot {
     if (adapter.setServerInfo) {
       const writeServerInfo = () => this.schedule('serverInfo', (jid) => {
         if (!adapter.setServerInfo) return
-        return adapter.setServerInfo(jid, serializeServerSnapshot(jid))
+        const data = serializeServerSnapshot(jid)
+        return () => adapter.setServerInfo!(jid, data)
       })
       this.unsubscribers.push(
         connectionStore.subscribe((s) => s.serverInfo, writeServerInfo)
@@ -431,7 +440,8 @@ export class StateSnapshot {
     if (adapter.setProfile) {
       const writeProfile = () => this.schedule('profile', (jid) => {
         if (!adapter.setProfile) return
-        return adapter.setProfile(jid, serializeProfile(jid))
+        const data = serializeProfile(jid)
+        return () => adapter.setProfile!(jid, data)
       })
       this.unsubscribers.push(connectionStore.subscribe((s) => s.ownAvatarHash, writeProfile))
       this.unsubscribers.push(connectionStore.subscribe((s) => s.ownNickname, writeProfile))
@@ -474,17 +484,23 @@ export class StateSnapshot {
     const roster = rosterStore.getState()
     if (adapter.setRoster && roster.isLoaded && roster.accountJid === jid) {
       const serialized = Array.from(roster.contacts.values()).map(serializeContact)
-      jobs.push(adapter.setRoster(jid, serialized))
+      jobs.push(this.enqueueWrite(jid, 'roster', () => adapter.setRoster!(jid, serialized)))
     }
     if (adapter.setRooms) {
       const windows = roomStore.getState().messages
       const serialized = Array.from(roomStore.getState().rooms.values())
         .filter((r) => !r.isQuickChat)
         .map((r) => serializeRoom(r, windows.get(r.jid) ?? []))
-      jobs.push(adapter.setRooms(jid, serialized))
+      jobs.push(this.enqueueWrite(jid, 'rooms', () => adapter.setRooms!(jid, serialized)))
     }
-    if (adapter.setServerInfo) jobs.push(adapter.setServerInfo(jid, serializeServerSnapshot(jid)))
-    if (adapter.setProfile) jobs.push(adapter.setProfile(jid, serializeProfile(jid)))
+    if (adapter.setServerInfo) {
+      const data = serializeServerSnapshot(jid)
+      jobs.push(this.enqueueWrite(jid, 'serverInfo', () => adapter.setServerInfo!(jid, data)))
+    }
+    if (adapter.setProfile) {
+      const data = serializeProfile(jid)
+      jobs.push(this.enqueueWrite(jid, 'profile', () => adapter.setProfile!(jid, data)))
+    }
 
     await Promise.allSettled(jobs)
   }
@@ -494,14 +510,30 @@ export class StateSnapshot {
     const adapter = this.deps.storageAdapter
     if (!adapter) return
     const jobs: Array<Promise<unknown>> = []
-    if (adapter.clearRoster) jobs.push(adapter.clearRoster(jid))
-    if (adapter.clearRooms) jobs.push(adapter.clearRooms(jid))
-    if (adapter.clearServerInfo) jobs.push(adapter.clearServerInfo(jid))
-    if (adapter.clearProfile) jobs.push(adapter.clearProfile(jid))
+    if (adapter.clearRoster) jobs.push(this.enqueueWrite(jid, 'roster', () => adapter.clearRoster!(jid)))
+    if (adapter.clearRooms) jobs.push(this.enqueueWrite(jid, 'rooms', () => adapter.clearRooms!(jid)))
+    if (adapter.clearServerInfo) jobs.push(this.enqueueWrite(jid, 'serverInfo', () => adapter.clearServerInfo!(jid)))
+    if (adapter.clearProfile) jobs.push(this.enqueueWrite(jid, 'profile', () => adapter.clearProfile!(jid)))
     await Promise.allSettled(jobs)
   }
 
-  private schedule(bucket: Bucket, fn: (jid: string) => Promise<unknown> | undefined): void {
+  private enqueueWrite(jid: string, bucket: Bucket, write: () => Promise<unknown>): Promise<void> {
+    let writes = this.writes.get(jid)
+    if (!writes) this.writes.set(jid, writes = new Map())
+    const run = async () => { await write() }
+    const previous = writes.get(bucket)
+    const pending = (previous ? previous.then(run) : run()).catch(() => {
+      // A failed save must not block later writes or sign-in.
+    })
+    writes.set(bucket, pending)
+    void pending.then(() => {
+      if (writes.get(bucket) === pending) writes.delete(bucket)
+      if (writes.size === 0) this.writes.delete(jid)
+    })
+    return pending
+  }
+
+  private schedule(bucket: Bucket, capture: (jid: string) => (() => Promise<unknown>) | undefined): void {
     const jid = this.deps.getJid()
     if (!jid) return
     const scope = captureStorageScope()
@@ -510,9 +542,10 @@ export class StateSnapshot {
     const write = async () => {
       if (!scope.isCurrent() || this.deps.getJid() !== jid) return
       try {
-        await fn(jid)
+        const payload = capture(jid)
+        if (payload) await this.enqueueWrite(jid, bucket, payload)
       } catch {
-        // Storage errors are non-fatal — next change will try again.
+        // Bad snapshot data must not prevent the account switch.
       }
     }
     const timer = setTimeout(() => {

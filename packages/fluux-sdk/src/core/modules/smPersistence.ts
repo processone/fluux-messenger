@@ -7,7 +7,7 @@
  */
 
 import type { Client, SmOutboundQueueItem } from '@xmpp/client'
-import type { StorageAdapter, JoinedRoomInfo, SmResumptionState } from '../types'
+import type { StorageAdapter, JoinedRoomInfo, SessionState, SmResumptionState } from '../types'
 import type { ResolutionLogger } from './serverResolution'
 import { DEFAULT_SM_MAX_SECONDS, isWithinSmWindow, resolveSmWindowMs } from './smResumptionPolicy'
 import { NS_STANZA_ID } from '../namespaces'
@@ -468,69 +468,46 @@ export class SmPersistence {
    * Called after SM enabled/resumed events.
    */
   async persist(jid: string, resource: string): Promise<void> {
-    if (!this.deps.storageAdapter || !this.cache) {
-      return
-    }
+    const adapter = this.deps.storageAdapter
+    const state = this.sessionSnapshot(resource)
+    if (!adapter || !state) return
     try {
-      const joinedRooms = this.deps.getJoinedRooms()
-
-      // If current joinedRooms is empty, preserve previously persisted rooms.
-      // This avoids overwriting valid room data during SM negotiation when
-      // rooms haven't joined yet (e.g. SM enabled fires before bookmark join).
-      let roomsToSave = joinedRooms
+      let joinedRooms = this.deps.getJoinedRooms()
+      // SM can be enabled before bookmarks are joined; keep the saved membership in that gap.
       if (joinedRooms.length === 0) {
-        const existing = await this.deps.storageAdapter.getSessionState(jid)
-        if (existing?.joinedRooms && existing.joinedRooms.length > 0) {
-          roomsToSave = existing.joinedRooms
-        }
+        joinedRooms = (await adapter.getSessionState(jid))?.joinedRooms ?? []
       }
-
-      await this.deps.storageAdapter.setSessionState(jid, {
-        smId: this.cache.id,
-        ...(this.cache.boundJid ? { boundJid: this.cache.boundJid } : {}),
-        smInbound: this.cache.inbound,
-        smOutbound: this.cache.outbound,
-        smWindowMs: this.cache.windowMs,
-        smInterruptedAt: this.cache.interruptedAt,
-        resource: resource || '',
-        timestamp: this.cache.timestamp,
-        joinedRooms: roomsToSave,
-      })
+      await adapter.setSessionState(jid, { ...state, joinedRooms })
     } catch {
       // Storage errors are non-fatal
     }
   }
 
-  /**
-   * Persist SM state synchronously via sessionStorage.
-   * Used in beforeunload handler where async writes may not complete.
-   *
-   * @param jid - The user's JID (used as storage key)
-   * @param resource - The XMPP resource
-   * @param getJoinedRooms - Callback that returns rooms to persist
-   *        (may differ from deps.getJoinedRooms — beforeunload filters quickchat rooms)
-   */
-  persistNow(jid: string, resource: string, joinedRooms?: JoinedRoomInfo[]): void {
-    if (!this.deps.storageAdapter || !this.cache) {
-      return
-    }
-
-    const rooms = joinedRooms ?? this.deps.getJoinedRooms()
-
-    const state = {
-      smId: this.cache.id,
-      ...(this.cache.boundJid ? { boundJid: this.cache.boundJid } : {}),
-      smInbound: this.cache.inbound,
-      smOutbound: this.cache.outbound,
-      smWindowMs: this.cache.windowMs,
-      smInterruptedAt: this.cache.interruptedAt,
+  private sessionSnapshot(resource: string): Omit<SessionState, 'joinedRooms'> | undefined {
+    const cache = this.cache
+    if (!cache) return
+    // Both the key and stream payload must be fixed before any adapter read can yield.
+    return {
+      smId: cache.id,
+      ...(cache.boundJid ? { boundJid: cache.boundJid } : {}),
+      smInbound: cache.inbound,
+      smOutbound: cache.outbound,
+      smWindowMs: cache.windowMs,
+      smInterruptedAt: cache.interruptedAt,
       resource: resource || '',
-      timestamp: this.cache.timestamp,
-      joinedRooms: rooms,
+      timestamp: cache.timestamp,
     }
+  }
+
+  /** Persist SM state synchronously where unload will not wait for an async save. */
+  persistNow(jid: string, resource: string, joinedRooms?: JoinedRoomInfo[]): void {
+    if (!this.deps.storageAdapter) return
+    const state = this.sessionSnapshot(resource)
+    if (!state) return
     try {
-      // Direct synchronous write for beforeunload reliability
-      sessionStorage.setItem(`fluux:session:${jid}`, JSON.stringify(state))
+      sessionStorage.setItem(`fluux:session:${jid}`, JSON.stringify({
+        ...state, joinedRooms: joinedRooms ?? this.deps.getJoinedRooms(),
+      }))
     } catch {
       // Storage errors are non-fatal
     }

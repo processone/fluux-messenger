@@ -4,7 +4,15 @@ import { LastActivityQueue } from '../core/admin/lastActivityQueue'
 import { useAdminStore } from '../react/storeHooks'
 import { useXMPPContext } from '../provider'
 import type { AdminCommand, AdminCommandCategory, AdminCategory, PageRequest } from '../core/types'
+import { captureStorageScope } from '../utils/storageScope'
+import type { XMPPClient } from '../core/XMPPClient'
 import { USER_COMMANDS } from './adminCommands'
+
+function captureAdminAccount(client: XMPPClient): () => boolean {
+  const jid = client.getJid()
+  const scope = captureStorageScope()
+  return () => scope.isCurrent() && client.getJid() === jid
+}
 
 /**
  * Hook for server administration via XEP-0050 Ad-Hoc Commands.
@@ -306,11 +314,12 @@ export function useAdmin() {
   // Fetch structured server vital-signs for the overview dashboard.
   const fetchServerStats = useCallback(async () => {
     const store = adminStore.getState()
+    const current = captureAdminAccount(client)
     store.setIsLoadingStats(true)
     try {
       return await client.admin.fetchServerStats(store.selectedVhost || undefined)
     } finally {
-      adminStore.getState().setIsLoadingStats(false)
+      if (current()) store.setIsLoadingStats(false)
     }
   }, [client])
 
@@ -323,12 +332,14 @@ export function useAdmin() {
   const fetchUsers = useCallback(
     async (page?: PageRequest) => {
       const store = adminStore.getState()
+      const current = captureAdminAccount(client)
       store.setUserList({ isLoading: true, error: null })
 
       try {
         // Use selected vhost or fall back to default
         const vhost = store.selectedVhost || undefined
         const result = await client.admin.fetchUserList(vhost, page)
+        if (!current()) throw new DOMException('Admin account changed', 'AbortError')
         if (page?.after) {
           // Appending to existing list
           store.appendUserList(result.users, result.pagination)
@@ -343,6 +354,7 @@ export function useAdmin() {
         }
         return result
       } catch (error) {
+        if (!current()) throw error
         store.setUserList({
           isLoading: false,
           error: error instanceof Error ? error.message : 'Failed to fetch users',
@@ -381,10 +393,12 @@ export function useAdmin() {
   const fetchRooms = useCallback(
     async (page?: PageRequest) => {
       const store = adminStore.getState()
+      const current = captureAdminAccount(client)
       store.setRoomList({ isLoading: true, error: null })
 
       try {
         const result = await client.admin.fetchRoomList(undefined, page)
+        if (!current()) throw new DOMException('Admin account changed', 'AbortError')
         if (page?.after) {
           // Appending to existing list
           store.appendRoomList(result.rooms, result.pagination)
@@ -399,6 +413,7 @@ export function useAdmin() {
         }
         return result
       } catch (error) {
+        if (!current()) throw error
         store.setRoomList({
           isLoading: false,
           error: error instanceof Error ? error.message : 'Failed to fetch rooms',
@@ -443,21 +458,24 @@ export function useAdmin() {
   }, [commands])
 
   // Queue ref for lazy last-activity fetches (constructed once, survives re-renders).
-  const lastActivityQueueRef = useRef<LastActivityQueue | null>(null)
+  const lastActivityQueueRef = useRef<{ queue: LastActivityQueue; current: () => boolean } | null>(null)
 
   // Fetch the entire user directory, then stamp a point-in-time online snapshot.
   const fetchAllUsers = useCallback(async () => {
     const store = adminStore.getState()
+    const current = captureAdminAccount(client)
     store.setUserList({ isLoading: true, error: null })
     try {
       const vhost = store.selectedVhost || undefined
       const { users, truncated } = await client.admin.fetchAllUsers(vhost)
+      if (!current()) return
 
       // Online snapshot (only when the command is advertised). When unavailable,
       // leave isOnline undefined so the row hides the dot rather than showing gray.
       let stamped = users
       if (hasCommand('get-online-users-list')) {
         const online = await client.admin.fetchOnlineUserJids(vhost)
+        if (!current()) return
         adminStore.getState().setOnlineJids(online)
         stamped = users.map((u) => ({ ...u, isOnline: online.has(u.jid) }))
       } else {
@@ -472,6 +490,7 @@ export function useAdmin() {
       })
       adminStore.getState().setUsersTruncated(truncated)
     } catch (error) {
+      if (!current()) return
       adminStore.getState().setUserList({
         isLoading: false,
         error: error instanceof Error ? error.message : 'Failed to fetch users',
@@ -494,20 +513,27 @@ export function useAdmin() {
     if (store.onlineJids.has(jid)) return        // online overrides last-login
     if (store.lastActivity.has(jid)) return       // already loading/loaded
 
-    if (!lastActivityQueueRef.current) {
+    if (!lastActivityQueueRef.current?.current()) {
+      lastActivityQueueRef.current?.queue.stop()
+      const current = captureAdminAccount(client)
       const useAdminCommand = hasCommand('get-user-lastlogin')
-      lastActivityQueueRef.current = new LastActivityQueue({
-        fetch: (j) => useAdminCommand
-          ? client.admin.fetchUserLastLoginActivity(j, lang)
-          : client.admin.fetchLastActivity(j),
-        onResult: (j, seconds, raw) =>
-          adminStore.getState().setLastActivity(j, { state: 'loaded', seconds, raw }),
-        onUnsupported: () => adminStore.getState().setLastActivitySupported(false),
+      const queue = new LastActivityQueue({
+        fetch: (j) => !current()
+          ? Promise.resolve({ seconds: null, unsupported: false })
+          : useAdminCommand ? client.admin.fetchUserLastLoginActivity(j, lang) : client.admin.fetchLastActivity(j),
+        onResult: (j, seconds, raw) => {
+          if (current()) adminStore.getState().setLastActivity(j, { state: 'loaded', seconds, raw })
+          else queue.stop()
+        },
+        onUnsupported: () => {
+          if (current()) adminStore.getState().setLastActivitySupported(false)
+        },
       })
+      lastActivityQueueRef.current = { current, queue }
     }
 
     store.setLastActivity(jid, { state: 'loading', seconds: null })
-    lastActivityQueueRef.current.enqueue(jid)
+    lastActivityQueueRef.current.queue.enqueue(jid)
   }, [client, hasCommand])
 
   // Memoize actions object to prevent re-renders when only state changes

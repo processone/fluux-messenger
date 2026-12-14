@@ -18,6 +18,14 @@ export function captureWebPushService(client: XMPPClient, service: WebPushServic
   return () => !!jid && client.getJid() === jid && connectionStore.getState().webPushServices.includes(service)
 }
 
+export function matchesWebPushService(subscription: PushSubscription, service: WebPushService): boolean {
+  const key = subscription.options.applicationServerKey
+  if (!key) return false
+  const actual = new Uint8Array(key)
+  const expected = urlBase64ToUint8Array(service.vapidKey)
+  return actual.length === expected.length && actual.every((byte, i) => byte === expected[i])
+}
+
 /**
  * Perform the actual push registration with the browser and XMPP server.
  *
@@ -70,6 +78,7 @@ async function registerPush(
       console.log('[WebPush] New subscription created, endpoint:', subscription.endpoint)
     }
 
+    if (!matchesWebPushService(subscription, service)) return
     const json = subscription.toJSON()
     const endpoint = json.endpoint ?? subscription.endpoint
     const p256dh = json.keys?.p256dh

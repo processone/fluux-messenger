@@ -5,6 +5,7 @@ import { connectionStore } from '../stores/connectionStore'
 import { sessionStorageAdapter } from '../utils/sessionStorageAdapter'
 import { _resetStorageScopeForTesting } from '../utils/storageScope'
 import { XMPPClient } from './XMPPClient'
+import { Connection } from './modules/Connection'
 import { NS_ADMIN, NS_COMMANDS, NS_DATA_FORMS, NS_DISCO_INFO, NS_DISCO_ITEMS, NS_P1_PUSH_WEBPUSH, NS_PUSH } from './namespaces'
 
 const previous = { jid: 'morgan@alpha.test', password: 'fixture-password', server: 'wss://alpha.test/ws' }
@@ -107,6 +108,68 @@ describe('signing in as another account without logout', () => {
     expect([...connectionStore.getState().ownResources.keys()]).toEqual(['MorganPhone'])
   })
 
+  // Switching away must not wait for storage, while switching back must read the newest data.
+  it('waits for the outgoing profile save only when that account returns', async () => {
+    await loadPreviousAccount()
+    await client.flushStateSnapshot()
+    const saveProfile = sessionStorageAdapter.setProfile!
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    vi.spyOn(sessionStorageAdapter, 'setProfile').mockImplementationOnce(async (jid, value) => {
+      await hold
+      await saveProfile(jid, value)
+    })
+    client.emitSDK('connection:own-nickname', { nickname: 'Morgan E.' })
+    await client.connect(next)
+    expect(connectionStore.getState().jid).toBe(next.jid)
+    const returning = client.connect(previous)
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(connectionStore.getState().ownNickname).toBeNull()
+    } finally {
+      release()
+      await returning
+    }
+    expect(connectionStore.getState().ownNickname).toBe('Morgan E.')
+  })
+
+  // A Stream Management resume is not a fresh sign-in: retain the outstanding refresh across it.
+  it('refreshes quarantined profile details after a second transport loss', async () => {
+    client.destroy()
+    const handlers = vi.spyOn(Connection.prototype, 'setConnectionSuccessHandler')
+    client = new ClientWithHeldReplies({ debug: false, storageAdapter: sessionStorageAdapter })
+    vi.spyOn(client.connection, 'connect').mockResolvedValue(undefined)
+    const onResume = handlers.mock.calls.at(-1)![0]
+    localStorage.setItem(`fluux:cache-marker:${next.jid}`, 'present')
+    await sessionStorageAdapter.setProfile!(next.jid, profile)
+    vi.spyOn(client.contacts, 'sendInitialPresence').mockResolvedValue(undefined)
+    vi.spyOn(client.contacts, 'sendPresenceProbes').mockResolvedValue(undefined)
+    client.sendIQ.mockResolvedValue(xml('iq', { type: 'result' }))
+    const fetch = vi.spyOn(client.profile, 'fetchOwnProfile')
+    try {
+      await client.connect(next)
+      connectionStore.getState().setStatus('online')
+      await onResume(true, undefined, 5_000)
+      await Promise.all(fetch.mock.results.map(call => call.value))
+      expect(connectionStore.getState().ownNickname).toBeNull()
+      connectionStore.getState().setStatus('disconnected')
+      client.sendIQ.mockImplementation(async iq => {
+        const node = iq.getChild('pubsub')?.getChild('items')?.attrs.node
+        return node ? xml('iq', { type: 'result' }, xml('pubsub', { xmlns: 'http://jabber.org/protocol/pubsub' },
+          xml('items', { node }, ...(node === 'http://jabber.org/protocol/nick'
+            ? [xml('item', { id: 'current' }, xml('nick', { xmlns: node }, 'Jamie Ross'))] : [])))) : xml('iq', { type: 'result' })
+      })
+      connectionStore.getState().setStatus('online')
+      await onResume(true, undefined, 5_000)
+      await Promise.all(fetch.mock.results.map(call => call.value))
+      expect(connectionStore.getState().ownNickname).toBe('Jamie Ross')
+      await onResume(true, undefined, 5_000)
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      localStorage.removeItem(`fluux:cache-marker:${next.jid}`)
+    }
+  })
+
   it('discards nickname and upload discovery replies initiated by the previous account', async () => {
     await client.connect(previous)
     const replies = new Map<string, (reply: Element) => void>()
@@ -188,6 +251,19 @@ describe('signing in as another account without logout', () => {
     expect(await stats).not.toHaveProperty('registeredUsers')
     expect(calls).toHaveLength(6)
     expect(adminStore.getState()).toMatchObject({ isAdmin: false, commands: [], mucServiceJid: null, serverStats: null })
+  })
+
+  it('does not continue the outgoing admin command on the replacement transport', async () => {
+    await client.connect(previous)
+    let reply!: (result: Element) => void
+    client.sendIQ.mockImplementationOnce(() => new Promise(resolve => { reply = resolve }))
+    const result = client.admin.fetchUserList()
+    await client.connect(next)
+    const cancelled = expect(result).rejects.toMatchObject({ name: 'AbortError' })
+    reply(xml('iq', { type: 'result' }, xml('command', { xmlns: NS_COMMANDS, status: 'executing', sessionid: 'alpha-users-4' })))
+
+    await cancelled
+    expect(client.sendIQ).toHaveBeenCalledOnce()
   })
 
   // FLM-1629: discovering or registering on A must not set the next account's push state.

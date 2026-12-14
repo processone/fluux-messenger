@@ -725,6 +725,7 @@ export class Admin extends BaseModule {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) throw new Error('Not connected')
 
+    const { isAccountCurrent } = this.captureQuery()
     const node = `${NS_ADMIN}#get-registered-users-list`
     const domain = vhost || getDomain(currentJid)
 
@@ -736,6 +737,7 @@ export class Admin extends BaseModule {
     )
 
     const executeResult = await this.deps.sendIQ(executeIq)
+    if (!isAccountCurrent()) throw new DOMException('Admin account changed', 'AbortError')
     let command = executeResult.getChild('command', NS_COMMANDS)
 
     if (!command) {
@@ -766,6 +768,7 @@ export class Admin extends BaseModule {
       )
 
       const completeResult = await this.deps.sendIQ(completeIq)
+      if (!isAccountCurrent()) throw new DOMException('Admin account changed', 'AbortError')
       command = completeResult.getChild('command', NS_COMMANDS)
 
       if (!command) {
@@ -812,6 +815,7 @@ export class Admin extends BaseModule {
    * @returns the accumulated users and whether the directory was truncated at the cap.
    */
   async fetchAllUsers(vhost?: string): Promise<{ users: AdminUser[]; truncated: boolean }> {
+    const { isAccountCurrent } = this.captureQuery()
     const all: AdminUser[] = []
     let after: string | undefined
     let truncated = false
@@ -823,6 +827,7 @@ export class Admin extends BaseModule {
         max: USER_PAGE_SIZE,
         ...(after ? { after } : {}),
       })
+      if (!isAccountCurrent()) throw new DOMException('Admin account changed', 'AbortError')
       all.push(...users)
 
       if (all.length >= MAX_USERS) {
@@ -849,6 +854,7 @@ export class Admin extends BaseModule {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return new Set()
 
+    const { isAccountCurrent } = this.captureQuery()
     const node = `${NS_ADMIN}#get-online-users-list`
     const domain = vhost || getDomain(currentJid)
 
@@ -859,6 +865,7 @@ export class Admin extends BaseModule {
         xml('command', { xmlns: NS_COMMANDS, node, action: 'execute' })
       )
       const executeResult = await this.deps.sendIQ(executeIq)
+      if (!isAccountCurrent()) return new Set()
       let command = executeResult.getChild('command', NS_COMMANDS)
       if (!command) return new Set()
 
@@ -872,6 +879,7 @@ export class Admin extends BaseModule {
           )
         )
         const completeResult = await this.deps.sendIQ(completeIq)
+        if (!isAccountCurrent()) return new Set()
         command = completeResult.getChild('command', NS_COMMANDS)
         if (!command) return new Set()
       }
@@ -989,6 +997,8 @@ export class Admin extends BaseModule {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) throw new Error('Not connected')
 
+    const { isAccountCurrent } = this.captureQuery()
+
     // Use provided MUC service JID, or get auto-discovered one
     let mucJid: string | null | undefined = mucServiceJid
     if (!mucJid) {
@@ -998,6 +1008,7 @@ export class Admin extends BaseModule {
       }
     }
 
+    if (!isAccountCurrent()) throw new DOMException('Admin account changed', 'AbortError')
     if (!mucJid) {
       throw new Error('MUC service not available')
     }
@@ -1015,6 +1026,7 @@ export class Admin extends BaseModule {
     )
 
     const result = await this.deps.sendIQ(iq)
+    if (!isAccountCurrent()) throw new DOMException('Admin account changed', 'AbortError')
     const query = result.getChild('query', NS_DISCO_ITEMS)
 
     if (!query) {
@@ -1049,11 +1061,13 @@ export class Admin extends BaseModule {
    * @param roomJid - The room JID to get options for
    */
   async fetchRoomOptions(roomJid: string): Promise<DataForm> {
+    const { isAccountCurrent } = this.captureQuery()
     const iq = xml('iq', { type: 'get', to: roomJid, id: `room_config_${generateUUID()}` },
       xml('query', { xmlns: NS_MUC_OWNER })
     )
 
     const result = await this.deps.sendIQ(iq)
+    if (!isAccountCurrent()) throw new DOMException('Admin account changed', 'AbortError')
     const query = result.getChild('query', NS_MUC_OWNER)
     const formEl = query?.getChild('x', NS_DATA_FORMS)
 

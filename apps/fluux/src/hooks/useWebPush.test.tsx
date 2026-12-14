@@ -1,4 +1,5 @@
 import { cleanup, renderHook, waitFor } from '@testing-library/react'
+import { createECDH } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { XMPPClient } from '@fluux/sdk/core'
@@ -25,18 +26,34 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// FLM-1629: browser push work begun on the outgoing service cannot register on the next account.
-it('registers only the next account after the service worker becomes ready', async () => {
-  const endpoint = 'https://push.example.net/send/browser'
-  const subscription = { endpoint, toJSON: () => ({ endpoint, keys: { p256dh: 'browser-key', auth: 'subscription-auth' } }) }
-  const worker = { scope: 'https://chat.example.net/', pushManager: { getSubscription: async () => subscription } }
-  let releaseWorker!: (registration: typeof worker) => void
-  const ready = new Promise<typeof worker>(resolve => { releaseWorker = resolve })
-  const readyRead = vi.fn(() => ready)
+// A PushSubscription belongs to the public key used to create it, not to the app ID sent in the IQ.
+it('leaves the outgoing subscription untouched and registers only the compatible endpoint', async () => {
+  const publicKey = (scalar: number) => {
+    const pair = createECDH('prime256v1')
+    pair.setPrivateKey(Buffer.from([scalar]))
+    return new Uint8Array(pair.getPublicKey())
+  }
+  const alphaKey = publicKey(1)
+  const betaKey = publicKey(2)
+  const vapid = (key: Uint8Array) => Buffer.from(key).toString('base64url')
+  const oldService = { appId: 'alpha-web', vapidKey: vapid(alphaKey) }
+  const newService = { appId: 'beta-web', vapidKey: vapid(betaKey) }
+  const subscription = (id: string, key: Uint8Array) => {
+    const endpoint = `https://push.example.net/send/${id}`
+    return { endpoint, options: { applicationServerKey: key.buffer }, unsubscribe: vi.fn(),
+      toJSON: () => ({ endpoint, keys: { p256dh: 'browser-key', auth: 'subscription-auth' } }) }
+  }
+  const oldSubscription = subscription('alpha', alphaKey)
+  const newSubscription = subscription('beta', betaKey)
+  let release!: (subscription: typeof oldSubscription) => void
+  const creating = new Promise<typeof oldSubscription>(resolve => { release = resolve })
+  const subscribe = vi.fn(() => creating)
+  const getSubscription = vi.fn().mockResolvedValueOnce(null).mockReturnValueOnce(creating).mockResolvedValue(newSubscription)
+  const worker = { scope: 'https://chat.example.net/', pushManager: { getSubscription, subscribe } }
   vi.stubGlobal('PushManager', class {})
   vi.stubGlobal('Notification', { permission: 'granted' })
   const original = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker')
-  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, get: () => ({ get ready() { return readyRead() } }) })
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { ready: Promise.resolve(worker) } })
   const client = new XMPPClient({ debug: false })
   vi.spyOn(client.connection, 'connect').mockResolvedValue(undefined)
   const sent = vi.spyOn(client.push, 'registerSubscription').mockResolvedValue(undefined)
@@ -45,17 +62,23 @@ it('registers only the next account after the service worker becomes ready', asy
     const { useWebPush } = await import('./useWebPush')
     await client.connect(previous)
     connectionStore.getState().setWebPushEnabled(true)
-    connectionStore.getState().setWebPushServicesAndStatus([{ appId: 'alpha-web', vapidKey: 'BMf8X_1-9GU' }], 'available')
+    connectionStore.getState().setWebPushServicesAndStatus([oldService], 'available')
     renderHook(useWebPush, {
       wrapper: ({ children }: { children: ReactNode }) => <XMPPProvider client={client}>{children}</XMPPProvider>,
     })
-    expect(readyRead).toHaveBeenCalledTimes(1)
+    await waitFor(() => expect(subscribe).toHaveBeenCalledOnce())
 
     await client.connect(next)
-    connectionStore.getState().setWebPushServicesAndStatus([{ appId: 'beta-web', vapidKey: 'BFc3PhWG7QA' }], 'available')
-    releaseWorker(worker)
+    connectionStore.getState().setWebPushServicesAndStatus([newService], 'available')
+    await waitFor(() => expect(getSubscription).toHaveBeenCalledTimes(2))
+    release(oldSubscription)
+    await creating
+    expect(oldSubscription.unsubscribe).not.toHaveBeenCalled()
+    expect(sent).not.toHaveBeenCalled()
 
-    await waitFor(() => expect(sent.mock.calls).toEqual([[endpoint, 'browser-key', 'subscription-auth', 'beta-web']]))
+    connectionStore.getState().setWebPushServicesAndStatus([{ ...newService }], 'available')
+    await waitFor(() => expect(sent.mock.calls).toEqual([[newSubscription.endpoint, 'browser-key', 'subscription-auth', 'beta-web']]))
+    expect(subscribe).toHaveBeenCalledOnce()
   } finally {
     cleanup()
     connectionStore.getState().setWebPushEnabled(wasEnabled)

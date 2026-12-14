@@ -155,15 +155,28 @@ describe('SessionLifecycleEngine', () => {
     expect(engine.isSmResumed()).toBe(true)
   })
 
-  // FLM-1629: on upgrade a resumed stream must fetch the snapshot slices it did not trust.
-  it('requests fresh profile and discovery details during a resume with quarantined snapshots', async () => {
+  // Legacy snapshot refresh must survive another loss, but not retry a slice that answered.
+  it('retries only unanswered legacy details when the stream resumes again', async () => {
     localStorageMock.setItem('fluux:cache-marker:me@example.com/web', '123')
+    const refresh = { server: true, upload: true, profile: true }
+    let replyFromFirstStream: (() => void) | undefined
+    modules.profile.fetchOwnProfile.mockImplementationOnce((read?: () => void) => {
+      replyFromFirstStream = read
+      return Promise.resolve()
+    }).mockImplementation(async (read?: () => void) => { read?.() })
+    modules.discovery.fetchServerInfo.mockImplementation(async (read?: () => void) => { read?.() })
+    modules.discovery.discoverHttpUploadService.mockImplementation(async (read?: () => void) => { read?.() })
 
-    await engine.handleConnectionSuccess(true, undefined, 5_000, { server: true, profile: true })
+    await engine.handleConnectionSuccess(true, undefined, 5_000, refresh)
+    stores.connection.getStatus.mockReturnValue('disconnected')
+    replyFromFirstStream?.()
+    stores.connection.getStatus.mockReturnValue('online')
+    await engine.handleConnectionSuccess(true, undefined, 5_000, refresh)
+    await engine.handleConnectionSuccess(true, undefined, 5_000, refresh)
 
     expect(engine.isSmResumed()).toBe(true)
     expect(modules.roster.fetchRoster).not.toHaveBeenCalled()
-    expect(modules.profile.fetchOwnProfile).toHaveBeenCalledOnce()
+    expect(modules.profile.fetchOwnProfile).toHaveBeenCalledTimes(2)
     expect(modules.discovery.fetchServerInfo).toHaveBeenCalledOnce()
     expect(modules.discovery.discoverHttpUploadService).toHaveBeenCalledOnce()
   })

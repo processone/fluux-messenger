@@ -170,6 +170,28 @@ describe('SmPersistence', () => {
   })
 
   describe('persist', () => {
+    // A held adapter read must not pair the new stream's counters with the previous account's key.
+    it('saves the original stream when the account changes during an adapter read', async () => {
+      const sm = new SmPersistence(createDeps({ storageAdapter: mockStorage.adapter }))
+      const previous = 'morgan@alpha.test'
+      const next = 'jamie@beta.test'
+      let release!: (saved: SessionState | null) => void
+      mockStorage.adapter.getSessionState.mockImplementationOnce(() => new Promise(resolve => { release = resolve }))
+      const stream = (jid: string, id: string, inbound: number, outbound: number) => ({
+        jid: { toString: () => jid }, streamManagement: { id, inbound, outbound, outbound_q: [] },
+      })
+      sm.getState(stream(`${previous}/web`, 'alpha-sm-72', 24, 12))
+      const pending = sm.persist(previous, 'web')
+      sm.retireAccount(previous)
+      sm.getState(stream(`${next}/web`, 'beta-sm-13', 7, 4))
+      await sm.persist(next, 'web')
+      release(null)
+      await pending
+
+      expect(mockStorage.store.get(previous)).toMatchObject({ smId: 'alpha-sm-72', boundJid: `${previous}/web`, smInbound: 24, smOutbound: 12 })
+      expect(mockStorage.store.get(next)).toMatchObject({ smId: 'beta-sm-13', boundJid: `${next}/web`, smInbound: 7, smOutbound: 4 })
+    })
+
     it('should persist SM state and joined rooms to storage', async () => {
       const rooms = [{ jid: 'room@conf.example.com', nickname: 'me' }]
       const sm = new SmPersistence(createDeps({

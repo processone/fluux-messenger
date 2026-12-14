@@ -503,7 +503,7 @@ describe('StateSnapshot', () => {
           mentionsCount: 0,
           isBookmarked: false,
         }],
-        profile: { avatarHash: 'stale-hash', nickname: 'StaleNick' },
+        profile: { accountJid: 'user@example.com', avatarHash: 'stale-hash', nickname: 'StaleNick' },
       })
 
       await snapshot.hydrate('user@example.com')

@@ -7,7 +7,7 @@ import {
   refreshNotificationPermission,
   requestNotificationPermission,
 } from '@/hooks/useNotificationPermission'
-import { captureWebPushService, isWebPushSupported, requestWebPushRegistration } from '@/hooks/useWebPush'
+import { captureWebPushService, isWebPushSupported, matchesWebPushService, requestWebPushRegistration } from '@/hooks/useWebPush'
 import { NotificationSoundSetting } from '@/platform/ios/NotificationSoundSetting'
 import { NotificationPreviewSetting } from '@/platform/ios/NotificationPreviewSetting'
 import { IosNotificationsCard } from './IosNotificationsCard'
@@ -92,7 +92,7 @@ async function disableWebPush(client: XMPPClient): Promise<void> {
     const swReg = await navigator.serviceWorker.ready
     if (!isCurrent()) return
     const subscription = await swReg.pushManager.getSubscription()
-    if (!subscription || !isCurrent()) return
+    if (!subscription || !isCurrent() || !matchesWebPushService(subscription, service)) return
 
     const json = subscription.toJSON()
     const p256dh = json.keys?.p256dh

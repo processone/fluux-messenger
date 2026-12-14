@@ -141,7 +141,7 @@ export class Discovery extends BaseModule {
    * Fetch server features via disco#info (XEP-0030).
    * Queries the server domain to discover supported features and identities.
    */
-  async fetchServerInfo(): Promise<void> {
+  async fetchServerInfo(onRead?: () => void): Promise<void> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return
     const generation = this.sessionGeneration
@@ -194,6 +194,7 @@ export class Discovery extends BaseModule {
       // Emit SDK event for server info
       const serverInfo = { domain, identities, features }
       this.deps.emitSDK('connection:server-info', { info: serverInfo })
+      onRead?.()
 
       // Log server identity (e.g. "server/im ejabberd 24.06")
       const primaryIdentity = identities.find(i => i.category === 'server')
@@ -219,6 +220,7 @@ export class Discovery extends BaseModule {
         category: 'connection',
       })
     } catch (err) {
+      if (current() && (err as { name?: unknown } | null)?.name === 'StanzaError') onRead?.()
       // Server disco#info not available - that's fine, not all servers support it
       logWarn(`Server disco#info failed: ${err instanceof Error ? err.message : String(err)}`)
     }
@@ -265,7 +267,7 @@ export class Discovery extends BaseModule {
    * First checks disco#info directly on server domain (some servers like Prosody
    * advertise the feature there), then falls back to querying disco#items.
    */
-  async discoverHttpUploadService(): Promise<void> {
+  async discoverHttpUploadService(onRead?: () => void): Promise<void> {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return
     const { isAccountCurrent } = this.captureQuery()
@@ -285,12 +287,14 @@ export class Discovery extends BaseModule {
       const serverInfoResult = await this.deps.sendIQ(serverInfoIq)
       if (!isAccountCurrent()) return
       const serverQuery = serverInfoResult.getChild('query', NS_DISCO_INFO)
+      let answered = serverQuery != null
       const serverFeatures = serverQuery?.getChildren('feature') || []
       const serverHasUpload = serverFeatures.some((f: Element) => f.attrs.var === NS_HTTP_UPLOAD)
 
       if (serverHasUpload) {
         const uploadService = this.extractUploadService(domain, serverQuery)
         this.deps.emitSDK('connection:http-upload-service', { service: uploadService })
+        onRead?.()
         logInfo(`HTTP Upload service: ${domain}${uploadService.maxFileSize ? ` (max ${Math.round(uploadService.maxFileSize / 1024 / 1024)}MB)` : ''}`)
         this.deps.emitSDK('console:event', {
           message: `HTTP Upload service discovered on server: ${domain}${uploadService.maxFileSize ? ` (max ${Math.round(uploadService.maxFileSize / 1024 / 1024)}MB)` : ''}`,
@@ -309,7 +313,9 @@ export class Discovery extends BaseModule {
       if (!isAccountCurrent()) return
 
       // 3. For each item, query disco#info to find HTTP Upload feature
-      const items = itemsResult.getChild('query', NS_DISCO_ITEMS)?.getChildren('item') || []
+      const itemQuery = itemsResult.getChild('query', NS_DISCO_ITEMS)
+      answered &&= itemQuery != null
+      const items = itemQuery?.getChildren('item') || []
       logInfo(`Disco#items: ${items.length} component(s) on ${domain}`)
 
       for (const item of items) {
@@ -327,12 +333,14 @@ export class Discovery extends BaseModule {
 
           // Check for HTTP Upload feature
           const query = infoResult.getChild('query', NS_DISCO_INFO)
+          answered &&= query != null
           const features = query?.getChildren('feature') || []
           const hasUpload = features.some((f: Element) => f.attrs.var === NS_HTTP_UPLOAD)
 
           if (hasUpload) {
             const uploadService = this.extractUploadService(itemJid, query)
             this.deps.emitSDK('connection:http-upload-service', { service: uploadService })
+            onRead?.()
             logInfo(`HTTP Upload service: ${itemJid}${uploadService.maxFileSize ? ` (max ${Math.round(uploadService.maxFileSize / 1024 / 1024)}MB)` : ''}`)
             this.deps.emitSDK('console:event', {
               message: `HTTP Upload service discovered: ${itemJid}${uploadService.maxFileSize ? ` (max ${Math.round(uploadService.maxFileSize / 1024 / 1024)}MB)` : ''}`,
@@ -340,8 +348,9 @@ export class Discovery extends BaseModule {
             })
             return
           }
-        } catch {
+        } catch (err) {
           if (!isAccountCurrent()) return
+          answered &&= (err as { name?: unknown } | null)?.name === 'StanzaError'
           // Failed to query this item, continue to next
         }
       }
@@ -349,8 +358,10 @@ export class Discovery extends BaseModule {
       // No HTTP Upload service found
       logInfo('No HTTP Upload service found')
       this.deps.emitSDK('connection:http-upload-service', { service: null })
+      if (answered) onRead?.()
     } catch (err) {
       if (!isAccountCurrent()) return
+      if ((err as { name?: unknown } | null)?.name === 'StanzaError') onRead?.()
       // disco#info/items not available
       logWarn(`HTTP Upload discovery failed: ${err instanceof Error ? err.message : String(err)}`)
       this.deps.emitSDK('connection:http-upload-service', { service: null })
