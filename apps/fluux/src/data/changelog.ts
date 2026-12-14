@@ -53,6 +53,7 @@ export const changelog: ChangelogEntry[] = [
         'The picture you publish now carries the fingerprint and size other XMPP apps expect, and Fluux stops showing your old picture once it has been removed',
         'Reacting to a message above the newest one no longer pushes the newest message out of view when you were at the bottom of the conversation',
         'A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once',
+        'Desktop: waiting more than three minutes on the sign-in screen no longer causes Fluux to reload and sign in a second time',
         'Desktop: pressing Cancel reconnection beside your account now leaves you on the login screen with your saved details kept, instead of signing you straight back in',
         'Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one',
         'Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them, or when you switch to or away from the Fluux window as one arrives',

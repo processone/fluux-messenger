@@ -292,7 +292,7 @@ export function usePlatformState() {
   const lastActivityEventRef = useRef(0)
   const lastWakeTimeRef = useRef(0)
   const hiddenAtRef = useRef<number | null>(null)
-  const lastHeartbeatRef = useRef(Date.now())
+  const lastHeartbeatRef = useRef<number | null>(null)
   const sleepStartRef = useRef<number | null>(null)
   const statusRef = useRef(status)
   const osIdleUnavailableRef = useRef(false)
@@ -596,19 +596,20 @@ export function usePlatformState() {
   }, [client, shouldHandleWake, logEvent, maybeReloadOnLongWake])
 
   // ── Effect 3: Time-gap wake detection (JS heartbeat) ──────────────────────
-  // Also runs during 'reconnecting' status so we still update the heartbeat
-  // reference while the machine is retrying. We do NOT re-kick a wake while
-  // already reconnecting — the state machine owns that retry loop.
-
   useEffect(() => {
-    if (status !== 'online' && status !== 'reconnecting') return
-    // A suspended app's timer gap is its time in the background, which the
-    // return to the foreground (Effect 4) already handles.
-    if (platform().suspendedInBackground) return
+    // Mobile suspension is handled by the return to the foreground (Effect 4).
+    if ((status !== 'online' && status !== 'reconnecting') || platform().suspendedInBackground) {
+      lastHeartbeatRef.current = null
+      return
+    }
+
+    // Rearming cancels an overdue online tick when a reconnect starts.
+    // Keep the last active sample so visibility can still detect the gap.
+    lastHeartbeatRef.current ??= Date.now()
 
     const checkForWake = () => {
       const now = Date.now()
-      const gap = now - lastHeartbeatRef.current
+      const gap = now - (lastHeartbeatRef.current ?? now)
       lastHeartbeatRef.current = now
 
       if (gap < SLEEP_THRESHOLD_MS) return
@@ -678,7 +679,7 @@ export function usePlatformState() {
 
       if (!shouldHandleWake('visibility')) return
 
-      const heartbeatGap = now - lastHeartbeatRef.current
+      const heartbeatGap = now - (lastHeartbeatRef.current ?? now)
       console.log(`[PlatformState] Page visible after ${Math.round(hiddenDuration / 1000)}s`)
 
       // If the hide was long enough to count as a real sleep on Tauri,
