@@ -2,6 +2,8 @@ name: Flatpak source build
 
 on:
   workflow_dispatch:
+  push:
+    branches: [flatpak-update]
   pull_request:
     paths:
       - '.github/workflows/flatpak-source.yml'
@@ -9,6 +11,7 @@ on:
       - 'packaging/flatpak/**'
       - 'packaging/debian/fluux-messenger.desktop'
       - 'scripts/flatpak*.mjs'
+      - 'scripts/native-tests/flatpak/**'
       - 'package-lock.json'
       - 'apps/fluux/src-tauri/Cargo.lock'
 
@@ -26,6 +29,7 @@ jobs:
         with:
           node-version: '26'
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: python3 -B scripts/native-tests/flatpak/test_smoke.py
       - run: node --test scripts/flatpak.test.mjs
       - run: node scripts/flatpak-source.mjs submission
       - uses: actions/upload-artifact@v7
@@ -67,3 +71,38 @@ jobs:
           name: fluux-source-${{ runner.arch }}
           path: submission/fluux-source.flatpak
           if-no-files-found: error
+
+  smoke:
+    if: github.event_name == 'push'
+    needs: recipe
+    permissions:
+      contents: read
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49296357399
+          name: fluux-source-${{ runner.arch }}
+          path: candidate
+      - name: Install smoke test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak dbus-daemon xvfb xauth xdotool imagemagick tesseract-ocr tesseract-ocr-eng
+      - name: Check startup and restart of installed Flatpak
+        run: scripts/native-tests/flatpak/run.sh candidate/fluux-source.flatpak evidence
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: flatpak-smoke-${{ runner.arch }}
+          path: evidence/
+          if-no-files-found: warn
