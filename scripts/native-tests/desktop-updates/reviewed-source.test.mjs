@@ -43,8 +43,10 @@ test('The light updater gate checkout exposes its parent and the native historic
   t.after(()=>rmSync(root,{recursive:true,force:true}))
   const clone=join(root,'source')
   execFileSync('git',['clone','--shared','--no-checkout',process.cwd(),clone],{stdio:'pipe'})
-  const light=YAML.parse(readFileSync('.github/workflows/branch-check.yml','utf8')).jobs.light
-  const checkout=light.steps.find(step=>step.uses?.startsWith('actions/checkout@'))
+  const {jobs}=YAML.parse(readFileSync('.github/workflows/branch-check.yml','utf8'))
+  const updaterJobs=Object.values(jobs).filter(job=>job.steps.some(step=>step.run==='npm run test:desktop-updates'))
+  assert.equal(updaterJobs.length,1,'One light job must run the full updater contracts')
+  const checkout=updaterJobs[0].steps.find(step=>step.uses?.startsWith('actions/checkout@'))
   // Git treats HEAD as a shallow boundary even when its parent objects exist in the shared store.
   if(Number(checkout.with?.['fetch-depth']??1)!==0)writeFileSync(join(clone,'.git','shallow'),`${head}\n`)
   const git=args=>execFileSync('git',args,{cwd:clone,encoding:'utf8',stdio:'pipe'})

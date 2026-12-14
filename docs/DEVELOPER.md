@@ -465,7 +465,8 @@ the build rather than editing its provenance record. Changed toolchain/SDK/flags
 when the source guard passes. Keep this limitation explicit in evidence.
 
 GitHub remains the full-suite runner: the light `branch-check.yml` must pass for
-each branch, and every batch keeps the full gates. A change sent back from a
+each branch. For JavaScript changes, both the build/SDK and app/updater jobs must
+pass on the same branch commit. Every batch keeps the full gates. A change sent back from a
 batch must run both `ci.yml` and `platform-native.yml` by manual trigger at the
 repaired version before rejoining. Local selection and task-local build reuse
 do not replace any of those runs.

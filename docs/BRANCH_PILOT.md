@@ -1,7 +1,8 @@
 # Advisory branch test pilot
 
-The pilot must add early information, not a merge requirement. `branch-check.yml`,
-`ci.yml` and `platform-native.yml` retain their current coverage and jobs. A change
+The pilot must add early information, not a merge requirement. `branch-check.yml`
+keeps its coverage with separate required build/SDK and app/updater jobs for
+JavaScript changes. `ci.yml` and `platform-native.yml` remain unchanged. A change
 sent back from a batch still needs both full workflows at its repaired version.
 Do not make pilot checks required without a separate decision.
 
@@ -181,9 +182,9 @@ selection runs as two Playwright shards in two jobs, with artifacts
 triggering light run attempt started, which leaves queueing and setup inside the
 same allowance. A stopped run keeps its report with the tests that did run,
 records `deadlineReached` in its completion record and stays incomplete; with no
-time left, no browser starts. The deadline assumes the light check's JavaScript
-job takes at least eleven minutes. Shorten it if that job gets faster. Very large
-selections, such as every invariant project, do not fit and end this way.
+time left, no browser starts. Keep this deadline during measurement; reassess it
+against the faster light gate and the three-minute feedback budget below. Very
+large selections, such as every invariant project, do not fit and end this way.
 
 Each shard's record names its `shard` and covers only the tests it ran. A project
 with no test in a shard is `other-shard`, and a shard with no test at all is
@@ -251,13 +252,24 @@ including setup and queue delay, rather than comparing unrelated run medians.
 For each exact branch version with selected pilot work, pair its light and pilot
 runs and attempts. A re-run light attempt has no pilot of its own; pair it with
 that version's pilot rather than recording a missing pilot. Light completion is
-the latest completion of every applicable blocking light job: always-run TLS
-trust policy and scope detection, JavaScript/build/typecheck/lint/unit tests
-when selected, and Rust when selected. Exclude only the
-informational test-change report. Skipped jobs do not add a completion endpoint;
-failed or incomplete blocking jobs remain required, never a successful baseline.
-Keep this inventory current as blocking jobs change. Mixed-scope branches use
-whichever blocking job finishes last.
+the latest completion of every applicable blocking light job:
+
+| Job | When required |
+| --- | --- |
+| TLS trust policy | Every run |
+| Detect changed scopes | Every run |
+| Light check (build, typecheck, lint, SDK tests) | JavaScript selected |
+| Light check (app and updater tests) | JavaScript selected |
+| Light check (JavaScript result) | Every run; requires both JavaScript jobs to succeed if selected |
+| Light check (Rust) | Rust selected |
+
+For pre-split runs, use the single `Light check (build, typecheck, lint, unit tests)`
+in place of the two JavaScript peers and their result job. Exclude the informational
+test-change report. Legitimately skipped jobs do not add a completion endpoint;
+a required job that is missing, skipped, failed or incomplete never supplies a
+passing baseline. Use the classifier output to distinguish those cases, not the
+presence of a job alone. Keep this inventory current as blocking jobs change.
+Mixed-scope branches use whichever blocking job finishes last.
 
 Compute added feedback wait as `max(0, last pilot completion - light completion)`.
 This measures when all advisory results become available, not actual merge delay.
@@ -274,7 +286,17 @@ form a separate cohort, not zero-delay observations. Keep all attempts and do no
 silently omit failing or timed-out pilot jobs. Report sample counts and use the
 nearest-rank p95 (`ceil(0.95 * n)` in the sorted added feedback waits).
 
-After merge, evaluate the next 20 batch pull requests, recording:
+After the light split rolls out, compare workflow start-to-completion times for
+20 consecutive representative passing branch runs with JavaScript selected against
+the pre-split 18m 10s median and 22m 18s p95. Use nearest-rank p95 and check the
+16-minute target. Record the corresponding blocking completion times for paired
+pilot feedback, but do not use workflow completion for that comparison. Report
+JavaScript-only, mixed, Rust-only and npm cache-miss timings separately. Treat a
+miss in either JavaScript job as a cache-miss run, and keep unread cache status
+separate. List failed, cancelled and superseded attempts outside the passing-time
+statistics. Repeated attempts of one commit do not replace distinct ordinary changes.
+
+For the separate pilot evaluation, evaluate the next 20 batch pull requests, recording:
 
 1. Matching branch run identities, selections, outcomes, complete job durations,
    queue delay, added feedback wait, observed gate delay, missing records and
