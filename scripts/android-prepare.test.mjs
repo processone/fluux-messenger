@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -69,6 +69,30 @@ test('Android preparation emits network and activity configuration and copies th
     assert.equal(readFileSync(manifest, 'utf8'), first)
     assert.ok(parseXml(readFileSync(policyPath, 'utf8')).documentElement.isEqualNode(policy.documentElement))
     assert.deepEqual(readFileSync(plugin), sourcePlugin)
+  } finally {
+    rmSync(project, { recursive: true, force: true })
+  }
+})
+
+test('Android preparation replaces the template launcher icons with the Fluux icons', () => {
+  const project = mkdtempSync(join(tmpdir(), 'fluux-android-'))
+  try {
+    const main = join(project, 'app/src/main')
+    mkdirSync(join(main, 'res/mipmap-mdpi'), { recursive: true })
+    writeFileSync(join(main, 'res/mipmap-mdpi/ic_launcher.png'), 'template icon')
+    writeFileSync(join(main, 'AndroidManifest.xml'), `<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application><activity android:name=".MainActivity" /></application>
+    </manifest>`)
+    prepareAndroid(project)
+    const icons = new URL('../apps/fluux/src-tauri/icons/android/', import.meta.url)
+    const files = readdirSync(icons, { recursive: true, withFileTypes: true })
+      .filter(entry => entry.isFile())
+      .map(entry => join(entry.parentPath, entry.name).slice(icons.pathname.length))
+    assert.ok(files.includes(join('mipmap-mdpi', 'ic_launcher.png')))
+    assert.ok(files.includes(join('mipmap-anydpi-v26', 'ic_launcher.xml')))
+    for (const file of files) {
+      assert.deepEqual(readFileSync(join(main, 'res', file)), readFileSync(new URL(file, icons)), file)
+    }
   } finally {
     rmSync(project, { recursive: true, force: true })
   }

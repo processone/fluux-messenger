@@ -1,13 +1,16 @@
 import { shareResources } from './mobile-share-resources.mjs'
-import { copyFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { copyFileSync, cpSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const keyboardPlugin = fileURLToPath(new URL('../src-tauri/mobile/android/KeyboardInsetsPlugin.kt', import.meta.url))
+// `tauri android init` ships Tauri's own launcher icons; the Fluux set must overwrite them.
+const launcherIcons = fileURLToPath(new URL('../src-tauri/icons/android', import.meta.url))
 
 export function prepareAndroid(project) {
   const main = join(project, 'app/src/main')
   shareResources(main)
+  cpSync(launcherIcons, join(main, 'res'), { recursive: true })
   const manifestPath = join(main, 'AndroidManifest.xml')
   let manifest = readFileSync(manifestPath, 'utf8')
   if (!/<application\b/.test(manifest)) throw new Error('Android manifest has no application')
