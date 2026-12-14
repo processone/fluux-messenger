@@ -1,5 +1,10 @@
 import https from 'node:https'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { releaseAssets, releaseIdentity, workflowRepository } from './update-channel-contract.mjs'
 
 const METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE'])
@@ -234,6 +239,16 @@ const MAX_LEDGER_RECORDS = 10_000
 const MAX_RECORD_BYTES = 8192
 const REQUIRED_INTEGRITY_RULES = ['deletion', 'non_fast_forward', 'required_linear_history']
 const GITHUB_WEB_FLOW_COMMITTER_ID = 'MDQ6VXNlcjE5ODY0NDQ3'
+const GITHUB_WEB_FLOW_SIGNER = '968479A1AFF927E37D1A566BB5690EEEBB952194'
+const GITHUB_WEB_FLOW_KEYRING = fileURLToPath(new URL('./release-ledger-web-flow.gpg', import.meta.url))
+// The failed creator committed this reservation before it could acquire a distinct send claim.
+const BETA_RECOVERY = {
+  repository: 'processone/fluux-messenger', repositoryId: 1142496791, actor: 'MDM6Qm90NDE4OTgyODI=',
+  root: '48b651cdf6ec5d712a85b8adacb28c1852f93038', oid: 'b38e3537d7e8fc622e7cc0f516130d547c44fadd',
+  key: '9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224',
+  digest: '0a64273cf2dd4cf920199145c8e40be890e747972e9b1d27aa9af24d6c027c84',
+  run: '49384855705', attempt: 1, tag: 'v0.19.1-beta.1', source: '69131711cb1caa58ab98c96c1607f4fce625b73b',
+}
 const verifiedStates = new Map()
 const SNAPSHOT_QUERY = `query ReleaseLedgerSnapshot($owner:String!,$name:String!,$ref:String!,$head:GitObjectID!,$after:String,$count:Int!,$includeHistory:Boolean!) {
   viewer { id }
@@ -267,6 +282,42 @@ function exactKeys(value, keys) {
 function gitObject(type, bytes) {
   return createHash('sha1').update(`${type} ${bytes.length}\0`).update(bytes).digest('hex')
 }
+function verifiedRestMessage(row, commit, actor) {
+  const invalid = () => ledgerFailure('ledger-entry-authority-invalid')
+  const info = commit?.commit?.verification
+  if (commit?.sha !== row.oid || commit.author?.node_id !== actor || commit.author.id !== 41898282
+      || !(commit.committer?.node_id === actor && commit.committer.id === 41898282
+        || commit.committer?.node_id === GITHUB_WEB_FLOW_COMMITTER_ID && commit.committer.id === 19864447)
+      || info?.verified !== true || info.reason !== 'valid'
+      || typeof info.payload !== 'string' || typeof info.signature !== 'string') invalid()
+  const split = info.payload.indexOf('\n\n')
+  if (split < 0) invalid()
+  const headers = info.payload.slice(0, split)
+  const [tree, parent, author, committer, extra] = headers.split('\n')
+  const parentOid = row.parents.nodes[0]?.oid
+  const message = info.payload.slice(split + 2)
+  if (!parentOid || tree !== `tree ${row.tree.oid}` || parent !== `parent ${parentOid}`
+      || !author?.startsWith('author ') || !committer?.startsWith('committer ') || extra !== undefined
+      || commit.commit.tree?.sha !== row.tree.oid || commit.parents?.length !== 1 || commit.parents[0]?.sha !== parentOid
+      || commit.commit.message !== message || !message.startsWith(ENTRY_PREFIX)) invalid()
+  // GitHub folds the armor's final newline into a space-prefixed blank header line.
+  const signatureHeader = info.signature.replaceAll('\n', '\n ')
+  if (gitObject('commit', Buffer.from(`${headers}\ngpgsig ${signatureHeader}\n\n${message}`)) !== row.oid) invalid()
+  const home = mkdtempSync(join(tmpdir(), 'release-ledger-verify-'))
+  try {
+    const signature = join(home, 'signature')
+    const payload = join(home, 'payload')
+    writeFileSync(signature, info.signature)
+    writeFileSync(payload, info.payload)
+    const status = execFileSync('gpgv', ['--homedir', home, '--keyring', GITHUB_WEB_FLOW_KEYRING,
+      '--status-fd', '1', '--', signature, payload], { env: { PATH: process.env.PATH },
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 })
+    const signers = [...status.matchAll(/^\[GNUPG:\] VALIDSIG ([A-F0-9]+) /gm)]
+    if (signers.length !== 1 || signers[0][1] !== GITHUB_WEB_FLOW_SIGNER) invalid()
+  } catch { invalid() } finally { rmSync(home, { recursive: true, force: true }) }
+  return message
+}
+
 function gitTree(entries) {
   const sorted = [...entries].sort((a, b) => Buffer.compare(Buffer.from(a.name + (a.mode === '40000' ? '/' : '')), Buffer.from(b.name + (b.mode === '40000' ? '/' : ''))))
   return gitObject('tree', Buffer.concat(sorted.map(entry => Buffer.concat([
@@ -378,6 +429,7 @@ export class ProtectedReleaseLedger {
   #held = false
   #attempted = new Set()
   #workflow
+  #recovery
   #invocationId
   #cacheKey
 
@@ -390,6 +442,8 @@ export class ProtectedReleaseLedger {
     validateScope(scope, enrollment)
     validateWorkflow(workflow, enrollment)
     this.#enrollment = JSON.parse(JSON.stringify(enrollment))
+    this.#recovery = enrollment.repository === BETA_RECOVERY.repository && enrollment.repositoryId === BETA_RECOVERY.repositoryId
+      && enrollment.rootOid === BETA_RECOVERY.root && enrollment.actorNodeId === BETA_RECOVERY.actor
     this.#scope = JSON.parse(JSON.stringify(scope))
     this.#workflow = JSON.parse(JSON.stringify(workflow))
     this.#token = token
@@ -408,6 +462,58 @@ export class ProtectedReleaseLedger {
         || run.head_sha !== this.#workflow.sha || run.path !== '.github/workflows/release.yml'
         || run.head_branch !== ref.replace(/^refs\/(heads|tags)\//, '')
         || !['push', 'workflow_dispatch'].includes(run.event)) ledgerFailure('ledger-workflow-run-unverified')
+    return run
+  }
+
+  async #verifyRecovery(state, key, run) {
+    const pin = BETA_RECOVERY
+    if (!this.#recovery || state.claims.has(pin.key)) return
+    const base = `/repos/${pin.repository}`
+    if (state.head !== pin.oid || key !== pin.key || this.#scope.source !== pin.source
+        || String(run.id) === pin.run || run.run_attempt !== 1 || run.status !== 'in_progress'
+        || run.event !== 'workflow_dispatch' || this.#workflow.ref !== `${pin.repository}/.github/workflows/release.yml@refs/heads/main`
+        || this.#workflow.job !== 'create-release') ledgerFailure('ledger-recovery-context-drift')
+    const { value: original } = await this.#api(`${base}/actions/runs/${pin.run}`)
+    if (String(original?.id) !== pin.run || original.run_attempt !== pin.attempt || original.status !== 'completed'
+        || original.conclusion !== 'failure' || original.repository?.id !== pin.repositoryId
+        || original.path !== '.github/workflows/release.yml' || original.event !== 'push'
+        || original.head_branch !== pin.tag || original.head_sha !== pin.source) ledgerFailure('ledger-recovery-original-run-unverified')
+    const pageSize = 20
+    const seen = new Set()
+    let total
+    for (let page = 1; ; page++) {
+      const { value } = await this.#api(`${base}/actions/workflows/release.yml/runs?per_page=${pageSize}&page=${page}`)
+      total ??= value?.total_count
+      if (!Number.isSafeInteger(total) || total < 2 || value?.total_count !== total
+          || !Array.isArray(value.workflow_runs) || value.workflow_runs.length > pageSize) ledgerFailure('ledger-recovery-run-list-unverified')
+      for (const candidate of value.workflow_runs) {
+        if (!Number.isSafeInteger(candidate?.id) || candidate.id < 1 || seen.has(candidate.id)
+            || candidate.repository?.id !== pin.repositoryId || candidate.path !== '.github/workflows/release.yml'
+            || (candidate.id === run.id ? candidate.status !== 'in_progress' || candidate.run_attempt !== run.run_attempt
+              : candidate.status !== 'completed')) ledgerFailure('ledger-recovery-run-overlap')
+        if (candidate.id === Number(pin.run) && (candidate.run_attempt !== original.run_attempt || candidate.conclusion !== original.conclusion)) {
+          ledgerFailure('ledger-recovery-original-run-unverified')
+        }
+        seen.add(candidate.id)
+      }
+      if (seen.size > total) ledgerFailure('ledger-recovery-run-list-unverified')
+      if (value.workflow_runs.length < pageSize) break
+    }
+    if (seen.size !== total || !seen.has(run.id) || !seen.has(Number(pin.run))) ledgerFailure('ledger-recovery-run-list-unverified')
+    seen.clear()
+    const releasePageSize = 10
+    for (let page = 1; ; page++) {
+      const { value } = await this.#api(`${base}/releases?per_page=${releasePageSize}&page=${page}`)
+      if (!Array.isArray(value) || value.length > releasePageSize) ledgerFailure('ledger-recovery-release-list-not-clean')
+      for (const release of value) {
+        if (release?.draft !== false || typeof release.tag_name !== 'string' || release.tag_name === pin.tag
+            || !Number.isSafeInteger(release.id) || release.id < 1 || seen.has(release.id)) {
+          ledgerFailure('ledger-recovery-release-list-not-clean')
+        }
+        seen.add(release.id)
+      }
+      if (value.length < releasePageSize) break
+    }
   }
 
   async #api(path, method = 'GET', value) {
@@ -490,6 +596,7 @@ export class ProtectedReleaseLedger {
     for (const requiredHead of [e.checkpointHeadOid, this.#lastHead].filter(Boolean)) {
       if (!allRows.some(row => row.oid === requiredHead)) ledgerFailure('ledger-head-regressed')
     }
+    if (this.#recovery && !allRows.some(row => row.oid === BETA_RECOVERY.oid)) ledgerFailure('ledger-retired-reservation-missing')
     const chronological = cached ? [cached.rows[0], ...[...rows].reverse()] : [...rows].reverse()
     if (!cached && chronological[0].tree.oid !== ledgerTree(this.#rootBlob, [])) ledgerFailure('ledger-root-content-mismatch')
     const files = cached ? [...cached.files] : []
@@ -497,10 +604,15 @@ export class ProtectedReleaseLedger {
     for (let index = 1; index < chronological.length; index++) {
       const row = chronological[index]
       const committer = row.committer?.user?.id
+      let message = row.message
       if (row.author?.user?.id !== e.actorNodeId || (committer !== e.actorNodeId && committer !== GITHUB_WEB_FLOW_COMMITTER_ID)
           || row.signature?.isValid !== true || row.signature?.wasSignedByGitHub !== true
-          || typeof row.message !== 'string' || !row.message.startsWith(ENTRY_PREFIX)) ledgerFailure('ledger-entry-authority-invalid')
-      const text = row.message.slice(ENTRY_PREFIX.length).replace(/\n$/, '')
+          || typeof message !== 'string' || !message.startsWith(ENTRY_PREFIX)) {
+        if (!this.#recovery) ledgerFailure('ledger-entry-authority-invalid')
+        const { value } = await this.#api(`/repos/${e.repository}/commits/${row.oid}`)
+        message = verifiedRestMessage(row, value, e.actorNodeId)
+      }
+      const text = message.slice(ENTRY_PREFIX.length).replace(/\n$/, '')
       if (Buffer.byteLength(text) > MAX_RECORD_BYTES) ledgerFailure('ledger-record-too-large')
       let record
       try { record = JSON.parse(text) } catch { ledgerFailure('ledger-record-invalid') }
@@ -510,6 +622,8 @@ export class ProtectedReleaseLedger {
       files.push({ mode: '100644', name: `${String(sequence).padStart(16, '0')}.json`, oid: gitObject('blob', Buffer.from(text + '\n')) })
       // Reconstructing every committed tree rejects rewrites, deletions and unrecorded files, not just a plausible latest snapshot.
       if (ledgerTree(this.#rootBlob, files) !== row.tree.oid) ledgerFailure('ledger-history-not-append-only')
+      const retired = this.#recovery && row.oid === BETA_RECOVERY.oid
+      if (retired && record.type !== 'reservation') ledgerFailure('ledger-retired-reservation-invalid')
       if (record.type === 'reservation') {
         exactKeys(record, ['schema', 'type', 'sequence', 'previousHead', 'scope', 'workflow', 'invocationId', 'operationKey', 'request'])
         if (!DIGEST.test(record.invocationId)) ledgerFailure('ledger-invocation-invalid')
@@ -517,6 +631,20 @@ export class ProtectedReleaseLedger {
         validateWorkflow(record.workflow, e)
         validateIntent(record.request, e)
         if (operationKey(record.scope, record.request) !== record.operationKey || claims.has(record.operationKey)) ledgerFailure('ledger-operation-reclaimed')
+        if (retired) {
+          const pin = BETA_RECOVERY
+          if (record.sequence !== 1 || record.previousHead !== pin.root || record.operationKey !== pin.key
+              || record.request.digest !== pin.digest || record.scope.runId !== pin.run || record.scope.runAttempt !== pin.attempt
+              || record.scope.tag !== pin.tag || record.scope.source !== pin.source || record.scope.producer !== 'creator') {
+            ledgerFailure('ledger-retired-reservation-invalid')
+          }
+          // Keep the row in the verified tree, but never let a later claim resolve to it.
+          continue
+        }
+        if (this.#recovery && record.operationKey === BETA_RECOVERY.key
+            && (record.request.digest !== BETA_RECOVERY.digest || record.scope.source !== BETA_RECOVERY.source)) {
+          ledgerFailure('ledger-operation-payload-drift')
+        }
         claims.set(record.operationKey, { record, reservationCommitOid: row.oid, commitOid: null, receipt: null })
       } else if (record.type === 'claim') {
         exactKeys(record, ['schema', 'type', 'sequence', 'previousHead', 'operationKey', 'reservationCommitOid', 'invocationId'])
@@ -578,7 +706,9 @@ export class ProtectedReleaseLedger {
     if ([...state.claims.values()].some(claim => !claim.receipt)) ledgerFailure('ledger-release-held')
     const op = operation(intent)
     if (op.key === 'release:publish' && intent.publication === undefined) ledgerFailure('publication-disposition-required')
-    const old = state.claims.get(operationKey(scope, intent))
+    const key = operationKey(scope, intent)
+    if (this.#recovery && key === BETA_RECOVERY.key && intent.digest !== BETA_RECOVERY.digest) ledgerFailure('ledger-operation-payload-drift')
+    const old = state.claims.get(key)
     if (old) ledgerFailure(old.record.request.digest === intent.digest ? 'ledger-operation-already-recorded' : 'ledger-operation-payload-drift')
     if (body.length !== intent.bytes || createHash('sha256').update(body).digest('hex') !== intent.bodySha256) ledgerFailure('ledger-request-bytes-drift')
     if (op.key === 'release:create') {
@@ -648,10 +778,11 @@ export class ProtectedReleaseLedger {
     const key = operationKey(this.#scope, intent)
     if (this.#attempted.has(key)) ledgerFailure('ledger-claim-already-attempted')
     this.#attempted.add(key)
-    await this.#verifyRun()
+    const run = await this.#verifyRun()
     await this.#tagSource()
     const state = await this.#readState()
     this.#checkPrerequisites(state, intent, body)
+    await this.#verifyRecovery(state, key, run)
     if (state.sequence + 3 > this.#enrollment.capacity) ledgerFailure('ledger-capacity-completion-required')
     // The verified reservation survives an uncertain claim append, even when that append never becomes visible.
     const reservation = await this.#append(state, { type: 'reservation', scope: this.#scope, workflow: this.#workflow,

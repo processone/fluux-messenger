@@ -1002,6 +1002,12 @@ the root and checkpoint. Runtime GraphQL still reads signatures and performs con
 appends; it no longer reads or hashes classic branch protection. A ledger entry must have
 the enrolled viewer as author and a valid GitHub signature. Its committer must match the
 viewer or GitHub’s exact `web-flow` node ID; a display name is not an identity.
+For the enrolled production ledger, if an entry fails that GraphQL check, the
+writer reads the exact commit by REST. It requires the enrolled mapped identities,
+verifies the detached signature with `gpgv` and the checked-in GitHub `web-flow`
+public key, and binds the signed message, parent and tree to that commit ID.
+The full signer fingerprint is pinned; REST’s `verified` flag alone is insufficient.
+Missing tooling or changed identity, signature or object data holds the write.
 
 The writer validates the protected append-only history and conditionally appends
 using the expected head. Each operation reserves capacity for three records:
@@ -1015,6 +1021,15 @@ A visible incomplete reservation or claim holds later operations, including in
 new processes. Do not replay an unknown write, delete a claim, recreate the root,
 or infer ownership from matching names, bytes, object IDs, listings or a 404.
 Recovery requires reconciliation and separately reviewed authority, not a retry.
+The first `v0.19.1-beta.1` reservation is the one reviewed exception: the failed
+run committed it before acquiring a send claim. Its exact row must remain in the
+verified history and cannot be claimed. A new draft attempt must use the same
+request digest. Before reserving it, the writer checks the exact ledger head,
+the failed run’s completion, other Release runs and the authenticated paginated
+release list for overlap or an existing draft. Start only attempt 1 of a fresh,
+separately approved Release dispatch from protected `main` for the existing tag,
+with `resume_metadata: false`; do not rerun the failed tag-push workflow. The new
+reservation still needs its own verified claim and completion receipt.
 An acknowledged immutable asset or Git object can be reused only through its
 completion receipt and readback. Asset-name conflicts stop without deletion.
 Published releases cannot receive replacement assets.
