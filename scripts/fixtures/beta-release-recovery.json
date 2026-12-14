@@ -1,0 +1,286 @@
+{
+  "root": "tree 1b1b62d1df682832fecbe0190aafc40203ad10da\nauthor Mickaël Rémond <mremond@process-one.net> 1797272319 +0100\ncommitter Mickaël Rémond <mremond@process-one.net> 1797272319 +0100\n\nchore(release): initialize the trusted release ledger\n",
+  "entry": "tree 23f37fbfda79cd6ae9771f54fa83b90ac1d516cd\nparent 48b651cdf6ec5d712a85b8adacb28c1852f93038\nauthor github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> 1797280028 +0000\ncommitter GitHub <noreply@github.com> 1797280028 +0000\ngpgsig -----BEGIN PGP SIGNATURE-----\n \n wsFcBAABCAAQBQJrIFEcCRC1aQ7uu5UhlAAAgwUQAHYGH6vIe3koihps5OtyVzop\n PXTfk0jprT6YjuEI3pv6mZF3TDDELVPm8xYRftjdvqsSUQuNzBeMJ8ZVFoHkT3qC\n jvBGhWE8925AK4xileZTsuCgVZZG6LqWbCAowjQzrAqE9lApTaqkxGjmn541BeMU\n TpaES4cnThduYTDUv8CP6xEgBIvxxviATEJMd3rFeJOMxHxjWRuJckmL/rUS8z7H\n +EcTILFyQkpI0LSrzM4kIq3udBcOUjyGhYpqMWv5+Nm7yGu84PGJpvr08MGcp4st\n cMXQrRMtXD11j8/DjBNoNIa4m31sZZqBPTrdpnBus5rUOVM4TiWNYrFPJD4U29LY\n MlbGgQSn0LRP4+LwT9+zXKaOfXGteDzAy41EuLcUvsYjVLO8+7n0i5NXE7JXRmrd\n CBzidRvgo+eos2mYvOUopFVEZISnprhwjOrzOqQZIP3pJ3VBpPWs8jV+2efZEFVd\n f/T3D9xjCFnbyyOdnUFpfovbSmPkO571JSkIJkPuetWJZ7aNI4xEqVPwLI6MPBsd\n D5pT19aHCaQ5bXxbBHyceIiBvp5/FrxuhG/WGObYPTvQ3HdRTKT3Xg3lWbSNs3lp\n XIa/H5Afq4NR0t1Egr3KhyRXD4od4I7uaf7tOgtvCwNPNYhU/1/JMg78bHcqvt1P\n BWODZ9rXXIpZCt2U3GXG\n =UGV4\n -----END PGP SIGNATURE-----\n \n\nrelease-ledger/v1\n\n{\"invocationId\":\"c0b0865e551c17f2a3d439a33d8faf72cbde52be574f9b0372b76b3b4f8f128c\",\"operationKey\":\"9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224\",\"previousHead\":\"48b651cdf6ec5d712a85b8adacb28c1852f93038\",\"request\":{\"bodySha256\":\"8206123fd213ac6f05cfa094c52caca8454a7bfd85cb29b0c5e2e41a7d4a6fea\",\"bytes\":10901,\"contentType\":\"application/json\",\"digest\":\"0a64273cf2dd4cf920199145c8e40be890e747972e9b1d27aa9af24d6c027c84\",\"host\":\"api.github.com\",\"method\":\"POST\",\"path\":\"/repos/processone/fluux-messenger/releases\",\"repository\":\"processone/fluux-messenger\"},\"schema\":1,\"scope\":{\"producer\":\"creator\",\"repositoryId\":1142496791,\"runAttempt\":1,\"runId\":\"49384855705\",\"source\":\"69131711cb1caa58ab98c96c1607f4fce625b73b\",\"tag\":\"v0.19.1-beta.1\"},\"sequence\":1,\"type\":\"reservation\",\"workflow\":{\"job\":\"create-release\",\"ref\":\"processone/fluux-messenger/.github/workflows/release.yml@refs/tags/v0.19.1-beta.1\",\"sha\":\"69131711cb1caa58ab98c96c1607f4fce625b73b\"}}",
+  "rest": {
+    "sha": "b38e3537d7e8fc622e7cc0f516130d547c44fadd",
+    "author": {
+      "id": 41898282,
+      "node_id": "MDM6Qm90NDE4OTgyODI="
+    },
+    "committer": {
+      "id": 19864447,
+      "node_id": "MDQ6VXNlcjE5ODY0NDQ3"
+    },
+    "parents": [
+      {
+        "sha": "48b651cdf6ec5d712a85b8adacb28c1852f93038"
+      }
+    ],
+    "commit": {
+      "tree": {
+        "sha": "23f37fbfda79cd6ae9771f54fa83b90ac1d516cd"
+      },
+      "message": "release-ledger/v1\n\n{\"invocationId\":\"c0b0865e551c17f2a3d439a33d8faf72cbde52be574f9b0372b76b3b4f8f128c\",\"operationKey\":\"9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224\",\"previousHead\":\"48b651cdf6ec5d712a85b8adacb28c1852f93038\",\"request\":{\"bodySha256\":\"8206123fd213ac6f05cfa094c52caca8454a7bfd85cb29b0c5e2e41a7d4a6fea\",\"bytes\":10901,\"contentType\":\"application/json\",\"digest\":\"0a64273cf2dd4cf920199145c8e40be890e747972e9b1d27aa9af24d6c027c84\",\"host\":\"api.github.com\",\"method\":\"POST\",\"path\":\"/repos/processone/fluux-messenger/releases\",\"repository\":\"processone/fluux-messenger\"},\"schema\":1,\"scope\":{\"producer\":\"creator\",\"repositoryId\":1142496791,\"runAttempt\":1,\"runId\":\"49384855705\",\"source\":\"69131711cb1caa58ab98c96c1607f4fce625b73b\",\"tag\":\"v0.19.1-beta.1\"},\"sequence\":1,\"type\":\"reservation\",\"workflow\":{\"job\":\"create-release\",\"ref\":\"processone/fluux-messenger/.github/workflows/release.yml@refs/tags/v0.19.1-beta.1\",\"sha\":\"69131711cb1caa58ab98c96c1607f4fce625b73b\"}}",
+      "verification": {
+        "verified": true,
+        "reason": "valid",
+        "payload": "tree 23f37fbfda79cd6ae9771f54fa83b90ac1d516cd\nparent 48b651cdf6ec5d712a85b8adacb28c1852f93038\nauthor github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> 1797280028 +0000\ncommitter GitHub <noreply@github.com> 1797280028 +0000\n\nrelease-ledger/v1\n\n{\"invocationId\":\"c0b0865e551c17f2a3d439a33d8faf72cbde52be574f9b0372b76b3b4f8f128c\",\"operationKey\":\"9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224\",\"previousHead\":\"48b651cdf6ec5d712a85b8adacb28c1852f93038\",\"request\":{\"bodySha256\":\"8206123fd213ac6f05cfa094c52caca8454a7bfd85cb29b0c5e2e41a7d4a6fea\",\"bytes\":10901,\"contentType\":\"application/json\",\"digest\":\"0a64273cf2dd4cf920199145c8e40be890e747972e9b1d27aa9af24d6c027c84\",\"host\":\"api.github.com\",\"method\":\"POST\",\"path\":\"/repos/processone/fluux-messenger/releases\",\"repository\":\"processone/fluux-messenger\"},\"schema\":1,\"scope\":{\"producer\":\"creator\",\"repositoryId\":1142496791,\"runAttempt\":1,\"runId\":\"49384855705\",\"source\":\"69131711cb1caa58ab98c96c1607f4fce625b73b\",\"tag\":\"v0.19.1-beta.1\"},\"sequence\":1,\"type\":\"reservation\",\"workflow\":{\"job\":\"create-release\",\"ref\":\"processone/fluux-messenger/.github/workflows/release.yml@refs/tags/v0.19.1-beta.1\",\"sha\":\"69131711cb1caa58ab98c96c1607f4fce625b73b\"}}",
+        "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrIFEcCRC1aQ7uu5UhlAAAgwUQAHYGH6vIe3koihps5OtyVzop\nPXTfk0jprT6YjuEI3pv6mZF3TDDELVPm8xYRftjdvqsSUQuNzBeMJ8ZVFoHkT3qC\njvBGhWE8925AK4xileZTsuCgVZZG6LqWbCAowjQzrAqE9lApTaqkxGjmn541BeMU\nTpaES4cnThduYTDUv8CP6xEgBIvxxviATEJMd3rFeJOMxHxjWRuJckmL/rUS8z7H\n+EcTILFyQkpI0LSrzM4kIq3udBcOUjyGhYpqMWv5+Nm7yGu84PGJpvr08MGcp4st\ncMXQrRMtXD11j8/DjBNoNIa4m31sZZqBPTrdpnBus5rUOVM4TiWNYrFPJD4U29LY\nMlbGgQSn0LRP4+LwT9+zXKaOfXGteDzAy41EuLcUvsYjVLO8+7n0i5NXE7JXRmrd\nCBzidRvgo+eos2mYvOUopFVEZISnprhwjOrzOqQZIP3pJ3VBpPWs8jV+2efZEFVd\nf/T3D9xjCFnbyyOdnUFpfovbSmPkO571JSkIJkPuetWJZ7aNI4xEqVPwLI6MPBsd\nD5pT19aHCaQ5bXxbBHyceIiBvp5/FrxuhG/WGObYPTvQ3HdRTKT3Xg3lWbSNs3lp\nXIa/H5Afq4NR0t1Egr3KhyRXD4od4I7uaf7tOgtvCwNPNYhU/1/JMg78bHcqvt1P\nBWODZ9rXXIpZCt2U3GXG\n=UGV4\n-----END PGP SIGNATURE-----\n"
+      }
+    }
+  },
+  "releases": [
+    {
+      "id": 463729693,
+      "tag_name": "v0.19.0",
+      "draft": false
+    },
+    {
+      "id": 447317842,
+      "tag_name": "v0.18.3",
+      "draft": false
+    },
+    {
+      "id": 435494333,
+      "tag_name": "v0.18.2",
+      "draft": false
+    },
+    {
+      "id": 428024639,
+      "tag_name": "v0.18.1",
+      "draft": false
+    },
+    {
+      "id": 420660875,
+      "tag_name": "v0.18.0",
+      "draft": false
+    },
+    {
+      "id": 389766853,
+      "tag_name": "v0.17.4",
+      "draft": false
+    },
+    {
+      "id": 386299323,
+      "tag_name": "v0.17.3",
+      "draft": false
+    },
+    {
+      "id": 357216627,
+      "tag_name": "v0.17.2",
+      "draft": false
+    },
+    {
+      "id": 353155752,
+      "tag_name": "v0.17.1",
+      "draft": false
+    },
+    {
+      "id": 349418129,
+      "tag_name": "v0.17.0",
+      "draft": false
+    },
+    {
+      "id": 342770969,
+      "tag_name": "v0.16.2",
+      "draft": false
+    }
+  ],
+  "runs": [
+    {
+      "id": 49384855705,
+      "run_attempt": 1,
+      "status": "completed",
+      "conclusion": "failure",
+      "event": "push",
+      "head_branch": "v0.19.1-beta.1",
+      "head_sha": "69131711cb1caa58ab98c96c1607f4fce625b73b",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791,
+        "full_name": "processone/fluux-messenger"
+      }
+    },
+    {
+      "id": 46476802407,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 43911182602,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 42072724396,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 40898849459,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 39773929391,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 39759585243,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 35076749324,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 34488895064,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 34481589537,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 29816217115,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 29251914777,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 28778903478,
+      "run_attempt": 2,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 27940102544,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 27601878342,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 27332847374,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 27153072449,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 27017765418,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 26957014439,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 26951098832,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    },
+    {
+      "id": 26103089453,
+      "run_attempt": 1,
+      "status": "completed",
+      "path": ".github/workflows/release.yml",
+      "repository": {
+        "id": 1142496791
+      }
+    }
+  ],
+  "notes": "## What's New in v0.19.1-beta.1\n\n### Added\n\n- Desktop and mobile: open About TLS levels under Connection for a guide to the security levels, or About minimum levels below the minimum picker to see what each choice accepts. The guides explain the connection to your server, not message encryption, without changing your settings\n- Desktop and mobile: new accounts start with Level 1 or higher on builds that support it. You can see the minimum on the sign-in screen without Advanced mode. Existing accounts keep their choices. If a numbered minimum applies, choose No minimum before signing in to a WebSocket address. Turn on Advanced mode to find the picker in Profile › Account. On iPhone, notification previews also honor the account’s minimum\n- macOS and Windows: choose Stable or Beta in Settings → Updates. Beta also offers newer Stable releases without changing your choice. Switching back to Stable keeps your installed Beta until a newer Stable release is available\n- Pin chats and rooms from their row or conversation menus on phones, tablets and desktops. Pinned chats appear at the top of Messages. Pinned rooms appear first in their own section in Rooms and count toward its total. Pins scroll with the list. The desktop app bar uses the same pins, so reordering its chips also changes their sidebar order. Where the app bar shows, Alt+P (Option+P on macOS) still toggles the open conversation’s pin. The desktop app opens the first nine pins with Ctrl/Cmd+1 to 9. Pins sync across your devices\n- Desktop and mobile: Profile settings now show the live connection security level and measured TLS details where available. Over a WebSocket, a secure connection shows an unknown level instead of a guess and a plain one shows Not encrypted; sign-in and encryption negotiation are unchanged. The web version shows no level: over a secure WebSocket it shows Encrypted beside the transport, because the browser does not report the TLS it negotiates, and a plain WebSocket shows Not encrypted\n- Desktop: when a server's certificate has an unknown issuer (self-signed or a private authority), the sign-in screen offers Review certificate. Check its fingerprint against the one your server administrator gave you, or trust it on your own answer, and Fluux trusts that one certificate for the account, over native TLS only. If the server later sends a different certificate, sign-in stops and shows both fingerprints; Forget certificate in Profile › Account or on the sign-in screen returns to the usual checks\n- iPhone: review a self-signed server certificate at sign-in and verify its fingerprint to trust it for one account. iPhone notification previews honor the certificate that account trusts\n- Desktop: Save diagnostics in Settings → Storage → Logs saves one text file with your app and system details and the last 7 days of the log, with chat addresses replaced. Nothing is uploaded\n- Desktop: the log now records slow scrolling, long frames on Windows (WebView2) and memory use on Linux and Windows, to help investigate reports of sluggishness\n\n### Changed\n\n- A reply quoting your own message now names you by your published nickname, when you have set one, instead of the first part of your address, and forwarding your own room message quotes the nickname you sent it under\n- Fluux uses less processor time while many messages arrive, such as when catching up after a reconnect: it now saves its badge diagnostics at most once a second instead of after every badge decision\n- macOS: Fluux no longer imports old individual keychain items at launch. Existing combined secrets still work; if your sign-in was saved only in the old items, sign in again. Old items are kept\n- macOS: OpenPGP no longer reads old individual passphrases at launch or during recovery, so those items cannot prompt again. If your key depends on one, it stays locked until you restore from a backup or create a new key. Signing in again or creating a new key does not recover encrypted history\n- macOS: if your MCP token was saved only in an old individual keychain item, Fluux creates a new token at the next MCP start. Set up your MCP clients again with the new token\n- While a file uploads, the message box shows a ring that fills with the percentage without spinning\n- The login screen's Advanced mode is now an on/off switch on its own row under Remember me, the same switch as in Settings, with the server field opening right after it\n- A search result preview now holds up to 300 messages, then says the earlier ones are in the conversation and offers Go to message. A message request preview shows the newest 300; accepting the request still moves every message to the chat\n- iPhone: every screen's colour now reaches the top edge, behind the clock. In landscape, the conversation list stays beside the chat when there is room for both, whatever the model, Display Zoom or text size, and otherwise the list slides over the chat from the Messages or Rooms button. The header is shorter, and the message box stays on one row while you type, so more messages show above the keyboard\n- The account menu groups What's New, keyboard shortcuts (on desktop), Report an issue and About under one Help & info entry, with View profile next to Log out\n\n### Fixed\n\n- When you start editing a message, the caret starts at the end and no longer jumps back there after you move it\n- Dragging a file over a chat in the sidebar highlights that chat without covering the open conversation. When uploads are available, a paperclip marks where dropping will attach the file without sending it\n- iOS: sidebar tooltips no longer get in the way when you tap sidebar controls\n- Your picture returns when you reload Fluux on Settings → Profile and the session resumes\n- Editing your profile details or a room's picture now keeps the other information stored with them on the server, including details set by other apps. If Fluux cannot read what is stored, it saves nothing instead of overwriting it\n- The picture you publish now carries the fingerprint and size other XMPP apps expect, and Fluux stops showing your old picture once it has been removed\n- Reacting to a message above the newest one no longer pushes the newest message out of view when you were at the bottom of the conversation\n- Keyboard Shortcuts, Server Information, updates, avatar editing and previews, and Reactions now open with focus on their heading, preview or selected reaction instead of the close icon. Existing keyboard dismissal and Tab stops are unchanged\n- A file upload that stops moving now fails after 60 seconds with a message, instead of keeping the progress ring up for as long as 10 minutes on desktop, and a new Cancel upload button stops an upload at once\n- Desktop: waiting more than three minutes on the sign-in screen no longer causes Fluux to reload and sign in a second time\n- Desktop: pressing Cancel reconnection beside your account now leaves you on the login screen with your saved details kept, instead of signing you straight back in\n- Search results stay accurate when Fluux finishes preparing its search index in the middle of a search, and switching accounts now stops search preparation for the previous one\n- Rooms: read positions are no longer lost when someone joins, leaves or changes status in the room while Fluux sends or shows them, or when you switch to or away from the Fluux window as one arrives\n- Rooms: messages no longer jump when you return to a window while Fluux rechecks permission to show who has read through a message\n- The first message no longer shows over the conversation header's shadow and coloured line when you scroll it under the header\n- Last-seen statuses use the correct singular for one week in Arabic, German, Hebrew, Italian and Portuguese\n- Desktop: after you switch accounts or servers, a sign-in or reconnect that falls back from WebSocket to a direct connection now goes to the new account's own server, instead of through a connection set up for the previous one\n- Signing in with a remembered session now stops when the server cannot prove it knows this device's sign-in token, or answers that token with an unexpected error; Fluux then forgets that token so the next sign-in uses your password, or says in the error that it could not. After a temporary server failure, Fluux keeps the token for the next sign-in\n- Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive\n- Chats open at the first unread message after the position you reached on another device, even when that position is older than the messages already loaded\n- Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect\n- Web: a crashed tab can recover messages it was still receiving. Messages already saved no longer come back as unread when the resumed connection later ends\n- File cards and the notice in replies with no original message now use the language you selected in Fluux\n- Signing in with a password over SCRAM now checks the server's proof that it knows your password. If the proof is wrong or missing, Fluux stops and says so instead of connecting\n- Previews of closed polls and of attachments without a file name, and a contact's idle time, now appear in your language instead of partly in English\n- Rooms: when you remove a message and also ban its author, the ban is sent only once the removal succeeds, and a failure stays visible in the dialog instead of being lost\n- Closing a dialog returns focus to the control that opened it right away, and the fading dialog can no longer catch a click or take focus back\n- macOS: a window that was maximized when you quit Fluux now returns to its earlier size and place when you unmaximize it after relaunch\n- Linux desktop: search results no longer wait on the app redrawing its panel shadow while the search runs\n- When you copy several messages, the date headings use the language and date format you use in Fluux\n- Web: Fluux now prepares offline access on the first online visit in a fresh Chromium profile\n- XMPP console: Enter and Space open or close the selected packet once per keypress, and Server Information keeps keyboard focus when it opens\n- Desktop: after you press Update Now, Tab stays inside the update dialog while the update downloads and when Restart Now appears\n\n---\n[Full Changelog](https://github.com/processone/fluux-messenger/blob/main/CHANGELOG.md) | [All changes](https://github.com/processone/fluux-messenger/compare/v0.19.0...v0.19.1-beta.1)\n"
+}
