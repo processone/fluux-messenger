@@ -16,15 +16,14 @@ export class FastTokenLogoutError extends Error {
 }
 
 /**
- * A `connect()` request that `disconnect()` overtook before it could finish.
+ * A `connect()` request retired by a disconnect or a replacement sign-in.
  *
- * The request did nothing after the disconnect: no socket was opened, and
- * neither the state machine nor the connection store were touched. Callers
- * treat it as "do not save or retry anything for this request".
+ * Retirement stops it from publishing another outcome. Callers must not save
+ * credentials or schedule a retry for the retired request.
  */
 export class ConnectionCancelledError extends Error {
   constructor() {
-    super('Connection request cancelled by disconnect()')
+    super('Connection request cancelled')
     this.name = 'ConnectionCancelledError'
     Object.setPrototypeOf(this, ConnectionCancelledError.prototype)
   }

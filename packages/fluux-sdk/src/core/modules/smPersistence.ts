@@ -390,6 +390,13 @@ export class SmPersistence {
     this.cache = null
   }
 
+  retireAccount(jid: string): void {
+    if (this.unacknowledged || this.unconfirmed.length > 0) {
+      this.saveUnconfirmed(jid, null)
+    }
+    this.clearCache()
+  }
+
   /** Clear cache (manual disconnect → fresh session next time). */
   clearCache(): void {
     this.cache = null

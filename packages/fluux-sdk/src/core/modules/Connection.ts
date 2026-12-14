@@ -724,18 +724,15 @@ export class Connection extends BaseModule {
    *   - Web/no-proxy: XEP-0156 discovery, then `fallbackWebSocketUrl`, then wss://{domain}/ws
    *   - Desktop with proxy: fast XEP-0156 check, then `fallbackWebSocketUrl`, then TCP/SRV via proxy
    *
-   * A `disconnect()` that arrives while the request is still pending (storage
-   * load, discovery, proxy setup, socket opening) cancels it: the request opens
-   * no socket, sends nothing to the state machine, leaves the store on the
-   * disconnect's `disconnected`, and rejects with {@link ConnectionCancelledError}.
-   * That is what makes "disconnect, then connect as someone else" safe while a
-   * first request is in flight. `requestEpoch` is the {@link disconnectEpoch}
-   * read before any work the caller did ahead of this call.
+   * A disconnect or a replacement sign-in can retire a pending request.
+   * After retirement it cannot start a socket or publish a result to the
+   * state machine, and rejects with {@link ConnectionCancelledError}.
+   * `requestEpoch` is the {@link disconnectEpoch} read before snapshot hydration.
    */
   async connect({ jid, password, server, resource, smState, lang, previouslyJoinedRooms, skipDiscovery, fallbackWebSocketUrl, disableSmKeepalive, rememberSession, autoRetryOnTransientFailure, certificateApproval }: ConnectOptions, requestEpoch: number = this.disconnectOperationSeq, minimumRevision = this.deps.getMinimumConnectionRevision?.(jid)): Promise<void> {
     // One rule for the whole request: after each await, and before each step
-    // that would touch the socket, the proxy or the shared connection state,
-    // a disconnect that happened in the meantime wins.
+    // that would touch the socket, the proxy or shared connection state,
+    // an intervening disconnect or replacement wins.
     const cancelled = () => this.disconnectOperationSeq !== requestEpoch
     const throwIfCancelled = () => {
       if (cancelled()) throw new ConnectionCancelledError()
@@ -1008,10 +1005,9 @@ export class Connection extends BaseModule {
       await attemptConnection(directWebSocketUrl, 'websocket')
     } catch (err) {
       const error = err instanceof Error ? err : new Error(String(err))
-      // The request was cancelled by a disconnect: whatever failed afterwards
-      // belongs to it, not to the machine, the store or a newer request.
+      // A retired request's failure must not change the replacement's state.
       if (cancelled()) {
-        logInfo('connect(): request cancelled by disconnect(), ignoring its outcome')
+        logInfo('connect(): ignoring the outcome of a retired request')
         throw error instanceof ConnectionCancelledError ? error : new ConnectionCancelledError()
       }
       if (error instanceof SupersededConnectionAttemptError) {
@@ -1262,11 +1258,13 @@ export class Connection extends BaseModule {
   }
 
   /** @internal */
-  prepareAccountSwitch(): boolean {
+  prepareAccountSwitch(outgoingJid: string): boolean {
     if (this.isConnectActive()) return false
     this.retireAttempts()
-    // Even a terminal error can leave the old stream closing while the next account hydrates.
+    // Cleanup keeps unacknowledged sends. Retire that queue under its old owner before reuse.
     this.cleanupClient()
+    this.smPersistence.retireAccount(this.credentials?.jid ?? outgoingJid)
+    this.smBegunId = null
     this.session = null
     return true
   }
@@ -1615,8 +1613,8 @@ export class Connection extends BaseModule {
         }
       }
 
-      // If client was replaced during the await, treat as stale
-      if (this.xmpp && this.xmpp !== clientAtStart) return 'stale'
+      // A retired client must not recapture SM state while its replacement is hydrating.
+      if (this.xmpp !== clientAtStart) return 'stale'
       if (retriedAfterDelayedTimer) {
         this.logHealthEvent('probe-recovered', [
           ['probe', label],
@@ -1628,7 +1626,7 @@ export class Connection extends BaseModule {
       this.captureSmState()
       return 'healthy'
     } catch (err) {
-      if (this.xmpp && this.xmpp !== clientAtStart) return 'stale'
+      if (this.xmpp !== clientAtStart) return 'stale'
       const errorMessage = err instanceof Error ? err.message : String(err)
       // An IQ error RESPONSE proves the stream is alive: the ping reached the
       // server and an answer came back. Misconfigured servers may reject the
@@ -2379,8 +2377,11 @@ export class Connection extends BaseModule {
   beginMessageRetry(to: string, messageId: string): (sent: boolean) => void {
     const jid = this.credentials?.jid
     if (!jid) return () => {}
+    const epoch = this.disconnectEpoch
     this.smPersistence.beginRetry(jid, messageId, to)
-    return sent => this.smPersistence.endRetry(jid, messageId, sent, this.xmpp)
+    return sent => {
+      if (this.disconnectEpoch === epoch) this.smPersistence.endRetry(jid, messageId, sent, this.xmpp)
+    }
   }
 
   /** Give the state machine the window of the session in the cache. */

@@ -155,6 +155,19 @@ describe('SessionLifecycleEngine', () => {
     expect(engine.isSmResumed()).toBe(true)
   })
 
+  // FLM-1629: on upgrade a resumed stream must fetch the snapshot slices it did not trust.
+  it('requests fresh profile and discovery details during a resume with quarantined snapshots', async () => {
+    localStorageMock.setItem('fluux:cache-marker:me@example.com/web', '123')
+
+    await engine.handleConnectionSuccess(true, undefined, 5_000, { server: true, profile: true })
+
+    expect(engine.isSmResumed()).toBe(true)
+    expect(modules.roster.fetchRoster).not.toHaveBeenCalled()
+    expect(modules.profile.fetchOwnProfile).toHaveBeenCalledOnce()
+    expect(modules.discovery.fetchServerInfo).toHaveBeenCalledOnce()
+    expect(modules.discovery.discoverHttpUploadService).toHaveBeenCalledOnce()
+  })
+
   it('increments the session generation on each connection so a stale run can bail', async () => {
     await engine.handleConnectionSuccess(false)
     await engine.handleConnectionSuccess(false)

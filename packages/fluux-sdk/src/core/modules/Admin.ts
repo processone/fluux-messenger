@@ -81,6 +81,7 @@ export class Admin extends BaseModule {
     const domain = getDomain(currentJid)
     if (!domain) return
 
+    const { isAccountCurrent } = this.captureQuery()
     this.deps.emitSDK('admin:discovering', { isDiscovering: true })
 
     try {
@@ -91,6 +92,7 @@ export class Admin extends BaseModule {
       )
 
       const result = await this.deps.sendIQ(iq)
+      if (!isAccountCurrent()) return
       const query = result.getChild('query', NS_DISCO_ITEMS)
       const items = query?.getChildren('item') || []
 
@@ -130,11 +132,12 @@ export class Admin extends BaseModule {
         })
       }
     } catch (_err) {
+      if (!isAccountCurrent()) return
       // No admin commands available - user is not an admin
       this.deps.emitSDK('admin:is-admin', { isAdmin: false })
       this.deps.emitSDK('admin:commands', { commands: [] })
     } finally {
-      this.deps.emitSDK('admin:discovering', { isDiscovering: false })
+      if (isAccountCurrent()) this.deps.emitSDK('admin:discovering', { isDiscovering: false })
     }
   }
 
@@ -198,6 +201,7 @@ export class Admin extends BaseModule {
     const domain = getDomain(currentJid)
     if (!domain) throw new Error('Invalid JID')
 
+    const { isAccountCurrent } = this.captureQuery()
     this.deps.emitSDK('admin:executing', { isExecuting: true })
 
     try {
@@ -233,6 +237,7 @@ export class Admin extends BaseModule {
       )
 
       const result = await this.deps.sendIQ(iq)
+      if (!isAccountCurrent()) throw new DOMException('Admin account changed', 'AbortError')
       const command = result.getChild('command', NS_COMMANDS)
 
       if (!command) {
@@ -283,10 +288,10 @@ export class Admin extends BaseModule {
         status: 'canceled',
         note: { type: 'error', text: errorMessage },
       }
-      this.deps.emitSDK('admin:session', { session: errorSession })
+      if (isAccountCurrent()) this.deps.emitSDK('admin:session', { session: errorSession })
       throw err
     } finally {
-      this.deps.emitSDK('admin:executing', { isExecuting: false })
+      if (isAccountCurrent()) this.deps.emitSDK('admin:executing', { isExecuting: false })
     }
   }
 
@@ -300,12 +305,13 @@ export class Admin extends BaseModule {
       return
     }
 
+    const { isAccountCurrent } = this.captureQuery()
     try {
       await this.executeAdminCommand(session.node, 'cancel', session.sessionId)
     } catch {
       // Ignore cancel errors
     }
-    this.deps.emitSDK('admin:session', { session: null })
+    if (isAccountCurrent()) this.deps.emitSDK('admin:session', { session: null })
   }
 
   // ============================================================================
@@ -320,7 +326,9 @@ export class Admin extends BaseModule {
    * NOTE: _vhost is reserved for future per-vhost scoping (not yet wired).
    */
   async fetchServerStats(_vhost?: string): Promise<ServerStats> {
-    const stats: ServerStats = { fetchedAt: Date.now() }
+    const { isAccountCurrent } = this.captureQuery()
+    const empty = { fetchedAt: Date.now() }
+    const stats: ServerStats = { ...empty }
 
     try {
       const form = await this.executeSimpleCommand('get-registered-users-num')
@@ -328,6 +336,7 @@ export class Admin extends BaseModule {
       const n = this.parseCount(v)
       if (n !== undefined) stats.registeredUsers = n
     } catch { /* unavailable */ }
+    if (!isAccountCurrent()) return empty
 
     try {
       // get-online-users-num counts SESSIONS/resources, not distinct users: a
@@ -337,6 +346,7 @@ export class Admin extends BaseModule {
       const n = this.parseCount(v)
       if (n !== undefined) stats.onlineSessions = n
     } catch { /* unavailable */ }
+    if (!isAccountCurrent()) return empty
 
     // Distinct online users: dedupe the online-users list by bare JID. Skip the
     // (potentially large) list fetch when no sessions are online.
@@ -348,6 +358,8 @@ export class Admin extends BaseModule {
     } else {
       stats.onlineUsers = 0
     }
+
+    if (!isAccountCurrent()) return empty
 
     try {
       // service=global → count rooms across all vhosts (default is one conference vhost)
@@ -361,10 +373,13 @@ export class Admin extends BaseModule {
       if (n !== undefined) stats.onlineRooms = n
     } catch { /* unavailable */ }
 
+    if (!isAccountCurrent()) return empty
     const uptime = await this.fetchUptimeSeconds()
+    if (!isAccountCurrent()) return empty
     if (uptime != null) stats.uptimeSeconds = uptime
 
     const version = await this.fetchServerVersion()
+    if (!isAccountCurrent()) return empty
     if (version) stats.version = version
 
     try {
@@ -372,6 +387,7 @@ export class Admin extends BaseModule {
       if (vhosts.length > 0) stats.vhostCount = vhosts.length
     } catch { /* unavailable */ }
 
+    if (!isAccountCurrent()) return empty
     this.deps.emitSDK('admin:server-stats', { stats })
     return stats
   }
@@ -489,6 +505,7 @@ export class Admin extends BaseModule {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return null
 
+    const { isAccountCurrent } = this.captureQuery()
     const domain = getDomain(currentJid)
 
     try {
@@ -502,6 +519,7 @@ export class Admin extends BaseModule {
       )
 
       const result = await this.deps.sendIQ(iq)
+      if (!isAccountCurrent()) return null
       const command = result.getChild('command', NS_COMMANDS)
 
       if (!command) return null
@@ -551,6 +569,7 @@ export class Admin extends BaseModule {
         )
 
         const completeResult = await this.deps.sendIQ(completeIq)
+        if (!isAccountCurrent()) return null
         const completeCommand = completeResult.getChild('command', NS_COMMANDS)
         const resultFormEl = completeCommand?.getChild('x', NS_DATA_FORMS)
 
@@ -615,6 +634,7 @@ export class Admin extends BaseModule {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) throw new Error('Not connected')
 
+    const { isAccountCurrent } = this.captureQuery()
     const currentDomain = getDomain(currentJid)
     if (!currentDomain) return []
 
@@ -630,6 +650,7 @@ export class Admin extends BaseModule {
       )
 
       const result = await this.deps.sendIQ(itemsIq)
+      if (!isAccountCurrent()) return []
       const query = result.getChild('query', NS_DISCO_ITEMS)
       const items = query?.getChildren('item') || []
 
@@ -654,6 +675,7 @@ export class Admin extends BaseModule {
               xml('query', { xmlns: NS_DISCO_ITEMS, node: NS_COMMANDS })
             )
             const adminResult = await this.deps.sendIQ(adminIq)
+            if (!isAccountCurrent()) return []
             const adminQuery = adminResult.getChild('query', NS_DISCO_ITEMS)
             const adminItems = adminQuery?.getChildren('item') || []
 
@@ -667,6 +689,7 @@ export class Admin extends BaseModule {
               vhosts.push(jid)
             }
           } catch {
+            if (!isAccountCurrent()) return []
             // Can't query this domain, skip it
           }
         }
@@ -675,7 +698,7 @@ export class Admin extends BaseModule {
       // disco#items not available, return just current domain
     }
 
-    // Emit vhosts event
+    if (!isAccountCurrent()) return []
     this.deps.emitSDK('admin:vhosts', { vhosts })
 
     // Auto-select current domain if no vhost selected
@@ -901,6 +924,7 @@ export class Admin extends BaseModule {
     const currentJid = this.deps.getCurrentJid()
     if (!currentJid) return null
 
+    const { isAccountCurrent } = this.captureQuery()
     const domain = getDomain(currentJid)
 
     try {
@@ -912,6 +936,7 @@ export class Admin extends BaseModule {
       )
 
       const itemsResult = await this.deps.sendIQ(itemsIq)
+      if (!isAccountCurrent()) return null
       const query = itemsResult.getChild('query', NS_DISCO_ITEMS)
       const items = query?.getChildren('item') || []
 
@@ -929,6 +954,7 @@ export class Admin extends BaseModule {
           )
 
           const infoResult = await this.deps.sendIQ(infoIq)
+          if (!isAccountCurrent()) return null
           const infoQuery = infoResult.getChild('query', NS_DISCO_INFO)
           const identities = infoQuery?.getChildren('identity') || []
 
@@ -940,6 +966,7 @@ export class Admin extends BaseModule {
             }
           }
         } catch {
+          if (!isAccountCurrent()) return null
           // Skip services we can't query
         }
       }

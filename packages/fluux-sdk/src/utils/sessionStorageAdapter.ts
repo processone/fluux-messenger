@@ -197,11 +197,9 @@ export const sessionStorageAdapter: StorageAdapter = {
 
   // ==================== Profile ====================
 
-  getProfile: async (jid: string): Promise<{ avatarHash: string | null; nickname: string | null } | null> => {
-    return getItem<{ avatarHash: string | null; nickname: string | null }>(KEYS.profile(jid))
-  },
+  getProfile: async (jid) => getItem(KEYS.profile(jid)),
 
-  setProfile: async (jid: string, profile: { avatarHash: string | null; nickname: string | null }): Promise<void> => {
+  setProfile: async (jid, profile) => {
     setItem(KEYS.profile(jid), profile)
   },
 

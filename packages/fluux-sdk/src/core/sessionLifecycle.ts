@@ -37,6 +37,7 @@ import { raceDeadline } from '../utils/deadline'
 import { bumpAvatarResumeCount } from '../utils/avatarCache'
 import type { StoreBindings, SessionPhase } from './types'
 import type { ModuleDependencies } from './modules/BaseModule'
+import type { SnapshotRefresh } from './modules/stateSnapshot'
 
 /**
  * Explicit collaborators for {@link SessionLifecycleEngine}. Module instances
@@ -112,7 +113,8 @@ export class SessionLifecycleEngine {
   async handleConnectionSuccess(
     isResumption: boolean,
     previouslyJoinedRooms?: Array<{ jid: string; nickname: string; password?: string; autojoin?: boolean }>,
-    disconnectDurationMs?: number
+    disconnectDurationMs?: number,
+    refresh?: SnapshotRefresh,
   ): Promise<void> {
     // Increment session generation to invalidate any in-progress handleFreshSession/handleSmResumption.
     // If the system sleeps during an await below and a reconnect fires, the new call increments
@@ -147,7 +149,7 @@ export class SessionLifecycleEngine {
     this.deps.ensureE2EEManager()
 
     if (isResumption) {
-      generation = await this.handleSmResumption(generation, previouslyJoinedRooms, disconnectDurationMs)
+      generation = await this.handleSmResumption(generation, previouslyJoinedRooms, disconnectDurationMs, refresh)
     } else {
       await this.handleFreshSession(previouslyJoinedRooms, generation)
     }
@@ -220,7 +222,8 @@ export class SessionLifecycleEngine {
   private async handleSmResumption(
     gen: number,
     previouslyJoinedRooms?: Array<{ jid: string; nickname: string; password?: string; autojoin?: boolean }>,
-    disconnectDurationMs?: number
+    disconnectDurationMs?: number,
+    refresh?: SnapshotRefresh,
   ): Promise<number> {
     const stores = this.deps.getStores()
 
@@ -243,6 +246,13 @@ export class SessionLifecycleEngine {
       this.deps.emitOnline()
       await this.handleFreshSession(previouslyJoinedRooms, upgraded)
       return upgraded
+    }
+
+    // Replay patches the live stores; it does not refresh quarantined profile or discovery snapshots.
+    if (refresh?.profile) this.deps.profile.fetchOwnProfile().catch(() => {})
+    if (refresh?.server) {
+      this.deps.discovery.fetchServerInfo().catch(() => {})
+      this.deps.discovery.discoverHttpUploadService().catch(() => {})
     }
 
     // The resumed stream keeps the rooms the store already holds (see below),
@@ -438,6 +448,7 @@ export class SessionLifecycleEngine {
     // session setup chain. These must not be blocked by slow IQ responses (roster,
     // bookmarks, conversation sync) or the overall session setup timeout.
     this.deps.discovery.fetchServerInfo().then(() => {
+      if (this.isSessionStale(gen)) return
       const serverInfo = this.deps.getStores()?.connection.getServerInfo?.()
       const hasWebPush = serverInfo?.features.includes(NS_P1_PUSH_WEBPUSH)
       const pushEnabled = this.deps.getStores()?.connection.getWebPushEnabled?.() ?? true

@@ -198,7 +198,8 @@ export interface StorageAdapter {
   getServerInfo?: (jid: string) => Promise<unknown | null>
 
   /**
-   * Store server info for a JID.
+   * Store server info for a JID. Preserve `accountJid` in the payload so the
+   * SDK can distinguish it from older snapshots with no verified owner.
    *
    * @param jid - The bare JID (user@domain)
    * @param serverInfo - Server discovery results to store
@@ -242,20 +243,22 @@ export interface StorageAdapter {
   // Optional - cache own profile (avatar hash, nickname)
 
   /**
-   * Get stored profile for a JID.
+   * Get stored profile for a JID. Older snapshots can lack `accountJid`;
+   * the SDK will refresh those from the server instead of restoring them.
    *
    * @param jid - The bare JID (user@domain)
-   * @returns Profile data (avatar hash, nickname), or null if not stored
+   * @returns Profile data, or null if not stored
    */
-  getProfile?: (jid: string) => Promise<{ avatarHash: string | null; nickname: string | null } | null>
+  getProfile?: (jid: string) => Promise<{ accountJid?: string; avatarHash: string | null; nickname: string | null } | null>
 
   /**
-   * Store profile for a JID.
+   * Store profile for a JID. Preserve `accountJid` in the payload: the storage
+   * key alone cannot distinguish a valid snapshot from data saved by an older SDK.
    *
    * @param jid - The bare JID (user@domain)
    * @param profile - Profile data to store
    */
-  setProfile?: (jid: string, profile: { avatarHash: string | null; nickname: string | null }) => Promise<void>
+  setProfile?: (jid: string, profile: { accountJid?: string; avatarHash: string | null; nickname: string | null }) => Promise<void>
 
   /**
    * Clear stored profile for a JID.

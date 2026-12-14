@@ -16,7 +16,7 @@ interface MemoryStore {
   roster?: unknown[]
   rooms?: unknown[]
   serverInfo?: unknown
-  profile?: { avatarHash: string | null; nickname: string | null } | null
+  profile?: { accountJid?: string; avatarHash: string | null; nickname: string | null } | null
   session?: SessionState
 }
 
@@ -240,7 +240,7 @@ describe('StateSnapshot', () => {
     // Intent: a corrupt saved snapshot does not stop the reload or lose the readable ones.
     it('skips a corrupt saved roster and restores the rest', async () => {
       sessionStorage.setItem('fluux:roster:user@example.com', 'invalid json{')
-      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ avatarHash: null, nickname: 'Me' }))
+      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ accountJid: 'user@example.com', avatarHash: null, nickname: 'Me' }))
       const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
 
       await stored.hydrate('user@example.com')
@@ -395,6 +395,7 @@ describe('StateSnapshot', () => {
     it('restores server info, own nickname and avatar hash', async () => {
       adapterData.store.set('user@example.com', {
         serverInfo: {
+          accountJid: 'user@example.com',
           serverInfo: {
             features: ['urn:xmpp:carbons:2'],
             identities: [],
@@ -402,7 +403,7 @@ describe('StateSnapshot', () => {
           },
           httpUploadService: { jid: 'upload.example.com', maxFileSize: 1_000_000 },
         },
-        profile: { avatarHash: 'abc123', nickname: 'Me' },
+        profile: { accountJid: 'user@example.com', avatarHash: 'abc123', nickname: 'Me' },
       })
 
       await snapshot.hydrate('user@example.com')
@@ -446,7 +447,7 @@ describe('StateSnapshot', () => {
       ['corrupt', 'invalid json{'],
     ])('leaves server settings unknown when %s and still restores the profile', async (_case, raw) => {
       if (raw !== null) sessionStorage.setItem('fluux:server-info:user@example.com', raw)
-      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ avatarHash: null, nickname: 'Me' }))
+      sessionStorage.setItem('fluux:profile:user@example.com', JSON.stringify({ accountJid: 'user@example.com', avatarHash: null, nickname: 'Me' }))
       const stored = new StateSnapshot({ storageAdapter: sessionStorageAdapter, getJid: () => 'user@example.com' })
 
       await stored.hydrate('user@example.com')

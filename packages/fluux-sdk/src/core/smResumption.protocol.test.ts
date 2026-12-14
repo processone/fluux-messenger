@@ -79,6 +79,7 @@ class ControlledServer {
   /** `max` granted in `<enabled/>`; undefined omits it. */
   grant: string | undefined = undefined
   accepting = true
+  boundJid = 'alice@example.com/web'
   resumable = true
   /** Advertise SASL 2 with inline Bind 2 and Stream Management instead of the traditional negotiation. */
   inline = false
@@ -221,7 +222,7 @@ class ControlledServer {
       } else if (el.name === 'iq') {
         const mam = el.getChild('query', 'urn:xmpp:mam:2')
         if (el.getChild('bind', 'urn:ietf:params:xml:ns:xmpp-bind')) {
-          send(`<iq xmlns="jabber:client" type="result" id="${el.attrs.id}"><bind xmlns="urn:ietf:params:xml:ns:xmpp-bind"><jid>alice@example.com/web</jid></bind></iq>`)
+          send(`<iq xmlns="jabber:client" type="result" id="${el.attrs.id}"><bind xmlns="urn:ietf:params:xml:ns:xmpp-bind"><jid>${this.boundJid}</jid></bind></iq>`)
         } else if (mam) {
           const roomJid = String(el.attrs.to ?? '')
           for (const m of this.archive) {
@@ -356,6 +357,47 @@ describe('stream management resumption against a controlled XMPP server', { time
     await client?.disconnect().catch(() => {})
     await server.close()
     vi.unstubAllGlobals()
+  })
+
+  // FLM-1629: a terminal loss followed by another sign-in retires only the outgoing queue.
+  it('keeps unacknowledged sends under the outgoing account after a terminal loss', async () => {
+    const stored = new Map<string, string>()
+    stubSessionStorage(stored)
+    server.grant = '600'
+    const previous = 'alice@example.com'
+    const next = 'carol@example.com'
+    const to = 'bob@example.com'
+    client = new XMPPClient({ debug: false, storageAdapter: sessionStorageAdapter, shouldAutoReconnect: () => false })
+    bindStoresForTesting(client, createMockStores())
+    const reported = vi.fn()
+    client.subscribe('chat:message-unconfirmed', ({ messageId }) => reported(client.getJid(), messageId))
+    const loginAs = (jid: string) => client.connect({
+      jid, password: 'secret', server: `ws://localhost:${server.port}`, skipDiscovery: true, resource: 'web',
+    })
+
+    await loginAs(previous)
+    const outgoingSm = client.getStreamManagementState()?.id
+    expect(outgoingSm).toBeDefined()
+    server.withholdingAcks = true
+    server.losingMessages = true
+    const id = await client.messages.sendMessage(to, 'I have reached the station')
+    server.drop()
+    await until(() => client.connection.getConnectionActor().getSnapshot().matches('disconnected'))
+
+    server.losingMessages = false
+    server.withholdingAcks = false
+    server.boundJid = `${next}/web`
+    await loginAs(next)
+    client.persistSmState()
+
+    expect(client.getStreamManagementState()?.boundJid).toBe(`${next}/web`)
+    expect(server.count('resume')).toBe(0)
+    expect(server.messages).not.toContain(id)
+    expect(reported).not.toHaveBeenCalled()
+    expect(stored.has(`fluux:session-unconfirmed:${next}`)).toBe(false)
+    expect(JSON.parse(stored.get(`fluux:session-unconfirmed:${previous}`) ?? '[]')).toEqual([
+      expect.objectContaining({ id, to, session: outgoingSm }),
+    ])
   })
 
   it('asks for the configured duration and keeps a 24-hour grant: the socket drop is followed by <resume previd>', async () => {

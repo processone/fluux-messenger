@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { xml, type Element } from '@xmpp/client'
+import { adminStore } from '../stores/adminStore'
 import { connectionStore } from '../stores/connectionStore'
 import { sessionStorageAdapter } from '../utils/sessionStorageAdapter'
 import { _resetStorageScopeForTesting } from '../utils/storageScope'
 import { XMPPClient } from './XMPPClient'
+import { NS_ADMIN, NS_COMMANDS, NS_DATA_FORMS, NS_DISCO_INFO, NS_DISCO_ITEMS, NS_P1_PUSH_WEBPUSH, NS_PUSH } from './namespaces'
 
 const previous = { jid: 'morgan@alpha.test', password: 'fixture-password', server: 'wss://alpha.test/ws' }
 const next = { jid: 'jamie@beta.test', password: 'fixture-password', server: 'wss://beta.test/ws' }
@@ -27,6 +29,7 @@ describe('signing in as another account without logout', () => {
     sessionStorage.clear()
     _resetStorageScopeForTesting()
     connectionStore.getState().reset()
+    adminStore.getState().reset()
     client = new ClientWithHeldReplies({ debug: false, storageAdapter: sessionStorageAdapter })
     vi.spyOn(client.connection, 'connect').mockResolvedValue(undefined)
   })
@@ -81,6 +84,7 @@ describe('signing in as another account without logout', () => {
     expect(connectionStore.getState()).toMatchObject({ jid: previous.jid, ownNickname: profile.nickname })
   })
 
+  // FLM-1629: retain the latest queued state, not just the preceding saved version.
   it('keeps pending snapshot writes out of the next account and restores the previous account’s saved data', async () => {
     await loadPreviousAccount()
     await client.flushStateSnapshot()
@@ -92,12 +96,13 @@ describe('signing in as another account without logout', () => {
     expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toBeNull()
 
     await client.flushStateSnapshot()
-    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ nickname: null, avatarHash: null })
-    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ serverInfo: null, httpUploadService: null })
+    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ accountJid: next.jid, nickname: null, avatarHash: null })
+    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null })
 
     await client.connect(previous)
     expect(connectionStore.getState()).toMatchObject({
-      ownNickname: profile.nickname, ownAvatarHash: photo.hash, ...server,
+      ownNickname: 'Morgan E.', ownAvatarHash: photo.hash, serverInfo: server.serverInfo,
+      httpUploadService: { ...server.httpUploadService, maxFileSize: 20_971_520 },
     })
     expect([...connectionStore.getState().ownResources.keys()]).toEqual(['MorganPhone'])
   })
@@ -120,7 +125,100 @@ describe('signing in as another account without logout', () => {
     await Promise.all([nick, upload])
     expect(connectionStore.getState()).toMatchObject({ ownNickname: null, httpUploadService: null })
     await client.flushStateSnapshot()
-    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ nickname: null, avatarHash: null })
-    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ serverInfo: null, httpUploadService: null })
+    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ accountJid: next.jid, nickname: null, avatarHash: null })
+    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null })
+  })
+
+  // FLM-1629: unmarked snapshots from older builds cannot prove ownership.
+  it.each([undefined, previous.jid])('does not hydrate or resave an unowned snapshot (%s)', async (accountJid) => {
+    await client.connect(previous)
+    await sessionStorageAdapter.setProfile!(next.jid, {
+      ...(accountJid && { accountJid }), ...profile, ownResources: [['MorganPhone', { show: 'away', priority: 3 }]],
+    })
+    await sessionStorageAdapter.setServerInfo!(next.jid, { ...(accountJid && { accountJid }), ...server })
+
+    await client.connect(next)
+
+    expect(connectionStore.getState()).toMatchObject({
+      jid: next.jid, ownNickname: null, ownAvatarHash: null, serverInfo: null, httpUploadService: null,
+    })
+    expect(connectionStore.getState().ownResources.size).toBe(0)
+    await client.flushStateSnapshot()
+    expect(await sessionStorageAdapter.getProfile!(next.jid)).toEqual({ accountJid: next.jid, nickname: null, avatarHash: null })
+    expect(await sessionStorageAdapter.getServerInfo!(next.jid)).toEqual({ accountJid: next.jid, serverInfo: null, httpUploadService: null })
+  })
+
+  // FLM-1629: completed and in-flight work from the outgoing server must not update admin state.
+  it('resets admin state and ignores late admin and room-service discovery results', async () => {
+    await client.connect(previous)
+    const roomService = 'conference.alpha.test'
+    const calls: Element[] = []
+    const held: ((reply: Element) => void)[] = []
+    client.sendIQ.mockImplementation(iq => {
+      calls.push(iq)
+      const query = iq.getChild('query', NS_DISCO_ITEMS)
+      if (query && !query.attrs.node) {
+        return Promise.resolve(xml('iq', { type: 'result' }, xml('query', { xmlns: NS_DISCO_ITEMS }, xml('item', { jid: roomService }))))
+      }
+      if (calls.length > 6) return Promise.resolve(xml('iq', { type: 'result' }))
+      return new Promise(resolve => { held.push(resolve) })
+    })
+    client.emitSDK('admin:is-admin', { isAdmin: true })
+    client.emitSDK('admin:room-service', { mucServiceJid: roomService })
+    const commands = client.admin.discoverAdminCommands()
+    const stats = client.admin.fetchServerStats()
+    const adminRoom = client.admin.discoverMucService()
+    const room = client.rooms.discoverMucService()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(held).toHaveLength(4)
+
+    await client.connect(next)
+    expect(adminStore.getState()).toMatchObject({ isAdmin: false, mucServiceJid: null, isDiscovering: false })
+    held[0](xml('iq', { type: 'result' }, xml('query', { xmlns: NS_DISCO_ITEMS },
+      xml('item', { node: `${NS_ADMIN}#add-user`, name: 'Add user' }))))
+    held[1](xml('iq', { type: 'result' }, xml('command', { xmlns: NS_COMMANDS, status: 'completed' },
+      xml('x', { xmlns: NS_DATA_FORMS, type: 'result' }, xml('field', { var: 'registeredusersnum' }, xml('value', {}, '84'))))))
+    const conference = xml('iq', { type: 'result' }, xml('query', { xmlns: NS_DISCO_INFO }, xml('identity', { category: 'conference', type: 'text' })))
+    held[2](conference)
+    held[3](conference)
+    await commands
+
+    await expect(adminRoom).resolves.toBeNull()
+    await expect(room).resolves.toBeNull()
+    expect(await stats).not.toHaveProperty('registeredUsers')
+    expect(calls).toHaveLength(6)
+    expect(adminStore.getState()).toMatchObject({ isAdmin: false, commands: [], mucServiceJid: null, serverStats: null })
+  })
+
+  // FLM-1629: discovering or registering on A must not set the next account's push state.
+  it('ignores late push discovery, registration and disable replies', async () => {
+    await client.connect(previous)
+    const held: ((reply: Element) => void)[] = []
+    client.sendIQ.mockImplementation(() => new Promise(resolve => { held.push(resolve) }))
+    const services = client.push.queryServices()
+    const supported = client.push.checkSupport()
+    const register = client.push.registerSubscription('https://push.example.net/send/browser', 'client-key', 'subscription-auth', 'alpha-web')
+    const disable = client.push.disableSubscription('alpha-web', 'webpush', 'old-browser-subscription')
+    expect(held).toHaveLength(4)
+    const statuses: string[] = []
+    const unsubscribe = connectionStore.subscribe(s => {
+      if (s.jid === next.jid) statuses.push(s.webPushStatus)
+    })
+    try {
+      await client.connect(next)
+      held[0](xml('iq', { type: 'result' }, xml('services', { xmlns: NS_P1_PUSH_WEBPUSH },
+        xml('service', { vapid: 'BMf8X_1-9GU', appid: 'alpha-web' }))))
+      held[1](xml('iq', { type: 'result' }, xml('query', { xmlns: NS_DISCO_INFO }, xml('feature', { var: NS_PUSH }))))
+      held[2](xml('iq', { type: 'result' }))
+      held[3](xml('iq', { type: 'result' }))
+      await Promise.all([register, disable])
+
+      await expect(services).resolves.toEqual([])
+      await expect(supported).resolves.toBe(false)
+      expect(statuses.every(status => status === 'unavailable')).toBe(true)
+      expect(connectionStore.getState()).toMatchObject({ webPushServices: [], webPushStatus: 'unavailable', pushStatus: 'unknown' })
+    } finally {
+      unsubscribe()
+    }
   })
 })

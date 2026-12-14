@@ -1,7 +1,5 @@
 import { useEffect, useRef, useCallback } from 'react'
-import { connectionStore } from '@fluux/sdk'
-import { useXMPPContext } from '@fluux/sdk'
-import type { WebPushService } from '@fluux/sdk'
+import { connectionStore, useXMPPContext, type WebPushService, type XMPPClient } from '@fluux/sdk'
 import { platform } from '@/platform'
 
 /**
@@ -14,20 +12,27 @@ export const isWebPushSupported =
   'serviceWorker' in navigator &&
   'PushManager' in window
 
+export function captureWebPushService(client: XMPPClient, service: WebPushService): () => boolean {
+  const jid = client.getJid()
+  // Discovery replaces the service object, so switching away and back cannot revive old work.
+  return () => !!jid && client.getJid() === jid && connectionStore.getState().webPushServices.includes(service)
+}
+
 /**
  * Perform the actual push registration with the browser and XMPP server.
  *
- * @param client - The XMPP client instance (must have webPush.registerSubscription)
  * @param service - VAPID service to register with
  * @param skipIfNoPermission - When true, skip if notification permission is 'default'
  *   (for auto-registration without user gesture). When false, request permission
  *   (requires user-gesture context on mobile).
  */
 async function registerPush(
-  client: any,
+  client: XMPPClient,
   service: WebPushService,
   skipIfNoPermission: boolean
 ): Promise<void> {
+  const isCurrent = captureWebPushService(client, service)
+  if (!isCurrent()) return
   console.log('[WebPush] Starting registration with service:', service)
   try {
     console.log('[WebPush] Notification.permission =', Notification.permission)
@@ -42,14 +47,16 @@ async function registerPush(
       }
       const perm = await Notification.requestPermission()
       console.log('[WebPush] Permission request result:', perm)
-      if (perm !== 'granted') return
+      if (perm !== 'granted' || !isCurrent()) return
     }
 
     console.log('[WebPush] Waiting for service worker ready...')
     const swReg = await navigator.serviceWorker.ready
+    if (!isCurrent()) return
     console.log('[WebPush] Service worker ready, scope:', swReg.scope)
 
     let subscription = await swReg.pushManager.getSubscription()
+    if (!isCurrent()) return
     console.log('[WebPush] Existing subscription:', subscription ? 'yes' : 'no')
 
     if (!subscription) {
@@ -59,6 +66,7 @@ async function registerPush(
         userVisibleOnly: true,
         applicationServerKey: vapidKeyBytes.buffer as ArrayBuffer,
       })
+      if (!isCurrent()) return
       console.log('[WebPush] New subscription created, endpoint:', subscription.endpoint)
     }
 
@@ -89,15 +97,15 @@ async function registerPush(
  */
 export function useWebPush(): void {
   const { client } = useXMPPContext()
-  const registering = useRef(false)
+  const registering = useRef<WebPushService | null>(null)
 
   const tryRegister = useCallback(async (service: WebPushService, skipIfNoPermission: boolean) => {
-    if (registering.current) return
-    registering.current = true
+    if (registering.current === service) return
+    registering.current = service
     try {
       await registerPush(client, service, skipIfNoPermission)
     } finally {
-      registering.current = false
+      if (registering.current === service) registering.current = null
     }
   }, [client])
 
@@ -116,7 +124,7 @@ export function useWebPush(): void {
       (state) => ({ status: state.webPushStatus, services: state.webPushServices, enabled: state.webPushEnabled }),
       ({ status, services, enabled }) => {
         console.log('[WebPush] Store changed: status =', status,
-          '| services =', services.length, '| enabled =', enabled, '| registering =', registering.current)
+          '| services =', services.length, '| enabled =', enabled, '| registering =', registering.current !== null)
         tryAutoRegister(status, services, enabled)
       },
       { equalityFn: (a, b) => a.status === b.status && a.services === b.services && a.enabled === b.enabled }
@@ -137,7 +145,7 @@ export function useWebPush(): void {
  *
  * @param client - The XMPP client instance from useXMPPContext()
  */
-export function requestWebPushRegistration(client: any): void {
+export function requestWebPushRegistration(client: XMPPClient): void {
   if (!isWebPushSupported) return
   const { webPushServices } = connectionStore.getState()
   if (webPushServices.length === 0) return
