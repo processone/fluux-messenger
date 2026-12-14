@@ -19,6 +19,13 @@ turn this gate off. Missing signing credentials, an unavailable signing service,
 unsigned artifacts, invalid signatures or missing timestamps must fail the job
 before upload. Verify the application and both MSI and NSIS installers.
 
+The Windows job builds the commit resolved from the protected release tag and
+passes a separate signing overlay from the exact workflow revision. On a manual
+dispatch this lets the reviewed workflow fix the bundler invocation without
+moving the tag or replacing its `sign-windows.ps1` hook. In that overlay, keep
+`signCommand` structured and `%1` as a bare array element: Tauri substitutes
+only that exact token and passes a path with spaces as one argument.
+
 Authenticode trust is separate from the full-version Tauri updater signatures;
 both are required. The separate unsigned Windows Test Build workflow is not a
 production release or evidence of trusted signing.
@@ -1030,6 +1037,8 @@ release list for overlap or an existing draft. Start only attempt 1 of a fresh,
 separately approved Release dispatch from protected `main` for the existing tag,
 with `resume_metadata: false`; do not rerun the failed tag-push workflow. The new
 reservation still needs its own verified claim and completion receipt.
+Once that receipt exists, a later approved dispatch reads and reuses the same
+owned draft by ID. It must not issue another create request.
 An acknowledged immutable asset or Git object can be reused only through its
 completion receipt and readback. Asset-name conflicts stop without deletion.
 Published releases cannot receive replacement assets.

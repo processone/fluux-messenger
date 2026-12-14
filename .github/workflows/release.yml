@@ -214,11 +214,30 @@ jobs:
       contents: read
 
     steps:
-      - name: Checkout
+      - name: Checkout the verified release source
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ env.RELEASE_TAG }}
+          ref: ${{ needs.create-release.outputs.release_commit }}
           persist-credentials: false
+
+      - name: Checkout the reviewed Windows signing overlay
+        uses: actions/checkout@v7
+        with:
+          # A dispatch can repair the signing command without changing the protected tag.
+          ref: ${{ github.workflow_sha }}
+          path: release-workflow
+          sparse-checkout: apps/fluux/src-tauri/tauri.release-signing.conf.json
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Verify the Windows build inputs
+        shell: bash
+        env:
+          RELEASE_COMMIT: ${{ needs.create-release.outputs.release_commit }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+          test "$(git -C release-workflow rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+          test -f release-workflow/apps/fluux/src-tauri/tauri.release-signing.conf.json
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -260,7 +279,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: apps/fluux
-          args: --config src-tauri/tauri.release-signing.conf.json
+          args: --config ../../release-workflow/apps/fluux/src-tauri/tauri.release-signing.conf.json
 
       # The bundler discards the sign hook's output; retain its diagnostic when the required signing gate fails.
       - name: Windows signing log
