@@ -45,8 +45,6 @@ export interface SidebarListMenuState<T> {
   keyboardAnchor: HTMLElement | null
   /** Ref to attach to the menu element (for click-outside detection) */
   menuRef: RefObject<HTMLDivElement | null>
-  /** Whether a long press was triggered (use to prevent click after long press) */
-  longPressTriggered: RefObject<boolean>
   /** Close the menu */
   close: () => void
   /** Open menu for an item; `anchor` is the element it opens from, if any */
@@ -93,8 +91,7 @@ export function SidebarListMenuProvider<T>({
   const guardTouchRelease = useIosSidebarTouchRelease()
   const menuRef = useRef<HTMLDivElement>(null)
   const longPressTimeout = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const longPressTriggered = useRef(false)
-  const pendingItemRef = useRef<T | null>(null)
+  const heldTouchId = useRef<number | null>(null)
   // Original (unadjusted) anchor, kept separate so re-clamps measure from the true point.
   const clickPosition = useRef<MenuPosition>({ x: 0, y: 0 })
   // The element the menu was opened from; only scrolls that move it close the menu.
@@ -150,33 +147,32 @@ export function SidebarListMenuProvider<T>({
     const handleTouchStart = (e: React.TouchEvent) => {
       guardTouchRelease(e)
       if (longPressTimeout.current) clearTimeout(longPressTimeout.current)
-      longPressTriggered.current = false
-      pendingItemRef.current = null
+      longPressTimeout.current = null
       if (e.touches.length !== 1) return
-      pendingItemRef.current = item
-      const touch = e.touches[0]
-      const touchPos = { x: touch.clientX, y: touch.clientY }
+      heldTouchId.current = null
+      const { identifier, clientX, clientY } = e.touches[0]
       // currentTarget is only set while the event dispatches, so read it before the timer.
-      const anchor = e.currentTarget instanceof Element ? e.currentTarget : null
+      const anchor = e.currentTarget
 
       longPressTimeout.current = setTimeout(() => {
-        longPressTriggered.current = true
-        if (pendingItemRef.current) {
-          openMenu(pendingItemRef.current as T, touchPos, anchor)
-          iosHaptic('contextMenu')
-        }
+        longPressTimeout.current = null
+        heldTouchId.current = identifier
+        openMenu(item, { x: clientX, y: clientY }, anchor)
+        iosHaptic('contextMenu')
       }, longPressDuration)
     }
 
     const handleTouchEnd = (event: React.TouchEvent) => {
       guardTouchRelease(event)
-      // The release that opened the menu must not click an action underneath the finger.
-      if (event.type === 'touchend' && longPressTriggered.current) event.preventDefault()
       if (longPressTimeout.current) {
         clearTimeout(longPressTimeout.current)
         longPressTimeout.current = null
       }
-      pendingItemRef.current = null
+      const heldId = heldTouchId.current
+      if (event.type === 'touchmove' || heldId == null || Array.from(event.touches).some(touch => touch.identifier === heldId)) return
+      heldTouchId.current = null
+      // Cancel the release itself, including if the menu closed before the finger lifted.
+      if (event.type === 'touchend' && event.cancelable) event.preventDefault()
     }
 
     return {
@@ -195,7 +191,6 @@ export function SidebarListMenuProvider<T>({
     targetItem,
     keyboardAnchor,
     menuRef,
-    longPressTriggered,
     close,
     openMenu,
     getItemMenuProps,

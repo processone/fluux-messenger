@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { chatStore, roomStore, type Conversation } from '@fluux/sdk'
 import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
+import { useViewNavigation } from '@/hooks/useViewNavigation'
 import { setPlatformForTesting } from '@/platform'
 import { ArchiveList, ConversationList } from './ConversationList'
 import { RoomsList } from './RoomsList'
@@ -19,6 +20,12 @@ vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => k
 const chat = { id: 'emma@fluux.chat', name: 'Emma Wilson', type: 'chat', unreadCount: 0 } satisfies Conversation
 const roomId = 'design@conference.fluux.chat'
 
+function ChatList({ archived = false }: { archived?: boolean }) {
+  const { navigateToView } = useViewNavigation(null)
+  const List = archived ? ArchiveList : ConversationList
+  return <List onSelect={jid => navigateToView('messages', jid)} />
+}
+
 function RouteReading() {
   return <output>{useLocation().pathname}</output>
 }
@@ -30,8 +37,8 @@ afterEach(() => {
 })
 
 const lists = [
-  { name: 'Messages', List: ConversationList, path: '/messages', id: chat.id, attribute: 'data-conv-id', menu: 'pins.pinChat' },
-  { name: 'Archive', List: ArchiveList, path: '/messages', id: chat.id, attribute: 'data-conv-id', menu: 'pins.pinChat' },
+  { name: 'Messages', List: ChatList, path: '/messages', id: chat.id, attribute: 'data-conv-id', menu: 'pins.pinChat' },
+  { name: 'Archive', List: () => <ChatList archived />, path: '/messages', id: chat.id, attribute: 'data-conv-id', menu: 'pins.pinChat' },
   { name: 'Rooms', List: RoomsList, path: '/rooms', id: roomId, attribute: 'data-room-jid', menu: 'rooms.joinRoom' },
 ] as const
 

@@ -1,13 +1,11 @@
 import React, { useCallback, useState, useRef, useLayoutEffect, useMemo, memo, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useShallow } from 'zustand/react/shallow'
-import { useListKeyboardNav, useRouteSync } from '@/hooks'
+import { useListKeyboardNav } from '@/hooks'
 import { detectRenderLoop, trackSelectorChange } from '@/utils/renderLoopDetector'
 import {
-  chatStore,
   subscribeDecryptionActivity,
   isMessageDecrypting,
-  roomStore,
   pinnedStore,
   isPreviewableMessage,
   type Conversation,
@@ -16,7 +14,6 @@ import { getBareJid } from '@fluux/sdk/core'
 import { useWebKeyLocked } from '@/hooks/useWebKeyLocked'
 import { useEncryptionSettingsStore } from '@/stores/encryptionSettingsStore'
 import { conversationDecryptionKey, formatLocalizedPreview } from '@/utils/messagePreviewText'
-import { shouldReplaceOnSelect } from '@/utils/navigationHistory'
 import { useChatStore, useConnectionStore, usePinnedStore, useRosterStore, useRoomStore } from '@fluux/sdk/react'
 import { Avatar, TypingIndicator } from '../Avatar'
 import { RoomAvatar } from '../RoomAvatar'
@@ -50,7 +47,11 @@ import {
 // self-contained; a parametrized base would save lines but add indirection
 // for little readability gain. Revisit if they grow more shared behaviour.
 
-export function ConversationList() {
+interface ConversationListProps {
+  onSelect: (id: string) => void
+}
+
+export function ConversationList({ onSelect }: ConversationListProps) {
   detectRenderLoop('ConversationList')
   const { t } = useTranslation()
   // Subscribe ONLY to the sidebar-ordered conversation ids. This re-renders the
@@ -64,34 +65,20 @@ export function ConversationList() {
   const activeConversationId = useChatStore((s) => s.activeConversationId)
   const deleteConversation = useChatStore((s) => s.deleteConversation)
   const archiveConversation = useChatStore((s) => s.archiveConversation)
-  const { navigateToMessages } = useRouteSync()
   const listRef = useRef<HTMLDivElement>(null)
   const zoneRef = useSidebarZone()
 
   trackSelectorChange('ConversationList', 'conversationIds', conversationIds)
   trackSelectorChange('ConversationList', 'activeConversationId', activeConversationId)
 
-  // Mount-scoped handlers keep row props stable. Publish the latest actions
-  // after commit, so an abandoned render cannot change a visible row's actions.
-  const latestNavRef = useRef({ navigateToMessages })
-  useLayoutEffect(() => { latestNavRef.current = { navigateToMessages } })
-  const [handleConversationClick] = useState(() => (convId: string) => {
-    const L = latestNavRef.current
-    // Standard back stack: switching to a different conversation pushes a
-    // history entry; re-selecting the active one dedups (replace).
-    const current = chatStore.getState().activeConversationId
-    void roomStore.getState().activateRoom(null)
-    void chatStore.getState().activateConversation(convId)
-    L.navigateToMessages(convId, { replace: shouldReplaceOnSelect(convId, current) })
-  })
-  const handleFileDrop = useConversationFileDrop(handleConversationClick)
+  const handleFileDrop = useConversationFileDrop(onSelect)
 
   // Keyboard navigation
   // The global shortcut activates a conversation. The list follows it and moves
   // row focus only if the list already owns focus.
   const { selectedIndex, isKeyboardNav, getItemProps, getItemAttribute, getContainerProps } = useListKeyboardNav<string>({
     items: conversationIds,
-    onSelect: (id) => handleConversationClick(id),
+    onSelect,
     listRef,
     getItemId: (id) => id,
     itemAttribute: 'data-conv-id',
@@ -116,7 +103,7 @@ export function ConversationList() {
               isActive={id === activeConversationId}
               isSelected={index === selectedIndex}
               isKeyboardNav={isKeyboardNav}
-              onClick={handleConversationClick}
+              onClick={onSelect}
               onFileDrop={handleFileDrop}
               {...getItemAttribute(index)}
               {...getItemProps(index)}
@@ -136,38 +123,20 @@ export function ConversationList() {
 
 // ArchiveList — see rationale above for why this isn't merged with ConversationList
 
-export function ArchiveList() {
+export function ArchiveList({ onSelect }: ConversationListProps) {
   const { t } = useTranslation()
   const archivedIds = useChatStore(useShallow((s) => s.archivedConversationSidebarIds()))
   const pinnedJids = usePinnedStore(useShallow((s) => new Set(s.pins.filter((pin) => pin.kind === 'chat').map((pin) => pin.jid))))
   const activeConversationId = useChatStore((s) => s.activeConversationId)
   const deleteConversation = useChatStore((s) => s.deleteConversation)
   const unarchiveConversation = useChatStore((s) => s.unarchiveConversation)
-  const { navigateToMessages } = useRouteSync()
   const listRef = useRef<HTMLDivElement>(null)
   const zoneRef = useSidebarZone()
-
-  // Identity-stable click handler (see ConversationList for rationale).
-  const latestNavRef = useRef({ navigateToMessages })
-  latestNavRef.current = { navigateToMessages }
-  const clickRef = useRef<((convId: string) => void) | null>(null)
-  if (!clickRef.current) {
-    clickRef.current = (convId: string) => {
-      const L = latestNavRef.current
-      // Standard back stack: switching to a different conversation pushes a
-      // history entry; re-selecting the active one dedups (replace).
-      const current = chatStore.getState().activeConversationId
-      void roomStore.getState().activateRoom(null)
-      void chatStore.getState().activateConversation(convId)
-      L.navigateToMessages(convId, { replace: shouldReplaceOnSelect(convId, current) })
-    }
-  }
-  const handleConversationClick = clickRef.current
-  const handleFileDrop = useConversationFileDrop(handleConversationClick)
+  const handleFileDrop = useConversationFileDrop(onSelect)
 
   const { selectedIndex, isKeyboardNav, getItemProps, getItemAttribute, getContainerProps } = useListKeyboardNav<string>({
     items: archivedIds,
-    onSelect: (id) => handleConversationClick(id),
+    onSelect,
     listRef,
     getItemId: (id) => id,
     itemAttribute: 'data-conv-id',
@@ -192,7 +161,7 @@ export function ArchiveList() {
             isActive={id === activeConversationId}
             isSelected={index === selectedIndex}
             isKeyboardNav={isKeyboardNav}
-            onClick={handleConversationClick}
+            onClick={onSelect}
             onFileDrop={handleFileDrop}
             {...getItemAttribute(index)}
             {...getItemProps(index)}
@@ -244,7 +213,7 @@ export const ConversationItem = memo(function ConversationItem({
   const { t, i18n } = useTranslation()
   const connectionStatus = useConnectionStore((s) => s.status)
   const forceOffline = connectionStatus !== 'online'
-  const { getItemMenuProps, isOpen, longPressTriggered, targetItem } = useSidebarListMenu<Conversation>()
+  const { getItemMenuProps, isOpen, targetItem } = useSidebarListMenu<Conversation>()
   const currentLang = i18n.language.split('-')[0]
   const timeFormat = useSettingsStore((s) => s.timeFormat)
   const densityMode = useSettingsStore((s) => s.densityMode)
@@ -342,7 +311,7 @@ export const ConversationItem = memo(function ConversationItem({
   const isMenuTarget = isOpen && targetItem?.id === conversationId
 
   const handleClick = () => {
-    if (isOpen || longPressTriggered.current) return
+    if (isOpen) return
     onClick(conversationId)
   }
 

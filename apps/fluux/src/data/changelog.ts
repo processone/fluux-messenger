@@ -49,6 +49,7 @@ export const changelog: ChangelogEntry[] = [
         'When you start editing a message, the caret starts at the end and no longer jumps back there after you move it',
         'Dragging a file over a chat in the sidebar highlights that chat without covering the open conversation. When uploads are available, a paperclip marks where dropping will attach the file without sending it',
         'iOS: sidebar tooltips no longer get in the way when you tap sidebar controls',
+        'A fresh click or tap opens a sidebar chat after you close its touch-hold menu. Selecting the same chat again while its messages load no longer restarts the load',
         'If a reconnect fails and you sign in as someone else, Fluux keeps the two accounts’ profile, devices and server information separate',
         'Your picture returns when you reload Fluux on Settings → Profile and the session resumes',
         'Editing your profile details or a room\'s picture now keeps the other information stored with them on the server, including details set by other apps. If Fluux cannot read what is stored, it saves nothing instead of overwriting it',
