@@ -28,14 +28,11 @@ finish-args:
   # Secrets/Keyring (for storing credentials)
   - --talk-name=org.freedesktop.secrets
 
-  # File access for file uploads/downloads
-  - --filesystem=xdg-download
+  # Revisit only if direct saving to Downloads needs directory access.
+  # - --filesystem=xdg-download
 
-  # Read-only access to the data of the Flatpaks previously published as
-  # net.processone.fluux and com.processone.fluux, which the app copies on
-  # first launch (src-tauri/src/identity_migration.rs).
+  # Copy data from the preceding GitHub Flatpak on first launch.
   - --filesystem=~/.var/app/net.processone.fluux:ro
-  - --filesystem=~/.var/app/com.processone.fluux:ro
 
 modules:
   # System tray support (libappindicator-sys loads this via dlopen at runtime)

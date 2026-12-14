@@ -43,12 +43,10 @@
   <provides>
     <binary>fluux-messenger</binary>
     <id>net.processone.fluux</id>
-    <id>com.processone.fluux</id>
   </provides>
 
   <replaces>
     <id>net.processone.fluux</id>
-    <id>com.processone.fluux</id>
   </replaces>
 
   <requires>

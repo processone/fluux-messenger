@@ -619,11 +619,9 @@ platform keys the app's directories by identifier, including the webview's Index
 - every `<root>/com.processone.fluux*` directory under the platform data, local data, config and cache roots (plus
   `~/Library/WebKit`, `Logs` and `HTTPStorages` on macOS) is renamed to its `net.processone.fluux*` counterpart;
 - the Flatpak is published as `net.process_one.fluux`, an ID Flathub can verify against `process-one.net`, while the
-  app identifier inside it stays `net.processone.fluux`. It copies the data and config directories of the newest
-  previous Flatpak that left any (`net.processone.fluux`, then `com.processone.fluux`) into its own sandbox, read
-  through read-only `--filesystem=~/.var/app/<previous-id>` permissions; only one sandbox is used, because a newer
-  one already holds what was migrated out of an older one. The previous Flatpak keeps its data until the user
-  uninstalls it;
+  app identifier inside it stays `net.processone.fluux`. The manifest grants read-only access to
+  `~/.var/app/net.processone.fluux` so Fluux can copy data and config from the preceding GitHub Flatpak.
+  The previous installation retains its data. The older `com.processone.fluux` sandbox is outside this grant;
 - a pre-existing destination for an unfinished transfer is kept as `<identifier>.pre-migration-<timestamp>`,
   never merged or deleted; if the transfer fails, migration attempts to restore it;
 - Flatpak copies are staged alongside their destinations, with a `.identity-copy-complete` file containing the
@@ -758,9 +756,9 @@ are disabled; the transcript shows native access results, not real signed-app di
 output is involved. Real signed-app dialogs remain unqualified.
 
 A Flatpak bundle with a new app-id installs next to the previous one rather than replacing it. Its metainfo lists
-`net.processone.fluux` and `com.processone.fluux` under `<replaces>`. Neither previous ID was published on Flathub,
-so `end-of-life-rebase` does not apply; on Flathub, the `--filesystem` permissions on another app's `~/.var/app`
-directory need a linter exception, and without them the migration finds nothing to copy.
+`net.processone.fluux` under `<replaces>`. The previous ID was never published on Flathub, so
+`end-of-life-rebase` does not apply. Review the read-only migration permission with Flathub before
+submission. Without that permission the migration finds nothing to copy.
 
 To replay the migration, quit the app, delete `.identity-migrated` and the
 `net.processone.fluux*` directories (including their per-copy completion files), and

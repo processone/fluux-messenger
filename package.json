@@ -103,7 +103,8 @@
     "patch-package": "8.0.1",
     "stream-browserify": "^3.0.0",
     "typescript": "^5.3.3",
-    "ws": "^8.22.0"
+    "ws": "^8.22.0",
+    "yaml": "^2.9.1"
   },
   "engines": {
     "node": ">=22.22.0"
