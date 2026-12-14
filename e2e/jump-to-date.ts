@@ -640,6 +640,22 @@ for (const kind of ['chat', 'room'] as const) {
   })
 }
 
+function readFindCoverage(target: Locator) {
+  return target.evaluate(element => {
+    const bounds = (element: Element) => {
+      const { left, right, top, bottom } = element.getBoundingClientRect()
+      return { left, right, top, bottom }
+    }
+    const pill = bounds(element)
+    const bar = bounds(element.closest('[data-conversation-thread]')!.querySelector('[data-find-on-page-bar]')!)
+    return {
+      covered: pill.right > pill.left && pill.bottom > pill.top &&
+        bar.left <= pill.left && bar.right >= pill.right && bar.top <= pill.top && bar.bottom >= pill.bottom,
+      pill, bar,
+    }
+  })
+}
+
 // Find keeps its front layer; only day controls completely covered by it leave the keyboard route.
 for (const kind of ['chat', 'room'] as const) {
   for (const width of [320, 390]) {
@@ -653,12 +669,8 @@ for (const kind of ['chat', 'room'] as const) {
       await expect(dialog(page).getByLabel('Date', { exact: true })).toBeFocused()
       await page.setViewportSize({ width, height: 844 })
       await settle(page)
-      const coverage = await floating(page).evaluate(element => {
-        const pill = element.getBoundingClientRect()
-        const bar = element.closest('[data-conversation-thread]')!.querySelector('[data-find-on-page-bar]')!.getBoundingClientRect()
-        return { covered: bar.left <= pill.left && bar.right >= pill.right && bar.top <= pill.top && bar.bottom >= pill.bottom, pill: pill.toJSON(), bar: bar.toJSON() }
-      })
-      expect(coverage.covered).toBe(true)
+      const floatingCoverage = await readFindCoverage(floating(page))
+      expect(floatingCoverage.covered).toBe(true)
       const floatingName = (await floating(page).getAttribute('aria-label'))!
       await page.keyboard.press('Escape')
       await expect(dialog(page)).toHaveCount(0)
@@ -666,34 +678,52 @@ for (const kind of ['chat', 'room'] as const) {
       await expect(actions(page)).toBeFocused()
       await expect(floating(page)).not.toBeVisible()
       await expect(thread(page).getByRole('button', { name: floatingName, exact: true }).and(floating(page))).toHaveCount(0)
-      await list(page).evaluate(element => { element.scrollTop = 0 })
+      const inline = thread(page).locator(`[data-date-separator="${HISTORY_DAY}"] [data-date-pill]`)
+      // Late row measurements after a resize can move a scripted offset.
+      // Wheel input gives the reader control; center the pill from the settled geometry.
+      const start = await readFindCoverage(inline)
+      await list(page).hover()
+      await page.mouse.wheel(0, Math.round(start.pill.top - start.bar.top))
+      await page.mouse.move(2, 2)
       await settle(page)
-      await separator(page).evaluate(element => {
+      const scroll = await inline.evaluate(element => {
         const scroller = element.closest('[data-message-list]')!
-        const bar = element.closest('[data-conversation-thread]')!.querySelector('[data-find-on-page-bar]')!
-        scroller.scrollTop += element.getBoundingClientRect().top - bar.getBoundingClientRect().top - 2
+        const bar = element.closest('[data-conversation-thread]')!.querySelector('[data-find-on-page-bar]')!.getBoundingClientRect()
+        const pill = element.getBoundingClientRect()
+        const from = scroller.scrollTop
+        const target = Math.round(from + (pill.top + pill.bottom - bar.top - bar.bottom) / 2)
+        scroller.scrollTop = target
+        return { from, target }
       })
       await settle(page)
-      const separatorName = (await separator(page).getAttribute('aria-label'))!
-      await expect(separator(page)).not.toBeVisible()
-      await expect(thread(page).getByRole('button', { name: separatorName, exact: true }).and(separator(page))).toHaveCount(0)
+      const inlineCoverage = await readFindCoverage(inline)
+      const settledScroll = await list(page).evaluate(element => element.scrollTop)
+      await test.info().attach('find-covered-date-controls', {
+        body: JSON.stringify({ kind, width, floatingCoverage, floatingName, start, scroll, settledScroll, inlineCoverage }),
+        contentType: 'application/json',
+      })
+      expect(inlineCoverage.covered, 'the settled inline pill must fit fully behind Find').toBe(true)
+      const separatorName = (await inline.getAttribute('aria-label'))!
+      await expect(inline).not.toBeVisible()
+      await expect(thread(page).getByRole('button', { name: separatorName, exact: true }).and(inline)).toHaveCount(0)
       await page.keyboard.press('Tab')
       await page.keyboard.press('Tab')
-      await expect(separator(page)).not.toBeFocused()
+      await expect(inline).not.toBeFocused()
+      await shot(page, `find-${browserName}-${kind}-${width}-inline-covered`)
       await openMenu(page)
       await page.keyboard.press('Escape')
       await expect(dialog(page)).toHaveCount(0)
       await expect(actions(page)).toBeFocused()
       await find.getByRole('button', { name: 'Close (Esc)', exact: true }).click()
       await expect(find).toHaveCount(0)
-      await expect(separator(page)).toBeVisible()
-      await tabTo(page, separator(page))
+      await expect(inline).toBeVisible()
+      await tabTo(page, inline)
       await page.keyboard.press('Enter')
       await expect(dialog(page)).toBeVisible()
       await page.keyboard.press('Escape')
       await expect(dialog(page)).toHaveCount(0)
-      await expect(separator(page)).toBeFocused()
-      await test.info().attach('find-covered-date-controls', { body: JSON.stringify({ kind, width, coverage, floatingName, separatorName }), contentType: 'application/json' })
+      await expect(inline).toBeFocused()
+      await shot(page, `find-${browserName}-${kind}-${width}-inline-restored`)
     })
   }
 }
