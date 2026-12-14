@@ -64,6 +64,7 @@ export const changelog: ChangelogEntry[] = [
         'Last-seen statuses use the correct singular for one week in Arabic, German, Hebrew, Italian and Portuguese',
         'Desktop: after you switch accounts or servers, a sign-in or reconnect that falls back from WebSocket to a direct connection now goes to the new account\'s own server, instead of through a connection set up for the previous one',
         'Signing in with a remembered session now stops when the server cannot prove it knows this device\'s sign-in token, or answers that token with an unexpected error; Fluux then forgets that token so the next sign-in uses your password, or says in the error that it could not. After a temporary server failure, Fluux keeps the token for the next sign-in',
+        'Rooms: recent discussion history appears in posting order when you join a room without a message archive, even when several messages were posted together',
         'Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive',
         'Chats open at the first unread message after the position you reached on another device, even when that position is older than the messages already loaded',
         'Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect',

@@ -35,10 +35,11 @@
  * All functions here are pure.
  */
 
-import { mayAdvanceTo, exactPosition, roomRowOrderEvidenceMissing } from './readState'
+import { mayAdvanceTo, exactPosition, refreshedRoomReplayPosition, roomRowOrderEvidenceMissing } from './readState'
 import { chatArchivePair, isMessageRow, messageRowRef, type MessageRowRef } from '../../utils/messageIdentity'
 import { getRoomModerationId } from '../../utils/roomStanzaId'
 import { getStorageScopeJid } from '../../utils/storageScope'
+import type { JoinHistoryOrder, JoinHistoryPosition } from '../../core/types/roomHistoryOrder'
 import type {
   CacheOrderKey,
   PointerIdentity,
@@ -64,8 +65,7 @@ export type { PointerIdentity, ReadPointer } from '../../core/types/readState'
  * for a forward-only pointer. Not persisting the second copy makes that
  * disagreement unrepresentable rather than merely rejected at read time.
  *
- * `from` stays: it is the room cache's first tie-break
- * component and is NOT derivable from the pointer.
+ * `from` and `joinHistoryOrder` stay: neither is derivable from the pointer's identity.
  *
  * The room key's occupant-id is absent here for the same reason as the `id`:
  * it is `identity.occupantId`, already on disk, and reconstructed at hydration.
@@ -75,7 +75,7 @@ export type { PointerIdentity, ReadPointer } from '../../core/types/readState'
  * `row` is retained independently: rebuilding it from a confirmed archive name
  * would move an established position (docs/MESSAGE_IDENTIFIERS.md, section 5).
  */
-export type SerializedCacheOrderKey = { kind: 'chat' } | { kind: 'room'; from: string; row?: string }
+export type SerializedCacheOrderKey = { kind: 'chat' } | { kind: 'room'; from: string; row?: string; joinHistoryOrder?: JoinHistoryPosition }
 
 export type SerializedPointerOrder =
   | { role: 'exact'; timestamp: number; tiebreak: SerializedCacheOrderKey }
@@ -108,6 +108,7 @@ export interface PointerSource extends Pick<MessageRowRef, 'ownArchiveId' | 'own
   /** Sender's JID, required for room ordering. */
   from?: string
   timestamp: Date
+  joinHistoryOrder?: JoinHistoryOrder
   /**
    * The message's XEP-0359 archive id, when it has one.
    *
@@ -170,6 +171,17 @@ export function hasFloorResolutionEvidence(
   )
 }
 
+/** Resolve an overlapping replay's position without changing the saved row identity. */
+export function refreshRoomReplayPointer(pointer: ReadPointer, messages: readonly PointerSource[]): ReadPointer {
+  const current = pointer.order
+  if (current.role !== 'exact' || current.tiebreak.kind !== 'room') return pointer
+  const key = current.tiebreak
+  const candidates = messages.filter(message => message.id === key.id && message.from === key.from
+    && +message.timestamp === current.timestamp)
+  const order = refreshedRoomReplayPosition(current, candidates.map(message => exactPosition(message, 'room')))
+  return order ? { order, identity: pointer.identity } : pointer
+}
+
 /**
  * Fill an older room order's missing archive discriminator from its own unique row.
  * This preserves the saved identity and millisecond, so activation can resolve the
@@ -183,8 +195,12 @@ export function resolveRoomReadPointerOrder(
 ): ReadPointer {
   const current = pointer.order
   const message = messages[index]
-  if (!message || current.role !== 'exact' || current.tiebreak.kind !== 'room'
-    || current.tiebreak.row !== undefined || pointer.identity.state !== 'addressable') return pointer
+  if (!message || current.role !== 'exact' || current.tiebreak.kind !== 'room') return pointer
+  if (message.joinHistoryOrder && message.id === current.tiebreak.id && message.from === current.tiebreak.from) {
+    const refreshed = refreshRoomReplayPointer(pointer, messages)
+    if (refreshed !== pointer) return refreshed
+  }
+  if (current.tiebreak.row !== undefined || pointer.identity.state !== 'addressable') return pointer
 
   const order = exactPosition(message, 'room')
   const ref = pointerRowRef(pointer)
@@ -371,7 +387,9 @@ export function serializeReadPointer(pointer: ReadPointer): SerializedReadPointe
             timestamp: order.timestamp,
             tiebreak:
               order.tiebreak.kind === 'room'
-                ? { kind: 'room', from: order.tiebreak.from, ...(order.tiebreak.row !== undefined ? { row: order.tiebreak.row } : {}) }
+                ? { kind: 'room', from: order.tiebreak.from,
+                    ...(order.tiebreak.row !== undefined ? { row: order.tiebreak.row } : {}),
+                    ...(order.tiebreak.joinHistoryOrder && { joinHistoryOrder: order.tiebreak.joinHistoryOrder }) }
                 : { kind: 'chat' },
           }
         : { role: 'floor', timestamp: order.timestamp },
@@ -406,8 +424,13 @@ function hydrateCacheOrderKey(
   const k = raw as Record<string, unknown>
   if (k.kind === 'chat') return { kind: 'chat', id: messageId }
   if (k.kind === 'room' && typeof k.from === 'string') {
+    const history = k.joinHistoryOrder
+    if (history !== undefined && (!Array.isArray(history) || history.length !== 2
+      || typeof history[0] !== 'string' || !/^\d*$/.test(history[0])
+      || !Number.isSafeInteger(history[1]) || history[1] <= 0)) return undefined
     return { kind: 'room', from: k.from, id: messageId, ...(occupantId ? { occupantId } : {}),
-      ...(typeof k.row === 'string' && k.row.length > 0 ? { row: k.row } : {}) }
+      ...(typeof k.row === 'string' && k.row.length > 0 ? { row: k.row } : {}),
+      ...(history !== undefined && { joinHistoryOrder: [history[0], history[1]] }) }
   }
   return undefined
 }

@@ -1002,6 +1002,7 @@ export class XMPPClient {
         this.profile.invalidateOccupantProfiles(roomJid, nick)
       })
       this.subscribe('room:joined', ({ roomJid, joined }) => {
+        this.messages.setJoinHistoryReplay(roomJid, joined)
         if (!joined) this.profile.invalidateOccupantProfiles(roomJid)
       })
       this.subscribe('room:updated', ({ roomJid, updates }) => {
