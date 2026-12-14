@@ -56,6 +56,12 @@ and record the candidate artifact before separate device signing and install.
 
 ### Locked build checks
 
+The provider graph gate checks the default and qualified builds independently.
+Default graphs must exclude AWS-LC. Qualified graphs must include the same
+`aws-lc-rs` and `aws-lc-sys` versions from the app lockfile, including when Cargo
+resolves the notification extension from its standalone lockfile. This checks
+resolution, not which providers a binary links or uses at runtime.
+
 ```sh
 node --test scripts/mobile-hybrid-config.test.mjs
 root=apps/fluux/src-tauri

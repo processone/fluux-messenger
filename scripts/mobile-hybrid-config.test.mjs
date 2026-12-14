@@ -27,28 +27,48 @@ function linkedVersions(manifest, target, features) {
   return Object.fromEntries([...versions].map(([name, values]) => [name, [...values].sort()]))
 }
 
-// FLM-1529: check the effective locked target graphs, including the separate
-// extension manifest that is not covered by the app's Cargo feature unification.
-test('mobile Dev excludes AWS-LC and opted-in ARM64 candidates use the locked provider', () => {
+function baselineProviders() {
   const { packages: [extension] } = JSON.parse(execFileSync('cargo', [
     'metadata', '--locked', '--no-deps', '--format-version', '1', '--manifest-path', nse,
   ], { encoding: 'utf8' }))
   const rustlsPin = extension.dependencies.find(({ name }) => name === 'rustls')?.req ?? ''
   // The extension manifest owns the exact pin; both lockfiles must resolve it.
   assert.match(rustlsPin, /^=\d+\.\d+\.\d+$/, 'notification extension must pin rustls exactly')
-  const expected = { ring: ['0.17.14'], rustls: [rustlsPin.slice(1)] }
-  const ios = defaultFeatures('ios')
-  const android = defaultFeatures('android')
-  for (const [manifest, target, baseline, candidate] of [
-    [app, 'aarch64-apple-ios', ios, 'ios-level3-qualified'],
-    [app, 'aarch64-apple-ios-sim', ios, 'ios-level3-qualified'],
-    [nse, 'aarch64-apple-ios', [], 'level3-qualified'],
-    [app, 'aarch64-linux-android', android, 'android-level3-qualified'],
-  ]) {
-    const build = `${manifest} (${target})`
-    assert.deepEqual(linkedVersions(manifest, target, baseline), expected, `${build} defaults`)
-    assert.deepEqual(linkedVersions(manifest, target, [...baseline, candidate]), {
-      ...expected, 'aws-lc-rs': ['1.19.0'], 'aws-lc-sys': ['0.47.0'],
-    }, `${build} candidate`)
+  return { ring: ['0.17.14'], rustls: [rustlsPin.slice(1)] }
+}
+
+function lockedAwsLcProviders() {
+  const lock = readFileSync(`${native}/Cargo.lock`, 'utf8')
+  // One reference for both manifests lets lock maintenance update the pair
+  // without allowing the standalone extension to resolve a different version.
+  return Object.fromEntries(['aws-lc-rs', 'aws-lc-sys'].map(name => {
+    const entry = new RegExp(`^\\[\\[package\\]\\]\\r?\\nname = "${name}"\\r?\\nversion = "([^"]+)"$`, 'gm')
+    const versions = [...lock.matchAll(entry)].map(([, version]) => version)
+    assert.equal(versions.length, 1, `app lockfile must contain exactly one ${name}`)
+    return [name, versions]
+  }))
+}
+
+const ios = defaultFeatures('ios')
+const android = defaultFeatures('android')
+const mobileBuilds = [
+  [app, 'aarch64-apple-ios', ios, 'ios-level3-qualified'],
+  [app, 'aarch64-apple-ios-sim', ios, 'ios-level3-qualified'],
+  [nse, 'aarch64-apple-ios', [], 'level3-qualified'],
+  [app, 'aarch64-linux-android', android, 'android-level3-qualified'],
+]
+
+// Contract: docs/MOBILE_HYBRID_QUALIFICATION.md#locked-build-checks.
+test('default mobile graphs contain only ring and the pinned rustls', () => {
+  const expected = baselineProviders()
+  for (const [manifest, target, baseline] of mobileBuilds) {
+    assert.deepEqual(linkedVersions(manifest, target, baseline), expected, `${manifest} (${target}) defaults`)
+  }
+})
+
+test('qualified mobile graphs agree on the locked providers', () => {
+  const expected = { ...baselineProviders(), ...lockedAwsLcProviders() }
+  for (const [manifest, target, baseline, candidate] of mobileBuilds) {
+    assert.deepEqual(linkedVersions(manifest, target, [...baseline, candidate]), expected, `${manifest} (${target}) candidate`)
   }
 })
