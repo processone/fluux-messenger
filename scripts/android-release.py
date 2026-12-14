@@ -18,6 +18,7 @@ PACKAGE = "net.processone.fluux"
 LABEL = "Fluux Messenger"
 MIN_SDK = 24
 PAGE_SIZE = 16 * 1024
+SIGNING_PASSWORDS = {"FLUUX_ANDROID_KEYSTORE_PASSWORD", "FLUUX_ANDROID_KEY_PASSWORD"}
 PROJECT = Path("apps/fluux/src-tauri/gen/android")
 APK_OUTPUTS = PROJECT / "app/build/outputs/apk"
 TAG = re.compile(r"v(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})(?:-(alpha|beta|rc)\.([1-9][0-9]?))?")
@@ -38,9 +39,12 @@ def version(tag):
     return tag[1:], code
 
 
-def run(*command):
-    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+def run(*command, signing=False):
+    env = os.environ if signing else {key: value for key, value in os.environ.items() if key not in SIGNING_PASSWORDS}
+    result = subprocess.run(command, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False, env=env)
     if result.returncode:
+        if signing:
+            raise ValueError("apksigner failed to sign the APK")
         raise ValueError(f"{Path(command[0]).name} failed: {result.stderr.strip() or result.stdout.strip()}")
     return result.stdout.strip()
 
@@ -196,7 +200,7 @@ def sign(tools, tag, unsigned, signed, keystore, alias, fingerprint):
         # API 24+ supports v2 signatures; disabling v1 keeps the original ZIP payload comparable.
         run(tools / "apksigner", "sign", "--ks", keystore, "--ks-key-alias", alias,
             "--ks-pass", "env:FLUUX_ANDROID_KEYSTORE_PASSWORD", "--key-pass", "env:FLUUX_ANDROID_KEY_PASSWORD",
-            "--v1-signing-enabled", "false", "--v4-signing-enabled", "false", "--out", candidate, aligned)
+            "--v1-signing-enabled", "false", "--v4-signing-enabled", "false", "--out", candidate, aligned, signing=True)
         verify(tools, tag, unsigned, candidate, fingerprint)
         # Linking within the destination directory exposes complete bytes without overwriting an existing file.
         os.link(candidate, signed)
@@ -206,6 +210,8 @@ def sign(tools, tag, unsigned, signed, keystore, alias, fingerprint):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
+    version_check = commands.add_parser("version")
+    version_check.add_argument("tag")
     config = commands.add_parser("configure")
     config.add_argument("tag")
     config.add_argument("commit")
@@ -222,7 +228,10 @@ def main():
             operation.add_argument("keystore", type=Path)
             operation.add_argument("alias")
     args = parser.parse_args()
-    if args.command == "configure":
+    if args.command == "version":
+        name, code = version(args.tag)
+        print(f"{name} {code}")
+    elif args.command == "configure":
         configure(args.tag, args.commit, args.config)
     elif args.command == "collect":
         collect(args.tools, args.tag, args.unsigned)

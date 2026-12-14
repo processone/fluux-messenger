@@ -254,6 +254,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000 } = {}) {
         observed.assets.set(asset.id,delivered)
         observed.release.assets.push(asset)
         observed.releaseRequests.push({ method: request.method, path: request.url, bodyDigest:createHash('sha256').update(bytes).digest('hex') })
+        if (mode === 'lost-android-upload-response' && name.endsWith('_Android_arm64.apk')) { request.socket.destroy(); return }
         return json(asset,201)
       }
       if (request.method === 'POST' && request.url === `/repos/${enrollment.repository}/releases`) {

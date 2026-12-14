@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { checkedReleaseSource, productionClient } from './release-production.mjs'
 import { releaseAssets, workflowRepository } from './update-channel-contract.mjs'
 import { RELEASE_PRODUCERS } from './stage-release-artifacts.mjs'
+import { unsignedAndroidApk, verifyAndroidCandidate } from './android-release-run.mjs'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 function keys(value, expected) {
@@ -62,7 +63,9 @@ async function successfulJobs(client, env) {
   throw new Error('Workflow job evidence exceeds bound')
 }
 
-export async function uploadReleaseArtifacts(root, env = process.env) {
+export async function uploadReleaseArtifacts(root, env = process.env, verifyAndroid = (path, context) => {
+  verifyAndroidCandidate(unsignedAndroidApk(context.ANDROID_UNSIGNED_INPUT, context), path, context)
+}) {
   if (env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true') throw new Error('Metadata continuation cannot upload release artifacts')
   directory(root)
   const source = checkedReleaseSource(env)
@@ -79,9 +82,24 @@ export async function uploadReleaseArtifacts(root, env = process.env) {
     const completed = jobs.filter(job => job.name === owner.name && job.head_sha === env.GITHUB_WORKFLOW_SHA)
     if (!completed.length || completed.some(job => !Number.isSafeInteger(job.run_attempt) || job.run_attempt < 1)) throw new Error('Successful producer job missing')
     const latestAttempt = Math.max(...completed.map(job => job.run_attempt))
+    if (producer === 'android-arm64') {
+      const current = completed.filter(job => job.run_attempt === latestAttempt)
+      if (current.length !== 1 || !Number.isSafeInteger(current[0].id) || current[0].id < 1) throw new Error('Successful Android signing job ambiguous')
+    }
     const matches = candidates.filter(artifact => artifact.manifest.producer === producer && artifact.manifest.runAttempt === latestAttempt)
     if (matches.length !== 1) throw new Error('Successful producer artifact missing or ambiguous')
     selected.push(matches[0])
+  }
+  const android = selected.find(artifact => artifact.manifest.producer === 'android-arm64')
+  const [apk] = android.manifest.files
+  if (String(android.manifest.runAttempt) !== env.ANDROID_SIGN_ATTEMPT || apk.sha256 !== env.ANDROID_SIGNED_SHA256) {
+    throw new Error('Signed Android artifact binding mismatch')
+  }
+  await verifyAndroid(join(android.filesRoot, apk.name), env)
+  const priorApk = (await reader.records()).find(({record}) => record.scope.producer === 'android-arm64'
+    && record.request.host === 'uploads.github.com')
+  if (priorApk && (priorApk.record.request.bodySha256 !== apk.sha256 || priorApk.record.request.bytes !== apk.size)) {
+    throw new Error('Owned Android APK bytes changed')
   }
   // Validate every producer before the first release upload; only the final job owns the sequential release-write path.
   for (const artifact of selected) {
