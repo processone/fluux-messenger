@@ -21,7 +21,8 @@ import { xml } from '@xmpp/client'
 import type { Element } from '@xmpp/client'
 import { BaseModule } from './BaseModule'
 import { getBareJid } from '../jid'
-import { NS_PUBSUB, NS_NICK, NS_OPENPGP_PUBLIC_KEYS, NS_BOOKMARKS, NS_MDS, NS_CONVERSATIONS, NS_SAVED_MESSAGES, NS_PINNED_CONVERSATIONS } from '../namespaces'
+import { NS_PUBSUB, NS_AVATAR_METADATA, NS_NICK, NS_OPENPGP_PUBLIC_KEYS, NS_BOOKMARKS, NS_MDS, NS_CONVERSATIONS, NS_SAVED_MESSAGES, NS_PINNED_CONVERSATIONS } from '../namespaces'
+import { isExplicitlyEmptyAvatarMetadata, ownAvatarKeyForSender } from './avatarMetadata'
 import { parseMdsItems } from './Mds'
 import { parseConversationsItem } from './ConversationSync'
 import { parseSavedItems } from './SavedMessages'
@@ -114,7 +115,7 @@ export class PubSub extends BaseModule {
     const node = items.attrs.node
 
     // XEP-0084: User Avatar (Metadata)
-    if (node === 'urn:xmpp:avatar:metadata') {
+    if (node === NS_AVATAR_METADATA) {
       this.handleAvatarMetadata(bareFrom, items)
     }
 
@@ -313,7 +314,7 @@ export class PubSub extends BaseModule {
 
   private handleAvatarMetadata(bareFrom: string, items: Element): void {
     const item = items.getChild('item')
-    const metadata = item?.getChild('metadata', 'urn:xmpp:avatar:metadata')
+    const metadata = item?.getChild('metadata', NS_AVATAR_METADATA)
     const info = metadata?.getChild('info')
 
     if (info) {
@@ -322,8 +323,8 @@ export class PubSub extends BaseModule {
         // Emit event for Profile module to fetch avatar data
         this.deps.emit('avatarMetadataUpdate', bareFrom, hash)
       }
-    } else if (item) {
-      // XEP-0084 removal uses metadata without info; also accept an empty item.
+    } else if (item && (!ownAvatarKeyForSender(bareFrom, this.deps.getCurrentJid()) || isExplicitlyEmptyAvatarMetadata(metadata))) {
+      // An empty item is a legacy contact fallback; only explicit XEP-0084 metadata clears our profile.
       this.deps.emit('avatarMetadataUpdate', bareFrom, null)
     }
   }
