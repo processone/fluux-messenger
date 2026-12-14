@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { assertAndroidReleaseRef, assertUnsignedAndroidArtifact, offlineAndroidRequest, unsignedAndroidApk } from './android-release-run.mjs'
+import { assertAndroidReleaseRef, assertReviewedReleaseWorkflow, assertUnsignedAndroidArtifact, offlineAndroidRequest, unsignedAndroidApk } from './android-release-run.mjs'
 import { releaseAssets } from './update-channel-contract.mjs'
 
 const source = '9df23a0a0da81ea9d6488c39046f9003e4feddae'
@@ -48,6 +48,21 @@ test('dispatch supports different workflow and tagged source commits but rejects
   rules.rules.push({type:'deletion'})
   responses.delete('/git/ref/tags/v0.19.1')
   await assert.rejects(assertAndroidReleaseRef(read, base, source, tagRulesetId), /404/)
+})
+
+// Intent: metadata continuation retains reviewed-workflow authority without enrolling a legacy tag in Android signing.
+test('metadata continuation requires protected reviewed main, not Android enrollment or tag-push authority', async () => {
+  const legacy = {...base, RELEASE_TAG:'v0.19.1-alpha.32'}
+  const head = {name:'main',protected:true,commit:{sha:workflow}}
+  const read = async path => {
+    assert.equal(path, '/branches/main')
+    return head
+  }
+  await assert.doesNotReject(assertReviewedReleaseWorkflow(read, legacy))
+  await assert.rejects(assertReviewedReleaseWorkflow(read, {...legacy,GITHUB_EVENT_NAME:'push'}), /Unapproved/)
+  await assert.rejects(assertReviewedReleaseWorkflow(read, {...legacy,GITHUB_REF_PROTECTED:'false'}), /Unapproved/)
+  head.protected = false
+  await assert.rejects(assertReviewedReleaseWorkflow(read, legacy), /main ref unavailable or unprotected/)
 })
 
 // Intent: a signer rerun can use its retained build attempt but must not take another run's unsigned bytes.

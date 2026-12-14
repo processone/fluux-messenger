@@ -974,8 +974,9 @@ Published releases cannot receive replacement assets.
 Publication records a metadata disposition in its journal intent. Ordinary
 published reruns perform no writes, even if activation or bridge variables have
 changed. A metadata interruption after acknowledged publication remains pending.
-Only an explicit `workflow_dispatch` with `resume_metadata: true` may continue
-the recorded parent, bridge and state/feed digests. The creator and publisher reject
+Only an explicit `workflow_dispatch` from protected `main` with
+`resume_metadata: true` may continue the recorded parent, bridge and state/feed
+digests. The creator and publisher reject
 this mode for absent or draft releases before writing; producers skip a published
 release, and the uploader refuses metadata-only mode. A receipt-owned
 publication that recorded only desktop and web assets keeps its original inventory

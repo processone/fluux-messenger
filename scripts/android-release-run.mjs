@@ -14,17 +14,31 @@ const SHA256 = /^[a-f0-9]{64}$/
 const ID = /^[1-9][0-9]*$/
 const APK_LIMIT = 256 * 1024 * 1024
 
+export async function assertReviewedReleaseWorkflow(client, env, taggedSource) {
+  const workflow = `${env.GITHUB_REPOSITORY}/.github/workflows/release.yml@`
+  const dispatch = env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_REF === 'refs/heads/main'
+  const tagPush = OID.test(taggedSource) && env.GITHUB_EVENT_NAME === 'push'
+    && env.GITHUB_REF === `refs/tags/${env.RELEASE_TAG}` && env.GITHUB_WORKFLOW_SHA === taggedSource
+  if (!OID.test(env.GITHUB_WORKFLOW_SHA) || env.GITHUB_REF_PROTECTED !== 'true' || !(dispatch || tagPush)
+      || env.GITHUB_WORKFLOW_REF !== workflow + env.GITHUB_REF) throw new Error('Unapproved release workflow ref')
+  const head = await client('/branches/main')
+  if (head.name !== 'main' || head.protected !== true || !OID.test(head.commit?.sha)) throw new Error('Reviewed main ref unavailable or unprotected')
+  if (head.commit.sha !== env.GITHUB_WORKFLOW_SHA) {
+    const comparison = await client(`/compare/${env.GITHUB_WORKFLOW_SHA}...${head.commit.sha}?per_page=1`)
+    if (comparison.status !== 'ahead' || comparison.merge_base_commit?.sha !== env.GITHUB_WORKFLOW_SHA) {
+      throw new Error('Release workflow is not part of reviewed main')
+    }
+  }
+}
+
 export async function assertAndroidReleaseRef(client, env, source, tagRulesetId = POLICY.tagRulesetId) {
   const tag = env.RELEASE_TAG
   releaseIdentity(tag)
   execFileSync('python3', ['-B', PYTHON, 'version', tag], { stdio: ['ignore', 'ignore', 'inherit'] })
-  const ref = `refs/tags/${tag}`
-  const workflow = `${env.GITHUB_REPOSITORY}/.github/workflows/release.yml@`
-  if (!OID.test(source) || !OID.test(env.GITHUB_WORKFLOW_SHA) || env.GITHUB_REF_PROTECTED !== 'true'
-      || !(env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_REF === ref && env.GITHUB_WORKFLOW_SHA === source
-          || env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_REF === 'refs/heads/main')
-      || env.GITHUB_WORKFLOW_REF !== workflow + env.GITHUB_REF) throw new Error('Unapproved Android release workflow ref')
   if (!Number.isSafeInteger(tagRulesetId) || tagRulesetId < 1) throw new Error('Android release tag ruleset is not enrolled')
+  if (!OID.test(source)) throw new Error('Invalid Android release source')
+  await assertReviewedReleaseWorkflow(client, env, source)
+  const ref = `refs/tags/${tag}`
   // The rules API exposes effective branch rules, not effective tag rules. Require a reviewed repository-local tag ruleset.
   const ruleset = await client(`/rulesets/${tagRulesetId}?includes_parents=false`)
   const condition = ruleset.conditions?.ref_name
@@ -45,14 +59,6 @@ export async function assertAndroidReleaseRef(client, env, source, tagRulesetId 
     object = annotated.object
   }
   if (object?.type !== 'commit' || object.sha !== source) throw new Error('Android release tag source changed')
-  const head = await client('/branches/main')
-  if (head.name !== 'main' || head.protected !== true || !OID.test(head.commit?.sha)) throw new Error('Reviewed main ref unavailable or unprotected')
-  if (head.commit.sha !== env.GITHUB_WORKFLOW_SHA) {
-    const comparison = await client(`/compare/${env.GITHUB_WORKFLOW_SHA}...${head.commit.sha}?per_page=1`)
-    if (comparison.status !== 'ahead' || comparison.merge_base_commit?.sha !== env.GITHUB_WORKFLOW_SHA) {
-      throw new Error('Android signing workflow is not part of reviewed main')
-    }
-  }
 }
 
 export function apkSha256(path) {
@@ -131,6 +137,9 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         await assertAndroidReleaseRef(githubClient(env.GITHUB_TOKEN), env, source)
         break
       }
+      case 'metadata-ref':
+        await assertReviewedReleaseWorkflow(githubClient(env.GITHUB_TOKEN), env)
+        break
       case 'unsigned-binding':
         await assertUnsignedAndroidArtifact(githubClient(env.GITHUB_TOKEN), env)
         break

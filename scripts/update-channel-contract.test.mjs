@@ -240,10 +240,14 @@ test('release upload configuration remains draft-only and the actual final condi
     ANDROID_RELEASE_KEY_PASSWORD: 'FLUUX_ANDROID_KEY_PASSWORD',
     ANDROID_OFFLINE_HANDOFF_READ_TOKEN: 'HANDOFF_TOKEN',
   }
+  const bindings = env => Object.entries(env || {}).filter(([key, value]) => Object.values(protectedSecrets).includes(key)
+    || Object.keys(protectedSecrets).some(secret => key === secret || /\bsecrets\b/.test(value) && String(value).includes(secret)))
+  assert.deepEqual(bindings(workflow.env), [], 'Protected Android secrets must not reach the workflow environment')
+  for (const [job, config] of Object.entries(workflow.jobs)) {
+    assert.deepEqual(bindings(config.env), [], `Protected Android secrets must not reach the ${job} job environment`)
+  }
   const exposures = Object.entries(workflow.jobs).flatMap(([job, {steps}]) => steps.flatMap(step =>
-    Object.entries(step.env || {}).filter(([key, value]) => Object.values(protectedSecrets).includes(key)
-      || Object.keys(protectedSecrets).some(secret => String(value).includes(`secrets.${secret}`)))
-      .map(([key, value]) => [job, step.name, key, value])))
+    bindings(step.env).map(([key, value]) => [job, step.name, key, value])))
   assert.deepEqual(exposures, [
     ['sign-android','Receive the custodian-signed APK','HANDOFF_TOKEN','${{ secrets.ANDROID_OFFLINE_HANDOFF_READ_TOKEN }}'],
     ['sign-android','Align and sign with the protected Android key','ANDROID_KEYSTORE_BASE64','${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}'],
@@ -260,6 +264,7 @@ test('release upload configuration remains draft-only and the actual final condi
     'rename-assets': [
       'node scripts/android-release-run.mjs tag "$RELEASE_COMMIT"\nnode scripts/android-release-run.mjs unsigned-binding\nprintf \'ANDROID_UNSIGNED_INPUT=%s/fluux-unsigned\\n\' "$RUNNER_TEMP" >> "$GITHUB_ENV"',
       'node scripts/upload-release-artifacts.mjs release-inputs',
+      'node scripts/android-release-run.mjs metadata-ref',
       'node scripts/rename-release-assets.js "$RELEASE_TAG"',
     ],
   }
@@ -285,6 +290,8 @@ test('release upload configuration remains draft-only and the actual final condi
     }
   }
   const final = workflow.jobs['rename-assets']
+  const continuation = final.steps.find(step => step.run === 'node scripts/android-release-run.mjs metadata-ref')
+  assert.equal(continuation.if, "env.DESKTOP_UPDATE_METADATA_CONTINUATION == 'true'")
   const condition = final.if.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)
   const allowed = new Function('needs', `return (${condition})`)
   const needs = Object.fromEntries(final.needs.map(job => [job,{result:'success'}]))
