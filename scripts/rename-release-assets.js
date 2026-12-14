@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNewName } from './release-asset-names.mjs'
-import { assertBetaFirstScope, verifyBetaFirstState } from './beta-first-publisher.mjs'
+import { isBetaFirstTag, isProductionBetaFirstTag, verifyBetaFirstLatest, verifyBetaFirstState } from './beta-first-publisher.mjs'
 import { productionClient, githubClient, assertMetadataContinuation } from './release-production.mjs'
 export { githubClient }
 import { releaseIdentity, releaseAssets, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, METADATA_BRANCH, PLATFORMS } from './update-channel-contract.mjs'
@@ -26,31 +26,33 @@ async function upload(client, release, name, bytes) {
   return client.uploadOwned(name, bytes)
 }
 
-async function metadataPlan(client, manifest, {repository, bridgeVersion, parent, betaFirst}) {
+async function metadataPlan(client, manifest, {bridgeVersion, parent, betaFirst}) {
+  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
   const readMetadata = async name => {
     const file = await client(`/contents/${name}?ref=${parent}`)
-    return JSON.parse(Buffer.from(file.content, 'base64').toString('utf8'))
+    return Buffer.from(file.content, 'base64').toString('utf8')
   }
-  const current = await readMetadata('state.json')
+  const currentBytes = await readMetadata('state.json')
+  const current = JSON.parse(currentBytes)
   if (betaFirst) {
-    const feed = await readMetadata('beta.json')
-    const latest = await client('/releases/latest', 'GET', undefined, false, true)
-    verifyBetaFirstState(repository, manifest.version, current, feed, latest)
+    const feedBytes = await readMetadata('beta.json')
+    await verifyBetaFirstState(client, manifest.version, current, JSON.parse(feedBytes),
+      {parent, stateDigest:digest(currentBytes), betaDigest:digest(feedBytes)})
   }
   const next = advanceMetadata(current, manifest, bridgeVersion, {betaFirst})
   const identity = releaseIdentity(`v${manifest.version}`)
   if (identity.kind !== 'stable' && identity.kind !== 'alpha' && !next.bridge && !betaFirst) throw new Error('Stable bridge must publish before Beta activation')
   const state = JSON.stringify(next, null, 2) + '\n'
   const beta = JSON.stringify(next.paused || !next.beta ? {version:'0.0.0', platforms:{}} : next.beta, null, 2) + '\n'
-  const digest = bytes => createHash('sha256').update(bytes).digest('hex')
   return { changed: JSON.stringify(current) !== JSON.stringify(next), state, beta,
-    disposition: {mode:'advance', parent, bridgeVersion:bridgeVersion || null, stateDigest:digest(state), betaDigest:digest(beta), ...(betaFirst ? {betaFirst:true} : {})} }
+    disposition: {mode:'advance', parent, bridgeVersion:bridgeVersion || null, stateDigest:digest(state), betaDigest:digest(beta)} }
 }
 
 export async function publishRelease(client, tag, {publicKey, bridgeVersion, channelsEnabled = false, betaFirstTag, resumeMetadata = false, repository = workflowRepository()} = {}) {
   repository = workflowRepository(repository)
   if (client.repository && client.repository !== repository) throw new Error('Repository destination mismatch')
   const identity = releaseIdentity(tag)
+  const betaFirst = isProductionBetaFirstTag(repository, tag)
   let release = await client.ownedRelease()
   assertMetadataContinuation(release, resumeMetadata)
   if (!release) throw new Error('Release draft not found')
@@ -94,8 +96,12 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
     // A normal published rerun is read-only, even if activation variables changed after publication.
     if (!resumeMetadata || disposition.mode === 'none') return manifest
     if (records.some(claim => claim.record.request.method === 'PATCH' && claim.record.request.path === `/repos/${repository}/git/refs/heads/${METADATA_BRANCH}`)) return manifest
-    plan = await metadataPlan(client, manifest, {...disposition, repository})
+    if (betaFirst && (disposition.bridgeVersion !== null || (await client(`/git/ref/heads/${METADATA_BRANCH}`)).object.sha !== disposition.parent)) {
+      throw new Error('Beta-first continuation does not match the recorded metadata parent or scope')
+    }
+    plan = await metadataPlan(client, manifest, {...disposition, betaFirst})
     if (Object.keys(plan.disposition).some(key => plan.disposition[key] !== disposition[key])) throw new Error('Publication metadata disposition changed')
+    if (betaFirst) verifyBetaFirstLatest(await client('/releases/latest', 'GET', undefined, false, true))
   } else {
     const lines = release.assets.filter(asset => !['latest.json', 'SHA512SUMS'].includes(asset.name)).sort((a,b) => a.name.localeCompare(b.name))
       .map(asset => {
@@ -117,21 +123,23 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
         || deliveredSums.toString().split('\n').filter(line => line.endsWith(`  ${apkName}`)).join('\n') !== `${apkDigest}  ${apkName}`) {
       throw new Error('Android APK checksum readback mismatch')
     }
-    const betaFirst = Boolean(betaFirstTag)
-    if (betaFirst) {
-      assertBetaFirstScope(repository, tag)
-      if (!channelsEnabled || betaFirstTag !== tag || bridgeVersion) throw new Error('Beta-first requires exact tag enablement without a configured bridge')
+    if (!betaFirst && isBetaFirstTag(tag) && betaFirstTag === tag) {
+      throw new Error('Beta-first activation is restricted to the production repository')
+    }
+    if (betaFirst && (!channelsEnabled || betaFirstTag !== tag || bridgeVersion)) {
+      throw new Error('Beta-first requires exact tag enablement without a configured bridge')
     }
     if (channelsEnabled) {
       const branch = await client(`/git/ref/heads/${METADATA_BRANCH}`, 'GET', undefined, false, true)
       if (!branch) throw new Error('Initialize empty channel metadata during the separately authorized activation step')
-      plan = await metadataPlan(client, manifest, {repository, bridgeVersion, betaFirst, parent:branch.object.sha})
+      plan = await metadataPlan(client, manifest, {bridgeVersion, betaFirst, parent:branch.object.sha})
       if (betaFirst && (await client(`/git/ref/heads/${METADATA_BRANCH}`)).object.sha !== plan.disposition.parent) {
         throw new Error('Beta-first metadata parent changed before publication')
       }
       if (!plan.changed) plan = undefined
     }
     const latest = await client('/releases/latest', 'GET', undefined, false, true)
+    if (betaFirst) verifyBetaFirstLatest(latest)
     const newerStable = identity.kind === 'stable' && (!latest || compareVersions(identity.version, releaseIdentity(latest.tag_name).version) >= 0)
     await client(`/releases/${release.id}`, 'PATCH', {
       draft:false, prerelease:identity.kind !== 'stable', make_latest:newerStable ? 'true' : 'false',

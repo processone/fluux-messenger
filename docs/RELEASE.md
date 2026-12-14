@@ -470,8 +470,10 @@ marketing version. The desktop release jobs run
 `node scripts/desktop-release-identity.mjs "$RELEASE_TAG"` before packaging.
 
 macOS keeps numeric `X.Y.Z` marketing and bundle versions. Both Windows installer
-types use `X.Y.(64*Z + slot)` from the Stable bridge onward: Beta slots 1–31,
-release-candidate slots 32–62, final slot 63. Overflow is rejected. The metadata
+types use `X.Y.(64*Z + slot)` for channel-aware releases: Beta slots 1–31,
+release-candidate slots 32–62, final slot 63. The pre-bridge pilot already uses
+this mapping: `0.19.1-beta.1` uses `0.19.65`, `0.19.1-beta.2` uses `0.19.66`,
+and the Stable bridge uses `0.19.127`. Overflow is rejected. The metadata
 ledger rejects assigning an already used package number to another eligible
 version. Alpha stays manual and retains legacy base-version packaging; it is not
 an updater candidate. App identifiers, Windows upgrade code and data paths do not
@@ -557,14 +559,17 @@ Do not set the next tag until the first release and its metadata are verified.
 
 The first tag requires the empty initialized metadata and Stable `0.19.0` as
 GitHub latest. The second requires the first Beta offer, its watermark and its
-sole Windows package ledger entry, with `beta.json` matching the persisted offer.
-The publisher refuses paused or unexpected state, a different tag or repository,
-and any recorded bridge. Both releases use the normal verified draft publisher,
+sole Windows package ledger entry. The protected beta.1 publication and ref
+receipts must match the current metadata commit and both file digests.
+The pilot refuses paused or unexpected state, a wrong repository or tag
+selection, and any recorded bridge. Other releases ignore the pilot selection.
+Both releases use the normal verified draft publisher,
 never become GitHub latest, and never write a Stable manifest or bridge record.
 
 If publication succeeded but the metadata ref did not advance, reconcile the
 release and receipts before using explicit metadata continuation. It uses the
-original recorded pilot plan and parent, not the current configuration; never
+reviewed scope and the original parent and file digests, not the current
+configuration; never
 rewind the metadata branch or retry an uncertain write. Clear
 `DESKTOP_UPDATE_BETA_FIRST_TAG` before the separately approved Stable bridge and
 use the normal bridge procedure above. Once the bridge is recorded, pilot

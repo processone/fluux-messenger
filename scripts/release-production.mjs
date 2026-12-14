@@ -122,14 +122,19 @@ export function githubClient(token, repository = workflowRepository(), { journal
   }
   client.repository = repository
   client.scope = scope && Object.freeze({ ...scope })
-  client.records = async () => {
+  const verifiedClaims = async () => {
     if (!journal || !scope) fail('Journal-backed release writer required')
     const state = await journal.inspect({fresh:false})
     if (state.claims.some(claim => !claim.receipt)) fail('Release journal has an unresolved operation')
-    const records = state.claims.filter(claim => claim.record.scope.tag === scope.tag)
+    return state.claims
+  }
+  client.records = async () => {
+    const records = (await verifiedClaims()).filter(claim => claim.record.scope.tag === scope.tag)
     if (records.some(claim => claim.record.scope.source !== scope.source)) fail('Release source changed')
     return records
   }
+  client.metadataReceipts = async tag => (await verifiedClaims()).filter(({record}) =>
+    record.scope.tag === tag && record.scope.producer === 'publisher' && record.request.method === 'PATCH')
   const publicationReceipt = (records, releaseId) => records.find(({record, receipt}) =>
     record.scope.producer === 'publisher' && record.request.method === 'PATCH'
     && record.request.path === `/repos/${repository}/releases/${releaseId}` && receipt.id === releaseId)

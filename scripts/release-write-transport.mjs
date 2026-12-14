@@ -339,10 +339,9 @@ function operationKey(scope, intent) {
 }
 function validatePublication(value) {
   if (value?.mode === 'none') return exactKeys(value, ['mode'])
-  exactKeys(value, ['mode', 'parent', 'bridgeVersion', 'stateDigest', 'betaDigest', ...(value.betaFirst === undefined ? [] : ['betaFirst'])])
+  exactKeys(value, ['mode', 'parent', 'bridgeVersion', 'stateDigest', 'betaDigest'])
   if (value.mode !== 'advance' || !OID.test(value.parent) || !DIGEST.test(value.stateDigest) || !DIGEST.test(value.betaDigest)
-      || value.bridgeVersion !== null && typeof value.bridgeVersion !== 'string'
-      || value.betaFirst !== undefined && (value.betaFirst !== true || value.bridgeVersion !== null)) ledgerFailure('publication-disposition-invalid')
+      || value.bridgeVersion !== null && typeof value.bridgeVersion !== 'string') ledgerFailure('publication-disposition-invalid')
   if (value.bridgeVersion !== null) releaseIdentity(`v${value.bridgeVersion}`)
 }
 function validateReceipt(receipt, claim) {
