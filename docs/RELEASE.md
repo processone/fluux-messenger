@@ -20,11 +20,17 @@ unsigned artifacts, invalid signatures or missing timestamps must fail the job
 before upload. Verify the application and both MSI and NSIS installers.
 
 The Windows job builds the commit resolved from the protected release tag and
-passes a separate signing overlay from the exact workflow revision. On a manual
-dispatch this lets the reviewed workflow fix the bundler invocation without
-moving the tag or replacing its `sign-windows.ps1` hook. In that overlay, keep
-`signCommand` structured and `%1` as a bare array element: Tauri substitutes
+uses the signing overlay and verifier from the exact workflow revision. On a
+manual dispatch this lets the reviewed workflow fix the signing invocation and
+verification without moving the tag or replacing its `sign-windows.ps1` hook.
+Keep `signCommand` structured and `%1` as a bare array element: Tauri substitutes
 only that exact token and passes a path with spaces as one argument.
+
+The verifier checks both outer installers before extracting them with the
+runner's 7-Zip, without running either installer. It checks the signed app in
+each payload, not the loose executable that Tauri restores after bundling. It
+also requires a valid, timestamped NSIS uninstaller: the compiler can continue
+after that signing command fails. A failed check blocks staging.
 
 Authenticode trust is separate from the full-version Tauri updater signatures;
 both are required. The separate unsigned Windows Test Build workflow is not a

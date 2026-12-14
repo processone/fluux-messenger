@@ -1,75 +1,68 @@
+param(
+    [Parameter(Mandatory)]
+    [string]$BundleDirectory
+)
+
 Set-StrictMode -Version Latest
-$ErrorActionPreference = "Stop"
-$signingRequired = $env:WINDOWS_CODE_SIGNING_REQUIRED -eq "true"
+$ErrorActionPreference = 'Stop'
 
-$releaseDirectory = Join-Path $PSScriptRoot "target/release"
-$applicationPath = Join-Path $releaseDirectory "fluux.exe"
-$nsisDirectory = Join-Path $releaseDirectory "bundle/nsis"
-$msiDirectory = Join-Path $releaseDirectory "bundle/msi"
-
-if (-not (Test-Path -LiteralPath $applicationPath -PathType Leaf)) {
-    throw "Expected Windows application executable was not produced: '$applicationPath'."
-}
-
-$nsisInstallers = @(Get-ChildItem -LiteralPath $nsisDirectory -Filter "*.exe" -File -ErrorAction SilentlyContinue)
-$msiInstallers = @(Get-ChildItem -LiteralPath $msiDirectory -Filter "*.msi" -File -ErrorAction SilentlyContinue)
-
-if ($nsisInstallers.Count -eq 0) {
-    throw "No NSIS installer was produced in '$nsisDirectory'."
-}
-if ($msiInstallers.Count -eq 0) {
-    throw "No MSI installer was produced in '$msiDirectory'."
-}
-
-$artifacts = @((Get-Item -LiteralPath $applicationPath)) + $nsisInstallers + $msiInstallers
-$installers = $nsisInstallers + $msiInstallers
-$authenticodeIssues = @()
-
-foreach ($installer in $installers) {
-    $updaterSignaturePath = "$($installer.FullName).sig"
-    if (-not (Test-Path -LiteralPath $updaterSignaturePath -PathType Leaf)) {
-        throw "No Tauri updater signature was produced for '$($installer.FullName)'."
+function Get-SingleFile {
+    param([string]$Directory, [string]$Pattern, [switch]$Recurse)
+    $files = @(Get-ChildItem -LiteralPath $Directory -Filter $Pattern -File -Recurse:$Recurse)
+    if ($files.Count -ne 1) {
+        throw "Expected exactly one '$Pattern' in '$Directory'; found $($files.Count)."
     }
-    if ((Get-Item -LiteralPath $updaterSignaturePath).Length -eq 0) {
-        throw "The Tauri updater signature is empty: '$updaterSignaturePath'."
-    }
+    return $files[0].FullName
 }
 
-foreach ($artifact in $artifacts) {
-    $signature = Get-AuthenticodeSignature -LiteralPath $artifact.FullName
+function Assert-Authenticode {
+    param([string]$Path, [string]$Artifact)
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
     if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::Valid) {
-        if ($signature.Status -ne [System.Management.Automation.SignatureStatus]::NotSigned) {
-            throw "'$($artifact.FullName)' contains a non-valid Authenticode signature: $($signature.Status) ($($signature.StatusMessage))"
-        }
-
-        $authenticodeIssues += "Authenticode verification failed for '$($artifact.FullName)': $($signature.Status) ($($signature.StatusMessage))"
-        continue
+        throw "Authenticode verification failed for ${Artifact}: $($signature.Status) ($($signature.StatusMessage))"
     }
-    if ($null -eq $signature.SignerCertificate) {
-        $authenticodeIssues += "No Authenticode signer certificate was found for '$($artifact.FullName)'."
-        continue
+    if ($null -eq $signature.SignerCertificate -or $null -eq $signature.TimeStamperCertificate) {
+        throw "Missing Authenticode signer or timestamp for $Artifact."
     }
-    if ($null -eq $signature.TimeStamperCertificate) {
-        $authenticodeIssues += "No Authenticode timestamp was found for '$($artifact.FullName)'."
-        continue
-    }
-
-    Write-Host "Verified $($artifact.FullName)"
-    Write-Host "  Signer: $($signature.SignerCertificate.Subject)"
-    Write-Host "  Thumbprint: $($signature.SignerCertificate.Thumbprint)"
+    Write-Host "Verified Authenticode signature and timestamp: $Artifact"
 }
 
-if ($authenticodeIssues.Count -gt 0) {
-    if ($signingRequired) {
-        throw "Windows signature verification failed:`n$($authenticodeIssues -join "`n")"
+function Expand-Package {
+    param([string]$Archive, [string]$Destination, [string]$Type, [string[]]$Members)
+    & $sevenZip x -y -bso0 -bsp0 "-t$Type" "-o$Destination" $Archive @Members
+    if ($LASTEXITCODE -ne 0) {
+        throw "Could not extract '$Archive' (7-Zip exit code $LASTEXITCODE)."
     }
-
-    foreach ($issue in $authenticodeIssues) {
-        Write-Warning $issue
-    }
-    Write-Warning "WINDOWS_CODE_SIGNING_REQUIRED is false; unsigned Windows artifacts will be published."
-} else {
-    Write-Host "Verified $($artifacts.Count) Authenticode-signed artifacts."
 }
 
-Write-Host "Verified $($installers.Count) Tauri updater signatures."
+$msi = Get-SingleFile (Join-Path $BundleDirectory 'msi') '*.msi'
+$nsis = Get-SingleFile (Join-Path $BundleDirectory 'nsis') '*.exe'
+foreach ($installer in $msi, $nsis) {
+    $signatureFile = Get-Item -LiteralPath "$installer.sig"
+    if ($signatureFile.Length -eq 0) {
+        throw "The Tauri updater signature is empty: '$installer.sig'."
+    }
+}
+Assert-Authenticode $msi 'MSI installer'
+Assert-Authenticode $nsis 'NSIS installer'
+
+$sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+$scratch = [System.IO.Directory]::CreateTempSubdirectory('fluux-windows-signatures-').FullName
+try {
+    # Tauri restores the unsigned loose EXE. WiX embeds the signed application as File Id="Path" in app.cab.
+    $msiDirectory = Join-Path $scratch 'msi'
+    Expand-Package $msi $msiDirectory 'Compound' @('app.cab')
+    Expand-Package (Join-Path $msiDirectory 'app.cab') $msiDirectory 'Cab' @('Path')
+    $msiApp = Join-Path $msiDirectory 'fluux.exe'
+    Move-Item -LiteralPath (Join-Path $msiDirectory 'Path') -Destination $msiApp
+    Assert-Authenticode $msiApp 'MSI application payload'
+
+    $nsisDirectory = Join-Path $scratch 'nsis'
+    # Opening the outer PE instead can hide the installer stub from the NSIS extractor.
+    Expand-Package $nsis $nsisDirectory 'Nsis'
+    Assert-Authenticode (Get-SingleFile $nsisDirectory 'fluux.exe' -Recurse) 'NSIS application payload'
+    # NSIS can keep an unsigned uninstaller when the finalizer returns an error.
+    Assert-Authenticode (Get-SingleFile $nsisDirectory 'uninstall.exe' -Recurse) 'NSIS uninstaller payload'
+} finally {
+    Remove-Item -LiteralPath $scratch -Recurse -Force
+}

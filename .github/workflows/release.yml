@@ -220,13 +220,15 @@ jobs:
           ref: ${{ needs.create-release.outputs.release_commit }}
           persist-credentials: false
 
-      - name: Checkout the reviewed Windows signing overlay
+      - name: Checkout the reviewed Windows signing policy
         uses: actions/checkout@v7
         with:
-          # A dispatch can repair the signing command without changing the protected tag.
+          # A dispatch can repair the signing command and release gate without changing the protected tag.
           ref: ${{ github.workflow_sha }}
           path: release-workflow
-          sparse-checkout: apps/fluux/src-tauri/tauri.release-signing.conf.json
+          sparse-checkout: |
+            apps/fluux/src-tauri/tauri.release-signing.conf.json
+            apps/fluux/src-tauri/verify-windows-signatures.ps1
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -238,6 +240,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
           test "$(git -C release-workflow rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
           test -f release-workflow/apps/fluux/src-tauri/tauri.release-signing.conf.json
+          test -f release-workflow/apps/fluux/src-tauri/verify-windows-signatures.ps1
 
       - name: Setup Node.js
         uses: actions/setup-node@v7
@@ -293,9 +296,9 @@ jobs:
             Write-Host "The signing hook produced no log; it was never invoked."
           }
 
-      - name: Check Windows Authenticode signatures
-        shell: powershell
-        run: apps/fluux/src-tauri/verify-windows-signatures.ps1
+      - name: Verify Windows installers and their payloads
+        shell: pwsh
+        run: release-workflow/apps/fluux/src-tauri/verify-windows-signatures.ps1 -BundleDirectory apps/fluux/src-tauri/target/release/bundle
 
       - name: Bind updater signatures to full Desktop version
         shell: bash
