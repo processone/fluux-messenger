@@ -19,12 +19,14 @@ creator output cannot turn this gate off. Missing signing credentials, an
 unavailable signing service, unsigned artifacts, invalid signatures or missing
 timestamps must fail the job before upload.
 
-The Windows job builds the commit resolved from the protected release tag. The
-signed path uses the overlay and verifier from the exact workflow revision. On a
-manual dispatch this lets the reviewed workflow fix the signing invocation and
-verification without moving the tag or replacing its `sign-windows.ps1` hook.
-Keep `signCommand` structured and `%1` as a bare array element: Tauri substitutes
-only that exact token and passes a path with spaces as one argument.
+The Windows job builds the commit resolved from the protected release tag. It
+stages from the exact reviewed workflow revision, which also supplies the signing
+overlay and verifier for the signed path. The Windows stager reads Git HEAD in
+the tagged build checkout and refuses to stage if it differs from the creator's
+verified commit. On a manual dispatch this lets the reviewed workflow repair
+staging or signing without moving the tag or replacing its `sign-windows.ps1`
+hook. Keep `signCommand` structured and `%1` as a bare array element: Tauri
+substitutes only that exact token and passes a path with spaces as one argument.
 
 The verifier checks both outer installers before extracting them with the
 runner's 7-Zip, without running either installer. It checks the signed app in
