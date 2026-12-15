@@ -8,8 +8,8 @@
 # actually meet — absent credentials, an absent CLI, a CLI that fails, and a CLI
 # that reports success without producing a signature.
 #
-# The bundler runs the hook as `powershell.exe -File ... "%1"` with stdout and
-# stderr piped into the bundler. That exact combination — Windows PowerShell,
+# The bundler runs the hook under Windows PowerShell with stdout and stderr
+# piped into the bundler. That exact combination — Windows PowerShell,
 # not pwsh, with redirected output — is what turns a native command's stderr
 # into an error record, so the tests reproduce it rather than calling the hook
 # in-process, where the hazard does not exist.
