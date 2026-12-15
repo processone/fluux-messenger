@@ -13,14 +13,14 @@ checks. GitHub installers retain their own update path.
 
 ## Windows production signing
 
-Public release jobs require Windows code signing unconditionally. The release
-workflow sets `WINDOWS_CODE_SIGNING_REQUIRED=true`; a repository variable cannot
-turn this gate off. Missing signing credentials, an unavailable signing service,
-unsigned artifacts, invalid signatures or missing timestamps must fail the job
-before upload. Verify the application and both MSI and NSIS installers.
+Public release jobs require Windows Authenticode signing by default. The signed
+build sets `WINDOWS_CODE_SIGNING_REQUIRED=true`; a repository variable or missing
+creator output cannot turn this gate off. Missing signing credentials, an
+unavailable signing service, unsigned artifacts, invalid signatures or missing
+timestamps must fail the job before upload.
 
-The Windows job builds the commit resolved from the protected release tag and
-uses the signing overlay and verifier from the exact workflow revision. On a
+The Windows job builds the commit resolved from the protected release tag. The
+signed path uses the overlay and verifier from the exact workflow revision. On a
 manual dispatch this lets the reviewed workflow fix the signing invocation and
 verification without moving the tag or replacing its `sign-windows.ps1` hook.
 Keep `signCommand` structured and `%1` as a bare array element: Tauri substitutes
@@ -32,9 +32,19 @@ each payload, not the loose executable that Tauri restores after bundling. It
 also requires a valid, timestamped NSIS uninstaller: the compiler can continue
 after that signing command fails. A failed check blocks staging.
 
-Authenticode trust is separate from the full-version Tauri updater signatures;
-both are required. The separate unsigned Windows Test Build workflow is not a
-production release or evidence of trusted signing.
+Only `v0.19.1-beta.1` in the production repository builds both MSI and NSIS
+without the signing overlay, Azure CLI or credentials, or the Authenticode gate.
+Windows will show an unsigned-publisher warning for these installers. The final
+writer uses the completed Windows build's signing result: it adds the warning
+to the release and Beta update notes for the unsigned build only. A missing
+creator decision selects the signed build, and a missing Windows build result
+blocks Beta asset uploads. The writer refuses edited draft notes before
+publication and checks published Beta notes against their publication receipt.
+
+Full-version Tauri updater signatures remain mandatory on both installers,
+including for this exception. Apple notarization and separate release approval
+also remain required. The separate unsigned Windows Test Build workflow is not
+a production release or evidence of trusted signing.
 
 ## macOS communication profile and update check
 
@@ -519,7 +529,8 @@ Merging this implementation does not activate Beta. Do not initialize the metada
 branch, change release variables, publish tags or use signing material without
 separate release approval. The normal activation path below requires native
 qualification. A limited opt-in evaluation may explicitly defer missing evidence
-under the policy described below; it does not bypass signing or release approval.
+under the policy described below; it does not bypass the signing policy above
+or release approval.
 
 1. With approval, initialize `desktop-update-metadata` in the same project with
    `state.json` containing `{"paused":false,"beta":null,"packages":{}}` and
