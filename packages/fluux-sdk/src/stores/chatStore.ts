@@ -84,6 +84,7 @@ import { backfillArchiveIds, sortMessagesByTimestamp } from './shared/messageArr
 import { archiveMoment, revivesArchivedConversation } from './shared/archiveRevival'
 import { noteSavedCopyChanged } from './savedStore'
 import { timedActivation } from '../utils/measure'
+import { isDiagnosticObserved, publishDiagnostic, type ChatOpenStageDiagnostic } from '../diagnostics/channel'
 import { raceDeadline } from '../utils/deadline'
 
 const STORAGE_KEY_BASE = 'xmpp-chat-storage'
@@ -213,6 +214,10 @@ function conversationIdsByActivity(
 // call can't overwrite a newer activation when it finally resolves
 let activationToken = 0
 
+type ChatOpenStage = ChatOpenStageDiagnostic['stage']
+type ReportChatOpenStage = (stage: ChatOpenStage) => void
+const chatOpenStageEvent = (event: ChatOpenStageDiagnostic) => event
+
 type ReadContextLoader = (conversationId: string, marker: string, isCurrent: () => boolean) => Promise<void>
 const readContextLoaders = new Set<{ ownsConnection: () => boolean; load: ReadContextLoader }>()
 
@@ -224,6 +229,7 @@ export function registerChatReadContextLoader(ownsConnection: () => boolean, loa
 
 async function hydrateSyncedChatReadContext(
   id: string, startingRead: ConversationMetadata | undefined, activationCurrent: () => boolean,
+  reportStage?: ReportChatOpenStage,
 ): Promise<void> {
   const readMeta = () => chatStore.getState().conversationMeta.get(id)
   const initial = startingRead?.pendingRemoteDisplayedStanzaId ? startingRead : readMeta()
@@ -263,9 +269,11 @@ async function hydrateSyncedChatReadContext(
       if (!loader) return
       attempted.add(marker)
       // An earlier legacy alias can temporarily park the farther pending marker.
+      reportStage?.('archive-start')
       await loader.load(id, marker, () => current() &&
         (target() === marker || readMeta()?.displacedRemoteDisplayedStanzaId === marker))
       if (!current()) return
+      reportStage?.('archive-end')
       if (target() === marker) await chatReadTracker.resolvePendingFromCache(id, { afterWrite: true })
     }
   }
@@ -2475,7 +2483,14 @@ export const chatStore = createStore<ChatState>()(
 
       activateConversation: timedActivation('roomOpen:chat', async (id) => {
         const token = ++activationToken
+        const reportStage: ReportChatOpenStage | undefined = isDiagnosticObserved('chat-open-stage')
+          ? stage => publishDiagnostic('chat-open-stage', chatOpenStageEvent, {
+            kind: 'chat-open-stage', activation: token, stage,
+          })
+          : undefined
         set({ activationTarget: id })
+        // Publish after the target is set so the UI can correlate the click without passing an ID through diagnostics.
+        reportStage?.('start')
         let readContext: { anchor: MessageRowRef; through: number } | undefined
         if (id) {
           const currentEntity = captureChatCacheRead(id)
@@ -2485,13 +2500,16 @@ export const chatStore = createStore<ChatState>()(
             if (token === activationToken && get().activationTarget === id) {
               set({ activationPending: false, activationTarget: null })
             }
+            reportStage?.('cancel')
             return true
           }
           // Signal the hydration window so the UI can hold a neutral surface
           // instead of flashing the empty state while the cache read is in flight.
           const startingRead = get().conversationMeta.get(id)
           set({ activationPending: true })
+          reportStage?.('cache-start')
           await get().loadMessagesFromCache(id, { limit: 100 })
+          reportStage?.('cache-end')
           // A newer activation started while the cache read was in flight: it owns
           // the pending flag now, so bail without clearing it.
           if (activationCancelled()) return
@@ -2533,7 +2551,9 @@ export const chatStore = createStore<ChatState>()(
           foldOnce('latest slice')
 
           if (syncedOpening) {
-            await hydrateSyncedChatReadContext(id, startingRead, activationCurrent)
+            reportStage?.('context-start')
+            await hydrateSyncedChatReadContext(id, startingRead, activationCurrent, reportStage)
+            reportStage?.('context-end')
             if (activationCancelled()) return
           }
 
@@ -2551,7 +2571,9 @@ export const chatStore = createStore<ChatState>()(
           if (pointerRow) {
             const loaded = get().messages.get(id) ?? []
             if (findMessageRowIndex(loaded, pointerRow) === -1) {
+              reportStage?.('cache-start')
               await get().loadMessagesAroundFromCache(id, pointerRow)
+              reportStage?.('cache-end')
               if (activationCancelled()) return
               // Retry against the post-load slice: it may now contain both the
               // local pointer and remote marker needed for archive-index ordering.
@@ -2571,6 +2593,7 @@ export const chatStore = createStore<ChatState>()(
         }
         // Set active and clear pending atomically (same React commit) so the view
         // swaps straight from loading surface to content with no empty-state frame.
+        reportStage?.('activate')
         get().setActiveConversation(id, readContext)
         set({ activationPending: false })
       }),

@@ -1,4 +1,5 @@
 import { startSlowMomentLogs } from './utils/startSlowMomentLogs'
+import { installChatOpenTiming } from './utils/chatOpenTiming'
 import { enableSlowMomentSampling } from './components/conversation/slowMomentSwitch'
 import { startBadgeDiagnostics } from './utils/badgeDiagnostics'
 import { ShareInbox } from './components/ShareInbox'
@@ -101,6 +102,7 @@ if (params.get('slowMoments') === '1') {
   enableSlowMomentSampling()
 }
 startSlowMomentLogs()
+if (__FLUUX_ANOMALY__ && params.get('chatOpenTiming') === '1') installChatOpenTiming()
 
 // Query-param seam: ?density=compact/comfortable drives the store via setDensityMode
 // so the avatar size (store-driven) and the CSS spacing (data-density attribute, set

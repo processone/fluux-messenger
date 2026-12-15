@@ -5,6 +5,7 @@ import type { Message } from '../core/types'
 import * as cache from '../utils/messageCache'
 import { _resetStorageScopeForTesting, setStorageScopeJid } from '../utils/storageScope'
 import { chatStore, registerChatReadContextLoader } from './chatStore'
+import { subscribeDiagnostics, type ChatOpenStageDiagnostic } from '../diagnostics/channel'
 import { _resetForTesting as resetThrottledStorage } from './shared/throttledStorage'
 
 const { _resetDBForTesting, saveMessages } = cache
@@ -38,6 +39,39 @@ describe('opening at a synced read position (FLM-1479 review)', () => {
   afterEach(() => {
     resetThrottledStorage()
     _resetDBForTesting()
+  })
+
+  it('reports the archive wait separately from cache hydration and view release for Dev chat timing', async () => {
+    // Dev chat timing decision: the diagnostic must tell a slow archive reply from a slow local read.
+    const latest = row('entrance', 44, 'The side entrance is open.')
+    await saveMessages('chat', [latest])
+    chatStore.getState().applyRemoteDisplayed(peer, 'archive-departure')
+    const started = signal()
+    const reply = signal()
+    const events: ChatOpenStageDiagnostic[] = []
+    const unsubscribe = subscribeDiagnostics(event => {
+      if (event.kind === 'chat-open-stage') events.push(event)
+    }, { kinds: ['chat-open-stage'] })
+    const unregister = registerChatReadContextLoader(() => true, async () => {
+      started.send()
+      await reply.received
+    })
+    const opening = chatStore.getState().activateConversation(peer)
+    try {
+      await Promise.race([started.received, opening])
+      expect(events.map(event => event.stage)).toEqual([
+        'start', 'cache-start', 'cache-end', 'context-start', 'archive-start',
+      ])
+      reply.send()
+      await opening
+      expect(events.slice(5).map(event => event.stage)).toEqual(['archive-end', 'context-end', 'activate'])
+      expect(new Set(events.map(event => event.activation)).size).toBe(1)
+    } finally {
+      reply.send()
+      unregister()
+      unsubscribe()
+      await opening
+    }
   })
 
   it('lands after the farther marker when an older position is published during its archive lookup', async () => {
