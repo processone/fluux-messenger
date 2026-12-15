@@ -323,9 +323,11 @@ export function resolveRoomMentionColors(
 ): ReadonlyMap<string, string> {
   const colors = new Map([...knownRoomNicks(room, identities)]
     .map(nick => [nick, resolveNickColor(nick, room, contactsByJid, isDarkMode, identities)]))
-  const previousEntries = previous ? [...previous] : []
-  if (previous && colors.size === previous.size && [...colors].every(([nick, color], index) =>
-    previousEntries[index][0] === nick && previousEntries[index][1] === color)) return previous
+  // Compared by nick, not by position: knownRoomNicks orders absent senders by last activity, so
+  // every arrival from one reorders the map without changing any colour, and a position-wise
+  // comparison would hand every visible row a new map to re-render with.
+  if (previous && colors.size === previous.size && [...colors].every(([nick, color]) =>
+    previous.get(nick) === color)) return previous
   return colors
 }
 

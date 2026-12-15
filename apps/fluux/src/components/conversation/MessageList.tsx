@@ -13,7 +13,7 @@ import { latestJumpVisible } from './fabVisibility'
  * docs/2026-07-23-scroll-positioning-contract.md.
  */
 import { findMessageRowIndex } from '@fluux/sdk'
-import { useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle, type ReactNode } from 'react'
+import { memo, useState, useMemo, useRef, useEffect, useLayoutEffect, useCallback, useImperativeHandle, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { BaseMessage } from '@fluux/sdk'
 import { useMessageCopyFormatter, useMessageRangeSelection } from '@/hooks'
@@ -106,6 +106,31 @@ function noteRealWidthBucket(conversationId: string, realWidthPx: number | undef
 // ============================================================================
 // COMPONENT
 // ============================================================================
+
+interface MessageRowContentProps<T extends BaseMessage> {
+  message: T
+  index: number
+  groupMessages: T[]
+  showNewMarker: boolean
+  renderMessage: MessageListProps<T>['renderMessage']
+  onMediaLoad: () => void
+}
+
+/**
+ * One message's content inside its error boundary. The virtualizer asks React for several renders
+ * per arrival (row measure, scroll write, read-back) while the props that produce the rows stay the
+ * same; memoizing here lets those renders skip every row instead of re-creating each boundary.
+ * `renderMessage` is a fresh closure only when the parent re-renders, which is when rows can change.
+ */
+const MessageRowContent = memo(function MessageRowContent<T extends BaseMessage>({
+  message, index, groupMessages, showNewMarker, renderMessage, onMediaLoad,
+}: MessageRowContentProps<T>) {
+  return (
+    <RegionErrorBoundary region="message" variant="message" resetKey={message}>
+      {renderMessage(message, index, groupMessages, showNewMarker, onMediaLoad)}
+    </RegionErrorBoundary>
+  )
+}) as <T extends BaseMessage>(props: MessageRowContentProps<T>) => ReactNode
 
 export function MessageList<T extends BaseMessage>({
   conversationId,
@@ -840,7 +865,7 @@ export function MessageList<T extends BaseMessage>({
             {item.isFirstNew && (
               <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} labelRef={unreadDividerLabelRef} />
             )}
-            <RegionErrorBoundary region="message" variant="message" resetKey={msg}>{renderMessage(msg, item.indexInGroup, item.groupMessages, item.isFirstNew, handleMediaLoad)}</RegionErrorBoundary>
+            <MessageRowContent message={msg} index={item.indexInGroup} groupMessages={item.groupMessages} showNewMarker={item.isFirstNew} renderMessage={renderMessage} onMediaLoad={handleMediaLoad} />
           </div>
         )
       }
@@ -1023,7 +1048,7 @@ export function MessageList<T extends BaseMessage>({
                     {showNewMarker && (
                       <NewMessageMarker count={dividerCount} provisional={firstNewMessageIsProvisional} />
                     )}
-                    <RegionErrorBoundary region="message" variant="message" resetKey={msg}>{renderMessage(msg, idx, group.messages, showNewMarker, handleMediaLoad)}</RegionErrorBoundary>
+                    <MessageRowContent message={msg} index={idx} groupMessages={group.messages} showNewMarker={showNewMarker} renderMessage={renderMessage} onMediaLoad={handleMediaLoad} />
                   </div>
                 )
               })}
