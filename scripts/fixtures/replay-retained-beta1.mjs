@@ -62,12 +62,16 @@ test('The entry-76 publisher reuses 20 uploads and three renames and advances on
   observed.assets.set(renamedId, corrupted)
   await assert.rejects(publish(), /Retained upload bytes changed/)
   observed.assets.set(renamedId, delivered)
-  provider.mode('retained-stable-feed-drift')
+  provider.mode('retained-late-stable-drift')
   await assert.rejects(publish(), {code:'ledger-retained-beta1-stable-feed-drift'})
+  const [cleanStable, changedStable] = observed.stableReadDigests
+  assert.equal(observed.stableReadDigests.length, 2)
+  assert.equal(cleanStable, policy.feeds.stable)
+  assert.notEqual(changedStable, cleanStable)
   provider.mode('success')
   assert.deepEqual(observed.writeAttempts, [])
   assert.equal(provider.head(), policy.ledgerHead)
-  t.diagnostic('A reverted completed rename, changed binary and changed Stable bytes each stopped before any mutation.')
+  t.diagnostic('A reverted rename, changed binary and late Stable drift each stopped before any mutation. The initial Stable read matched before drift was injected.')
 
   const lagged = new Set()
   provider.ledgerViews((api, current) => {
@@ -95,8 +99,9 @@ test('The entry-76 publisher reuses 20 uploads and three renames and advances on
   }
   assert.deepEqual(observed.releaseRequests.filter(row => row.path.includes('/releases/assets/')).map(row => Number(row.path.split('/').at(-1))), remainingRenames)
   const checksum = observed.release.assets.find(asset => asset.name === 'SHA512SUMS')
-  assert.equal(observed.assets.get(checksum.id).toString(), [...sums].sort(([a],[b]) => a.localeCompare(b))
-    .map(([name,digest]) => `${digest}  ${name}\n`).join(''))
+  const expectedSums = [...sums].sort(([a],[b]) => a.localeCompare(b)).map(([name,digest]) => `${digest}  ${name}\n`).join('')
+  const deliveredChecksum = {id:checksum.id, bytes:Buffer.from(expectedSums)}
+  assert.deepEqual(observed.checksumsBeforePublish, [deliveredChecksum, deliveredChecksum])
   const publicRelease = observed.releaseRequests.at(-1)
   assert.equal(publicRelease.path, releasePath)
   assert.equal(publicRelease.method, 'PATCH')
@@ -130,26 +135,37 @@ test('The entry-76 publisher reuses 20 uploads and three renames and advances on
   ])
   assert.equal(createHash('sha256').update(stableFeed).digest('hex'), policy.feeds.stable)
   t.diagnostic(`Reused 20 asset IDs and three completed renames. Posted only SHA512SUMS. All ${nonLedgerWrites.length} new receipts converged after one stale GraphQL head, without repeating a mutation.`)
-  t.diagnostic(`Draft ${observed.release.id} became a prerelease, local Beta ref advanced to ${provider.metadataHead}, and Stable bytes matched the original digest.`)
+  t.diagnostic(`Read back SHA512SUMS before publishing draft ${observed.release.id}. Only the Beta ref advanced; Stable bytes matched the original digest.`)
 
   t.mock.reset()
-  await t.test('a lost claim response never triggers a repeated append or an asset write', async lostTest => {
-    const lost = await releaseLedgerProvider(lostTest, {tag:pin.tag,
-      retainedBeta1:{objects, bytes, notes, stableFeed, createdAt:observed.release.created_at}})
-    const {scope, workflow} = lost.argumentsFor({producer:'publisher'})
-    const publisher = productionClient('publisher', {...env, GITHUB_TOKEN:lost.token, GITHUB_RUN_ID:scope.runId,
-      GITHUB_WORKFLOW_SHA:workflow.sha, RETAINED_BETA1_WRITER:workflow.sha}, pin.source, lost.enrollment,
-      {head:policy.ledgerHead, previousHead:policy.ledgerPreviousHead})
-    const id = remainingRenames[0]
-    const original = Object.keys(policy.uploads).find(name => policy.uploads[name].id === id)
-    const producer = files.get(original).artifact.manifest.producer
-    const name = releaseAssets(producer, pin.tag, pin.repository).find(file => file.name === original).finalName
-    lost.mode('lost-claim-response')
-    const rename = () => publisher(`/releases/assets/${id}`, 'PATCH', {name})
-    await assert.rejects(rename(), {code:'write-transport-unknown'})
-    await assert.rejects(rename(), {code:'ledger-held'})
-    assert.deepEqual(lost.observed.ledgerAppends.map(row => row.record.type), ['reservation','claim'])
-    assert.deepEqual(lost.observed.writeAttempts.map(row => row.path), ['/graphql','/graphql'])
-    assert.deepEqual(lost.observed.releaseRequests, [])
-  })
+  for (const [mode, code] of [['lost-claim-response', 'write-transport-unknown'],
+    ['stale-claim-readback', 'ledger-retained-beta1-head-not-converged']]) {
+    await t.test(`${mode} holds the committed claim without another append or asset write`, async heldTest => {
+      const held = await releaseLedgerProvider(heldTest, {tag:pin.tag,
+        retainedBeta1:{objects, bytes, notes, stableFeed, createdAt:observed.release.created_at}})
+      const {scope, workflow} = held.argumentsFor({producer:'publisher'})
+      const publisher = productionClient('publisher', {...env, GITHUB_TOKEN:held.token, GITHUB_RUN_ID:scope.runId,
+        GITHUB_WORKFLOW_SHA:workflow.sha, RETAINED_BETA1_WRITER:workflow.sha}, pin.source, held.enrollment,
+        {head:policy.ledgerHead, previousHead:policy.ledgerPreviousHead})
+      const id = remainingRenames[0]
+      const original = Object.keys(policy.uploads).find(name => policy.uploads[name].id === id)
+      const producer = files.get(original).artifact.manifest.producer
+      const name = releaseAssets(producer, pin.tag, pin.repository).find(file => file.name === original).finalName
+      if (mode === 'lost-claim-response') held.mode(mode)
+      else held.ledgerViews((api, current) => {
+        const last = held.observed.ledgerAppends.at(-1)
+        return api === 'graphql' && last?.record.type === 'claim' ? last.record.previousHead : current
+      })
+      const rename = () => publisher(`/releases/assets/${id}`, 'PATCH', {name})
+      await assert.rejects(rename(), {code})
+      await assert.rejects(rename(), {code:'ledger-held'})
+      assert.deepEqual(held.observed.ledgerAppends.map(row => row.record.type), ['reservation','claim'])
+      const [reservation, claim] = held.observed.ledgerAppends
+      assert.equal(held.head(), claim.oid)
+      if (mode === 'stale-claim-readback') assert.deepEqual(held.observed.ledgerHeads.slice(-8),
+        Array.from({length:4}, () => [{api:'rest', oid:claim.oid, after:undefined}, {api:'graphql', oid:reservation.oid, after:null}]).flat())
+      assert.deepEqual(held.observed.writeAttempts.map(row => row.path), ['/graphql','/graphql'])
+      assert.deepEqual(held.observed.releaseRequests, [])
+    })
+  }
 })

@@ -119,10 +119,23 @@ for (const mode of ['missing-ledger', 'protection-drift', 'foreign-integrity-rul
 
 // FLM-1375: a lagging previous head may be read again; it must never be treated as the current head.
 test('the retained publisher waits only for the exact expected protected ledger head', async t => {
-  const f = await releaseLedgerProvider(t, {tag:'v0.19.1-beta.1', retainedBeta1:{}})
+  const f = await releaseLedgerProvider(t, {tag:'v0.19.1-beta.1', retainedBeta1:{historyPageSize:4}})
   const head = deletedDraftHistory.at(-1).sha
   const previousHead = deletedDraftHistory.at(-2).sha
   const journal = new ProtectedReleaseLedger({...f.argumentsFor({producer:'publisher'}), retainedBeta1Fence:{head, previousHead}})
+  let pageLag = true
+  f.ledgerViews((api, current, after) => {
+    if (api === 'graphql' && after && pageLag) {
+      pageLag = false
+      return previousHead
+    }
+    return current
+  })
+  assert.equal((await journal.inspect()).headOid, head)
+  assert.deepEqual(f.observed.ledgerHeads.map(({api, oid, after}) => [api, oid, Boolean(after)]), [
+    ['rest',head,false], ['graphql',head,false], ['graphql',previousHead,true],
+    ['rest',head,false], ['graphql',head,false], ['graphql',head,true],
+  ])
   for (const lagging of [['graphql'], ['rest'], ['rest','graphql']]) {
     const pending = new Set(lagging)
     f.ledgerViews((api, current) => pending.delete(api) ? previousHead : current)
@@ -149,7 +162,7 @@ test('the retained publisher waits only for the exact expected protected ledger 
   await assert.rejects(journal.inspect(), {code:'ledger-retained-beta1-head-drift'})
   assert.deepEqual(f.observed.ledgerHeads.map(({api}) => api), ['rest'])
   assert.deepEqual(f.observed.writeAttempts, [])
-  t.diagnostic('REST-only, GraphQL-only and joint predecessor lag converged; persistent lag stopped after four pairs. Identity and unrelated heads stopped immediately, with no writes.')
+  t.diagnostic('A stale second page restarted from page one. REST-only, GraphQL-only and joint predecessor lag converged; persistent lag stopped after four pairs. Identity and unrelated heads stopped immediately, with no writes.')
 })
 
 for (const mode of ['lost-claim-response', 'partial-append-response']) {

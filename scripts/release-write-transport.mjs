@@ -303,18 +303,16 @@ export async function assertRetainedBeta1StableFeed() {
 }
 
 const verifiedStates = new Map()
-const SNAPSHOT_QUERY = `query ReleaseLedgerSnapshot($owner:String!,$name:String!,$ref:String!,$after:String,$count:Int!,$includeHistory:Boolean!) {
+const SNAPSHOT_QUERY = `query ReleaseLedgerSnapshot($owner:String!,$name:String!,$ref:String!,$head:GitObjectID!,$after:String,$count:Int!,$includeHistory:Boolean!) {
   viewer { id }
   repository(owner:$owner,name:$name) {
     databaseId
-    ref(qualifiedName:$ref) { target {
-      oid
-      ... on Commit { history(first:$count,after:$after) @include(if:$includeHistory) {
-        pageInfo { hasNextPage endCursor }
-        nodes { oid message tree { oid } parents(first:2) { totalCount nodes { oid } }
-          author { user { id } } committer { user { id } } signature { isValid wasSignedByGitHub } }
-      } }
-    } }
+    ref(qualifiedName:$ref) { target { oid } }
+    object(oid:$head) @include(if:$includeHistory) { ... on Commit { history(first:$count,after:$after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { oid message tree { oid } parents(first:2) { totalCount nodes { oid } }
+        author { user { id } } committer { user { id } } signature { isValid wasSignedByGitHub } }
+    } } }
   }
 }`
 const APPEND_MUTATION = `mutation AppendReleaseLedger($input:CreateCommitOnBranchInput!) {
@@ -782,11 +780,12 @@ export class ProtectedReleaseLedger {
     let after = null
     const cursors = new Set()
     while (true) {
-      const { data } = await this.#graphql(SNAPSHOT_QUERY, { owner, name, ref: `refs/heads/${LEDGER_BRANCH}`, after, count:cached ? 1 : 50, includeHistory:!cached || cached.head !== head })
+      // History cursors belong to the immutable commit, not the independently checked live ref.
+      const { data } = await this.#graphql(SNAPSHOT_QUERY, { owner, name, ref: `refs/heads/${LEDGER_BRANCH}`, head, after,
+        count:cached ? 1 : 50, includeHistory:restHead === head && cached?.head !== head })
       const repo = data.repository
       if (data.viewer?.id !== e.actorNodeId || repo?.databaseId !== e.repositoryId) ledgerFailure('ledger-identity-drift')
-      const target = repo.ref?.target
-      const graphHead = target?.oid
+      const graphHead = repo.ref?.target?.oid
       if (expected) {
         if (graphHead !== head && graphHead !== expected.previousHead) ledgerFailure('ledger-retained-beta1-head-drift')
         // Only the known predecessor can be stale. Discard the whole snapshot before polling again.
@@ -797,7 +796,7 @@ export class ProtectedReleaseLedger {
         this.#lastHead = head
         return cached
       }
-      const history = target.history
+      const history = repo.object?.history
       if (!Array.isArray(history?.nodes) || history.nodes.length < 1 || history.nodes.length > 50) ledgerFailure('ledger-history-missing')
       for (const row of history.nodes) {
         if (!OID.test(row?.oid) || !OID.test(row.tree?.oid) || !Array.isArray(row.parents?.nodes)
