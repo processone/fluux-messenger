@@ -1033,6 +1033,10 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
+      - name: Verify the reviewed writer checkout
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_WORKFLOW_SHA"
+
       - name: Checkout the original source as data
         uses: actions/checkout@v7
         with:

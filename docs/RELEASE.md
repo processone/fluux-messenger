@@ -372,7 +372,9 @@ The tag push triggers GitHub Actions. If you need to run the reviewed workflow
 for an existing eligible protected tag, dispatch **Release** from protected
 `main` and enter the tag explicitly. Normal dispatch uses
 `resume_metadata: false`; metadata-only continuation is not a new release. The
-selected tag still supplies the build commit, not the dispatch branch.
+selected tag still supplies the build commit, not the dispatch branch. For the
+interrupted `v0.19.1-beta.1` publication, do not use a normal dispatch; follow
+[the publisher-only recovery](#one-time-publisher-only-recovery-of-beta-1).
 
 ### 8. Verify the Release
 
@@ -1078,37 +1080,27 @@ A visible incomplete reservation or claim holds later operations, including in
 new processes. Do not replay an unknown write, delete a claim, recreate the root,
 or infer ownership from matching names, bytes, object IDs, listings or a 404.
 Recovery requires reconciliation and separately reviewed authority, not a retry.
-The first `v0.19.1-beta.1` reservation is the one reviewed exception: the failed
-run committed it before acquiring a send claim. Its exact row must remain in the
-verified history and cannot be claimed. A new draft attempt must use the same
-request digest. Before reserving it, the writer checks the exact ledger head,
-the failed run’s completion, other Release runs and the authenticated paginated
-release list for overlap or an existing draft. Start only attempt 1 of a fresh,
-separately approved Release dispatch from protected `main` for the existing tag,
-with `resume_metadata: false`; do not rerun the failed tag-push workflow. The new
-reservation still needs its own verified claim and completion receipt.
-A later approved dispatch normally reuses a receipted draft by ID; a missing
-receipt-owned draft stops the writer.
+The first `v0.19.1-beta.1` reservation is a reviewed historical exception: the
+failed run committed it before acquiring a send claim. Its exact row must remain
+in the verified history and cannot be claimed. The approved draft attempt kept
+the same request digest. Before reserving it, the writer checked the exact
+ledger head, failed run, other Release runs and paginated release list. The new
+reservation still required its own verified claim and completion receipt. In
+ordinary operation, a later approved dispatch reuses a receipted draft by ID;
+a missing receipt-owned draft stops the writer.
 
-The deleted first Beta draft `482345344` is a separate, one-time exception. The
-maintainer confirmed deleting it after the draft had been verified empty and
-unpublished. The reviewed writer pins its original receipt, the enrolled
-repository, annotated tag and tagged source. A missing read never authorizes
-replacement on its own. Only after separate approval of the exact merged writer,
-start a fresh Release dispatch from protected `main` for `v0.19.1-beta.1`, with
-`replace_deleted_beta_draft: true` and `resume_metadata: false`. This is a full
-Release run, not a draft-only operation. If the normal gates pass, it can sign
-and publish Beta 1 and advance the Beta feed. Do not rerun an old workflow or
-create a release manually. The writer requires attempt 1,
-unchanged ledger and Stable state, no asset or publication records for the
-original draft, and absence of the deleted ID and tag in authenticated reads
-and the paginated inventory. These checks do not reconstruct unjournaled admin
-activity; the exact exception relies on the maintainer's confirmation and the
-prior empty-draft readback.
-It appends a separately keyed reservation, claim and verified receipt without
-modifying the old records. The replacement uses the same private draft payload,
-with `make_latest: false`; the source tag and update refs are not written by the
-creator. Merging this writer does not dispatch the workflow or create a draft.
+The deleted first Beta draft `482345344` was a one-time exception, already used.
+The maintainer confirmed deleting the verified empty, unpublished draft. The
+reviewed `replace_deleted_beta_draft` dispatch checked the original receipt,
+protected tag, ledger and Stable baselines, and authenticated draft absence
+before creating the receipted replacement `483272609`. A missing read does not
+authorize replacement on its own. The original full build has already run; do
+not use replacement again or create a release manually. The current path is
+[the publisher-only recovery](#one-time-publisher-only-recovery-of-beta-1).
+The replacement appended a separately keyed reservation, claim and verified
+receipt without modifying the old records. It reused the private draft payload
+with `make_latest: false`; the creator did not write the source tag or update
+refs. Merging workflow code does not dispatch the workflow or create a draft.
 
 A fresh reader uses the replacement only when its completion receipt is verified.
 A lost acknowledgement after a committed receipt is reconciled by reading that

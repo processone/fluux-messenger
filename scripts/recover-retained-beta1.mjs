@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { assertProtectedReleaseRef } from './android-release-run.mjs'
 import { checkedReleaseSource, githubClient, productionClient, readTaggedReleaseNotes } from './release-production.mjs'
-import { DELETED_BETA_DRAFT as pin, effectiveDraftClaim, RETAINED_BETA1_JOB } from './release-write-transport.mjs'
+import { assertRetainedBeta1StableFeed, DELETED_BETA_DRAFT as pin, effectiveDraftClaim, RETAINED_BETA1_JOB } from './release-write-transport.mjs'
 import { readStagedArtifact, readStagedBytes, selectStagedArtifacts } from './upload-release-artifacts.mjs'
 import { releaseAssets, releaseProducers, PLATFORMS, verifyUpdaterSignature } from './update-channel-contract.mjs'
 import { publishRelease } from './rename-release-assets.js'
@@ -189,12 +189,31 @@ export async function verifyPublicBaselines(client) {
   const urls = {
     state:`https://raw.githubusercontent.com/${pin.repository}/desktop-update-metadata/state.json`,
     beta:`https://raw.githubusercontent.com/${pin.repository}/desktop-update-metadata/beta.json`,
-    stable:`https://github.com/${pin.repository}/releases/latest/download/latest.json`,
   }
   for (const [name, url] of Object.entries(urls)) {
     const response = await fetch(url, { signal: AbortSignal.timeout(60_000) })
     if (!response.ok || sha256(Buffer.from(await response.arrayBuffer())) !== policy.feeds[name]) fail(`Public ${name} metadata changed`)
   }
+  await assertRetainedBeta1StableFeed()
+}
+
+export async function publishRetainedBeta1(env, reader, selected, taggedNotes, publicKey) {
+  assertRetainedDispatch(env)
+  verifyRetainedUpdaterFiles(selected, publicKey)
+  const fence = {head:policy.ledgerHead}
+  const writer = producer => productionClient(producer, env, pin.source, enrollment, fence)
+  const publisher = writer('publisher')
+  const {reused, pending} = await preflightRetainedDraft(publisher, selected, taggedNotes)
+  fence.pending = Object.freeze(Object.fromEntries(pending.map(({artifact, file}) => [file.name,
+    Object.freeze({producer:artifact.manifest.producer, size:file.size, sha256:file.sha256}),
+  ])))
+  await verifyPublicBaselines(reader)
+  console.log(`Verified ${selected.length} retained archives and ${reused} already-uploaded assets; ${pending.length} producer uploads remain.`)
+  for (const {artifact, file} of pending) {
+    await writer(artifact.manifest.producer).uploadOwned(file.name, readStagedBytes(artifact, file))
+  }
+  await verifyPublicBaselines(reader)
+  return publishRelease(publisher, pin.tag, {publicKey, channelsEnabled:true, betaFirstTag:pin.tag, taggedNotes, windowsInstallerSigning:'unsigned'})
 }
 
 async function verifyHostedContext(reader, env) {
@@ -227,18 +246,7 @@ async function main(mode, root, env) {
     const selected = selectRetainedFiles(resolve(root), output, jobs)
     const taggedNotes = readTaggedReleaseNotes(env)
     const publicKey = JSON.parse(readFileSync('apps/fluux/src-tauri/tauri.conf.json', 'utf8')).plugins.updater.pubkey
-    verifyRetainedUpdaterFiles(selected, publicKey)
-    const fence = {head:policy.ledgerHead}
-    const writer = producer => productionClient(producer, env, pin.source, enrollment, fence)
-    const publisher = writer('publisher')
-    const {reused, pending} = await preflightRetainedDraft(publisher, selected, taggedNotes)
-    await verifyPublicBaselines(reader)
-    console.log(`Verified ${selected.length} retained archives and ${reused} already-uploaded assets; ${pending.length} producer uploads remain.`)
-    for (const {artifact, file} of pending) {
-      await writer(artifact.manifest.producer).uploadOwned(file.name, readStagedBytes(artifact, file))
-    }
-    await verifyPublicBaselines(reader)
-    await publishRelease(publisher, pin.tag, {publicKey, channelsEnabled:true, betaFirstTag:pin.tag, taggedNotes, windowsInstallerSigning:'unsigned'})
+    await publishRetainedBeta1(env, reader, selected, taggedNotes, publicKey)
   } finally {
     rmSync(output, {recursive:true, force:true})
   }

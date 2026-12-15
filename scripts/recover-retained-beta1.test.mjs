@@ -118,15 +118,17 @@ test('ledger admission denies reused uploads, other draft operations and a chang
   const existing = ledger.claims.find(claim => claim.record.scope.producer === 'windows')
   const existingUrl = `https://${existing.record.request.host}${existing.record.request.path}`
   const scope = {...existing.record.scope, runId:String(hosted.base.id + 1)}
+  const pendingName = 'Fluux.Messenger_0.19.65_x64_en-US.msi'
+  const pending = {[pendingName]:{producer:'windows', size:existing.record.request.bytes, sha256:existing.record.request.bodySha256}}
   function admit(producer, url, method, data, publication) {
     const body = Buffer.from(typeof data === 'string' ? data : JSON.stringify(data))
     const intent = releaseWriteIntent({repository, url, method, body, publication,
       contentType:url.startsWith('https://uploads.') ? 'application/octet-stream' : 'application/json'})
-    assertRetainedBeta1Write({...scope, producer}, intent, body)
+    assertRetainedBeta1Write({...scope, producer}, intent, body, pending)
   }
-  assert.doesNotThrow(() => admit('windows', existingUrl.replace('x64-setup.exe', 'x64_en-US.msi'), 'POST', notes))
   const bad = [
     ['windows', existingUrl, 'POST', notes],
+    ['windows', existingUrl.replace('Fluux.Messenger_0.19.65_x64-setup.exe', pendingName), 'POST', notes],
     ['publisher', `${api}/releases`, 'POST', {draft:true, make_latest:'false'}],
     ['publisher', `${api}/releases/assets/${existing.receipt.id}`, 'DELETE', ''],
     ['publisher', `${api}/releases/463729693`, 'PATCH', {draft:false, prerelease:false, make_latest:'true'}],

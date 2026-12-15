@@ -225,7 +225,7 @@ test('release upload configuration remains draft-only and the actual final condi
   const {parse} = createRequire(require.resolve('patch-package/package.json'))('yaml')
   const workflow = parse(readFileSync(new URL('../.github/workflows/release.yml',import.meta.url),'utf8'))
   const writers = Object.entries(workflow.jobs).filter(([,job]) => job.permissions?.contents === 'write')
-  assert.deepEqual(writers.map(([name]) => name), ['create-release','rename-assets'])
+  assert.deepEqual(writers.map(([name]) => name), ['create-release','rename-assets','recover-beta1-publisher'])
   assert.equal(workflow.env.DESKTOP_UPDATE_METADATA_CONTINUATION, "${{ inputs.resume_metadata && 'true' || 'false' }}")
   const creator = workflow.jobs['create-release']
   assert.equal(creator.steps.find(step => step.id === 'check_prerelease').run, 'node scripts/create-release-draft.mjs')
@@ -255,7 +255,10 @@ test('release upload configuration remains draft-only and the actual final condi
     ['sign-android','Align and sign with the protected Android key','FLUUX_ANDROID_KEY_PASSWORD','${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}'],
   ])
   const androidJobs = ['build-android', 'sign-android']
-  const conditionWithNeeds = expression => new Function('needs', `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)})`)
+  const conditionWithNeeds = expression => {
+    const evaluate = new Function('needs', 'github', 'inputs', `return (${expression.replaceAll('always()', 'true').replace(/needs\.([a-z-]+)/g, (_,job) => `needs['${job}']`)})`)
+    return (needs, github = {event_name:'push'}, inputs = {recovery_writer:''}) => evaluate(needs, github, inputs)
+  }
   const createNeeds = (alreadyPublished, androidRequired) => ({'create-release':{outputs:{already_published:alreadyPublished,android_required:androidRequired}}})
   for (const [name,job] of [...producers, ['sign-android', signerJob]]) {
     const allowed = conditionWithNeeds(job.if)
@@ -271,19 +274,26 @@ test('release upload configuration remains draft-only and the actual final condi
       'node scripts/android-release-run.mjs metadata-ref',
       'node scripts/rename-release-assets.js "$RELEASE_TAG"',
     ],
+    'recover-beta1-publisher': [
+      'node scripts/recover-retained-beta1.mjs bind',
+      'node scripts/recover-retained-beta1.mjs publish "$RUNNER_TEMP/retained-beta1-zips"',
+    ],
   }
   for (const [name,job] of writers) {
     const checkouts = job.steps.filter(step => step.uses?.startsWith('actions/checkout@'))
     assert.equal(checkouts[0].with.ref,'${{ github.workflow_sha }}')
     assert.equal(checkouts[0].with['persist-credentials'],false)
     assert.equal(checkouts[1].with.path,'release-source')
-    assert.equal(checkouts[1].with.ref,'refs/tags/${{ env.RELEASE_TAG }}')
+    assert.equal(checkouts[1].with.ref, name === 'recover-beta1-publisher'
+      ? '69131711cb1caa58ab98c96c1607f4fce625b73b' : 'refs/tags/${{ env.RELEASE_TAG }}')
+    assert.equal(checkouts[1].with['persist-credentials'],false)
     assert.equal(job.env.RELEASE_SOURCE_DIRECTORY,'release-source')
     const guard = job.steps.findIndex(step => step.name === 'Verify the reviewed writer checkout')
     const commands = job.steps.filter(step => step.env?.GITHUB_TOKEN)
-    assert.ok(guard >= 0)
+    const tokenSteps = job.steps.filter(step => step.env?.GITHUB_TOKEN || step.with?.['github-token'])
+    assert.ok(guard > job.steps.indexOf(checkouts[0]))
     assert.deepEqual(commands.map(step => step.run.trim()), writeTokenCommands[name])
-    for (const step of commands) assert.ok(job.steps.indexOf(step) > guard)
+    for (const step of tokenSteps) assert.ok(job.steps.indexOf(step) > guard && job.steps.indexOf(step) > job.steps.indexOf(checkouts[1]))
   }
   for (const [name,job] of Object.entries(workflow.jobs).filter(([name]) => name.startsWith('build-'))) {
     assert.equal(job.permissions.contents,'read',name)
@@ -300,6 +310,7 @@ test('release upload configuration remains draft-only and the actual final condi
   const needs = Object.fromEntries(final.needs.map(job => [job,{result:'success'}]))
   needs['create-release'].outputs = createNeeds('false','true')['create-release'].outputs
   assert.equal(allowed(needs),true)
+  assert.equal(allowed(needs,{event_name:'workflow_dispatch'},{recovery_writer:'not-empty'}),false)
   for (const job of final.needs.filter(job => job !== 'create-release')) {
     needs[job].result = 'failure'
     assert.equal(allowed(needs),false,job)
