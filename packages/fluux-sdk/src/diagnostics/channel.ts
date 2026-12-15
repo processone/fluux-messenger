@@ -263,7 +263,16 @@ export interface BadgeDecisionDiagnostic {
   pointerChanged?: boolean
 }
 
+export interface ChatOpenStageDiagnostic {
+  kind: 'chat-open-stage'
+  /** Correlates stages without carrying a conversation identity. */
+  activation: number
+  stage: 'start' | 'cache-start' | 'cache-end' | 'context-start' | 'context-end'
+    | 'archive-start' | 'archive-end' | 'activate' | 'cancel'
+}
+
 export type DiagnosticEvent =
+  | ChatOpenStageDiagnostic
   | BadgeDecisionDiagnostic
   | ApplicationStanzaOutDiagnostic
   | ArchiveMergeDiagnostic
@@ -283,6 +292,7 @@ type DiagnosticIsolators = {
 }
 
 const diagnosticIsolators: DiagnosticIsolators = {
+  'chat-open-stage': (event) => ({ ...event }),
   'badge-decision': (event) => ({ ...event }),
   'application-stanza-out': (event) => ({
     kind: event.kind,
@@ -324,6 +334,7 @@ function createDiagnosticRegistry(): DiagnosticRegistry {
   return {
     catchAll: new Set(),
     byKind: {
+      'chat-open-stage': new Set(),
       'badge-decision': new Set(),
       'application-stanza-out': new Set(),
       'archive-merge': new Set(),
@@ -336,9 +347,13 @@ function createDiagnosticRegistry(): DiagnosticRegistry {
 
 const registry = (diagnosticsGlobal[diagnosticHandlersKey] ??=
   createDiagnosticRegistry()) as DiagnosticRegistry
+// An older SDK entry point can have created this process-wide registry first.
+registry.byKind['chat-open-stage'] ??= new Set()
 
 function isolateDiagnostic(event: DiagnosticEvent): DiagnosticEvent {
   switch (event.kind) {
+    case 'chat-open-stage':
+      return diagnosticIsolators[event.kind](event)
     case 'badge-decision':
       return diagnosticIsolators[event.kind](event)
     case 'application-stanza-out':
@@ -416,6 +431,11 @@ function deliverDiagnostic<K extends DiagnosticKind, S>(
       }
     }
   }
+}
+
+/** @internal Check once before instrumenting a multi-stage operation. */
+export function isDiagnosticObserved(kind: DiagnosticKind): boolean {
+  return registry.catchAll.size > 0 || registry.byKind[kind].size > 0
 }
 
 /**

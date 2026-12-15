@@ -124,6 +124,7 @@ export interface TrafficClient {
  */
 export type DiagnosticObservation =
   | { kind: 'badge-decision' } // Always-shipped journal owns these observations.
+  | { kind: 'chat-open-stage' } // The desktop timing recorder owns these stages; the anomaly journal does not retain them.
   | { kind: 'application-stanza-out'; stanza: ElementLike }
   | { kind: 'archive-merge'; report: ArchiveMergeReport }
   | {
