@@ -64,14 +64,6 @@ export function setupChatSideEffects(
       getBareJid(jid) === getBareJid(connection.jid) && connection.serverInfo?.features?.includes(NS_MAM) === true
   }
   let unregisterReadContextLoader: (() => void) | undefined
-  async function loadReadContext(id: string, marker: string, isCurrent: () => boolean): Promise<void> {
-    if (chatStore.getState().conversations.get(id)?.type !== 'chat') return
-    try {
-      await client.internal.mam.loadConversationReadContext?.(id, marker, () => ownsReadContext() && isCurrent())
-    } catch (error) {
-      if (isCurrent() && !isConnectionError(error)) logInfo('Chat: read context unavailable; opening cached history')
-    }
-  }
 
   /**
    * Triggers MAM fetch for the active conversation if needed.
@@ -191,7 +183,19 @@ export function setupChatSideEffects(
   const unsubscribePhase = client.internal.on('sessionPhase', (next) => {
     phase = next
     unregisterReadContextLoader?.()
-    unregisterReadContextLoader = registerChatReadContextLoader(ownsReadContext, loadReadContext)
+    let registered = true
+    const connectionCurrent = () => registered && phase === next && ownsReadContext()
+    const unregister = registerChatReadContextLoader(connectionCurrent, async (id, marker, isCurrent, deadline) => {
+      if (chatStore.getState().conversations.get(id)?.type !== 'chat') return
+      try {
+        await client.internal.mam.loadConversationReadContext?.(id, marker, isCurrent, connectionCurrent, deadline)
+      } catch (error) {
+        if (connectionCurrent() && isCurrent() && !isConnectionError(error)) {
+          logInfo('Chat: read context unavailable; opening cached history')
+        }
+      }
+    })
+    unregisterReadContextLoader = () => { registered = false; unregister() }
     if (next.kind === 'resumed') {
       if (debug) console.log('[SideEffects] Chat: SM resumption — skipping MAM catchup')
 

@@ -366,11 +366,18 @@ conversation. The sync side effect retains the item and applies it once the
 conversation exists; a marker alone does not create a conversation.
 
 Direct-chat activation first tries to resolve a pending marker from the local
-cache. On a miss, an online client with MAM locates the marked entry by archive
-ID and reads forward from that exact cursor in the peer's archive. It saves the
-entry and the bounded landing page as detached history, preserving archive gaps
-rather than inferring coverage. A publication that resolves to an earlier row
-does not cancel an unresolved marker's lookup. Activation uses one five-second
+cache. On a miss, an online client with MAM reuses verified anchor evidence from
+this account, session and chat, or locates the entry by archive ID. If the
+verified marker is at or behind a resident, exact local read boundary with no
+later known gap, it needs no context page. A verified wrong-chat entry cannot
+hold this chat's pending position or cause another probe on redelivery; a failed
+or inconclusive lookup stays retryable after a short cooldown.
+
+When context is still needed, activation reads forward from the exact cursor in
+the peer's archive. It saves the entry and the bounded landing page as detached
+history, preserving archive gaps rather than inferring coverage. A publication
+that resolves to an earlier row does not cancel an unresolved marker's lookup.
+Activation uses one five-second
 budget and only places the unread divider within the known stretch after the
 synced anchor. If that stretch ends at a gap before any incoming row, the anchor
 is an automatic fallback for this conversation, not a jump that replaces a saved

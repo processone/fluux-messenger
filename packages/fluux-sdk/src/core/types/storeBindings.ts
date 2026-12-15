@@ -182,7 +182,7 @@ export interface ChatBindings {
   setMAMLoading: (conversationId: string, isLoading: boolean, requestId?: string) => void
   setMAMError: (conversationId: string, error: string | null, requestId?: string) => void
   resolveCorrectionReferences?: (conversationId: string, targetId: string, actor: MessageActor) => Promise<CorrectionReferences | null | undefined>
-  saveDateLookupPage?: (conversationId: string, messages: Message[], reachesLive: boolean) => Promise<boolean>
+  saveDateLookupPage?: (conversationId: string, messages: Message[], reachesLive: boolean, stillOpening?: () => boolean) => Promise<boolean>
   reconcileHistoryMessages?: (messages: Message[]) => Promise<Message[]>
 
   /**
@@ -271,8 +271,10 @@ export interface ChatBindings {
    * empty-cache new device.
    */
   getConversationPendingStanzaId?: (conversationId: string) => string | undefined
-  /** XEP-0490: drop a stashed marker the archive proved it no longer holds. */
-  discardPurgedRemoteDisplayed?: (conversationId: string, stanzaId: string) => void
+  /** XEP-0490: drop a stashed marker proven not to name a row in this chat. */
+  discardPurgedRemoteDisplayed?: (conversationId: string, stanzaId: string, sessionCurrent?: () => boolean) => void
+  /** XEP-0490: settle a verified marker when the resident read boundary makes a context page unnecessary. */
+  resolveReadContextBehindBoundary?: (conversationId: string, marker: string, row: Message) => boolean
   /** XEP-0490: order the stashed marker against the message cache. Resolves, once applied, to whether the cache holds it. */
   resolvePendingRemoteDisplayedFromCache?: (conversationId: string) => Promise<boolean>
   /** XEP-0490: order the stashed marker against its archived row, fetched by id. Stores nothing. */

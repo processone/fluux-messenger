@@ -68,6 +68,7 @@ export const chatBindingMethodKeys = [
   'removeMessage',
   'recomputeUnreadForConversation',
   'discardPurgedRemoteDisplayed',
+  'resolveReadContextBehindBoundary',
   'resolvePendingRemoteDisplayedFromCache',
   'placeRemoteDisplayedRow',
   'verifyConversationCoverageBottom',
