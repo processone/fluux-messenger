@@ -512,6 +512,9 @@ test('compact RTL bookmark has its own 24 px slot, visible keyboard focus, and n
   await page.mouse.move(box!.x + 100, box!.y, { steps: 5 })
   await page.mouse.up()
   await expect(marker).toBeVisible()
+  // Drag hold release can restore the live edge before the keyboard action.
+  const list = page.locator('[data-message-list]').filter({ has: row })
+  await expect(list).not.toHaveAttribute('data-message-interaction')
   // Tab cycles app focus zones rather than the controls inside each zone.
   await page.keyboard.press('Tab')
   await marker.focus()
