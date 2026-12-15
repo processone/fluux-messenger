@@ -7,6 +7,7 @@ import { assertRetainedBeta1Write, releaseWriteIntent } from './release-write-tr
 import { selectStagedArtifacts } from './upload-release-artifacts.mjs'
 import hosted from './fixtures/retained-beta1-hosted.json' with { type: 'json' }
 import ledger from './fixtures/retained-beta1-ledger.json' with { type: 'json' }
+import policy from './retained-beta1-policy.json' with { type: 'json' }
 
 const repository = 'processone/fluux-messenger'
 const tag = 'v0.19.1-beta.1'
@@ -87,6 +88,7 @@ test('recovery context refuses incorrect dispatch inputs', () => {
     DESKTOP_UPDATE_BRIDGE_VERSION:'', WINDOWS_INSTALLER_SIGNING:'unsigned'}
   assert.doesNotThrow(() => assertRetainedDispatch(env))
   for (const change of [{GITHUB_RUN_ATTEMPT:'2'}, {GITHUB_EVENT_NAME:'push'}, {RETAINED_BETA1_WRITER:hosted.base.head_sha},
+    {GITHUB_RUN_ID:policy.priorRecoveryRun}, {GITHUB_WORKFLOW_SHA:policy.priorRecoveryWriter, RETAINED_BETA1_WRITER:policy.priorRecoveryWriter},
     {GITHUB_REF_PROTECTED:'false'}, {RELEASE_TAG:'v0.19.0'}, {REPLACE_DELETED_BETA_DRAFT:'true'},
     {DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}, {DESKTOP_UPDATE_BRIDGE_VERSION:'0.19.0'}]) {
     assert.throws(() => assertRetainedDispatch({...env, ...change}), /requires the exact protected-main publisher dispatch/)
@@ -101,7 +103,9 @@ test('a changed ledger head, replacement receipt or draft is refused before asse
   const client = path => { reads.push(path); throw new Error('Unexpected request') }
   client.ownedRelease = async () => { reads.push('ownedRelease'); return draft }
   client.verifiedLedger = async () => ({...ledger, headOid:ledger.claims[1].record.previousHead})
-  await assert.rejects(preflightRetainedDraft(client, [], notes), /ledger head or claim count changed/)
+  await assert.rejects(preflightRetainedDraft(client, [], notes), /ledger head, sequence or complete claim count changed/)
+  client.verifiedLedger = async () => ({...ledger, sequence:ledger.sequence - 1})
+  await assert.rejects(preflightRetainedDraft(client, [], notes), /ledger head, sequence or complete claim count changed/)
   client.verifiedLedger = async () => {
     const state = structuredClone(ledger)
     state.claims[1].receipt.id = state.claims[0].receipt.id
@@ -113,22 +117,22 @@ test('a changed ledger head, replacement receipt or draft is refused before asse
   assert.deepEqual(reads, ['ownedRelease'])
 })
 
-// The publisher may add pending assets and Beta metadata, not resend completed uploads or mutate Stable.
-test('ledger admission denies reused uploads, other draft operations and a changed metadata parent tree', () => {
+// The continuation can finish checksums and Beta metadata, not repeat a receipted write or mutate Stable.
+test('ledger admission denies producer uploads, completed renames and other release operations', () => {
   const existing = ledger.claims.find(claim => claim.record.scope.producer === 'windows')
+  const completedRename = ledger.claims.find(claim => claim.record.request.method === 'PATCH')
   const existingUrl = `https://${existing.record.request.host}${existing.record.request.path}`
   const scope = {...existing.record.scope, runId:String(hosted.base.id + 1)}
-  const pendingName = 'Fluux.Messenger_0.19.65_x64_en-US.msi'
-  const pending = {[pendingName]:{producer:'windows', size:existing.record.request.bytes, sha256:existing.record.request.bodySha256}}
   function admit(producer, url, method, data, publication) {
     const body = Buffer.from(typeof data === 'string' ? data : JSON.stringify(data))
     const intent = releaseWriteIntent({repository, url, method, body, publication,
       contentType:url.startsWith('https://uploads.') ? 'application/octet-stream' : 'application/json'})
-    assertRetainedBeta1Write({...scope, producer}, intent, body, pending)
+    assertRetainedBeta1Write({...scope, producer}, intent, body)
   }
   const bad = [
     ['windows', existingUrl, 'POST', notes],
-    ['windows', existingUrl.replace('Fluux.Messenger_0.19.65_x64-setup.exe', pendingName), 'POST', notes],
+    ['publisher', existingUrl, 'POST', notes],
+    ['publisher', `https://${completedRename.record.request.host}${completedRename.record.request.path}`, 'PATCH', {name:'already-renamed'}],
     ['publisher', `${api}/releases`, 'POST', {draft:true, make_latest:'false'}],
     ['publisher', `${api}/releases/assets/${existing.receipt.id}`, 'DELETE', ''],
     ['publisher', `${api}/releases/463729693`, 'PATCH', {draft:false, prerelease:false, make_latest:'true'}],
