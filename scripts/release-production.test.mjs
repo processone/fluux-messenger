@@ -1,10 +1,11 @@
 import { test } from 'node:test'
 import { createRequire } from 'node:module'
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
-import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, appendFileSync, existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync, writeFileSync, mkdirSync, renameSync, rmSync, appendFileSync, existsSync, copyFileSync, mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, dirname, join, resolve } from 'node:path'
 import { releaseLedgerProvider } from './fixtures/release-ledger-provider.mjs'
 import { releaseWriteIntent } from './release-write-transport.mjs'
 import { productionClient } from './release-production.mjs'
@@ -183,28 +184,80 @@ test('lost creation response keeps the actual production creator held on a fresh
   assert.equal(provider.observed.ledgerAppends.length, 2)
 })
 
-// Intent: Windows staging must read the tagged checkout itself and reject a different source before release writes.
-test('Windows staging binds the checked-out source and both installer/signature formats', async t => {
-  const provider = await releaseLedgerProvider(t)
-  const previous = process.cwd()
-  try {
-    process.chdir(provider.scratch)
-    const paths = ['setup.exe', 'setup.exe.sig', 'installer.msi', 'installer.msi.sig']
-    for (const path of paths) writeFileSync(path, fixtureBytes)
-    const env = {...context(provider, 'build-windows'), GIT_DIR: join(provider.scratch, 'not-a-git-directory')}
-    for (const releaseCommit of [provider.enrollment.rootOid, undefined]) {
-      assert.throws(() => stageReleaseArtifacts('windows', paths, {...env, RELEASE_COMMIT: releaseCommit}), /Release source does not match the creator output/)
-      assert.equal(existsSync('release-stage'), false)
-    }
-    const staged = stageReleaseArtifacts('windows', paths, env)
-    const version = releaseIdentity(provider.scope.tag).windows
-    assert.deepEqual(staged.files.map(file => file.name), ['x64-setup.exe', 'x64-setup.exe.sig', 'x64_en-US.msi', 'x64_en-US.msi.sig'].map(suffix => `Fluux.Messenger_${version}_${suffix}`))
-    const folder = join(provider.scratch, 'release-stage/windows')
-    assert.equal(readStagedArtifact(folder, env, provider.scope.source).manifest.source, provider.scope.source)
-    appendFileSync(join(folder, 'files', staged.files[0].name), '\n')
-    assert.throws(() => readStagedArtifact(folder, env, provider.scope.source), /Artifact bytes mismatch/)
-    assert.equal(attempts(provider), 0)
-  } finally { process.chdir(previous) }
+// First Beta recovery must use the reviewed staging CLI without letting it substitute the tagged checkout's Git identity.
+test('Windows staging binds the checked-out source and both installer/signature formats', t => {
+  const scratch = mkdtempSync(join(tmpdir(), 'windows-stage-'))
+  t.after(() => rmSync(scratch, {recursive:true, force:true}))
+  const steps = releaseWorkflow().jobs['build-windows'].steps
+  const [, reviewed] = steps.filter(step => step.uses?.startsWith('actions/checkout@'))
+  const workflowCheckout = join(scratch, reviewed.with.path)
+  const path = `${dirname(process.execPath)}${delimiter}${process.env.PATH}`
+  const runtime = {PATH:path, SystemRoot:process.env.SystemRoot}
+  const git = (cwd, args, input) => execFileSync('git', args, {
+    cwd, input, encoding:'utf8', env:{...runtime, GIT_CONFIG_GLOBAL:'/dev/null', GIT_CONFIG_NOSYSTEM:'1'},
+  }).trim()
+  const commit = (cwd, message) => {
+    git(cwd, ['init', '--template=', '-q'])
+    git(cwd, ['add', '.'])
+    const tree = git(cwd, ['write-tree'])
+    const author = 'Release Fixture <release-fixture@example.invalid> 1 +0000'
+    const sha = git(cwd, ['hash-object', '-t', 'commit', '-w', '--stdin'],
+      `tree ${tree}\nauthor ${author}\ncommitter ${author}\n\n${message}\n`)
+    git(cwd, ['update-ref', '--no-deref', 'HEAD', sha])
+    return sha
+  }
+  copyFileSync(new URL('../RELEASE_NOTES.md', import.meta.url), join(scratch, 'RELEASE_NOTES.md'))
+  const source = commit(scratch, 'Tagged build checkout')
+  for (const path of reviewed.with['sparse-checkout'].trim().split('\n')) {
+    const destination = join(workflowCheckout, path)
+    mkdirSync(dirname(destination), { recursive: true })
+    copyFileSync(new URL(`../${path}`, import.meta.url), destination)
+  }
+  const workflowSha = commit(workflowCheckout, 'Reviewed Windows sparse checkout')
+  assert.notEqual(workflowSha, source)
+
+  const bundle = join(scratch, 'apps/fluux/src-tauri/target/release/bundle')
+  for (const name of ['nsis/Fluux Messenger_x64-setup.exe', 'nsis/Fluux Messenger_x64-setup.exe.sig',
+    'msi/Fluux Messenger_x64_en-US.msi', 'msi/Fluux Messenger_x64_en-US.msi.sig']) {
+    const artifact = join(bundle, name)
+    mkdirSync(dirname(artifact), { recursive: true })
+    writeFileSync(artifact, fixtureBytes)
+  }
+  const repository = 'processone/fluux-messenger'
+  const env = {...runtime, RELEASE_TAG:'v0.19.1-beta.1', GITHUB_JOB:'build-windows', GITHUB_REPOSITORY:repository,
+    GITHUB_REPOSITORY_ID:'1', GITHUB_RUN_ID:'1', GITHUB_RUN_ATTEMPT:'1', GITHUB_WORKFLOW_SHA:workflowSha,
+    GITHUB_WORKFLOW_REF:`${repository}/.github/workflows/release.yml@refs/heads/main`}
+  // The Windows system Bash launcher can resolve to WSL instead of Git for Windows.
+  const bash = process.platform === 'win32' ? resolve(git(workflowCheckout, ['--exec-path']), '../../../bin/bash.exe') : 'bash'
+  const run = (name, releaseCommit, extra = {}) => {
+    const step = steps.find(step => step.name === name)
+    assert.equal(step.shell, 'bash')
+    const needs = {'create-release':{outputs:{release_commit:releaseCommit}}}
+    const stepEnv = Object.fromEntries(Object.entries(step.env ?? {}).map(([key, value]) =>
+      [key, value.startsWith('${{ ') ? evaluateBinding(value, 'needs', needs) : value]))
+    const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-o', 'pipefail', '-c', step.run], {
+      cwd:scratch, env:{...env, ...stepEnv, ...extra}, encoding:'utf8', timeout:10_000,
+    })
+    assert.ifError(result.error)
+    assert.equal(result.signal, null)
+    return result
+  }
+  const inputs = run('Verify the Windows build inputs', source)
+  assert.equal(inputs.status, 0, inputs.stderr)
+  for (const releaseCommit of [workflowSha, undefined]) {
+    const rejected = run('Stage verified release artifacts', releaseCommit)
+    assert.equal(rejected.status, 1, rejected.stderr)
+    assert.match(rejected.stderr, /Release source does not match the creator output/)
+    assert.equal(existsSync(join(scratch, 'release-stage')), false)
+  }
+  const staged = run('Stage verified release artifacts', source, {GIT_DIR:join(workflowCheckout, '.git')})
+  assert.equal(staged.status, 0, staged.stderr)
+  const folder = join(scratch, 'release-stage/windows')
+  const {manifest} = readStagedArtifact(folder, env, source)
+  const version = releaseIdentity(env.RELEASE_TAG).windows
+  assert.deepEqual(manifest.files.map(file => file.name), ['x64-setup.exe', 'x64-setup.exe.sig', 'x64_en-US.msi', 'x64_en-US.msi.sig'].map(suffix => `Fluux.Messenger_${version}_${suffix}`))
+  appendFileSync(join(folder, 'files', manifest.files[0].name), '\n')
+  assert.throws(() => readStagedArtifact(folder, env, source), /Artifact bytes mismatch/)
 })
 
 // Intent: the Android release plan requires the successful APK partition and independent verification before release uploads.
