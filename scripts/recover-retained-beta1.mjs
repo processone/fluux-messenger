@@ -213,7 +213,9 @@ export async function publishRetainedBeta1(env, reader, selected, taggedNotes, p
     await writer(artifact.manifest.producer).uploadOwned(file.name, readStagedBytes(artifact, file))
   }
   await verifyPublicBaselines(reader)
-  return publishRelease(publisher, pin.tag, {publicKey, channelsEnabled:true, betaFirstTag:pin.tag, taggedNotes, windowsInstallerSigning:'unsigned'})
+  return publishRelease(publisher, pin.tag, {
+    repository:publisher.repository, publicKey, channelsEnabled:true, betaFirstTag:pin.tag, taggedNotes, windowsInstallerSigning:'unsigned',
+  })
 }
 
 async function verifyHostedContext(reader, env) {
