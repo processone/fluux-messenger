@@ -210,6 +210,8 @@ jobs:
     runs-on: windows-latest
     permissions:
       contents: read
+    outputs:
+      installer_signing: ${{ steps.unsigned_windows.outcome == 'success' && 'unsigned' || steps.signed_windows.outcome == 'success' && 'authenticode' || '' }}
 
     steps:
       - name: Checkout the verified release source
@@ -270,6 +272,7 @@ jobs:
 
       # Only the reviewed creator can opt this release out; an absent output keeps signing required.
       - name: Build Windows installers with required Authenticode
+        id: signed_windows
         if: needs.create-release.outputs.allow_unsigned_windows != 'true'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f
         env:
@@ -287,6 +290,7 @@ jobs:
           args: --config ../../release-workflow/apps/fluux/src-tauri/tauri.release-signing.conf.json
 
       - name: Build Beta Windows installers without Authenticode
+        id: unsigned_windows
         if: needs.create-release.outputs.allow_unsigned_windows == 'true'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f
         env:
@@ -984,6 +988,7 @@ jobs:
         run: node scripts/rename-release-assets.js "$RELEASE_TAG"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          WINDOWS_INSTALLER_SIGNING: ${{ needs.build-windows.outputs.installer_signing }}
           DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
           DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}
           DESKTOP_UPDATE_BETA_FIRST_TAG: ${{ vars.DESKTOP_UPDATE_BETA_FIRST_TAG }}

@@ -52,6 +52,17 @@ function creatorJobOutputs(workflow, output) {
   return Object.fromEntries(Object.entries(workflow.jobs['create-release'].outputs).map(([name,binding]) =>
     [name,evaluateBinding(binding, 'steps', {check_prerelease:{outputs}})]))
 }
+function selectedWindowsSteps(workflow, outputs) {
+  return workflow.jobs['build-windows'].steps.filter(step => !step.if || evaluateBinding(
+    '${{ ' + step.if.replace('always()', 'true') + ' }}', 'needs', {'create-release':{outputs}}))
+}
+function completedWindowsSigning(workflow, build) {
+  const steps = {[build.id]:{outcome:'success'}}
+  for (const id of ['unsigned_windows', 'signed_windows']) steps[id] ??= {outcome:'skipped'}
+  const installer_signing = evaluateBinding(workflow.jobs['build-windows'].outputs.installer_signing, 'steps', steps)
+  const publish = workflow.jobs['rename-assets'].steps.find(step => step.name === 'Verify complete artifacts and publish channels')
+  return evaluateBinding(publish.env.WINDOWS_INSTALLER_SIGNING, 'needs', {'build-windows':{outputs:{installer_signing}}})
+}
 const protectedOptions = provider => ({enrollment:provider.enrollment, tagRulesetId:provider.tagRulesetId})
 function context(provider, job = 'create-release') {
   const args = provider.argumentsFor()
@@ -246,15 +257,14 @@ test('final uploader rejects failed, missing and unverified Android inputs, then
 test('Windows releases omit Azure and Authenticode only for production Beta 0.19.1-beta.1', async t => {
   const workflow = releaseWorkflow()
   const windows = workflow.jobs['build-windows']
-  const selectedSteps = outputs => windows.steps.filter(step => !step.if || evaluateBinding(
-    '${{ ' + step.if.replace('always()', 'true') + ' }}', 'needs', {'create-release':{outputs}}))
   const buildSteps = steps => steps.filter(step => step.uses?.startsWith('tauri-apps/tauri-action@'))
   const signingSteps = ['Install Azure Artifact Signing CLI', 'Windows signing log', 'Verify Windows installers and their payloads']
   const assertWindowsPolicy = (outputs, allowUnsigned, label) => {
-    const steps = selectedSteps(outputs)
+    const steps = selectedWindowsSteps(workflow, outputs)
     const builds = buildSteps(steps)
     assert.equal(builds.length, 1, label)
     const [build] = builds
+    assert.equal(completedWindowsSigning(workflow, build), allowUnsigned ? 'unsigned' : 'authenticode', label)
     const usesAzure = Object.entries({...workflow.env, ...windows.env, ...build.env}).some(([key, value]) =>
       key.startsWith('AZURE_') || String(value).includes('secrets.AZURE_'))
     assert.equal(usesAzure, !allowUnsigned, label)
@@ -396,8 +406,15 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
 
   const publisher = client(provider, 'publisher', 'rename-assets')
   provider.initializeMetadata()
-  const publishOptions = {publicKey:signer.publicKey, repository:provider.enrollment.repository, channelsEnabled:true, betaFirstTag:tag}
+  const build = selectedWindowsSteps(workflow, creatorOutputs).find(step => step.uses?.startsWith('tauri-apps/tauri-action@'))
+  const publishOptions = {publicKey:signer.publicKey, repository:provider.enrollment.repository, channelsEnabled:true, betaFirstTag:tag,
+    taggedNotes:betaNotes, windowsInstallerSigning:completedWindowsSigning(workflow, build)}
   const baseline = provider.observed.writeAttempts.length
+  await assert.rejects(publishRelease(publisher, tag, {...publishOptions, windowsInstallerSigning:''}), /Completed Windows installer signing mode missing/)
+  provider.observed.release.body = 'Notes edited after the creator approved the draft.'
+  await assert.rejects(publishRelease(publisher, tag, publishOptions), /Owned release content changed/)
+  assert.equal(provider.observed.writeAttempts.length, baseline)
+  provider.observed.release.body = betaNotes
   const actualRecords = publisher.records
   const request = releaseWriteIntent({repository:provider.enrollment.repository, method:'POST', contentType:'application/octet-stream',
     url:`https://uploads.github.com/repos/${provider.enrollment.repository}/releases/${provider.observed.release.id}/assets?name=Fluux-Messenger_0.19.1-beta.1_Android_arm64.apk`,
@@ -416,11 +433,21 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
     await assert.rejects(publishRelease(publisher, tag, publishOptions), /inventory incomplete/)
     provider.observed.release.assets.splice(index, 0, missing)
   }
-  const otherSigner = createDisposableSigner()
-  t.after(() => otherSigner.close())
-  await assert.rejects(publishRelease(publisher, tag, {...publishOptions, publicKey:otherSigner.publicKey}), /Mismatched updater signature/)
   assert.equal(provider.observed.writeAttempts.length, baseline)
   assert.equal(provider.observed.release.draft, true)
+  const editedNotes = 'Notes edited while the publisher prepared the release.'
+  const originalRef = provider.metadataHead
+  const lateEdit = Object.assign(async (path, ...args) => {
+    const value = await publisher(path, ...args)
+    if (path === '/releases/latest') provider.observed.release.body = editedNotes
+    return value
+  }, publisher)
+  await assert.rejects(publishRelease(lateEdit, tag, publishOptions), /Owned release content changed/)
+  assert.equal(provider.observed.release.draft, true)
+  assert.equal(provider.observed.release.body, editedNotes)
+  assert.equal(provider.metadataHead, originalRef)
+  assert.equal(provider.observed.releaseRequests.some(request => request.body?.draft === false), false)
+  provider.observed.release.body = betaNotes
   const published = await publishRelease(publisher, tag, publishOptions)
   const release = provider.observed.release
   assert.equal(release.id, ownedId)
@@ -485,7 +512,7 @@ test('an APK present after a lost response does not authorize an Android resend 
   assert.equal(provider.metadataHead, metadataHead)
 })
 
-async function preparedPublisher(t, existingProvider, includeAndroid = true) {
+async function preparedPublisher(t, existingProvider, includeAndroid = true, wrongVersionSignature) {
   const signer = createDisposableSigner()
   t.after(() => signer.close())
   const provider = existingProvider || await releaseLedgerProvider(t)
@@ -496,12 +523,51 @@ async function preparedPublisher(t, existingProvider, includeAndroid = true) {
     const uploader = client(provider,producer,'rename-assets')
     const names = tag === 'v0.19.1' ? owner.files : releaseAssets(producer, tag, provider.enrollment.repository).map(asset => asset.name)
     for (const name of names) {
-      const bytes = name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes,tag.slice(1))) : fixtureBytes
+      const version = wrongVersionSignature && name.endsWith(wrongVersionSignature) ? '0.19.1-beta.2' : tag.slice(1)
+      const bytes = name.endsWith('.sig') ? Buffer.from(signer.sign(fixtureBytes,version)) : fixtureBytes
       await uploader.uploadOwned(name,bytes)
     }
   }
-  return {provider,signer,options:{publicKey:signer.publicKey,repository:provider.enrollment.repository},publisher:client(provider,'publisher','rename-assets')}
+  const repository = provider.enrollment.repository
+  const firstProductionBeta = tag === 'v0.19.1-beta.1' && repository === 'processone/fluux-messenger'
+  return {provider, signer, options:{publicKey:signer.publicKey, repository,
+    ...(firstProductionBeta ? {taggedNotes:notes, windowsInstallerSigning:'unsigned'} : {})}, publisher:client(provider,'publisher','rename-assets')}
 }
+
+// A successful Authenticode fallback must not tell Beta users that their installers are unsigned.
+test('first Beta omits the warning when the missing creator output selects the signed Windows build', async t => {
+  const tag = 'v0.19.1-beta.1'
+  const fixture = await releaseLedgerProvider(t, {tag, latestStableTag:'v0.19.0'})
+  const {provider, options, publisher} = await preparedPublisher(t, fixture, false)
+  const workflow = releaseWorkflow()
+  const build = selectedWindowsSteps(workflow, {}).find(step => step.uses?.startsWith('tauri-apps/tauri-action@'))
+  const windowsInstallerSigning = completedWindowsSigning(workflow, build)
+  provider.initializeMetadata()
+  const manifest = await publishRelease(publisher, tag, {...options, windowsInstallerSigning, channelsEnabled:true, betaFirstTag:tag})
+  assert.equal(provider.observed.release.body, notes)
+  assert.equal(manifest.notes, notes)
+  assert.equal((await readPilotMetadata(provider, publisher)).feed.notes, notes)
+  assert.equal(provider.observed.release.draft, false)
+  t.diagnostic(`${build.name}: the completed signing result preserved the original release and Beta feed notes`)
+})
+
+// The first Beta still rejects a valid, receipted updater signature for a different version on either installer.
+test('first Beta rejects each Windows signature bound to the wrong version before any publication write', async t => {
+  for (const [family, suffix] of [['MSI', 'x64_en-US.msi.sig'], ['NSIS', 'x64-setup.exe.sig']]) {
+    await t.test(family, async subtest => {
+      const tag = 'v0.19.1-beta.1'
+      const fixture = await releaseLedgerProvider(subtest, {tag, latestStableTag:'v0.19.0'})
+      const {provider, options, publisher} = await preparedPublisher(subtest, fixture, false, suffix)
+      const parent = provider.initializeMetadata()
+      const baseline = provider.observed.writeAttempts.length
+      await assert.rejects(publishRelease(publisher, tag, {...options, channelsEnabled:true, betaFirstTag:tag}), /Signed version mismatch/)
+      assert.equal(provider.observed.writeAttempts.length, baseline)
+      assert.equal(provider.observed.release.draft, true)
+      assert.equal(provider.metadataHead, parent)
+      subtest.diagnostic(`${family}: the Tauri signature for 0.19.1-beta.2 was refused for 0.19.1-beta.1 with zero writes`)
+    })
+  }
+})
 
 // Intent: every required package, not just updater pairs, must survive with its receipt-owned ID and digest.
 test('real publisher refuses each missing required artifact and changed delivered bytes before mutation', async t => {

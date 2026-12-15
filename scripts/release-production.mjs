@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { resolve, sep } from 'node:path'
 import { devNull } from 'node:os'
 import { ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
-import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease } from './update-channel-contract.mjs'
+import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease, publishedReleaseNotes } from './update-channel-contract.mjs'
 import reviewedEnrollment from './release-ledger-enrollment.json' with { type: 'json' }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -22,6 +24,21 @@ export function checkedReleaseSource(env = process.env) {
     if (!oid(source)) fail('Release source unavailable')
     return source
   } catch { fail('Release source unavailable') }
+}
+
+export function readTaggedReleaseNotes(env = process.env) {
+  const root = realpathSync(env.RELEASE_SOURCE_DIRECTORY || '.')
+  const notes = resolve(root, 'RELEASE_NOTES.md')
+  if (!lstatSync(notes).isFile() || !realpathSync(notes).startsWith(root + sep)) fail('Release notes must be a regular source file')
+  return readFileSync(notes, 'utf8')
+}
+
+export function assertTaggedReleaseNotes(release, notes, tag, repository) {
+  if (typeof notes !== 'string') fail('Tagged release notes missing')
+  if (release.body === notes) return
+  // Publication may have used either successful Windows build path; drafts must retain the tag's body.
+  if (release.draft === false && release.body === publishedReleaseNotes(notes, tag, repository)) return
+  fail('Owned release content changed')
 }
 
 export function productionClient(producer, env = process.env, source = checkedReleaseSource(env), enrollment = reviewedEnrollment) {

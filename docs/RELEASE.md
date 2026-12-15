@@ -35,9 +35,11 @@ after that signing command fails. A failed check blocks staging.
 Only `v0.19.1-beta.1` in the production repository builds both MSI and NSIS
 without the signing overlay, Azure CLI or credentials, or the Authenticode gate.
 Windows will show an unsigned-publisher warning for these installers. The final
-writer adds the warning to the release and Beta update notes when it publishes
-from the receipt-owned draft. It does not change the protected tag or the
-original draft body before publication.
+writer uses the completed Windows build's signing result: it adds the warning
+to the release and Beta update notes for the unsigned build only. A missing
+creator decision selects the signed build, and a missing Windows build result
+holds Beta publication. The writer refuses edited draft notes before publication
+rather than changing the protected tag or overwriting the edit.
 
 Full-version Tauri updater signatures remain mandatory on both installers,
 including for this exception. Apple notarization and separate release approval

@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getNewName } from './release-asset-names.mjs'
 import { isBetaFirstTag, isProductionBetaFirstTag, verifyBetaFirstLatest, verifyBetaFirstState } from './beta-first-publisher.mjs'
-import { productionClient, githubClient, assertMetadataContinuation } from './release-production.mjs'
+import { productionClient, githubClient, assertMetadataContinuation, assertTaggedReleaseNotes, readTaggedReleaseNotes } from './release-production.mjs'
 export { githubClient }
 import { releaseIdentity, releaseAssets, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, allowsUnsignedWindowsInstallers, publishedReleaseNotes, METADATA_BRANCH, PLATFORMS } from './update-channel-contract.mjs'
 
@@ -48,14 +48,24 @@ async function metadataPlan(client, manifest, {bridgeVersion, parent, betaFirst}
     disposition: {mode:'advance', parent, bridgeVersion:bridgeVersion || null, stateDigest:digest(state), betaDigest:digest(beta)} }
 }
 
-export async function publishRelease(client, tag, {publicKey, bridgeVersion, channelsEnabled = false, betaFirstTag, resumeMetadata = false, repository = workflowRepository()} = {}) {
+export async function publishRelease(client, tag, {
+  publicKey, bridgeVersion, channelsEnabled = false, betaFirstTag, resumeMetadata = false,
+  repository = workflowRepository(), taggedNotes, windowsInstallerSigning,
+} = {}) {
   repository = workflowRepository(repository)
   if (client.repository && client.repository !== repository) throw new Error('Repository destination mismatch')
   const identity = releaseIdentity(tag)
   const betaFirst = isProductionBetaFirstTag(repository, tag)
+  const permitsUnsignedWindows = allowsUnsignedWindowsInstallers(tag, repository)
   let release = await client.ownedRelease()
   assertMetadataContinuation(release, resumeMetadata)
   if (!release) throw new Error('Release draft not found')
+  const verifyNotes = permitsUnsignedWindows || taggedNotes !== undefined
+  if (verifyNotes) assertTaggedReleaseNotes(release, taggedNotes, tag, repository)
+  if (windowsInstallerSigning === 'unsigned' && !permitsUnsignedWindows) throw new Error('Unsigned Windows installers are not authorized')
+  if (release.draft && permitsUnsignedWindows && !['authenticode', 'unsigned'].includes(windowsInstallerSigning)) {
+    throw new Error('Completed Windows installer signing mode missing')
+  }
   repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
   for (const asset of release.assets) repositoryUrl(asset.url, repository)
   const updaterNames = new Set(Object.values(PLATFORMS).flatMap(suffix => {
@@ -68,8 +78,8 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
     checksums.set(asset.id, createHash('sha512').update(bytes).digest('hex'))
     if (updaterNames.has(name)) verifiedBytes.set(asset.id, bytes)
   }})
-  const notice = release.draft && allowsUnsignedWindowsInstallers(tag, repository)
-    ? {body: publishedReleaseNotes(release.body, tag, repository)} : {}
+  const notice = release.draft && windowsInstallerSigning === 'unsigned'
+    ? {body: publishedReleaseNotes(taggedNotes, tag, repository)} : {}
   const canonicalRelease = {...release, ...notice, assets:release.assets.map(asset => ({...asset, name:getNewName(asset.name, identity.version) || asset.name}))}
   const manifest = await completeManifest(tag, canonicalRelease, asset => {
     const bytes = verifiedBytes.get(asset.id)
@@ -144,6 +154,11 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
     const latest = await client('/releases/latest', 'GET', undefined, false, true)
     if (betaFirst) verifyBetaFirstLatest(latest)
     const newerStable = identity.kind === 'stable' && (!latest || compareVersions(identity.version, releaseIdentity(latest.tag_name).version) >= 0)
+    if (verifyNotes) {
+      const current = await client.ownedRelease()
+      if (current?.draft !== true || current.id !== release.id) throw new Error('Owned release draft changed before publication')
+      assertTaggedReleaseNotes(current, taggedNotes, tag, repository)
+    }
     await client(`/releases/${release.id}`, 'PATCH', {
       draft:false, prerelease:identity.kind !== 'stable', make_latest:newerStable ? 'true' : 'false', ...notice,
     }, false, false, plan?.disposition || {mode:'none'})
@@ -168,5 +183,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     channelsEnabled: process.env.DESKTOP_UPDATE_CHANNELS_ENABLED === 'true',
     betaFirstTag: process.env.DESKTOP_UPDATE_BETA_FIRST_TAG,
     resumeMetadata: process.env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true',
+    taggedNotes: readTaggedReleaseNotes(), windowsInstallerSigning: process.env.WINDOWS_INSTALLER_SIGNING,
   }).catch(error => { console.error(error.message); process.exitCode = 1 })
 }
