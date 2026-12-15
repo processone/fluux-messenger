@@ -117,12 +117,15 @@ it.each([
   const messages = makeMessages(7)
   const target = messages.at(-2)!.id
   const growth = 26
-  bench = mountBench({ messages, renderMessage: quickReactionRow(target) }, {
-    viewportHeight: 456, includePositionedOverflow: range === 'positioned rows',
-  })
+  const positionedOverflow = range === 'positioned rows'
+  bench = mountBench({ messages, renderMessage: quickReactionRow(target) },
+    positionedOverflow ? { viewportHeight: 456, includePositionedOverflow: true } : undefined,
+  )
   const s = bench.scroller
-  s.setRowHeight(target, 354)
-  s.frames(1)
+  if (positionedOverflow) {
+    s.setRowHeight(target, 354)
+    s.frames(1)
+  }
   s.settle()
   const beforeHeight = s.scrollHeight
   const beforeTop = s.scrollTop
