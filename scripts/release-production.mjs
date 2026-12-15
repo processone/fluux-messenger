@@ -33,7 +33,7 @@ export function assertTaggedReleaseNotes(release, notes, tag, repository) {
   fail('Owned release content changed')
 }
 
-export function productionClient(producer, env = process.env, source = checkedReleaseSource(env), enrollment = reviewedEnrollment) {
+export function productionClient(producer, env = process.env, source = checkedReleaseSource(env), enrollment = reviewedEnrollment, retainedBeta1Fence) {
   const repository = workflowRepository(env.GITHUB_REPOSITORY)
   const tag = env.RELEASE_TAG
   releaseIdentity(tag)
@@ -43,7 +43,7 @@ export function productionClient(producer, env = process.env, source = checkedRe
   const scope = { repositoryId: enrollment.repositoryId, tag, source, runId: env.GITHUB_RUN_ID,
     runAttempt: Number(env.GITHUB_RUN_ATTEMPT), producer }
   const workflow = { ref: env.GITHUB_WORKFLOW_REF, sha: env.GITHUB_WORKFLOW_SHA, job: env.GITHUB_JOB }
-  const journal = new ProtectedReleaseLedger({ enrollment, scope, workflow, token: env.GITHUB_TOKEN,
+  const journal = new ProtectedReleaseLedger({ enrollment, scope, workflow, token: env.GITHUB_TOKEN, retainedBeta1Fence,
     replaceDeletedDraft: producer === 'creator' && env.REPLACE_DELETED_BETA_DRAFT === 'true' })
   return githubClient(env.GITHUB_TOKEN, repository, { journal, scope })
 }
@@ -140,12 +140,14 @@ export function githubClient(token, repository = workflowRepository(), { journal
   client.replaceDeletedDraft = body => request('/releases', 'POST', body, false, false, undefined, DELETED_BETA_DRAFT.receiptOid)
   client.repository = repository
   client.scope = scope && Object.freeze({ ...scope })
-  const verifiedClaims = async () => {
+  const verifiedLedger = async fresh => {
     if (!journal || !scope) fail('Journal-backed release writer required')
-    const state = await journal.inspect({fresh:false})
+    const state = await journal.inspect({ fresh })
     if (state.claims.some(claim => !claim.receipt)) fail('Release journal has an unresolved operation')
-    return state.claims
+    return state
   }
+  client.verifiedLedger = () => verifiedLedger(true)
+  const verifiedClaims = async () => (await verifiedLedger(false)).claims
   client.records = async () => {
     const records = (await verifiedClaims()).filter(claim => claim.record.scope.tag === scope.tag)
     if (records.some(claim => claim.record.scope.source !== scope.source)) fail('Release source changed')

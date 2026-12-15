@@ -966,8 +966,9 @@ test('Beta-first pilot continuation refuses a different digest or moved parent w
 test('each active writer guard executes against the actual checkout and rejects a different workflow revision', async t => {
   const provider = await releaseLedgerProvider(t)
   const workflow = releaseWorkflow()
-  for (const name of ['create-release','rename-assets']) {
-    const guard = workflow.jobs[name].steps.find(step => step.name === 'Verify the reviewed writer checkout')
+  for (const [name, job] of Object.entries(workflow.jobs).filter(([, job]) => job.permissions?.contents === 'write')) {
+    const guard = job.steps.find(step => step.name === 'Verify the reviewed writer checkout')
+    assert.ok(guard, name)
     const env = {PATH:process.env.PATH,GITHUB_WORKFLOW_SHA:provider.scope.source}
     execFileSync('/bin/bash',['-e','-c',guard.run],{cwd:provider.scratch,env,stdio:'pipe'})
     assert.throws(() => execFileSync('/bin/bash',['-e','-c',guard.run],{cwd:provider.scratch,env:{...env,GITHUB_WORKFLOW_SHA:'0000000000000000000000000000000000000000'},stdio:'pipe'}))

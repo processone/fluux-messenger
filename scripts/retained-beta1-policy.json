@@ -1,0 +1,108 @@
+{
+  "originalRun": "49551049691",
+  "attempt": 1,
+  "workflowId": 227129364,
+  "originalWriter": "009d46d288e0ae65ea31261fcee03228e1e18e06",
+  "draftId": 483272609,
+  "ledgerHead": "d2f28e5addb631e95d0f0977eef936782282e603",
+  "metadataBaseTree": "68fb25d85d26365a473abf35d4fcddab8cbeaee7",
+  "feeds": {
+    "state": "528ebe0b43e0cc2411b03d2264b2b01c5308d99e50468b8bcc4fd0ce5a549f6c",
+    "beta": "bafe74fd3f52a74710bdde2a40b1e6f71fd4a7dea1bdb6c9e19a6bd74dfc17fe",
+    "stable": "8c2d3dee9d85a55b6d92388ae2bb3153242b17a3ddb88e89d1140791cc02f1b4"
+  },
+  "archives": {
+    "creator": {
+      "id": 16883597981,
+      "jobId": 152565149746,
+      "size": 59810958,
+      "sha256": "69dd54da204c36dfcaed024bac5356156089bd589e7ec0338aa88125d3ba2823"
+    },
+    "macos-aarch64": {
+      "id": 16886980124,
+      "jobId": 152565690587,
+      "size": 30575015,
+      "sha256": "10a6bd9fbd42b5d0714c678f66b9a2919752ca95e60b9809da668d07e2f63c60"
+    },
+    "macos-x86_64": {
+      "id": 16885693952,
+      "jobId": 152565690404,
+      "size": 32308485,
+      "sha256": "08c3afaca2cf0aedd30ad7477e02478f01baff929c798d5e27d9148c3f095a0c"
+    },
+    "windows": {
+      "id": 16886830317,
+      "jobId": 152565690466,
+      "size": 27872904,
+      "sha256": "1d5ae9b76cf8525a00aa24020c9a9d76dedc7a40fa07d0d718af7c2d84ea3510"
+    },
+    "linux-aarch64": {
+      "id": 16884478683,
+      "jobId": 152565690676,
+      "size": 38089197,
+      "sha256": "24f53993aaa27cfbc6f3cb1172d1ee0368974923582de63e77cb0ba187fa7a5c"
+    },
+    "linux-x86_64": {
+      "id": 16884354848,
+      "jobId": 152565690526,
+      "size": 39242741,
+      "sha256": "71cc05149fe750ad3c9a6c09477e3d8ba94bae84e91929f4d1ad33e530fffe11"
+    },
+    "rpm-aarch64": {
+      "id": 16883604164,
+      "jobId": 152565690633,
+      "size": 14504056,
+      "sha256": "7e011c65fff4069d3f1a67d49bfa876c99d3535878d8183397ba2322af3ea3d5"
+    },
+    "rpm-x86_64": {
+      "id": 16885733041,
+      "jobId": 152565690441,
+      "size": 14788468,
+      "sha256": "fe6832c441ce7ea564444b0e126ebef3ed2f7961b94d9a91602b10838c606f84"
+    },
+    "web": {
+      "id": 16883508458,
+      "jobId": 152565690535,
+      "size": 6720735,
+      "sha256": "adcb65f4dffa6e47f6f6f7adbb9c60049e9c539448831ca76b8476299a64277c"
+    }
+  },
+  "uploads": {
+    "fluux-messenger-0.19.1-beta.1-source.tar.gz": {
+      "id": 885332190,
+      "receiptSequence": 10
+    },
+    "Fluux.Messenger_0.19.1_aarch64.dmg": {
+      "id": 885333493,
+      "receiptSequence": 13
+    },
+    "Fluux.Messenger_0.19.1_aarch64.app.tar.gz": {
+      "id": 885334547,
+      "receiptSequence": 16
+    },
+    "Fluux.Messenger_0.19.1_aarch64.app.tar.gz.sig": {
+      "id": 885335593,
+      "receiptSequence": 19
+    },
+    "Fluux.Messenger_0.19.1_x64.dmg": {
+      "id": 885336489,
+      "receiptSequence": 22
+    },
+    "Fluux.Messenger_0.19.1_x64.app.tar.gz": {
+      "id": 885337321,
+      "receiptSequence": 25
+    },
+    "Fluux.Messenger_0.19.1_x64.app.tar.gz.sig": {
+      "id": 885338234,
+      "receiptSequence": 28
+    },
+    "Fluux.Messenger_0.19.65_x64-setup.exe": {
+      "id": 885339058,
+      "receiptSequence": 31
+    },
+    "Fluux.Messenger_0.19.65_x64-setup.exe.sig": {
+      "id": 885340085,
+      "receiptSequence": 34
+    }
+  }
+}
