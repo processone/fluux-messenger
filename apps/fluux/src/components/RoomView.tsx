@@ -879,7 +879,11 @@ export const RoomMessageList = memo(function RoomMessageList({
 
   // Resolve reply identities once per resident message window. The lookup
   // includes stanza/origin aliases, matching reply resolution elsewhere.
-  const messagesById = useMemo(() => createMessageLookup(messages), [messages])
+  // Only a reply row reads it, so a window without one never pays for indexing every held message.
+  const messagesById = useMemo(() => {
+    let lookup: ReturnType<typeof createMessageLookup<RoomMessage>> | undefined
+    return { get: (id: string) => (lookup ??= createMessageLookup(messages)).get(id) }
+  }, [messages])
 
   const [previousMentionColors, setPreviousMentionColors] = useState<ReadonlyMap<string, string>>()
   const identityKey = JSON.stringify([getStorageScopeJid(), room.jid])

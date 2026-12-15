@@ -42,7 +42,7 @@ interface GroupingSecurityContext {
 /**
  * Base message interface for grouping (works with both Message and RoomMessage)
  */
-interface GroupableMessage {
+export interface GroupableMessage {
   id: string
   timestamp: Date
   from: string
@@ -120,12 +120,24 @@ export interface MessageGroup<T extends GroupableMessage> {
  * messages may arrive out of order (e.g., delayed messages via live path,
  * cached messages merged with live messages).
  */
+const dateKeyByTimestamp = new WeakMap<Date, string>()
+
+/** `yyyy-MM-dd` of a timestamp, formatted once per Date object (date-fns `format` dominated regrouping). */
+export function dateKey(timestamp: Date): string {
+  let key = dateKeyByTimestamp.get(timestamp)
+  if (key === undefined) {
+    key = format(timestamp, 'yyyy-MM-dd')
+    dateKeyByTimestamp.set(timestamp, key)
+  }
+  return key
+}
+
 export function groupMessagesByDate<T extends GroupableMessage>(messages: T[]): MessageGroup<T>[] {
   // Collect messages by date using a Map
   const groupMap = new Map<string, T[]>()
 
   for (const msg of messages) {
-    const dateStr = format(msg.timestamp, 'yyyy-MM-dd')
+    const dateStr = dateKey(msg.timestamp)
     const existing = groupMap.get(dateStr)
     if (existing) {
       existing.push(msg)

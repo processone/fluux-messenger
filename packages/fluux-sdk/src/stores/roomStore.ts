@@ -2367,7 +2367,8 @@ export const roomStore = createStore<RoomState>()(
     // then let the pending and ledger retraction checks below judge it as the
     // message the client first received rather than as the channel it came by.
     const scope = roomScope(roomJid)
-    const held = selectRoomMergeTargets(scope, incoming, (get().messages.get(roomJid) ?? []).filter((current) =>
+    // A logical match shares an identity key, so only those held rows are candidates.
+    const held = selectRoomMergeTargets(scope, incoming, timeline.findResidentsSharingIdentity(get().messages.get(roomJid) ?? [], incoming, getRoomMessageKeys).filter((current) =>
       roomStanzaIdsMergeable(incoming, current) && sameLogicalMessage(scope, incoming, current)))[0]
     if (held) incoming = adoptDeliveryEvidence(backfillRoomStanzaId(incoming, held), held)
 
