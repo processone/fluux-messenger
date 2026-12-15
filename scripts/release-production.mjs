@@ -70,7 +70,8 @@ export function githubClient(token, repository = workflowRepository(), { journal
         if (route.startsWith('releases')) {
           if (!id(value?.id) || targetId && value.id !== Number(targetId)) fail('Release write identity mismatch')
           if (route === 'releases' || /^releases\/[1-9][0-9]*$/.test(route)) {
-            if (value.tag_name !== scope.tag || value.draft !== body.draft || value.prerelease !== body.prerelease) fail('Release write fields mismatch')
+            if (value.tag_name !== scope.tag || value.draft !== body.draft || value.prerelease !== body.prerelease
+                || method === 'PATCH' && Object.hasOwn(body, 'body') && value.body !== body.body) fail('Release write fields mismatch')
             return { kind: 'release', id: value.id }
           }
           if (method === 'POST' && (value.name !== target.searchParams.get('name') || value.size !== bytes.length || value.state !== 'uploaded')

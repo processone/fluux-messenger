@@ -7,7 +7,7 @@ import { getNewName } from './release-asset-names.mjs'
 import { isBetaFirstTag, isProductionBetaFirstTag, verifyBetaFirstLatest, verifyBetaFirstState } from './beta-first-publisher.mjs'
 import { productionClient, githubClient, assertMetadataContinuation } from './release-production.mjs'
 export { githubClient }
-import { releaseIdentity, releaseAssets, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, METADATA_BRANCH, PLATFORMS } from './update-channel-contract.mjs'
+import { releaseIdentity, releaseAssets, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, allowsUnsignedWindowsInstallers, publishedReleaseNotes, METADATA_BRANCH, PLATFORMS } from './update-channel-contract.mjs'
 
 export async function findRelease(client, tag) {
   for (let page = 1; ; page++) {
@@ -68,7 +68,9 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
     checksums.set(asset.id, createHash('sha512').update(bytes).digest('hex'))
     if (updaterNames.has(name)) verifiedBytes.set(asset.id, bytes)
   }})
-  const canonicalRelease = {...release, assets:release.assets.map(asset => ({...asset, name:getNewName(asset.name, identity.version) || asset.name}))}
+  const notice = release.draft && allowsUnsignedWindowsInstallers(tag, repository)
+    ? {body: publishedReleaseNotes(release.body, tag, repository)} : {}
+  const canonicalRelease = {...release, ...notice, assets:release.assets.map(asset => ({...asset, name:getNewName(asset.name, identity.version) || asset.name}))}
   const manifest = await completeManifest(tag, canonicalRelease, asset => {
     const bytes = verifiedBytes.get(asset.id)
     if (!bytes) throw new Error('Verified updater bytes missing')
@@ -143,7 +145,7 @@ export async function publishRelease(client, tag, {publicKey, bridgeVersion, cha
     if (betaFirst) verifyBetaFirstLatest(latest)
     const newerStable = identity.kind === 'stable' && (!latest || compareVersions(identity.version, releaseIdentity(latest.tag_name).version) >= 0)
     await client(`/releases/${release.id}`, 'PATCH', {
-      draft:false, prerelease:identity.kind !== 'stable', make_latest:newerStable ? 'true' : 'false',
+      draft:false, prerelease:identity.kind !== 'stable', make_latest:newerStable ? 'true' : 'false', ...notice,
     }, false, false, plan?.disposition || {mode:'none'})
   }
   if (!plan) return manifest

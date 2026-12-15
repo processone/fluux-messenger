@@ -41,6 +41,7 @@ jobs:
       release_commit: ${{ steps.check_prerelease.outputs.release_commit }}
       android_required: ${{ steps.check_prerelease.outputs.android_required }}
       android_signing_mode: ${{ steps.check_prerelease.outputs.android_signing_mode }}
+      allow_unsigned_windows: ${{ steps.check_prerelease.outputs.allow_unsigned_windows }}
 
     steps:
       - name: Checkout
@@ -207,9 +208,6 @@ jobs:
     needs: create-release
     if: needs.create-release.outputs.already_published != 'true'
     runs-on: windows-latest
-    env:
-      # A public release cannot turn missing production trust into a successful unsigned build.
-      WINDOWS_CODE_SIGNING_REQUIRED: 'true'
     permissions:
       contents: read
 
@@ -257,6 +255,7 @@ jobs:
           workspaces: apps/fluux/src-tauri
 
       - name: Install Azure Artifact Signing CLI
+        if: needs.create-release.outputs.allow_unsigned_windows != 'true'
         run: cargo install artifact-signing-cli --version 0.11.0 --locked
 
       - name: Install dependencies
@@ -269,9 +268,12 @@ jobs:
         shell: bash
         run: node scripts/desktop-release-identity.mjs "$RELEASE_TAG"
 
-      - name: Build Tauri app
+      # Only the reviewed creator can opt this release out; an absent output keeps signing required.
+      - name: Build Windows installers with required Authenticode
+        if: needs.create-release.outputs.allow_unsigned_windows != 'true'
         uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f
         env:
+          WINDOWS_CODE_SIGNING_REQUIRED: 'true'
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
@@ -284,9 +286,19 @@ jobs:
           projectPath: apps/fluux
           args: --config ../../release-workflow/apps/fluux/src-tauri/tauri.release-signing.conf.json
 
+      - name: Build Beta Windows installers without Authenticode
+        if: needs.create-release.outputs.allow_unsigned_windows == 'true'
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: apps/fluux
+          args: --bundles msi,nsis
+
       # The bundler discards the sign hook's output; retain its diagnostic when the required signing gate fails.
       - name: Windows signing log
-        if: always()
+        if: always() && needs.create-release.outputs.allow_unsigned_windows != 'true'
         shell: pwsh
         run: |
           $log = "apps/fluux/src-tauri/target/windows-signing.log"
@@ -297,6 +309,7 @@ jobs:
           }
 
       - name: Verify Windows installers and their payloads
+        if: needs.create-release.outputs.allow_unsigned_windows != 'true'
         shell: pwsh
         run: release-workflow/apps/fluux/src-tauri/verify-windows-signatures.ps1 -BundleDirectory apps/fluux/src-tauri/target/release/bundle
 

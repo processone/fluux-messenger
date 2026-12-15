@@ -3,7 +3,7 @@ import { resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findRelease } from './rename-release-assets.js'
 import { productionClient, assertMetadataContinuation, checkedReleaseSource } from './release-production.mjs'
-import { releaseIdentity, requiresAndroidRelease } from './update-channel-contract.mjs'
+import { allowsUnsignedWindowsInstallers, publishedReleaseNotes, releaseIdentity, requiresAndroidRelease } from './update-channel-contract.mjs'
 import { assertAndroidReleaseRef, assertProtectedReleaseRef } from './android-release-run.mjs'
 
 export async function createReleaseDraft(client, tag, notes, { resumeMetadata = false, beforeDraft } = {}) {
@@ -18,8 +18,12 @@ export async function createReleaseDraft(client, tag, notes, { resumeMetadata = 
     // Discovery can block an unsafe second creator; it can never supply ownership.
     if (await findRelease(client, tag)) throw new Error('Existing release has no journal ownership')
     release = await client('/releases', 'POST', payload)
-  } else if (release.name !== payload.name || release.body !== notes || release.prerelease !== payload.prerelease) {
-    throw new Error('Owned release content changed')
+  } else {
+    // The creation receipt binds the original body. Only publication adds the Windows notice.
+    const expectedNotes = release.draft ? notes : publishedReleaseNotes(notes, tag, client.repository)
+    if (release.name !== payload.name || release.body !== expectedNotes || release.prerelease !== payload.prerelease) {
+      throw new Error('Owned release content changed')
+    }
   }
   return { releaseId: release.id, prerelease: payload.prerelease, alreadyPublished: !release.draft }
 }
@@ -43,6 +47,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
         await assertAndroidReleaseRef(client, env, source)
       },
     })
-    appendFileSync(env.GITHUB_OUTPUT, `release_id=${result.releaseId}\nis_prerelease=${result.prerelease}\nalready_published=${result.alreadyPublished}\nrelease_commit=${source}\nandroid_required=${androidRequired}\nandroid_signing_mode=${mode}\n`)
+    const allowUnsignedWindows = allowsUnsignedWindowsInstallers(env.RELEASE_TAG, client.repository)
+    appendFileSync(env.GITHUB_OUTPUT, `release_id=${result.releaseId}\nis_prerelease=${result.prerelease}\nalready_published=${result.alreadyPublished}\nrelease_commit=${source}\nandroid_required=${androidRequired}\nandroid_signing_mode=${mode}\nallow_unsigned_windows=${allowUnsignedWindows}\n`)
   } catch (error) { console.error(error.message); process.exitCode = 1 }
 }

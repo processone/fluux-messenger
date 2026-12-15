@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { METADATA_BRANCH, PRODUCTION_RELEASE_REPOSITORY as REPOSITORY } from './update-channel-contract.mjs'
+import { METADATA_BRANCH, PRODUCTION_RELEASE_REPOSITORY as REPOSITORY, UNSIGNED_WINDOWS_NOTICE } from './update-channel-contract.mjs'
 
 const FIRST = '0.19.1-beta.1'
 const SECOND = '0.19.1-beta.2'
 const EMPTY_FEED = {version:'0.0.0', platforms:{}}
-const PRERELEASE_DIGEST = createHash('sha256')
-  .update(JSON.stringify({draft:false, prerelease:true, make_latest:'false'})).digest('hex')
+const prereleaseDigest = notes => createHash('sha256').update(JSON.stringify({
+  draft:false, prerelease:true, make_latest:'false',
+  ...(typeof notes === 'string' && notes.startsWith(UNSIGNED_WINDOWS_NOTICE) ? {body:notes} : {}),
+})).digest('hex')
 
 export const isBetaFirstTag = tag => tag === `v${FIRST}` || tag === `v${SECOND}`
 export const isProductionBetaFirstTag = (repository, tag) => repository === REPOSITORY && isBetaFirstTag(tag)
@@ -25,11 +27,12 @@ export async function verifyBetaFirstState(client, version, current, feed, {pare
       || !isDeepStrictEqual(current, {paused:false, beta:feed, packages:{'0.19.65':FIRST}, watermark:FIRST})) {
     throw new Error('Unexpected Beta-first metadata state or release order')
   }
-  // The protected ref receipt identifies the exact commit installed by beta.1, not a compatible-looking offer.
+  // The ref receipt binds the feed bytes. For the unsigned Beta, the publish receipt must also bind the warning in those bytes.
   const receipts = await client.metadataReceipts(`v${FIRST}`)
+  const digest = prereleaseDigest(feed.notes)
   const publicRelease = receipts.find(({record, receipt}) =>
     record.request.path === `/repos/${REPOSITORY}/releases/${receipt.id}`
-    && record.request.bodySha256 === PRERELEASE_DIGEST
+    && record.request.bodySha256 === digest
     && record.request.publication?.mode === 'advance' && record.request.publication.bridgeVersion === null
     && record.request.publication.stateDigest === stateDigest && record.request.publication.betaDigest === betaDigest)
   const advance = receipts.find(({record, receipt}) =>
