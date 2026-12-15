@@ -1065,8 +1065,10 @@ unpublished. The reviewed writer pins its original receipt, the enrolled
 repository, annotated tag and tagged source. A missing read never authorizes
 replacement on its own. Only after separate approval of the exact merged writer,
 start a fresh Release dispatch from protected `main` for `v0.19.1-beta.1`, with
-`replace_deleted_beta_draft: true` and `resume_metadata: false`. Do not rerun an
-old workflow or create a release manually. The writer requires attempt 1,
+`replace_deleted_beta_draft: true` and `resume_metadata: false`. This is a full
+Release run, not a draft-only operation. If the normal gates pass, it can sign
+and publish Beta 1 and advance the Beta feed. Do not rerun an old workflow or
+create a release manually. The writer requires attempt 1,
 unchanged ledger and Stable state, no asset or publication records for the
 original draft, and absence of the deleted ID and tag in authenticated reads
 and the paginated inventory. These checks do not reconstruct unjournaled admin

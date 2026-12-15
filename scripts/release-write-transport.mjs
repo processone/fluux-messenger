@@ -528,20 +528,60 @@ export class ProtectedReleaseLedger {
       if (value.workflow_runs.length < pageSize) break
     }
     if (seen.size !== total || !seen.has(run.id) || !seen.has(Number(pin.run))) ledgerFailure('ledger-recovery-run-list-unverified')
-    seen.clear()
-    const releasePageSize = 10
-    for (let page = 1; ; page++) {
-      const { value } = await this.#api(`${base}/releases?per_page=${releasePageSize}&page=${page}`)
-      if (!Array.isArray(value) || value.length > releasePageSize) ledgerFailure('ledger-recovery-release-list-not-clean')
-      for (const release of value) {
-        if (release?.draft !== false || typeof release.tag_name !== 'string' || release.tag_name === pin.tag
-            || !Number.isSafeInteger(release.id) || release.id < 1 || seen.has(release.id)) {
-          ledgerFailure('ledger-recovery-release-list-not-clean')
-        }
-        seen.add(release.id)
-      }
-      if (value.length < releasePageSize) break
+    for await (const release of this.#releaseInventory()) {
+      if (release.draft !== false || release.tag_name === pin.tag) ledgerFailure('ledger-recovery-release-list-not-clean')
     }
+  }
+
+  async *#releaseInventory() {
+    const { repository, repositoryId } = this.#enrollment
+    const route = `/repos/${repository}/releases`
+    const fail = () => ledgerFailure('ledger-release-inventory-unverified')
+    const seen = new Set()
+    const size = 10
+    let mustBeEmpty = false
+    let knownLast
+    for (let page = 1; page <= 100; page++) {
+      const { value, link } = await this.#api(`${route}?per_page=${size}&page=${page}`)
+      if (!Array.isArray(value) || value.length > size || (mustBeEmpty && value.length)) fail()
+      const links = new Map()
+      if (link !== undefined) {
+        for (const field of link.split(/,\s*(?=<)/)) {
+          const parsed = /^<([^<>]+)>\s*;\s*rel="(next|prev|first|last)"$/.exec(field.trim())
+          if (!parsed || links.has(parsed[2])) fail()
+          const [, address, rel] = parsed
+          let target
+          try { target = new URL(address) } catch { fail() }
+          if (target.origin !== 'https://api.github.com' || target.username || target.password || target.hash
+              || ![route, `/repositories/${repositoryId}/releases`].includes(target.pathname)
+              || [...target.searchParams.keys()].some(key => key !== 'page' && key !== 'per_page')
+              || target.searchParams.getAll('page').length !== 1 || target.searchParams.getAll('per_page').length !== 1
+              || target.searchParams.get('per_page') !== String(size) || !/^[1-9][0-9]*$/.test(target.searchParams.get('page'))) fail()
+          links.set(rel, Number(target.searchParams.get('page')))
+        }
+      }
+      const next = links.get('next')
+      const last = links.get('last')
+      if (last !== undefined) {
+        if (last > 100 || (knownLast !== undefined && last !== knownLast)) fail()
+        knownLast = last
+      }
+      const terminalPage = mustBeEmpty ? page - 1 : page
+      if ((next !== undefined && (next !== page + 1 || value.length !== size))
+          || (links.has('prev') && links.get('prev') !== page - 1)
+          || (links.has('first') && links.get('first') !== 1)
+          || (knownLast !== undefined && (next === undefined ? knownLast !== terminalPage : knownLast < next))) fail()
+      for (const release of value) {
+        if (!Number.isSafeInteger(release?.id) || release.id < 1 || seen.has(release.id)
+            || typeof release.tag_name !== 'string' || typeof release.draft !== 'boolean') fail()
+        seen.add(release.id)
+        yield release
+      }
+      if (value.length < size) return
+      // A full final page can omit next; an additional nonempty page would contradict it.
+      mustBeEmpty = next === undefined
+    }
+    fail()
   }
 
   #assertReplacementBinding(previousHead, claims, { scope, request, workflow }) {
@@ -572,28 +612,15 @@ export class ProtectedReleaseLedger {
     for (const path of [`/releases/${pin.id}`, `/releases/${pin.id}/assets`, `/releases/tags/${pin.tag}`]) {
       if ((await this.#api(base + path, 'GET', undefined, true)).status !== 404) ledgerFailure('ledger-draft-replacement-visible')
     }
-    const seen = new Set()
-    const size = 10
-    for (let page = 1; page <= 100; page++) {
-      const { value, link } = await this.#api(`${base}/releases?per_page=${size}&page=${page}`)
-      if (!Array.isArray(value) || value.length > size) ledgerFailure('ledger-draft-replacement-inventory-unverified')
-      for (const release of value) {
-        if (!Number.isSafeInteger(release?.id) || release.id < 1 || seen.has(release.id)
-            || typeof release.tag_name !== 'string' || typeof release.draft !== 'boolean') {
-          ledgerFailure('ledger-draft-replacement-inventory-unverified')
-        }
-        if (release.id === pin.id || release.tag_name === pin.tag) ledgerFailure('ledger-draft-replacement-visible')
-        if (release.id === pin.stableId && (release.tag_name !== pin.stableTag || release.draft !== false)) {
-          ledgerFailure('ledger-draft-replacement-state-drift')
-        }
-        seen.add(release.id)
-      }
-      if (value.length < size && !/\brel="next"/.test(link ?? '')) {
-        if (!seen.has(pin.stableId)) ledgerFailure('ledger-draft-replacement-inventory-unverified')
-        return
+    let stableSeen = false
+    for await (const release of this.#releaseInventory()) {
+      if (release.id === pin.id || release.tag_name === pin.tag) ledgerFailure('ledger-draft-replacement-visible')
+      if (release.id === pin.stableId) {
+        if (release.tag_name !== pin.stableTag || release.draft !== false) ledgerFailure('ledger-draft-replacement-state-drift')
+        stableSeen = true
       }
     }
-    ledgerFailure('ledger-draft-replacement-inventory-unverified')
+    if (!stableSeen) ledgerFailure('ledger-release-inventory-unverified')
   }
 
   async #api(path, method = 'GET', value, allowMissing = false) {

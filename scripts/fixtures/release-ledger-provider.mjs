@@ -245,6 +245,22 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
           if (mode === 'replacement-hidden-tag') listed[10] = { ...oldDraft, id: oldDraftId + 1, draft: false }
           if (mode === 'replacement-duplicate-inventory') listed[10] = listed[0]
           if (mode === 'replacement-inventory-unreadable' && page > 1) return json({}, 503)
+          const last = Math.ceil(listed.length / pageSize)
+          const link = (number, relation) => `<https://api.github.com/repositories/${enrollment.repositoryId}/releases?per_page=${pageSize}&page=${number}>; rel="${relation}"`
+          const previous = page > 1 ? [link(page - 1, 'prev'), link(1, 'first')] : []
+          const following = page < last ? [link(page + 1, 'next'), link(last, 'last')] : []
+          const bound = [...previous, ...following].join(', ')
+          if (bound) response.setHeader('Link', bound)
+          if (page === 1 && mode === 'replacement-malformed-next') {
+            response.setHeader('Link', link(2, 'next').replace('"next"', 'next'))
+            return json(listed.slice(0, 1))
+          }
+          if (page === 1 && mode === 'replacement-short-with-next') return json(listed.slice(0, 1))
+          if (page === 1 && mode === 'replacement-skipped-page') response.setHeader('Link', link(page + 2, 'next'))
+          if (mode === 'replacement-early-termination') {
+            if (page === 1) response.setHeader('Link', [link(2, 'next'), link(3, 'last')].join(', '))
+            if (page === 2) response.setHeader('Link', previous.join(', '))
+          }
           return json(paginate(listed))
         }
         if (deletedDraft && target.pathname === `${base}/releases/${oldDraftId}` && mode === 'replacement-visible-old') return json(oldDraft)
@@ -437,6 +453,13 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
   t.mock.method(globalThis, 'fetch', releaseFixtureFetch)
   return {
     enrollment, scope, observed, scratch, tagRulesetId, token,
+    checkoutDeletedDraftSource() {
+      assert.ok(deletedDraft)
+      const raw = execFileSync('git', ['cat-file', 'commit', scope.source], { env, stdio: ['ignore', 'pipe', 'pipe'] })
+      assert.equal(git(['hash-object', '-t', 'commit', '-w', '--stdin'], raw).toString().trim(), scope.source)
+      git(['update-ref', '--no-deref', 'HEAD', scope.source])
+      writeFileSync(join(scratch, 'RELEASE_NOTES.md'), execFileSync('git', ['show', `${scope.source}:RELEASE_NOTES.md`], { env }))
+    },
     showOriginalDraft() { releases.set(oldDraftId, structuredClone(oldDraft)) },
     removeRelease(id) { assert.ok(releases.delete(id)) },
     argumentsFor,

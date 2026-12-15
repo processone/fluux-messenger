@@ -631,8 +631,12 @@ for (const [mode, options, expected] of [
   ['replacement-visible-assets', {}, /ledger-draft-replacement-visible/],
   ['replacement-hidden-old-id', {}, /ledger-draft-replacement-visible/],
   ['replacement-hidden-tag', {}, /ledger-draft-replacement-visible/],
-  ['replacement-duplicate-inventory', {}, /ledger-draft-replacement-inventory-unverified/],
+  ['replacement-duplicate-inventory', {}, /ledger-release-inventory-unverified/],
   ['replacement-inventory-unreadable', {}, /ledger-provider-response-held/],
+  ['replacement-malformed-next', {}, /ledger-release-inventory-unverified/],
+  ['replacement-short-with-next', {}, /ledger-release-inventory-unverified/],
+  ['replacement-skipped-page', {}, /ledger-release-inventory-unverified/],
+  ['replacement-early-termination', {}, /ledger-release-inventory-unverified/],
 ]) {
   replacementTest(`refuses ${mode} before any write`, async t => {
     const f = await deletedDraftProvider(t)
