@@ -3,8 +3,12 @@
   "attempt": 1,
   "workflowId": 227129364,
   "originalWriter": "009d46d288e0ae65ea31261fcee03228e1e18e06",
+  "priorRecoveryRun": "49575439842",
+  "priorRecoveryWriter": "70139f1237ccaaefc75d4b79db804a0fdc20931f",
   "draftId": 483272609,
-  "ledgerHead": "d2f28e5addb631e95d0f0977eef936782282e603",
+  "ledgerHead": "3ad5e351e484302cb3e8f5984dbb4dfce7fc8022",
+  "ledgerPreviousHead": "b3e6a2cf52147e9eb52d785b34ceaabb3bde88eb",
+  "ledgerSequence": 76,
   "metadataBaseTree": "68fb25d85d26365a473abf35d4fcddab8cbeaee7",
   "feeds": {
     "state": "528ebe0b43e0cc2411b03d2264b2b01c5308d99e50468b8bcc4fd0ce5a549f6c",
@@ -103,6 +107,55 @@
     "Fluux.Messenger_0.19.65_x64-setup.exe.sig": {
       "id": 885340085,
       "receiptSequence": 34
+    },
+    "Fluux.Messenger_0.19.65_x64_en-US.msi": {
+      "id": 885757010,
+      "receiptSequence": 37
+    },
+    "Fluux.Messenger_0.19.65_x64_en-US.msi.sig": {
+      "id": 885758095,
+      "receiptSequence": 40
+    },
+    "fluux-messenger-0.19.1-beta.1-linux-aarch64.tar.gz": {
+      "id": 885759115,
+      "receiptSequence": 43
+    },
+    "Fluux-Messenger_0.19.1-beta.1_Linux_arm64.deb": {
+      "id": 885760278,
+      "receiptSequence": 46
+    },
+    "fluux-messenger-0.19.1-beta.1-linux-aarch64.flatpak": {
+      "id": 885761397,
+      "receiptSequence": 49
+    },
+    "fluux-messenger-0.19.1-beta.1-linux-x86_64.tar.gz": {
+      "id": 885762440,
+      "receiptSequence": 52
+    },
+    "Fluux-Messenger_0.19.1-beta.1_Linux_x64.deb": {
+      "id": 885763374,
+      "receiptSequence": 55
+    },
+    "fluux-messenger-0.19.1-beta.1-linux-x86_64.flatpak": {
+      "id": 885764551,
+      "receiptSequence": 58
+    },
+    "Fluux-Messenger_0.19.1-beta.1_Linux_arm64.rpm": {
+      "id": 885765520,
+      "receiptSequence": 61
+    },
+    "Fluux-Messenger_0.19.1-beta.1_Linux_x64.rpm": {
+      "id": 885766500,
+      "receiptSequence": 64
+    },
+    "fluux-messenger-0.19.1-beta.1-web.zip": {
+      "id": 885767561,
+      "receiptSequence": 67
     }
+  },
+  "renames": {
+    "885332190": 70,
+    "885334547": 73,
+    "885335593": 76
   }
 }

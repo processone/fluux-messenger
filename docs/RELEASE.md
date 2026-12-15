@@ -930,32 +930,39 @@ an independent attestation of the build or signing environment.
 
 GitHub's publisher rerun for `v0.19.1-beta.1` reported the copied successful jobs
 as attempt 2, although the nine retained ZIPs belong to attempt 1 of run
-`49551049691`. Do not rerun that writer or start an ordinary build to recover
-this inventory. The original signed inputs, draft `483272609`, and completed
-upload receipts are not interchangeable with freshly built or uploaded files.
+`49551049691`. The next publisher-only run, `49575439842`, completed the 20-file
+producer inventory and three renames before the ledger read stopped it. The log
+does not show which comparison failed. Do not rerun either writer or start an
+ordinary build. The original signed inputs, draft `483272609` and completed
+receipts are not interchangeable with newly built or uploaded files.
 
 After the recovery change merges, obtain separate approval for **one** Release
 workflow dispatch from protected `main`, naming the exact current writer SHA
 in `recovery_writer`, `tag: v0.19.1-beta.1`, `resume_metadata: false`, and
 `replace_deleted_beta_draft: false`. A nonempty `recovery_writer` disables the
 creator, producers and ordinary publisher even when the input is invalid. The
-recovery job accepts only attempt 1 of the newly approved dispatch; it will not
-resume after a mutation or a partially written journal entry.
+recovery job accepts only attempt 1 of a fresh dispatch and starts only from
+signed receipt 76 at `3ad5e351e484302cb3e8f5984dbb4dfce7fc8022`. It cannot resume
+from a later or incomplete journal state.
 
 Before approval, recheck the annotated tag and peeled source, nine archive IDs,
-expiry and digests, draft inventory, protected ledger head, Beta metadata and
-Stable latest/feed. The original attempt-1 job IDs, ZIP sizes and SHA-256 digests,
-nine receipt-owned asset IDs and expected release state are pinned in the
-writer. The publisher checks the ZIP bytes before extraction, revalidates the
-staged files and all four Tauri updater signatures, and compares each completed
-upload with the archived bytes before sending only the missing producer assets.
-The ordinary final publisher still verifies the full inventory, updater pairs
-and checksum readback. The journal binds every write to the existing draft or
-its Beta metadata plan; the job does not create, delete, rebuild, retag or write
-Stable. After the run, verify the Beta release and metadata and compare the
-Stable feed byte for byte with its baseline. If an archive expires or the tag,
-receipts, draft, metadata or feed changes, stop and reconcile. An unknown write
-outcome is not permission to rerun or substitute an input.
+expiry and digests, all 20 draft assets and three rename receipts, the protected
+ledger head, Beta metadata and Stable latest/feed. The publisher checks the ZIP
+bytes before extraction, revalidates the staged files and all four Tauri updater
+signatures using the tagged key, then byte-compares every receipted asset with
+the archived file. It cannot upload a producer asset or repeat a completed
+rename. The ordinary final publisher verifies the full inventory again, performs
+only the remaining renames, reads back `SHA512SUMS` and publishes the owned
+draft as a non-latest prerelease with Beta-only metadata.
+
+The continuation requires both API views to show the expected ledger head. It
+allows up to three read-only retries (after 0.5, 1.5 and 3 seconds) only when a
+view reports that head's known immediate predecessor. Identity, branch
+protection, or any other head mismatch stops the job; neither a stale view nor
+an unverified append can authorize another write. The writer never retries a
+mutation. If an archive expires or the tag, receipts, draft, metadata or feed
+changes, stop and reconcile. After a successful run, verify Beta publication and
+metadata and compare the Stable feed byte for byte with its baseline.
 
 ### Android release APK
 

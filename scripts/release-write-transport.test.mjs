@@ -117,6 +117,41 @@ for (const mode of ['missing-ledger', 'protection-drift', 'foreign-integrity-rul
   })
 }
 
+// FLM-1375: a lagging previous head may be read again; it must never be treated as the current head.
+test('the retained publisher waits only for the exact expected protected ledger head', async t => {
+  const f = await releaseLedgerProvider(t, {tag:'v0.19.1-beta.1', retainedBeta1:{}})
+  const head = deletedDraftHistory.at(-1).sha
+  const previousHead = deletedDraftHistory.at(-2).sha
+  const journal = new ProtectedReleaseLedger({...f.argumentsFor({producer:'publisher'}), retainedBeta1Fence:{head, previousHead}})
+  for (const lagging of [['graphql'], ['rest'], ['rest','graphql']]) {
+    const pending = new Set(lagging)
+    f.ledgerViews((api, current) => pending.delete(api) ? previousHead : current)
+    assert.equal((await journal.inspect()).headOid, head)
+    assert.deepEqual(f.observed.ledgerHeads.map(({api, oid}) => [api, oid]), [
+      ['rest',lagging.includes('rest') ? previousHead : head], ['graphql',lagging.includes('graphql') ? previousHead : head],
+      ['rest',head], ['graphql',head],
+    ])
+  }
+  f.ledgerViews(() => previousHead)
+  await assert.rejects(journal.inspect(), {code:'ledger-retained-beta1-head-not-converged'})
+  assert.deepEqual(f.observed.ledgerHeads.map(({api}) => api), ['rest','graphql','rest','graphql','rest','graphql','rest','graphql'])
+  for (const mode of ['identity-drift', 'repository-drift']) {
+    f.mode(mode)
+    f.ledgerViews(() => previousHead)
+    await assert.rejects(journal.inspect(), {code:'ledger-identity-drift'})
+    assert.deepEqual(f.observed.ledgerHeads.map(({api}) => api), ['rest','graphql'])
+  }
+  f.mode('success')
+  f.ledgerViews((api, current) => api === 'graphql' ? f.enrollment.rootOid : current)
+  await assert.rejects(journal.inspect(), {code:'ledger-retained-beta1-head-drift'})
+  assert.deepEqual(f.observed.ledgerHeads.map(({api}) => api), ['rest','graphql'])
+  f.ledgerViews(() => f.enrollment.rootOid)
+  await assert.rejects(journal.inspect(), {code:'ledger-retained-beta1-head-drift'})
+  assert.deepEqual(f.observed.ledgerHeads.map(({api}) => api), ['rest'])
+  assert.deepEqual(f.observed.writeAttempts, [])
+  t.diagnostic('REST-only, GraphQL-only and joint predecessor lag converged; persistent lag stopped after four pairs. Identity and unrelated heads stopped immediately, with no writes.')
+})
+
 for (const mode of ['lost-claim-response', 'partial-append-response']) {
   test(`${mode} leaves a claimed hold and a new invocation sends nothing`, async t => {
     const f = await releaseLedgerProvider(t)
