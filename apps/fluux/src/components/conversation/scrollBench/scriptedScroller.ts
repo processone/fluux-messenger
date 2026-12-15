@@ -4,8 +4,8 @@
  * deterministic frame at a time.
  *
  * What it simulates (and what the old per-test fake geometry left out):
- *  - a scroller whose scrollTop is clamped to the content the spacer currently holds, so a write past
- *    the end of a not-yet-grown spacer is clamped the way a browser clamps it;
+ *  - a scroller whose scrollTop is limited by the current layout, even when the virtualizer already
+ *    knows about a larger range; positioned row overflow can contribute before the spacer grows;
  *  - frames: requestAnimationFrame callbacks, scroll events, row-size observations and timers advance
  *    only when `frame()` runs, in a browser's order (input, scroll events, rAF, layout, resize
  *    observations);
@@ -33,6 +33,8 @@ export interface ScriptedScrollerOptions {
   defaultRowHeight?: number
   /** Height of anything else the list mounts (date separators, loaders). */
   structuralRowHeight?: number
+  /** Include absolutely positioned rows that extend beyond the spacer's current border box. */
+  includePositionedOverflow?: boolean
 }
 
 interface SmoothScroll { from: number; to: number; frame: number; frames: number }
@@ -48,6 +50,7 @@ export class ScriptedScroller {
   width: number
   private readonly defaultRowHeight: number
   private readonly structuralRowHeight: number
+  private readonly includePositionedOverflow: boolean
   private readonly rowHeights = new Map<string, number>()
   private cached: HTMLElement | null = null
   private top = 0
@@ -70,6 +73,7 @@ export class ScriptedScroller {
     this.width = options.width ?? 800
     this.defaultRowHeight = options.defaultRowHeight ?? 100
     this.structuralRowHeight = options.structuralRowHeight ?? 40
+    this.includePositionedOverflow = options.includePositionedOverflow ?? false
   }
 
   // ---- script ---------------------------------------------------------------------------------
@@ -90,9 +94,16 @@ export class ScriptedScroller {
 
   // ---- geometry ---------------------------------------------------------------------------------
 
-  private spacerHeight(): number {
+  private contentHeight(): number {
     const spacer = this.scroller?.querySelector<HTMLElement>('[data-virtualizer-spacer]')
-    return spacer ? parseFloat(spacer.style.height) || 0 : 0
+    if (!spacer) return 0
+    let height = parseFloat(spacer.style.height) || 0
+    if (this.includePositionedOverflow) {
+      for (const row of spacer.querySelectorAll<HTMLElement>(':scope > [data-index]')) {
+        height = Math.max(height, (parseFloat(row.style.top) || 0) + this.rowElementHeight(row))
+      }
+    }
+    return height
   }
 
   get clientHeight(): number { return this.viewportHeight }
@@ -102,7 +113,7 @@ export class ScriptedScroller {
 
   get scrollHeight(): number {
     const padding = parseFloat(this.scroller?.style.paddingBottom ?? '') || 0
-    return Math.max(this.viewportHeight, this.spacerHeight() + padding)
+    return Math.max(this.viewportHeight, this.contentHeight() + padding)
   }
 
   get maxScrollTop(): number { return Math.max(0, this.scrollHeight - this.viewportHeight) }

@@ -1383,15 +1383,19 @@ export function useMessageListScroll({
     const controller = positioningControllerRef.current
     const active = controller?.snapshot().active?.request
     const scroller = scrollerRef.current
-    const resumingAtBottom = active?.source.kind === 'ambient-live-edge' &&
-      active.source.reason === 'interaction-release' && scroller !== null && Math.abs(getDistanceFromBottom(scroller)) <= 1
     commit()
     observeViewportGeometry(id)
+    const current = controller?.snapshot().active
     if (controller?.hasInteractionHold()) {
       if (!commitInteractionQuickReaction()) reconcileMessageTargetAfterResize()
-    } else if (resumingAtBottom && controller?.snapshot().active?.request === active && getDistanceFromBottom(scroller) > 1) {
-      // A late spacer expansion can land after release but before the pin's next animation frame.
-      // Reconcile in this commit without letting geometry re-arm follow after reader takeover.
+    } else if (
+      active?.conversationId === id && active.source.kind === 'ambient-live-edge' &&
+      active.source.reason === 'interaction-release' && current?.request === active &&
+      current.phase.kind !== 'paused-user-input' && scroller && scrollerRef.current === scroller &&
+      getDistanceFromBottom(scroller) > 1
+    ) {
+      // Positioned rows can expand the scroll range before the spacer's height write. Use the
+      // release request, not the pre-write distance, and don't re-arm follow after reader takeover.
       live.reconcileLiveEdge('interaction-release', false)
     }
   })
