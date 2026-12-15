@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { setTimeout as wait } from 'node:timers/promises'
 import { releaseAssets, releaseIdentity, workflowRepository } from './update-channel-contract.mjs'
 import retainedBeta1 from './retained-beta1-policy.json' with { type: 'json' }
 
@@ -263,22 +264,20 @@ export const DELETED_BETA_DRAFT = Object.freeze({
   stableId: 463729693, stableTag: 'v0.19.0',
 })
 export const RETAINED_BETA1_JOB = 'recover-beta1-publisher'
+const RETAINED_LEDGER_BACKOFF_MS = [500, 1500, 3000]
 
-export function assertRetainedBeta1Write(scope, intent, body, pending = {}) {
+export function assertRetainedBeta1Write(scope, intent, body) {
   const pin = DELETED_BETA_DRAFT
   const op = operation(intent)
   const route = `/repos/${pin.repository}/releases/${retainedBeta1.draftId}`
   if (intent.host === 'uploads.github.com') {
     const parsed = new URL(`https://${intent.host}${intent.path}`)
     const name = parsed.searchParams.get('name')
-    if (parsed.pathname === `${route}/assets` && !Object.hasOwn(retainedBeta1.uploads, name)
-        && releaseAssets(scope.producer, pin.tag, pin.repository).some(asset => asset.name === name)) {
-      if (scope.producer === 'publisher' && name === 'SHA512SUMS') return
-      const file = Object.hasOwn(pending, name) && pending[name]
-      if (file && file.producer === scope.producer && file.size === intent.bytes && file.sha256 === intent.bodySha256) return
-    }
+    if (parsed.pathname === `${route}/assets` && scope.producer === 'publisher' && name === 'SHA512SUMS') return
   } else if (scope.producer === 'publisher') {
-    if (op.key.startsWith('asset:rename:') || ['metadata:commit', 'metadata:advance-ref'].includes(op.key)) return
+    if (op.key.startsWith('asset:rename:') && Object.values(retainedBeta1.uploads).some(({id}) =>
+      op.key === `asset:rename:${id}` && !Object.hasOwn(retainedBeta1.renames, id))) return
+    if (['metadata:commit', 'metadata:advance-ref'].includes(op.key)) return
     if (op.key === 'metadata:tree') {
       const payload = JSON.parse(body.toString('utf8'))
       exactKeys(payload, ['base_tree', 'tree'])
@@ -519,7 +518,9 @@ export class ProtectedReleaseLedger {
       if (!this.#recovery || this.#replaceDeletedDraft || workflow.job !== RETAINED_BETA1_JOB
           || workflow.ref !== `${enrollment.repository}/.github/workflows/release.yml@refs/heads/main`
           || scope.source !== DELETED_BETA_DRAFT.source || scope.tag !== DELETED_BETA_DRAFT.tag
-          || scope.runId === retainedBeta1.originalRun || scope.runAttempt !== 1 || !OID.test(retainedBeta1Fence?.head)) {
+          || scope.producer !== 'publisher' || [retainedBeta1.originalRun, retainedBeta1.priorRecoveryRun].includes(scope.runId)
+          || scope.runAttempt !== 1 || !OID.test(retainedBeta1Fence?.head) || !OID.test(retainedBeta1Fence?.previousHead)
+          || retainedBeta1Fence.head === retainedBeta1Fence.previousHead) {
         ledgerFailure('ledger-retained-beta1-context-invalid')
       }
       this.#retainedBeta1Fence = retainedBeta1Fence
@@ -753,11 +754,23 @@ export class ProtectedReleaseLedger {
     if (object?.type !== 'commit' || object.sha !== this.#scope.source) ledgerFailure('ledger-tag-source-drift')
   }
 
-  async #readState() {
+  async #readState(expected = this.#retainedBeta1Fence) {
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.#readSnapshot(expected) } catch (error) {
+        if (error.code !== 'ledger-retained-beta1-head-lag') throw error
+        if (attempt === RETAINED_LEDGER_BACKOFF_MS.length) ledgerFailure('ledger-retained-beta1-head-not-converged')
+        await wait(RETAINED_LEDGER_BACKOFF_MS[attempt])
+      }
+    }
+  }
+
+  async #readSnapshot(expected) {
     const e = this.#enrollment
     const branch = await this.#api(`/repos/${e.repository}/branches/${LEDGER_BRANCH}`)
-    const head = branch.value.commit?.sha
-    if (branch.value.name !== LEDGER_BRANCH || branch.value.protected !== true || !OID.test(head)) ledgerFailure('ledger-head-unverified')
+    const restHead = branch.value?.commit?.sha
+    if (branch.value?.name !== LEDGER_BRANCH || branch.value.protected !== true || !OID.test(restHead)) ledgerFailure('ledger-head-unverified')
+    const head = expected?.head ?? restHead
+    if (expected && restHead !== head && restHead !== expected.previousHead) ledgerFailure('ledger-retained-beta1-head-drift')
     const { value: rules } = await this.#api(`/repos/${e.repository}/rules/branches/${LEDGER_BRANCH}`)
     verifyIntegrityRules(rules, e.repository)
     const [owner, name] = e.repository.split('/')
@@ -767,10 +780,17 @@ export class ProtectedReleaseLedger {
     let after = null
     const cursors = new Set()
     while (true) {
-      const { data } = await this.#graphql(SNAPSHOT_QUERY, { owner, name, ref: `refs/heads/${LEDGER_BRANCH}`, head, after, count:cached ? 1 : 50, includeHistory:!cached || cached.head !== head })
+      // History cursors belong to the immutable commit, not the independently checked live ref.
+      const { data } = await this.#graphql(SNAPSHOT_QUERY, { owner, name, ref: `refs/heads/${LEDGER_BRANCH}`, head, after,
+        count:cached ? 1 : 50, includeHistory:restHead === head && cached?.head !== head })
       const repo = data.repository
-      if (data.viewer?.id !== e.actorNodeId || repo?.databaseId !== e.repositoryId
-          || repo.ref?.target?.oid !== head) ledgerFailure('ledger-identity-or-head-drift')
+      if (data.viewer?.id !== e.actorNodeId || repo?.databaseId !== e.repositoryId) ledgerFailure('ledger-identity-drift')
+      const graphHead = repo.ref?.target?.oid
+      if (expected) {
+        if (graphHead !== head && graphHead !== expected.previousHead) ledgerFailure('ledger-retained-beta1-head-drift')
+        // Only the known predecessor can be stale. Discard the whole snapshot before polling again.
+        if (restHead !== head || graphHead !== head) ledgerFailure('ledger-retained-beta1-head-lag')
+      } else if (graphHead !== head) ledgerFailure('ledger-identity-or-head-drift')
       if (cached?.head === head) {
         if (verifiedStates.get(this.#cacheKey)?.head !== head) ledgerFailure('ledger-head-regressed')
         this.#lastHead = head
@@ -899,12 +919,10 @@ export class ProtectedReleaseLedger {
       if (result?.clientMutationId !== clientMutationId || !OID.test(commit?.oid) || commit.oid === state.head
           || commit.tree?.oid !== expectedTree || commit.parents?.totalCount !== 1 || commit.parents.nodes?.length !== 1
           || commit.parents.nodes[0].oid !== state.head || commit.message?.replace(/\n$/, '') !== ENTRY_PREFIX + text) ledgerFailure('ledger-append-receipt-unverified')
-      const readback = await this.#readState()
+      const expected = this.#retainedBeta1Fence && {head:commit.oid, previousHead:state.head}
+      const readback = await this.#readState(expected)
       if (!readback.rows.some(row => row.oid === commit.oid)) ledgerFailure('ledger-append-head-unverified')
-      if (this.#retainedBeta1Fence) {
-        if (readback.head !== commit.oid) ledgerFailure('ledger-retained-beta1-head-drift')
-        this.#retainedBeta1Fence.head = commit.oid
-      }
+      if (expected) Object.assign(this.#retainedBeta1Fence, expected)
       return { commitOid: commit.oid, state: readback, requestId: reply.requestId }
     } catch (error) {
       this.#held = true
@@ -924,7 +942,7 @@ export class ProtectedReleaseLedger {
     const old = state.claims.get(key)
     if (old) ledgerFailure(old.record.request.digest === intent.digest ? 'ledger-operation-already-recorded' : 'ledger-operation-payload-drift')
     if (body.length !== intent.bytes || createHash('sha256').update(body).digest('hex') !== intent.bodySha256) ledgerFailure('ledger-request-bytes-drift')
-    if (this.#retainedBeta1Fence) assertRetainedBeta1Write(scope, intent, body, this.#retainedBeta1Fence.pending)
+    if (this.#retainedBeta1Fence) assertRetainedBeta1Write(scope, intent, body)
     if (op.key === 'release:create' || op.key === 'release:replace-deleted-draft') {
       const payload = JSON.parse(body.toString('utf8'))
       if (scope.producer !== 'creator' || this.#workflow.job !== 'create-release' || payload.tag_name !== scope.tag || payload.prerelease !== (releaseIdentity(scope.tag).kind !== 'stable')) ledgerFailure('ledger-creator-scope-invalid')
@@ -983,7 +1001,7 @@ export class ProtectedReleaseLedger {
 
   async inspect({ fresh = true } = {}) {
     const state = !fresh && verifiedStates.has(this.#cacheKey) ? verifiedStates.get(this.#cacheKey) : await this.#readState()
-    return { headOid: state.head, rootOid: this.#enrollment.rootOid,
+    return { headOid: state.head, sequence: state.sequence, rootOid: this.#enrollment.rootOid,
       checkpointHeadOid: this.#enrollment.checkpointHeadOid,
       claims: [...state.claims.values()].map(claim => JSON.parse(JSON.stringify(claim))) }
   }

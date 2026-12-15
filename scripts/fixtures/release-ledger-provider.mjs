@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ProtectedReleaseLedger, releaseLedgerRootManifest, RETAINED_BETA1_JOB } from '../release-write-transport.mjs'
+import { releaseAssets, releaseProducers } from '../update-channel-contract.mjs'
 import retainedPolicy from '../retained-beta1-policy.json' with { type: 'json' }
 import recovery from './beta-release-recovery.json' with { type: 'json' }
 import deletedDraftHistory from './deleted-beta-draft-receipt.json' with { type: 'json' }
@@ -48,7 +49,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     }) } catch (error) { if (error.signal) childrenCleared = false; throw error }
   }
   git(['init', '--template=', '-q'])
-  if (retainedBeta1) {
+  if (retainedBeta1?.objects) {
     // Alternate objects stay read-only; the loopback provider owns all changed objects and refs.
     writeFileSync(join(scratch, '.git/objects/info/alternates'), `${retainedBeta1.objects}\n`)
   }
@@ -97,7 +98,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     enrollment.rootOid = commit(rootTree, null, 'Enrolled isolated ledger fixture')
     enrollment.checkpointHeadOid = enrollment.rootOid
   }
-  git(['update-ref', ref, retainedBeta1 ? retainedPolicy.ledgerHead
+  git(['update-ref', ref, retainedBeta1?.objects ? retainedPolicy.ledgerHead
     : deletedDraft ? deletedDraftHistory.at(-1).sha : betaRecovery ? recovery.rest.sha : enrollment.rootOid])
   // The actual fixture source/tag is distinct from the ledger's orphan root.
   const source = commit(rootTree, null, 'Isolated release source fixture')
@@ -123,7 +124,15 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     return { enrollment: { ...enrollment, ...enrollmentOverrides }, scope: actualScope,
       token, workflow }
   }
-  const observed = { historyQueries:0, historyRows:0, assetReads:[], restCommitReads:[], inventoryPages: [], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+  const observed = { historyQueries:0, historyRows:0, ledgerHeads:[], assetReads:[], checksumReads:[], checksumsBeforePublish:[],
+    stableReadDigests:[], restCommitReads:[], inventoryPages: [], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+  let viewOverride
+  const observedHead = (api, after) => {
+    const current = head()
+    const oid = viewOverride?.(api, current, after) ?? current
+    observed.ledgerHeads.push({api, oid, after})
+    return oid
+  }
   const metadataTrees = new Map(), metadataCommits = new Map()
   let metadataHead = deletedDraft ? betaMetadataHead : undefined
   const metadataCommit = (tree, parents, message) => {
@@ -132,7 +141,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     metadataCommits.set(sha, value)
     return value
   }
-  if (retainedBeta1) {
+  if (retainedBeta1?.bytes) {
     const tree = git(['ls-tree', betaMetadataHead]).toString().trim().split('\n').map(line => {
       const [mode, type, sha, path] = line.split(/[ \t]/)
       return {mode, type, sha, path}
@@ -145,10 +154,13 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     observed.release = {id, tag_name:tag, name:`Fluux Messenger ${tag}`, body:retainedBeta1.notes, target_commitish:'main',
       draft:true, prerelease:true, published_at:null, created_at:retainedBeta1.createdAt, assets:[],
       upload_url:`https://uploads.github.com/repos/${repository}/releases/${id}/assets{?name,label}`}
+    const canonicalNames = new Map(Object.keys(releaseProducers(tag, repository))
+      .flatMap(producer => releaseAssets(producer, tag, repository).map(({name, finalName}) => [name, finalName])))
     for (const [name, {id}] of Object.entries(retainedPolicy.uploads)) {
       const bytes = retainedBeta1.bytes(name)
       observed.assets.set(id, bytes)
-      observed.release.assets.push({id, name, size:bytes.length, state:'uploaded', digest:`sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+      observed.release.assets.push({id, name:Object.hasOwn(retainedPolicy.renames, id) ? canonicalNames.get(name) : name,
+        size:bytes.length, state:'uploaded', digest:`sha256:${createHash('sha256').update(bytes).digest('hex')}`,
         url:`https://api.github.com/repos/${repository}/releases/assets/${id}`})
     }
     releases.set(id, observed.release)
@@ -214,7 +226,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       const json = (value, status = 200) => { response.writeHead(status, { 'Content-Type': 'application/json' }); response.end(JSON.stringify(value)) }
       if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/branches/${enrollment.branch}`) {
         if (mode === 'missing-ledger') return json({ message: 'Not Found' }, 404)
-        return json({ name: enrollment.branch, protected: true, commit: { sha: head() } })
+        return json({ name: enrollment.branch, protected: true, commit: { sha: observedHead('rest') } })
       }
       if (request.method === 'GET' && request.url === `/repos/${enrollment.repository}/rules/branches/${enrollment.branch}`) {
         if (mode === 'protection-unreadable') return json({ message: 'Not Found' }, 404)
@@ -316,15 +328,21 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       if (request.method === 'POST' && request.url === '/graphql') {
         const { query, variables } = JSON.parse(bytes.toString())
         if (query.startsWith('query ReleaseLedgerSnapshot')) {
-          const ids = git(['rev-list', '--first-parent', variables.head]).toString().trim().split('\n')
-          const offset = variables.after ? Number(variables.after) : 0
+          const oid = observedHead('graphql', variables.after)
+          const historyOid = variables.head ?? oid
+          const cursorPrefix = `${historyOid}:`
+          if (variables.after && !variables.after.startsWith(cursorPrefix)) return json({errors:[{message:'Invalid history cursor'}]})
+          const ids = variables.includeHistory ? git(['rev-list', '--first-parent', historyOid]).toString().trim().split('\n') : []
+          const offset = variables.after ? Number(variables.after.slice(cursorPrefix.length)) : 0
           observed.historyQueries++
-          const slice = variables.includeHistory === false ? [] : ids.slice(offset, offset + (variables.count || 50))
+          const pageSize = Math.min(variables.count, retainedBeta1?.historyPageSize ?? variables.count)
+          const slice = ids.slice(offset, offset + pageSize)
           observed.historyRows += slice.length
           const hasNextPage = ids.length > offset + slice.length
-          const history = { nodes: slice.map(node), pageInfo: { hasNextPage, endCursor: String(offset + slice.length) } }
-          return json({ data: { viewer: { id: mode === 'identity-drift' ? 'different-actor' : actorNodeId }, repository: { databaseId: enrollment.repositoryId,
-            ref: { target: { oid: head() } }, object: { history } } } })
+          const history = { nodes: slice.map(node), pageInfo: { hasNextPage, endCursor: `${cursorPrefix}${offset + slice.length}` } }
+          return json({ data: { viewer: { id: mode === 'identity-drift' ? 'different-actor' : actorNodeId },
+            repository: { databaseId: mode === 'repository-drift' ? enrollment.repositoryId + 1 : enrollment.repositoryId,
+              ref: { target: { oid, history } }, object: { history } } } })
         }
         if (query.startsWith('mutation AppendReleaseLedger')) {
           const input = variables.input
@@ -415,8 +433,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const asset = [...releases.values()].flatMap(release => release.assets).find(item => item.id === Number(assetId))
         if (request.method === 'GET') {
           observed.assetReads.push(Number(assetId))
+          const delivered = observed.assets.get(Number(assetId))
+          if (retainedBeta1 && asset.name === 'SHA512SUMS') observed.checksumReads.push({id:Number(assetId), bytes:Buffer.from(delivered)})
           response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
-          response.end(observed.assets.get(Number(assetId)))
+          response.end(delivered)
           return
         }
         if (request.method === 'PATCH') {
@@ -461,7 +481,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const payload = JSON.parse(bytes.toString())
         observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
         Object.assign(targetRelease,payload)
-        if (retainedBeta1 && payload.draft === false) targetRelease.published_at = targetRelease.created_at
+        if (retainedBeta1 && payload.draft === false) {
+          observed.checksumsBeforePublish = observed.checksumReads.slice()
+          targetRelease.published_at = targetRelease.created_at
+        }
         return json(targetRelease)
       }
       json({ message: 'Not Found' }, 404)
@@ -485,11 +508,12 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       lookup: (_hostname, options, done) => options.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4) }, callback)
   })
   t.mock.method(globalThis, 'fetch', (target, options) => {
-    if (!retainedBeta1) return releaseFixtureFetch(target, options)
+    if (!retainedBeta1?.bytes) return releaseFixtureFetch(target, options)
     const url = new URL(target)
     if (url.href === `https://github.com/${repository}/releases/latest/download/latest.json`) {
       const bytes = Buffer.from(retainedBeta1.stableFeed)
-      if (mode === 'retained-stable-feed-drift') bytes[0] ^= 1
+      if (mode === 'retained-stable-feed-drift' || mode === 'retained-late-stable-drift' && observed.stableReadDigests.length) bytes[0] ^= 1
+      observed.stableReadDigests.push(createHash('sha256').update(bytes).digest('hex'))
       return new Response(bytes)
     }
     const metadata = new RegExp(`^/${repository}/desktop-update-metadata/(state|beta)\\.json$`).exec(url.pathname)
@@ -541,7 +565,12 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     },
     get metadataHead() { return metadataHead },
     journal(overrides = {}, enrollmentOverrides = {}) { return new ProtectedReleaseLedger(argumentsFor(overrides, enrollmentOverrides)) },
-    mode(value) { mode = value; requestReceived = new Promise(resolve => { received = resolve }) },
+    mode(value) {
+      mode = value
+      observed.stableReadDigests.length = 0
+      requestReceived = new Promise(resolve => { received = resolve })
+    },
+    ledgerViews(override) { viewOverride = override; observed.ledgerHeads.length = 0 },
     get requestReceived() { return requestReceived },
     head,
     async invoke(body, overrides = {}, { inspect = false, readOwned = false, creatorEnv, withTagRules = false } = {}) {
