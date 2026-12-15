@@ -9,6 +9,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ProtectedReleaseLedger, releaseLedgerRootManifest } from '../release-write-transport.mjs'
 import recovery from './beta-release-recovery.json' with { type: 'json' }
+import deletedDraftHistory from './deleted-beta-draft-receipt.json' with { type: 'json' }
+
+const betaTagObject = '158511d6827550418cbec59da9f662c0b19311af'
+const betaMetadataHead = '7cade9980b61ca3c830a59955dbdd4ce797b3dfc'
 
 export const releaseFixtureFetch = (target, options = {}) => new Promise((resolve, reject) => {
     const request = https.request(target, { method: options.method || 'GET', headers: options.headers }, response => {
@@ -26,7 +30,8 @@ export const releaseFixtureFetch = (target, options = {}) => new Promise((resolv
 // The conditional ref update and all object/tree readings use actual isolated Git.
 // GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
 export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19.1', latestStableTag,
-  repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning } = {}) {
+  repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning, deletedDraft = false } = {}) {
+  betaRecovery ||= deletedDraft
   const scratch = mkdtempSync(join(process.env.RELEASE_LEDGER_TEST_ROOT || tmpdir(), 'release-ledger-'))
   let childrenCleared = true
   t.after(() => {
@@ -70,17 +75,29 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     git(['add', '--', 'entries/0000000000000001.json'])
     assert.equal(git(['write-tree']).toString().trim(), recovery.rest.commit.tree.sha)
     assert.equal(putCommit(recovery.entry), recovery.rest.sha)
+    if (deletedDraft) {
+      for (const { sha, commit } of deletedDraftHistory) {
+        const row = JSON.parse(commit.message.split('\n\n')[1])
+        const path = `entries/${String(row.sequence).padStart(16, '0')}.json`
+        writeFileSync(join(scratch, path), JSON.stringify(row) + '\n')
+        git(['add', '--', path])
+        assert.equal(git(['write-tree']).toString().trim(), commit.tree.sha)
+        const { payload, signature } = commit.verification
+        const split = payload.indexOf('\n\n')
+        assert.equal(putCommit(`${payload.slice(0, split)}\ngpgsig ${signature.replaceAll('\n', '\n ')}${payload.slice(split)}`), sha)
+      }
+    }
   } else {
     enrollment.rootOid = commit(rootTree, null, 'Enrolled isolated ledger fixture')
     enrollment.checkpointHeadOid = enrollment.rootOid
   }
-  git(['update-ref', ref, betaRecovery ? recovery.rest.sha : enrollment.rootOid])
+  git(['update-ref', ref, deletedDraft ? deletedDraftHistory.at(-1).sha : betaRecovery ? recovery.rest.sha : enrollment.rootOid])
   // The actual fixture source/tag is distinct from the ledger's orphan root.
   const source = commit(rootTree, null, 'Isolated release source fixture')
   git(['update-ref', `refs/tags/${tag}`, source])
   git(['update-ref', 'HEAD', source])
   const scope = { repositoryId: enrollment.repositoryId, tag, source: originalRun?.head_sha ?? source,
-    runId: betaRecovery ? String(originalRun.id + 1) : '1', runAttempt: 1, producer: 'creator' }
+    runId: deletedDraft ? '49495417975' : betaRecovery ? String(originalRun.id + 1) : '1', runAttempt: 1, producer: 'creator' }
   const releaseRuns = new Map([[tag, { tag, source: scope.source, runId: scope.runId }]])
   const releases = new Map()
   const runs = new Map()
@@ -99,7 +116,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
   }
   const observed = { historyQueries:0, historyRows:0, assetReads:[], restCommitReads:[], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
   const metadataTrees = new Map(), metadataCommits = new Map()
-  let metadataHead
+  let metadataHead = deletedDraft ? betaMetadataHead : undefined
   const metadataCommit = (tree, parents, message) => {
     const sha = commit(tree, parents[0], message)
     const value = {sha, tree:{sha:tree}, parents:parents.map(sha => ({sha})), message}
@@ -110,7 +127,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
   let received
   let requestReceived = new Promise(resolve => { received = resolve })
   const head = () => git(['rev-parse', '--verify', ref]).toString().trim()
-  const freshRest = new Map()
+  const freshRest = new Map(deletedDraft ? deletedDraftHistory.map(row => [row.sha, row]) : [])
+  const oldDraftId = JSON.parse(deletedDraftHistory.at(-1).commit.message.split('\n\n')[1]).receipt.id
+  const oldDraft = { id: oldDraftId, tag_name: tag, draft: true, prerelease: true, published_at: null, assets: [] }
   const node = oid => {
     const raw = git(['cat-file', 'commit', oid]).toString()
     const split = raw.indexOf('\n\n')
@@ -175,7 +194,8 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         return json(rules)
       }
       if (request.method === 'GET' && request.url === `/repos/${repository}/branches/main`) {
-        return json({name:'main', protected:mode !== 'unprotected-main', commit:{sha:scope.source}})
+        return json({name:'main', protected:mode !== 'unprotected-main',
+          commit:{sha:deletedDraft && mode !== 'advanced-main' ? source : scope.source}})
       }
       if (request.method === 'GET' && request.url === `/repos/${repository}/rulesets/${tagRulesetId}?includes_parents=false`) {
         return json({id:tagRulesetId, source_type:'Repository', source:repository, target:'tag',
@@ -186,7 +206,12 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       const refTag = request.url.slice(`/repos/${enrollment.repository}/git/ref/tags/`.length)
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/git/ref/tags/`) && releaseRuns.has(refTag)) {
         const taggedSource = betaRecovery ? releaseRuns.get(refTag).source : git(['rev-parse', `refs/tags/${refTag}`]).toString().trim()
-        return json({ ref: `refs/tags/${refTag}`, object: { type: 'commit', sha: mode === 'moved-release-tag' ? enrollment.rootOid : taggedSource } })
+        const object = deletedDraft && mode !== 'moved-release-tag' ? { type: 'tag', sha: betaTagObject }
+          : { type: 'commit', sha: mode === 'moved-release-tag' ? enrollment.rootOid : taggedSource }
+        return json({ ref: `refs/tags/${refTag}`, object })
+      }
+      if (deletedDraft && request.method === 'GET' && request.url === `/repos/${repository}/git/tags/${betaTagObject}`) {
+        return json({ tag, sha: betaTagObject, object: { type: 'commit', sha: scope.source } })
       }
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/`) && /^\d+$/.test(request.url.split('/').at(-1))) {
         const runId = request.url.split('/').at(-1)
@@ -196,6 +221,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         if (mode === 'workflow-source-drift') run.head_sha = '0000000000000000000000000000000000000000'
         if (mode === 'workflow-path-drift') run.path = '.github/workflows/unrelated.yml'
         if (mode === 'workflow-attempt-drift') run.run_attempt++
+        if (mode === 'replacement-push-event') run.event = 'push'
         return json(run)
       }
       if (betaRecovery && request.method === 'GET') {
@@ -212,11 +238,17 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
           if (mode === 'recovery-listed-conclusion-drift') captured.conclusion = 'success'
           return json({ total_count: listed.length, workflow_runs: paginate(listed) })
         }
-        if (target.pathname === `${base}/releases`) {
+        if (target.pathname === `${base}/releases` && pageSize > 0) {
           const listed = [...releases.values(), ...recovery.releases]
           if (mode === 'recovery-unexpected-draft') listed[10] = { ...listed[10], draft: true }
+          if (mode === 'replacement-hidden-old-id') listed[10] = { ...oldDraft, tag_name: 'v0.19.1' }
+          if (mode === 'replacement-hidden-tag') listed[10] = { ...oldDraft, id: oldDraftId + 1, draft: false }
+          if (mode === 'replacement-duplicate-inventory') listed[10] = listed[0]
+          if (mode === 'replacement-inventory-unreadable' && page > 1) return json({}, 503)
           return json(paginate(listed))
         }
+        if (deletedDraft && target.pathname === `${base}/releases/${oldDraftId}` && mode === 'replacement-visible-old') return json(oldDraft)
+        if (deletedDraft && target.pathname === `${base}/releases/${oldDraftId}/assets` && mode === 'replacement-visible-assets') return json([{ id: 813817235 }])
         if (target.pathname.startsWith(`${base}/commits/`)) {
           const oid = target.pathname.split('/').at(-1)
           observed.restCommitReads.push(oid)
@@ -275,7 +307,8 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       const prefix = `/repos/${enrollment.repository}`
       if (request.method === 'GET' && request.url === `${prefix}/git/ref/heads/desktop-update-metadata`) {
         if (mode === 'interrupt-after-publication' && observed.release?.draft === false) return json({}, 503)
-        return metadataHead ? json({ref:'refs/heads/desktop-update-metadata', object:{type:'commit', sha:metadataHead}}) : json({},404)
+        return metadataHead ? json({ref:'refs/heads/desktop-update-metadata', object:{type:'commit',
+          sha:mode === 'replacement-metadata-drift' ? source : metadataHead}}) : json({},404)
       }
       const metadataFile = /^\/(state|beta)\.json\?ref=/.exec(request.url.slice(`${prefix}/contents`.length))
       if (request.method === 'GET' && request.url.startsWith(`${prefix}/contents/`) && metadataFile) {
@@ -320,6 +353,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       if (request.method === 'GET' && request.url.startsWith(`/repos/${enrollment.repository}/actions/runs/1/jobs?`)) return json({ jobs: new URL(`https://api.github.com${request.url}`).searchParams.get('page') === '1' ? observed.jobs : [] })
       if (request.method === 'GET' && request.url.startsWith(`${prefix}/releases?`)) return json([...releases.values()])
       if (request.method === 'GET' && request.url === `${prefix}/releases/latest`) {
+        if (deletedDraft) return json({ ...recovery.releases[mode === 'replacement-stable-drift' ? 1 : 0], prerelease: false })
         const latest = [...releases.values()].find(release => !release.draft && release.make_latest === 'true')
         if (latest) return json(latest)
         return latestStableTag && mode !== 'no-latest-stable' ? json({tag_name:latestStableTag,draft:false,prerelease:false}) : json({},404)
@@ -359,9 +393,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const payload = JSON.parse(bytes.toString())
         observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
         // The release shape uses the observed public release ID; this is only an isolated provider namespace.
-        const id = 463729693 + releases.size
+        const id = deletedDraft ? oldDraftId + 1 + releases.size : 463729693 + releases.size
         observed.release = { id, tag_name: payload.tag_name, draft: payload.draft, name: payload.name,
-          body: payload.body || '', prerelease: payload.prerelease, assets: [], created_at: '2026-12-02T00:00:00Z',
+          body: payload.body || '', prerelease: payload.prerelease, assets: [], published_at: null, created_at: '2026-12-02T00:00:00Z',
           upload_url: `https://uploads.github.com/repos/${enrollment.repository}/releases/${id}/assets{?name,label}` }
         releases.set(id,observed.release)
         received()
@@ -371,7 +405,8 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         if (mode === 'provider-error') return json({ message: 'Internal Server Error' }, 500)
         if (mode === 'invalid-response') { response.writeHead(201); response.end('{'); return }
         if (mode === 'missing-request-id') response.removeHeader('X-GitHub-Request-Id')
-        return json(observed.release, 201)
+        return json(mode === 'replacement-response-published' ? { ...observed.release, published_at: observed.release.created_at }
+          : mode === 'replacement-response-same-id' ? { ...observed.release, id: oldDraftId } : observed.release, 201)
       }
       if (request.method === 'PATCH' && targetRelease && request.url === `${prefix}/releases/${releaseId}`) {
         const payload = JSON.parse(bytes.toString())
@@ -402,6 +437,8 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
   t.mock.method(globalThis, 'fetch', releaseFixtureFetch)
   return {
     enrollment, scope, observed, scratch, tagRulesetId, token,
+    showOriginalDraft() { releases.set(oldDraftId, structuredClone(oldDraft)) },
+    removeRelease(id) { assert.ok(releases.delete(id)) },
     argumentsFor,
     async seedEntry(text, sequence) {
       const { oid } = await appendEntry(`entries/${String(sequence).padStart(16, '0')}.json`, text + '\n', `release-ledger/v1\n\n${text}`, head())
@@ -437,9 +474,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     mode(value) { mode = value; requestReceived = new Promise(resolve => { received = resolve }) },
     get requestReceived() { return requestReceived },
     head,
-    async invoke(body, overrides = {}, { inspect = false, creatorEnv, withTagRules = false } = {}) {
+    async invoke(body, overrides = {}, { inspect = false, readOwned = false, creatorEnv, withTagRules = false } = {}) {
       const config = join(scratch, `invocation-${randomBytes(8).toString('hex')}.json`)
-      writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64'), inspect, creatorCommand:!!creatorEnv, tagRulesetId:withTagRules ? tagRulesetId : null }), { flag: 'wx' })
+      writeFileSync(config, JSON.stringify({ ...argumentsFor(overrides), port: server.address().port, body: body.toString('base64'), inspect, readOwned, creatorCommand:!!creatorEnv, tagRulesetId:withTagRules ? tagRulesetId : null }), { flag: 'wx' })
       const invocation = fileURLToPath(new URL('./release-ledger-invocation.mjs', import.meta.url))
       const args = creatorEnv ? ['--import', invocation, fileURLToPath(new URL('../create-release-draft.mjs', import.meta.url)), config] : [invocation, config]
       const child = spawn(process.execPath, args, {

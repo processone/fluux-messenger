@@ -1,0 +1,86 @@
+[
+  {
+    "sha": "70592793bb7e055981a73ab6e187463797194829",
+    "parents": [
+      {
+        "sha": "b38e3537d7e8fc622e7cc0f516130d547c44fadd"
+      }
+    ],
+    "author": {
+      "id": 41898282,
+      "node_id": "MDM6Qm90NDE4OTgyODI="
+    },
+    "committer": {
+      "id": 19864447,
+      "node_id": "MDQ6VXNlcjE5ODY0NDQ3"
+    },
+    "commit": {
+      "tree": {
+        "sha": "1050ad031f506d11a81b2a7da3c1513c64b2318c"
+      },
+      "message": "release-ledger/v1\n\n{\"invocationId\":\"de2a72b147b411de687b8aceed9031571b0844e2c1f9b93192e0e6e018556b6b\",\"operationKey\":\"9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224\",\"previousHead\":\"b38e3537d7e8fc622e7cc0f516130d547c44fadd\",\"request\":{\"bodySha256\":\"8206123fd213ac6f05cfa094c52caca8454a7bfd85cb29b0c5e2e41a7d4a6fea\",\"bytes\":10901,\"contentType\":\"application/json\",\"digest\":\"0a64273cf2dd4cf920199145c8e40be890e747972e9b1d27aa9af24d6c027c84\",\"host\":\"api.github.com\",\"method\":\"POST\",\"path\":\"/repos/processone/fluux-messenger/releases\",\"repository\":\"processone/fluux-messenger\"},\"schema\":1,\"scope\":{\"producer\":\"creator\",\"repositoryId\":1142496791,\"runAttempt\":1,\"runId\":\"49401184254\",\"source\":\"69131711cb1caa58ab98c96c1607f4fce625b73b\",\"tag\":\"v0.19.1-beta.1\"},\"sequence\":2,\"type\":\"reservation\",\"workflow\":{\"job\":\"create-release\",\"ref\":\"processone/fluux-messenger/.github/workflows/release.yml@refs/heads/main\",\"sha\":\"8b9bd14149d46b8b4dadc111def58b5229316277\"}}",
+      "verification": {
+        "verified": true,
+        "reason": "valid",
+        "payload": "tree 1050ad031f506d11a81b2a7da3c1513c64b2318c\nparent b38e3537d7e8fc622e7cc0f516130d547c44fadd\nauthor github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> 1797284918 +0000\ncommitter GitHub <noreply@github.com> 1797284918 +0000\n\nrelease-ledger/v1\n\n{\"invocationId\":\"de2a72b147b411de687b8aceed9031571b0844e2c1f9b93192e0e6e018556b6b\",\"operationKey\":\"9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224\",\"previousHead\":\"b38e3537d7e8fc622e7cc0f516130d547c44fadd\",\"request\":{\"bodySha256\":\"8206123fd213ac6f05cfa094c52caca8454a7bfd85cb29b0c5e2e41a7d4a6fea\",\"bytes\":10901,\"contentType\":\"application/json\",\"digest\":\"0a64273cf2dd4cf920199145c8e40be890e747972e9b1d27aa9af24d6c027c84\",\"host\":\"api.github.com\",\"method\":\"POST\",\"path\":\"/repos/processone/fluux-messenger/releases\",\"repository\":\"processone/fluux-messenger\"},\"schema\":1,\"scope\":{\"producer\":\"creator\",\"repositoryId\":1142496791,\"runAttempt\":1,\"runId\":\"49401184254\",\"source\":\"69131711cb1caa58ab98c96c1607f4fce625b73b\",\"tag\":\"v0.19.1-beta.1\"},\"sequence\":2,\"type\":\"reservation\",\"workflow\":{\"job\":\"create-release\",\"ref\":\"processone/fluux-messenger/.github/workflows/release.yml@refs/heads/main\",\"sha\":\"8b9bd14149d46b8b4dadc111def58b5229316277\"}}",
+        "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrIGQ2CRC1aQ7uu5UhlAAAf2cQAD8L101Fee+lWYD/dYPm2OqT\nt77rphl8z4CKR1riuuKIST9ibUE/mYzk7YSTD7OPTWNngC4ZIr5ilEUs9k1rHY3v\nboUECchv0l+qK8ZU1ac2jZCQeqw+SbV8l0mmsKaEReiRcRKH9NkMNAkyc6z+3s8O\nxKtft5l3x3xZRTriyMzySFsZx9WnZGUNWf51tO97btLCSfKRhPVSphR72gfK9i4Y\nf0DzAApVjOEpBk/YDnPNOaZkrwyjbCULttcNG1Sn+YAHKh5mczSqGAw6EtXIoz0I\nZ/pFKj/1YoE674bPD7zRpn4rMILOXWpSnLMX9G/eyoCqArTsrbElXt1fzq+Lt1m1\nIxOiheBejo9C/sNgpwgQLw+E/+Gnrcxr6iFTmYIRfbs7BpTGG2sagrHNh0PseeA9\nyfRxgn6JMabRB97c8VRgjz+elloVBaEmBPDmybuQFy4Y2uLxvi/AHaP8TehdqyuK\nuK6ilkK5/DVYNH7NaMwlESL6ChGxl4z8dGgkcfDI1bXKCTXdDUtjfFuow8truO7s\nYrSLxq1Ojt1VfnX84NKUb8aNt7Ci7tPvjnCVs6zVNgyc7Q9ns6VvsFmZPpoSFl8m\nOFJQrxTN7DL455uZe9XVvAFodh0LuhOQV2zx2vIt2tti8c+PhFLfawRUTaW6LaT6\n1vPpqZ5qOhM0neNQybjw\n=RCn3\n-----END PGP SIGNATURE-----\n"
+      }
+    }
+  },
+  {
+    "sha": "d4e78ef2a4d54ea8ffba41d929417aac4b735d67",
+    "parents": [
+      {
+        "sha": "70592793bb7e055981a73ab6e187463797194829"
+      }
+    ],
+    "author": {
+      "id": 41898282,
+      "node_id": "MDM6Qm90NDE4OTgyODI="
+    },
+    "committer": {
+      "id": 19864447,
+      "node_id": "MDQ6VXNlcjE5ODY0NDQ3"
+    },
+    "commit": {
+      "tree": {
+        "sha": "82e59699ffb4b4b3ada7cc246b2bd491b32dd3d8"
+      },
+      "message": "release-ledger/v1\n\n{\"invocationId\":\"de2a72b147b411de687b8aceed9031571b0844e2c1f9b93192e0e6e018556b6b\",\"operationKey\":\"9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224\",\"previousHead\":\"70592793bb7e055981a73ab6e187463797194829\",\"reservationCommitOid\":\"70592793bb7e055981a73ab6e187463797194829\",\"schema\":1,\"sequence\":3,\"type\":\"claim\"}",
+      "verification": {
+        "verified": true,
+        "reason": "valid",
+        "payload": "tree 82e59699ffb4b4b3ada7cc246b2bd491b32dd3d8\nparent 70592793bb7e055981a73ab6e187463797194829\nauthor github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> 1797284922 +0000\ncommitter GitHub <noreply@github.com> 1797284922 +0000\n\nrelease-ledger/v1\n\n{\"invocationId\":\"de2a72b147b411de687b8aceed9031571b0844e2c1f9b93192e0e6e018556b6b\",\"operationKey\":\"9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224\",\"previousHead\":\"70592793bb7e055981a73ab6e187463797194829\",\"reservationCommitOid\":\"70592793bb7e055981a73ab6e187463797194829\",\"schema\":1,\"sequence\":3,\"type\":\"claim\"}",
+        "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrIGQ6CRC1aQ7uu5UhlAAA5RQQAJy6sBryUiuHgZXDVoILx0Fn\n/hVAwrGcxATXUMotDDKmDfyytd/JETMrB94YaTqQYgUqNkuP6eM+m8qWxM0NZL8C\nczaxVMmCA6Pbwj21zeBteGOdAS0uW9C1bWdkJ9iF6jKaaVWPKJXng7dm9lOc2/YZ\nlekJ2T7rRb3OOT0LSeslhxwl/FKpM/4QRxYpXWCXP4CX0mqI/sosnc16bHP6nxss\nnDcyDN+Om3Rqs6MZ7IxEASRkqFwAVW4Oe0ADqo06nBfROvXq9RPeydmRtK8WuDLO\nhxXigxdQI1M01G20lmTCN+nOlzrG1xII2TH4wSd/+VPA4NT9l/fRaTYeNk8NH1I7\nHfhxgF0MLYMarG8rF6fu1/qzb5UW9jJMXr+ojQZHdEXM+5Ye/0Af0XeGFyFwVEFs\nuZRtEILlBkP8e4vddrwjPeGUCEUeIVmWPl76dGl9Q0jW/3FDZh9Ki3TaemaXCoZs\nufWLt9LWKE1+hIqYZZNHbvYLtA5bDIWplky40xWT2xTWMpSWIzehH0WDVlYNpaP+\nUemwmytnpaLzULy8gPFU5tolocgNn3eUb7HTN8tneciExaI9BKubrsqHm7+KaJYl\ngLWfpJ3uRjAB9JuSBVJOHj4l2yyi/5Ba1BEp9qeOSH8julcVBj2UwULV9bHRYXS6\nZ3UL3XjIg8IgstzwZX8m\n=ZEAZ\n-----END PGP SIGNATURE-----\n"
+      }
+    }
+  },
+  {
+    "sha": "69162bbd04ef60e88ca1299ac5b22b12cabba5e9",
+    "parents": [
+      {
+        "sha": "d4e78ef2a4d54ea8ffba41d929417aac4b735d67"
+      }
+    ],
+    "author": {
+      "id": 41898282,
+      "node_id": "MDM6Qm90NDE4OTgyODI="
+    },
+    "committer": {
+      "id": 19864447,
+      "node_id": "MDQ6VXNlcjE5ODY0NDQ3"
+    },
+    "commit": {
+      "tree": {
+        "sha": "2731d998c3df1485a57291773ae78293275f10af"
+      },
+      "message": "release-ledger/v1\n\n{\"claimCommitOid\":\"d4e78ef2a4d54ea8ffba41d929417aac4b735d67\",\"operationKey\":\"9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224\",\"previousHead\":\"d4e78ef2a4d54ea8ffba41d929417aac4b735d67\",\"receipt\":{\"id\":482345344,\"intentDigest\":\"0a64273cf2dd4cf920199145c8e40be890e747972e9b1d27aa9af24d6c027c84\",\"kind\":\"release\",\"requestId\":\"A44B:3629A6:5EAA:1114A:6B20643D\",\"status\":201},\"schema\":1,\"sequence\":4,\"type\":\"receipt\"}",
+      "verification": {
+        "verified": true,
+        "reason": "valid",
+        "payload": "tree 2731d998c3df1485a57291773ae78293275f10af\nparent d4e78ef2a4d54ea8ffba41d929417aac4b735d67\nauthor github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com> 1797284927 +0000\ncommitter GitHub <noreply@github.com> 1797284927 +0000\n\nrelease-ledger/v1\n\n{\"claimCommitOid\":\"d4e78ef2a4d54ea8ffba41d929417aac4b735d67\",\"operationKey\":\"9c2f46d4cc004885c4e69f09de1c665c01b37e81e584f2aa0c8ec8cec3ab5224\",\"previousHead\":\"d4e78ef2a4d54ea8ffba41d929417aac4b735d67\",\"receipt\":{\"id\":482345344,\"intentDigest\":\"0a64273cf2dd4cf920199145c8e40be890e747972e9b1d27aa9af24d6c027c84\",\"kind\":\"release\",\"requestId\":\"A44B:3629A6:5EAA:1114A:6B20643D\",\"status\":201},\"schema\":1,\"sequence\":4,\"type\":\"receipt\"}",
+        "signature": "-----BEGIN PGP SIGNATURE-----\n\nwsFcBAABCAAQBQJrIGQ/CRC1aQ7uu5UhlAAA7+IQAGbWUQFiHee87W/BuCirTG4j\n/sidEqolwGbv7W5gwmCBIeGLS0JaWW41eYKf8AuLzhESCIVvJAff1xmDjII0tD0m\n6XdXa3x3jIFdmMqvbwbY6f5dHphjGFz7NaauCm18/LgqhzidLohyNoXovjTYcOYQ\nh6HEBH0CS3iSS+V/GutgToFeW9D1nmvYYHgeg3izaoHx7pZpWJzP0i+1s9d07gso\njTbuYrCI6f3OK8a4KJ4i7ItEJcerDD6FAnnET/8I1GVY/nKnkz/w8dmt7oVpCrFe\nuZF2rv6TgVHx8HBAU6SLJkV97V7Yq6FHinKzdBj1NaeLjKbdKCfjJts2XY6fmmUV\nYVngdgh3MfnOx8wFrI0Q+ZUAVn9TawYqsnlGWm+euuB5vXsmP4k0W4OM8PAuvlVf\nrMm7pcrv4krdVNav/wu/fuMLOO+Ftq/k+stO03UkQzBDHjJyTQ7O18y2pSCzmgL0\nVhjUH1ekej5SSTfQ2Pr87LlvZ+2MWsekI8J1dS7l5WR/KOWRC+fIMK8d2jrzLS3/\nn+KiFEGq5R4s+1ihYKZBmNlKh8pg+RRc2XjFdxNAU8EIQSrMKGJwdbUAi3in4fwJ\nuYPNgVvOo2A3IQrz0L191QmgVvOmfAehcHz0CmNPKw8/Yi7IhdEw7fsWGyMYRq5w\n2Td6VBUe6E4wTpnYqmgX\n=WnqN\n-----END PGP SIGNATURE-----\n"
+      }
+    }
+  }
+]

@@ -8,10 +8,11 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { createMessage, generateKey, sign } from 'openpgp'
 import { createReleaseDraft } from './create-release-draft.mjs'
-import { githubClient } from './release-production.mjs'
+import { githubClient, productionClient } from './release-production.mjs'
 import { ProtectedReleaseLedger, ReleaseWriteError, releaseLedgerRootManifest, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
 import { releaseLedgerProvider } from './fixtures/release-ledger-provider.mjs'
 import betaRecovery from './fixtures/beta-release-recovery.json' with { type: 'json' }
+import deletedDraftHistory from './fixtures/deleted-beta-draft-receipt.json' with { type: 'json' }
 
 // Intent: the approved production repair requires conditional admission, one send and durable unknown holds.
 // Local Git and loopback TLS/HTTP are real; GitHub GraphQL, identity, rules and signature attestations are not.
@@ -542,3 +543,166 @@ betaTest('Beta recovery leaves a different unresolved reservation held', async t
   await validateNoBetaSend(f, 'Release journal has an unresolved operation')
   assert.equal(f.observed.ledgerAppends.length, 0)
 })
+
+const originalDraftReceipt = JSON.parse(deletedDraftHistory.at(-1).commit.message.split('\n\n')[1])
+const { scope: { tag }, request: originalDraftRequest } = JSON.parse(deletedDraftHistory[0].commit.message.split('\n\n')[1])
+const nextId = originalDraftReceipt.receipt.id + 1
+const deletedDraftProvider = t => releaseLedgerProvider(t, { tag, deletedDraft: true })
+const replacementTest = (name, fn) => betaTest(`Deleted Beta draft: ${name}`, fn)
+
+function replacementWriter(f, { authorized = false, ...overrides } = {}) {
+  const { enrollment, scope, workflow } = f.argumentsFor(overrides)
+  return productionClient(scope.producer, {
+    GITHUB_TOKEN: f.token, GITHUB_REPOSITORY: enrollment.repository, GITHUB_REPOSITORY_ID: String(enrollment.repositoryId),
+    GITHUB_RUN_ID: scope.runId, GITHUB_RUN_ATTEMPT: String(scope.runAttempt), GITHUB_WORKFLOW_REF: workflow.ref,
+    GITHUB_WORKFLOW_SHA: workflow.sha, GITHUB_JOB: workflow.job, RELEASE_TAG: scope.tag,
+    REPLACE_DELETED_BETA_DRAFT: authorized ? 'true' : 'false',
+  }, scope.source, enrollment)
+}
+function createReplacement(f, { replace = true, authorized = replace, notes = betaNotes, resumeMetadata = false, ...scope } = {}) {
+  return createReleaseDraft(replacementWriter(f, { ...scope, authorized }), scope.tag || tag, notes, { replaceDeletedDraft: replace, resumeMetadata })
+}
+
+// Intent: the maintainer's deleted first Beta draft can be replaced once, without changing its original receipt, tag or Stable state.
+replacementTest('competing creators send one exact draft; a fresh publisher reads the replacement', async t => {
+  const f = await deletedDraftProvider(t)
+  const client = replacementWriter(f)
+  const snapshot = () => Promise.all([
+    client(`/git/ref/tags/${tag}`), client('/releases/latest'), client('/git/ref/heads/desktop-update-metadata'),
+  ])
+  const before = await snapshot()
+  const outcomes = await Promise.allSettled([createReplacement(f), createReplacement(f, { runId: String(Number(f.scope.runId) + 1) })])
+  const created = outcomes.filter(outcome => outcome.status === 'fulfilled')
+  assert.ok(created.length > 0, JSON.stringify(outcomes.map(outcome => outcome.reason?.message)))
+  assert.ok(created.every(({ value }) => value.releaseId === nextId && !value.alreadyPublished))
+  assert.deepEqual(f.observed.releaseRequests, [{ method: 'POST', path: originalDraftRequest.path,
+    body: { tag_name: tag, name: `Fluux Messenger ${tag}`, body: betaNotes, draft: true, prerelease: true, make_latest: 'false' } }])
+  const [reservation, claim, receipt] = f.observed.ledgerAppends
+  assert.deepEqual(f.observed.ledgerAppends.map(({record}) => record.type), ['reservation', 'claim', 'receipt'])
+  assert.equal(reservation.record.previousHead, deletedDraftHistory.at(-1).sha)
+  assert.equal(reservation.record.request.replaces, deletedDraftHistory.at(-1).sha)
+  assert.notEqual(reservation.record.operationKey, originalDraftReceipt.operationKey)
+  assert.equal(claim.record.reservationCommitOid, reservation.oid)
+  assert.equal(receipt.record.claimCommitOid, claim.oid)
+  const fresh = await f.invoke(Buffer.alloc(0), {}, { inspect: true })
+  assert.equal(fresh.exitCode, 0, JSON.stringify(fresh.result))
+  assert.equal(fresh.result.state.headOid, receipt.oid)
+  assert.deepEqual(fresh.result.state.claims.map(entry => entry.receipt), [originalDraftReceipt.receipt, receipt.record.receipt])
+  const publisher = await f.invoke(Buffer.alloc(0), { producer: 'publisher' }, { readOwned: true })
+  assert.deepEqual(publisher, { exitCode: 0, result: { complete: true, releaseId: nextId } })
+  const writes = f.observed.writeAttempts.length
+  await assert.rejects(replacementWriter(f, { producer: 'publisher' })(`/releases/${originalDraftReceipt.receipt.id}`, 'PATCH',
+    { tag_name: tag, draft: false, prerelease: true }, false, false, { mode: 'none' }), /ledger-release-identity-mismatch/)
+  assert.equal(f.observed.writeAttempts.length, writes)
+  assert.equal((await createReplacement(f, { replace: false })).releaseId, nextId)
+  assert.deepEqual(await snapshot(), before)
+  assert.equal(f.observed.releaseRequests.length, 1)
+  t.diagnostic(JSON.stringify({ oldReceipt: deletedDraftHistory.at(-1).sha, newReceipt: receipt.oid,
+    receiptIds: fresh.result.state.claims.map(entry => entry.receipt.id), postCount: f.observed.releaseRequests.length,
+    unchanged: before, public: created[0].value.alreadyPublished }))
+})
+
+replacementTest('a deleted replacement stays held even when recovery is requested again', async t => {
+  const f = await deletedDraftProvider(t)
+  await createReplacement(f)
+  const head = f.head()
+  f.removeRelease(nextId)
+  await assert.rejects(createReplacement(f), /Release read failed: 404/)
+  assert.equal(f.observed.releaseRequests.length, 1)
+  assert.equal(f.head(), head)
+})
+
+// Intent: absent reads, differing context, drift and any later ledger activity cannot authorize a replacement.
+for (const [mode, options, expected] of [
+  ['missing opt-in', { replace: false }, /Release read failed: 404/],
+  ['no dispatch authority', { authorized: false }, /ledger-draft-replacement-dispatch-required/],
+  ['other tag', { tag: 'v0.19.1-beta.2' }, /replacement is not available/],
+  ['other source', { source: deletedDraftHistory[0].sha }, /replacement is not available/],
+  ['metadata continuation', { resumeMetadata: true }, /replacement is not available/],
+  ['later attempt', { runAttempt: 2 }, /ledger-draft-replacement-state-drift/],
+  ['changed payload', { notes: betaNotes + '\n' }, /ledger-draft-replacement-state-drift/],
+  ['replacement-push-event', {}, /ledger-draft-replacement-dispatch-required/],
+  ['moved-release-tag', {}, /ledger-tag-source-drift/],
+  ['unprotected-main', {}, /ledger-draft-replacement-state-drift/],
+  ['advanced-main', {}, /ledger-draft-replacement-state-drift/],
+  ['replacement-metadata-drift', {}, /ledger-draft-replacement-state-drift/],
+  ['replacement-stable-drift', {}, /ledger-draft-replacement-state-drift/],
+  ['replacement-visible-old', {}, /Original draft is still visible/],
+  ['replacement-visible-assets', {}, /ledger-draft-replacement-visible/],
+  ['replacement-hidden-old-id', {}, /ledger-draft-replacement-visible/],
+  ['replacement-hidden-tag', {}, /ledger-draft-replacement-visible/],
+  ['replacement-duplicate-inventory', {}, /ledger-draft-replacement-inventory-unverified/],
+  ['replacement-inventory-unreadable', {}, /ledger-provider-response-held/],
+]) {
+  replacementTest(`refuses ${mode} before any write`, async t => {
+    const f = await deletedDraftProvider(t)
+    f.mode(mode)
+    await assert.rejects(createReplacement(f, options), expected)
+    assert.deepEqual(f.observed.writeAttempts, [])
+    assert.equal(f.head(), deletedDraftHistory.at(-1).sha)
+    t.diagnostic(`Zero writes: ${mode}`)
+  })
+}
+
+replacementTest('refuses another repository or receipt before any write', async t => {
+  const f = await deletedDraftProvider(t)
+  const fork = githubClient(f.token, 'release-fixture/fluux-messenger')
+  await assert.rejects(createReleaseDraft(fork, tag, betaNotes, { replaceDeletedDraft: true }), /replacement is not available/)
+  const journal = new ProtectedReleaseLedger({ ...f.argumentsFor(), replaceDeletedDraft: true })
+  const body = Buffer.from(JSON.stringify({ tag_name: tag, name: `Fluux Messenger ${tag}`, body: betaNotes,
+    draft: true, prerelease: true, make_latest: 'false' }))
+  await assert.rejects(sendReleaseWrite({ repository, url, method: 'POST', body, token: f.token, journal,
+    replaces: deletedDraftHistory[0].sha, verifyResponse: ({ body }) => ({ kind: 'release', id: body.id }) }), /ledger-draft-replacement-invalid/)
+  assert.deepEqual(f.observed.writeAttempts, [])
+  assert.equal(f.head(), deletedDraftHistory.at(-1).sha)
+  t.diagnostic('Zero writes: wrong repository and wrong receipt')
+})
+
+for (const operation of ['asset upload', 'publication', 'unresolved send']) {
+  replacementTest(`refuses ${operation} in verified history before writing a replacement`, async t => {
+    const f = await deletedDraftProvider(t)
+    const client = replacementWriter(f, { producer: 'publisher' })
+    f.showOriginalDraft()
+    if (operation === 'publication') {
+      await client(`/releases/${originalDraftReceipt.receipt.id}`, 'PATCH', { tag_name: tag, draft: false, prerelease: true }, false, false, { mode: 'none' })
+    } else {
+      if (operation === 'unresolved send') f.mode('lost-claim-before-commit')
+      const upload = client(`https://uploads.github.com/repos/${client.repository}/releases/${originalDraftReceipt.receipt.id}/assets?name=SHA512SUMS`, 'POST', Buffer.from(betaNotes))
+      if (operation === 'unresolved send') await assert.rejects(upload, /write-transport-unknown/)
+      else await upload
+    }
+    f.removeRelease(originalDraftReceipt.receipt.id)
+    const writes = f.observed.writeAttempts.length
+    const head = f.head()
+    await assert.rejects(createReplacement(f), operation === 'unresolved send' ? /unresolved operation/ : /ledger-draft-replacement-state-drift/)
+    assert.equal(f.head(), head)
+    assert.equal(f.observed.writeAttempts.length, writes)
+    t.diagnostic(`Zero replacement writes: ${operation}`)
+  })
+}
+
+// Intent: only a verified completion record settles an unknown result; a matching provider release cannot grant ownership.
+for (const [mode, completed] of [['lost-release-response', false], ['lost-receipt-response', true],
+  ['replacement-response-published', false], ['replacement-response-same-id', false]]) {
+  replacementTest(`reconciles ${mode} without replay`, async t => {
+    const f = await deletedDraftProvider(t)
+    f.mode(mode)
+    await assert.rejects(createReplacement(f), completed || mode === 'lost-release-response' ? /write-transport-unknown/ : /write-receipt-unknown/)
+    const head = f.head()
+    assert.ok(await replacementWriter(f)(`/releases/${nextId}`))
+    const fresh = await f.invoke(Buffer.alloc(0), {}, { inspect: true })
+    assert.equal(fresh.exitCode, 0, JSON.stringify(fresh.result))
+    const replacement = fresh.result.state.claims.at(-1)
+    assert.equal(replacement.receipt?.id ?? null, completed ? nextId : null)
+    const owned = await f.invoke(Buffer.alloc(0), {}, { readOwned: true })
+    if (completed) assert.deepEqual(owned, { exitCode: 0, result: { complete: true, releaseId: nextId } })
+    else {
+      assert.equal(owned.exitCode, 1)
+      await assert.rejects(createReplacement(f), /unresolved operation/)
+    }
+    assert.equal(f.head(), head)
+    assert.equal(f.observed.releaseRequests.length, 1)
+    t.diagnostic(JSON.stringify({ mode, head, postCount: f.observed.releaseRequests.length,
+      providerDraftId: nextId, receipted: replacement.receipt?.id ?? null }))
+  })
+}

@@ -73,7 +73,7 @@ function destination(repository, value) {
   return url
 }
 
-export function releaseWriteIntent({ repository, url, method, body, contentType = 'application/json', publication }) {
+export function releaseWriteIntent({ repository, url, method, body, contentType = 'application/json', publication, replaces }) {
   if (!METHODS.has(method) || !Buffer.isBuffer(body)
       || !['application/json', 'application/octet-stream'].includes(contentType)) {
     throw new ReleaseWriteError('invalid-write-intent')
@@ -112,6 +112,10 @@ export function releaseWriteIntent({ repository, url, method, body, contentType 
     if (operation(intent).key !== 'release:publish') ledgerFailure('publication-disposition-invalid')
     validatePublication(publication)
     intent.publication = structuredClone(publication)
+  }
+  if (replaces !== undefined) {
+    intent.replaces = replaces
+    operation(intent)
   }
   return { ...intent, digest: digestJSON(intent) }
 }
@@ -168,6 +172,7 @@ function transmit({ url, method, token, body, contentType, timeoutMs }) {
           finish(null, {
             status: response.statusCode,
             requestId: response.headers['x-github-request-id'],
+            link: response.headers.link,
             bytes: Buffer.concat(chunks),
           })
         })
@@ -187,7 +192,7 @@ function transmit({ url, method, token, body, contentType, timeoutMs }) {
 }
 
 export async function sendReleaseWrite({
-  repository, url, method, body, token, journal, verifyResponse, publication,
+  repository, url, method, body, token, journal, verifyResponse, publication, replaces,
   contentType = 'application/json', timeoutMs = 60_000,
 }) {
   if (!Buffer.isBuffer(body) || typeof token !== 'string' || !token || /[\r\n]/.test(token)
@@ -197,7 +202,7 @@ export async function sendReleaseWrite({
     throw new ReleaseWriteError('write-configuration-required')
   }
   const bytes = Buffer.from(body)
-  const intent = releaseWriteIntent({ repository, url, method, body: bytes, contentType, publication })
+  const intent = releaseWriteIntent({ repository, url, method, body: bytes, contentType, publication, replaces })
   const invocation = ledgerInvocations.get(journal)
   if (!invocation || invocation.repository !== repository || invocation.credentialSha256 !== createHash('sha256').update(token).digest('hex')) {
     throw new ReleaseWriteError('ledger-invocation-token-required')
@@ -249,6 +254,13 @@ const BETA_RECOVERY = {
   digest: '0a64273cf2dd4cf920199145c8e40be890e747972e9b1d27aa9af24d6c027c84',
   run: '49384855705', attempt: 1, tag: 'v0.19.1-beta.1', source: '69131711cb1caa58ab98c96c1607f4fce625b73b',
 }
+// The maintainer confirmed deletion after readback of an empty, unpublished draft. This is not a general 404 recovery.
+export const DELETED_BETA_DRAFT = Object.freeze({
+  repository: BETA_RECOVERY.repository, tag: BETA_RECOVERY.tag, source: BETA_RECOVERY.source,
+  id: 482345344, receiptOid: '69162bbd04ef60e88ca1299ac5b22b12cabba5e9',
+  tagObject: '158511d6827550418cbec59da9f662c0b19311af', metadataHead: '7cade9980b61ca3c830a59955dbdd4ce797b3dfc',
+  stableId: 463729693, stableTag: 'v0.19.0',
+})
 const verifiedStates = new Map()
 const SNAPSHOT_QUERY = `query ReleaseLedgerSnapshot($owner:String!,$name:String!,$ref:String!,$head:GitObjectID!,$after:String,$count:Int!,$includeHistory:Boolean!) {
   viewer { id }
@@ -352,7 +364,8 @@ function validateScope(scope, enrollment) {
       || typeof scope.producer !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(scope.producer)) ledgerFailure('ledger-scope-invalid')
 }
 function validateIntent(intent, enrollment) {
-  exactKeys(intent, ['repository', 'host', 'path', 'method', 'contentType', 'bytes', 'bodySha256', 'digest', ...(intent.publication === undefined ? [] : ['publication'])])
+  exactKeys(intent, ['repository', 'host', 'path', 'method', 'contentType', 'bytes', 'bodySha256', 'digest',
+    ...(intent.publication === undefined ? [] : ['publication']), ...(intent.replaces === undefined ? [] : ['replaces'])])
   if (intent.publication !== undefined) {
     if (operation(intent).key !== 'release:publish') ledgerFailure('publication-disposition-invalid')
     validatePublication(intent.publication)
@@ -369,6 +382,13 @@ function validateIntent(intent, enrollment) {
 function operation(intent) {
   const url = new URL(`https://${intent.host}${intent.path}`)
   const route = url.pathname.slice(`/repos/${intent.repository}/`.length)
+  if (intent.replaces !== undefined) {
+    if (intent.host !== 'api.github.com' || intent.repository !== DELETED_BETA_DRAFT.repository
+        || route !== 'releases' || intent.method !== 'POST' || intent.replaces !== DELETED_BETA_DRAFT.receiptOid) {
+      ledgerFailure('ledger-draft-replacement-invalid')
+    }
+    return { key: 'release:replace-deleted-draft', kind: 'release' }
+  }
   if (intent.host === 'uploads.github.com' && intent.method === 'POST') return { key: `asset:upload:${url.searchParams.get('name')}`, kind: 'asset' }
   if (route === 'releases' && intent.method === 'POST') return { key: 'release:create', kind: 'release' }
   if (/^releases\/[1-9][0-9]*$/.test(route) && intent.method === 'PATCH') return { key: 'release:publish', kind: 'release' }
@@ -381,6 +401,10 @@ function operation(intent) {
     ['git/refs/heads/desktop-update-metadata', 'metadata:advance-ref', 'ref', 'PATCH'],
   ]) if (route === path && intent.method === method) return { key: kind === 'blob' ? `${key}:${intent.bodySha256}` : key, kind }
   ledgerFailure('ledger-operation-not-permitted')
+}
+export function effectiveDraftClaim(records) {
+  return records.find(({record}) => operation(record.request).key === 'release:replace-deleted-draft')
+    ?? records.find(({record}) => operation(record.request).key === 'release:create')
 }
 function operationKey(scope, intent) {
   // Runs, attempts, source changes and producer names cannot make an unresolved effect a new operation.
@@ -401,7 +425,9 @@ function validateReceipt(receipt, claim) {
       || receipt.status !== (claim.request.method === 'POST' ? 201 : claim.request.method === 'DELETE' ? 204 : 200)
       || typeof receipt.requestId !== 'string' || !/^[A-Za-z0-9:-]{1,200}$/.test(receipt.requestId)) ledgerFailure('ledger-receipt-invalid')
   const targetId = /^\/repos\/[^/]+\/[^/]+\/releases\/(?:assets\/)?([1-9][0-9]*)$/.exec(claim.request.path)?.[1]
-  if (targetId && receipt.id !== Number(targetId)) ledgerFailure('ledger-receipt-identity-mismatch')
+  if ((targetId && receipt.id !== Number(targetId)) || (claim.request.replaces && receipt.id === DELETED_BETA_DRAFT.id)) {
+    ledgerFailure('ledger-receipt-identity-mismatch')
+  }
 }
 function verifyIntegrityRules(rules, repository) {
   // The effective-rules response lists active rules, not bypass actors. Review the latter during enrollment.
@@ -430,10 +456,11 @@ export class ProtectedReleaseLedger {
   #attempted = new Set()
   #workflow
   #recovery
+  #replaceDeletedDraft
   #invocationId
   #cacheKey
 
-  constructor({ enrollment, scope, token, workflow }) {
+  constructor({ enrollment, scope, token, workflow, replaceDeletedDraft = false }) {
     const manifest = releaseLedgerRootManifest(enrollment)
     exactKeys(enrollment, ['repository', 'repositoryId', 'branch', 'actorNodeId', 'capacity', 'nonce', 'rootOid', 'checkpointHeadOid'])
     if (typeof enrollment.rootOid !== 'string' || !OID.test(enrollment.rootOid)
@@ -444,6 +471,7 @@ export class ProtectedReleaseLedger {
     this.#enrollment = JSON.parse(JSON.stringify(enrollment))
     this.#recovery = enrollment.repository === BETA_RECOVERY.repository && enrollment.repositoryId === BETA_RECOVERY.repositoryId
       && enrollment.rootOid === BETA_RECOVERY.root && enrollment.actorNodeId === BETA_RECOVERY.actor
+    this.#replaceDeletedDraft = replaceDeletedDraft === true
     this.#scope = JSON.parse(JSON.stringify(scope))
     this.#workflow = JSON.parse(JSON.stringify(workflow))
     this.#token = token
@@ -516,15 +544,68 @@ export class ProtectedReleaseLedger {
     }
   }
 
-  async #api(path, method = 'GET', value) {
+  #assertReplacementBinding(previousHead, claims, { scope, request, workflow }) {
+    const pin = DELETED_BETA_DRAFT
+    const original = claims.get(BETA_RECOVERY.key)
+    // A replacement gets a distinct intent digest without changing any bytes on the wire.
+    const { replaces, digest: _digest, ...originalIntent } = request
+    if (!this.#recovery || previousHead !== pin.receiptOid || replaces !== pin.receiptOid
+        || scope.tag !== pin.tag || scope.source !== pin.source || scope.producer !== 'creator' || scope.runAttempt !== 1
+        || workflow.ref !== `${pin.repository}/.github/workflows/release.yml@refs/heads/main` || workflow.job !== 'create-release'
+        || original?.receipt?.id !== pin.id || original.record.request.digest !== digestJSON(originalIntent)
+        || claims.size !== 1) ledgerFailure('ledger-draft-replacement-state-drift')
+  }
+
+  async #verifyDeletedDraft(run) {
+    const pin = DELETED_BETA_DRAFT
+    const base = `/repos/${pin.repository}`
+    if (!this.#replaceDeletedDraft || run.status !== 'in_progress' || run.event !== 'workflow_dispatch') {
+      ledgerFailure('ledger-draft-replacement-dispatch-required')
+    }
+    const { value: main } = await this.#api(`${base}/branches/main`)
+    const { value: metadata } = await this.#api(`${base}/git/ref/heads/desktop-update-metadata`)
+    const { value: stable } = await this.#api(`${base}/releases/latest`)
+    if (main?.name !== 'main' || main.protected !== true || main.commit?.sha !== this.#workflow.sha
+        || metadata?.ref !== 'refs/heads/desktop-update-metadata' || metadata.object?.type !== 'commit'
+        || metadata.object.sha !== pin.metadataHead || stable?.id !== pin.stableId || stable.tag_name !== pin.stableTag
+        || stable.draft !== false || stable.prerelease !== false) ledgerFailure('ledger-draft-replacement-state-drift')
+    for (const path of [`/releases/${pin.id}`, `/releases/${pin.id}/assets`, `/releases/tags/${pin.tag}`]) {
+      if ((await this.#api(base + path, 'GET', undefined, true)).status !== 404) ledgerFailure('ledger-draft-replacement-visible')
+    }
+    const seen = new Set()
+    const size = 10
+    for (let page = 1; page <= 100; page++) {
+      const { value, link } = await this.#api(`${base}/releases?per_page=${size}&page=${page}`)
+      if (!Array.isArray(value) || value.length > size) ledgerFailure('ledger-draft-replacement-inventory-unverified')
+      for (const release of value) {
+        if (!Number.isSafeInteger(release?.id) || release.id < 1 || seen.has(release.id)
+            || typeof release.tag_name !== 'string' || typeof release.draft !== 'boolean') {
+          ledgerFailure('ledger-draft-replacement-inventory-unverified')
+        }
+        if (release.id === pin.id || release.tag_name === pin.tag) ledgerFailure('ledger-draft-replacement-visible')
+        if (release.id === pin.stableId && (release.tag_name !== pin.stableTag || release.draft !== false)) {
+          ledgerFailure('ledger-draft-replacement-state-drift')
+        }
+        seen.add(release.id)
+      }
+      if (value.length < size && !/\brel="next"/.test(link ?? '')) {
+        if (!seen.has(pin.stableId)) ledgerFailure('ledger-draft-replacement-inventory-unverified')
+        return
+      }
+    }
+    ledgerFailure('ledger-draft-replacement-inventory-unverified')
+  }
+
+  async #api(path, method = 'GET', value, allowMissing = false) {
     const body = value === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(value))
     const response = await transmit({ url: `https://api.github.com${path}`, method, token: this.#token,
       body, contentType: 'application/json', timeoutMs: 60_000 })
-    if (response.status !== 200 || typeof response.requestId !== 'string'
-        || !/^[A-Za-z0-9:-]{1,200}$/.test(response.requestId)) ledgerFailure('ledger-provider-response-held')
+    if (typeof response.requestId !== 'string' || !/^[A-Za-z0-9:-]{1,200}$/.test(response.requestId)) ledgerFailure('ledger-provider-response-held')
+    if (allowMissing && response.status === 404) return { status: 404 }
+    if (response.status !== 200) ledgerFailure('ledger-provider-response-held')
     let decoded
     try { decoded = JSON.parse(response.bytes.toString('utf8')) } catch { ledgerFailure('ledger-provider-json-invalid') }
-    return { value: decoded, requestId: response.requestId }
+    return { value: decoded, requestId: response.requestId, status: response.status, link: response.link }
   }
 
   async #graphql(query, variables) {
@@ -533,11 +614,12 @@ export class ProtectedReleaseLedger {
     return { data: reply.value.data, requestId: reply.requestId }
   }
 
-  async #tagSource() {
+  async #tagSource(replacing) {
     const { repository } = this.#enrollment
     const ref = await this.#api(`/repos/${repository}/git/ref/tags/${encodeURIComponent(this.#scope.tag)}`)
     if (ref.value.ref !== `refs/tags/${this.#scope.tag}`) ledgerFailure('ledger-tag-source-drift')
     let object = ref.value.object
+    if (replacing && (object?.type !== 'tag' || object.sha !== DELETED_BETA_DRAFT.tagObject)) ledgerFailure('ledger-tag-source-drift')
     if (object?.type === 'tag' && OID.test(object.sha)) {
       const tag = await this.#api(`/repos/${repository}/git/tags/${object.sha}`)
       if (tag.value.tag !== this.#scope.tag || tag.value.sha !== object.sha) ledgerFailure('ledger-tag-source-drift')
@@ -645,6 +727,7 @@ export class ProtectedReleaseLedger {
             && (record.request.digest !== BETA_RECOVERY.digest || record.scope.source !== BETA_RECOVERY.source)) {
           ledgerFailure('ledger-operation-payload-drift')
         }
+        if (record.request.replaces !== undefined) this.#assertReplacementBinding(record.previousHead, claims, record)
         claims.set(record.operationKey, { record, reservationCommitOid: row.oid, commitOid: null, receipt: null })
       } else if (record.type === 'claim') {
         exactKeys(record, ['schema', 'type', 'sequence', 'previousHead', 'operationKey', 'reservationCommitOid', 'invocationId'])
@@ -711,12 +794,13 @@ export class ProtectedReleaseLedger {
     const old = state.claims.get(key)
     if (old) ledgerFailure(old.record.request.digest === intent.digest ? 'ledger-operation-already-recorded' : 'ledger-operation-payload-drift')
     if (body.length !== intent.bytes || createHash('sha256').update(body).digest('hex') !== intent.bodySha256) ledgerFailure('ledger-request-bytes-drift')
-    if (op.key === 'release:create') {
+    if (op.key === 'release:create' || op.key === 'release:replace-deleted-draft') {
       const payload = JSON.parse(body.toString('utf8'))
       if (scope.producer !== 'creator' || this.#workflow.job !== 'create-release' || payload.tag_name !== scope.tag || payload.prerelease !== (releaseIdentity(scope.tag).kind !== 'stable')) ledgerFailure('ledger-creator-scope-invalid')
+      if (intent.replaces !== undefined) this.#assertReplacementBinding(state.head, state.claims, { scope, request: intent, workflow: this.#workflow })
       return
     }
-    const creator = sameRelease.find(claim => operation(claim.record.request).key === 'release:create')
+    const creator = effectiveDraftClaim(sameRelease)
     if (!creator?.receipt || creator.receipt.kind !== 'release') ledgerFailure('ledger-owned-release-required')
     const parsed = new URL(`https://${intent.host}${intent.path}`)
     const route = parsed.pathname.slice(`/repos/${intent.repository}/`.length)
@@ -779,10 +863,11 @@ export class ProtectedReleaseLedger {
     if (this.#attempted.has(key)) ledgerFailure('ledger-claim-already-attempted')
     this.#attempted.add(key)
     const run = await this.#verifyRun()
-    await this.#tagSource()
+    await this.#tagSource(intent.replaces !== undefined)
     const state = await this.#readState()
     this.#checkPrerequisites(state, intent, body)
-    await this.#verifyRecovery(state, key, run)
+    if (intent.replaces !== undefined) await this.#verifyDeletedDraft(run)
+    else await this.#verifyRecovery(state, key, run)
     if (state.sequence + 3 > this.#enrollment.capacity) ledgerFailure('ledger-capacity-completion-required')
     // The verified reservation survives an uncertain claim append, even when that append never becomes visible.
     const reservation = await this.#append(state, { type: 'reservation', scope: this.#scope, workflow: this.#workflow,
