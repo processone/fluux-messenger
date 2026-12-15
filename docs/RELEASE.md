@@ -1056,8 +1056,36 @@ release list for overlap or an existing draft. Start only attempt 1 of a fresh,
 separately approved Release dispatch from protected `main` for the existing tag,
 with `resume_metadata: false`; do not rerun the failed tag-push workflow. The new
 reservation still needs its own verified claim and completion receipt.
-Once that receipt exists, a later approved dispatch reads and reuses the same
-owned draft by ID. It must not issue another create request.
+A later approved dispatch normally reuses a receipted draft by ID; a missing
+receipt-owned draft stops the writer.
+
+The deleted first Beta draft `482345344` is a separate, one-time exception. The
+maintainer confirmed deleting it after the draft had been verified empty and
+unpublished. The reviewed writer pins its original receipt, the enrolled
+repository, annotated tag and tagged source. A missing read never authorizes
+replacement on its own. Only after separate approval of the exact merged writer,
+start a fresh Release dispatch from protected `main` for `v0.19.1-beta.1`, with
+`replace_deleted_beta_draft: true` and `resume_metadata: false`. This is a full
+Release run, not a draft-only operation. If the normal gates pass, it can sign
+and publish Beta 1 and advance the Beta feed. Do not rerun an old workflow or
+create a release manually. The writer requires attempt 1,
+unchanged ledger and Stable state, no asset or publication records for the
+original draft, and absence of the deleted ID and tag in authenticated reads
+and the paginated inventory. These checks do not reconstruct unjournaled admin
+activity; the exact exception relies on the maintainer's confirmation and the
+prior empty-draft readback.
+It appends a separately keyed reservation, claim and verified receipt without
+modifying the old records. The replacement uses the same private draft payload,
+with `make_latest: false`; the source tag and update refs are not written by the
+creator. Merging this writer does not dispatch the workflow or create a draft.
+
+A fresh reader uses the replacement only when its completion receipt is verified.
+A lost acknowledgement after a committed receipt is reconciled by reading that
+receipt, not resending. If a replacement send has no receipt, stop and inspect
+its claim, exact provider identity and run history; do not adopt a matching
+release, replay the send, or try a second replacement. A missing receipted
+replacement also remains held.
+
 An acknowledged immutable asset or Git object can be reused only through its
 completion receipt and readback. Asset-name conflicts stop without deletion.
 Published releases cannot receive replacement assets.

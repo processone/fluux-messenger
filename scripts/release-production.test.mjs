@@ -16,6 +16,7 @@ import { readStagedArtifact, uploadReleaseArtifacts } from './upload-release-art
 import { publishRelease } from './rename-release-assets.js'
 import { verifyBetaFirstState } from './beta-first-publisher.mjs'
 import { createDisposableSigner } from './fixtures/updater-signer.mjs'
+import deletedDraftHistory from './fixtures/deleted-beta-draft-receipt.json' with { type: 'json' }
 
 // These are opaque transport bytes, not qualified native installers or signatures.
 const fixtureBytes = readFileSync(new URL('../apps/fluux/src-tauri/nse-openpgp/tests/fixtures/ca.pem', import.meta.url))
@@ -104,6 +105,53 @@ test('actual production creator returns its owned draft and reruns without anoth
   assert.deepEqual(await create(provider), created)
   assert.equal(attempts(provider), 1)
   assert.equal(provider.observed.ledgerAppends.length, 3)
+})
+
+// Intent: the reviewed dispatch input must reach the actual draft command without authorizing other mutations.
+test('Deleted Beta draft: workflow opt-in reaches the creator command and exports the new ID', {
+  skip: process.platform !== 'linux' && spawnSync('gpgv', ['--version']).status !== 0 ? 'GnuPG required for the captured signatures' : false,
+}, async t => {
+  const { scope: { tag, source }, request } = JSON.parse(deletedDraftHistory[0].commit.message.split('\n\n')[1])
+  const { receipt } = JSON.parse(deletedDraftHistory.at(-1).commit.message.split('\n\n')[1])
+  const workflow = releaseWorkflow()
+  const step = workflow.jobs['create-release'].steps.find(step => step.id === 'check_prerelease')
+  const dispatch = workflow.on.workflow_dispatch.inputs
+  assert.equal(dispatch.replace_deleted_beta_draft.default, false)
+  assert.equal(step.run, 'node scripts/create-release-draft.mjs')
+  const provider = await releaseLedgerProvider(t, { tag, deletedDraft: true })
+  provider.checkoutDeletedDraftSource()
+  const output = join(provider.scratch, 'replacement.output')
+  const env = { ...context(provider), GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main',
+    RELEASE_SOURCE_DIRECTORY: provider.scratch, GITHUB_OUTPUT: output }
+  const invoke = replace => {
+    const inputs = { tag, replace_deleted_beta_draft: replace, resume_metadata: false }
+    const binding = value => evaluateBinding(value, 'inputs', inputs)
+    return provider.invoke(Buffer.alloc(0), {}, { withTagRules: true, creatorEnv: { ...env,
+      DESKTOP_UPDATE_METADATA_CONTINUATION: binding(workflow.env.DESKTOP_UPDATE_METADATA_CONTINUATION),
+      REPLACE_DELETED_BETA_DRAFT: binding(step.env.REPLACE_DELETED_BETA_DRAFT),
+    } })
+  }
+  const off = await invoke(false)
+  assert.equal(off.exitCode, 1, off.stderr)
+  assert.match(off.stderr, /Release read failed: 404/)
+  assert.equal(existsSync(output), false)
+  assert.deepEqual(provider.observed.writeAttempts, [])
+
+  const on = await invoke(true)
+  assert.equal(on.exitCode, 0, on.stderr)
+  const outputs = creatorJobOutputs(workflow, output)
+  assert.equal(outputs.release_id, String(receipt.id + 1))
+  assert.equal(outputs.release_commit, source)
+  assert.equal(outputs.is_prerelease, 'true')
+  assert.equal(outputs.already_published, 'false')
+  const mutations = provider.observed.writeAttempts.map(({ method, path }) => `${method} ${path}`)
+  assert.deepEqual(mutations, ['POST /graphql', 'POST /graphql', `POST ${request.path}`, 'POST /graphql'])
+  assert.deepEqual(provider.observed.ledgerAppends.map(({ record }) => record.type), ['reservation', 'claim', 'receipt'])
+  assert.equal(provider.observed.writeAttempts[2].bodyDigest, request.bodySha256)
+  assert.equal(provider.observed.release.draft, true)
+  assert.equal(provider.observed.release.published_at, null)
+  t.diagnostic(JSON.stringify({ optInOffMutations: 0, optInOnMutations: mutations, releaseId: outputs.release_id,
+    source: outputs.release_commit, privateDraft: provider.observed.release.draft }))
 })
 
 test('a producer job cannot invoke the production draft creator', async t => {

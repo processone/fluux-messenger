@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { checkedReleaseSource } from './release-source.mjs'
-import { ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
+import { DELETED_BETA_DRAFT, effectiveDraftClaim, ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
 import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease, allowsUnsignedWindowsInstallers, publishedReleaseNotes } from './update-channel-contract.mjs'
 import { firstBetaPublicationDigest } from './beta-first-publisher.mjs'
 import reviewedEnrollment from './release-ledger-enrollment.json' with { type: 'json' }
@@ -43,7 +43,8 @@ export function productionClient(producer, env = process.env, source = checkedRe
   const scope = { repositoryId: enrollment.repositoryId, tag, source, runId: env.GITHUB_RUN_ID,
     runAttempt: Number(env.GITHUB_RUN_ATTEMPT), producer }
   const workflow = { ref: env.GITHUB_WORKFLOW_REF, sha: env.GITHUB_WORKFLOW_SHA, job: env.GITHUB_JOB }
-  const journal = new ProtectedReleaseLedger({ enrollment, scope, workflow, token: env.GITHUB_TOKEN })
+  const journal = new ProtectedReleaseLedger({ enrollment, scope, workflow, token: env.GITHUB_TOKEN,
+    replaceDeletedDraft: producer === 'creator' && env.REPLACE_DELETED_BETA_DRAFT === 'true' })
   return githubClient(env.GITHUB_TOKEN, repository, { journal, scope })
 }
 
@@ -64,7 +65,7 @@ export function githubClient(token, repository = workflowRepository(), { journal
     if (binary) return Buffer.from(await response.arrayBuffer())
     return response.json()
   }
-  const client = async (path, method = 'GET', body, binary = false, optional = false, publication) => {
+  const request = async (path, method = 'GET', body, binary = false, optional = false, publication, replaces) => {
     const url = path.startsWith('https://') ? path : `https://api.github.com/repos/${repository}${path}`
     repositoryUrl(url, repository, url.startsWith('https://uploads.github.com/') ? 'uploads.github.com' : 'api.github.com')
     if (method === 'GET') return read(url, binary, optional)
@@ -81,6 +82,11 @@ export function githubClient(token, repository = workflowRepository(), { journal
           if (route === 'releases' || /^releases\/[1-9][0-9]*$/.test(route)) {
             if (value.tag_name !== scope.tag || value.draft !== body.draft || value.prerelease !== body.prerelease
                 || method === 'PATCH' && Object.hasOwn(body, 'body') && value.body !== body.body) fail('Release write fields mismatch')
+            if (replaces && (value.id === DELETED_BETA_DRAFT.id || value.name !== body.name || value.body !== body.body
+                || value.published_at !== null || !Array.isArray(value.assets) || value.assets.length !== 0
+                || value.upload_url !== `https://uploads.github.com/repos/${repository}/releases/${value.id}/assets{?name,label}`)) {
+              fail('Replacement draft response mismatch')
+            }
             return { kind: 'release', id: value.id }
           }
           if (method === 'POST' && (value.name !== target.searchParams.get('name') || value.size !== bytes.length || value.state !== 'uploaded')
@@ -125,11 +131,13 @@ export function githubClient(token, repository = workflowRepository(), { journal
         return value
       }
     }
-    const result = await sendReleaseWrite({ repository, url, method, body: bytes, token, journal, publication,
+    const result = await sendReleaseWrite({ repository, url, method, body: bytes, token, journal, publication, replaces,
       contentType: Buffer.isBuffer(body) ? 'application/octet-stream' : 'application/json',
       verifyResponse })
     return result.body
   }
+  const client = (path, method, body, binary, optional, publication) => request(path, method, body, binary, optional, publication)
+  client.replaceDeletedDraft = body => request('/releases', 'POST', body, false, false, undefined, DELETED_BETA_DRAFT.receiptOid)
   client.repository = repository
   client.scope = scope && Object.freeze({ ...scope })
   const verifiedClaims = async () => {
@@ -148,11 +156,17 @@ export function githubClient(token, repository = workflowRepository(), { journal
   const publicationReceipt = (records, releaseId) => records.find(({record, receipt}) =>
     record.scope.producer === 'publisher' && record.request.method === 'PATCH'
     && record.request.path === `/repos/${repository}/releases/${releaseId}` && receipt.id === releaseId)
-  client.ownedRelease = async () => {
+  client.ownedRelease = async ({ replaceDeletedDraft = false } = {}) => {
     const records = await client.records()
-    const creator = records.find(claim => claim.record.request.path === `/repos/${repository}/releases` && claim.record.request.method === 'POST')
+    const creator = effectiveDraftClaim(records)
+    const replacing = replaceDeletedDraft && creator?.record.request.replaces === undefined
+    if (replacing && creator?.receipt.id !== DELETED_BETA_DRAFT.id) fail('Original draft receipt required')
     if (!creator) return null
-    const release = await client(`/releases/${creator.receipt.id}`)
+    const release = await client(`/releases/${creator.receipt.id}`, 'GET', undefined, false, replacing)
+    if (replacing) {
+      if (release !== null) fail('Original draft is still visible')
+      return null
+    }
     if (release.id !== creator.receipt.id || release.tag_name !== scope.tag || !Array.isArray(release.assets)) fail('Owned release mismatch')
     if (!release.draft) {
       const publication = publicationReceipt(records, release.id)
