@@ -168,8 +168,12 @@ test('waits for a message bubble and does not charge post-activation data to ren
   const cache = await page.evaluateHandle(id => {
     const store = window.__chatStore
     if (!store) throw new Error('Demo chat store is unavailable')
-    const { loadMessagesFromCache, loadMessagesAroundFromCache } = store.getState()
+    const { messages, loadMessagesFromCache, loadMessagesAroundFromCache } = store.getState()
+    // Demo boot seeds rows in memory too; blocking reads alone does not make this a cold open.
+    const residentMessages = new Map(messages)
+    residentMessages.delete(id)
     store.setState({
+      messages: residentMessages,
       loadMessagesFromCache: (target, options) => target === id ? Promise.resolve([]) : loadMessagesFromCache(target, options),
       loadMessagesAroundFromCache: (target, row, options, signal) => target === id
         ? Promise.resolve([]) : loadMessagesAroundFromCache(target, row, options, signal),
