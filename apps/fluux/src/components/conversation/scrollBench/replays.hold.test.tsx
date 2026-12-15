@@ -107,13 +107,22 @@ it.each([0, 20])('H1a a penultimate quick reaction stays at the real bottom with
   expect(s.scrollTop - start, 'a newer arrival must not spend any unused reaction growth').toBe(growth - spareRoom)
 })
 
-// FLM-1553: the reaction row grows before the virtual spacer publishes its new range.
-it.each([0, 170])('H1c late reaction measurement keeps the post-release position after %i px of reader takeover', readerMovement => {
+it.each([
+  { range: 'spacer', readerMovement: 0 },
+  { range: 'spacer', readerMovement: 170 },
+  { range: 'positioned rows', readerMovement: 0 },
+])('H1c late reaction measurement preserves the post-release position with range from $range and $readerMovement px of reader movement', ({ range, readerMovement }) => {
+  // FLM-1553 covers a spacer-led range change and reader takeover. FLM-1724 adds Chromium's
+  // positioned rows extending the range before the spacer height write.
   const messages = makeMessages(7)
   const target = messages.at(-2)!.id
   const growth = 26
-  bench = mountBench({ messages, renderMessage: quickReactionRow(target) })
+  bench = mountBench({ messages, renderMessage: quickReactionRow(target) }, {
+    viewportHeight: 456, includePositionedOverflow: range === 'positioned rows',
+  })
   const s = bench.scroller
+  s.setRowHeight(target, 354)
+  s.frames(1)
   s.settle()
   const beforeHeight = s.scrollHeight
   const beforeTop = s.scrollTop
