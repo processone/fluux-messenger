@@ -1,8 +1,11 @@
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
+import { resolve, sep } from 'node:path'
 import { devNull } from 'node:os'
 import { ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
-import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease } from './update-channel-contract.mjs'
+import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease, allowsUnsignedWindowsInstallers, publishedReleaseNotes } from './update-channel-contract.mjs'
+import { firstBetaPublicationDigest } from './beta-first-publisher.mjs'
 import reviewedEnrollment from './release-ledger-enrollment.json' with { type: 'json' }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -22,6 +25,21 @@ export function checkedReleaseSource(env = process.env) {
     if (!oid(source)) fail('Release source unavailable')
     return source
   } catch { fail('Release source unavailable') }
+}
+
+export function readTaggedReleaseNotes(env = process.env) {
+  const root = realpathSync(env.RELEASE_SOURCE_DIRECTORY || '.')
+  const notes = resolve(root, 'RELEASE_NOTES.md')
+  if (!lstatSync(notes).isFile() || !realpathSync(notes).startsWith(root + sep)) fail('Release notes must be a regular source file')
+  return readFileSync(notes, 'utf8')
+}
+
+export function assertTaggedReleaseNotes(release, notes, tag, repository) {
+  if (typeof notes !== 'string') fail('Tagged release notes missing')
+  if (release.body === notes) return
+  // Publication may have used either successful Windows build path; drafts must retain the tag's body.
+  if (release.draft === false && release.body === publishedReleaseNotes(notes, tag, repository)) return
+  fail('Owned release content changed')
 }
 
 export function productionClient(producer, env = process.env, source = checkedReleaseSource(env), enrollment = reviewedEnrollment) {
@@ -70,7 +88,8 @@ export function githubClient(token, repository = workflowRepository(), { journal
         if (route.startsWith('releases')) {
           if (!id(value?.id) || targetId && value.id !== Number(targetId)) fail('Release write identity mismatch')
           if (route === 'releases' || /^releases\/[1-9][0-9]*$/.test(route)) {
-            if (value.tag_name !== scope.tag || value.draft !== body.draft || value.prerelease !== body.prerelease) fail('Release write fields mismatch')
+            if (value.tag_name !== scope.tag || value.draft !== body.draft || value.prerelease !== body.prerelease
+                || method === 'PATCH' && Object.hasOwn(body, 'body') && value.body !== body.body) fail('Release write fields mismatch')
             return { kind: 'release', id: value.id }
           }
           if (method === 'POST' && (value.name !== target.searchParams.get('name') || value.size !== bytes.length || value.state !== 'uploaded')
@@ -144,7 +163,14 @@ export function githubClient(token, repository = workflowRepository(), { journal
     if (!creator) return null
     const release = await client(`/releases/${creator.receipt.id}`)
     if (release.id !== creator.receipt.id || release.tag_name !== scope.tag || !Array.isArray(release.assets)) fail('Owned release mismatch')
-    if (!release.draft && !publicationReceipt(records, release.id)) fail('Publication receipt missing')
+    if (!release.draft) {
+      const publication = publicationReceipt(records, release.id)
+      if (!publication) fail('Publication receipt missing')
+      if (allowsUnsignedWindowsInstallers(scope.tag, repository)
+          && publication.record.request.bodySha256 !== firstBetaPublicationDigest(release.body)) {
+        fail('Owned release notes do not match publication receipt')
+      }
+    }
     repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
     if (new URL(release.upload_url.replace('{?name,label}', '')).pathname !== `/repos/${repository}/releases/${release.id}/assets`) fail('Owned release upload URL mismatch')
     for (const asset of release.assets) {

@@ -3,6 +3,7 @@ import { createHash, createPublicKey, verify } from 'node:crypto'
 const NUMBER = '(0|[1-9][0-9]*)'
 const TAG = new RegExp(`^v${NUMBER}\\.${NUMBER}\\.${NUMBER}(?:-(alpha|beta|rc)\\.([1-9][0-9]*))?$`)
 export const PRODUCTION_RELEASE_REPOSITORY = 'processone/fluux-messenger'
+export const UNSIGNED_WINDOWS_NOTICE = '**Windows installer warning:** The MSI and NSIS installers are not Authenticode-signed. Windows will show an unsigned-publisher warning. Fluux still verifies Tauri updater signatures for both installers.\n\n'
 export const METADATA_BRANCH = 'desktop-update-metadata'
 const RELEASE_PRODUCERS = Object.freeze({
   creator: { job: 'create-release', name: 'Create Release' },
@@ -52,6 +53,23 @@ export function releaseIdentity(tag) {
 export function requiresAndroidRelease(tag, repository) {
   releaseIdentity(tag)
   return repository !== PRODUCTION_RELEASE_REPOSITORY || tag !== 'v0.19.1-beta.1'
+}
+
+export function allowsUnsignedWindowsInstallers(tag, repository) {
+  return repository === PRODUCTION_RELEASE_REPOSITORY && tag === 'v0.19.1-beta.1'
+}
+
+export function assertWindowsInstallerSigning(tag, repository, signing) {
+  if (allowsUnsignedWindowsInstallers(tag, repository)) {
+    if (signing !== 'authenticode' && signing !== 'unsigned') throw new Error('Completed Windows installer signing mode missing')
+  } else if (signing === 'unsigned') {
+    throw new Error('Unsigned Windows installers are not authorized')
+  }
+}
+
+export function publishedReleaseNotes(notes, tag, repository) {
+  if (!allowsUnsignedWindowsInstallers(tag, repository)) return notes
+  return UNSIGNED_WINDOWS_NOTICE + notes
 }
 
 export function releaseProducers(tag, repository) {
