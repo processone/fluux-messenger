@@ -323,12 +323,31 @@ export function resolveRoomMentionColors(
 ): ReadonlyMap<string, string> {
   const colors = new Map([...knownRoomNicks(room, identities)]
     .map(nick => [nick, resolveNickColor(nick, room, contactsByJid, isDarkMode, identities)]))
-  // Compared by nick, not by position: knownRoomNicks orders absent senders by last activity, so
-  // every arrival from one reorders the map without changing any colour, and a position-wise
-  // comparison would hand every visible row a new map to re-render with.
-  if (previous && colors.size === previous.size && [...colors].every(([nick, color]) =>
-    previous.get(nick) === color)) return previous
-  return colors
+  if (!previous || colors.size !== previous.size) return colors
+
+  const previousNicks = previous.keys()
+  let reordered = false
+  for (const [nick, color] of colors) {
+    if (previous.get(nick) !== color) return colors
+    if (!reordered && previousNicks.next().value !== nick) reordered = true
+  }
+  if (!reordered) return previous
+
+  // Recency can reorder absent senders. Only the first color for each lowercase
+  // nickname affects MessageBody's fallback when there is no exact match.
+  const firstColors = new Map<string, string>()
+  for (const [nick, color] of previous) {
+    const lower = nick.toLowerCase()
+    if (!firstColors.has(lower)) firstColors.set(lower, color)
+  }
+  for (const [nick, color] of colors) {
+    const lower = nick.toLowerCase()
+    const firstColor = firstColors.get(lower)
+    if (firstColor === undefined) continue
+    if (firstColor !== color) return colors
+    firstColors.delete(lower)
+  }
+  return previous
 }
 
 export function selectSelfOccupant(
