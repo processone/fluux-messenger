@@ -2,7 +2,7 @@ import { copyFileSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFi
 import { createHash } from 'node:crypto'
 import { basename, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkedReleaseSource } from './release-production.mjs'
+import { checkedReleaseSource } from './release-source.mjs'
 import { releaseAssets, workflowRepository, releaseProducers } from './update-channel-contract.mjs'
 
 function format(name) {
@@ -18,6 +18,8 @@ export function stageReleaseArtifacts(producer, paths, env = process.env) {
   if (!owner || env.GITHUB_JOB !== owner.job) throw new Error('Release producer/job mismatch')
   const expected = releaseAssets(producer, env.RELEASE_TAG, env.GITHUB_REPOSITORY)
   if (paths.length !== expected.length) throw new Error('Release producer artifact count mismatch')
+  const source = checkedReleaseSource(env)
+  if (producer === 'windows' && source !== env.RELEASE_COMMIT) throw new Error('Release source does not match the creator output')
   const root = resolve('.')
   const files = []
   for (const asset of expected) {
@@ -30,7 +32,7 @@ export function stageReleaseArtifacts(producer, paths, env = process.env) {
     files.push({ name: asset.name, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), source })
   }
   const manifest = { schema: 1, repository: workflowRepository(env.GITHUB_REPOSITORY), repositoryId: Number(env.GITHUB_REPOSITORY_ID),
-    tag: env.RELEASE_TAG, source: checkedReleaseSource(env), producer, job: env.GITHUB_JOB,
+    tag: env.RELEASE_TAG, source, producer, job: env.GITHUB_JOB,
     runId: env.GITHUB_RUN_ID, runAttempt: Number(env.GITHUB_RUN_ATTEMPT), workflowRef: env.GITHUB_WORKFLOW_REF,
     workflowSha: env.GITHUB_WORKFLOW_SHA, files: files.map(({ source, ...file }) => file) }
   if (!Number.isSafeInteger(manifest.repositoryId) || manifest.repositoryId < 1 || !/^[1-9][0-9]*$/.test(manifest.runId || '')

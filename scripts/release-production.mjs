@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
-import { devNull } from 'node:os'
+import { checkedReleaseSource } from './release-source.mjs'
 import { ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
 import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease, allowsUnsignedWindowsInstallers, publishedReleaseNotes } from './update-channel-contract.mjs'
 import { firstBetaPublicationDigest } from './beta-first-publisher.mjs'
@@ -17,15 +16,7 @@ export function assertMetadataContinuation(release, resumeMetadata) {
   if (resumeMetadata && (!release || release.draft !== false)) fail('Metadata continuation requires an owned published release')
 }
 
-export function checkedReleaseSource(env = process.env) {
-  try {
-    const source = execFileSync('git', ['-C', env.RELEASE_SOURCE_DIRECTORY || '.', 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
-      env: { PATH: env.PATH, ...(env.SystemRoot ? { SystemRoot: env.SystemRoot } : {}),
-        GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_OPTIONAL_LOCKS: '0' } }).trim()
-    if (!oid(source)) fail('Release source unavailable')
-    return source
-  } catch { fail('Release source unavailable') }
-}
+export { checkedReleaseSource }
 
 export function readTaggedReleaseNotes(env = process.env) {
   const root = realpathSync(env.RELEASE_SOURCE_DIRECTORY || '.')
