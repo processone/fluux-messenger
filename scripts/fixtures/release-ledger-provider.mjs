@@ -7,18 +7,19 @@ import https from 'node:https'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ProtectedReleaseLedger, releaseLedgerRootManifest } from '../release-write-transport.mjs'
+import { ProtectedReleaseLedger, releaseLedgerRootManifest, RETAINED_BETA1_JOB } from '../release-write-transport.mjs'
+import retainedPolicy from '../retained-beta1-policy.json' with { type: 'json' }
 import recovery from './beta-release-recovery.json' with { type: 'json' }
 import deletedDraftHistory from './deleted-beta-draft-receipt.json' with { type: 'json' }
 
 const betaTagObject = '158511d6827550418cbec59da9f662c0b19311af'
 const betaMetadataHead = '7cade9980b61ca3c830a59955dbdd4ce797b3dfc'
 
-export const releaseFixtureFetch = (target, options = {}) => new Promise((resolve, reject) => {
+export const releaseFixtureFetch = (target, options = {}, maxBytes = 8 * 1024 * 1024) => new Promise((resolve, reject) => {
     const request = https.request(target, { method: options.method || 'GET', headers: options.headers }, response => {
       const chunks = []
       let size = 0
-      response.on('data', chunk => { size += chunk.length; if (size > 8 * 1024 * 1024) response.destroy(new Error('Fixture read too large')); else chunks.push(chunk) })
+      response.on('data', chunk => { size += chunk.length; if (size > maxBytes) response.destroy(new Error('Fixture read too large')); else chunks.push(chunk) })
       response.on('error', reject)
       response.on('end', () => resolve(new Response(Buffer.concat(chunks), { status:response.statusCode, headers:response.headers })))
     })
@@ -30,7 +31,8 @@ export const releaseFixtureFetch = (target, options = {}) => new Promise((resolv
 // The conditional ref update and all object/tree readings use actual isolated Git.
 // GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
 export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19.1', latestStableTag,
-  repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning, deletedDraft = false } = {}) {
+  repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning, deletedDraft = false, retainedBeta1 } = {}) {
+  deletedDraft ||= Boolean(retainedBeta1)
   betaRecovery ||= deletedDraft
   const scratch = mkdtempSync(join(process.env.RELEASE_LEDGER_TEST_ROOT || tmpdir(), 'release-ledger-'))
   let childrenCleared = true
@@ -46,6 +48,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     }) } catch (error) { if (error.signal) childrenCleared = false; throw error }
   }
   git(['init', '--template=', '-q'])
+  if (retainedBeta1) {
+    // Alternate objects stay read-only; the loopback provider owns all changed objects and refs.
+    writeFileSync(join(scratch, '.git/objects/info/alternates'), `${retainedBeta1.objects}\n`)
+  }
   // FLM-1634 captured GitHub's job-token author and separate web-flow committer.
   const actorNodeId = 'MDM6Qm90NDE4OTgyODI='
   const webFlow = 'MDQ6VXNlcjE5ODY0NDQ3'
@@ -91,7 +97,8 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     enrollment.rootOid = commit(rootTree, null, 'Enrolled isolated ledger fixture')
     enrollment.checkpointHeadOid = enrollment.rootOid
   }
-  git(['update-ref', ref, deletedDraft ? deletedDraftHistory.at(-1).sha : betaRecovery ? recovery.rest.sha : enrollment.rootOid])
+  git(['update-ref', ref, retainedBeta1 ? retainedPolicy.ledgerHead
+    : deletedDraft ? deletedDraftHistory.at(-1).sha : betaRecovery ? recovery.rest.sha : enrollment.rootOid])
   // The actual fixture source/tag is distinct from the ledger's orphan root.
   const source = commit(rootTree, null, 'Isolated release source fixture')
   git(['update-ref', `refs/tags/${tag}`, source])
@@ -106,11 +113,13 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     const actualScope = { ...scope, ...overrides }
     const ref = betaRecovery ? 'refs/heads/main' : `refs/tags/${scope.tag}`
     const workflow = { ref: `${enrollment.repository}/.github/workflows/release.yml@${ref}`,
-      sha: betaRecovery ? source : actualScope.source, job: actualScope.producer === 'creator' ? 'create-release' : 'rename-assets' }
+      sha: betaRecovery ? source : actualScope.source,
+      job: retainedBeta1 ? RETAINED_BETA1_JOB : actualScope.producer === 'creator' ? 'create-release' : 'rename-assets' }
     runs.set(actualScope.runId, { id: Number(actualScope.runId), run_attempt: Math.max(actualScope.runAttempt, runs.get(actualScope.runId)?.run_attempt ?? 0),
       repository: { id: enrollment.repositoryId, full_name: enrollment.repository }, head_sha: workflow.sha,
       path: '.github/workflows/release.yml', head_branch: betaRecovery ? 'main' : scope.tag,
-      event: betaRecovery ? 'workflow_dispatch' : 'push', status: 'in_progress' })
+      event: betaRecovery ? 'workflow_dispatch' : 'push', status: 'in_progress',
+      ...(retainedBeta1 ? {workflow_id:retainedPolicy.workflowId, head_repository:{id:enrollment.repositoryId}} : {}) })
     return { enrollment: { ...enrollment, ...enrollmentOverrides }, scope: actualScope,
       token, workflow }
   }
@@ -122,6 +131,27 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     const value = {sha, tree:{sha:tree}, parents:parents.map(sha => ({sha})), message}
     metadataCommits.set(sha, value)
     return value
+  }
+  if (retainedBeta1) {
+    const tree = git(['ls-tree', betaMetadataHead]).toString().trim().split('\n').map(line => {
+      const [mode, type, sha, path] = line.split(/[ \t]/)
+      return {mode, type, sha, path}
+    })
+    const baseTree = git(['rev-parse', `${betaMetadataHead}^{tree}`]).toString().trim()
+    metadataTrees.set(baseTree, {sha:baseTree, tree, truncated:false})
+    metadataCommits.set(betaMetadataHead, {sha:betaMetadataHead, tree:{sha:baseTree}})
+    git(['update-ref', 'refs/heads/desktop-update-metadata', betaMetadataHead])
+    const id = retainedPolicy.draftId
+    observed.release = {id, tag_name:tag, name:`Fluux Messenger ${tag}`, body:retainedBeta1.notes, target_commitish:'main',
+      draft:true, prerelease:true, published_at:null, created_at:retainedBeta1.createdAt, assets:[],
+      upload_url:`https://uploads.github.com/repos/${repository}/releases/${id}/assets{?name,label}`}
+    for (const [name, {id}] of Object.entries(retainedPolicy.uploads)) {
+      const bytes = retainedBeta1.bytes(name)
+      observed.assets.set(id, bytes)
+      observed.release.assets.push({id, name, size:bytes.length, state:'uploaded', digest:`sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+        url:`https://api.github.com/repos/${repository}/releases/assets/${id}`})
+    }
+    releases.set(id, observed.release)
   }
   let mode = 'success'
   let received
@@ -135,7 +165,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     const split = raw.indexOf('\n\n')
     const headers = raw.slice(0, split).split('\n')
     const parents = headers.filter(line => line.startsWith('parent ')).map(line => ({ oid: line.slice(7) }))
-    const restoredOnlyByRest = betaRecovery && (!recoverySigning && oid === recovery.rest.sha || freshRest.has(oid))
+    const restoredOnlyByRest = betaRecovery && !retainedBeta1 && (!recoverySigning && oid === recovery.rest.sha || freshRest.has(oid))
     return { oid, tree: { oid: headers.find(line => line.startsWith('tree ')).slice(5) }, message: raw.slice(split + 2),
       parents: { totalCount: parents.length, nodes: parents },
       author: { user: restoredOnlyByRest || mode === 'nullable-author' ? null : { id: mode === 'wrong-author' ? webFlow : actorNodeId } },
@@ -431,6 +461,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
         const payload = JSON.parse(bytes.toString())
         observed.releaseRequests.push({ method: request.method, path: request.url, body: payload })
         Object.assign(targetRelease,payload)
+        if (retainedBeta1 && payload.draft === false) targetRelease.published_at = targetRelease.created_at
         return json(targetRelease)
       }
       json({ message: 'Not Found' }, 404)
@@ -453,7 +484,20 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     return request(local, { ...options, ca: readFileSync(new URL('ca.pem', certificates)),
       lookup: (_hostname, options, done) => options.all ? done(null, [{ address: '127.0.0.1', family: 4 }]) : done(null, '127.0.0.1', 4) }, callback)
   })
-  t.mock.method(globalThis, 'fetch', releaseFixtureFetch)
+  t.mock.method(globalThis, 'fetch', (target, options) => {
+    if (!retainedBeta1) return releaseFixtureFetch(target, options)
+    const url = new URL(target)
+    if (url.href === `https://github.com/${repository}/releases/latest/download/latest.json`) {
+      const bytes = Buffer.from(retainedBeta1.stableFeed)
+      if (mode === 'retained-stable-feed-drift') bytes[0] ^= 1
+      return new Response(bytes)
+    }
+    const metadata = new RegExp(`^/${repository}/desktop-update-metadata/(state|beta)\\.json$`).exec(url.pathname)
+    if (url.origin === 'https://raw.githubusercontent.com' && metadata) {
+      return new Response(git(['show', `${metadataHead}:${metadata[1]}.json`]))
+    }
+    return releaseFixtureFetch(target, options, 64 * 1024 * 1024)
+  })
   return {
     enrollment, scope, observed, scratch, tagRulesetId, token,
     checkoutDeletedDraftSource() {

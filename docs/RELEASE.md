@@ -372,7 +372,9 @@ The tag push triggers GitHub Actions. If you need to run the reviewed workflow
 for an existing eligible protected tag, dispatch **Release** from protected
 `main` and enter the tag explicitly. Normal dispatch uses
 `resume_metadata: false`; metadata-only continuation is not a new release. The
-selected tag still supplies the build commit, not the dispatch branch.
+selected tag still supplies the build commit, not the dispatch branch. For the
+interrupted `v0.19.1-beta.1` publication, do not use a normal dispatch; follow
+[the publisher-only recovery](#one-time-publisher-only-recovery-of-beta-1).
 
 ### 8. Verify the Release
 
@@ -900,10 +902,10 @@ renames, publication, and update-metadata writes. Build-only Tauri invocations
 receive no release ID or tag input. Platform jobs have read-only repository
 contents permission; only the creator and final publisher can write contents.
 There is no Softprops upload, `gh --clobber`, or asset-replacement path.
-Both write-enabled jobs check out and verify `github.workflow_sha` before
-executing the writer. They check out the selected tag separately as data in
-`release-source`; neither token-bearing step executes its scripts. The source
-archive and regular-file release notes come from that selected checkout.
+Write-enabled jobs check out and verify `github.workflow_sha` before executing
+the writer. They check out the release source separately as data in
+`release-source`; no token-bearing step executes its scripts. The source archive
+and regular-file release notes come from that selected checkout.
 
 Before publication, the writer requires every declared producer artifact, its
 receipt-owned ID and exact digest, not only the updater pairs. It reads back new
@@ -919,10 +921,41 @@ The GitHub Actions artifacts contain only those files and manifests, with
 seven-day retention. The final job validates every partition against successful
 producer-job evidence before sequential release uploads. A failed producer
 blocks all asset uploads and publication; it may leave the creator's empty draft.
-On a partial workflow rerun, only the latest successful attempt for each producer
-is eligible. Missing, ambiguous, changed or untrusted inputs stop the job.
-Artifact manifests are provenance checks within the reviewed workflow, not an
-independent attestation of the build or signing environment.
+On an ordinary partial workflow rerun, only the latest successful attempt for each
+producer is eligible. Missing, ambiguous, changed or untrusted inputs stop the
+job. Artifact manifests are provenance checks within the reviewed workflow, not
+an independent attestation of the build or signing environment.
+
+### One-time publisher-only recovery of Beta 1
+
+GitHub's publisher rerun for `v0.19.1-beta.1` reported the copied successful jobs
+as attempt 2, although the nine retained ZIPs belong to attempt 1 of run
+`49551049691`. Do not rerun that writer or start an ordinary build to recover
+this inventory. The original signed inputs, draft `483272609`, and completed
+upload receipts are not interchangeable with freshly built or uploaded files.
+
+After the recovery change merges, obtain separate approval for **one** Release
+workflow dispatch from protected `main`, naming the exact current writer SHA
+in `recovery_writer`, `tag: v0.19.1-beta.1`, `resume_metadata: false`, and
+`replace_deleted_beta_draft: false`. A nonempty `recovery_writer` disables the
+creator, producers and ordinary publisher even when the input is invalid. The
+recovery job accepts only attempt 1 of the newly approved dispatch; it will not
+resume after a mutation or a partially written journal entry.
+
+Before approval, recheck the annotated tag and peeled source, nine archive IDs,
+expiry and digests, draft inventory, protected ledger head, Beta metadata and
+Stable latest/feed. The original attempt-1 job IDs, ZIP sizes and SHA-256 digests,
+nine receipt-owned asset IDs and expected release state are pinned in the
+writer. The publisher checks the ZIP bytes before extraction, revalidates the
+staged files and all four Tauri updater signatures, and compares each completed
+upload with the archived bytes before sending only the missing producer assets.
+The ordinary final publisher still verifies the full inventory, updater pairs
+and checksum readback. The journal binds every write to the existing draft or
+its Beta metadata plan; the job does not create, delete, rebuild, retag or write
+Stable. After the run, verify the Beta release and metadata and compare the
+Stable feed byte for byte with its baseline. If an archive expires or the tag,
+receipts, draft, metadata or feed changes, stop and reconcile. An unknown write
+outcome is not permission to rerun or substitute an input.
 
 ### Android release APK
 
@@ -1047,37 +1080,27 @@ A visible incomplete reservation or claim holds later operations, including in
 new processes. Do not replay an unknown write, delete a claim, recreate the root,
 or infer ownership from matching names, bytes, object IDs, listings or a 404.
 Recovery requires reconciliation and separately reviewed authority, not a retry.
-The first `v0.19.1-beta.1` reservation is the one reviewed exception: the failed
-run committed it before acquiring a send claim. Its exact row must remain in the
-verified history and cannot be claimed. A new draft attempt must use the same
-request digest. Before reserving it, the writer checks the exact ledger head,
-the failed run’s completion, other Release runs and the authenticated paginated
-release list for overlap or an existing draft. Start only attempt 1 of a fresh,
-separately approved Release dispatch from protected `main` for the existing tag,
-with `resume_metadata: false`; do not rerun the failed tag-push workflow. The new
-reservation still needs its own verified claim and completion receipt.
-A later approved dispatch normally reuses a receipted draft by ID; a missing
-receipt-owned draft stops the writer.
+The first `v0.19.1-beta.1` reservation is a reviewed historical exception: the
+failed run committed it before acquiring a send claim. Its exact row must remain
+in the verified history and cannot be claimed. The approved draft attempt kept
+the same request digest. Before reserving it, the writer checked the exact
+ledger head, failed run, other Release runs and paginated release list. The new
+reservation still required its own verified claim and completion receipt. In
+ordinary operation, a later approved dispatch reuses a receipted draft by ID;
+a missing receipt-owned draft stops the writer.
 
-The deleted first Beta draft `482345344` is a separate, one-time exception. The
-maintainer confirmed deleting it after the draft had been verified empty and
-unpublished. The reviewed writer pins its original receipt, the enrolled
-repository, annotated tag and tagged source. A missing read never authorizes
-replacement on its own. Only after separate approval of the exact merged writer,
-start a fresh Release dispatch from protected `main` for `v0.19.1-beta.1`, with
-`replace_deleted_beta_draft: true` and `resume_metadata: false`. This is a full
-Release run, not a draft-only operation. If the normal gates pass, it can sign
-and publish Beta 1 and advance the Beta feed. Do not rerun an old workflow or
-create a release manually. The writer requires attempt 1,
-unchanged ledger and Stable state, no asset or publication records for the
-original draft, and absence of the deleted ID and tag in authenticated reads
-and the paginated inventory. These checks do not reconstruct unjournaled admin
-activity; the exact exception relies on the maintainer's confirmation and the
-prior empty-draft readback.
-It appends a separately keyed reservation, claim and verified receipt without
-modifying the old records. The replacement uses the same private draft payload,
-with `make_latest: false`; the source tag and update refs are not written by the
-creator. Merging this writer does not dispatch the workflow or create a draft.
+The deleted first Beta draft `482345344` was a one-time exception, already used.
+The maintainer confirmed deleting the verified empty, unpublished draft. The
+reviewed `replace_deleted_beta_draft` dispatch checked the original receipt,
+protected tag, ledger and Stable baselines, and authenticated draft absence
+before creating the receipted replacement `483272609`. A missing read does not
+authorize replacement on its own. The original full build has already run; do
+not use replacement again or create a release manually. The current path is
+[the publisher-only recovery](#one-time-publisher-only-recovery-of-beta-1).
+The replacement appended a separately keyed reservation, claim and verified
+receipt without modifying the old records. It reused the private draft payload
+with `make_latest: false`; the creator did not write the source tag or update
+refs. Merging workflow code does not dispatch the workflow or create a draft.
 
 A fresh reader uses the replacement only when its completion receipt is verified.
 A lost acknowledgement after a committed receipt is reconciled by reading that

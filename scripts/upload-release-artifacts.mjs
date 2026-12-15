@@ -81,19 +81,7 @@ export async function uploadReleaseArtifacts(root, env = process.env, {
     if (name !== `release-${artifact.manifest.runId}-${artifact.manifest.runAttempt}-${artifact.manifest.producer}`) throw new Error('Artifact name mismatch')
     candidates.push(artifact)
   }
-  const selected = []
-  for (const [producer, owner] of Object.entries(releaseProducers(env.RELEASE_TAG, env.GITHUB_REPOSITORY))) {
-    const completed = jobs.filter(job => job.name === owner.name && job.head_sha === env.GITHUB_WORKFLOW_SHA)
-    if (!completed.length || completed.some(job => !Number.isSafeInteger(job.run_attempt) || job.run_attempt < 1)) throw new Error('Successful producer job missing')
-    const latestAttempt = Math.max(...completed.map(job => job.run_attempt))
-    if (producer === 'android-arm64') {
-      const current = completed.filter(job => job.run_attempt === latestAttempt)
-      if (current.length !== 1 || !Number.isSafeInteger(current[0].id) || current[0].id < 1) throw new Error('Successful Android signing job ambiguous')
-    }
-    const matches = candidates.filter(artifact => artifact.manifest.producer === producer && artifact.manifest.runAttempt === latestAttempt)
-    if (matches.length !== 1) throw new Error('Successful producer artifact missing or ambiguous')
-    selected.push(matches[0])
-  }
+  const selected = selectStagedArtifacts(candidates, jobs, env)
   const android = selected.find(artifact => artifact.manifest.producer === 'android-arm64')
   if (android) {
     const [apk] = android.manifest.files
@@ -110,12 +98,31 @@ export async function uploadReleaseArtifacts(root, env = process.env, {
   // Validate every producer before the first release upload; only the final job owns the sequential release-write path.
   for (const artifact of selected) {
     const client = productionClient(artifact.manifest.producer, env, source, enrollment)
-    for (const file of artifact.manifest.files) {
-      const bytes = readFileSync(join(artifact.filesRoot, file.name))
-      if (bytes.length !== file.size || digest(bytes) !== file.sha256) throw new Error('Staged artifact changed before upload')
-      await client.uploadOwned(file.name, bytes)
-    }
+    for (const file of artifact.manifest.files) await client.uploadOwned(file.name, readStagedBytes(artifact, file))
   }
+}
+
+export function readStagedBytes(artifact, file) {
+  const bytes = readFileSync(join(artifact.filesRoot, file.name))
+  if (bytes.length !== file.size || digest(bytes) !== file.sha256) throw new Error('Staged artifact changed before upload')
+  return bytes
+}
+
+export function selectStagedArtifacts(candidates, jobs, env) {
+  const selected = []
+  for (const [producer, owner] of Object.entries(releaseProducers(env.RELEASE_TAG, env.GITHUB_REPOSITORY))) {
+    const completed = jobs.filter(job => job.name === owner.name && job.head_sha === env.GITHUB_WORKFLOW_SHA)
+    if (!completed.length || completed.some(job => !Number.isSafeInteger(job.run_attempt) || job.run_attempt < 1)) throw new Error('Successful producer job missing')
+    const latestAttempt = Math.max(...completed.map(job => job.run_attempt))
+    if (producer === 'android-arm64') {
+      const current = completed.filter(job => job.run_attempt === latestAttempt)
+      if (current.length !== 1 || !Number.isSafeInteger(current[0].id) || current[0].id < 1) throw new Error('Successful Android signing job ambiguous')
+    }
+    const matches = candidates.filter(artifact => artifact.manifest.producer === producer && artifact.manifest.runAttempt === latestAttempt)
+    if (matches.length !== 1) throw new Error('Successful producer artifact missing or ambiguous')
+    selected.push(matches[0])
+  }
+  return selected
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
