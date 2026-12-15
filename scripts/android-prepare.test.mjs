@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { JSDOM } from 'jsdom'
 import { prepareAndroid } from '../apps/fluux/scripts/tauri-android-prepare.mjs'
 
@@ -84,14 +85,14 @@ test('Android preparation replaces the template launcher icons with the Fluux ic
     <application><activity android:name=".MainActivity" /></application>
     </manifest>`)
     prepareAndroid(project)
-    const icons = new URL('../apps/fluux/src-tauri/icons/android/', import.meta.url)
+    const icons = fileURLToPath(new URL('../apps/fluux/src-tauri/icons/android/', import.meta.url))
     const files = readdirSync(icons, { recursive: true, withFileTypes: true })
       .filter(entry => entry.isFile())
-      .map(entry => join(entry.parentPath, entry.name).slice(icons.pathname.length))
+      .map(entry => relative(icons, join(entry.parentPath, entry.name)))
     assert.ok(files.includes(join('mipmap-mdpi', 'ic_launcher.png')))
     assert.ok(files.includes(join('mipmap-anydpi-v26', 'ic_launcher.xml')))
     for (const file of files) {
-      assert.deepEqual(readFileSync(join(main, 'res', file)), readFileSync(new URL(file, icons)), file)
+      assert.deepEqual(readFileSync(join(main, 'res', file)), readFileSync(join(icons, file)), file)
     }
   } finally {
     rmSync(project, { recursive: true, force: true })
