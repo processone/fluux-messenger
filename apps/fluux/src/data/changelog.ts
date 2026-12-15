@@ -69,6 +69,7 @@ export const changelog: ChangelogEntry[] = [
         'Rooms: recent discussion history appears in posting order when you join a room without a message archive, even when several messages were posted together',
         'Rooms: messages that arrive while the connection briefly drops now count as unread after Fluux reconnects, as they do when it stays connected. When the server starts a new session instead of resuming, this applies to rooms that keep a message archive',
         'Chats open at the first unread message after the position you reached on another device, even when that position is older than the messages already loaded',
+        'Pinned and unpinned chats skip unnecessary server history requests on reopen when the saved read position already covers the synced position',
         'Chats: a message you had already received no longer counts as a second unread when the server sends it again after a brief disconnect',
         'Web: a crashed tab can recover messages it was still receiving. Messages already saved no longer come back as unread when the resumed connection later ends',
         'File cards and the notice in replies with no original message now use the language you selected in Fluux',

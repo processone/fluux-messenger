@@ -451,9 +451,9 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     messagesOverride?: NotificationMessage[],
     cacheAnswer = false,
   ): void => {
-    // A marker already proven absent from the archive can never be ordered;
-    // stashing it again would re-arm the lock its discard released. The node
-    // keeps serving it until this client's own position replaces it.
+    // A marker proven not to name a row for this entity cannot be ordered here.
+    // The node keeps serving it until a valid position replaces it; re-stashing
+    // would re-arm the lock its discard released.
     if (isMarkerPurged(scopeKey(entityId), stanzaId)) return
     let advancedBackground = false
     let advancedActive = false
@@ -858,10 +858,11 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     },
 
     /**
-     * XEP-0490: drops a stashed remote marker the archive has proven it no
-     * longer holds, and remembers the proof. Moves no read pointer.
+     * XEP-0490: drops a stashed marker proven unusable for this entity. A
+     * direct chat can reject a row verified in a different chat even though
+     * the row still exists in the account archive. Moves no read pointer.
      */
-    discardPurgedRemoteDisplayed(entityId: string, stanzaId: string): void {
+    discardPurgedRemoteDisplayed(entityId: string, stanzaId: string, sessionCurrent?: () => boolean): void {
       let discarded = false
       let displaced: string | undefined
       ports.storage.update(entityId, (view) => {
@@ -871,7 +872,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         return { pendingRemoteMarker: displaced ?? null, ...(displaced !== undefined && { displacedRemoteMarker: null }) }
       })
       if (!discarded) return
-      notePurgedMarker(scopeKey(entityId), stanzaId)
+      notePurgedMarker(scopeKey(entityId), stanzaId, sessionCurrent)
       if (displaced !== undefined) noteSupersededStash(entityId, displaced)
       // The count was deferring on the stash.
       ports.recount(entityId, { allowActive: true })

@@ -1,13 +1,15 @@
 /**
- * XEP-0490 markers the archive has PROVEN it no longer holds, and markers the
- * node has superseded.
+ * XEP-0490 markers proven unusable for the requested entity, and markers the
+ * node has superseded. The proof can be absence from the archive or an exact
+ * account-archive result that belongs to a different chat.
  *
  * A remote read marker the loaded slice cannot order is stashed as
  * `pendingRemoteDisplayedStanzaId`, and every later merge retries it. That is
  * correct while the marker is merely deep. It is a permanent lock once the
  * server has purged the message it names: the retry can never succeed, the
  * unread recount defers on it forever, and `publishDecision` answers `retry`
- * forever — so the entity stops publishing its read position at all.
+ * forever — so the entity stops publishing its read position at all. The same
+ * lock arises when the exact entry exists but belongs to another chat.
  *
  * The catch-up derives the proof: the archive answering a lookup by id with
  * nothing, or a backward walk reaching the archive start without finding the
@@ -20,11 +22,11 @@
  * could order has replaced it on the node (see `supersededPendingMarker`). It
  * stays stashed and retried; the record only stops the recount deferring on it.
  *
- * SESSION-SCOPED, deliberately. The purged marker is still on the MDS node until
+ * SESSION-SCOPED, deliberately. The rejected marker is still on the MDS node until
  * our replacement publish lands, so the `online` seed re-applies it on every
  * reconnect; without this record the entity would re-stash and re-lock before
- * the publish went out. It is not persisted: "the server no longer has this id"
- * is cheap to re-derive and must not outlive a wipe of local state.
+ * the publish went out. The proof is not persisted and must not outlive a wipe
+ * of local state.
  *
  * These are NEGATIVE caches and nothing more. Each records that one id no
  * longer holds the entity; it never asserts a read POSITION, and nothing here
@@ -58,17 +60,23 @@ function keyString(key: PurgedMarkerKey): string {
  * never a second live candidate to remember.
  */
 function createMarkerRecord() {
-  const records = new Map<string, string>()
+  const records = new Map<string, { stanzaId: string; sessionCurrent?: () => boolean }>()
   return {
-    note(key: PurgedMarkerKey, stanzaId: string): void {
-      records.set(keyString(key), stanzaId)
+    note(key: PurgedMarkerKey, stanzaId: string, sessionCurrent?: () => boolean): void {
+      records.set(keyString(key), { stanzaId, sessionCurrent })
     },
     has(key: PurgedMarkerKey, stanzaId: string): boolean {
-      return records.get(keyString(key)) === stanzaId
+      const id = keyString(key)
+      const record = records.get(id)
+      if (record?.sessionCurrent?.() === false) {
+        records.delete(id)
+        return false
+      }
+      return record?.stanzaId === stanzaId
     },
     forget(key: PurgedMarkerKey, stanzaId: string): void {
       const id = keyString(key)
-      if (records.get(id) === stanzaId) records.delete(id)
+      if (records.get(id)?.stanzaId === stanzaId) records.delete(id)
     },
     clear(accountScope: string): void {
       const prefix = `${accountScope}${SEP}`
@@ -85,12 +93,12 @@ function createMarkerRecord() {
 const purged = createMarkerRecord()
 const superseded = createMarkerRecord()
 
-/** Record that `stanzaId` is not in this entity's archive. */
-export function notePurgedMarker(key: PurgedMarkerKey, stanzaId: string): void {
-  purged.note(key, stanzaId)
+/** Record that `stanzaId` has been proven not to name a row for this entity. */
+export function notePurgedMarker(key: PurgedMarkerKey, stanzaId: string, sessionCurrent?: () => boolean): void {
+  purged.note(key, stanzaId, sessionCurrent)
 }
 
-/** Has `stanzaId` been proven absent from this entity's archive this session? */
+/** Has `stanzaId` been proven unusable for this entity this session? */
 export function isMarkerPurged(key: PurgedMarkerKey, stanzaId: string): boolean {
   return purged.has(key, stanzaId)
 }

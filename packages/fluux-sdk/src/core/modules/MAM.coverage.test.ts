@@ -26,8 +26,8 @@ const ROOM = 'room@conference.example.test'
 const PEER = 'peer@example.test'
 const SELF = 'me@example.test'
 type Kind = 'room' | 'chat'
-type Entry = { id: string; at: number; body?: string; reaction?: boolean; stanzaAlias?: string }
-type Page = { entries: Entry[]; complete?: boolean }
+type Entry = { id: string; at: number; body?: string; reaction?: boolean | string; stanzaAlias?: string; from?: string }
+type Page = { entries: Entry[]; complete?: boolean; missingFin?: boolean; missingCursor?: boolean; wait?: () => Promise<void> }
 const first: Entry = { id: 'first', at: 2000, body: 'First message' }
 const latest: Entry = { id: 'latest', at: 3000, body: 'Latest message' }
 const receipt: Entry = { id: 'receipt', at: 1000 }
@@ -89,10 +89,12 @@ function harness(kind: Kind) {
   stores.room.getRoom.mockImplementation(jid => roomStore.getState().getRoom(jid))
   stores.room.getRoomCoverage.mockImplementation(jid => roomStore.getState().getRoomCoverage(jid))
   stores.chat.getConversationCoverage.mockImplementation(jid => chatStore.getState().getConversationCoverage(jid))
-  stores.chat.saveDateLookupPage.mockImplementation((jid, rows, reachesLive) =>
-    chatStore.getState().saveDateLookupPage(jid, rows, reachesLive))
+  stores.chat.saveDateLookupPage.mockImplementation((...args) => chatStore.getState().saveDateLookupPage(...args))
+  stores.chat.resolveReadContextBehindBoundary = vi.fn(chatStore.getState().resolveReadContextBehindBoundary)
+  stores.chat.discardPurgedRemoteDisplayed?.mockImplementation((...args) => chatStore.getState().discardPurgedRemoteDisplayed(...args))
   const collectors = new Map<string, (stanza: Element) => void>()
   let pages: Page[] = []
+  let connection = 0
   const sent: Element[] = []
   const deps: ModuleDependencies = {
     stores, presence: createPresenceReader(), getCurrentJid: () => SELF, getXmpp: () => null,
@@ -106,19 +108,22 @@ function harness(kind: Kind) {
       sent.push(iq)
       const page = pages.shift()
       if (!page) throw new Error('Unexpected archive request')
+      await page.wait?.()
+      if (page.missingCursor) throw Object.assign(new Error('item-not-found'), { condition: 'item-not-found' })
       const queryId = iq.getChild('query', NS)!.attrs.queryid
       for (const entry of page.entries) {
         collectors.get(queryId)!(xml('message', { from: kind === 'room' ? ROOM : SELF },
           xml('result', { xmlns: NS, queryid: queryId, id: `archive-${entry.id}` },
             xml('forwarded', { xmlns: 'urn:xmpp:forward:0' },
               xml('delay', { xmlns: 'urn:xmpp:delay', stamp: new Date(entry.at).toISOString() }),
-              xml('message', { xmlns: 'jabber:client', from: row(entry).from, to: SELF,
+              xml('message', { xmlns: 'jabber:client', from: entry.from ?? row(entry).from, to: SELF,
                 type: kind === 'room' ? 'groupchat' : 'chat', id: entry.id },
               ...(entry.stanzaAlias ? [xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: entry.stanzaAlias })] : []),
               ...(entry.body ? [xml('body', {}, entry.body)]
-                : entry.reaction ? [xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: 'archive-latest' }, xml('reaction', {}, '👍'))]
+                : entry.reaction ? [xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: typeof entry.reaction === 'string' ? entry.reaction : 'archive-latest' }, xml('reaction', {}, '👍'))]
                 : [xml('received', { xmlns: 'urn:xmpp:chat-markers:0', id: 'acknowledged-message' })]))))))
       }
+      if (page.missingFin) return xml('iq', { type: 'result' })
       return xml('iq', { type: 'result' }, xml('fin', { xmlns: NS, complete: String(page.complete ?? false) },
         xml('set', { xmlns: 'http://jabber.org/protocol/rsm' },
           ...(page.entries.length ? [xml('first', {}, `archive-${page.entries[0].id}`),
@@ -151,11 +156,20 @@ function harness(kind: Kind) {
       pages = [...nextPages]
       return kind === 'room' ? mam.queryRoomArchive({ roomJid: id, ...options }) : mam.queryArchive({ with: id, ...options })
     },
+    reconnect: () => { connection++ },
+    failNextContextWrite: () => { stores.chat.saveDateLookupPage.mockResolvedValueOnce(false) },
     async openAtArchiveMarker(marker: string, nextPages: Page[]) {
       pages = [...nextPages]
       chatStore.getState().setActiveConversation(null)
       chatStore.getState().applyRemoteDisplayed(id, marker)
-      const unregister = registerChatReadContextLoader(() => true, mam.loadConversationReadContext.bind(mam))
+      const openingConnection = connection
+      const unregister = registerChatReadContextLoader(() => true, async (chat, target, isCurrent, deadline) => {
+        try {
+          await mam.loadConversationReadContext(chat, target, isCurrent, () => connection === openingConnection, deadline)
+        } catch (error) {
+          if (isCurrent() && !(error instanceof Error && ['item-not-found', 'Could not save the archive context page'].includes(error.message))) throw error
+        }
+      })
       try {
         await chatStore.getState().activateConversation(id)
       } finally {
@@ -175,6 +189,160 @@ it('opens after the exact archive entry when its stanza alias differs (FLM-1479)
   await h.openAtArchiveMarker('archive-first', [{ entries: [anchor] }, { entries: [latest], complete: true }])
   expect(chatStore.getState().firstNewMessageMarkers.get(PEER)?.id).toBe('latest')
   expect(await cache.getChatMessageByArchiveId(PEER, 'archive-first')).toMatchObject({ stanzaId: 'live-platform-directions' })
+})
+
+it('does not fetch context past an archived older marker when reopening at a usable local boundary (FLM-1708)', async () => {
+  const h = harness('chat')
+  await h.query([{ entries: [latest], complete: true }])
+  await vi.waitFor(() => expect(h.coverage()?.topId).toBe('archive-latest'))
+  h.read(latest)
+  const pointer = h.pointer()
+  expect(pointer?.identity).toMatchObject({ archiveId: 'archive-latest', archiveBy: SELF })
+  expect(await h.cached(first)).toBeNull()
+
+  await h.openAtArchiveMarker('archive-first', [{ entries: [] }, { entries: [first] }])
+  expect(h.sent.slice(1).map(iq => iq.getChild('query', NS)?.getChild('set', 'http://jabber.org/protocol/rsm')?.getChildText('max')))
+    .toEqual(['1', '1'])
+  expect(h.pointer()).toEqual(pointer)
+  expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  expect(await h.cached(first)).toBeNull()
+
+  await h.openAtArchiveMarker('archive-first', [])
+  expect(h.sent).toHaveLength(3)
+  expect(h.pointer()).toEqual(pointer)
+})
+
+it('retires a verified wrong-chat marker without reprobing it on redelivery (FLM-1708)', async () => {
+  const h = harness('chat')
+  await h.query([{ entries: [latest], complete: true }])
+  await vi.waitFor(() => expect(h.coverage()?.topId).toBe('archive-latest'))
+  h.read(latest)
+  const pointer = h.pointer()
+  const otherChat = { ...first, from: 'dispatcher@example.test', body: 'The entrance has reopened.' }
+  await h.openAtArchiveMarker('archive-first', [{ entries: [] }, { entries: [otherChat] }])
+  expect(h.sent).toHaveLength(3)
+  expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  await h.openAtArchiveMarker('archive-first', [])
+  expect(h.sent).toHaveLength(3)
+  expect(h.pointer()).toEqual(pointer)
+  expect(await h.cached(first)).toBeNull()
+
+  h.reconnect()
+  await h.openAtArchiveMarker('archive-first', [{ entries: [] }, { entries: [otherChat] }])
+  expect(h.sent).toHaveLength(5)
+  expect(h.pointer()).toEqual(pointer)
+})
+
+it('retries an inconclusive marker lookup without treating it as proof of absence (FLM-1708)', async () => {
+  const h = harness('chat')
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-07-23T10:00:00Z'))
+  await h.openAtArchiveMarker('archive-first', [{ entries: [], missingFin: true }])
+  expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBe('archive-first')
+  await h.openAtArchiveMarker('archive-first', [])
+  expect(h.sent).toHaveLength(1)
+
+  now.mockReturnValue(Date.parse('2026-07-23T10:00:06Z'))
+  await h.openAtArchiveMarker('archive-first', [{ entries: [first] }, { entries: [latest], complete: true }])
+  expect(h.sent).toHaveLength(3)
+  expect(chatStore.getState().firstNewMessageMarkers.get(PEER)?.id).toBe('latest')
+})
+
+it('checks the archive again after a previously verified read-context cursor is rejected (FLM-1708)', async () => {
+  const h = harness('chat')
+  await h.openAtArchiveMarker('archive-first', [{ entries: [first] }, { entries: [], missingCursor: true }])
+  expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBe('archive-first')
+  await h.openAtArchiveMarker('archive-first', [{ entries: [], missingCursor: true }])
+  const cursors = h.sent.map(iq => iq.getChild('query', NS)?.getChild('set', 'http://jabber.org/protocol/rsm'))
+  expect(cursors.map(cursor => cursor?.getChild('before') ? 'before' : 'after')).toEqual(['before', 'after', 'before'])
+  expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+})
+
+it('evicts a rejected cursor after the opening deadline without changing the open view (FLM-1708)', async () => {
+  const h = harness('chat')
+  let beginPage!: () => void
+  const pageRequested = new Promise<void>(resolve => { beginPage = resolve })
+  let rejectCursor!: () => void
+  const reply = new Promise<void>(resolve => { rejectCursor = resolve })
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    const opening = h.openAtArchiveMarker('archive-first', [
+      { entries: [first] }, { entries: [], missingCursor: true, wait: () => { beginPage(); return reply } },
+    ])
+    await pageRequested
+    await vi.advanceTimersByTimeAsync(5_000)
+    await opening
+    const opened = h.pointer()
+    rejectCursor()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(h.pointer()).toEqual(opened)
+    expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBe('archive-first')
+    expect(chatStore.getState().firstNewMessageMarkers.has(PEER)).toBe(false)
+
+    await h.openAtArchiveMarker('archive-first', [{ entries: [], missingCursor: true }])
+    expect(h.sent.at(2)?.getChild('query', NS)?.getChild('set', 'http://jabber.org/protocol/rsm')?.getChildText('before'))
+      .toBe('archive-first')
+    expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  } finally {
+    rejectCursor()
+    vi.useRealTimers()
+  }
+})
+
+it('does not reuse anchor mutations from an uncommitted context page (FLM-1708)', async () => {
+  const h = harness('chat')
+  const reaction = { id: 'meeting-thanks', at: first.at + 100, reaction: first.id }
+  h.failNextContextWrite()
+  await h.openAtArchiveMarker('archive-first', [{ entries: [first] }, { entries: [reaction, latest], complete: true }])
+  expect(await h.cached(first)).toBeNull()
+  await h.openAtArchiveMarker('archive-first', [{ entries: [latest], complete: true }])
+  expect(h.sent).toHaveLength(3)
+  const row = await h.cached(first)
+  expect(row?.id).toBe('first')
+  expect(row?.reactions).toBeUndefined()
+})
+
+it('backs off after the opening deadline without declaring a delayed probe absent (FLM-1708)', async () => {
+  const h = harness('chat')
+  let beginProbe!: () => void
+  const probing = new Promise<void>(resolve => { beginProbe = resolve })
+  let sendReply!: () => void
+  const reply = new Promise<void>(resolve => { sendReply = resolve })
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+  try {
+    const opening = h.openAtArchiveMarker('archive-first', [{ entries: [first], wait: () => { beginProbe(); return reply } }])
+    await probing
+    await vi.advanceTimersByTimeAsync(5_000)
+    await opening
+    expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBe('archive-first')
+    await h.openAtArchiveMarker('archive-first', [])
+    expect(h.sent).toHaveLength(1)
+    sendReply()
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    await h.openAtArchiveMarker('archive-first', [{ entries: [first] }, { entries: [latest], complete: true }])
+    expect(h.sent).toHaveLength(3)
+    expect(chatStore.getState().firstNewMessageMarkers.get(PEER)?.id).toBe('latest')
+  } finally {
+    sendReply()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps the gap fallback when the archived marker is behind the held boundary (FLM-1708)', async () => {
+  const h = harness('chat')
+  await h.query([{ entries: [latest], complete: true }])
+  await vi.waitFor(() => expect(h.coverage()?.topId).toBe('archive-latest'))
+  h.read(latest)
+  const beyondGap: Entry = { id: 'late-arrival', at: 8000, body: 'I made it to the station.' }
+  await cache.saveMessages('chat', [h.row(beyondGap) as Message])
+  chatStore.setState({ conversationGaps: new Map([[PEER, [{ start: latest.at }]]]) })
+
+  await h.openAtArchiveMarker('archive-first', [{ entries: [first] }, { entries: [latest] }])
+  expect(h.sent).toHaveLength(3)
+  const state = chatStore.getState()
+  expect(state.openingReadAnchor?.row.id).toBe('latest')
+  expect(state.firstNewMessageMarkers.has(PEER)).toBe(false)
+  expect(state.targetMessageId).toBeNull()
 })
 
 describe.each(['room', 'chat'] as const)('%s coverage through MAM and durable store bindings', kind => {

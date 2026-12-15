@@ -181,6 +181,15 @@ export type ArchivedMessageLookup<T> =
   | { kind: 'absent' }
   | { kind: 'unknown' }
 
+type ChatReadAnchor =
+  | { kind: 'found'; row: Message }
+  | { kind: 'absent' }
+  | { kind: 'wrong-chat' }
+  | { kind: 'unavailable' }
+
+const CHAT_READ_ANCHOR_LIMIT = 128
+const CHAT_READ_ANCHOR_RETRY_MS = 5_000
+
 /**
  * Internal type for collected modifications during MAM query
  */
@@ -291,6 +300,7 @@ export class MAM extends BaseModule {
   readonly correctionReceipts = new CorrectionReceipts(this.deps)
   private correctionQueries = new Map<string, CorrectionReconciliation>()
   private observedArchives = new Map<string, () => boolean>()
+  private chatReadAnchors = new Map<string, { anchor: ChatReadAnchor; sessionCurrent: () => boolean; retryAt?: number }>()
   private peerMarkerReplays = new Map<string, { isCurrent: () => boolean; task: Promise<void> }>()
   private activePeerMarkerReplays = 0
   private peerMarkerReplayWaiters: Array<() => void> = []
@@ -566,7 +576,7 @@ export class MAM extends BaseModule {
 
   private async queryConversationArchive(
     options: HistoryQueryOptions,
-    readContext?: { anchor: Message; isCurrent: () => boolean },
+    readContext?: { anchor: Message; isCurrent: () => boolean; rejectAnchor: () => void },
   ): Promise<HistoryResult> {
     const session = this.captureQuery()
     const requestId = generateUUID()
@@ -592,7 +602,8 @@ export class MAM extends BaseModule {
     const isForwardPaginate = !!(start || after) && forwardPages > 0
 
     // Track total messages across automatic pagination
-    const allMessages: Message[] = readContext ? [readContext.anchor] : []
+    // A canceled context walk can already have applied modifications to its anchor.
+    const allMessages: Message[] = readContext ? [structuredClone(readContext.anchor)] : []
     // Accumulate modifications (corrections/reactions/retractions/fastenings)
     // across ALL pages, then resolve them once against the full message set
     // after the loop. A modification in a later page can target a message from
@@ -690,6 +701,8 @@ export class MAM extends BaseModule {
             response = await this.deps.sendIQ(iq)
             assertCurrent()
           } catch (iqError) {
+            // A late rejection invalidates the cursor evidence, not the canceled opening.
+            if (readContext && page === 0 && isItemNotFoundError(iqError)) readContext.rejectAnchor()
             assertCurrent()
             if (!detached && page === 0 && after && isItemNotFoundError(iqError)) {
               // The archive no longer holds the after-anchor (expired/purged):
@@ -842,7 +855,10 @@ export class MAM extends BaseModule {
       if (reconciled) allMessages.splice(0, allMessages.length, ...reconciled)
       if (detached) {
         // Keep seams around an isolated landing page instead of certifying the surrounding archive.
-        if (allMessages.length > 0 && !await this.deps.stores?.chat.saveDateLookupPage?.(conversationId, allMessages, end === undefined && isComplete)) {
+        if (allMessages.length > 0 && !await this.deps.stores?.chat.saveDateLookupPage?.(
+          conversationId, allMessages, end === undefined && isComplete,
+          ...(readContext ? [readContext.isCurrent] as const : [] as const),
+        )) {
           throw new Error('Could not save the archive context page')
         }
         assertCurrent()
@@ -911,27 +927,82 @@ export class MAM extends BaseModule {
     }
   }
 
-  async loadConversationReadContext(conversationId: string, marker: string, activationCurrent: () => boolean): Promise<void> {
+  async loadConversationReadContext(
+    conversationId: string, marker: string, activationCurrent: () => boolean, connectionCurrent = () => true,
+    deadline?: AbortSignal,
+  ): Promise<void> {
     const session = this.captureQuery()
+    const sessionCurrent = () => session.isCurrent() && connectionCurrent()
+    const isCurrent = () => sessionCurrent() && activationCurrent()
+    const own = getBareJid(this.deps.getCurrentJid() ?? '')
+    if (!own || !isCurrent()) return
     const chat = this.deps.stores?.chat
-    const isCurrent = () => session.isCurrent() && activationCurrent()
-    const found = await this.findArchivedEntry(conversationId, false, marker)
-    if (!isCurrent() || found.kind === 'unknown') return
-    if (found.kind === 'absent') {
-      chat?.discardPurgedRemoteDisplayed?.(conversationId, marker)
-      return
+    const key = JSON.stringify([own, conversationId, marker])
+    for (const [id, evidence] of this.chatReadAnchors) {
+      if (!evidence.sessionCurrent()) this.chatReadAnchors.delete(id)
     }
+    let evidence = this.chatReadAnchors.get(key)
+    const coolingDown = () => (evidence?.retryAt ?? 0) > Date.now()
+    const remember = (anchor: ChatReadAnchor, backOff = false) => {
+      evidence = { anchor, sessionCurrent, ...(backOff && { retryAt: Date.now() + CHAT_READ_ANCHOR_RETRY_MS }) }
+      this.chatReadAnchors.delete(key)
+      this.chatReadAnchors.set(key, evidence)
+      if (this.chatReadAnchors.size > CHAT_READ_ANCHOR_LIMIT) {
+        const oldest = this.chatReadAnchors.keys().next()
+        if (!oldest.done) this.chatReadAnchors.delete(oldest.value)
+      }
+    }
+    const deadlineExpired = () => {
+      if (isCurrent() && this.chatReadAnchors.get(key) === evidence) {
+        remember(evidence?.anchor ?? { kind: 'unavailable' }, true)
+      }
+    }
+    deadline?.addEventListener('abort', deadlineExpired, { once: true })
+    try {
+      let anchor = evidence?.anchor
+      if (!anchor || (anchor.kind === 'unavailable' && !coolingDown())) {
+        anchor = await this.findChatReadAnchor(conversationId, marker, own, isCurrent)
+        if (!isCurrent()) return
+        remember(anchor, anchor.kind === 'unavailable')
+      }
+      if (anchor.kind === 'unavailable') return
+      if (anchor.kind === 'absent' || anchor.kind === 'wrong-chat') {
+        chat?.discardPurgedRemoteDisplayed?.(conversationId, marker, sessionCurrent)
+        return
+      }
+      if (chat?.resolveReadContextBehindBoundary?.(conversationId, marker, anchor.row) || coolingDown()) return
+      await this.queryConversationArchive({ with: conversationId, after: marker, max: MAM_CATCHUP_BACKWARD_MAX }, {
+        anchor: anchor.row, isCurrent,
+        rejectAnchor: () => {
+          if (sessionCurrent() && this.chatReadAnchors.get(key) === evidence) this.chatReadAnchors.delete(key)
+        },
+      })
+    } finally {
+      deadline?.removeEventListener('abort', deadlineExpired)
+    }
+  }
+
+  private async findChatReadAnchor(
+    conversationId: string, marker: string, own: string, isCurrent: () => boolean,
+  ): Promise<ChatReadAnchor> {
+    const unavailable: ChatReadAnchor = { kind: 'unavailable' }
+    const found = await this.findArchivedEntry(conversationId, false, marker, undefined, isCurrent)
+    if (!isCurrent() || found.kind === 'unknown') return unavailable
+    if (found.kind === 'absent') return found
     // RSM resolves the ID in the account archive, not in the peer's filtered view.
     const { entry } = found
-    const own = getBareJid(this.deps.getCurrentJid() ?? '')
-    const from = getBareJid(entry.messageEl.attrs.from ?? '')
-    const to = getBareJid(entry.messageEl.attrs.to ?? '')
-    if (entry.roomPrivate || !((from === own && to === conversationId) || (from === conversationId && to === own))) return
-    await this.decryptArchiveEntryIfNeeded(entry.messageEl, conversationId, 'chat', this.extractForwardedTimestamp(entry.forwarded), entry.archiveId)
-    if (!isCurrent()) return
-    const anchor = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
-    if (anchor?.ownArchiveId !== marker || anchor.ownArchiveBy !== own) return
-    await this.queryConversationArchive({ with: conversationId, after: marker, max: MAM_CATCHUP_BACKWARD_MAX }, { anchor, isCurrent })
+    const from = getBareJid(entry.messageEl.attrs.from ?? '').toLowerCase()
+    const to = getBareJid(entry.messageEl.attrs.to ?? '').toLowerCase()
+    const account = own.toLowerCase()
+    const peer = from === account ? to : to === account ? from : undefined
+    if (!peer) return unavailable
+    if (entry.roomPrivate || peer !== conversationId.toLowerCase()) return { kind: 'wrong-chat' }
+    const timestamp = this.extractForwardedTimestamp(entry.forwarded)
+    if (!timestamp || !Number.isFinite(+timestamp)) return unavailable
+    await this.decryptArchiveEntryIfNeeded(entry.messageEl, conversationId, 'chat', timestamp, entry.archiveId)
+    if (!isCurrent()) return unavailable
+    const row = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
+    return row?.ownArchiveId === marker && row.ownArchiveBy === own ? { kind: 'found', row } : unavailable
   }
 
   /**
@@ -3658,9 +3729,12 @@ export class MAM extends BaseModule {
     isRoom: boolean,
     archiveId: string,
     signal?: AbortSignal,
+    isCurrent = () => true,
   ): Promise<{ kind: 'found'; entry: RawArchiveEntry; page: RawArchiveEntry[] } | { kind: 'absent' } | { kind: 'unknown' }> {
     signal?.throwIfAborted()
+    if (!isCurrent()) return { kind: 'unknown' }
     let result = await this.queryOneArchivedEntry(entityId, isRoom, { before: archiveId }, 1, signal)
+    if (!isCurrent()) return { kind: 'unknown' }
     if (result.kind !== 'page') return result
     // A server must not return the cursor itself for `before`, but when one does, it is the answer.
     if (!result.entries.some((e) => e.archiveId === archiveId)) {
