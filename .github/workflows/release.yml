@@ -918,6 +918,7 @@ jobs:
       ANDROID_UNSIGNED_SHA256: ${{ needs.build-android.outputs.apk_digest }}
       ANDROID_SIGN_ATTEMPT: ${{ needs.sign-android.outputs.attempt }}
       ANDROID_SIGNED_SHA256: ${{ needs.sign-android.outputs.apk_digest }}
+      WINDOWS_INSTALLER_SIGNING: ${{ needs.build-windows.outputs.installer_signing }}
     permissions:
       contents: write
       actions: read
@@ -988,7 +989,6 @@ jobs:
         run: node scripts/rename-release-assets.js "$RELEASE_TAG"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          WINDOWS_INSTALLER_SIGNING: ${{ needs.build-windows.outputs.installer_signing }}
           DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
           DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}
           DESKTOP_UPDATE_BETA_FIRST_TAG: ${{ vars.DESKTOP_UPDATE_BETA_FIRST_TAG }}

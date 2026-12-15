@@ -38,8 +38,8 @@ Windows will show an unsigned-publisher warning for these installers. The final
 writer uses the completed Windows build's signing result: it adds the warning
 to the release and Beta update notes for the unsigned build only. A missing
 creator decision selects the signed build, and a missing Windows build result
-holds Beta publication. The writer refuses edited draft notes before publication
-rather than changing the protected tag or overwriting the edit.
+blocks Beta asset uploads. The writer refuses edited draft notes before
+publication and checks published Beta notes against their publication receipt.
 
 Full-version Tauri updater signatures remain mandatory on both installers,
 including for this exception. Apple notarization and separate release approval

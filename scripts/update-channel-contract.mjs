@@ -59,6 +59,14 @@ export function allowsUnsignedWindowsInstallers(tag, repository) {
   return repository === PRODUCTION_RELEASE_REPOSITORY && tag === 'v0.19.1-beta.1'
 }
 
+export function assertWindowsInstallerSigning(tag, repository, signing) {
+  if (allowsUnsignedWindowsInstallers(tag, repository)) {
+    if (signing !== 'authenticode' && signing !== 'unsigned') throw new Error('Completed Windows installer signing mode missing')
+  } else if (signing === 'unsigned') {
+    throw new Error('Unsigned Windows installers are not authorized')
+  }
+}
+
 export function publishedReleaseNotes(notes, tag, repository) {
   if (!allowsUnsignedWindowsInstallers(tag, repository)) return notes
   return UNSIGNED_WINDOWS_NOTICE + notes

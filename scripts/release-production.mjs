@@ -4,7 +4,8 @@ import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { devNull } from 'node:os'
 import { ProtectedReleaseLedger, releaseWriteIntent, sendReleaseWrite } from './release-write-transport.mjs'
-import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease, publishedReleaseNotes } from './update-channel-contract.mjs'
+import { workflowRepository, repositoryUrl, releaseIdentity, releaseAssets, releaseProducers, requiresAndroidRelease, allowsUnsignedWindowsInstallers, publishedReleaseNotes } from './update-channel-contract.mjs'
+import { firstBetaPublicationDigest } from './beta-first-publisher.mjs'
 import reviewedEnrollment from './release-ledger-enrollment.json' with { type: 'json' }
 
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -162,7 +163,14 @@ export function githubClient(token, repository = workflowRepository(), { journal
     if (!creator) return null
     const release = await client(`/releases/${creator.receipt.id}`)
     if (release.id !== creator.receipt.id || release.tag_name !== scope.tag || !Array.isArray(release.assets)) fail('Owned release mismatch')
-    if (!release.draft && !publicationReceipt(records, release.id)) fail('Publication receipt missing')
+    if (!release.draft) {
+      const publication = publicationReceipt(records, release.id)
+      if (!publication) fail('Publication receipt missing')
+      if (allowsUnsignedWindowsInstallers(scope.tag, repository)
+          && publication.record.request.bodySha256 !== firstBetaPublicationDigest(release.body)) {
+        fail('Owned release notes do not match publication receipt')
+      }
+    }
     repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
     if (new URL(release.upload_url.replace('{?name,label}', '')).pathname !== `/repos/${repository}/releases/${release.id}/assets`) fail('Owned release upload URL mismatch')
     for (const asset of release.assets) {

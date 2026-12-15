@@ -7,7 +7,7 @@ import { getNewName } from './release-asset-names.mjs'
 import { isBetaFirstTag, isProductionBetaFirstTag, verifyBetaFirstLatest, verifyBetaFirstState } from './beta-first-publisher.mjs'
 import { productionClient, githubClient, assertMetadataContinuation, assertTaggedReleaseNotes, readTaggedReleaseNotes } from './release-production.mjs'
 export { githubClient }
-import { releaseIdentity, releaseAssets, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, allowsUnsignedWindowsInstallers, publishedReleaseNotes, METADATA_BRANCH, PLATFORMS } from './update-channel-contract.mjs'
+import { releaseIdentity, releaseAssets, compareVersions, completeManifest, advanceMetadata, workflowRepository, repositoryUrl, allowsUnsignedWindowsInstallers, assertWindowsInstallerSigning, publishedReleaseNotes, METADATA_BRANCH, PLATFORMS } from './update-channel-contract.mjs'
 
 export async function findRelease(client, tag) {
   for (let page = 1; ; page++) {
@@ -60,12 +60,8 @@ export async function publishRelease(client, tag, {
   let release = await client.ownedRelease()
   assertMetadataContinuation(release, resumeMetadata)
   if (!release) throw new Error('Release draft not found')
-  const verifyNotes = permitsUnsignedWindows || taggedNotes !== undefined
-  if (verifyNotes) assertTaggedReleaseNotes(release, taggedNotes, tag, repository)
-  if (windowsInstallerSigning === 'unsigned' && !permitsUnsignedWindows) throw new Error('Unsigned Windows installers are not authorized')
-  if (release.draft && permitsUnsignedWindows && !['authenticode', 'unsigned'].includes(windowsInstallerSigning)) {
-    throw new Error('Completed Windows installer signing mode missing')
-  }
+  if (permitsUnsignedWindows) assertTaggedReleaseNotes(release, taggedNotes, tag, repository)
+  if (release.draft) assertWindowsInstallerSigning(tag, repository, windowsInstallerSigning)
   repositoryUrl(release.upload_url.replace('{?name,label}', ''), repository, 'uploads.github.com')
   for (const asset of release.assets) repositoryUrl(asset.url, repository)
   const updaterNames = new Set(Object.values(PLATFORMS).flatMap(suffix => {
@@ -154,7 +150,7 @@ export async function publishRelease(client, tag, {
     const latest = await client('/releases/latest', 'GET', undefined, false, true)
     if (betaFirst) verifyBetaFirstLatest(latest)
     const newerStable = identity.kind === 'stable' && (!latest || compareVersions(identity.version, releaseIdentity(latest.tag_name).version) >= 0)
-    if (verifyNotes) {
+    if (permitsUnsignedWindows) {
       const current = await client.ownedRelease()
       if (current?.draft !== true || current.id !== release.id) throw new Error('Owned release draft changed before publication')
       assertTaggedReleaseNotes(current, taggedNotes, tag, repository)
@@ -178,11 +174,14 @@ export async function publishRelease(client, tag, {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const publicKey = JSON.parse(readFileSync('apps/fluux/src-tauri/tauri.conf.json', 'utf8')).plugins.updater.pubkey
-  publishRelease(productionClient('publisher'), process.argv[2], {
+  const client = productionClient('publisher')
+  const tag = process.argv[2]
+  publishRelease(client, tag, {
     publicKey, bridgeVersion: process.env.DESKTOP_UPDATE_BRIDGE_VERSION,
     channelsEnabled: process.env.DESKTOP_UPDATE_CHANNELS_ENABLED === 'true',
     betaFirstTag: process.env.DESKTOP_UPDATE_BETA_FIRST_TAG,
     resumeMetadata: process.env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true',
-    taggedNotes: readTaggedReleaseNotes(), windowsInstallerSigning: process.env.WINDOWS_INSTALLER_SIGNING,
+    taggedNotes: allowsUnsignedWindowsInstallers(tag, client.repository) ? readTaggedReleaseNotes() : undefined,
+    windowsInstallerSigning: process.env.WINDOWS_INSTALLER_SIGNING,
   }).catch(error => { console.error(error.message); process.exitCode = 1 })
 }

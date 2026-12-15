@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { checkedReleaseSource, productionClient } from './release-production.mjs'
-import { releaseAssets, releaseProducers, workflowRepository } from './update-channel-contract.mjs'
+import { assertWindowsInstallerSigning, releaseAssets, releaseProducers, workflowRepository } from './update-channel-contract.mjs'
 import { assertProtectedReleaseRef, unsignedAndroidApk, verifyAndroidCandidate } from './android-release-run.mjs'
 
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -68,6 +68,7 @@ export async function uploadReleaseArtifacts(root, env = process.env, {
   enrollment, tagRulesetId,
 } = {}) {
   if (env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true') throw new Error('Metadata continuation cannot upload release artifacts')
+  assertWindowsInstallerSigning(env.RELEASE_TAG, env.GITHUB_REPOSITORY, env.WINDOWS_INSTALLER_SIGNING)
   directory(root)
   const source = checkedReleaseSource(env)
   if (source !== env.RELEASE_COMMIT) throw new Error('Release source does not match the creator output')

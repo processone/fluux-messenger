@@ -5,7 +5,7 @@ import { METADATA_BRANCH, PRODUCTION_RELEASE_REPOSITORY as REPOSITORY, UNSIGNED_
 const FIRST = '0.19.1-beta.1'
 const SECOND = '0.19.1-beta.2'
 const EMPTY_FEED = {version:'0.0.0', platforms:{}}
-const prereleaseDigest = notes => createHash('sha256').update(JSON.stringify({
+export const firstBetaPublicationDigest = notes => createHash('sha256').update(JSON.stringify({
   draft:false, prerelease:true, make_latest:'false',
   ...(typeof notes === 'string' && notes.startsWith(UNSIGNED_WINDOWS_NOTICE) ? {body:notes} : {}),
 })).digest('hex')
@@ -29,7 +29,7 @@ export async function verifyBetaFirstState(client, version, current, feed, {pare
   }
   // The ref receipt binds the feed bytes. For the unsigned Beta, the publish receipt must also bind the warning in those bytes.
   const receipts = await client.metadataReceipts(`v${FIRST}`)
-  const digest = prereleaseDigest(feed.notes)
+  const digest = firstBetaPublicationDigest(feed.notes)
   const publicRelease = receipts.find(({record, receipt}) =>
     record.request.path === `/repos/${REPOSITORY}/releases/${receipt.id}`
     && record.request.bodySha256 === digest

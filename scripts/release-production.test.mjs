@@ -60,8 +60,8 @@ function completedWindowsSigning(workflow, build) {
   const steps = {[build.id]:{outcome:'success'}}
   for (const id of ['unsigned_windows', 'signed_windows']) steps[id] ??= {outcome:'skipped'}
   const installer_signing = evaluateBinding(workflow.jobs['build-windows'].outputs.installer_signing, 'steps', steps)
-  const publish = workflow.jobs['rename-assets'].steps.find(step => step.name === 'Verify complete artifacts and publish channels')
-  return evaluateBinding(publish.env.WINDOWS_INSTALLER_SIGNING, 'needs', {'build-windows':{outputs:{installer_signing}}})
+  const binding = workflow.jobs['rename-assets'].env.WINDOWS_INSTALLER_SIGNING
+  return evaluateBinding(binding, 'needs', {'build-windows':{outputs:{installer_signing}}})
 }
 const protectedOptions = provider => ({enrollment:provider.enrollment, tagRulesetId:provider.tagRulesetId})
 function context(provider, job = 'create-release') {
@@ -76,6 +76,22 @@ function context(provider, job = 'create-release') {
 const client = (provider, producer = 'creator', job = 'create-release') => productionClient(producer, context(provider, job), provider.scope.source, provider.enrollment)
 async function create(provider) { return createReleaseDraft(client(provider), provider.scope.tag, notes) }
 const attempts = provider => provider.observed.releaseRequests.length
+
+async function assertPublishedNotesDriftRejected(provider, publisher, options, changedNotes) {
+  const {tag} = provider.scope
+  const release = provider.observed.release
+  const previous = release.body
+  const writes = provider.observed.writeAttempts.length
+  const metadata = provider.metadataHead
+  release.body = changedNotes
+  try {
+    await assert.rejects(createReleaseDraft(client(provider), tag, options.taggedNotes), /notes do not match publication receipt/)
+    await assert.rejects(publishRelease(publisher, tag, options), /notes do not match publication receipt/)
+    assert.equal(provider.observed.writeAttempts.length, writes)
+    assert.equal(provider.metadataHead, metadata)
+    assert.equal(release.body, changedNotes)
+  } finally { release.body = previous }
+}
 
 // Intent: the production creator resumes only its acknowledged release ID, never a matching listing.
 test('actual production creator returns its owned draft and reruns without another mutation', async t => {
@@ -354,6 +370,8 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
   assert.match(edited.stderr, /Owned release content changed/)
   assert.equal(attempts(provider), 1)
   provider.observed.release.body = betaNotes
+  const build = selectedWindowsSteps(workflow, creatorOutputs).find(step => step.uses?.startsWith('tauri-apps/tauri-action@'))
+  const signing = completedWindowsSigning(workflow, build)
 
   const previous = process.cwd()
   try {
@@ -380,7 +398,13 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
     assert.equal(attempts(provider), 1)
 
     const options = {...protectedOptions(provider), verifyAndroid() { assert.fail('Desktop-only upload called the APK verifier') }}
-    const env = {...context(provider, 'rename-assets'), RELEASE_COMMIT:boundSource}
+    const env = {...context(provider, 'rename-assets'), RELEASE_COMMIT:boundSource, WINDOWS_INSTALLER_SIGNING:signing}
+    const writes = provider.observed.writeAttempts.length
+    await assert.rejects(uploadReleaseArtifacts('release-inputs', {...env, WINDOWS_INSTALLER_SIGNING:''}, options),
+      /Completed Windows installer signing mode missing/)
+    assert.equal(provider.observed.writeAttempts.length, writes)
+    assert.deepEqual(provider.observed.release.assets, [])
+    t.diagnostic('A missing Windows signing result blocked every asset upload')
     await assert.rejects(uploadReleaseArtifacts('release-inputs', {...env, RELEASE_COMMIT:provider.enrollment.rootOid}, options),
       /source does not match the creator output/)
     for (const [mode, error] of [
@@ -406,9 +430,8 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
 
   const publisher = client(provider, 'publisher', 'rename-assets')
   provider.initializeMetadata()
-  const build = selectedWindowsSteps(workflow, creatorOutputs).find(step => step.uses?.startsWith('tauri-apps/tauri-action@'))
   const publishOptions = {publicKey:signer.publicKey, repository:provider.enrollment.repository, channelsEnabled:true, betaFirstTag:tag,
-    taggedNotes:betaNotes, windowsInstallerSigning:completedWindowsSigning(workflow, build)}
+    taggedNotes:betaNotes, windowsInstallerSigning:signing}
   const baseline = provider.observed.writeAttempts.length
   await assert.rejects(publishRelease(publisher, tag, {...publishOptions, windowsInstallerSigning:''}), /Completed Windows installer signing mode missing/)
   provider.observed.release.body = 'Notes edited after the creator approved the draft.'
@@ -467,8 +490,11 @@ test('first Beta reuses its draft, then publishes a warned desktop release with 
   const rereadOutputs = creatorJobOutputs(workflow, publishedOutput)
   assert.equal(rereadOutputs.already_published, 'true')
   assert.equal(rereadOutputs.release_id, String(ownedId))
-  assert.deepEqual(await publishRelease(publisher, tag, publishOptions), published)
+  const rerunOptions = {...publishOptions, windowsInstallerSigning:undefined}
+  assert.deepEqual(await publishRelease(publisher, tag, rerunOptions), published)
   assert.equal(provider.observed.writeAttempts.length, writes)
+  await assertPublishedNotesDriftRejected(provider, publisher, rerunOptions, betaNotes)
+  t.diagnostic('The creator and writer refused reread after the published warning was removed')
   assert.equal(release.assets.length, 21)
   assert.ok(release.assets.every(asset => !asset.name.endsWith('.apk') && asset.name !== 'latest.json'))
   const sums = release.assets.find(asset => asset.name === 'SHA512SUMS')
@@ -548,7 +574,8 @@ test('first Beta omits the warning when the missing creator output selects the s
   assert.equal(manifest.notes, notes)
   assert.equal((await readPilotMetadata(provider, publisher)).feed.notes, notes)
   assert.equal(provider.observed.release.draft, false)
-  t.diagnostic(`${build.name}: the completed signing result preserved the original release and Beta feed notes`)
+  await assertPublishedNotesDriftRejected(provider, publisher, {...options, windowsInstallerSigning:undefined}, betaWarning + notes)
+  t.diagnostic(`${build.name}: the original release and feed notes stayed unchanged, and an added warning was refused on reread`)
 })
 
 // The first Beta still rejects a valid, receipted updater signature for a different version on either installer.
