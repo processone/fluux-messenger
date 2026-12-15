@@ -18,6 +18,10 @@ on:
         description: 'Authorize one replacement for deleted draft 482345344 (v0.19.1-beta.1 only)'
         type: boolean
         default: false
+      recovery_writer:
+        description: 'Exact protected main SHA for publisher-only recovery of v0.19.1-beta.1'
+        type: string
+        default: ''
 
 env:
   # Use input tag for workflow_dispatch, or ref_name for push events
@@ -31,6 +35,7 @@ concurrency:
 
 jobs:
   create-release:
+    if: github.event_name != 'workflow_dispatch' || inputs.recovery_writer == ''
     name: Create Release
     runs-on: ubuntu-latest
     env:
@@ -908,10 +913,11 @@ jobs:
           compression-level: 0
           retention-days: 7
 
-  # Only this job uploads release assets, after every producer has passed its complete gate.
+  # The ordinary publisher starts only after every required producer has passed its complete gate.
   rename-assets:
     if: >-
-      always() && needs.create-release.result == 'success' &&
+      always() && (github.event_name != 'workflow_dispatch' || inputs.recovery_writer == '') &&
+      needs.create-release.result == 'success' &&
       (needs.create-release.outputs.already_published == 'true' ||
       (needs.build-macos.result == 'success' && needs.build-windows.result == 'success' &&
       needs.build-linux.result == 'success' && needs.build-linux-rpm.result == 'success' && needs.build-web.result == 'success' &&
@@ -1003,3 +1009,59 @@ jobs:
           DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
           DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}
           DESKTOP_UPDATE_BETA_FIRST_TAG: ${{ vars.DESKTOP_UPDATE_BETA_FIRST_TAG }}
+
+  recover-beta1-publisher:
+    if: github.event_name == 'workflow_dispatch' && inputs.recovery_writer != ''
+    name: Recover Beta 1 from retained producer archives
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      actions: read
+      contents: write
+    env:
+      RELEASE_SOURCE_DIRECTORY: release-source
+      RETAINED_BETA1_WRITER: ${{ inputs.recovery_writer }}
+      REPLACE_DELETED_BETA_DRAFT: ${{ inputs.replace_deleted_beta_draft && 'true' || 'false' }}
+      WINDOWS_INSTALLER_SIGNING: unsigned
+      DESKTOP_UPDATE_CHANNELS_ENABLED: ${{ vars.DESKTOP_UPDATE_CHANNELS_ENABLED }}
+      DESKTOP_UPDATE_BRIDGE_VERSION: ${{ vars.DESKTOP_UPDATE_BRIDGE_VERSION }}
+      DESKTOP_UPDATE_BETA_FIRST_TAG: ${{ vars.DESKTOP_UPDATE_BETA_FIRST_TAG }}
+    steps:
+      - name: Checkout the approved writer
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+
+      - name: Checkout the original source as data
+        uses: actions/checkout@v7
+        with:
+          ref: 69131711cb1caa58ab98c96c1607f4fce625b73b
+          path: release-source
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+
+      - name: Bind the original attempt and exact archive IDs
+        id: bind
+        run: node scripts/recover-retained-beta1.mjs bind
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+      - name: Read the original ZIPs without extracting them
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ steps.bind.outputs.archive_ids }}
+          run-id: ${{ steps.bind.outputs.original_run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/retained-beta1-zips
+          skip-decompress: true
+          digest-mismatch: error
+
+      - name: Verify retained bytes, reuse owned uploads, and publish Beta
+        run: node scripts/recover-retained-beta1.mjs publish "$RUNNER_TEMP/retained-beta1-zips"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}

@@ -900,10 +900,10 @@ renames, publication, and update-metadata writes. Build-only Tauri invocations
 receive no release ID or tag input. Platform jobs have read-only repository
 contents permission; only the creator and final publisher can write contents.
 There is no Softprops upload, `gh --clobber`, or asset-replacement path.
-Both write-enabled jobs check out and verify `github.workflow_sha` before
-executing the writer. They check out the selected tag separately as data in
-`release-source`; neither token-bearing step executes its scripts. The source
-archive and regular-file release notes come from that selected checkout.
+Write-enabled jobs check out and verify `github.workflow_sha` before executing
+the writer. They check out the release source separately as data in
+`release-source`; no token-bearing step executes its scripts. The source archive
+and regular-file release notes come from that selected checkout.
 
 Before publication, the writer requires every declared producer artifact, its
 receipt-owned ID and exact digest, not only the updater pairs. It reads back new
@@ -919,10 +919,41 @@ The GitHub Actions artifacts contain only those files and manifests, with
 seven-day retention. The final job validates every partition against successful
 producer-job evidence before sequential release uploads. A failed producer
 blocks all asset uploads and publication; it may leave the creator's empty draft.
-On a partial workflow rerun, only the latest successful attempt for each producer
-is eligible. Missing, ambiguous, changed or untrusted inputs stop the job.
-Artifact manifests are provenance checks within the reviewed workflow, not an
-independent attestation of the build or signing environment.
+On an ordinary partial workflow rerun, only the latest successful attempt for each
+producer is eligible. Missing, ambiguous, changed or untrusted inputs stop the
+job. Artifact manifests are provenance checks within the reviewed workflow, not
+an independent attestation of the build or signing environment.
+
+### One-time publisher-only recovery of Beta 1
+
+GitHub's publisher rerun for `v0.19.1-beta.1` reported the copied successful jobs
+as attempt 2, although the nine retained ZIPs belong to attempt 1 of run
+`49551049691`. Do not rerun that writer or start an ordinary build to recover
+this inventory. The original signed inputs, draft `483272609`, and completed
+upload receipts are not interchangeable with freshly built or uploaded files.
+
+After the recovery change merges, obtain separate approval for **one** Release
+workflow dispatch from protected `main`, naming the exact current writer SHA
+in `recovery_writer`, `tag: v0.19.1-beta.1`, `resume_metadata: false`, and
+`replace_deleted_beta_draft: false`. A nonempty `recovery_writer` disables the
+creator, producers and ordinary publisher even when the input is invalid. The
+recovery job accepts only attempt 1 of the newly approved dispatch; it will not
+resume after a mutation or a partially written journal entry.
+
+Before approval, recheck the annotated tag and peeled source, nine archive IDs,
+expiry and digests, draft inventory, protected ledger head, Beta metadata and
+Stable latest/feed. The original attempt-1 job IDs, ZIP sizes and SHA-256 digests,
+nine receipt-owned asset IDs and expected release state are pinned in the
+writer. The publisher checks the ZIP bytes before extraction, revalidates the
+staged files and all four Tauri updater signatures, and compares each completed
+upload with the archived bytes before sending only the missing producer assets.
+The ordinary final publisher still verifies the full inventory, updater pairs
+and checksum readback. The journal binds every write to the existing draft or
+its Beta metadata plan; the job does not create, delete, rebuild, retag or write
+Stable. After the run, verify the Beta release and metadata and compare the
+Stable feed byte for byte with its baseline. If an archive expires or the tag,
+receipts, draft, metadata or feed changes, stop and reconcile. An unknown write
+outcome is not permission to rerun or substitute an input.
 
 ### Android release APK
 
