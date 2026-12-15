@@ -183,15 +183,19 @@ test('lost creation response keeps the actual production creator held on a fresh
   assert.equal(provider.observed.ledgerAppends.length, 2)
 })
 
-// Intent: staging fixes producer filenames and rejects altered artifacts before release writes.
-test('Windows staging binds both installer/signature formats and detects changed bytes', async t => {
+// Intent: Windows staging must read the tagged checkout itself and reject a different source before release writes.
+test('Windows staging binds the checked-out source and both installer/signature formats', async t => {
   const provider = await releaseLedgerProvider(t)
   const previous = process.cwd()
   try {
     process.chdir(provider.scratch)
     const paths = ['setup.exe', 'setup.exe.sig', 'installer.msi', 'installer.msi.sig']
     for (const path of paths) writeFileSync(path, fixtureBytes)
-    const env = context(provider, 'build-windows')
+    const env = {...context(provider, 'build-windows'), GIT_DIR: join(provider.scratch, 'not-a-git-directory')}
+    for (const releaseCommit of [provider.enrollment.rootOid, undefined]) {
+      assert.throws(() => stageReleaseArtifacts('windows', paths, {...env, RELEASE_COMMIT: releaseCommit}), /Release source does not match the creator output/)
+      assert.equal(existsSync('release-stage'), false)
+    }
     const staged = stageReleaseArtifacts('windows', paths, env)
     const version = releaseIdentity(provider.scope.tag).windows
     assert.deepEqual(staged.files.map(file => file.name), ['x64-setup.exe', 'x64-setup.exe.sig', 'x64_en-US.msi', 'x64_en-US.msi.sig'].map(suffix => `Fluux.Messenger_${version}_${suffix}`))

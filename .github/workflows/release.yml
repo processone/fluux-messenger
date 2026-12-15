@@ -220,15 +220,18 @@ jobs:
           ref: ${{ needs.create-release.outputs.release_commit }}
           persist-credentials: false
 
-      - name: Checkout the reviewed Windows signing policy
+      - name: Checkout the reviewed Windows release tooling
         uses: actions/checkout@v7
         with:
-          # A dispatch can repair the signing command and release gate without changing the protected tag.
+          # A dispatch can repair signing and staging without changing the protected tag.
           ref: ${{ github.workflow_sha }}
           path: release-workflow
           sparse-checkout: |
             apps/fluux/src-tauri/tauri.release-signing.conf.json
             apps/fluux/src-tauri/verify-windows-signatures.ps1
+            scripts/release-source.mjs
+            scripts/stage-release-artifacts.mjs
+            scripts/update-channel-contract.mjs
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
@@ -326,7 +329,10 @@ jobs:
 
       - name: Stage verified release artifacts
         shell: bash
-        run: node scripts/stage-release-artifacts.mjs windows apps/fluux/src-tauri/target/release/bundle/nsis/*.exe apps/fluux/src-tauri/target/release/bundle/nsis/*.exe.sig apps/fluux/src-tauri/target/release/bundle/msi/*.msi apps/fluux/src-tauri/target/release/bundle/msi/*.msi.sig
+        env:
+          RELEASE_SOURCE_DIRECTORY: '.'
+          RELEASE_COMMIT: ${{ needs.create-release.outputs.release_commit }}
+        run: node release-workflow/scripts/stage-release-artifacts.mjs windows apps/fluux/src-tauri/target/release/bundle/nsis/*.exe apps/fluux/src-tauri/target/release/bundle/nsis/*.exe.sig apps/fluux/src-tauri/target/release/bundle/msi/*.msi apps/fluux/src-tauri/target/release/bundle/msi/*.msi.sig
 
       - name: Keep producer artifacts for the final writer
         uses: actions/upload-artifact@v7
