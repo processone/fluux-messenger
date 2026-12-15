@@ -543,7 +543,8 @@ export class ProtectedReleaseLedger {
     let knownLast
     for (let page = 1; page <= 100; page++) {
       const { value, link } = await this.#api(`${route}?per_page=${size}&page=${page}`)
-      if (!Array.isArray(value) || value.length > size || (mustBeEmpty && value.length)) fail()
+      if (!Array.isArray(value) || value.length > size || (mustBeEmpty && value.length)
+          || (page > 1 && !mustBeEmpty && value.length === 0)) fail()
       const links = new Map()
       if (link !== undefined) {
         for (const field of link.split(/,\s*(?=<)/)) {

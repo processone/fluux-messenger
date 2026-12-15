@@ -114,7 +114,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
     return { enrollment: { ...enrollment, ...enrollmentOverrides }, scope: actualScope,
       token, workflow }
   }
-  const observed = { historyQueries:0, historyRows:0, assetReads:[], restCommitReads:[], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+  const observed = { historyQueries:0, historyRows:0, assetReads:[], restCommitReads:[], inventoryPages: [], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
   const metadataTrees = new Map(), metadataCommits = new Map()
   let metadataHead = deletedDraft ? betaMetadataHead : undefined
   const metadataCommit = (tree, parents, message) => {
@@ -239,7 +239,9 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
           return json({ total_count: listed.length, workflow_runs: paginate(listed) })
         }
         if (target.pathname === `${base}/releases` && pageSize > 0) {
+          observed.inventoryPages.push(page)
           const listed = [...releases.values(), ...recovery.releases]
+          if (mode === 'replacement-confirm-full-terminal') listed.splice(pageSize)
           if (mode === 'recovery-unexpected-draft') listed[10] = { ...listed[10], draft: true }
           if (mode === 'replacement-hidden-old-id') listed[10] = { ...oldDraft, tag_name: 'v0.19.1' }
           if (mode === 'replacement-hidden-tag') listed[10] = { ...oldDraft, id: oldDraftId + 1, draft: false }
@@ -251,6 +253,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
           const following = page < last ? [link(page + 1, 'next'), link(last, 'last')] : []
           const bound = [...previous, ...following].join(', ')
           if (bound) response.setHeader('Link', bound)
+          if (page === 2 && mode === 'empty-advertised-page') return json([])
           if (page === 1 && mode === 'replacement-malformed-next') {
             response.setHeader('Link', link(2, 'next').replace('"next"', 'next'))
             return json(listed.slice(0, 1))

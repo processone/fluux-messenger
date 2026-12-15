@@ -517,6 +517,13 @@ for (const [mode, code] of [
   })
 }
 
+betaTest('Beta recovery refuses an empty advertised page before any write', async t => {
+  const f = await betaProvider(t)
+  f.mode('empty-advertised-page')
+  await validateNoBetaSend(f, 'ledger-release-inventory-unverified')
+  assert.deepEqual(f.observed.writeAttempts, [])
+})
+
 for (const [entry, code] of [
   [{ type: 'claim', operationKey: retiredRow.operationKey, invocationId: retiredRow.invocationId,
     reservationCommitOid: betaRecovery.rest.sha }, 'ledger-claim-reservation-invalid'],
@@ -602,6 +609,14 @@ replacementTest('competing creators send one exact draft; a fresh publisher read
     unchanged: before, public: created[0].value.alreadyPublished }))
 })
 
+replacementTest('an unadvertised page can confirm a full terminal inventory page', async t => {
+  const f = await deletedDraftProvider(t)
+  f.mode('replacement-confirm-full-terminal')
+  assert.equal((await createReplacement(f)).releaseId, nextId)
+  assert.deepEqual(f.observed.inventoryPages, [1, 2])
+  assert.equal(f.observed.releaseRequests.length, 1)
+})
+
 replacementTest('a deleted replacement stays held even when recovery is requested again', async t => {
   const f = await deletedDraftProvider(t)
   await createReplacement(f)
@@ -637,6 +652,7 @@ for (const [mode, options, expected] of [
   ['replacement-short-with-next', {}, /ledger-release-inventory-unverified/],
   ['replacement-skipped-page', {}, /ledger-release-inventory-unverified/],
   ['replacement-early-termination', {}, /ledger-release-inventory-unverified/],
+  ['empty-advertised-page', {}, /ledger-release-inventory-unverified/],
 ]) {
   replacementTest(`refuses ${mode} before any write`, async t => {
     const f = await deletedDraftProvider(t)
