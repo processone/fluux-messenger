@@ -117,6 +117,7 @@ export function setupMdsSideEffects(
   let disposed = false
 
   function recordKnownNodeStanzaId(jid: string, stanzaId: string): void {
+    pendingLegacyMigrations.delete(jid)
     lastKnownNodeStanzaId.set(jid, stanzaId)
     lastKnownNodeRevision.set(jid, ++nodeRevision)
     currentSessionConfirmedNodeJids.add(jid)
@@ -145,7 +146,15 @@ export function setupMdsSideEffects(
    */
   function migrateLegacyMarker(jid: string, stanzaId: string): void {
     const by = stanzaIdBy(jid)
-    if (!by) return
+    if (!by || lastKnownNodeStanzaId.get(jid) !== stanzaId) return
+    const row = conversationMessages(jid)[indexOfArchiveId(jid, stanzaId, false)]
+    // An off-window ID may name a reaction or another action. Never copy it
+    // to the new format until its timeline row has been confirmed.
+    const identity = row && makeReadPointer(row, isRoom(jid) ? 'room' : 'chat').identity
+    if (identity?.state !== 'addressable' || identity.archiveId !== stanzaId) {
+      pendingLegacyMigrations.set(jid, stanzaId)
+      return
+    }
     pendingLegacyMigrations.delete(jid)
     // No publish claim here. Migration rewrites the PAYLOAD of a marker another client wrote; the
     // position it carries is that client's reading, not ours. Claiming it would make this client
@@ -214,6 +223,7 @@ export function setupMdsSideEffects(
       if (row === null) return undefined
       if (!row || row.ownArchiveId !== publish.stanzaId || row.ownArchiveBy !== owner) return publish
       const readPointer = makeReadPointer(row, 'chat')
+      if (readPointer.identity.state !== 'addressable') return undefined
       // A claim on a legacy row cannot extend reading past that row's order.
       if (isAhead(readPointer, publish.readPointer)) return undefined
       return { stanzaId: publish.stanzaId, readPointer }
@@ -278,9 +288,17 @@ export function setupMdsSideEffects(
    * that is exactly the change that makes it publishable. Keying on the order
    * alone would short-circuit the pass that should finally send it.
    */
-  function pointerIdentity(pointer: ReadPointer | undefined): string | undefined {
+  function pointerIdentity(jid: string, pointer: ReadPointer | undefined): string | undefined {
     if (!pointer) return undefined
-    return JSON.stringify([pointer.identity, pointer.order])
+    // A fallback behind a locked message is provisional. The local pointer
+    // need not move when decryption reveals its own publishable archive ID.
+    let confirmed: string | undefined
+    if (pointer.identity.state === 'local' && !isRoom(jid)) {
+      const row = conversationMessages(jid).find(message => message.id === pointer.identity.messageId)
+      const identity = row && makeReadPointer(row, 'chat').identity
+      if (identity?.state === 'addressable') confirmed = identity.archiveId
+    }
+    return JSON.stringify([pointer.identity, pointer.order, confirmed])
   }
 
   /**
@@ -435,7 +453,7 @@ export function setupMdsSideEffects(
     if (!archiveIsTrustworthy(jid)) return
 
     const pointer = readPointer(jid)
-    const identity = pointerIdentity(pointer)
+    const identity = pointerIdentity(jid, pointer)
     if (!identity || identity === lastConsideredPointerIdentity.get(jid)) return
 
     // Captured BEFORE the await, compared after it.
@@ -446,7 +464,7 @@ export function setupMdsSideEffects(
 
     const stillCurrent = () => !disposed && syncEnabled && sessionEpoch === epoch &&
       connectionStore.getState().status === 'online' && getStorageScopeJid() === scope && ownBareJid() === owner &&
-      isRoom(jid) === wasRoom && pointerIdentity(readPointer(jid)) === identity && archiveIsTrustworthy(jid)
+      isRoom(jid) === wasRoom && pointerIdentity(jid, readPointer(jid)) === identity && archiveIsTrustworthy(jid)
     const publish = await resolveSeenPosition(jid)
     if (!stillCurrent()) return
     const check = publish && checkLegacyCandidate(jid, publish)
@@ -522,6 +540,7 @@ export function setupMdsSideEffects(
    * retract ordering.
    */
   function evictJid(jid: string): void {
+    pendingLegacyMigrations.delete(jid)
     lastKnownNodeStanzaId.delete(jid)
     lastKnownNodeRevision.delete(jid)
     currentSessionConfirmedNodeJids.delete(jid)

@@ -504,10 +504,7 @@ describe('XEP-0490 stashed marker lock', () => {
       const reply = new Promise<void>(resolve => { releaseReply = resolve })
       const heldRead = new Promise<void>(resolve => { releaseRead = resolve })
       const heldCount = new Promise<void>(resolve => { releaseCount = resolve })
-      const probe = vi.spyOn(messageCache, 'readChatMessageByArchiveId').mockImplementationOnce(async (jid, id) => {
-        await heldRead
-        return read(jid, id)
-      })
+      const probe = vi.spyOn(messageCache, 'readChatMessageByArchiveId')
       const recount = vi.spyOn(messageCache, 'countUnreadInArchive').mockImplementationOnce(async (...[kind, jid, range, isVisible]) => {
         if (kind === 'room') return count('room', jid, range, isVisible)
         const result = await count('chat', jid, range)
@@ -521,9 +518,14 @@ describe('XEP-0490 stashed marker lock', () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       try {
         client._emit('sessionPhase', sessionPhase.fresh())
-        await vi.advanceTimersByTimeAsync(1_500)
-        expect(client.internal.mds.publishDisplayed.mock.calls).toEqual([[CID, first.ownArchiveId, OWN_BARE]])
+        await vi.waitFor(() => expect(client.internal.mds.publishDisplayed.mock.calls)
+          .toEqual([[CID, first.ownArchiveId, OWN_BARE]]), PUBLISH_WAIT)
 
+        // Hold the echo lookup, after the publisher has checked the saved row.
+        probe.mockClear().mockImplementationOnce(async (jid, id) => {
+          await heldRead
+          return read(jid, id)
+        })
         remoteDisplayed(client, CID, first.ownArchiveId)
         expect(probe).toHaveBeenCalledWith(CID, first.ownArchiveId)
         expect(chatMeta()?.pendingRemoteDisplayedStanzaId).toBe(first.ownArchiveId)

@@ -2,6 +2,8 @@ import type { Message } from '../core/types/chat'
 import type { MessageSecurityContext } from '../core/types/message-base'
 import type { MessageImplState } from '../core/types/message-internal'
 
+export type ArchiveAction = 'reaction' | 'correction' | 'retraction' | 'link-preview'
+
 /** Authenticated archive metadata, kept outside the readable message timeline. */
 export interface ArchiveSignal {
   conversationId: string

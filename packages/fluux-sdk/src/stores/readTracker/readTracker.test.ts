@@ -428,18 +428,38 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
         ...row, ownArchiveId: row.stanzaId, ownArchiveBy: ALICE,
       }))
 
-      if (kind === 'chat') {
-        it('clears a pending marker matching a cached correction without advancing', () => {
-          const edit = { ...archiveRows[2], correctionRevision: { ids: ['stanza:s2'], supersedes: [] } }
+      it('accepts a decrypted body retained for signature verification', () => {
+        const row = { ...archiveRows[2], encryptedPayload: 'retained', contentAvailability: { state: 'verification' as const } }
+        const { memory, storage } = memoryStorage({ messages: [row], isActive: false })
+        makeTracker(storage).applyRemoteDisplayed(ENTITY, 's2')
+        expect(memory.view.readPointer?.identity.messageId).toBe('m2')
+        expect(makeReadPointer(row, kind).identity.state).toBe('addressable')
+      })
+
+      it.each([{ encryptedPayload: 'locked' }, { unsupportedEncryption: { namespace: 'unknown' } }])(
+        'withholds a placeholder from incoming and outgoing sync (%o)', async fields => {
+          const locked = { ...archiveRows[2], ...fields }
           const pointer = makeReadPointer(messages[0], kind)
-          const { memory, storage } = memoryStorage({
-            messages: [edit], isActive: false, readPointer: pointer, pendingRemoteMarker: 's2',
-          })
-          makeTracker(storage).applyRemoteDisplayed(ENTITY, 's2')
-          expect(memory.view.pendingRemoteMarker).toBeUndefined()
+          const { memory, storage } = memoryStorage({ messages: [locked], isActive: false, readPointer: pointer })
+          const tracker = makeTracker(storage)
+          tracker.applyRemoteDisplayed(ENTITY, 's2')
           expect(memory.view.readPointer).toEqual(pointer)
+          expect(memory.view.pendingRemoteMarker).toBe('s2')
+          expect(makeReadPointer(locked, kind).identity.state).toBe('local')
+          memory.view.readPointer = makeReadPointer(archiveRows[2], kind)
+          expect(await tracker.resolvePublishPosition(ENTITY)).toBeUndefined()
         })
-      }
+
+      it('clears a pending marker matching a cached correction without advancing', () => {
+        const edit = { ...archiveRows[2], correctionRevision: { ids: ['stanza:s2'], supersedes: [] } }
+        const pointer = makeReadPointer(messages[0], kind)
+        const { memory, storage } = memoryStorage({
+          messages: [edit], isActive: false, readPointer: pointer, pendingRemoteMarker: 's2',
+        })
+        makeTracker(storage).applyRemoteDisplayed(ENTITY, 's2')
+        expect(memory.view.pendingRemoteMarker).toBeUndefined()
+        expect(memory.view.readPointer).toEqual(pointer)
+      })
 
       it('advances a background entity and recounts it from the archive', () => {
         const { memory, storage } = memoryStorage({ messages: archiveRows, isActive: false })
@@ -619,6 +639,14 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
 
     describe('resolvePublishPosition', () => {
       beforeEach(() => { connectionStore.setState({ jid: `${ALICE}/desktop` }) })
+
+      it('does not republish a saved pointer when only the cache still holds the placeholder', async () => {
+        stashedRows = [{ ...messages[2], encryptedPayload: 'pending' }]
+        const { storage } = memoryStorage({
+          readPointer: makeReadPointer(messages[2], kind), messages: [], lastMessage: undefined,
+        })
+        expect(await makeTracker(storage).resolvePublishPosition(ENTITY)).toBeUndefined()
+      })
 
       it('publishes the archive id the pointer already carries', async () => {
         const addressable = makeReadPointer(messages[2], kind)

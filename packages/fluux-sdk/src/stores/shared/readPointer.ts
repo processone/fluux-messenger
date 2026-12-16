@@ -35,6 +35,7 @@
  * All functions here are pure.
  */
 
+import { hasUnresolvedContent, type EncryptedContent } from '../../utils/encryptedSource'
 import { mayAdvanceTo, exactPosition, refreshedRoomReplayPosition, roomRowOrderEvidenceMissing } from './readState'
 import { chatArchivePair, isMessageRow, messageRowRef, type MessageRowRef } from '../../utils/messageIdentity'
 import { getRoomModerationId } from '../../utils/roomStanzaId'
@@ -101,7 +102,7 @@ export interface SerializedReadPointer {
 }
 
 /** The minimal message shape a pointer can be built from. */
-export interface PointerSource extends Pick<MessageRowRef, 'ownArchiveId' | 'ownArchiveBy'>,
+export interface PointerSource extends Pick<EncryptedContent, 'contentAvailability'>, Pick<MessageRowRef, 'ownArchiveId' | 'ownArchiveBy'>,
   Pick<MessageImplState, 'correctionRevision' | 'correctionStanzaIds'> {
   localRowRef?: MessageRowRef
   roomJid?: string
@@ -244,9 +245,10 @@ export function makeReadPointer(message: PointerSource, kind: 'chat' | 'room'): 
     ? getRoomModerationId({ ...message, roomJid: message.roomJid, from: message.from }) : undefined
   const archive = kind === 'chat' ? chatArchivePair(message) : undefined
   const archiveId = archive?.id ?? message.stanzaId
+  // Keep the local ordering even when the archive ID cannot be synced.
   return {
     order: exactPosition(message, kind),
-    identity: archiveId && !(kind === 'chat' && isCorrectionStamp(message, archiveId))
+    identity: archiveId && !hasUnresolvedContent(message) && !isCorrectionStamp(message, archiveId)
       ? { state: 'addressable', ...localIdentity, archiveId, ...(archive ? { archiveBy: archive.by } : {}),
         ...(roomStanzaId ? { archiveScope: { roomJid: message.roomJid!, accountJid: getStorageScopeJid() } } : {}) }
       : { state: 'local', ...localIdentity },

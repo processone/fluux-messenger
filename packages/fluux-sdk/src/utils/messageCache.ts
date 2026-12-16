@@ -90,7 +90,7 @@ import {
   type VerifiedRetraction,
 } from './retractedIdentities'
 import { reactionUpdate, mergeReactionState } from './reactions'
-import { archiveSignalKey, type ArchiveSignal, type StoredArchiveSignal } from './archiveSignal'
+import { archiveSignalKey, type ArchiveAction, type ArchiveSignal, type StoredArchiveSignal } from './archiveSignal'
 import * as retractionLedgerStore from './retractionLedgerStore'
 
 import {
@@ -1826,6 +1826,24 @@ async function applyPendingArchiveSignals(
   }
   if (retractedReferences.size) {
     await scrubRetractedArchiveSignals(messages, signals, conversationId, [...retractedReferences], scopeJid)
+  }
+}
+
+/** Only an exact, account-scoped journal entry proves that an ID names an action. */
+export async function getArchivedAction(conversationId: string, archiveId: string, own: string): Promise<ArchiveAction | undefined> {
+  if (!own || own !== getStorageScopeJid() || !isIndexedDBAvailable()) return
+  try {
+    const db = await getDB(own)
+    const signal = await db.get(ARCHIVE_SIGNALS_STORE, archiveSignalKey(conversationId, archiveId))
+    if (!signal || (signal.from !== own && signal.from !== conversationId)) return
+    switch (signal.effect.type) {
+      case 'reactions': return 'reaction'
+      case 'retract': return 'retraction'
+      case 'update': return signal.effect.authorOnly ? 'correction' : 'link-preview'
+    }
+  } catch {
+    // A cache miss or read failure leaves the normal archive lookup in charge.
+    return undefined
   }
 }
 

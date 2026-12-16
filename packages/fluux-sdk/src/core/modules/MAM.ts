@@ -24,8 +24,8 @@ import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
  *   the active one): while the XEP-0490 read pointer is unresolved, look for
  *   its message in the cache, then ask the archive for it by id. A message the
  *   archive returns is placed and the history down to it is fetched; one the
- *   archive lacks is discarded; one this client does not display stays
- *   pending. When the archive cannot answer by id, fill the recorded gaps,
+ *   archive lacks or confirms as a modification is discarded. Other
+ *   undisplayable entries stay pending. When the archive cannot answer by id, fill the recorded gaps,
  *   then page backward below the held history until the message is found,
  *   the archive start is reached, or the shared page budget is spent.
  * - **Seams**: a gap between held history and the live edge is recorded with
@@ -44,9 +44,10 @@ import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
 
 import { parse as parseXml } from 'ltx'
 import type { ChatReadContextControls, ChatReadContextResult } from '../sideEffectHost'
+import { hasUnresolvedContent } from '../../utils/encryptedSource'
 import { captureStorageScope } from '../../utils/storageScope'
-import { getChatMessageByArchiveId } from '../../utils/messageCache'
-import type { ArchiveSignal } from '../../utils/archiveSignal'
+import { getChatMessageByArchiveId, getArchivedAction } from '../../utils/messageCache'
+import type { ArchiveAction, ArchiveSignal } from '../../utils/archiveSignal'
 import { isOwnRoomMessage, roomSelf, type RoomSelf } from '../../utils/roomSelf'
 import { parseModerationSignal, parseModerationTombstone } from '../moderation'
 import type { ModerationMetadata } from '../../utils/moderation'
@@ -179,7 +180,7 @@ interface RawArchiveEntry {
  * `found` carries the parsed row unless it is an entry this client does not display.
  */
 export type ArchivedMessageLookup<T> =
-  | { kind: 'found'; timestamp: Date; row?: T }
+  | { kind: 'found'; timestamp: Date; row?: T; action?: ArchiveAction }
   | { kind: 'absent' }
   | { kind: 'unknown' }
 
@@ -187,8 +188,23 @@ type ChatReadAnchor =
   | { kind: 'found'; row: Message }
   | { kind: 'absent' }
   | { kind: 'wrong-chat' }
-  | { kind: 'correction' }
+  | { kind: ArchiveAction }
   | { kind: 'unavailable' }
+
+// Only positively identified modifications are terminal. Unknown entries
+// (including content awaiting decryption) must remain retryable.
+function archiveAction(message: Element): ArchiveAction | undefined {
+  if (hasUnresolvedContent({
+    encryptedPayload: readStashedEncryptedPayload(message),
+    unsupportedEncryption: readStashedUnsupportedEncryption(message),
+    contentAvailability: readStashedContentAvailability(message),
+  })) return
+  if (parseReactionsSignal(message)?.targetId) return 'reaction'
+  if (parseCorrectionSignal(message)?.targetId) return 'correction'
+  if (parseRetractionSignal(message)?.targetId) return 'retraction'
+  const fastening = message.getChild('apply-to', NS_FASTEN)
+  if (fastening?.attrs.id && parseOgpFastening(fastening)) return 'link-preview'
+}
 
 const CHAT_READ_ANCHOR_LIMIT = 128
 const CHAT_READ_ANCHOR_RETRY_MS = 5_000
@@ -1047,6 +1063,8 @@ export class MAM extends BaseModule {
     conversationId: string, marker: string, own: string, isCurrent: () => boolean, countProbe: () => void, trace?: ChatOpenTrace,
   ): Promise<ChatReadAnchor> {
     const unavailable: ChatReadAnchor = { kind: 'unavailable' }
+    const known = await getArchivedAction(conversationId, marker, own)
+    if (known) return { kind: known }
     const found = await this.findArchivedEntry(conversationId, false, marker, undefined, isCurrent, countProbe, trace)
     if (!isCurrent() || found.kind === 'unknown') return unavailable
     if (found.kind === 'absent') return found
@@ -1062,10 +1080,10 @@ export class MAM extends BaseModule {
     if (!timestamp || !Number.isFinite(+timestamp)) return unavailable
     await this.decryptArchiveEntryIfNeeded(entry.messageEl, conversationId, 'chat', timestamp, entry.archiveId)
     if (!isCurrent()) return unavailable
-    // Older clients could publish the archive ID of an edit. It will never
-    // materialize as a timeline row, and its time cannot prove the original was read.
-    if (parseCorrectionSignal(entry.messageEl)?.targetId) return { kind: 'correction' }
+    const action = archiveAction(entry.messageEl)
+    if (action) return { kind: action }
     const row = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
+    if (row && hasUnresolvedContent(row)) return unavailable
     return row?.ownArchiveId === marker && row.ownArchiveBy === own ? { kind: 'found', row } : unavailable
   }
 
@@ -2214,11 +2232,7 @@ export class MAM extends BaseModule {
       getCoverageBottomId: () => string | undefined
       getCoverageUnproven: () => boolean | undefined
       getPendingStanzaId: () => string | undefined
-      /**
-       * Record that the still-pending XEP-0490 marker is not in this entity's
-       * archive. Called ONLY where the server proved it: a query that reported
-       * `complete` — archive start reached — with the marker still pending.
-       */
+      /** Drop a marker proven absent or known to name a modification. */
       markPendingPurged: (stanzaId: string) => void
       /** Order the pending marker against the message cache; resolves, once applied, to whether the cache holds it. */
       resolvePendingFromCache: () => Promise<boolean>
@@ -2323,7 +2337,10 @@ export class MAM extends BaseModule {
 
     /** Runs the search and names how it ended, for the one line logged below. */
     const search = async (): Promise<string> => {
+      // A complete page can include an encrypted placeholder whose marker
+      // must wait for decryption even though the archive walk is finished.
       if (windowBottomComplete) {
+        if (await io.resolvePendingFromCache()) return 'found in the cache'
         concludePurged()
         return 'the latest page held the whole archive, marker discarded'
       }
@@ -2360,13 +2377,15 @@ export class MAM extends BaseModule {
       const located = await io.lookUpArchivedMessage(target)
       lookup = located.kind
       if (!stillPending()) return 'resolved during the archive lookup'
-      if (located.kind === 'absent') {
+      if (located.kind === 'absent' || (located.kind === 'found' && located.action)) {
         io.markPendingPurged(target)
         return 'marker discarded'
       }
       // The archive holds the marked entry but this client does not display it:
       // it is not gone, and no page can place it.
-      if (located.kind === 'found' && !located.row) return 'entry not displayed by this client, marker left pending'
+      if (located.kind === 'found' && (!located.row || hasUnresolvedContent(located.row))) {
+        return 'entry not displayed by this client, marker left pending'
+      }
       // The count needs every message after the marker. Once the archive said
       // where the marker is, the walk below descends to its timestamp from the
       // top of the hole holding it: the gap's upper edge, else the bottom of the
@@ -3787,6 +3806,8 @@ export class MAM extends BaseModule {
     if (entry.roomPrivate) return { kind: 'found', timestamp }
     await this.decryptArchiveEntryIfNeeded(entry.messageEl, entityId, isRoom ? 'room' : 'chat', timestamp, entry.archiveId)
     if (!session.isCurrent()) return { kind: 'unknown' }
+    const action = archiveAction(entry.messageEl)
+    if (action) return { kind: 'found', timestamp, action }
     const row = isRoom
       ? this.parseRoomArchiveMessage(entry.forwarded, entityId, roomSelf(this.deps.stores?.room.getRoom(entityId)), archiveId)
       : this.parseArchiveMessage(entry.forwarded, entityId, archiveId)

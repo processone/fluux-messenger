@@ -16,7 +16,7 @@ import { DummyPlaintextPlugin } from './e2ee/DummyPlaintextPlugin'
 import { E2EEPluginError } from './e2ee/errors'
 import { createMockClient, localStorageMock, simulateFreshSession } from './sideEffects.testHelpers'
 import { roomStore } from '../stores/roomStore'
-import { chatStore } from '../stores/chatStore'
+import { chatReadTracker, chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { rosterStore } from '../stores/rosterStore'
 import { consoleStore } from '../stores/consoleStore'
@@ -62,7 +62,7 @@ describe('durable archive signals across fresh sessions', () => {
   let reactionEmojis: string[]
   let reactionTarget: string, plainReactions: Map<string, { targetId: string; emojis: string[] }>
   let plainCorrections: Map<string, { targetId: string; body: string }>
-  let decryptedKind: 'reaction' | 'body' | 'retract' | 'correction', decryptAttempts: number
+  let decryptedKind: 'reaction' | 'body' | 'retract' | 'correction' | 'preview', decryptAttempts: number
   const envelope = '<payload xmlns="jabber:client"><reactions xmlns="urn:xmpp:reactions:0" id="own"><reaction>👍</reaction></reactions></payload>'
   async function readyManager() {
     const record = (message: string) => { logs.push(message) }
@@ -76,6 +76,7 @@ describe('durable archive signals across fresh sessions', () => {
       decryptAttempts++
       if (decryptMode === 'locked') throw new E2EEPluginError('transient', 'key-locked', 'synthetic key locked')
       const plaintext = decryptedKind === 'body' ? '<payload xmlns="jabber:client"><body>synthetic recovered</body></payload>'
+        : decryptedKind === 'preview' ? '<payload xmlns="jabber:client"><apply-to xmlns="urn:xmpp:fasten:0" id="read"><meta xmlns="http://www.w3.org/1999/xhtml" property="og:url" content="https://example.test/"/></apply-to></payload>'
         : decryptedKind === 'retract' ? '<payload xmlns="jabber:client"><retract xmlns="urn:xmpp:message-retract:1" id="read"/></payload>'
           : decryptedKind === 'correction' ? '<payload xmlns="jabber:client"><replace xmlns="urn:xmpp:message-correct:0" id="read"/><body>corrected</body></payload>' : envelope.replace('id="own"', `id="${reactionTarget}"`).replace('<reaction>👍</reaction>', reactionEmojis.map(emoji => `<reaction>${emoji}</reaction>`).join(''))
       return { plaintext: new TextEncoder().encode(decryptMode === 'bad-payload'
@@ -188,6 +189,72 @@ describe('durable archive signals across fresh sessions', () => {
     }
     await fresh()
   }
+  it.each(['reaction', 'correction', 'retract', 'preview'] as const)('rejects a journaled encrypted %s without querying MAM', async kind => {
+    decryptedKind = kind
+    decryptMode = 'verified'
+    await readyManager()
+    await reactionCatchup(false, true)
+    expect((await cache.getArchiveSignal(PEER, 's-reaction', OWN))?.effect.type).toBe(kind === 'reaction' ? 'reactions' : kind === 'retract' ? 'retract' : 'update')
+    const before = queries
+    chatStore.getState().applyRemoteDisplayed(PEER, 's-reaction')
+    await mam.loadConversationReadContext(PEER, 's-reaction', () => true)
+    expect(queries).toBe(before)
+    expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+    expect(pointer()).toBe('own')
+  })
+
+  it.each(['reaction', 'correction', 'retract', 'preview'] as const)('does not republish an evicted %s pointer', async kind => {
+    decryptedKind = kind
+    decryptMode = 'verified'
+    await readyManager()
+    await reactionCatchup(false, true)
+    const saved = makeReadPointer(row('reaction', 3, true), 'chat')
+    chatStore.setState(state => ({
+      conversationMeta: new Map(state.conversationMeta).set(PEER, { ...state.conversationMeta.get(PEER)!, readPointer: saved }),
+    }))
+    expect((await chatReadTracker.resolvePublishPosition(PEER))?.stanzaId).toBe('s-own')
+  })
+
+  it('does not publish an outgoing placeholder while its encrypted reaction is unresolved', async () => {
+    await reactionCatchup(false, true)
+    const placeholder = await cache.getMessage('chat', PEER, 'reaction')
+    expect(placeholder?.encryptedPayload).toBeTruthy()
+    await chatStore.getState().loadMessagesFromCache(PEER)
+    chatStore.getState().markReadToNewest(PEER)
+    expect(pointer()).toBe('reaction')
+    expect((await chatReadTracker.resolvePublishPosition(PEER))?.stanzaId).toBe('s-own')
+  })
+
+  it.each(['reaction', 'correction', 'retract', 'preview', 'body'] as const)('orders a pending marker only after decrypting a %s', async kind => {
+    await reactionCatchup()
+    chatStore.getState().applyRemoteDisplayed(PEER, 's-reaction')
+    await chatStore.getState().resolvePendingRemoteDisplayedFromCache(PEER)
+    expect(pointer()).toBe('own')
+    expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBe('s-reaction')
+    decryptedKind = kind
+    decryptMode = 'verified'
+    await readyManager()
+    await engine.retryPending()
+    await settle()
+    expect(pointer()).toBe(kind === 'body' ? 'reaction' : 'own')
+    expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  })
+
+  it('places an incoming marker after a resident placeholder becomes a real message', async () => {
+    await reactionCatchup()
+    await chatStore.getState().loadMessagesFromCache(PEER)
+    chatStore.getState().applyRemoteDisplayed(PEER, 's-reaction')
+    await chatStore.getState().resolvePendingRemoteDisplayedFromCache(PEER)
+    expect(pointer()).toBe('own')
+    decryptedKind = 'body'
+    decryptMode = 'verified'
+    await readyManager()
+    await engine.retryPending()
+    await settle()
+    expect(pointer()).toBe('reaction')
+    expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  })
+
   it('remembers a deferred reaction across two fresh sessions without another unread flash', async () => {
     await reactionCatchup(); expect(count()).toBe(1)
     decryptMode = 'verified'; await readyManager(); expect(await engine.retryPending()).toBe(1); await settle(1000)

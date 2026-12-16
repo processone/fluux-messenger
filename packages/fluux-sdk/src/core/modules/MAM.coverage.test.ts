@@ -264,6 +264,16 @@ it('lets a click fetch context after a healthy speculative page expires parked (
   expect(chatStore.getState().firstNewMessageMarkers.get(PEER)?.id).toBe(latest.id)
 })
 
+it('retires a verified reaction marker without moving the read boundary or reprobing', async () => {
+  const h = harness('chat')
+  const pointer = h.pointer()
+  await h.openAtArchiveMarker('archive-reaction', [{ entries: [first] }, { entries: [{ id: 'reaction', at: 4000, reaction: true }] }])
+  expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  await h.openAtArchiveMarker('archive-reaction', [])
+  expect(h.sent).toHaveLength(2)
+  expect(h.pointer()).toEqual(pointer)
+})
+
 it('retires a verified correction marker without advancing the pointer or probing again on redelivery', async () => {
   const h = harness('chat')
   await h.query([{ entries: [first], complete: true }])

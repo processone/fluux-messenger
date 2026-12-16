@@ -1454,6 +1454,17 @@ describe('MAM Background Catch-Up', () => {
       vi.mocked(mockStores.room.getRoom).mockReturnValue({ jid: roomJid, nickname: 'me' } as any)
     }
 
+    it('retires a room action marker without walking or placing a timeline row', async () => {
+      await connectClient()
+      setupRoom('mds-ptr')
+      const mam = getInternalSurfaceForTesting(xmppClient).mam
+      const query = vi.spyOn(mam, 'queryRoomArchive').mockResolvedValue({ messages: [], complete: false, page: { first: 'bottom' } })
+      vi.spyOn(mam, 'lookUpArchivedMessage').mockResolvedValue({ kind: 'found', timestamp: new Date(), action: 'retraction' })
+      await mam.catchUpRoomHistory(roomJid, [], { stitchReadPointer: true })
+      expect(mockStores.room.discardPurgedRemoteDisplayed).toHaveBeenCalledWith(roomJid, 'mds-ptr')
+      expect(query).toHaveBeenCalledTimes(1)
+    })
+
     it('empty cache: single fetch-latest; no growth when the pointer resolved inside the window', async () => {
       await connectClient()
       setupRoom('mds-ptr')

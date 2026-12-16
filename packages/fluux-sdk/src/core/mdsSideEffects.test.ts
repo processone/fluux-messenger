@@ -1690,8 +1690,8 @@ describe('setupMdsSideEffects', () => {
       .mockResolvedValue([{ conversationJid: cid, stanzaId: 's1', legacy: true }])
     connectionStore.setState({ status: 'online', jid: 'romeo@montague.example/phone' } as never)
 
-    // Known 1:1 conversation entity → the seed can classify the JID and migrate.
     addConversation(cid)
+    seedMessages(cid, [archivedMsg('m1', 's1')])
 
     const cleanup = setupMdsSideEffects(client as never)
     client._emit('sessionPhase', sessionPhase.fresh())
@@ -1740,9 +1740,28 @@ describe('setupMdsSideEffects', () => {
     cleanup()
   })
 
-  it('migrates an off-slice legacy marker without waiting for its message', async () => {
-    // Migration rewrites a payload format. It carries no claim about what THIS client read, so it
-    // needs no local position and must not wait for the marker's message to load.
+  it('publishes the decrypted message after initially syncing the previous confirmed row', async () => {
+    const cid = 'juliet@capulet.example'
+    const client = makeClient()
+    connectionStore.setState({ status: 'online', jid: 'romeo@montague.example/phone' } as never)
+    addConversation(cid)
+    const previous = archivedMsg('m1', 's1')
+    const message = archivedMsg('m2', 's2')
+    const locked = { ...message, encryptedPayload: 'locked' }
+    seedMessages(cid, [previous, locked])
+    patchMeta(cid, { readPointer: makeReadPointer(locked, 'chat') })
+    const cleanup = setupMdsSideEffects(client as never)
+    try {
+      client._emit('sessionPhase', sessionPhase.fresh())
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(client.internal.mds.publishDisplayed.mock.calls.map(call => call[1])).toEqual(['s1'])
+      seedMessages(cid, [previous, message])
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(client.internal.mds.publishDisplayed.mock.calls.map(call => call[1])).toEqual(['s1', 's2'])
+    } finally { cleanup() }
+  })
+
+  it('defers legacy migration until the marked row is known and decrypted', async () => {
     const cid = 'juliet@capulet.example'
     const client = makeClient()
     client.internal.mds.fetchAllDisplayed = vi
@@ -1755,11 +1774,28 @@ describe('setupMdsSideEffects', () => {
     client._emit('sessionPhase', sessionPhase.fresh())
     await vi.runOnlyPendingTimersAsync()
 
-    expect(client.internal.mds.publishDisplayed).toHaveBeenCalledWith(
-      cid,
-      's1',
-      'romeo@montague.example',
-    )
+    expect(client.internal.mds.publishDisplayed).not.toHaveBeenCalled()
+    seedMessages(cid, [{ ...archivedMsg('m1', 's1'), encryptedPayload: 'locked' }])
+    await vi.advanceTimersByTimeAsync(0)
+    expect(client.internal.mds.publishDisplayed).not.toHaveBeenCalled()
+    seedMessages(cid, [archivedMsg('m1', 's1')])
+    expect(client.internal.mds.publishDisplayed).toHaveBeenCalledWith(cid, 's1', 'romeo@montague.example')
+    cleanup()
+  })
+
+  it('never migrates a delayed legacy marker superseded by another device', async () => {
+    const cid = 'juliet@capulet.example'
+    const client = makeClient()
+    client.internal.mds.fetchAllDisplayed = vi.fn().mockResolvedValue([{ conversationJid: cid, stanzaId: 's1', legacy: true }])
+    connectionStore.setState({ status: 'online', jid: 'romeo@montague.example/phone' } as never)
+    addConversation(cid)
+    const cleanup = setupMdsSideEffects(client as never)
+    client._emit('sessionPhase', sessionPhase.fresh())
+    await vi.runOnlyPendingTimersAsync()
+    client._emit('read:displayed-synced', { conversationId: cid, stanzaId: 's2' })
+    seedMessages(cid, [archivedMsg('m1', 's1')])
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(client.internal.mds.publishDisplayed).not.toHaveBeenCalled()
     cleanup()
   })
 
@@ -1773,6 +1809,7 @@ describe('setupMdsSideEffects', () => {
     client.internal.mds.publishDisplayed = vi.fn().mockRejectedValueOnce(new Error('timeout'))
     connectionStore.setState({ status: 'online', jid: 'romeo@montague.example/phone' } as never)
     addConversation(cid)
+    seedMessages(cid, [archivedMsg('m1', 's1')])
 
     const cleanup = setupMdsSideEffects(client as never)
     client._emit('sessionPhase', sessionPhase.fresh())
@@ -1782,7 +1819,7 @@ describe('setupMdsSideEffects', () => {
 
     // …and a later local read advance still publishes normally.
     client.internal.mds.publishDisplayed = vi.fn().mockResolvedValue(undefined)
-    seedMessages(cid, [msg('m1', 's1'), msg('m2', 's2')])
+    seedMessages(cid, [archivedMsg('m1', 's1'), archivedMsg('m2', 's2')])
     seedMeta(cid, 'm1')
     chatStore.getState().advanceReadPointer(cid, { id: 'm2' })
     await vi.advanceTimersByTimeAsync(2_000)
