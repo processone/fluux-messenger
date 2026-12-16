@@ -24,10 +24,8 @@ beforeEach(async () => {
 
 afterEach(() => vi.restoreAllMocks())
 
-// jsdom drives animation frames from an interval it creates with the global setInterval.
-// A faked setInterval would leave jsdom holding a dead timer after vi.useRealTimers(),
-// and requestAnimationFrame callbacks in every later test of this file would never run.
-const startFakeTimeouts = () => vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+// Keep real timers: jsdom shares the rendering scheduler across these cases, and
+// restoring a fake clock can discard the pending timeout that drives its frames.
 
 it.each(['local', 'mam'] as const)('preserves an uncached anonymous reactor in a %s historical preview', async (source) => {
   const roomJid = 'r@conf'
@@ -51,20 +49,16 @@ it.each(['local', 'mam'] as const)('preserves an uncached anonymous reactor in a
   try {
     render(<SearchContextView />)
     await screen.findByText(message.body)
-    startFakeTimeouts()
     const chip = screen.getByRole('button', { name: '🔥1' })
     fireEvent.mouseEnter(chip.parentElement!)
-    act(() => vi.advanceTimersByTime(300))
-    expect(screen.getByRole('tooltip')).toHaveTextContent(nick)
+    expect(await screen.findByRole('tooltip')).toHaveTextContent(nick)
     fireEvent.mouseLeave(chip.parentElement!)
     fireEvent.touchStart(chip)
-    act(() => vi.advanceTimersByTime(500))
-    const sheet = screen.getByRole('dialog', { name: 'chat.reactions' })
+    const sheet = await screen.findByRole('dialog', { name: 'chat.reactions' })
     expect(within(sheet).getByText(nick)).toBeInTheDocument()
     expect(within(sheet).queryByText('Alice')).toBeNull()
     expect(within(sheet).queryAllByRole('img')).toHaveLength(0)
   } finally {
-    vi.useRealTimers()
     vi.mocked(useRoomStore).mockImplementation(original)
   }
 })
@@ -98,15 +92,12 @@ it.each(['occupant', 'avatar-cache', 'jid-cache'].flatMap(source => ['stored-nic
       rosterStore.getState().setContacts([{ jid: 'correct@example.test', name: 'Correct', avatar: '/correct.png', presence: 'offline', subscription: 'both' }])
       render(<SearchContextView />)
       await screen.findByText(message.body)
-      startFakeTimeouts()
       const chip = screen.getByRole('button', { name: '👍3' })
       fireEvent.mouseEnter(chip.parentElement!)
-      act(() => vi.advanceTimersByTime(300))
-      expect(screen.getByRole('tooltip')).toHaveTextContent(`Alice/Work, Alice@Work, ${nick}`)
+      expect(await screen.findByRole('tooltip')).toHaveTextContent(`Alice/Work, Alice@Work, ${nick}`)
       fireEvent.mouseLeave(chip.parentElement!)
       fireEvent.touchStart(chip)
-      act(() => vi.advanceTimersByTime(500))
-      let sheet = screen.getByRole('dialog', { name: 'chat.reactions' })
+      let sheet = await screen.findByRole('dialog', { name: 'chat.reactions' })
       expect(within(sheet).getByText('Alice/Work')).toBeInTheDocument()
       expect(within(sheet).getByText('Alice@Work')).toBeInTheDocument()
       expect(within(sheet).getAllByRole('img').map((img) => img.getAttribute('src'))).toEqual(expect.arrayContaining(['/work.png', '/at-work.png']))
@@ -118,14 +109,12 @@ it.each(['occupant', 'avatar-cache', 'jid-cache'].flatMap(source => ['stored-nic
       fireEvent.click(within(sheet).getByRole('button', { name: 'common.close' }))
       expect(screen.queryByRole('dialog', { name: 'chat.reactions' })).toBeNull()
       fireEvent.touchStart(screen.getByText(message.body).closest('[data-msg-chrome]')!)
-      act(() => vi.advanceTimersByTime(500))
-      fireEvent.click(screen.getByRole('button', { name: 'chat.reactions' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'chat.reactions' }))
       sheet = screen.getByRole('dialog', { name: 'chat.reactions' })
       expect(sheet).toHaveTextContent('Alice/Work')
       expect(navigation.navigateToRoom).not.toHaveBeenCalled()
       expect(setPreviewResult).not.toHaveBeenCalled()
     } finally {
-      vi.useRealTimers()
       act(() => rosterStore.setState({ contacts: previousContacts }))
       vi.mocked(useRoomStore).mockImplementation(original)
     }
