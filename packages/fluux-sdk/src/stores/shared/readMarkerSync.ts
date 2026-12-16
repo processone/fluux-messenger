@@ -12,7 +12,8 @@ import { getStorageScopeJid } from '../../utils/storageScope'
 import type { NotificationMessage } from './notificationState'
 import * as notifState from './notificationState'
 import { mayAdvanceTo, exactPosition } from './readState'
-import { hasUnresolvedContent, isCorrectionStamp, makeReadPointer, pointerRowRef, type ReadPointer } from './readPointer'
+import { hasUnresolvedContent } from '../../utils/encryptedSource'
+import { isCorrectionStamp, makeReadPointer, pointerRowRef, type ReadPointer } from './readPointer'
 import {
   chatArchivePair,
   findMessageRowIndex,

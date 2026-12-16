@@ -44,6 +44,7 @@ import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
 
 import { parse as parseXml } from 'ltx'
 import type { ChatReadContextControls, ChatReadContextResult } from '../sideEffectHost'
+import { hasUnresolvedContent } from '../../utils/encryptedSource'
 import { captureStorageScope } from '../../utils/storageScope'
 import { getChatMessageByArchiveId, getArchivedAction } from '../../utils/messageCache'
 import type { ArchiveAction, ArchiveSignal } from '../../utils/archiveSignal'
@@ -193,7 +194,11 @@ type ChatReadAnchor =
 // Only positively identified modifications are terminal. Unknown entries
 // (including content awaiting decryption) must remain retryable.
 function archiveAction(message: Element): ArchiveAction | undefined {
-  if (readStashedEncryptedPayload(message) || readStashedUnsupportedEncryption(message)) return
+  if (hasUnresolvedContent({
+    encryptedPayload: readStashedEncryptedPayload(message),
+    unsupportedEncryption: readStashedUnsupportedEncryption(message),
+    contentAvailability: readStashedContentAvailability(message),
+  })) return
   if (parseReactionsSignal(message)?.targetId) return 'reaction'
   if (parseCorrectionSignal(message)?.targetId) return 'correction'
   if (parseRetractionSignal(message)?.targetId) return 'retraction'
@@ -1078,7 +1083,7 @@ export class MAM extends BaseModule {
     const action = archiveAction(entry.messageEl)
     if (action) return { kind: action }
     const row = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
-    if (row?.encryptedPayload || row?.unsupportedEncryption) return unavailable
+    if (row && hasUnresolvedContent(row)) return unavailable
     return row?.ownArchiveId === marker && row.ownArchiveBy === own ? { kind: 'found', row } : unavailable
   }
 
@@ -2378,7 +2383,7 @@ export class MAM extends BaseModule {
       }
       // The archive holds the marked entry but this client does not display it:
       // it is not gone, and no page can place it.
-      if (located.kind === 'found' && (!located.row || located.row.encryptedPayload || located.row.unsupportedEncryption)) {
+      if (located.kind === 'found' && (!located.row || hasUnresolvedContent(located.row))) {
         return 'entry not displayed by this client, marker left pending'
       }
       // The count needs every message after the marker. Once the archive said

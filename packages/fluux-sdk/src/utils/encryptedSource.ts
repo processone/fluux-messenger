@@ -1,3 +1,4 @@
+import type { RenderabilityCheckFields } from './messageRenderability'
 import type { BaseMessage } from '../core/types'
 
 /**
@@ -11,4 +12,13 @@ export function isEncryptedSource(
   message: Pick<BaseMessage, 'securityContext' | 'encryptedPayload' | 'unsupportedEncryption'>,
 ): boolean {
   return !!(message.securityContext || message.encryptedPayload || message.unsupportedEncryption)
+}
+
+export type EncryptedContent = Pick<RenderabilityCheckFields, 'encryptedPayload' | 'unsupportedEncryption'> &
+  Pick<BaseMessage, 'contentAvailability'>
+
+/** Signature verification can retain ciphertext even after the content is known. */
+export function hasUnresolvedContent(row: EncryptedContent): boolean {
+  const state = row.contentAvailability?.state
+  return !!row.unsupportedEncryption || (!!row.encryptedPayload && state !== 'verification' && state !== 'ready')
 }

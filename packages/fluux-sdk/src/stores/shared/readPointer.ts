@@ -35,6 +35,7 @@
  * All functions here are pure.
  */
 
+import { hasUnresolvedContent, type EncryptedContent } from '../../utils/encryptedSource'
 import { mayAdvanceTo, exactPosition, refreshedRoomReplayPosition, roomRowOrderEvidenceMissing } from './readState'
 import { chatArchivePair, isMessageRow, messageRowRef, type MessageRowRef } from '../../utils/messageIdentity'
 import { getRoomModerationId } from '../../utils/roomStanzaId'
@@ -101,7 +102,7 @@ export interface SerializedReadPointer {
 }
 
 /** The minimal message shape a pointer can be built from. */
-export interface PointerSource extends Pick<MessageRowRef, 'ownArchiveId' | 'ownArchiveBy'>,
+export interface PointerSource extends Pick<EncryptedContent, 'contentAvailability'>, Pick<MessageRowRef, 'ownArchiveId' | 'ownArchiveBy'>,
   Pick<MessageImplState, 'correctionRevision' | 'correctionStanzaIds'> {
   localRowRef?: MessageRowRef
   roomJid?: string
@@ -222,12 +223,6 @@ export function isCorrectionStamp(message: PointerSource, id: string): boolean {
   if (!revision) return false
   const key = `stanza:${id}`
   return revision.ids.includes(key) || revision.supersedes.includes(key)
-}
-
-/** A placeholder may turn out to be a modification of another row. */
-export function hasUnresolvedContent(row: PointerSource): boolean {
-  return !!(('encryptedPayload' in row && row.encryptedPayload) ||
-    ('unsupportedEncryption' in row && row.unsupportedEncryption))
 }
 
 /**

@@ -428,6 +428,14 @@ describe.each<ReadTrackerKind>(['chat', 'room'])('read tracker (%s)', (kind) => 
         ...row, ownArchiveId: row.stanzaId, ownArchiveBy: ALICE,
       }))
 
+      it('accepts a decrypted body retained for signature verification', () => {
+        const row = { ...archiveRows[2], encryptedPayload: 'retained', contentAvailability: { state: 'verification' as const } }
+        const { memory, storage } = memoryStorage({ messages: [row], isActive: false })
+        makeTracker(storage).applyRemoteDisplayed(ENTITY, 's2')
+        expect(memory.view.readPointer?.identity.messageId).toBe('m2')
+        expect(makeReadPointer(row, kind).identity.state).toBe('addressable')
+      })
+
       it.each([{ encryptedPayload: 'locked' }, { unsupportedEncryption: { namespace: 'unknown' } }])(
         'withholds a placeholder from incoming and outgoing sync (%o)', async fields => {
           const locked = { ...archiveRows[2], ...fields }

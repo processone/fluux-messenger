@@ -31,12 +31,12 @@ import {
   hasFloorResolutionEvidence,
   pointerRowRef,
   isAhead,
-  hasUnresolvedContent,
   isCorrectionStamp,
   makeReadPointer,
   type PointerSource,
   type ReadPointer,
 } from '../shared/readPointer'
+import { hasUnresolvedContent } from '../../utils/encryptedSource'
 import { countOnlyClear, recountLedger, reportUnreadCleared } from '../shared/recountDiagnostics'
 import type { RecountDeferralReason } from '../../diagnostics/channel'
 import type { CoverageRecord } from '../../core/types/pagination'

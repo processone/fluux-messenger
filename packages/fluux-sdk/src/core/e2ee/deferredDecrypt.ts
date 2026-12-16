@@ -28,6 +28,7 @@ import { getBareJid, getDomain } from '../jid'
 import { logDebug, logInfo, logWarn } from '../logger'
 import type { StoreBindings, MessageSecurityContext, FileAttachment, Message, RoomMessage, MessageReference, ForwardedCopy } from '../types'
 import { captureContentSource, resolveCorrectionUpdates, compareCorrectionRevisions, sameCorrection, type MessageImplState, type CorrectionUpdates, type StoredMessage, type StoredRoomMessage } from '../types/message-internal'
+import { hasUnresolvedContent } from '../../utils/encryptedSource'
 import { captureStorageScope } from '../../utils/storageScope'
 import type { ArchiveSignal } from '../../utils/archiveSignal'
 import { chatMessageAuthor, resolveMessageReference } from '../../utils/messageIdentity'
@@ -331,7 +332,7 @@ export class DeferredDecryptEngine {
             const marker = chatBindings.getConversationPendingStanzaId?.(conversationId)
             if (marker && msg.ownArchiveId === marker && msg.ownArchiveBy === accountScope) {
               const row = chatBindings.getMessage(conversationId, msg)
-              if (row?.ownArchiveId === marker && !row.encryptedPayload) await chatBindings.placeRemoteDisplayedRow?.(conversationId, marker, row,
+              if (row?.ownArchiveId === marker && !hasUnresolvedContent(row)) await chatBindings.placeRemoteDisplayedRow?.(conversationId, marker, row,
                 () => !accountChanged() && chatBindings.getConversationPendingStanzaId?.(conversationId) === marker)
               if (accountChanged()) return decryptedCount
             }
@@ -377,7 +378,7 @@ export class DeferredDecryptEngine {
             if (msg.stanzaId && roomBindings.getRoomPendingStanzaId?.(roomJid) === msg.stanzaId) {
               const row = roomBindings.getAllRoomMessages().find(room => room.jid === roomJid)?.messages
                 .find(row => row.stanzaId === msg.stanzaId)
-              if (row && !row.encryptedPayload) await roomBindings.placeRemoteDisplayedRow?.(roomJid, msg.stanzaId, row)
+              if (row && !hasUnresolvedContent(row)) await roomBindings.placeRemoteDisplayedRow?.(roomJid, msg.stanzaId, row)
               if (accountChanged()) return decryptedCount
             }
             decryptedCount++
