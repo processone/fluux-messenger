@@ -17,6 +17,8 @@
  * - Cleanup on unmount or conversation switch
  */
 import { useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { connectionStore } from '@fluux/sdk'
+import { checkWindowsForeground, usesWindowsForeground } from '@/utils/windowsForeground'
 
 /** Minimum interval (ms) between onMessageSeen calls. */
 export const THROTTLE_MS = 300
@@ -73,7 +75,7 @@ export function useViewportObserver({
 
   // Wrapped in useCallback so it can be listed in useEffect deps.
   // Only reads refs — no state dependencies, so the empty dep array is correct.
-  const reportMessageSeen = useCallback((rowId: string) => {
+  const reportMessageSeen = useCallback((rowId: string, commit?: (rowId: string) => void) => {
     if (!onMessageSeenRef.current) return
     if (rowId === lastReportedRef.current) return
 
@@ -84,7 +86,8 @@ export function useViewportObserver({
       // Enough time has passed, report immediately
       lastReportedRef.current = rowId
       lastReportedTimeRef.current = now
-      onMessageSeenRef.current(rowId)
+      if (commit) commit(rowId)
+      else onMessageSeenRef.current(rowId)
     } else {
       // Throttle: schedule the report
       pendingMessageIdRef.current = rowId
@@ -96,7 +99,8 @@ export function useViewportObserver({
           if (pending && pending !== lastReportedRef.current) {
             lastReportedRef.current = pending
             lastReportedTimeRef.current = Date.now()
-            onMessageSeenRef.current?.(pending)
+            if (commit) commit(pending)
+            else onMessageSeenRef.current?.(pending)
           }
           const afterRead = afterReadRef.current
           afterReadRef.current = null
@@ -120,7 +124,7 @@ export function useViewportObserver({
       // Flush pending report using the callback captured at setup time,
       // ensuring readPointerId is updated for the CORRECT conversation
       // before onDeactivate() clears the marker.
-      if (pendingMessageIdRef.current && pendingMessageIdRef.current !== lastReportedRef.current) {
+      if (!usesWindowsForeground() && pendingMessageIdRef.current && pendingMessageIdRef.current !== lastReportedRef.current) {
         callbackForFlush?.(pendingMessageIdRef.current)
       }
       // Reset tracking state on conversation switch
@@ -165,39 +169,97 @@ export function useViewportObserver({
     // Track all currently visible entries
     const visibleEntries = new Map<Element, IntersectionObserverEntry>()
 
+    const windows = usesWindowsForeground()
     let viewVersion = 0
     const invalidateView = () => { viewVersion++ }
     let viewingTimer: ReturnType<typeof setTimeout> | undefined
     const visibleRows = () => {
       const viewport = scrollContainer.getBoundingClientRect()
-      const rows = new Map<string, number>()
+      const rows = new Map<string, { top: number; bottom: number }>()
       for (const entry of visibleEntries.values()) {
         const element = (entry.target as HTMLElement).closest<HTMLElement>('[data-message-row-id]')
         const rowId = element?.dataset.messageRowId
         if (!rowId || !element?.isConnected || rows.has(rowId)) continue
         const rect = element.getBoundingClientRect()
         const overlap = Math.min(rect.bottom, viewport.bottom) - Math.max(rect.top, viewport.top)
-        if (rect.height > 0 && viewport.height > 0 && overlap >= Math.min(rect.height, viewport.height) / 2) rows.set(rowId, rect.bottom)
+        if (rect.height > 0 && viewport.height > 0 && overlap >= Math.min(rect.height, viewport.height) / 2) rows.set(rowId, { top: rect.top, bottom: rect.bottom })
       }
       return rows
     }
-    const measureVisibleRows = () => {
-      // Re-measure after the deferred private read, not from cached intersections.
-      invalidateView()
+    let stopped = false
+    type ViewMeasurement = { rowId: string; current: () => boolean; inFlight: boolean; confirmed: Promise<boolean> }
+    let pendingView: ViewMeasurement | undefined
+    const commitVisibleRow = (rowId: string) => {
+      if (pendingView?.rowId === rowId && pendingView.current()) return pendingView
       const rows = visibleRows()
-      const bottom = findBottomMostVisible([...visibleEntries.values()])
-      if (bottom) reportMessageSeen(bottom)
+      if (!rows.has(rowId) || isViewportCovered(scrollContainer)) {
+        if (lastReportedRef.current === rowId) lastReportedRef.current = null
+        return undefined
+      }
+      const viewport = scrollContainer.getBoundingClientRect()
+      const version = viewVersion
+      const current = () => {
+        if (stopped || version !== viewVersion || !scrollContainer.isConnected || isViewportCovered(scrollContainer)) return false
+        const bounds = scrollContainer.getBoundingClientRect()
+        if (viewport.top !== bounds.top || viewport.bottom !== bounds.bottom) return false
+        const latest = visibleRows()
+        return rows.size === latest.size && [...rows].every(([id, rect]) => {
+          const now = latest.get(id)
+          return now?.top === rect.top && now.bottom === rect.bottom
+        })
+      }
+      // A foreground sample only confirms the same visible rows that preceded the probe.
+      const reportSeen = onMessageSeenRef.current
+      const measurement: ViewMeasurement = { rowId, current, inFlight: true, confirmed: checkWindowsForeground().then(inFront => {
+        measurement.inFlight = false
+        if (inFront && current() && reportSeen === onMessageSeenRef.current && connectionStore.getState().windowVisible) {
+          reportSeen?.(rowId)
+          return true
+        }
+        if (pendingView === measurement) {
+          pendingView = undefined
+          if (lastReportedRef.current === rowId) lastReportedRef.current = null
+        }
+        return false
+      }) }
+      pendingView = measurement
+      return measurement
+    }
+    const report = (rowId: string) => {
+      if (windows && lastReportedRef.current === rowId && pendingView?.rowId === rowId
+        && pendingView.inFlight && !pendingView.current()) {
+        // The throttle recorded the attempt, not a read. Let this new observation replace it.
+        lastReportedRef.current = null
+      }
+      reportMessageSeen(rowId, windows ? commitVisibleRow : undefined)
+    }
+    const measureVisibleRows = () => {
+      // Windows binds the receipt to the private read's measurement; other hosts
+      // re-measure after their synchronous private read.
+      if (!windows) invalidateView()
+      const rows = visibleRows()
+      const ids = [...rows].sort((a, b) => a[1].bottom - b[1].bottom).map(([id]) => id)
+      const bottom = windows ? ids.at(-1) : findBottomMostVisible([...visibleEntries.values()])
+      if (bottom) report(bottom)
       if (pendingMessageIdRef.current && pendingMessageIdRef.current !== lastReportedRef.current) {
         afterReadRef.current = measureVisibleRows
         return
       }
       const version = viewVersion
-      const ids = [...rows].sort((a, b) => a[1] - b[1]).map(([id]) => id)
-      onVisibleRowsRef.current?.(ids, () => {
+      const publish = (measurementCurrent = () => true) => onVisibleRowsRef.current?.(ids, () => {
         const current = visibleRows()
-        return version === viewVersion && scrollContainer.isConnected && document.hasFocus()
+        return measurementCurrent() && version === viewVersion && scrollContainer.isConnected && document.hasFocus()
           && document.visibilityState === 'visible' && !isViewportCovered(scrollContainer) && ids.every(id => current.has(id))
       })
+      if (windows) {
+        const measurement = bottom && commitVisibleRow(bottom)
+        if (measurement) void measurement.confirmed.then(confirmed => {
+          const isCurrent = () => connectionStore.getState().windowVisible && measurement.current()
+          if (confirmed && isCurrent()) publish(isCurrent)
+        })
+      } else {
+        publish()
+      }
     }
     const reportVisibleRows = () => {
       if (!onVisibleRowsRef.current || viewingTimer !== undefined) return
@@ -206,6 +268,7 @@ export function useViewportObserver({
 
     const observer = new IntersectionObserver(
       (entries) => {
+        if (windows) invalidateView()
         // Update the visible entries map
         for (const entry of entries) {
           if (entry.isIntersecting) {
@@ -220,7 +283,7 @@ export function useViewportObserver({
         const allVisible = Array.from(visibleEntries.values())
         const bottomMostId = findBottomMostVisible(allVisible)
         if (bottomMostId) {
-          reportMessageSeen(bottomMostId)
+          report(bottomMostId)
         }
       },
       {
@@ -247,6 +310,7 @@ export function useViewportObserver({
       }
       for (const mutation of mutations) {
         if (mutation.target !== scrollContainer && !scrollContainer.contains(mutation.target)) continue
+        if (windows) invalidateView()
         // Newly mounted rows start being observed; the IO fires automatically for any
         // that are already visible (e.g. when the user is pinned to the bottom).
         for (const node of mutation.addedNodes) {
@@ -294,7 +358,7 @@ export function useViewportObserver({
       const allVisible = Array.from(visibleEntries.values())
       const bottomMostId = findBottomMostVisible(allVisible)
       if (bottomMostId) {
-        reportMessageSeen(bottomMostId)
+        report(bottomMostId)
       }
     }
 
@@ -305,7 +369,7 @@ export function useViewportObserver({
     // The SDK still owns focus, live-window and current bottom-evidence guards.
     const handleFocus = () => {
       invalidateView()
-      if (!document.hasFocus()) return
+      if (windows ? !connectionStore.getState().windowVisible : !document.hasFocus()) return
       resetReporting()
       visibleEntries.clear()
       observer.takeRecords()
@@ -313,12 +377,17 @@ export function useViewportObserver({
       scrollContainer.querySelectorAll('[data-message-id]').forEach(el => observer.observe(el))
     }
 
+    const unsubscribe = windows ? connectionStore.subscribe((state, previous) => {
+      if (state.windowVisible && !previous.windowVisible) handleFocus()
+    }) : undefined
     window.addEventListener('blur', invalidateView)
     window.addEventListener('focus', handleFocus)
     document.addEventListener('visibilitychange', handleFocus)
     scrollContainer.addEventListener('scroll', handleScroll, { passive: true })
 
     return () => {
+      stopped = true
+      unsubscribe?.()
       invalidateView()
       window.removeEventListener('blur', invalidateView)
       window.removeEventListener('focus', handleFocus)

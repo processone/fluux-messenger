@@ -106,6 +106,23 @@ pub fn post_notification(
     Err("native desktop notifications are unsupported on this platform".to_string())
 }
 
+#[cfg(target_os = "windows")]
+#[tauri::command]
+pub fn post_windows_message_alert(
+    window: tauri::WebviewWindow,
+    notification: Option<NativeNotification>,
+) -> Result<bool, String> {
+    // Decide both native effects here, not from an earlier foreground reply in the WebView.
+    if crate::windows_foreground::get_windows_foreground(window.clone()).unwrap_or(false) {
+        return Ok(true);
+    }
+    let _ = window.request_user_attention(Some(tauri::UserAttentionType::Critical));
+    if let Some(notification) = notification {
+        windows::post(notification)?;
+    }
+    Ok(false)
+}
+
 // Async so Tauri runs them off the main thread: the macOS helpers block on an
 // async OS callback, which would otherwise freeze the UI (sync commands run on
 // the main thread).

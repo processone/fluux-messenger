@@ -1131,7 +1131,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         message,
         {
           isActive: evidence.isActive,
-          windowVisible: evidence.windowVisible,
+          windowVisible: evidence.windowVisible && !connectionStore.getState().requireViewportReadEvidence,
           viewportAtLiveEdge: currentViewportEvidence(scopeKey(entityId)) === 'at-edge',
         },
         { treatDelayedAsNew: delayedCountsAsNew(options.treatDelayedAsNew) },
@@ -1171,7 +1171,7 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         message,
         {
           isActive: evidence.isActive,
-          windowVisible: evidence.windowVisible,
+          windowVisible: evidence.windowVisible && !connectionStore.getState().requireViewportReadEvidence,
           // The on-arrival pointer advance requires demonstrable live-edge evidence for the
           // current activation: unknown or stale evidence resolves to false, conservatively.
           viewportAtLiveEdge: currentViewportEvidence(scopeKey(note.entityId)) === 'at-edge',

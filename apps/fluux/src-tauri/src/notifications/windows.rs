@@ -34,7 +34,10 @@ pub fn post(n: NativeNotification) -> Result<(), String> {
         toast = toast.sound(None);
     }
 
-    toast.show().map_err(|e| e.to_string())
+    toast.show().map_err(|e| e.to_string())?;
+    #[cfg(feature = "windows-gui-test")]
+    tracing::info!("Windows GUI test: native toast submitted");
+    Ok(())
 }
 
 pub fn dismiss(

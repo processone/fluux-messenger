@@ -1,6 +1,8 @@
 import { recordBadgeDiagnostic } from '@/utils/badgeDiagnostics'
 import { useEffect } from 'react'
 import { connectionStore, chatStore, roomStore } from '@fluux/sdk'
+import { listen } from '@tauri-apps/api/event'
+import { checkWindowsForeground, invalidateWindowsForeground, usesWindowsForeground } from '@/utils/windowsForeground'
 import { dismissNotification } from '@/utils/dismissNotification'
 import { refreshCurrentDay } from '@/stores/currentDayStore'
 import { isViewportAtBottom } from '@/utils/viewportAtBottom'
@@ -8,9 +10,8 @@ import { isViewportAtBottom } from '@/utils/viewportAtBottom'
 /**
  * Hook to track window focus and update the SDK store.
  *
- * Uses document.hasFocus() to detect when the app is in the foreground.
- * This allows notifications to fire when the window is visible but the
- * user is working in another app (window not focused).
+ * The Windows desktop uses the native top-level window; other hosts use
+ * document focus and visibility.
  *
  * When the window regains focus, active entities (conversation/room) are
  * marked as read since the user is now seeing the messages.
@@ -20,18 +21,13 @@ import { isViewportAtBottom } from '@/utils/viewportAtBottom'
  */
 export function useWindowVisibility(): void {
   useEffect(() => {
-    const handleFocusChange = () => {
+    const applyFocus = (isFocused: boolean, allowFocusRegain = true) => {
       // Coming back to the window may be the first render opportunity since the day
       // rolled over; re-read it here so relative labels ("Today" / "Yesterday") are
       // not left frozen at last night's answer. A no-op when the day is unchanged.
       refreshCurrentDay()
 
       const wasFocused = connectionStore.getState().windowVisible
-      // ⌘H hides the page without a blur: hasFocus() stays true, so a hidden
-      // page must also count as not-in-front or its messages are marked read
-      // and its notifications suppressed.
-      const isFocused = document.hasFocus() && document.visibilityState === 'visible'
-
       recordBadgeDiagnostic({ phase: 'visibility', status: 'observed', visible: isFocused,
         focused: document.hasFocus(), pageVisible: document.visibilityState === 'visible' })
 
@@ -50,12 +46,12 @@ export function useWindowVisibility(): void {
       //
       // The notification dismissal stays unconditional — the user IS at the app now,
       // so the OS-level alert has served its purpose either way.
-      if (!wasFocused && isFocused) {
+      if (!wasFocused && isFocused && allowFocusRegain) {
         const activeConversationId = chatStore.getState().activeConversationId
         if (activeConversationId) {
           const atEdge = isViewportAtBottom('conversation', activeConversationId)
           recordBadgeDiagnostic({ phase: 'visibility', status: 'observed', entityKind: 'chat', entityId: activeConversationId, active: true, visible: isFocused, viewportAtEdge: atEdge })
-          if (atEdge) {
+          if (atEdge && !usesWindowsForeground()) {
             chatStore.getState().markAsRead(activeConversationId)
           }
           void dismissNotification('conversation', activeConversationId)
@@ -64,7 +60,7 @@ export function useWindowVisibility(): void {
         if (activeRoomJid) {
           const atEdge = isViewportAtBottom('room', activeRoomJid)
           recordBadgeDiagnostic({ phase: 'visibility', status: 'observed', entityKind: 'room', entityId: activeRoomJid, active: true, visible: isFocused, viewportAtEdge: atEdge })
-          if (atEdge) {
+          if (atEdge && !usesWindowsForeground()) {
             roomStore.getState().markAsRead(activeRoomJid)
           }
           void dismissNotification('room', activeRoomJid)
@@ -72,7 +68,56 @@ export function useWindowVisibility(): void {
       }
     }
 
-    // Set initial state
+    if (usesWindowsForeground()) {
+      let stopped = false
+      let revision = 0
+      let unlisten: (() => void) | undefined
+      // The SDK must not mark a Windows arrival read before its view measures the row.
+      connectionStore.setState({ windowVisible: false, requireViewportReadEvidence: true })
+      const refresh = (allowFocusRegain = true) => {
+        const atRevision = ++revision
+        void checkWindowsForeground().then(inFront => {
+          if (!stopped && revision === atRevision) applyFocus(inFront, allowFocusRegain)
+        })
+      }
+      void listen<boolean>('windows-foreground-changed', ({ payload }) => {
+        if (stopped) return
+        invalidateWindowsForeground()
+        if (payload) refresh()
+        else {
+          revision++
+          applyFocus(false)
+        }
+      }, { target: { kind: 'WebviewWindow', label: 'main' } }).then(stop => {
+        if (stopped) stop()
+        else {
+          unlisten = stop
+          if (revision === 0) refresh(false)
+        }
+      }).catch(() => {
+        if (!stopped && revision === 0) refresh(false)
+      })
+
+      // Renderer events can invalidate evidence or trigger recovery, but cannot confirm focus.
+      const retry = () => { invalidateWindowsForeground(); refresh() }
+      document.addEventListener('visibilitychange', retry)
+      window.addEventListener('focus', retry)
+      window.addEventListener('blur', retry)
+      return () => {
+        stopped = true
+        invalidateWindowsForeground()
+        unlisten?.()
+        document.removeEventListener('visibilitychange', retry)
+        window.removeEventListener('focus', retry)
+        window.removeEventListener('blur', retry)
+        connectionStore.setState({ windowVisible: false, requireViewportReadEvidence: false })
+      }
+    }
+
+    const handleFocusChange = () => {
+      // ⌘H can hide the page without a blur, leaving hasFocus() true.
+      applyFocus(document.hasFocus() && document.visibilityState === 'visible')
+    }
     handleFocusChange()
 
     // Listen to multiple events for reliable focus detection:
