@@ -26,7 +26,6 @@ import {
   prependOlderMessages,
   mergeAndProcessMessages,
   backfillArchiveIds,
-  findMessagesSharingIdentity,
 } from './messageArrayUtils'
 
 /** Minimal message shape the timeline needs (both Message and RoomMessage satisfy it). */
@@ -108,6 +107,58 @@ export type AppendLiveResult<T> =
    */
   | { kind: 'gated' }
 
+/**
+ * Identity keys of one resident array, by message object. A live arrival must find its
+ * duplicates without reading every resident message's keys: that scan is what made an arrival
+ * cost grow with the conversation. An index belongs to exactly one array (it is mutated when
+ * that array's successor is derived from it), so any array not derived through
+ * {@link appendLive} simply rebuilds its index on first use.
+ */
+interface ResidentIdentityIndex<T> {
+  getKeys: (message: T) => string[]
+  byKey: Map<string, T[]>
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- one map holds indexes of every message type
+const residentIdentityIndexes = new WeakMap<readonly object[], ResidentIdentityIndex<any>>()
+
+function residentIdentityIndex<T extends object>(messages: readonly T[], getKeys: (message: T) => string[]): ResidentIdentityIndex<T> {
+  const known = residentIdentityIndexes.get(messages) as ResidentIdentityIndex<T> | undefined
+  if (known && known.getKeys === getKeys) return known
+  const byKey = new Map<string, T[]>()
+  for (const message of messages) addToIndex(byKey, message, getKeys)
+  const built = { getKeys, byKey }
+  residentIdentityIndexes.set(messages, built)
+  return built
+}
+
+function addToIndex<T>(byKey: Map<string, T[]>, message: T, getKeys: (message: T) => string[]): void {
+  for (const key of getKeys(message)) {
+    const holders = byKey.get(key)
+    if (holders) holders.push(message)
+    else byKey.set(key, [message])
+  }
+}
+
+function removeFromIndex<T>(byKey: Map<string, T[]>, message: T, getKeys: (message: T) => string[]): void {
+  for (const key of getKeys(message)) {
+    const holders = byKey.get(key)
+    if (!holders) continue
+    const at = holders.indexOf(message)
+    if (at >= 0) holders.splice(at, 1)
+    if (holders.length === 0) byKey.delete(key)
+  }
+}
+
+/** The resident messages sharing an identity key with `incoming`, in array order, without reading the others' keys. */
+export function findResidentsSharingIdentity<T extends object>(messages: readonly T[], incoming: T, getKeys: (message: T) => string[]): T[] {
+  const { byKey } = residentIdentityIndex(messages, getKeys)
+  const found = new Set<T>()
+  for (const key of getKeys(incoming)) for (const resident of byKey.get(key) ?? []) found.add(resident)
+  if (found.size <= 1) return [...found]
+  return messages.filter((message) => found.has(message))
+}
+
 export interface AppendLiveObservation {
   placement?: 'live-edge' | 'interior'
 }
@@ -119,7 +170,7 @@ export function appendLive<T extends TimelineMessage>(
   config: TimelineConfig<T>,
   observation?: AppendLiveObservation
 ): AppendLiveResult<T> {
-  const candidates = findMessagesSharingIdentity(messages, incoming, config.getKeys)
+  const candidates = findResidentsSharingIdentity(messages, incoming, config.getKeys)
   const matches = config.getMergeCandidates(incoming, candidates)
   const matched = matches.find((resident) => config.sameMessage(resident, incoming))
   if (matched) {
@@ -159,6 +210,7 @@ export function appendLive<T extends TimelineMessage>(
     ? [...messages, incoming]
     : sortMessagesByTimestamp([...messages, incoming], config.kind)
   const trimmed = trimWindow(sorted, config)
+  if (inPlace) carryIdentityIndex(messages, trimmed, sorted, incoming, config)
   // An in-place arrival is the last row when kept, so search from the end.
   const residentIndex = inPlace ? trimmed.lastIndexOf(incoming) : trimmed.indexOf(incoming)
   if (observation && residentIndex >= 0) {
@@ -169,6 +221,25 @@ export function appendLive<T extends TimelineMessage>(
     kind: 'appended',
     messages: trimmed,
   }
+}
+
+/**
+ * Hand the index of `messages` to its successor `trimmed` (`messages` plus `incoming`, minus
+ * the oldest rows the window dropped). Skipped when the drop is not a plain prefix (hidden-row
+ * compaction), in which case the successor rebuilds its index on first use.
+ */
+function carryIdentityIndex<T extends TimelineMessage>(
+  messages: T[], trimmed: T[], sorted: T[], incoming: T, config: TimelineConfig<T>,
+): void {
+  const index = residentIdentityIndexes.get(messages) as ResidentIdentityIndex<T> | undefined
+  if (!index || index.getKeys !== config.getKeys) return
+  const dropped = sorted.length - trimmed.length
+  const plainPrefix = dropped === 0 || (!(config.isHidden && sorted.length > config.windowSize) && trimmed[0] === sorted[dropped])
+  if (!plainPrefix) return
+  residentIdentityIndexes.delete(messages)
+  for (let i = 0; i < dropped; i++) removeFromIndex(index.byKey, sorted[i], config.getKeys)
+  if (trimmed[trimmed.length - 1] === incoming) addToIndex(index.byKey, incoming, config.getKeys)
+  residentIdentityIndexes.set(trimmed, index)
 }
 
 // ============================================================================

@@ -27,9 +27,21 @@ const ORIGIN_ROW_PREFIX = 'origin-row:'
  */
 export function messageRowId(message: Omit<Parameters<typeof messageRowRef>[0], 'id'> & { id?: string; type?: 'chat' | 'groupchat' }): string | undefined {
   if (!message.id) return message.id
+  // Messages are replaced, never edited in place, so a handle is computed once per object. Without
+  // this every held row re-encoded its handle on each render, a cost growing with the conversation.
+  const known = rowIdByMessage.get(message)
+  if (known !== undefined) return known
+  const rowId = computeMessageRowId(message, message.id)
+  if (rowId !== undefined) rowIdByMessage.set(message, rowId)
+  return rowId
+}
+
+const rowIdByMessage = new WeakMap<object, string>()
+
+function computeMessageRowId(message: Parameters<typeof messageRowId>[0], clientId: string): string | undefined {
   const archive = message.type !== 'groupchat' && !message.occupantId && chatArchivePair(message)
-  if (archive) return `${CHAT_ARCHIVE_ROW_PREFIX}${JSON.stringify([message.id, archive.by, archive.id])}`
-  const { id, occupantId, stanzaId, originId, unconfirmed } = messageRowRef(message.type === 'chat' ? { id: message.id, stanzaId: message.stanzaId, originId: message.originId } : { ...message, id: message.id })
+  if (archive) return `${CHAT_ARCHIVE_ROW_PREFIX}${JSON.stringify([clientId, archive.by, archive.id])}`
+  const { id, occupantId, stanzaId, originId, unconfirmed } = messageRowRef(message.type === 'chat' ? { id: clientId, stanzaId: message.stanzaId, originId: message.originId } : { ...message, id: clientId })
   if (stanzaId) return `${ARCHIVE_ROW_PREFIX}${JSON.stringify([id, occupantId ?? null, stanzaId,
     ...(unconfirmed !== undefined ? [unconfirmed] : [])])}`
   if (occupantId) return `${OCCUPANT_ROW_PREFIX}${JSON.stringify([id, occupantId])}`
