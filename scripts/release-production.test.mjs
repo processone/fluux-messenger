@@ -49,6 +49,12 @@ function evaluateBinding(binding, scope, context) {
   const expression = match[1].replace(/\.([a-z]+(?:-[a-z]+)+)/g, (_, key) => `[${JSON.stringify(key)}]`)
   return new Function(scope, `return (${expression})`)(context)
 }
+function metadataDispatchEnv(writer) {
+  const {env} = releaseWorkflow()
+  const inputs = {resume_metadata:true, metadata_writer:writer}
+  return Object.fromEntries(['DESKTOP_UPDATE_METADATA_CONTINUATION','DESKTOP_UPDATE_METADATA_WRITER'].map(key =>
+    [key,evaluateBinding(env[key], 'inputs', inputs)]))
+}
 function creatorJobOutputs(workflow, output) {
   const outputs = Object.fromEntries(readFileSync(output, 'utf8').trimEnd().split('\n').map(line => line.split('=')))
   return Object.fromEntries(Object.entries(workflow.jobs['create-release'].outputs).map(([name,binding]) =>
@@ -66,8 +72,8 @@ function completedWindowsSigning(workflow, build) {
   return evaluateBinding(binding, 'needs', {'build-windows':{outputs:{installer_signing}}})
 }
 const protectedOptions = provider => ({enrollment:provider.enrollment, tagRulesetId:provider.tagRulesetId})
-function context(provider, job = 'create-release') {
-  const args = provider.argumentsFor()
+function context(provider, job = 'create-release', scope) {
+  const args = provider.argumentsFor(scope)
   return { PATH: process.env.PATH, GITHUB_REPOSITORY: args.enrollment.repository,
     GITHUB_REPOSITORY_ID: String(args.enrollment.repositoryId), RELEASE_TAG: args.scope.tag,
     GITHUB_RUN_ID: args.scope.runId, GITHUB_RUN_ATTEMPT: String(args.scope.runAttempt),
@@ -831,6 +837,153 @@ async function readPilotMetadata(provider, publisher) {
   }
   return {state:await read('state'), feed:await read('beta')}
 }
+
+// The metadata recovery decision permits only a new commit and ref advance after the first Beta tree receipt.
+async function partialFirstBeta(t, options) {
+  const tag = 'v0.19.1-beta.1'
+  const fixture = await releaseLedgerProvider(t, {tag, latestStableTag:'v0.19.0', ...options})
+  const {provider, options:publishOptions, publisher} = await preparedPublisher(t, fixture, false)
+  const parent = provider.initializeMetadata()
+  provider.mode('interrupt-after-publication')
+  await assert.rejects(publishRelease(publisher, tag, {...publishOptions, channelsEnabled:true, betaFirstTag:tag}), /Release read failed: 503/)
+  provider.mode('lost-receipt-response')
+  await assert.rejects(publishRelease(publisher, tag, {...publishOptions, resumeMetadata:true}), {code:'write-transport-unknown'})
+  const [reservation, claim, receipt] = provider.observed.ledgerAppends.slice(-3)
+  assert.deepEqual([reservation.record.type, claim.record.type, receipt.record.type], ['reservation', 'claim', 'receipt'])
+  assert.equal(reservation.record.request.path, `/repos/${publishOptions.repository}/git/trees`)
+  assert.equal(provider.metadataHead,parent)
+  assert.equal((await readPilotMetadata(provider, publisher)).feed.version,'0.0.0')
+  const release = structuredClone(provider.observed.release)
+  assert.equal(release.draft,false)
+  provider.mode('success')
+  const env = context(provider,'rename-assets',{runId:'2'})
+  const continuation = productionClient('publisher', {...env,...metadataDispatchEnv(env.GITHUB_WORKFLOW_SHA)}, provider.scope.source, provider.enrollment)
+  // The two in-process clients share a cache; a new workflow process would start with a fresh ledger read.
+  assert.equal((await continuation.verifiedLedger()).headOid,receipt.oid)
+  return {provider, parent, release, continuation, tree:receipt.record.receipt.sha,
+    previous:receipt.oid, resume:() => publishRelease(continuation,tag,{...publishOptions,resumeMetadata:true})}
+}
+
+// The approver binds the metadata dispatch to the precise workflow commit, not only to main.
+test('first Beta metadata recovery admits only the exact approved writer SHA', async t => {
+  const provider = await releaseLedgerProvider(t,{tag:'v0.19.1-beta.1'})
+  for (const [producer,job] of [['creator','create-release'],['publisher','rename-assets']]) {
+    const env = context(provider,job)
+    const wrongWriter = provider.enrollment.rootOid
+    const reads = provider.observed.requestIds.length
+    for (const approval of ['', 'not-a-commit', wrongWriter]) {
+      assert.throws(() => productionClient(producer, {...env,...metadataDispatchEnv(approval)},
+        provider.scope.source, provider.enrollment), /exact approved writer SHA/)
+    }
+    assert.equal(provider.observed.requestIds.length,reads)
+    const admitted = productionClient(producer, {...env,...metadataDispatchEnv(env.GITHUB_WORKFLOW_SHA)},
+      provider.scope.source, provider.enrollment)
+    assert.equal((await admitted.verifiedLedger()).headOid,provider.enrollment.rootOid)
+  }
+  assert.deepEqual(provider.observed.writeAttempts,[])
+  t.diagnostic('Both writer entry points refused three invalid approvals before provider I/O; the exact approval allowed only a local journal read.')
+})
+
+test('first Beta metadata recovery rejects a receipt ID that does not hash to its two correct blobs', async t => {
+  const {provider,parent,previous,tree,resume} = await partialFirstBeta(t,{wrongMetadataTreeReceipt:true})
+  const writes = provider.observed.writeAttempts.length
+  await assert.rejects(resume(), /Owned Beta metadata tree mismatch/)
+  assert.deepEqual(provider.observed.metadataReads.at(-1),{kind:'trees',oid:tree})
+  assert.equal(provider.observed.writeAttempts.length,writes)
+  assert.equal(provider.head(),previous)
+  assert.equal(provider.metadataHead,parent)
+  t.diagnostic('The receipted tree response had both planned blobs but did not hash to the receipt ID; no ledger or metadata writes followed.')
+})
+
+test('first Beta metadata recovery reuses the receipted tree through bounded append readback', async t => {
+  const {provider, parent, release, continuation, tree, previous, resume} = await partialFirstBeta(t)
+  const offset = provider.observed.writeAttempts.length
+  const sequence = provider.observed.ledgerAppends.length
+  const readOffset = provider.observed.metadataReads.length
+  provider.mode('metadata-tree-extra-entry')
+  await assert.rejects(resume(), /Owned Beta metadata tree mismatch/)
+  assert.equal(provider.observed.writeAttempts.length,offset)
+  assert.equal(provider.metadataHead,parent)
+  provider.mode('success')
+  const stale = []
+  const firstView = new Set()
+  provider.ledgerViews((api, current) => {
+    if (current === previous || firstView.has(`${api}:${current}`)) return current
+    firstView.add(`${api}:${current}`)
+    const predecessor = provider.observed.ledgerAppends.at(-1).record.previousHead
+    stale.push({api, predecessor})
+    return predecessor
+  })
+  await resume()
+  const writes = provider.observed.writeAttempts.slice(offset).map(({method,path}) => `${method} ${path}`)
+  const repo = `/repos/${provider.enrollment.repository}/git`
+  assert.deepEqual(writes, ['POST /graphql', 'POST /graphql', `POST ${repo}/commits`, 'POST /graphql',
+    'POST /graphql', 'POST /graphql', `PATCH ${repo}/refs/heads/desktop-update-metadata`, 'POST /graphql'])
+  const appended = provider.observed.ledgerAppends.slice(sequence)
+  assert.deepEqual(stale, appended.flatMap(({record}) => ['rest', 'graphql'].map(api => ({api, predecessor:record.previousHead}))))
+  const views = provider.observed.ledgerHeads
+  for (const {oid, record} of appended) {
+    const first = views.findIndex(view => view.api === 'rest' && view.oid === oid)
+    assert.deepEqual(views.slice(first - 2,first + 2).map(({api,oid}) => [api,oid]), [
+      ['rest',record.previousHead], ['graphql',record.previousHead], ['rest',oid], ['graphql',oid],
+    ])
+  }
+  assert.deepEqual(provider.observed.metadataReads.slice(readOffset).filter(({kind}) => kind === 'trees'), [
+    {kind:'trees',oid:tree},{kind:'trees',oid:tree},
+  ])
+  const commit = await continuation(`/git/commits/${provider.metadataHead}`)
+  assert.equal(commit.tree.sha,tree)
+  assert.deepEqual(commit.parents.map(({sha}) => sha),[parent])
+  const records = await continuation.records()
+  const plan = records.find(({record}) => record.request.publication).record.request.publication
+  const digests = await Promise.all(['beta.json','state.json'].map(async path => {
+    const file = await continuation(`/contents/${path}?ref=${provider.metadataHead}`)
+    return createHash('sha256').update(Buffer.from(file.content,'base64')).digest('hex')
+  }))
+  assert.deepEqual(digests,[plan.betaDigest,plan.stateDigest])
+  const {state,feed} = await readPilotMetadata(provider,continuation)
+  assert.equal(feed.version,'0.19.1-beta.1')
+  assert.equal(state.bridge,undefined)
+  assert.equal((await continuation('/releases/latest')).tag_name,'v0.19.0')
+  assert.deepEqual(provider.observed.release,release)
+  await resume()
+  assert.equal(provider.observed.writeAttempts.length,offset + writes.length)
+  t.diagnostic(JSON.stringify({parent, reusedTree:tree, commit:provider.metadataHead, betaVersion:feed.version,
+    betaDigest:digests[0], stateDigest:digests[1], staleReadPairs:stale.length / 2, writes,
+    alteredTreeWrites:0, laterResumeWrites:0, stableLatest:'v0.19.0', releaseChanged:false}))
+})
+
+test('first Beta metadata recovery holds on unresolved append readback', async t => {
+  for (const [label, mode, code, observations] of [
+    ['persistent predecessor', 'success', 'ledger-append-head-not-converged', 8],
+    ['unrelated head', 'success', 'ledger-append-head-drift', 2],
+    ['identity drift', 'identity-drift', 'ledger-identity-drift', 2],
+  ]) {
+    await t.test(label, async subtest => {
+      const {provider,parent,previous,resume} = await partialFirstBeta(subtest)
+      const offset = provider.observed.writeAttempts.length
+      const sequence = provider.observed.ledgerAppends.length
+      provider.ledgerViews((api,current) => {
+        if (previous === current) return current
+        if (mode === 'identity-drift') provider.mode(mode)
+        if (label === 'unrelated head' && api === 'graphql') return provider.enrollment.rootOid
+        return previous
+      })
+      await assert.rejects(resume(), {code})
+      assert.deepEqual(provider.observed.writeAttempts.slice(offset).map(({path}) => path), ['/graphql'])
+      const appends = provider.observed.ledgerAppends.slice(sequence)
+      assert.deepEqual(appends.map(({record}) => record.type),['reservation'])
+      assert.deepEqual(provider.observed.ledgerHeads.slice(-observations).map(({api,oid}) => [api,oid]),
+        Array.from({length:observations / 2}, () => [
+          ['rest',previous],['graphql',label === 'unrelated head' ? provider.enrollment.rootOid : previous],
+        ]).flat())
+      assert.equal(provider.observed.ledgerHeads.length,observations + 2)
+      assert.equal(provider.metadataHead,parent)
+      subtest.diagnostic(JSON.stringify({code, viewPairs:observations / 2, reservationAppends:1,
+        providerMutations:0, metadataRef:provider.metadataHead}))
+    })
+  }
+})
 
 function pilotWrites(provider) {
   return {

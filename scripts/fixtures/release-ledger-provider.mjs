@@ -32,7 +32,8 @@ export const releaseFixtureFetch = (target, options = {}, maxBytes = 8 * 1024 * 
 // The conditional ref update and all object/tree readings use actual isolated Git.
 // GitHub identity, protection, signatures and GraphQL interpretation remain service stand-ins.
 export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19.1', latestStableTag,
-  repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning, deletedDraft = false, retainedBeta1 } = {}) {
+  repository = 'processone/fluux-messenger', betaRecovery = false, recoverySigning, deletedDraft = false, retainedBeta1,
+  wrongMetadataTreeReceipt = false } = {}) {
   deletedDraft ||= Boolean(retainedBeta1)
   betaRecovery ||= deletedDraft
   const scratch = mkdtempSync(join(process.env.RELEASE_LEDGER_TEST_ROOT || tmpdir(), 'release-ledger-'))
@@ -125,7 +126,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       token, workflow }
   }
   const observed = { historyQueries:0, historyRows:0, ledgerHeads:[], assetReads:[], checksumReads:[], checksumsBeforePublish:[],
-    stableReadDigests:[], restCommitReads:[], inventoryPages: [], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+    stableReadDigests:[], restCommitReads:[], inventoryPages: [], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], metadataReads: [], assets: new Map(), jobs: [] }
   let viewOverride
   const observedHead = (api, after) => {
     const current = head()
@@ -387,7 +388,12 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       for (const [kind, values] of [['trees',metadataTrees],['commits',metadataCommits]]) {
         const endpoint = `${prefix}/git/${kind}`
         if (request.method === 'GET' && request.url.startsWith(endpoint + '/')) {
-          const value = values.get(request.url.slice(endpoint.length + 1))
+          const oid = request.url.slice(endpoint.length + 1)
+          observed.metadataReads.push({kind, oid})
+          const value = values.get(oid)
+          if (value && kind === 'trees' && mode === 'metadata-tree-extra-entry') {
+            return json({...value, tree:[...value.tree, {...value.tree[0], path:'stable.json'}]})
+          }
           return value ? json(value) : json({},404)
         }
         if (request.method === 'POST' && request.url === endpoint) {
@@ -404,8 +410,10 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
             const [mode,type,oid,path] = line.split(/[ \t]/)
             return {mode,type,sha:oid,path}
           })
-          const value = {sha,tree,truncated:false}
-          metadataTrees.set(sha,value)
+          // A provider can mislabel an acknowledgement even when its entry list is accurate.
+          const returnedOid = wrongMetadataTreeReceipt ? rootTree : sha
+          const value = {sha:returnedOid,tree,truncated:false}
+          metadataTrees.set(returnedOid,value)
           return json(value,201)
         }
       }
