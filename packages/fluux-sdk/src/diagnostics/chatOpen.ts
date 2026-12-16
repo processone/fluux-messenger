@@ -8,7 +8,7 @@ export interface ChatOpenDetail {
   max?: number
   rows?: number
   reused?: boolean
-  result?: 'found' | 'absent' | 'wrong-chat' | 'correction' | 'unavailable' | 'boundary' | 'cooldown'
+  result?: 'found' | 'absent' | 'wrong-chat' | 'correction' | 'reaction' | 'unavailable' | 'boundary' | 'cooldown'
     | 'saved' | 'save-failed' | 'error' | 'missing-fin' | 'item-not-found'
     | 'pending' | 'resolved' | 'cleared' | 'replaced'
 }

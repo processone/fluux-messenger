@@ -45,7 +45,7 @@ import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
 import { parse as parseXml } from 'ltx'
 import type { ChatReadContextControls, ChatReadContextResult } from '../sideEffectHost'
 import { captureStorageScope } from '../../utils/storageScope'
-import { getChatMessageByArchiveId } from '../../utils/messageCache'
+import { getChatMessageByArchiveId, isArchivedReaction } from '../../utils/messageCache'
 import type { ArchiveSignal } from '../../utils/archiveSignal'
 import { isOwnRoomMessage, roomSelf, type RoomSelf } from '../../utils/roomSelf'
 import { parseModerationSignal, parseModerationTombstone } from '../moderation'
@@ -188,6 +188,7 @@ type ChatReadAnchor =
   | { kind: 'absent' }
   | { kind: 'wrong-chat' }
   | { kind: 'correction' }
+  | { kind: 'reaction' }
   | { kind: 'unavailable' }
 
 const CHAT_READ_ANCHOR_LIMIT = 128
@@ -1047,6 +1048,7 @@ export class MAM extends BaseModule {
     conversationId: string, marker: string, own: string, isCurrent: () => boolean, countProbe: () => void, trace?: ChatOpenTrace,
   ): Promise<ChatReadAnchor> {
     const unavailable: ChatReadAnchor = { kind: 'unavailable' }
+    if (await isArchivedReaction(conversationId, marker, own)) return { kind: 'reaction' }
     const found = await this.findArchivedEntry(conversationId, false, marker, undefined, isCurrent, countProbe, trace)
     if (!isCurrent() || found.kind === 'unknown') return unavailable
     if (found.kind === 'absent') return found
@@ -1064,6 +1066,7 @@ export class MAM extends BaseModule {
     if (!isCurrent()) return unavailable
     // Older clients could publish the archive ID of an edit. It will never
     // materialize as a timeline row, and its time cannot prove the original was read.
+    if (parseReactionsSignal(entry.messageEl)?.targetId) return { kind: 'reaction' }
     if (parseCorrectionSignal(entry.messageEl)?.targetId) return { kind: 'correction' }
     const row = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
     return row?.ownArchiveId === marker && row.ownArchiveBy === own ? { kind: 'found', row } : unavailable

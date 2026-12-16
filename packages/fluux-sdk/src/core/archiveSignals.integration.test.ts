@@ -16,7 +16,7 @@ import { DummyPlaintextPlugin } from './e2ee/DummyPlaintextPlugin'
 import { E2EEPluginError } from './e2ee/errors'
 import { createMockClient, localStorageMock, simulateFreshSession } from './sideEffects.testHelpers'
 import { roomStore } from '../stores/roomStore'
-import { chatStore } from '../stores/chatStore'
+import { chatReadTracker, chatStore } from '../stores/chatStore'
 import { connectionStore } from '../stores/connectionStore'
 import { rosterStore } from '../stores/rosterStore'
 import { consoleStore } from '../stores/consoleStore'
@@ -188,6 +188,40 @@ describe('durable archive signals across fresh sessions', () => {
     }
     await fresh()
   }
+  it('rejects a journaled outgoing encrypted reaction as a read marker without querying MAM', async () => {
+    decryptMode = 'verified'
+    await readyManager()
+    await reactionCatchup(false, true)
+    expect((await cache.getArchiveSignal(PEER, 's-reaction', OWN))?.effect.type).toBe('reactions')
+    const before = queries
+    chatStore.getState().applyRemoteDisplayed(PEER, 's-reaction')
+    await mam.loadConversationReadContext(PEER, 's-reaction', () => true)
+    expect(queries).toBe(before)
+    expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+    expect(pointer()).toBe('own')
+  })
+
+  it('does not republish a saved reaction pointer after the placeholder was removed', async () => {
+    decryptMode = 'verified'
+    await readyManager()
+    await reactionCatchup(false, true)
+    const saved = makeReadPointer(row('reaction', 3, true), 'chat')
+    chatStore.setState(state => ({
+      conversationMeta: new Map(state.conversationMeta).set(PEER, { ...state.conversationMeta.get(PEER)!, readPointer: saved }),
+    }))
+    expect((await chatReadTracker.resolvePublishPosition(PEER))?.stanzaId).toBe('s-own')
+  })
+
+  it('does not publish an outgoing placeholder while its encrypted reaction is unresolved', async () => {
+    await reactionCatchup(false, true)
+    const placeholder = await cache.getMessage('chat', PEER, 'reaction')
+    expect(placeholder?.encryptedPayload).toBeTruthy()
+    await chatStore.getState().loadMessagesFromCache(PEER)
+    chatStore.getState().markReadToNewest(PEER)
+    expect(pointer()).toBe('reaction')
+    expect((await chatReadTracker.resolvePublishPosition(PEER))?.stanzaId).toBe('s-own')
+  })
+
   it('remembers a deferred reaction across two fresh sessions without another unread flash', async () => {
     await reactionCatchup(); expect(count()).toBe(1)
     decryptMode = 'verified'; await readyManager(); expect(await engine.retryPending()).toBe(1); await settle(1000)

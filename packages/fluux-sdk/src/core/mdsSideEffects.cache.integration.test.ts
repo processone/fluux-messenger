@@ -370,16 +370,21 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
       return answer
     })
     if (stage === 'publish IQ') client.internal.mds.publishDisplayed.mockImplementationOnce(() => hold)
-    const advance = (jid: string, message: Message) => {
+    const resolve = vi.spyOn(chatReadTracker, 'resolvePublishPosition')
+    const advance = async (jid: string, message: Message) => {
       chatStore.setState(({ conversationMeta }) => ({ conversationMeta: new Map(conversationMeta).set(jid, {
         ...conversationMeta.get(jid)!, readPointer: makeReadPointer(message, 'chat'),
       }) }))
+      // A saved pointer without a resident row checks the journal asynchronously.
+      // Establish enqueue order before advancing the debounce clock.
+      await vi.advanceTimersByTimeAsync(0)
+      await Promise.all(resolve.mock.results.map(result => result.value))
     }
     try {
       client._emit('sessionPhase', sessionPhase.fresh())
       await vi.advanceTimersByTimeAsync(0)
-      advance(EXACT_CHAT, first)
-      advance(FALLBACK_CHAT, second)
+      await advance(EXACT_CHAT, first)
+      await advance(FALLBACK_CHAT, second)
       await vi.advanceTimersByTimeAsync(0)
       if (stage === 'cache read') {
         store.applyRemoteDisplayed(EXACT_CHAT, nodeId)
@@ -398,7 +403,7 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
       client._emit('sessionPhase', sessionPhase.fresh())
       await vi.advanceTimersByTimeAsync(0)
       store.addConversation({ id: nextChat, name: 'Tybalt', type: 'chat', unreadCount: 0 })
-      advance(nextChat, next)
+      await advance(nextChat, next)
       await vi.advanceTimersByTimeAsync(1_500)
       const expected = [...alreadySent, [nextChat, next.stanzaId, nextOwner]]
       expect(client.internal.mds.publishDisplayed.mock.calls).toEqual(expected)
@@ -409,6 +414,7 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
       expect(client.internal.mds.publishDisplayed.mock.calls).toEqual(expected)
     } finally {
       release()
+      resolve.mockRestore()
       cleanup()
       vi.useRealTimers()
     }

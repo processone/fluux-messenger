@@ -173,6 +173,8 @@ export interface ReadTrackerPorts {
    * a resident legacy alias; `null` does not confirm a miss.
    */
   loadStashedMarkerRows(entityId: string, stanzaId: string): Promise<NotificationMessage[] | null>
+  /** A removed encrypted placeholder can leave a saved pointer to a reaction. */
+  isArchivedReaction?(entityId: string, archiveId: string): Promise<boolean>
   pendingArchiveWrite?(entityId: string): Promise<boolean> | undefined
   /** Returns a check that the cache and the entity are still those of this call. */
   captureCacheRead(entityId: string): () => boolean
@@ -927,12 +929,18 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       // pointer was minted. Requiring a row on top would stop publishing a certain position
       // whenever the row is evicted or the cache is unavailable.
       if (kind === 'chat') {
-        // A pointer saved by an older client can predate the correction check
-        // in makeReadPointer. Honor contrary evidence without requiring a cache hit.
+        // Older pointers can name stand-alone edits or encrypted placeholders.
+        // Consult the journal only when the original row is no longer present.
         const saved = publishableChatPointer(pointer)
         if (saved) {
-          const isEdit = (row: PointerSource) => row.id === pointer.identity.messageId && isCorrectionStamp(row, saved.stanzaId)
-          if (!view.messages.some(isEdit) && !(view.lastMessage && isEdit(view.lastMessage))) return saved
+          const unsafe = (row: PointerSource) => row.id === pointer.identity.messageId &&
+            (('encryptedPayload' in row && row.encryptedPayload) || isCorrectionStamp(row, saved.stanzaId))
+          if (!view.messages.some(unsafe) && !(view.lastMessage && unsafe(view.lastMessage))) {
+            const matches = (row: PointerSource) => row.id === pointer.identity.messageId &&
+              (row.ownArchiveId ?? row.stanzaId) === saved.stanzaId
+            if (view.messages.some(matches) || (view.lastMessage && matches(view.lastMessage)) ||
+                !await ports.isArchivedReaction?.(entityId, saved.stanzaId)) return saved
+          }
         }
         return resolveChatPublishPosition(entityId, pointer, view)
       }

@@ -244,9 +244,11 @@ export function makeReadPointer(message: PointerSource, kind: 'chat' | 'room'): 
     ? getRoomModerationId({ ...message, roomJid: message.roomJid, from: message.from }) : undefined
   const archive = kind === 'chat' ? chatArchivePair(message) : undefined
   const archiveId = archive?.id ?? message.stanzaId
+  // A deferred encrypted placeholder may turn out to be a reaction. Keep
+  // its local order but wait for decryption before syncing its archive ID.
   return {
     order: exactPosition(message, kind),
-    identity: archiveId && !(kind === 'chat' && isCorrectionStamp(message, archiveId))
+    identity: archiveId && !(kind === 'chat' && (('encryptedPayload' in message && message.encryptedPayload) || isCorrectionStamp(message, archiveId)))
       ? { state: 'addressable', ...localIdentity, archiveId, ...(archive ? { archiveBy: archive.by } : {}),
         ...(roomStanzaId ? { archiveScope: { roomJid: message.roomJid!, accountJid: getStorageScopeJid() } } : {}) }
       : { state: 'local', ...localIdentity },

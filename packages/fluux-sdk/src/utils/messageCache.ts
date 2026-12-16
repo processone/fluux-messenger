@@ -1829,6 +1829,19 @@ async function applyPendingArchiveSignals(
   }
 }
 
+/** A reaction is never a timeline boundary, even after its placeholder is evicted. */
+export async function isArchivedReaction(conversationId: string, archiveId: string, own: string): Promise<boolean> {
+  if (!own || own !== getStorageScopeJid() || !isIndexedDBAvailable()) return false
+  try {
+    const db = await getDB(own)
+    const signal = await db.get(ARCHIVE_SIGNALS_STORE, archiveSignalKey(conversationId, archiveId))
+    return signal?.effect.type === 'reactions' && (signal.from === own || signal.from === conversationId)
+  } catch {
+    // A cache miss or read failure leaves the normal archive lookup in charge.
+    return false
+  }
+}
+
 /** Exact, account-local MAM identity; this journal proves no archive coverage. */
 export async function getArchiveSignal(
   conversationId: string, archiveId: string, from: string,
