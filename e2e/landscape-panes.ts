@@ -71,20 +71,22 @@ for (const phone of PHONES) {
       await expect.poll(() => html(page, 'panes')).toBe(mode)
       expect(await html(page, 'compactLandscape')).toBe('true')
 
-      await page.locator('.sidebar-row').filter({ hasText: 'Emma Wilson' }).first().click()
-      await expect(page.locator('[data-conversation-column]')).toBeVisible()
+      const chatId = 'emma@fluux.chat'
+      await page.locator(`.sidebar-row[data-conv-id="${chatId}"]`).click()
+      // The starting chat can keep its editor mounted while the selected chat loads.
+      const input = page.locator(`[data-conversation-thread="${chatId}"] textarea.message-input`)
+      await expect(input).toBeEditable()
       const header = await box(page, '[data-conversation-column] header')
       expect(header!.height).toBeCloseTo(44, 0) // 2.75 rem at 16 px
       // A back arrow only exists when the list is not on screen beside the chat.
       await expect(page.getByRole('button', { name: /back/i }).first()).toBeHidden()
 
-      const input = page.locator('textarea.message-input')
       await input.click()
       await input.pressSequentially('On my way', { delay: 5 })
-      const row = await page.evaluate(() => {
-        const input = document.querySelector<HTMLElement>('textarea.message-input')!.getBoundingClientRect()
+      const row = await input.evaluate((editor) => {
+        const input = editor.getBoundingClientRect()
         const middle = (r: DOMRect) => (r.top + r.bottom) / 2
-        const items = [...document.querySelectorAll<HTMLElement>('.composer-actions button, .composer-drawer-item')]
+        const items = [...editor.closest('form')!.querySelectorAll<HTMLElement>('.composer-actions button, .composer-drawer-item')]
           .map((el) => el.getBoundingClientRect())
           .filter((r) => r.width > 0 && r.height > 0)
         return { offsets: items.map((r) => Math.abs(middle(r) - middle(input))), targets: items.map((r) => Math.min(r.width, r.height)) }
