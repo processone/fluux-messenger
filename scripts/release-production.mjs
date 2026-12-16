@@ -38,6 +38,7 @@ export function productionClient(producer, env = process.env, source = checkedRe
   const tag = env.RELEASE_TAG
   releaseIdentity(tag)
   if (env.DESKTOP_UPDATE_METADATA_CONTINUATION === 'true'
+      && repository === DELETED_BETA_DRAFT.repository && tag === DELETED_BETA_DRAFT.tag
       && (!oid(env.DESKTOP_UPDATE_METADATA_WRITER) || env.DESKTOP_UPDATE_METADATA_WRITER !== env.GITHUB_WORKFLOW_SHA)) {
     fail('Metadata continuation requires the exact approved writer SHA')
   }

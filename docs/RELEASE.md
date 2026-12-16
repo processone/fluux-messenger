@@ -1127,11 +1127,9 @@ Publication records a metadata disposition in its journal intent. Ordinary
 published reruns perform no writes, even if activation or bridge variables have
 changed. A metadata interruption after acknowledged publication remains pending.
 Only an explicit `workflow_dispatch` from protected `main` with
-`resume_metadata: true` and `metadata_writer` set to the separately approved
-workflow SHA may continue the recorded parent, bridge and state/feed digests.
-The writer refuses a missing or mismatched SHA before opening the journal.
-The creator and publisher reject
-this mode for absent or draft releases before writing; producers skip a published
+`resume_metadata: true` may continue the recorded parent, bridge and state/feed
+digests. The creator and publisher reject this mode for absent or draft
+releases before writing; producers skip a published
 release, and the uploader refuses metadata-only mode. A receipt-owned
 publication that recorded only desktop and web assets keeps its original inventory
 and metadata recovery path; it does not gain an APK. A missing APK from an
@@ -1146,6 +1144,7 @@ workflow commit on protected `main`. Set `tag: v0.19.1-beta.1`,
 `resume_metadata: true`, `metadata_writer` to that full commit SHA,
 `recovery_writer` to empty, and `replace_deleted_beta_draft: false`. Recheck the
 signed tree receipt, publication and unchanged metadata parent before dispatch.
+The Beta 1 writer rejects a missing or mismatched SHA before opening the journal.
 This path does not use retained producer archives or change the release.
 
 The writer reuses the completed tree receipt without a new create-tree request.

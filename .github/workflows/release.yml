@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
       metadata_writer:
-        description: 'Exact protected main workflow SHA approved for metadata-only continuation'
+        description: 'Exact protected main workflow SHA approved for v0.19.1-beta.1 metadata-only continuation'
         type: string
         default: ''
       replace_deleted_beta_draft:

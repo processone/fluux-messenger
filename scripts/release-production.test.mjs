@@ -791,7 +791,7 @@ test('legacy publication can continue metadata but an identical desktop-only dra
   writeFileSync(join(provider.scratch, 'RELEASE_NOTES.md'), notes)
   const output = join(provider.scratch, 'legacy-creator.output')
   const result = await provider.invoke(Buffer.alloc(0), {}, {creatorEnv:{...context(provider),
-    RELEASE_SOURCE_DIRECTORY:provider.scratch, GITHUB_OUTPUT:output, ...metadataDispatchEnv(context(provider).GITHUB_WORKFLOW_SHA),
+    RELEASE_SOURCE_DIRECTORY:provider.scratch, GITHUB_OUTPUT:output, DESKTOP_UPDATE_METADATA_CONTINUATION:'true',
     ANDROID_SIGNING_MODE:'not-enrolled'}})
   assert.equal(result.exitCode, 0, result.stderr)
   assert.match(readFileSync(output, 'utf8'), /^already_published=true$/m)
@@ -1246,7 +1246,7 @@ test('creator command propagates metadata continuation before release or journal
     const output = join(provider.scratch,`creator-${draft}.output`)
     const baseline = {all:provider.observed.writeAttempts.length,release:provider.observed.releaseRequests.length,journal:provider.observed.ledgerAppends.length}
     const result = await provider.invoke(Buffer.alloc(0),{}, {creatorEnv:{...context(provider),
-      RELEASE_SOURCE_DIRECTORY:provider.scratch,GITHUB_OUTPUT:output,...metadataDispatchEnv(context(provider).GITHUB_WORKFLOW_SHA)}})
+      RELEASE_SOURCE_DIRECTORY:provider.scratch,GITHUB_OUTPUT:output,DESKTOP_UPDATE_METADATA_CONTINUATION:'true'}})
     assert.equal(result.exitCode,1)
     assert.equal(result.stdout,'')
     assert.equal(result.stderr.trim(),'Metadata continuation requires an owned published release')
