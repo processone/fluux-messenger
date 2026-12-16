@@ -31,6 +31,7 @@ import {
   hasFloorResolutionEvidence,
   pointerRowRef,
   isAhead,
+  hasUnresolvedContent,
   isCorrectionStamp,
   makeReadPointer,
   type PointerSource,
@@ -173,8 +174,8 @@ export interface ReadTrackerPorts {
    * a resident legacy alias; `null` does not confirm a miss.
    */
   loadStashedMarkerRows(entityId: string, stanzaId: string): Promise<NotificationMessage[] | null>
-  /** A removed encrypted placeholder can leave a saved pointer to a reaction. */
-  isArchivedReaction?(entityId: string, archiveId: string): Promise<boolean>
+  /** A removed encrypted placeholder can leave a saved pointer to an action. */
+  hasArchivedAction?(entityId: string, archiveId: string): Promise<boolean>
   pendingArchiveWrite?(entityId: string): Promise<boolean> | undefined
   /** Returns a check that the cache and the entity are still those of this call. */
   captureCacheRead(entityId: string): () => boolean
@@ -303,7 +304,9 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       candidate.from !== order.tiebreak.from || candidate.id !== row.id ||
       occupantConflict(candidate, row) || +candidate.timestamp !== order.timestamp ||
       !isMessageRow(candidate, row)) return false
-    if (pointer.identity.state === 'local' &&
+    // A placeholder with a room archive stamp already has the exact row
+    // discriminator in its order. Unstamped local rows still require an alias.
+    if (pointer.identity.state === 'local' && order.tiebreak.row === undefined &&
       !matchesMessageRowAlias(candidate.localRowRef, { ...row, occupantId: row.occupantId ?? candidate.occupantId })) return false
     const position = exactPosition(candidate, 'room')
     return position.tiebreak.kind === 'room' && position.tiebreak.id === order.tiebreak.id &&
@@ -324,7 +327,9 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
     const candidates = [...new Map(matches.map(message => [getRoomModerationId(message, ownBareJid()), message])).values()]
     if (candidates.length !== 1) return undefined
     const message = candidates[0]
-    return { stanzaId: message.stanzaId!, readPointer: { order: pointer.order, identity: makeReadPointer(message, 'room').identity } }
+    const { identity } = makeReadPointer(message, 'room')
+    if (identity.state !== 'addressable') return undefined
+    return { stanzaId: identity.archiveId, readPointer: { order: pointer.order, identity } }
   }
 
   const resolveChatPublishPosition = async (
@@ -934,12 +939,16 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
         const saved = publishableChatPointer(pointer)
         if (saved) {
           const unsafe = (row: PointerSource) => row.id === pointer.identity.messageId &&
-            (('encryptedPayload' in row && row.encryptedPayload) || isCorrectionStamp(row, saved.stanzaId))
+            (hasUnresolvedContent(row) || isCorrectionStamp(row, saved.stanzaId))
           if (!view.messages.some(unsafe) && !(view.lastMessage && unsafe(view.lastMessage))) {
             const matches = (row: PointerSource) => row.id === pointer.identity.messageId &&
               (row.ownArchiveId ?? row.stanzaId) === saved.stanzaId
-            if (view.messages.some(matches) || (view.lastMessage && matches(view.lastMessage)) ||
-                !await ports.isArchivedReaction?.(entityId, saved.stanzaId)) return saved
+            if (view.messages.some(matches) || (view.lastMessage && matches(view.lastMessage))) return saved
+            const [action, rows] = await Promise.all([
+              ports.hasArchivedAction?.(entityId, saved.stanzaId),
+              ports.loadStashedMarkerRows(entityId, saved.stanzaId),
+            ])
+            if (!action && !rows?.some(unsafe)) return saved
           }
         }
         return resolveChatPublishPosition(entityId, pointer, view)
@@ -947,7 +956,12 @@ export function createReadTracker(kind: ReadTrackerKind, ports: ReadTrackerPorts
       if (pointer.identity.state === 'addressable' && pointer.identity.unconfirmed === false &&
         pointer.identity.archiveScope?.roomJid === entityId &&
         pointer.identity.archiveScope.accountJid === ownBareJid() && getStorageScopeJid() === ownBareJid()) {
-        return { stanzaId: pointer.identity.archiveId, readPointer: pointer }
+        const id = pointer.identity.archiveId
+        const unsafe = (row: PointerSource) => row.stanzaId === id && (hasUnresolvedContent(row) || isCorrectionStamp(row, id))
+        if (view.messages.some(unsafe) || (view.lastMessage && unsafe(view.lastMessage))) return undefined
+        if (!view.messages.some(row => row.stanzaId === id) && view.lastMessage?.stanzaId !== id &&
+            (await ports.loadStashedMarkerRows(entityId, id))?.some(unsafe)) return undefined
+        return { stanzaId: id, readPointer: pointer }
       }
       return resolveRoomPublishPosition(entityId, pointer, view)
     },

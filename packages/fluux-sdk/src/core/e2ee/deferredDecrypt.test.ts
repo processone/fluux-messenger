@@ -752,6 +752,30 @@ describe('DeferredDecryptEngine', () => {
     })
   })
 
+  it.each([
+    ['reaction removal', [xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: 'target' })]],
+    ['retraction', [xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'target' })]],
+    ['correction', [xml('body', {}, 'fixed'), xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'target' })]],
+    ['preview', [xml('apply-to', { xmlns: 'urn:xmpp:fasten:0', id: 'target' },
+      xml('meta', { xmlns: 'http://www.w3.org/1999/xhtml', property: 'og:url', content: 'https://example.test/' }))]],
+  ] as const)('retires a pending room marker when decryption reveals a %s', async (_, children) => {
+    const roomJid = 'room@example.com'
+    const payload = serializePayloadEnvelope([...children])
+    vi.spyOn(manager, 'decryptArchive').mockResolvedValue({
+      plaintext: new TextEncoder().encode(payload),
+      senderDevice: { jid: roomJid, deviceId: 'test' },
+      securityContext: { protocolId: 'dummy-plaintext', trust: 'verified' },
+    })
+    const pending: StoredRoomMessage = { type: 'groupchat', roomJid, from: roomJid + '/Bob', nick: 'Bob', occupantId: 'bob',
+      id: 'action', originId: undefined, stanzaId: 'room-action', body: 'encrypted', timestamp: new Date(), isOutgoing: false,
+      encryptedPayload: DUMMY_PAYLOAD_XML }
+    stores.room.getAllRoomMessages.mockReturnValue([{ jid: roomJid, messages: [pending] }])
+    stores.room.getRoomPendingStanzaId!.mockReturnValue('room-action')
+    await engine.retryPending()
+    expect(stores.room.discardPurgedRemoteDisplayed).toHaveBeenCalledWith(roomJid, 'room-action')
+    expect(stores.room.updateMessage).not.toHaveBeenCalled()
+  })
+
   it('repairs another room row with the same client ID while a promoted correction recovers', async () => {
     vi.spyOn(manager, 'decryptArchive').mockResolvedValue({
       plaintext: new TextEncoder().encode('hello'),

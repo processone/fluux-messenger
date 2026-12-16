@@ -326,7 +326,15 @@ export class DeferredDecryptEngine {
           ))
           if (accountChanged()) return decryptedCount
           if (outcome.kind === 'decrypted') {
-            chatBindings.updateMessage(conversationId, msg, recoveredUpdates(msg, outcome, accountScope))
+            const updates = recoveredUpdates(msg, outcome, accountScope)
+            chatBindings.updateMessage(conversationId, msg, updates)
+            const marker = chatBindings.getConversationPendingStanzaId?.(conversationId)
+            if (marker && msg.ownArchiveId === marker && msg.ownArchiveBy === accountScope) {
+              const row = chatBindings.getMessage(conversationId, msg)
+              if (row?.ownArchiveId === marker && !row.encryptedPayload) await chatBindings.placeRemoteDisplayedRow?.(conversationId, marker, row,
+                () => !accountChanged() && chatBindings.getConversationPendingStanzaId?.(conversationId) === marker)
+              if (accountChanged()) return decryptedCount
+            }
             decryptedCount++
           } else if (outcome.kind === 'unavailable') {
             const updates = unavailableUpdates(msg, outcome)
@@ -362,8 +370,16 @@ export class DeferredDecryptEngine {
             manager, msg.encryptedPayload, msg.from, roomJid, 'room', undefined, msg,
           ))
           if (accountChanged()) return decryptedCount
-          if (outcome.kind === 'decrypted') {
+          if (outcome.kind === 'modification' && msg.stanzaId && roomBindings.getRoomPendingStanzaId?.(roomJid) === msg.stanzaId) {
+            roomBindings.discardPurgedRemoteDisplayed?.(roomJid, msg.stanzaId)
+          } else if (outcome.kind === 'decrypted') {
             roomBindings.updateMessage(roomJid, msg.id, recoveredUpdates(msg, outcome, accountScope))
+            if (msg.stanzaId && roomBindings.getRoomPendingStanzaId?.(roomJid) === msg.stanzaId) {
+              const row = roomBindings.getAllRoomMessages().find(room => room.jid === roomJid)?.messages
+                .find(row => row.stanzaId === msg.stanzaId)
+              if (row && !row.encryptedPayload) await roomBindings.placeRemoteDisplayedRow?.(roomJid, msg.stanzaId, row)
+              if (accountChanged()) return decryptedCount
+            }
             decryptedCount++
             roomsToRecount.add(roomJid)
           } else if (outcome.kind === 'unavailable') {
@@ -434,6 +450,10 @@ export class DeferredDecryptEngine {
           // in-memory sidebar preview would keep the "[OpenPGP-encrypted
           // message]" fallback. Heal it when this message IS the preview.
           stores.chat.refreshLastMessageContent?.(conversationId, msg, updates)
+          if (msg.ownArchiveId && msg.ownArchiveBy === accountScope &&
+              chatBindings.getConversationPendingStanzaId?.(conversationId) === msg.ownArchiveId) {
+            await chatBindings.resolvePendingRemoteDisplayedFromCache?.(conversationId)
+          }
           decryptedCount++
         } else if (outcome.kind === 'unavailable') {
           const unavailable = unavailableUpdates(msg, outcome)
@@ -578,6 +598,9 @@ export class DeferredDecryptEngine {
     if (outcome && !(archiveId && stores.chat.rememberArchiveSignalForRecovery && outcome.modification.type === 'reactions')) {
       this.applyChatModification(conversationId, selected, outcome.modification, stores.chat)
     } else stores.chat.removeMessage(conversationId, selected)
+    if (outcome && archiveId && !accountChanged()) {
+      stores.chat.discardPurgedRemoteDisplayed?.(conversationId, archiveId)
+    }
     await stores.chat.recomputeUnreadForConversation?.(conversationId, { allowActive: true })
     return true
   }
@@ -804,12 +827,15 @@ export class DeferredDecryptEngine {
         ...(unverified && { unverified: true as const }),
       }
       const correction = parseCorrectionSignal(stanza)
-      if (correction?.targetId && archiveMessage && !archiveMessage.isEdited) {
+      // A room retry carries the original row separately from the chat journal.
+      // An edit of a different row must not become a new readable message.
+      const source = archiveMessage ?? (messageContext === 'room' ? diagnosticMessage : undefined)
+      if (correction?.targetId && source && !source.isEdited) {
         return {
           kind: 'modification', stanza: stanza.toString(), securityContext, authoredAt: outcome.authoredAt,
           modification: { type: 'update', targetId: correction.targetId, authorOnly: true, updates: {
-            ...applyCorrection(stanza, body, '', { archiveId: archiveMessage.ownArchiveBy === scope.jid ? archiveMessage.ownArchiveId : undefined,
-              delayEl: xml('delay', { xmlns: NS_DELAY, stamp: archiveMessage.timestamp.toISOString() }),
+            ...applyCorrection(stanza, body, '', { archiveId: archiveMessage?.ownArchiveBy === scope.jid ? archiveMessage?.ownArchiveId : undefined,
+              delayEl: xml('delay', { xmlns: NS_DELAY, stamp: source.timestamp.toISOString() }),
               authoredAt: outcome.authoredAt }), securityContext,
           } },
         }

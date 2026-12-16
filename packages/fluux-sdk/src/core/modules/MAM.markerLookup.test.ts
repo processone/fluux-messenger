@@ -128,11 +128,26 @@ describe('MAM.lookUpArchivedMessage', () => {
     expect(await h.mam.lookUpArchivedMessage(PEER, false, 'a3')).toEqual({ kind: 'unknown' })
   })
 
+  it.each([false, true])('identifies actions separately from timeline rows (room=%s)', async room => {
+    for (const [action, child] of [
+      ['correction', xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: 'target' })],
+      ['reaction', xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: 'target' })],
+      ['retraction', xml('retract', { xmlns: 'urn:xmpp:message-retract:1', id: 'target' })],
+      ['link-preview', xml('apply-to', { xmlns: 'urn:xmpp:fasten:0', id: 'target' },
+        xml('meta', { xmlns: 'http://www.w3.org/1999/xhtml', property: 'og:url', content: 'https://example.test/' }))],
+    ] as const) {
+      const h = harness([{ archiveId: 'action', stamp: stamp(2), message: xml('message',
+        { from: room ? ROOM + '/peer' : PEER, to: ACCOUNT, type: room ? 'groupchat' : 'chat' }, child) }])
+      expect(await h.mam.lookUpArchivedMessage(room ? ROOM : PEER, room, 'action'))
+        .toEqual({ kind: 'found', timestamp: new Date(stamp(2)), action })
+    }
+  })
+
   it('reports found without a row for an entry this client does not display', async () => {
     const h = harness([chat('a1', 1), { archiveId: 'a2', stamp: stamp(2),
       message: xml('message', { from: PEER, type: 'chat', id: 'r' },
         xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: 'x' }, xml('reaction', {}, '👍'))) }])
-    expect(await h.mam.lookUpArchivedMessage(PEER, false, 'a2')).toEqual({ kind: 'found', timestamp: new Date(stamp(2)) })
+    expect(await h.mam.lookUpArchivedMessage(PEER, false, 'a2')).toEqual({ kind: 'found', timestamp: new Date(stamp(2)), action: 'reaction' })
   })
 
   it.each([

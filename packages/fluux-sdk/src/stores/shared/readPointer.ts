@@ -224,6 +224,12 @@ export function isCorrectionStamp(message: PointerSource, id: string): boolean {
   return revision.ids.includes(key) || revision.supersedes.includes(key)
 }
 
+/** A placeholder may turn out to be a modification of another row. */
+export function hasUnresolvedContent(row: PointerSource): boolean {
+  return !!(('encryptedPayload' in row && row.encryptedPayload) ||
+    ('unsupportedEncryption' in row && row.unsupportedEncryption))
+}
+
 /**
  * Build a pointer naming `message`. `kind` is required rather than guessed:
  * this module has no way to know whether it is serving a chat or a room, and
@@ -244,11 +250,10 @@ export function makeReadPointer(message: PointerSource, kind: 'chat' | 'room'): 
     ? getRoomModerationId({ ...message, roomJid: message.roomJid, from: message.from }) : undefined
   const archive = kind === 'chat' ? chatArchivePair(message) : undefined
   const archiveId = archive?.id ?? message.stanzaId
-  // A deferred encrypted placeholder may turn out to be a reaction. Keep
-  // its local order but wait for decryption before syncing its archive ID.
+  // Keep the local ordering even when the archive ID cannot be synced.
   return {
     order: exactPosition(message, kind),
-    identity: archiveId && !(kind === 'chat' && (('encryptedPayload' in message && message.encryptedPayload) || isCorrectionStamp(message, archiveId)))
+    identity: archiveId && !hasUnresolvedContent(message) && !isCorrectionStamp(message, archiveId)
       ? { state: 'addressable', ...localIdentity, archiveId, ...(archive ? { archiveBy: archive.by } : {}),
         ...(roomStanzaId ? { archiveScope: { roomJid: message.roomJid!, accountJid: getStorageScopeJid() } } : {}) }
       : { state: 'local', ...localIdentity },

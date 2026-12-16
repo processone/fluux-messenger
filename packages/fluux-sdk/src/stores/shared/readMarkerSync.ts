@@ -12,7 +12,7 @@ import { getStorageScopeJid } from '../../utils/storageScope'
 import type { NotificationMessage } from './notificationState'
 import * as notifState from './notificationState'
 import { mayAdvanceTo, exactPosition } from './readState'
-import { isCorrectionStamp, makeReadPointer, pointerRowRef, type ReadPointer } from './readPointer'
+import { hasUnresolvedContent, isCorrectionStamp, makeReadPointer, pointerRowRef, type ReadPointer } from './readPointer'
 import {
   chatArchivePair,
   findMessageRowIndex,
@@ -166,9 +166,11 @@ export function resolveRemoteDisplayed<T extends NotificationMessage & { stanzaI
 
   // The cache can still contain the stand-alone replacement that produced
   // an older client's marker. Its delivery time is not a read boundary.
-  if (kind === 'chat' && isCorrectionStamp(match, stanzaId)) {
+  if (isCorrectionStamp(match, stanzaId)) {
     return alreadyStashed ? { kind: 'clear-pending' } : { kind: 'unchanged' }
   }
+
+  if (hasUnresolvedContent(match)) return stash()
 
   const outcome = resolveAdvance(meta.readPointer, match, messages, meta, currentFirstNewMessageRow, kind, options.cacheAnswer ?? false)
   if (outcome === 'undecidable') return stash()

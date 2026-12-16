@@ -1396,7 +1396,7 @@ export const chatReadTracker = createReadTracker('chat', {
   },
   captureCacheRead: captureChatCacheRead,
   pendingArchiveWrite: conversationArchiveSaves.pending,
-  isArchivedReaction: (id, marker) => messageCache.isArchivedReaction(id, marker, getStorageScopeJid() ?? ''),
+  hasArchivedAction: async (id, marker) => !!await messageCache.getArchivedAction(id, marker, getStorageScopeJid() ?? ''),
   loadPublishCandidates: async (conversationId, pointer) => {
     if (!messageCache.isMessageCacheAvailable()) return null
     // `before` is exclusive, so probe one millisecond past the pointer to include the row sitting

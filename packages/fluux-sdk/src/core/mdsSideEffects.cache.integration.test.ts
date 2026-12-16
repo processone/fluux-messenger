@@ -364,9 +364,10 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
     const read = messageCache.readChatMessageByArchiveId
     let release!: () => void
     const hold = new Promise<void>(resolve => { release = resolve })
+    let flushing = false
     const cache = vi.spyOn(messageCache, 'readChatMessageByArchiveId').mockImplementation(async (jid, id) => {
       const answer = await read(jid, id)
-      if (stage === 'cache read' && id === first.stanzaId) await hold
+      if (flushing && stage === 'cache read' && id === first.stanzaId) await hold
       return answer
     })
     if (stage === 'publish IQ') client.internal.mds.publishDisplayed.mockImplementationOnce(() => hold)
@@ -391,6 +392,8 @@ describe('mdsSideEffects real IndexedDB cache integration', () => {
         client._emit('read:displayed-synced', { conversationId: EXACT_CHAT, stanzaId: nodeId })
         await store.resolvePendingRemoteDisplayedFromCache(EXACT_CHAT)
       }
+      cache.mockClear()
+      flushing = true
       await vi.advanceTimersByTimeAsync(1_500)
       if (stage === 'cache read') expect(cache).toHaveBeenCalledWith(EXACT_CHAT, first.stanzaId)
       const alreadySent = stage === 'publish IQ' ? [[EXACT_CHAT, first.stanzaId, OWN_BARE]] : []

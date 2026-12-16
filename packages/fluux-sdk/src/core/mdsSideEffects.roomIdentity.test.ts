@@ -86,6 +86,19 @@ it.each(['resident', 'preview', 'cache'] as const)('does not publish unread B fo
   expect(publisher.publishDisplayed).toHaveBeenCalledTimes(1)
 })
 
+it('publishes the same room row only once its encrypted content is resolved', async () => {
+  const confirmed = row('encrypted', 1000)
+  const locked = { ...confirmed, encryptedPayload: 'locked' }
+  roomStore.setState({ messages: new Map([[ROOM, [locked]]]) })
+  pointer(makeReadPointer(locked, 'room'))
+  const publisher = startPublisher()
+  await drain()
+  expect(publisher.publishDisplayed).not.toHaveBeenCalled()
+  roomStore.setState({ messages: new Map([[ROOM, [confirmed]]]) })
+  await drain()
+  expect(publisher.publishDisplayed.mock.calls).toEqual([[ROOM, 'encrypted', ROOM]])
+})
+
 it('withholds a local pointer until its archive entry is actually read', async () => {
   const a = row(undefined, 1000)
   const b = row('foreign', 2000)
