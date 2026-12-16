@@ -46,6 +46,7 @@ export interface CatchUpHistoryOptions {
 }
 
 export interface ChatReadContextControls {
+  trace?: import('../diagnostics/chatOpen').ChatOpenTrace
   /** Keep the existing walk and its cursor; only a user opening may take another page. */
   nextPage(): Promise<boolean>
 }

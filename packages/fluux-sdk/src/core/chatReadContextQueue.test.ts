@@ -76,9 +76,13 @@ describe('direct-chat opening archive work (FLM-1708)', () => {
     const reply = deferred()
     const f = fixture(async (id, controls) => {
       if (id !== carol.id) return
+      controls.trace?.({ phase: 'lookup' })
       pages.push('archive-departure')
       await reply.held
-      if (await controls.nextPage()) pages.push('archive-platform')
+      if (await controls.nextPage()) {
+        controls.trace?.({ phase: 'iq', query: 'forward' })
+        pages.push('archive-platform')
+      }
     })
     try {
       f.readyCache()
@@ -87,13 +91,14 @@ describe('direct-chat opening archive work (FLM-1708)', () => {
       reply.release()
       await vi.advanceTimersByTimeAsync(0)
       expect(pages).toEqual(['archive-departure'])
-      const waiter = { signal: new AbortController().signal, current: () => true }
+      const waiter = { signal: new AbortController().signal, current: () => true, trace: vi.fn() }
       f.select(carol.id)
       f.queue.reserve(carol, waiter)
       await vi.advanceTimersByTimeAsync(5001)
       expect(f.starts).toEqual([carol.marker])
       const click = f.queue.open(carol, waiter)
       await click
+      expect(waiter.trace.mock.calls).toEqual([[{ phase: 'iq', query: 'forward' }]])
       expect(f.starts.filter(marker => marker === carol.marker)).toEqual([carol.marker])
       expect(pages).toEqual(['archive-departure', 'archive-platform'])
       expect(f.applied.filter(marker => marker === carol.marker)).toEqual([carol.marker])

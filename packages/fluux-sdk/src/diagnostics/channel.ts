@@ -264,11 +264,12 @@ export interface BadgeDecisionDiagnostic {
 }
 
 export interface ChatOpenStageDiagnostic {
+  detail?: import('./chatOpen').ChatOpenDetail
   kind: 'chat-open-stage'
   /** Correlates stages without carrying a conversation identity. */
   activation: number
   stage: 'start' | 'cache-start' | 'cache-end' | 'context-start' | 'context-end'
-    | 'archive-start' | 'archive-end' | 'activate' | 'cancel'
+    | 'archive-start' | 'archive-end' | 'archive-detail' | 'activate' | 'cancel'
 }
 
 export type DiagnosticEvent =
@@ -292,7 +293,7 @@ type DiagnosticIsolators = {
 }
 
 const diagnosticIsolators: DiagnosticIsolators = {
-  'chat-open-stage': (event) => ({ ...event }),
+  'chat-open-stage': (event) => event.detail ? { ...event, detail: { ...event.detail } } : { ...event },
   'badge-decision': (event) => ({ ...event }),
   'application-stanza-out': (event) => ({
     kind: event.kind,

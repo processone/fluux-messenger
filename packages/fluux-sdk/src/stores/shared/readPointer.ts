@@ -39,6 +39,7 @@ import { mayAdvanceTo, exactPosition, refreshedRoomReplayPosition, roomRowOrderE
 import { chatArchivePair, isMessageRow, messageRowRef, type MessageRowRef } from '../../utils/messageIdentity'
 import { getRoomModerationId } from '../../utils/roomStanzaId'
 import { getStorageScopeJid } from '../../utils/storageScope'
+import type { MessageImplState } from '../../core/types/message-internal'
 import type { JoinHistoryOrder, JoinHistoryPosition } from '../../core/types/roomHistoryOrder'
 import type {
   CacheOrderKey,
@@ -100,7 +101,8 @@ export interface SerializedReadPointer {
 }
 
 /** The minimal message shape a pointer can be built from. */
-export interface PointerSource extends Pick<MessageRowRef, 'ownArchiveId' | 'ownArchiveBy'> {
+export interface PointerSource extends Pick<MessageRowRef, 'ownArchiveId' | 'ownArchiveBy'>,
+  Pick<MessageImplState, 'correctionRevision' | 'correctionStanzaIds'> {
   localRowRef?: MessageRowRef
   roomJid?: string
   unconfirmed?: boolean
@@ -211,6 +213,17 @@ export function resolveRoomReadPointerOrder(
   return { order, identity: pointer.identity }
 }
 
+// When the original is missing, a live replacement retains its own archive
+// stamp for cache identity. XEP-0490 cannot use that signal as a timeline row.
+// An edited original still has its own distinct, publishable archive stamp.
+export function isCorrectionStamp(message: PointerSource, id: string): boolean {
+  const revision = message.correctionRevision
+  if (message.correctionStanzaIds?.includes(id) || revision?.legacyStanzaIds?.includes(id)) return true
+  if (!revision) return false
+  const key = `stanza:${id}`
+  return revision.ids.includes(key) || revision.supersedes.includes(key)
+}
+
 /**
  * Build a pointer naming `message`. `kind` is required rather than guessed:
  * this module has no way to know whether it is serving a chat or a room, and
@@ -233,7 +246,7 @@ export function makeReadPointer(message: PointerSource, kind: 'chat' | 'room'): 
   const archiveId = archive?.id ?? message.stanzaId
   return {
     order: exactPosition(message, kind),
-    identity: archiveId
+    identity: archiveId && !(kind === 'chat' && isCorrectionStamp(message, archiveId))
       ? { state: 'addressable', ...localIdentity, archiveId, ...(archive ? { archiveBy: archive.by } : {}),
         ...(roomStanzaId ? { archiveScope: { roomJid: message.roomJid!, accountJid: getStorageScopeJid() } } : {}) }
       : { state: 'local', ...localIdentity },

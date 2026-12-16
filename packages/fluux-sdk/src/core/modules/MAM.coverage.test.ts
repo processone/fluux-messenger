@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import 'fake-indexeddb/auto'
 import { IDBFactory } from 'fake-indexeddb'
 import { xml, type Element } from '@xmpp/client'
+import { subscribeDiagnostics, type ChatOpenStageDiagnostic } from '../../diagnostics/channel'
 import { MAM } from './MAM'
 import type { ModuleDependencies } from './BaseModule'
 import { createMockStores, createMockStoreRefs } from '../test-utils'
@@ -26,7 +27,7 @@ const ROOM = 'room@conference.example.test'
 const PEER = 'peer@example.test'
 const SELF = 'me@example.test'
 type Kind = 'room' | 'chat'
-type Entry = { id: string; at: number; body?: string; reaction?: boolean | string; stanzaAlias?: string; from?: string }
+type Entry = { id: string; at: number; body?: string; correction?: string; reaction?: boolean | string; stanzaAlias?: string; from?: string }
 type Page = { entries: Entry[]; complete?: boolean; missingFin?: boolean; missingCursor?: boolean; wait?: () => Promise<void> }
 const first: Entry = { id: 'first', at: 2000, body: 'First message' }
 const latest: Entry = { id: 'latest', at: 3000, body: 'Latest message' }
@@ -120,6 +121,7 @@ function harness(kind: Kind) {
               xml('message', { xmlns: 'jabber:client', from: entry.from ?? row(entry).from, to: SELF,
                 type: kind === 'room' ? 'groupchat' : 'chat', id: entry.id },
               ...(entry.stanzaAlias ? [xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by: SELF, id: entry.stanzaAlias })] : []),
+              ...(entry.correction ? [xml('replace', { xmlns: 'urn:xmpp:message-correct:0', id: entry.correction })] : []),
               ...(entry.body ? [xml('body', {}, entry.body)]
                 : entry.reaction ? [xml('reactions', { xmlns: 'urn:xmpp:reactions:0', id: typeof entry.reaction === 'string' ? entry.reaction : 'archive-latest' }, xml('reaction', {}, '👍'))]
                 : [xml('received', { xmlns: 'urn:xmpp:chat-markers:0', id: 'acknowledged-message' })]))))))
@@ -168,9 +170,11 @@ function harness(kind: Kind) {
       chatStore.getState().setActiveConversation(null)
       chatStore.getState().applyRemoteDisplayed(id, marker)
       const openingConnection = connection
-      const unregister = registerChatReadContextLoader(() => true, async (chat, target, isCurrent, deadline) => {
+      const unregister = registerChatReadContextLoader(() => true, async (chat, target, isCurrent, deadline, trace) => {
         try {
-          await mam.loadConversationReadContext(chat, target, isCurrent, () => connection === openingConnection, deadline)
+          const apply = await mam.loadConversationReadContext(chat, target, isCurrent, () => connection === openingConnection,
+            deadline, { nextPage: async () => true, trace })
+          if (typeof apply === 'function') await apply(isCurrent)
         } catch (error) {
           if (isCurrent() && !(error instanceof Error && ['item-not-found', 'Could not save the archive context page'].includes(error.message))) throw error
         }
@@ -187,6 +191,30 @@ function harness(kind: Kind) {
     },
   }
 }
+
+it('labels repeated context cursors and reports whether the marker survived the write', async () => {
+  const h = harness('chat')
+  const events: ChatOpenStageDiagnostic[] = []
+  const stop = subscribeDiagnostics(event => {
+    if (event.kind === 'chat-open-stage') events.push(event)
+  }, { kinds: ['chat-open-stage'] })
+  try {
+    h.failNextContextWrite()
+    await h.openAtArchiveMarker('archive-first', [{ entries: [] }, { entries: [first] }, { entries: [latest], complete: true }])
+    await h.openAtArchiveMarker('archive-first', [{ entries: [latest], complete: true }])
+    const steps = events.flatMap(event => event.detail ? [event.detail] : [])
+    const queries = steps.filter(step => step.phase === 'iq')
+    expect(queries.map(q => q.query)).toEqual(['before', 'oldest', 'forward', 'forward'])
+    expect(queries[0].cursor).toEqual(expect.any(Number))
+    expect(queries[2].cursor).toBe(queries[0].cursor)
+    expect(queries[3].cursor).toBe(queries[2].cursor)
+    expect(steps.filter(s => s.phase === 'marker').map(s => s.result)).toEqual(['pending', 'resolved'])
+    expect(steps.map(s => s.result)).toContain('save-failed')
+    expect(JSON.stringify(events)).not.toMatch(/archive-first|@example|First message/)
+  } finally {
+    stop()
+  }
+})
 
 it('opens after the exact archive entry when its stanza alias differs (FLM-1479)', async () => {
   const h = harness('chat')
@@ -234,6 +262,22 @@ it('lets a click fetch context after a healthy speculative page expires parked (
   const after = h.sent.map(iq => iq.getChild('query', NS)?.getChild('set', 'http://jabber.org/protocol/rsm')?.getChildText('after'))
   expect(after.filter(Boolean)).toEqual(['archive-first', 'archive-first'])
   expect(chatStore.getState().firstNewMessageMarkers.get(PEER)?.id).toBe(latest.id)
+})
+
+it('retires a verified correction marker without advancing the pointer or probing again on redelivery', async () => {
+  const h = harness('chat')
+  await h.query([{ entries: [first], complete: true }])
+  await vi.waitFor(() => expect(h.coverage()?.topId).toBe('archive-first'))
+  h.read(first)
+  const pointer = h.pointer()
+  const edit = { id: 'edit', at: 4000, body: 'Meet at two', correction: first.id }
+  await h.openAtArchiveMarker('archive-edit', [{ entries: [latest] }, { entries: [edit] }])
+  expect(h.sent).toHaveLength(3)
+  expect(chatStore.getState().conversationMeta.get(PEER)?.pendingRemoteDisplayedStanzaId).toBeUndefined()
+  await h.openAtArchiveMarker('archive-edit', [])
+  expect(h.sent).toHaveLength(3)
+  expect(h.pointer()).toEqual(pointer)
+  expect(await h.cached(edit)).toBeNull()
 })
 
 it('retires a verified wrong-chat marker without reprobing it on redelivery (FLM-1708)', async () => {

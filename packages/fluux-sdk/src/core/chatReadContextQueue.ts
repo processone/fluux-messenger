@@ -5,7 +5,7 @@ const SPECULATIVE_LIMIT = 2
 const SPECULATIVE_DEADLINE_MS = 5_000
 
 type Target = { id: string; marker: string }
-type Waiter = { current: () => boolean; signal: AbortSignal }
+type Waiter = { current: () => boolean; signal: AbortSignal; trace?: ChatReadContextControls['trace'] }
 type Stop = 'ready' | 'unavailable' | 'invalidated' | 'deadline'
 type Ports = {
   current: () => boolean
@@ -67,6 +67,8 @@ export function createChatReadContextQueue(ports: Ports) {
     const started = Promise.resolve().then(() => {
       if (!stillWanted(job) || job.abort.signal.aborted) return
       return ports.load(target, () => stillWanted(job), job.abort.signal, {
+        // A click can adopt an in-flight prefetch. Only trace work while it waits.
+        trace: detail => job.adopt?.trace?.(detail),
         async nextPage() {
           if (!job.released && !job.abort.signal.aborted) await new Promise<void>(resolve => { job.next = resolve })
           job.next = undefined

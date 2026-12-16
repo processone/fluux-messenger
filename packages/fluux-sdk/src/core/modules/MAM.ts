@@ -1,3 +1,4 @@
+import { cursorLabel, type ChatOpenTrace } from '../../diagnostics/chatOpen'
 import { badgeMessageKey } from '../../diagnostics/badgeIdentity'
 import { isStandaloneRoomReadMarker } from './RoomReadMarkers'
 /**
@@ -186,6 +187,7 @@ type ChatReadAnchor =
   | { kind: 'found'; row: Message }
   | { kind: 'absent' }
   | { kind: 'wrong-chat' }
+  | { kind: 'correction' }
   | { kind: 'unavailable' }
 
 const CHAT_READ_ANCHOR_LIMIT = 128
@@ -578,13 +580,14 @@ export class MAM extends BaseModule {
 
   private async queryConversationArchive(
     options: HistoryQueryOptions,
-    readContext?: { anchor: Message; isCurrent: () => boolean; rejectAnchor: () => void; controls?: ChatReadContextControls; countPage?: () => void },
+    readContext?: { anchor: Message; isCurrent: () => boolean; rejectAnchor: () => void; controls?: ChatReadContextControls; countPage?: () => void; trace?: ChatOpenTrace },
   ): Promise<HistoryResult> {
     const session = this.captureQuery()
     const requestId = generateUUID()
     const { with: withJid, max = 50, before = '', start, end, after, preserveGapMarker, dateLookup, maxAutoPages: maxAutoPagesOpt, walkOriginTs, healGapsOnly } = options
     const conversationId = getBareJid(withJid)
     if (dateLookup && !start) throw new Error('Date lookup needs a start')
+    const trace = readContext?.trace
     const detached = dateLookup || readContext !== undefined
     const assertCurrent = () => {
       session.assertCurrent()
@@ -703,9 +706,13 @@ export class MAM extends BaseModule {
           let response: Element
           try {
             readContext?.countPage?.()
+            trace?.({ phase: 'iq', query: 'forward', max, cursor: currentAfter ? cursorLabel(currentAfter) : undefined })
             response = await this.deps.sendIQ(iq)
+            trace?.({ phase: 'parse-decrypt', rows: rawEntries.length,
+              result: response.getChild('fin', NS_MAM) ? undefined : 'missing-fin' })
             assertCurrent()
           } catch (iqError) {
+            trace?.({ phase: 'finish', result: isItemNotFoundError(iqError) ? 'item-not-found' : 'error' })
             // A late rejection invalidates the cursor evidence, not the canceled opening.
             if (readContext && page === 0 && isItemNotFoundError(iqError)) readContext.rejectAnchor()
             assertCurrent()
@@ -838,6 +845,7 @@ export class MAM extends BaseModule {
 
       // Resolve every collected modification against the full message set in a
       // single pass (so cross-page corrections/reactions land), then emit.
+      trace?.({ phase: 'modifications' })
       const unresolved = await this.applyModifications(allMessages, modifications, chatMessageAuthor, undefined, undefined,
         (id, actor) => this.deps.stores?.chat.resolveCorrectionReferences?.(conversationId, id, actor))
       assertCurrent()
@@ -855,17 +863,21 @@ export class MAM extends BaseModule {
         unresolved.corrections = []
         unresolved.retractions = []
       }
+      trace?.({ phase: 'reconcile' })
       const reconciled = await this.deps.stores?.chat.reconcileHistoryMessages?.(allMessages)
       assertCurrent()
       if (reconciled) allMessages.splice(0, allMessages.length, ...reconciled)
       if (detached) {
         // Keep seams around an isolated landing page instead of certifying the surrounding archive.
+        trace?.({ phase: 'save', rows: allMessages.length })
         if (allMessages.length > 0 && !await this.deps.stores?.chat.saveDateLookupPage?.(
           conversationId, allMessages, end === undefined && isComplete,
           ...(readContext ? [readContext.isCurrent] as const : [] as const),
         )) {
+          trace?.({ phase: 'finish', result: 'save-failed' })
           throw new Error('Could not save the archive context page')
         }
+        trace?.({ phase: 'finish', result: 'saved' })
         assertCurrent()
         this.emitUnresolvedChatModifications(conversationId, unresolved)
         return { messages: allMessages, complete: isComplete, page: lastPage }
@@ -936,6 +948,7 @@ export class MAM extends BaseModule {
     conversationId: string, marker: string, activationCurrent: () => boolean, connectionCurrent = () => true,
     deadline?: AbortSignal, controls?: ChatReadContextControls,
   ): Promise<ChatReadContextResult> {
+    const trace = controls?.trace
     const session = this.captureQuery()
     const sessionCurrent = () => session.isCurrent() && connectionCurrent()
     const targetCurrent = () => sessionCurrent() && activationCurrent()
@@ -970,15 +983,17 @@ export class MAM extends BaseModule {
     if (controls) logInfo('Chat read context: provider started')
     deadline?.addEventListener('abort', deadlineExpired, { once: true })
     try {
+      const previous = evidence
       let anchor = evidence?.anchor
       if (!anchor || (anchor.kind === 'unavailable' && !coolingDown())) {
-        anchor = await this.findChatReadAnchor(conversationId, marker, own, isCurrent, () => { probes++ })
+        anchor = await this.findChatReadAnchor(conversationId, marker, own, isCurrent, () => { probes++ }, trace)
         if (!isCurrent()) return
         remember(anchor, anchor.kind === 'unavailable')
       }
+      trace?.({ phase: 'anchor', result: anchor.kind, reused: previous === evidence })
       outcome = anchor.kind
       if (anchor.kind === 'unavailable') return controls ? 'unavailable' : undefined
-      if (anchor.kind === 'absent' || anchor.kind === 'wrong-chat') {
+      if (anchor.kind !== 'found') {
         const discard = () => { if (sessionCurrent()) chat?.discardPurgedRemoteDisplayed?.(conversationId, marker, sessionCurrent) }
         if (controls) return current => { if (current()) discard() }
         discard()
@@ -986,6 +1001,7 @@ export class MAM extends BaseModule {
       }
       const row = anchor.row
       if (await chat?.resolveReadContextBehindBoundary?.(conversationId, marker, row, !controls, isCurrent)) {
+        trace?.({ phase: 'finish', result: 'boundary' })
         outcome = 'covered-by-local-boundary'
         if (controls) return async current => {
           if (sessionCurrent()) await chat?.placeRemoteDisplayedRow?.(conversationId, marker, row, () => sessionCurrent() && current())
@@ -993,11 +1009,12 @@ export class MAM extends BaseModule {
         return
       }
       if (!isCurrent() || coolingDown()) {
+        if (isCurrent()) trace?.({ phase: 'finish', result: 'cooldown' })
         outcome = 'unavailable'
         return controls ? 'unavailable' : undefined
       }
       const context = await this.queryConversationArchive({ with: conversationId, after: marker, max: MAM_CATCHUP_BACKWARD_MAX }, {
-        anchor: row, isCurrent, countPage: () => { pages++ },
+        anchor: row, isCurrent, trace, countPage: () => { pages++ },
         controls: controls && {
           async nextPage() {
             waitingForAdoption = true
@@ -1027,10 +1044,10 @@ export class MAM extends BaseModule {
   }
 
   private async findChatReadAnchor(
-    conversationId: string, marker: string, own: string, isCurrent: () => boolean, countProbe: () => void,
+    conversationId: string, marker: string, own: string, isCurrent: () => boolean, countProbe: () => void, trace?: ChatOpenTrace,
   ): Promise<ChatReadAnchor> {
     const unavailable: ChatReadAnchor = { kind: 'unavailable' }
-    const found = await this.findArchivedEntry(conversationId, false, marker, undefined, isCurrent, countProbe)
+    const found = await this.findArchivedEntry(conversationId, false, marker, undefined, isCurrent, countProbe, trace)
     if (!isCurrent() || found.kind === 'unknown') return unavailable
     if (found.kind === 'absent') return found
     // RSM resolves the ID in the account archive, not in the peer's filtered view.
@@ -1045,6 +1062,9 @@ export class MAM extends BaseModule {
     if (!timestamp || !Number.isFinite(+timestamp)) return unavailable
     await this.decryptArchiveEntryIfNeeded(entry.messageEl, conversationId, 'chat', timestamp, entry.archiveId)
     if (!isCurrent()) return unavailable
+    // Older clients could publish the archive ID of an edit. It will never
+    // materialize as a timeline row, and its time cannot prove the original was read.
+    if (parseCorrectionSignal(entry.messageEl)?.targetId) return { kind: 'correction' }
     const row = this.parseArchiveMessage(entry.forwarded, conversationId, entry.archiveId)
     return row?.ownArchiveId === marker && row.ownArchiveBy === own ? { kind: 'found', row } : unavailable
   }
@@ -3784,19 +3804,19 @@ export class MAM extends BaseModule {
     archiveId: string,
     signal?: AbortSignal,
     isCurrent = () => true,
-    countProbe?: () => void,
+    countProbe?: () => void, trace?: ChatOpenTrace,
   ): Promise<{ kind: 'found'; entry: RawArchiveEntry; page: RawArchiveEntry[] } | { kind: 'absent' } | { kind: 'unknown' }> {
     signal?.throwIfAborted()
     if (!isCurrent()) return { kind: 'unknown' }
     countProbe?.()
-    let result = await this.queryOneArchivedEntry(entityId, isRoom, { before: archiveId }, 1, signal)
+    let result = await this.queryOneArchivedEntry(entityId, isRoom, { before: archiveId }, 1, signal, undefined, trace)
     if (!isCurrent()) return { kind: 'unknown' }
     if (result.kind !== 'page') return result
     // A server must not return the cursor itself for `before`, but when one does, it is the answer.
     if (!result.entries.some((e) => e.archiveId === archiveId)) {
       const predecessor = result.entries.at(-1)?.archiveId
       countProbe?.()
-      result = await this.queryOneArchivedEntry(entityId, isRoom, predecessor ? { after: predecessor } : {}, 1, signal)
+      result = await this.queryOneArchivedEntry(entityId, isRoom, predecessor ? { after: predecessor } : {}, 1, signal, undefined, trace)
       // The predecessor itself vanished between the two queries: that says nothing about the target.
       if (result.kind !== 'page') return { kind: 'unknown' }
     }
@@ -3819,6 +3839,7 @@ export class MAM extends BaseModule {
     max = 1,
     signal?: AbortSignal,
     start?: string,
+    trace?: ChatOpenTrace,
   ): Promise<{ kind: 'page'; entries: RawArchiveEntry[]; complete: boolean; count?: number } | { kind: 'absent' } | { kind: 'unknown' }> {
     signal?.throwIfAborted()
     const session = this.captureQuery()
@@ -3846,9 +3867,14 @@ export class MAM extends BaseModule {
     let response: Element | undefined
     try {
       signal?.throwIfAborted()
+      trace?.({ phase: 'iq', query: cursor.before ? 'before' : cursor.after ? 'after' : 'oldest', max,
+        cursor: cursor.before || cursor.after ? cursorLabel(cursor.before ?? cursor.after!) : undefined })
       response = await this.deps.sendIQ(iq)
+      trace?.({ phase: 'parse-decrypt', rows: entries.length,
+        result: response.getChild('fin', NS_MAM) ? undefined : 'missing-fin' })
       signal?.throwIfAborted()
     } catch (error) {
+      trace?.({ phase: 'finish', result: isItemNotFoundError(error) ? 'item-not-found' : 'error' })
       signal?.throwIfAborted()
       return isItemNotFoundError(error) && (cursor.before ?? cursor.after) !== undefined
         ? { kind: 'absent' }
