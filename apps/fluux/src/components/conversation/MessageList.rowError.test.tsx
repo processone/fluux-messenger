@@ -53,4 +53,25 @@ describe('MessageList row isolation', () => {
     expect(broken?.querySelector('[data-testid="message-render-error"]')).not.toBeNull()
     expect(container.querySelectorAll('[data-testid="message-render-error"]')).toHaveLength(1)
   })
+
+  // FLM-6 finding: the virtualizer renders the list several times per arrival with unchanged rows.
+  it('does not re-render rows when the list re-renders with the same renderMessage', () => {
+    const messages = createTestMessages(5)
+    const renderMessage = vi.fn((m: { id: string }) => <p>{m.id}</p>)
+    const view = render(
+      <MessageList messages={messages} conversationId="row-memo-conv" renderMessage={renderMessage} staticMode />,
+    )
+    const afterMount = renderMessage.mock.calls.length
+    expect(afterMount).toBeGreaterThanOrEqual(5)
+
+    view.rerender(
+      <MessageList messages={messages} conversationId="row-memo-conv" renderMessage={renderMessage} staticMode />,
+    )
+    expect(renderMessage.mock.calls.length).toBe(afterMount)
+
+    view.rerender(
+      <MessageList messages={messages} conversationId="row-memo-conv" renderMessage={(m) => renderMessage(m)} staticMode />,
+    )
+    expect(renderMessage.mock.calls.length).toBe(afterMount + 5)
+  })
 })

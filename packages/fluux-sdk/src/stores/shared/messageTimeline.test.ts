@@ -53,6 +53,40 @@ const cfg = {
 }
 
 describe('messageTimeline', () => {
+  describe('appendLive identity lookup', () => {
+    // Intent (FLM-6 spec item 1): a live arrival costs the same at any conversation size.
+    // The count of key reads is the size-dependent work; a scan reads every held message's keys.
+    it('reads no held message keys once the window is indexed, however many are held', () => {
+      const reads = (held: number) => {
+        let counted = 0
+        const counting = { ...cfg, windowSize: 10_000, getKeys: (m: TestMsg) => { counted++; return getKeys(m) } }
+        let resident: TestMsg[] = []
+        for (let i = 0; i < held; i++) {
+          const result = appendLive(resident, msg(`m${i}`, new Date(Date.UTC(2024, 0, 1) + i * 1000).toISOString(), { stanzaId: `s${i}` }), true, counting)
+          if (result.kind === 'appended') resident = result.messages
+        }
+        counted = 0
+        const result = appendLive(resident, msg('live', '2025-01-01T00:00:00Z', { stanzaId: 'live-s' }), true, counting)
+        expect(result.kind).toBe('appended')
+        return counted
+      }
+      expect(reads(2000)).toBe(reads(50))
+    })
+
+    it('keeps finding duplicates across arrivals and after the window drops old rows', () => {
+      const windowed = { ...cfg, windowSize: 3 }
+      let resident: TestMsg[] = []
+      for (let i = 1; i <= 5; i++) {
+        const result = appendLive(resident, msg(`m${i}`, `2024-01-15T10:0${i}:00Z`, { stanzaId: `s${i}` }), true, windowed)
+        if (result.kind === 'appended') resident = result.messages
+      }
+      expect(resident.map((m) => m.id)).toEqual(['m3', 'm4', 'm5'])
+      // m5 is held, so its copy is a duplicate; m1 was dropped, so its copy is new again.
+      expect(appendLive(resident, msg('m5', '2024-01-15T10:05:00Z', { stanzaId: 's5' }), true, windowed).kind).toBe('duplicate-unchanged')
+      expect(appendLive(resident, msg('m1', '2024-01-15T10:06:00Z', { stanzaId: 's1' }), true, windowed).kind).toBe('appended')
+    })
+  })
+
   describe('appendLive', () => {
     it('appends and trims to the window bound at the live edge', () => {
       const resident = [msg('m1', '2024-01-15T10:01:00Z'), msg('m2', '2024-01-15T10:02:00Z'), msg('m3', '2024-01-15T10:03:00Z')]
