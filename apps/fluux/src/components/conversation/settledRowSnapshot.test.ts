@@ -10,7 +10,8 @@ function scrollerWith(rows: Array<{ index: string; height: number }>): HTMLEleme
   for (const { index, height } of rows) {
     const el = document.createElement('div')
     el.setAttribute('data-index', index)
-    Object.defineProperty(el, 'offsetHeight', { get: () => height, configurable: true })
+    Object.defineProperty(el, 'offsetHeight', { get: () => Math.round(height) })
+    el.getBoundingClientRect = () => new DOMRect(0, 0, 600, height)
     spacer.appendChild(el)
   }
   scroller.appendChild(spacer)
@@ -20,6 +21,11 @@ function scrollerWith(rows: Array<{ index: string; height: number }>): HTMLEleme
 const items = [{ key: 'm1' }, { key: 'm2' }, { key: 'date:2026-07-13' }]
 
 describe('collectSettledRowHeights', () => {
+  it('preserves fractional row heights across conversation switches', () => {
+    const scroller = scrollerWith([{ index: '0', height: 203.578125 }])
+    expect(collectSettledRowHeights(scroller, items, 100).get('m1@100')).toBe(203.578125)
+  })
+
   it('maps each mounted row to its height-cache key at the given scale', () => {
     const scroller = scrollerWith([
       { index: '0', height: 84 },

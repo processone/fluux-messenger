@@ -1385,18 +1385,15 @@ export function useMessageListScroll({
     const scroller = scrollerRef.current
     commit()
     observeViewportGeometry(id)
-    const current = controller?.snapshot().active
     if (controller?.hasInteractionHold()) {
       if (!commitInteractionQuickReaction()) reconcileMessageTargetAfterResize()
-    } else if (
-      active?.conversationId === id && active.source.kind === 'ambient-live-edge' &&
-      active.source.reason === 'interaction-release' && current?.request === active &&
-      current.phase.kind !== 'paused-user-input' && scroller && scrollerRef.current === scroller &&
-      getDistanceFromBottom(scroller) > 1
-    ) {
-      // Positioned rows can expand the scroll range before the spacer's height write. Use the
-      // release request, not the pre-write distance, and don't re-arm follow after reader takeover.
-      live.reconcileLiveEdge('interaction-release', false)
+    } else if (active?.conversationId === id && scroller && scrollerRef.current === scroller) {
+      controller?.reconcileAfterLayout({
+        request: active,
+        following: isAtBottomRef.current,
+        distanceFromBottom: () => getDistanceFromBottom(scroller),
+        onRelease: () => live.reconcileLiveEdge('interaction-release', false),
+      })
     }
   })
 

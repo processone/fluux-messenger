@@ -493,11 +493,11 @@ export function MessageList<T extends BaseMessage>({
   // so the cache keeps the row's TRANSIENT (pre-settle) height. On the next entry the seed is that
   // transient value, the visible rows reflow to their real height right after the first paint, and the
   // bottom-pin re-asserts: a one-time content jump (visible on WebKit, smooth on Chromium). Reading
-  // each mounted row's live offsetHeight here — when it is fully settled in the DOM — overrides the
+  // each mounted row's fractional height here — when it is fully settled in the DOM — overrides the
   // transient with the settled value, so the NEXT seed matches the render and there is no reflow.
   //
   // useLayoutEffect (not useEffect) so the cleanup runs during the unmount commit while the rows are
-  // still attached (a passive cleanup runs after the DOM is removed → offsetHeight would read 0). Reads
+  // still attached (a passive cleanup runs after the DOM is removed → the height would read 0). Reads
   // only, once per switch (~window+overscan rows). Keyed via data-index → virtualItems[i].key, so it
   // covers every mounted row kind (messages, date separators, footer), matching the seed's key space.
   //
