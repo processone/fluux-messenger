@@ -254,6 +254,8 @@ mod linux_deep_link;
 // DBus probe inside is Linux-only).
 mod linux_tray;
 mod window_behavior;
+#[cfg(target_os = "windows")]
+mod windows_tray;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 const MAIN_TRAY_ID: &str = "fluux-main-tray";
@@ -1685,6 +1687,8 @@ fn main() {
             get_tray_status,
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             set_keep_in_tray,
+            #[cfg(target_os = "windows")]
+            windows_tray::set_tray_unread,
             openpgp::openpgp_ensure_key,
             openpgp::openpgp_prewarm,
             openpgp::openpgp_encrypt,
@@ -1721,9 +1725,17 @@ fn main() {
             startup_recovery::macos::startup_cleanup_complete
         ])
         .on_page_load(move |webview, payload| {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "windows"))]
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                #[cfg(target_os = "macos")]
                 startup_recovery::macos::page_started(webview.label());
+                #[cfg(target_os = "windows")]
+                if webview.label() == "main" {
+                    // A reload can discard the old page before its tray cleanup reaches Rust.
+                    if let Err(error) = windows_tray::set_unread(webview.app_handle(), false) {
+                        tracing::warn!(%error, "Could not reset the Windows tray icon on page load");
+                    }
+                }
             }
             // Always inject console-forwarding script so SDK diagnostic logs
             // (prefixed with [Fluux]) reach the Rust file log for troubleshooting.
