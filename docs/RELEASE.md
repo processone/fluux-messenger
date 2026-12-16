@@ -1134,6 +1134,16 @@ Android publication is not a desktop-only release. Continuation cannot adopt a
 new activation plan, silently rebase a changed parent or replay an unknown write.
 The flag is an execution mechanism, not permission to publish or use credentials.
 
+For the published first Beta, a completed tree receipt is reused without a new
+create-tree request. The writer reads the receipted object and verifies that it
+contains exactly the two planned regular blobs and hashes to the recorded tree
+ID. The commit must use that tree and the recorded parent; the ref update is
+non-forced. After a validated first-Beta metadata ledger append, REST and GraphQL
+may briefly return its immediate predecessor. The writer polls read-only at
+most four times for both views to report the exact appended head and then
+verifies the ledger entry. Unrelated heads, identity changes and unverified
+receipts are not retried. No append or metadata write is resent.
+
 Inside one command, verified ledger prefixes are reused across producer clients.
 Fresh identity, protection and head checks plus conditional appends verify new
 rows without rereading the prefix at every operation. A new process still

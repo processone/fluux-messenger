@@ -125,7 +125,7 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       token, workflow }
   }
   const observed = { historyQueries:0, historyRows:0, ledgerHeads:[], assetReads:[], checksumReads:[], checksumsBeforePublish:[],
-    stableReadDigests:[], restCommitReads:[], inventoryPages: [], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], assets: new Map(), jobs: [] }
+    stableReadDigests:[], restCommitReads:[], inventoryPages: [], ledgerAppends: [], releaseRequests: [], release: null, requestIds: [], writeAttempts: [], metadataReads: [], assets: new Map(), jobs: [] }
   let viewOverride
   const observedHead = (api, after) => {
     const current = head()
@@ -387,7 +387,12 @@ export async function releaseLedgerProvider(t, { capacity = 10_000, tag = 'v0.19
       for (const [kind, values] of [['trees',metadataTrees],['commits',metadataCommits]]) {
         const endpoint = `${prefix}/git/${kind}`
         if (request.method === 'GET' && request.url.startsWith(endpoint + '/')) {
-          const value = values.get(request.url.slice(endpoint.length + 1))
+          const oid = request.url.slice(endpoint.length + 1)
+          observed.metadataReads.push({kind, oid})
+          const value = values.get(oid)
+          if (value && kind === 'trees' && mode === 'metadata-tree-extra-entry') {
+            return json({...value, tree:[...value.tree, {...value.tree[0], path:'stable.json'}]})
+          }
           return value ? json(value) : json({},404)
         }
         if (request.method === 'POST' && request.url === endpoint) {

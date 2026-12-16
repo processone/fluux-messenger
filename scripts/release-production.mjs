@@ -128,6 +128,18 @@ export function githubClient(token, repository = workflowRepository(), { journal
         const value = await client(`/${route}/${known.receipt.sha}`)
         verifyResponse({ status: 201, body: value })
         if (value.sha !== known.receipt.sha) fail('Owned metadata object mismatch')
+        if (route === 'git/trees' && repository === DELETED_BETA_DRAFT.repository && scope.tag === DELETED_BETA_DRAFT.tag) {
+          // The first Beta parent has exactly these two files; a reused tree must not carry any other change.
+          if (value.truncated !== false || value.tree.length !== 2) fail('Owned Beta metadata tree mismatch')
+          const bytes = Buffer.concat(['beta.json', 'state.json'].flatMap(path => {
+            const entry = value.tree.find(item => item.path === path)
+            if (!entry || entry.mode !== '100644' || entry.type !== 'blob' || !oid(entry.sha)) fail('Owned Beta metadata tree mismatch')
+            return [Buffer.from(`100644 ${path}\0`), Buffer.from(entry.sha, 'hex')]
+          }))
+          if (createHash('sha1').update(`tree ${bytes.length}\0`).update(bytes).digest('hex') !== known.receipt.sha) {
+            fail('Owned Beta metadata tree mismatch')
+          }
+        }
         return value
       }
     }
