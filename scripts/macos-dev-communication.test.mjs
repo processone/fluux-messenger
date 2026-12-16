@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
 import { X509Certificate } from 'node:crypto'
@@ -13,6 +13,14 @@ const native = resolve('apps/fluux/src-tauri')
 const productionPath = resolve(native, 'macos/net.processone.fluux.provisionprofile')
 const macTest = (name, fn) => test(name, { skip: process.platform !== 'darwin' }, fn)
 const envFor = path => ({ FLUUX_DEV_COMMUNICATION_PROFILE: path, APPLE_TEAM_ID: '8L55BDM864', APPLE_SIGNING_IDENTITY: '-' })
+
+test('only the bundled macOS Dev overlay opts into Web Inspector', () => {
+  for (const name of readdirSync(native).filter(name => /^tauri(\..+)?\.conf\.json$/.test(name))) {
+    const config = JSON.parse(readFileSync(resolve(native, name)))
+    assert.equal(config.build?.features?.includes('tauri/devtools') ?? false,
+      name === 'tauri.dev-communication-macos.conf.json', name)
+  }
+})
 
 macTest('Dev preflight rejects missing prerequisites and the real production-only profile', () => {
   assert.throws(() => devCommunicationConfig({}), /FLUUX_DEV_COMMUNICATION_PROFILE/)
@@ -72,7 +80,7 @@ test('real Dev profile authorizes the exact Dev overlay and remains rejected by 
   validateProfile(profile, { identifier: devCommunicationIdentifier })
   assert.throws(() => validateProfile(profile), /application/)
   assert.equal(config.identifier, devCommunicationIdentifier)
-  assert.deepEqual(config.build.features, ['macos-communication'])
+  assert.deepEqual(config.build.features, ['macos-communication', 'tauri/devtools'])
   assert.equal(config.bundle.createUpdaterArtifacts, false)
   assert.equal(config.bundle.macOS.files['PlugIns/FluuxShare.appex'], 'macos/.build/FluuxShare.appex')
   console.log('Real Dev profile and explicit signer validated; no signature or app launch claimed.')
