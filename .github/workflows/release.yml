@@ -14,6 +14,10 @@ on:
         description: 'Explicitly continue the recorded metadata plan of this published release'
         type: boolean
         default: false
+      metadata_writer:
+        description: 'Exact protected main workflow SHA approved for v0.19.1-beta.1 metadata-only continuation'
+        type: string
+        default: ''
       replace_deleted_beta_draft:
         description: 'Authorize one replacement for deleted draft 482345344 (v0.19.1-beta.1 only)'
         type: boolean
@@ -27,6 +31,7 @@ env:
   # Use input tag for workflow_dispatch, or ref_name for push events
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
   DESKTOP_UPDATE_METADATA_CONTINUATION: ${{ inputs.resume_metadata && 'true' || 'false' }}
+  DESKTOP_UPDATE_METADATA_WRITER: ${{ inputs.metadata_writer }}
 
 # Serialize publication and its watermark, including older tag runs.
 concurrency:
